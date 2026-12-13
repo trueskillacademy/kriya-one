@@ -17,8 +17,16 @@
 # With KRIYA_HOST_HOME (another folder than ~/.kriya-host) the service is named after that folder (or KRIYA_HOST_UNIT),
 # never the machine's own kriya-host; a service of that name that belongs to another folder is left alone, unless
 # --replace.
+# NAT-HOST3 (0.5.1): without KRIYA_HOST_HOME, the Kriya Host folder is the one already joined to this Kriya (an update
+# or a re-join in place), else ~/.kriya-host when it is free; when ~/.kriya-host is joined to ANOTHER Kriya, that join
+# is left alone and this Kriya gets a folder and service of its own: ~/.kriya-host-<host>-<port>, as kriya-host join
+# names it. And a Kriya One that serves no Kriya Host downloads of its own (the native installs) gets the official
+# binary from the Kriya portal (<portal>/host/<v>/), refused unless its SHA-256 is the one in the portal's SHA256SUMS.
 set -eu
 url="__KRIYA_URL__"
+# Filled in by Kriya One when it serves this script: the Kriya portal and its own version (the Kriya Host to fetch).
+dl_portal="__KRIYA_PORTAL__"
+dl_version="__KRIYA_HOST_VERSION__"
 join=""
 name=""
 root=""
@@ -50,6 +58,12 @@ done
 url=${url%/}
 portal=${portal%/}
 matches() { printf '%s' "$1" | grep -Eq "$2"; }
+die() {
+  echo "kriya-host install: $1" >&2
+  exit 1
+}
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+URL_RE='^https?://[^[:space:]'"'"'"`;|&$<>]+$'
 [ -z "$token" ] || matches "$token" '^[0-9a-f]{32}$' || { echo "kriya-host install: --check-token is 32 hex characters" >&2; exit 2; }
 # Kriya One is told why an update failed (the machine's row shows it), then this ends.
 fail_update() {
@@ -61,8 +75,8 @@ fail_update() {
   exit 1
 }
 if [ -n "$portal" ]; then
-  matches "$portal" '^https?://[^[:space:]'"'"'"`;|&$<>]+$' || fail_update "--portal is not an http(s) address"
-  matches "$version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail_update "--portal needs --version <x.y.z>"
+  matches "$portal" "$URL_RE" || fail_update "--portal is not an http(s) address"
+  matches "$version" "$VERSION_RE" || fail_update "--portal needs --version <x.y.z>"
   matches "$sha256" '^[0-9a-f]{64}$' || fail_update "--portal needs --sha256 <the binary's SHA-256 from the portal's SHA256SUMS>"
   matches "$wait_s" '^[0-9]{1,4}$' || fail_update "--wait is a number of seconds"
 fi
@@ -78,13 +92,91 @@ case "$(uname -m)" in
 esac
 [ "$clicker" = --clicker-only ] || command -v tmux >/dev/null 2>&1 || echo "Note: tmux is not installed; jobs need it (sudo apt install tmux / brew install tmux)." >&2
 # KRIYA_HOST_HOME: a second Kriya Host beside this machine's own (another Kriya One on it: its join command sets it).
+# Without it (NAT-HOST3): the folder already joined to this Kriya; else ~/.kriya-host when it is free; else (it is
+# joined to another Kriya) one of this Kriya's own, so that join, its key and its service are left alone.
+cfg_str() { sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$2" 2>/dev/null | head -n 1; }
+cfg_url() { cfg_str url "$1" | sed 's#/*$##'; }
+cfg_live() { [ -f "$1" ] && grep -Eq '"key"[[:space:]]*:[[:space:]]*"[^"]' "$1" && ! grep -Eq '"revoked"[[:space:]]*:[[:space:]]*true' "$1"; }
+# url_slug: "https://Big-Box.tail1.ts.net:18850/x" → "big-box-18850" (the first label and the port; kriya-host's urlSlug).
+url_slug() {
+  h=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's#^[a-z]*://##; s#[/?\#].*$##')
+  port=""
+  case "$h" in
+    *\]) ;;
+    *:*) port=${h##*:}; h=${h%:*} ;;
+  esac
+  h=$(printf '%s' "$h" | tr -d '[]')
+  matches "$h" '^[0-9.]+$|:' || h=${h%%.*}
+  s=$(printf '%s' "$h-$port" | sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-*//; s/-*$//' | cut -c1-40)
+  printf '%s' "${s:-other}"
+}
+if [ -z "${KRIYA_HOST_HOME:-}" ] && [ -z "${KRIYA_HOST_UNIT:-}" ]; then
+  own=""
+  for c in "$HOME/.kriya-host/config.json" "$HOME"/.kriya-host-*/config.json; do
+    if cfg_live "$c" && [ "$(cfg_url "$c")" = "$url" ]; then
+      own=${c%/config.json}
+      break
+    fi
+  done
+  if [ "$own" = "$HOME/.kriya-host" ] || { [ -z "$own" ] && ! cfg_live "$HOME/.kriya-host/config.json"; }; then
+    : # the machine's own folder: a first join, or this Kriya's (an update or re-join in place)
+  elif [ -n "$own" ]; then
+    echo "Using the Kriya Host already joined to $url: $own (~/.kriya-host belongs to another Kriya and is left alone)."
+    [ -n "$root" ] || root=$(cfg_str root "$own/config.json")
+    KRIYA_HOST_HOME=$own
+  else
+    slug=$(url_slug "$url")
+    own="$HOME/.kriya-host-$slug"
+    if cfg_live "$own/config.json"; then
+      die "$own is joined to $(cfg_url "$own/config.json") already; name a folder of its own for $url: KRIYA_HOST_HOME=~/.kriya-host-<name> KRIYA_HOST_UNIT=kriya-host-<name> (before sh)"
+    fi
+    echo "This machine's Kriya Host (~/.kriya-host) is joined to $(cfg_url "$HOME/.kriya-host/config.json") already: it is left alone."
+    echo "$url gets a Kriya Host of its own: $own (service kriya-host-$slug, jobs in ~/kriya-jobs-$slug unless --root)."
+    echo "Later kriya-host commands for it: KRIYA_HOST_HOME=$own KRIYA_HOST_UNIT=kriya-host-$slug kriya-host status"
+    [ -n "$root" ] || root="$HOME/kriya-jobs-$slug"
+    KRIYA_HOST_HOME=$own
+    KRIYA_HOST_UNIT="kriya-host-$slug"
+    export KRIYA_HOST_UNIT
+  fi
+  if [ -n "${KRIYA_HOST_HOME:-}" ]; then
+    export KRIYA_HOST_HOME
+    KRIYA_HOST_LAUNCHPAD_HEAL=${KRIYA_HOST_LAUNCHPAD_HEAL:-off} # the machine's own Kriya Host heals the launchpad, if any
+    export KRIYA_HOST_LAUNCHPAD_HEAL
+  fi
+fi
 khome="${KRIYA_HOST_HOME:-$HOME/.kriya-host}"
 # shellcheck disable=SC2088 # "~/" as typed (quoted in the variable), expanded here
 case "$khome" in "~/"*) khome="$HOME/${khome#\~/}" ;; esac
 dir="$khome/bin"
 mkdir -p "$dir"
 chmod 700 "$khome"
-if [ -n "$portal" ]; then
+fetched=""
+if [ -z "$portal" ]; then
+  echo "Downloading kriya-host for $os/$arch from $url"
+  if curl -fsSL "$url/host/bin/kriya-host-$os-$arch" -o "$dir/kriya-host.new" 2>/dev/null; then
+    chmod 755 "$dir/kriya-host.new"
+    fetched=1
+  else
+    rm -f "$dir/kriya-host.new"
+    # NAT-HOST3: no download of its own here (a native Kriya One): the official Kriya Host from the Kriya portal, for
+    # this Kriya One's version, else the portal's latest; checked below against the portal's SHA256SUMS.
+    matches "$dl_portal" "$URL_RE" || dl_portal=https://getkriya.in
+    dl_portal=${dl_portal%/}
+    echo "$url has no Kriya Host download of its own: getting the official one from $dl_portal (checked against its SHA256SUMS)"
+    sums=""
+    if matches "$dl_version" "$VERSION_RE"; then sums=$(curl -fsSL "$dl_portal/host/$dl_version/SHA256SUMS" 2>/dev/null) || sums=""; fi
+    if [ -z "$sums" ]; then
+      dl_version=$(curl -fsSL "$dl_portal/host/latest.json" 2>/dev/null | tr -d '\n' | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p') || dl_version=""
+      matches "$dl_version" "$VERSION_RE" || die "can't find a Kriya Host on $dl_portal ($dl_portal/host/latest.json); with Node.js: npx -y $dl_portal/kriya-host.tgz join $url <code>"
+      sums=$(curl -fsSL "$dl_portal/host/$dl_version/SHA256SUMS") || die "can't read $dl_portal/host/$dl_version/SHA256SUMS"
+    fi
+    sha256=$(printf '%s\n' "$sums" | awk -v f="kriya-host-$os-$arch" '($2 == f || $2 == "*" f) && $1 ~ /^[0-9a-f]+$/ && length($1) == 64 { print $1; exit }')
+    [ -n "$sha256" ] || die "$dl_portal/host/$dl_version/SHA256SUMS lists no kriya-host-$os-$arch"
+    portal=$dl_portal
+    version=$dl_version
+  fi
+fi
+if [ -z "$fetched" ]; then
   src="$portal/host/$version/kriya-host-$os-$arch"
   echo "Downloading kriya-host $version for $os/$arch from $src"
   curl -fsSL "$src" -o "$dir/kriya-host.new" || { rm -f "$dir/kriya-host.new"; fail_update "the download of kriya-host $version from $src failed"; }
@@ -101,10 +193,6 @@ if [ -n "$portal" ]; then
     rm -f "$dir/kriya-host.new"
     fail_update "the downloaded kriya-host says ${says:-nothing}, not $version; nothing was installed"
   fi
-else
-  echo "Downloading kriya-host for $os/$arch from $url"
-  curl -fsSL "$url/host/bin/kriya-host-$os-$arch" -o "$dir/kriya-host.new"
-  chmod 755 "$dir/kriya-host.new"
 fi
 # The running binary stays as kriya-host.prev (an update that doesn't come back is rolled back to it).
 [ -f "$dir/kriya-host" ] && cp -p "$dir/kriya-host" "$dir/kriya-host.prev"

@@ -319,15 +319,18 @@ export function machinesCard() {
             { style: 'display:grid;gap:8px', 'data-key': 'join' },
             joinedNow ? h('p', { class: 'msg ok' }, 'Joined. It shows in the list above.') : h('p', { class: 'small' }, `Run this on the machine (Linux or macOS). The code works once, until ${new Date(join.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`),
             h('div', { class: 'devcode', 'aria-label': 'Join code' }, join.code),
-            h('div', { class: 'row' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.sh), copy(join.sh)),
+            h('div', { class: 'row', 'data-join': 'sh' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.sh), copy(join.sh)),
             // Several Kriya Ones on one machine: this one's Kriya Host has a folder and a service of its own.
             join.instance ? h('p', { class: 'note' }, `This Kriya One is "${join.instance.name}": the commands join with a Kriya Host of its own (${join.instance.env.KRIYA_HOST_HOME}, service ${join.instance.env.KRIYA_HOST_UNIT}), so a machine joined to another Kriya One keeps that join. ${join.instance.note}`) : null,
+            // NAT-HOST3: a machine already joined to another Kriya keeps that join (install.sh / install.ps1).
+            join.profile ? h('p', { class: 'small muted', 'data-join': 'profile' }, `Already joined to another Kriya? That join is left alone: this one gets a Kriya Host of its own on that machine (${join.profile.home}, service ${join.profile.unit}), and the command says so.`) : null,
+            // NAT-HOST3: no Kriya Host downloads here (a native install): the official one from the Kriya portal, checked.
+            join.download?.from === 'portal' ? h('p', { class: 'small muted', 'data-join': 'download' }, `The command downloads the official Kriya Host from ${join.download.portal} and checks its SHA-256 against the portal's list before it runs it.`) : null,
             // A clicker-only computer joins with the same command (no Node.js needed): docs/CLICKER.md.
             h('p', { class: 'small muted', 'data-join': 'clicker' }, 'Only for a presenter (a meeting-room PC, the laptop at the TV)? Add --clicker-only at the end (Windows: -ClickerOnly): it then runs no jobs. Afterwards, on that machine: kriya-host clicker learn.'),
             join.npx ? h('p', { class: 'small' }, 'Or, with Node.js on the machine (Linux, macOS or Windows):') : null,
             join.npx ? h('div', { class: 'row', 'data-join': 'npx' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.npx), copy(join.npx)) : null,
-            h('details', {}, h('summary', { class: 'small' }, 'Windows, or join by hand'), h('p', { class: 'small' }, 'Windows (PowerShell):'), h('div', { class: 'row' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.ps), copy(join.ps)), h('p', { class: 'small' }, 'With kriya-host already installed:'), h('div', { class: 'row' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.join), copy(join.join))),
-            M.built.length ? null : h('p', { class: 'note' }, 'This image has no Kriya Host downloads built in, so the install command can’t fetch the program: use the npx command (the program comes from the Kriya portal), or install kriya-host on the machine yourself and use “join by hand”.'),
+            h('details', {}, h('summary', { class: 'small' }, 'Windows, or join by hand'), h('p', { class: 'small' }, 'Windows (PowerShell):'), h('div', { class: 'row', 'data-join': 'ps' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.ps), copy(join.ps)), h('p', { class: 'small' }, 'With kriya-host already installed:'), h('div', { class: 'row' }, h('div', { class: 'url', style: 'flex:1 1 240px' }, join.join), copy(join.join))),
           )
         : '', // replaceChildren prints a null as "null"
       ...updatesSection(M, { toggle, resume: resumeUpdates }),

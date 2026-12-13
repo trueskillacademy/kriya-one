@@ -294,7 +294,19 @@ export async function joinCode(req: http.IncomingMessage, b: { label?: unknown; 
   const base = baseFor(req, b.base);
   const owner = { id: USER_ID, login: 'owner' } as any;
   const r = m.hostlink.createCode(owner, { label: b.label });
-  return { ...r, base, ...instanceCommands(m.hostlink.commands(base, r.code), `kriya-host join --url ${base} --code ${r.code}`) };
+  const c = instanceCommands(m.hostlink.commands(base, r.code), `kriya-host join --url ${base} --code ${r.code}`);
+  return { ...r, base, ...c, ...joinNotes(m.hostlink, base, 'instance' in c) };
+}
+
+/** NAT-HOST3: what the Add machine dialog says about the install command: where kriya-host comes from (this Kriya One's
+ *  own downloads, else the Kriya portal's, checked against its SHA256SUMS), and, when the commands don't name a folder
+ *  of their own, the one a machine already joined to another Kriya gets (install.sh: that join is left alone). */
+export function joinNotes(hl: Pick<Mods['hostlink'], 'builtTargets' | 'portalUrl' | 'serverVersion' | 'urlSlug'>, base: string, named: boolean) {
+  const local = hl.builtTargets().length > 0;
+  const download = { from: local ? ('this' as const) : ('portal' as const), portal: hl.portalUrl(), version: hl.serverVersion() };
+  if (named) return { download };
+  const slug = hl.urlSlug(base);
+  return { download, profile: { slug, home: `~/.kriya-host-${slug}`, unit: `kriya-host-${slug}` } };
 }
 
 /** Several Kriya Ones on one machine (KRIYA_ONE_NAME other than assistant): a machine joins each one with a Kriya

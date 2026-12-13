@@ -902,6 +902,42 @@ export async function preferredBase(req?: http.IncomingMessage) {
 
 const BINARIES = /^kriya-host-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/;
 
+/** This Kriya One's version (package.json), the Kriya Host version its install scripts ask the portal for. */
+export function serverVersion() {
+  try {
+    return String(JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf8')).version || 'dev');
+  } catch {
+    return 'dev';
+  }
+}
+
+/**
+ * /host/install.sh and /host/install.ps1 with this Kriya's address, the Kriya portal and its version filled in.
+ * NAT-HOST3: a Kriya One without Kriya Host downloads of its own (the native installs: no host-dist) 404'd the
+ * download; the scripts now fall back to the portal's binary, checked against the portal's SHA256SUMS.
+ */
+export function installScript(name: 'install.sh' | 'install.ps1', b: string) {
+  const v = serverVersion();
+  return fs
+    .readFileSync(path.join(paths.hostScripts, name), 'utf8')
+    .replaceAll('__KRIYA_URL__', b)
+    .replaceAll('__KRIYA_PORTAL__', portalUrl())
+    .replaceAll('__KRIYA_HOST_VERSION__', /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v) ? v : '');
+}
+
+/** The Kriya Host folder name a machine already joined to another Kriya gets for joining `u` (install.sh's url_slug and
+ *  kriya-host's urlSlug): "https://Big-Box.tail1.ts.net:18850" → "big-box-18850". */
+export function urlSlug(u: string) {
+  let h = u.toLowerCase().replace(/^[a-z]*:\/\//, '').replace(/[/?#].*$/, '');
+  let port = '';
+  const i = h.lastIndexOf(':');
+  if (i >= 0 && !h.endsWith(']')) (port = h.slice(i + 1)), (h = h.slice(0, i));
+  h = h.replace(/[[\]]/g, '');
+  if (!/^[0-9.]+$|:/.test(h)) h = h.split('.')[0]!;
+  const s = `${h}-${port}`.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return s || 'other';
+}
+
 function readBody(req: http.IncomingMessage, limit = 64 * 1024): Promise<any> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -933,9 +969,8 @@ const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
 export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string): Promise<boolean> {
   if (!p.startsWith('/host/')) return false;
   if ((p === '/host/install.sh' || p === '/host/install.ps1') && (method === 'GET' || method === 'HEAD')) {
-    const tpl = fs.readFileSync(path.join(paths.hostScripts, path.basename(p)), 'utf8');
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(tpl.replaceAll('__KRIYA_URL__', base(req)));
+    res.end(installScript(path.basename(p) as 'install.sh' | 'install.ps1', base(req)));
     return true;
   }
   let m = p.match(/^\/host\/bin\/([\w.-]+)$/);

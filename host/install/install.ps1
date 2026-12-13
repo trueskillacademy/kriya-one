@@ -30,8 +30,60 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Url = $Url.TrimEnd('/')
+# Filled in by Kriya One when it serves this script: the Kriya portal and its own version (the Kriya Host to fetch).
+$DlPortal = "__KRIYA_PORTAL__"
+$DlVersion = "__KRIYA_HOST_VERSION__"
+$VersionRe = '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$'
+$UrlRe = '^https?://[^\s''"`;|&$<>]+$'
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
 $khome = Join-Path $env:USERPROFILE '.kriya-host'
+# NAT-HOST3 (as install.sh): without KRIYA_HOST_HOME, the folder already joined to this Kriya; else
+# %USERPROFILE%\.kriya-host when it is free; else (it is joined to ANOTHER Kriya) one of this Kriya's own,
+# .kriya-host-<host>-<port> with its own logon task, so that join, its key and its task are left alone.
+function Read-HostCfg([string]$folder) {
+  try { return Get-Content -Raw (Join-Path $folder 'config.json') | ConvertFrom-Json } catch { return $null }
+}
+function Test-Live($cfg) { return $cfg -and $cfg.url -and $cfg.key -and -not $cfg.revoked }
+function Get-UrlSlug([string]$u) {
+  $h = ($u.ToLowerInvariant() -replace '^[a-z]*://', '') -replace '[/?#].*$', ''
+  $port = ''
+  $i = $h.LastIndexOf(':')
+  if ($i -ge 0 -and -not $h.EndsWith(']')) { $port = $h.Substring($i + 1); $h = $h.Substring(0, $i) }
+  $h = $h -replace '[\[\]]', ''
+  if ($h -notmatch '^[0-9.]+$|:') { $h = $h.Split('.')[0] }
+  $s = (("$h-$port" -replace '[^a-z0-9]+', '-') -replace '^-+|-+$', '')
+  if ($s.Length -gt 40) { $s = $s.Substring(0, 40) }
+  if (-not $s) { $s = 'other' }
+  return $s
+}
+if (-not $env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_UNIT) {
+  $own = $null
+  $cands = @($khome) + @(Get-ChildItem -Directory -Force -ErrorAction SilentlyContinue -Path $env:USERPROFILE -Filter '.kriya-host-*' | ForEach-Object { $_.FullName })
+  foreach ($c in $cands) {
+    $cfg = Read-HostCfg $c
+    if ((Test-Live $cfg) -and $cfg.url.TrimEnd('/') -eq $Url) { $own = $c; break }
+  }
+  $mine = Read-HostCfg $khome
+  if ($own -eq $khome -or (-not $own -and -not (Test-Live $mine))) {
+    # the machine's own folder: a first join, or this Kriya's (an update or re-join in place)
+  } elseif ($own) {
+    Write-Host "Using the Kriya Host already joined to ${Url}: $own (.kriya-host belongs to another Kriya and is left alone)."
+    if (-not $Root) { $Root = (Read-HostCfg $own).root }
+    $env:KRIYA_HOST_HOME = $own
+  } else {
+    $slug = Get-UrlSlug $Url
+    $own = Join-Path $env:USERPROFILE ".kriya-host-$slug"
+    $theirs = Read-HostCfg $own
+    if (Test-Live $theirs) { throw "$own is joined to $($theirs.url) already; name a folder of its own for ${Url}: `$env:KRIYA_HOST_HOME=`"`$HOME/.kriya-host-<name>`"; `$env:KRIYA_HOST_UNIT=`"kriya-host-<name>`" first" }
+    Write-Host "This machine's Kriya Host (.kriya-host) is joined to $($mine.url) already: it is left alone."
+    Write-Host "$Url gets a Kriya Host of its own: $own (logon task kriya-host-$slug, jobs in kriya-jobs-$slug unless -Root)."
+    Write-Host "Later kriya-host commands for it: `$env:KRIYA_HOST_HOME=`"$own`"; `$env:KRIYA_HOST_UNIT=`"kriya-host-$slug`"; kriya-host status"
+    if (-not $Root) { $Root = Join-Path $env:USERPROFILE "kriya-jobs-$slug" }
+    $env:KRIYA_HOST_HOME = $own
+    $env:KRIYA_HOST_UNIT = "kriya-host-$slug"
+  }
+  if ($env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_LAUNCHPAD_HEAL) { $env:KRIYA_HOST_LAUNCHPAD_HEAL = 'off' }
+}
 if ($env:KRIYA_HOST_HOME) { $khome = $env:KRIYA_HOST_HOME -replace '^~[\\/]', ($env:USERPROFILE + '\') }
 $dir = Join-Path $khome 'bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -45,10 +97,45 @@ function Fail-Update([string]$why) {
   }
   throw "kriya-host update: $why"
 }
-if ($Portal) {
+$fetched = $false
+if (-not $Portal) {
+  Write-Host "Downloading kriya-host for windows/$arch from $Url"
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "$Url/host/bin/kriya-host-windows-$arch.exe" -OutFile "$exe.new"
+    $fetched = $true
+  } catch {
+    Remove-Item -Force -ErrorAction SilentlyContinue "$exe.new"
+    # NAT-HOST3: no download of its own here (a native Kriya One): the official Kriya Host from the Kriya portal, for
+    # this Kriya One's version, else the portal's latest; checked below against the portal's SHA256SUMS.
+    if ($DlPortal -notmatch $UrlRe) { $DlPortal = 'https://getkriya.in' }
+    $DlPortal = $DlPortal.TrimEnd('/')
+    Write-Host "$Url has no Kriya Host download of its own: getting the official one from $DlPortal (checked against its SHA256SUMS)"
+    # As a file: Invoke-WebRequest's .Content of a binary content type is bytes, not text.
+    function Get-Sums([string]$v) {
+      Invoke-WebRequest -UseBasicParsing -Uri "$DlPortal/host/$v/SHA256SUMS" -OutFile "$exe.sums"
+      try { return [string](Get-Content -Raw "$exe.sums") } finally { Remove-Item -Force -ErrorAction SilentlyContinue "$exe.sums" }
+    }
+    $sums = $null
+    if ($DlVersion -match $VersionRe) { try { $sums = Get-Sums $DlVersion } catch { } }
+    if (-not $sums) {
+      try { $DlVersion = [string](Invoke-RestMethod -Uri "$DlPortal/host/latest.json").version } catch { $DlVersion = '' }
+      if ($DlVersion -notmatch $VersionRe) { throw "can't find a Kriya Host on $DlPortal ($DlPortal/host/latest.json); with Node.js: npx -y $DlPortal/kriya-host.tgz join $Url <code>" }
+      $sums = Get-Sums $DlVersion
+    }
+    $want = "kriya-host-windows-$arch.exe"
+    $Sha256 = ''
+    foreach ($line in ($sums -split "`n")) {
+      if ($line.Trim() -match '^([0-9a-f]{64})\s+\*?(\S+)$' -and $Matches[2] -eq $want) { $Sha256 = $Matches[1]; break }
+    }
+    if (-not $Sha256) { throw "$DlPortal/host/$DlVersion/SHA256SUMS lists no $want" }
+    $Portal = $DlPortal
+    $Version = $DlVersion
+  }
+}
+if (-not $fetched) {
   $Portal = $Portal.TrimEnd('/')
-  if ($Portal -notmatch '^https?://[^\s''"`;|&$<>]+$') { Fail-Update "-Portal is not an http(s) address" }
-  if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Fail-Update "-Portal needs -Version <x.y.z>" }
+  if ($Portal -notmatch $UrlRe) { Fail-Update "-Portal is not an http(s) address" }
+  if ($Version -notmatch $VersionRe) { Fail-Update "-Portal needs -Version <x.y.z>" }
   if ($Sha256 -cnotmatch '^[0-9a-f]{64}$') { Fail-Update "-Portal needs -Sha256 <the binary's SHA-256 from the portal's SHA256SUMS>" }
   $src = "$Portal/host/$Version/kriya-host-windows-$arch.exe"
   Write-Host "Downloading kriya-host $Version for windows/$arch from $src"
@@ -59,9 +146,6 @@ if ($Portal) {
   Write-Host "kriya-host ${Version}: checksum OK ($got)"
   $says = "$(& "$exe.new" version | Select-Object -First 1)".Trim()
   if ($says -ne $Version) { Remove-Item -Force "$exe.new"; Fail-Update "the downloaded kriya-host says $says, not $Version; nothing was installed" }
-} else {
-  Write-Host "Downloading kriya-host for windows/$arch from $Url"
-  Invoke-WebRequest -UseBasicParsing -Uri "$Url/host/bin/kriya-host-windows-$arch.exe" -OutFile "$exe.new"
 }
 $old = $null
 # A running program can't be replaced but can be renamed: nothing is stopped here (install-service ends and restarts
