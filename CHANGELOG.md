@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Install
+
+- **Add machine works on a native Kriya One.** The join command in Settings → Devices → Machines ended in a 404 on the
+  0.5.0 native installs (`curl: (22)` after "Downloading kriya-host … from <your Kriya>"): only the old Docker image
+  had the Kriya Host programs to hand out. Now, when your Kriya One has none of its own, the command downloads the
+  official Kriya Host from getkriya.in (the one for your Kriya One's version, else the newest) and runs it only if
+  its SHA-256 matches the portal's `SHA256SUMS`; otherwise nothing is installed. Linux, macOS and Windows
+  (`install.sh`, `install.ps1`); a Kriya One that has its own downloads keeps using them.
+- **Adding a computer that is already joined to another Kriya no longer takes over that join.** When
+  `~/.kriya-host` (Windows: `%USERPROFILE%\.kriya-host`) is joined to a different Kriya, the install command leaves
+  it alone and gives this Kriya a Kriya Host of its own, `~/.kriya-host-<host>-<port>` with its own service
+  (`kriya-host-<host>-<port>`: systemd user unit, LaunchAgent or logon task) and jobs folder (`~/kriya-jobs-<host>-<port>`),
+  and says so. The same Kriya again re-joins or updates in place, also when its folder is a named one. The Machines
+  card says where the program comes from and which folder a computer joined elsewhere gets.
+- **A release now runs "Add machine" end to end** (`scripts/e2e-add-machine.mjs`, docs/RELEASING.md step 5c): it
+  takes the command exactly as the card prints it, runs it on the same computer in a scratch home (fresh, and with a
+  join to another Kriya present), and checks the checksum, the machine online, a task job on it and the other join
+  untouched, then removes the machine. Linux runs it automatically; on a Mac and a Windows PC it lists the steps.
+
 ## 0.5.0 (2026-12-12)
 
 The first public native-only release: Kriya One now runs straight on your Mac, Windows PC or Linux computer, with no

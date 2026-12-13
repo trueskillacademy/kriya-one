@@ -11,6 +11,18 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+<!--
+0.5.1 (unreleased; becomes its "## 0.5.1 (date)" section at the release bump, docs/RELEASING.md step 1b):
+
+> Add machine works on the native Kriya One: the join command gets the official, checked Kriya Host by itself, and a computer already joined to another Kriya keeps that join.
+
+Install:
+
+- **Add machine works on a native Kriya One**: the join command downloads the official Kriya Host for your computer and runs it only if its checksum matches the published list.
+- **A computer already joined to another Kriya keeps that join**: the new one gets a folder and a background service of its own, and the command says which.
+- **Every release now tries Add machine for real** before it ships, with the command exactly as Settings shows it.
+-->
+
 ## 0.5.0 (2026-12-12)
 
 > Kriya One now runs natively on your Mac, Windows PC or Linux computer with no Docker: install or update it in one checked line, sign-in status you can trust, engine switching with a verbose console, and the Linux sandbox set up on Ubuntu 24.04.
