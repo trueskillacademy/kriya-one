@@ -28,6 +28,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { cookieValue, resolveTarget } from './e2e-browser-walkthrough.mjs';
@@ -59,7 +60,7 @@ export function judgeInstall(out, { local }) {
   if (local) {
     if (!/Downloading kriya-host for \S+ from /.test(out)) fails.push('no download from this Kriya One');
   } else if (!/kriya-host \S+: checksum OK \([0-9a-f]{64}\)/.test(out)) fails.push('no "checksum OK" for the portal download');
-  if (/curl: \(22\)|404/.test(out)) fails.push('a download failed (HTTP error)');
+  if (/curl: \(\d+\)/.test(out)) fails.push('a download failed (curl error)');
   if (!/Joined \S+ as /.test(out)) fails.push('no "Joined …" from kriya-host');
   const pid = Number(/\(pid (\d+)\)/.exec(out)?.[1] ?? 0) || null;
   const folder = /gets a Kriya Host of its own: (\S+)/.exec(out)?.[1] ?? null;
@@ -83,9 +84,18 @@ class Kriya {
     this.cookieName = `kriya_one_auth_${t.cookiePort}`;
     this.cookie = t.key ? [this.cookieName, 'kriya_one_auth'].map((n) => `${n}=${cookieValue(t.key)}`).join('; ') : '';
   }
-  async panel() {
-    const r = await fetch(`${this.base}/setup`, { headers: { cookie: this.cookie, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' } });
-    return (await r.text()).match(/<meta name="upa-panel" content="([\w-]+)">/)?.[1] ?? '';
+  /** The panel token: issued on a page navigation (node:http sends the Sec-Fetch-* headers that fetch() may drop). */
+  panel() {
+    return new Promise((ok, no) =>
+      http
+        .get(`${this.base}/setup`, { headers: { cookie: this.cookie, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' } }, (r) => {
+          let s = '';
+          r.setEncoding('utf8');
+          r.on('data', (c) => (s += c));
+          r.on('end', () => ok(s.match(/<meta name="upa-panel" content="([\w-]+)">/)?.[1] ?? ''));
+        })
+        .on('error', no),
+    );
   }
   async get(p) {
     const r = await fetch(this.base + p, { headers: { cookie: this.cookie } });
@@ -198,6 +208,7 @@ async function scenario(k, name, o) {
     const view = await k.get('/api/one/machines');
     const local = (view.built ?? []).length > 0;
     if (!local && !/official Kriya Host from \S+ and checks its SHA-256/.test(card.notes)) r.fails.push('the card does not say where kriya-host comes from (the portal, checked)');
+    // No XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS either: systemctl --user can't reach this user's real manager.
     const env = { PATH: `${fake}:${process.env.PATH}`, HOME: scratch, XDG_CONFIG_HOME: path.join(scratch, '.config'), KRIYA_HOST_TMUX_SOCKET: sock, LANG: process.env.LANG ?? 'C.UTF-8' };
     const ran = await runSh(card.command, env);
     r.out = ran.out;
@@ -219,13 +230,18 @@ async function scenario(k, name, o) {
       return g.status === 'done' ? g : null;
     }, 180_000);
     step(`task job ${job.host_worker_id}: ${done.status}`);
+    // A named Kriya One's command (KRIYA_ONE_NAME other than assistant) names its folder itself; else install.sh picks
+    // ~/.kriya-host, or (it is joined to another Kriya) ~/.kriya-host-<host>-<port>.
+    const named = /(?:^| )KRIYA_HOST_HOME=(\S+)/.exec(parsed.env)?.[1]?.replace(/^~\//, `${scratch}/`) ?? null;
+    const expected = named ?? (name === 'other-profile' ? j.folder : path.join(scratch, '.kriya-host'));
     if (name === 'other-profile') {
       const after = snapshot(path.join(scratch, '.kriya-host'));
-      if (JSON.stringify(after) !== JSON.stringify(before)) r.fails.push('the other Kriya\'s ~/.kriya-host changed');
-      else step('the other ~/.kriya-host is untouched (every file\'s SHA-256 the same)');
-      if (!j.folder || !/\.kriya-host-[a-z0-9-]+$/.test(j.folder) || !fs.existsSync(path.join(j.folder, 'config.json'))) r.fails.push(`no Kriya Host of its own (${j.folder ?? 'none said'})`);
-      else step(`joined in its own folder ${j.folder}`);
-    } else if (!fs.existsSync(path.join(scratch, '.kriya-host', 'config.json'))) r.fails.push('no ~/.kriya-host/config.json after a fresh join');
+      if (JSON.stringify(after) !== JSON.stringify(before)) r.fails.push("the other Kriya's ~/.kriya-host changed");
+      else step("the other ~/.kriya-host is untouched (every file's SHA-256 the same)");
+      if (!named && !/joined to \S+ already: it is left alone/.test(ran.out)) r.fails.push('the installer did not say the other join is left alone');
+    }
+    if (!expected || !fs.existsSync(path.join(expected, 'config.json'))) r.fails.push(`no Kriya Host config in ${expected ?? '(no folder said)'}`);
+    else step(`joined in ${expected.replace(scratch, '~')}${named ? ' (the folder the command names)' : ''}`);
     r.result = r.fails.length ? 'FAIL' : 'PASS';
   } catch (e) {
     r.fails.push(e.message);
@@ -288,7 +304,7 @@ async function main() {
     return;
   }
   const k = new Kriya(t);
-  const status = await fetch(`${t.url}/api/one/status`).then((r) => r.json()).catch(() => null);
+  const status = await fetch(`${t.url}/healthz`).then((r) => r.json()).catch(() => null);
   const report = { at: new Date().toISOString(), url: t.url, version: status?.version ?? '?', platform: `${process.platform}/${process.arch}`, scenarios: [] };
   const out = path.resolve(arg('--out', '.'));
   say(`e2e-add-machine: Kriya One ${report.version} at ${t.url}; ${wanted.join(', ')}`);
