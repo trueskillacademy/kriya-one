@@ -31,6 +31,9 @@ Docker, no VM and no container.
   the new installers, the app and `kriya-native.sh` refuse to reuse its settings file or port and say how to move
   over (or to install the new one under another name).
 - **macOS: no "….zip.part: No such file or directory"** from the one-line installer while the download starts.
+- **Windows: Kriya starts at sign-in also when your user folder has a non-English letter** (for example
+  `C:\Users\José`). The small launcher Windows runs at sign-in was saved in a way Windows read as a different folder
+  name, so nothing started; it is now saved as Unicode.
 
 ### Workers & engines
 
@@ -60,6 +63,9 @@ Docker, no VM and no container.
   **Check with a test reply** button does the same for any signed-in Antigravity, on every OS.
 - **A sign-in tile's long note wraps on a phone.** On Linux without the sandbox set up, the Antigravity tile's note
   (with the install path in it) made Settings → Sign-ins wider than a phone's screen.
+- **Antigravity's tool calls show their real names in the chat.** The activity under a reply said "call_mcp_tool"
+  for every tool Antigravity used (the web browser, Kriya's own tools); it now names the tool, as for Claude Code and
+  Codex, and marks a failed call as failed. Kriya also counts an Antigravity assistant's own workers correctly again.
 
 ### Browser & devices
 
@@ -69,6 +75,9 @@ Docker, no VM and no container.
   relay, and Kriya starts its own tools outside the sandbox, as it always did for Claude Code on a Mac. The engine
   still can't read the tools' data, Kriya's state, the vault or `secrets.env`. Tools the assistant wrote itself stay
   inside the sandbox.
+- **After an update, the web browser runs the new version.** The browser's background helper keeps running when
+  Kriya restarts, so after an update the old version's helper went on serving the new Kriya. Kriya now stops a helper
+  from another version when it starts (and before the browser is used), and your open tabs come back.
 
 ### Voice
 
@@ -106,6 +115,9 @@ Docker, no VM and no container.
   a web page and click a link with each signed-in engine (Claude Code, Codex, Antigravity) on a real install, and
   says PASS, FAIL or SKIP per engine. Every release runs it on a Mac, a Windows PC and a Linux computer
   (docs/RELEASING.md, step 5b); `test/nat-td1-tool-data.test.ts` checks the same kind of bug in CI.
+- **The browser walkthrough reads every engine correctly**: Antigravity's browser steps, its errors in words
+  instead of "[object Object]", only the errors of this run, and `--instance` on Windows (where it built an address
+  with no port).
 
 ### Known limitations
 

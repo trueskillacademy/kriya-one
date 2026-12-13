@@ -34,7 +34,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **One line to install or update**: `curl -fsSL https://getkriya.in/install-app.sh | bash` (macOS), `irm https://getkriya.in/install-app.ps1 | iex` (Windows), `curl -fsSL https://getkriya.in/install.sh | sh` (Linux). HTTPS from Kriya's release hosts only, checked against the release's `SHA256SUMS` before anything changes; run it again any time.
 - **Safe updates over a running Kriya**: a reply in progress is waited for, Kriya restarts on the new version, and if it doesn't answer the previous version comes back by itself; your data is never touched.
 - **Plain downloads with their checksums** and the one-time steps past the unsigned-app warning (macOS Open Anyway, Windows Run anyway), also shown by the app the first time.
-- **Windows starts reliably**, also on slow PCs, with a clear "Starting Kriya…" note.
+- **Windows starts reliably**, also on slow PCs, with a clear "Starting Kriya…" note, and at sign-in also when your user folder has a non-English letter (for example `C:\Users\José`).
 - **An older Kriya One 0.4 on the same computer is left alone**: the installers and the app say how to move over instead of reusing its folder or port.
 - **Known limitations**: no automatic move from the Docker version (0.4.x): remove it, move its folder aside and sign in again; the apps are not yet signed by Apple or Microsoft; the in-app Update button comes in 0.5.1 (run the one line again to update); no VS Code in the native app yet.
 
