@@ -339,6 +339,11 @@ function Get-KriyaStartupVbsPath([string]$instName) {
   Join-Path $startupDir "$(Get-KriyaTaskName $instName).vbs"
 }
 
+# RC3: Windows Script Host reads a .vbs without a byte-order mark in the ANSI code page: written as UTF-8, a folder with a
+# non-ASCII letter (C:\Users\José) became another path and the launcher started nothing. UTF-16 LE with its BOM is
+# read as Unicode.
+function Get-KriyaVbsEncoding { [Text.UnicodeEncoding]::new($false, $true) }
+
 # WIN8-proven Startup VBScript generator: strips CR/LF/NUL and doubles quotes ("") to prevent VBScript injection.
 function Get-KriyaNativeStartupVbs([string]$cmdLine) {
   $clean = ($cmdLine -replace "[\r\n\0]", '')
@@ -443,7 +448,7 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
     try {
       $wrapperDir = Split-Path -Parent $wrapperPath
       if (-not (Test-Path -LiteralPath $wrapperDir)) { $null = New-Item -ItemType Directory -Force -Path $wrapperDir }
-      [IO.File]::WriteAllText($wrapperPath, (Get-KriyaNativeStartupVbs $runCmd), [Text.UTF8Encoding]::new($false))
+      [IO.File]::WriteAllText($wrapperPath, (Get-KriyaNativeStartupVbs $runCmd), (Get-KriyaVbsEncoding))
       $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $taskCmd 2>&1
       if ($LASTEXITCODE -eq 0) { $schtasksOk = $true } else { $schtasksErr = ($out | Out-String).Trim() }
     } catch {
@@ -464,7 +469,7 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
   $startupDir = Split-Path -Parent $vbsPath
   if (-not (Test-Path -LiteralPath $startupDir)) { $null = New-Item -ItemType Directory -Force -Path $startupDir }
   $vbsContent = Get-KriyaNativeStartupVbs $runCmd
-  [IO.File]::WriteAllText($vbsPath, $vbsContent, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($vbsPath, $vbsContent, (Get-KriyaVbsEncoding))
   Note "schtasks unavailable ($schtasksErr); installed Startup VBScript launcher: $vbsPath (no admin required)"
   return 'StartupVBS'
 }

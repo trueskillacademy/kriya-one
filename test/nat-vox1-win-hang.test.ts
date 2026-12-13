@@ -592,7 +592,8 @@ exit 0
     assert.ok(tr.length <= 261, `${tr.length}: ${tr}`);
     const wrapper = path.join(data, 'assistant', 'kriya-autostart.vbs');
     assert.ok(tr.includes(wrapper) && /wscript\.exe" \/\/B \/\/NoLogo /.test(tr), tr);
-    const vbs = fs.readFileSync(wrapper, 'utf8');
+    // RC3: UTF-16 LE with its BOM (Windows Script Host reads a BOM-less .vbs in the ANSI code page).
+    const vbs = fs.readFileSync(wrapper).subarray(2).toString('utf16le');
     assert.match(vbs, /CreateObject\("WScript\.Shell"\)\.Run ""[^\n]*"" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""[^\n]*kriya-native\.ps1"" supervise -Name assistant -Port 18812/);
     const full = /Run "(.*)", 0, False/.exec(vbs)![1]!.replace(/""/g, '"');
     assert.ok(full.length > 261, `the supervise command itself (${full.length}) would not fit /TR`);
