@@ -65,7 +65,7 @@ export function vscodeBridgeCard() {
     box.setAttribute('data-vscode-install', st ?? '');
     box.replaceChildren(
       h('h2', {}, 'VS Code'),
-      ...source(d, { draw, $m }),
+      ...source(d, { draw, $m }).filter(Boolean),
       h('p', { class: 'muted small' }, d.available ? 'The assistant can drive the VS Code on the canvas: open files, set breakpoints, step through a debug session, walk a diff, run any extension’s command. Every command it runs is in the audit log.' : 'VS Code is not in this installation.'),
       h('label', { class: 'choice' },
         h('input', {

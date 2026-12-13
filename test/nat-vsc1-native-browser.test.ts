@@ -70,6 +70,7 @@ async function settingsCard(ctx: BrowserContext, name: string, state: RegExp) {
   await sleep(400);
   if (SHOTS) await card.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   const st = await card.getAttribute('data-vscode-install');
+  assert.doesNotMatch(await card.innerText(), /\bnull\b|\bundefined\b/, 'no stray null / undefined on the card');
   await page.close();
   return st;
 }
