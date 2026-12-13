@@ -34,6 +34,32 @@
   join to another Kriya present), and checks the checksum, the machine online, a task job on it and the other join
   untouched, then removes the machine. Linux runs it automatically; on a Mac and a Windows PC it lists the steps.
 
+### Update
+
+- **Update Kriya One from inside the app (Mac and Windows).** Settings → System shows when a newer Kriya One is out,
+  with what changed, and an **Update** button that runs the same checked one-line installer inside the app; a chip in
+  the top bar says so too. A desktop window left open while its app was replaced relaunches itself from the new copy,
+  never in the middle of a reply.
+- **After an upgrade the assistant moves to the new build by itself.** The idle main session restarts onto the new
+  version, with its tools; it waits while a reply is under way.
+
+### Windows
+
+- **A frozen Kriya One on Windows is really restarted.** Opening the app or Restart could leave a hung server running
+  (PowerShell was started without a console and quietly did nothing); now the script runs, and the app stops the
+  frozen server itself when needed. `kriya-native.ps1 stop` and `restart` stop the whole tree.
+- **Stopping Kriya One never takes other programs with it.** A stale process id reused by another program is left
+  alone, and a task on another computer is no longer failed by a short reconnect.
+- **Kriya Host on Windows gives an engine job copies of its sign-in files, never links** (engine jobs on Windows stay
+  off by default until checked on real PCs).
+
+### Voice
+
+- **Voice models that suit your computer.** "Auto" now looks at your memory, processor and graphics card and, once, runs
+  a short speed test (a few seconds, never while you are talking) to pick the listening and speaking models; Settings →
+  Voice → How voice runs here says what it picked and why, with **Re-test this computer**. A computer without AVX, or
+  whose engine crashed, is never tested.
+
 ### Code
 
 - **VS Code on the canvas in the native edition.** The Docker edition had VS Code in the browser; the native one now
