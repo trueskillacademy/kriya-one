@@ -342,6 +342,23 @@ function toolSummary(name: string, params: unknown): string {
   return name;
 }
 
+/**
+ * ACT1 · A tool step as the chat's activity, the "stay free" guard and the e2e walkthrough read it. agy runs every MCP
+ * tool through its own `call_mcp_tool` with the real one in {ServerName, ToolName, Arguments}: that is named as Claude
+ * Code and Codex name it (mcp__<server>__<tool>) and worded as the console words it (agyCallWords).
+ */
+function agyToolNamed(name: string, params: unknown): { name: string; summary: string } {
+  if (name !== 'call_mcp_tool') return { name, summary: toolSummary(name, params) };
+  const a = argsOf(params);
+  const server = pick(a, 'ServerName', 'server');
+  const tool = pick(a, 'ToolName', 'tool');
+  if (!server || !tool) return { name, summary: toolSummary(name, params) };
+  const real = `mcp__${server}__${tool}`;
+  // upa's progress/finish/ask_master read as they do under every engine ("Progress: …"); the rest as the console says it.
+  const verb = server === 'upa' && /^(progress|finish|ask_master)$/.test(tool);
+  return { name: real, summary: verb ? toolSummary(real, a.Arguments) : agyCallWords(name, params) };
+}
+
 type Usage = { input_tokens: number; output_tokens: number };
 /** One model call (NAT-AGY1): its prompt as sent (uncached input + cache reads) and what it wrote. */
 export type AgyCall = { input: number; cached: number; output: number };
@@ -420,14 +437,13 @@ export class AgyParser {
           }
         } else if (s.step_type === 'tool') {
           const info = s.tool_info ?? {};
-          const name = String(s.tool_name ?? info.name ?? 'tool');
+          const { name, summary } = agyToolNamed(String(s.tool_name ?? info.name ?? 'tool'), info.parameters);
           const id = `step_${idx}`;
-          const summary = toolSummary(name, info.parameters);
           if (!this.toolsSeen.has(id)) {
             this.toolsSeen.add(id);
             out.push({ kind: 'tool', id, name, summary });
           }
-          if (s.state === 'DONE') out.push({ kind: 'tool_result', id, name, ok: !info.error, summary });
+          if (s.state === 'DONE' || s.state === 'ERROR') out.push({ kind: 'tool_result', id, name, ok: s.state === 'DONE' && !info.error, summary });
         }
         break;
       }
