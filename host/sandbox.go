@@ -73,6 +73,10 @@ type guardPlan struct {
 	// Allowed paths given through a symlink: the path asked for → the real path the plan grants (bubblewrap puts the
 	// link back inside the sandbox so the path asked for still works).
 	Links map[string]string `json:"links,omitempty"`
+	// NAT-HOST5: the programs a job runs as PATH finds them, when that is a symlink (~/.local/bin/node →
+	// ~/.local/node-v24…/bin/node), every link on the way: its path → its target as written. RuntimeRO holds only where
+	// the chain ends, so bubblewrap recreates these links (read-only home) or `#!/usr/bin/env node` finds no node.
+	ProgLinks map[string]string `json:"progLinks,omitempty"`
 	// Docker: always open (no approval since 9 Dec 2026) when the machine has a daemon: its socket (real path) the job
 	// reaches (Landlock: through the guard's bridge).
 	Docker     bool   `json:"docker,omitempty"`
@@ -382,6 +386,40 @@ func runtimeRoots(prog string) []string {
 	return out
 }
 
+// progLinkChain: the symlinks between a program as PATH finds it and its real file, [link, target as written] each
+// (nil for a plain file or one not found). At most 40 hops (the kernel's own limit).
+func progLinkChain(prog string) [][2]string {
+	if prog == "" {
+		return nil
+	}
+	if !filepath.IsAbs(prog) {
+		p, err := exec.LookPath(prog)
+		if err != nil {
+			return nil
+		}
+		prog = p
+	}
+	var out [][2]string
+	cur := filepath.Clean(prog)
+	for i := 0; i < 40; i++ {
+		st, err := os.Lstat(cur)
+		if err != nil || st.Mode()&os.ModeSymlink == 0 {
+			break
+		}
+		t, err := os.Readlink(cur)
+		if err != nil {
+			break
+		}
+		out = append(out, [2]string{cur, t})
+		if filepath.IsAbs(t) {
+			cur = filepath.Clean(t)
+		} else {
+			cur = filepath.Join(filepath.Dir(cur), t)
+		}
+	}
+	return out
+}
+
 // systemRO: the system folders a program needs to run (read-only), where they exist.
 func systemRO() []string {
 	var c []string
@@ -487,6 +525,19 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 			// Never a program's folder that is the home itself, or above it.
 			if !within(h, r) {
 				pl.RuntimeRO = append(pl.RuntimeRO, r)
+			}
+		}
+		// NAT-HOST5: the links that lead there (only the links, not the rest of ~/.local/bin), never one inside a
+		// blocked folder (a link's target stays masked when it is blocked: a link grants nothing).
+		if rs := runtimeRoots(p); len(rs) > 0 {
+			for _, l := range progLinkChain(p) {
+				if isBlocked(l[0], blocked) {
+					break
+				}
+				if pl.ProgLinks == nil {
+					pl.ProgLinks = map[string]string{}
+				}
+				pl.ProgLinks[l[0]] = l[1]
 			}
 		}
 	}

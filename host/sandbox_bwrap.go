@@ -118,9 +118,20 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 				a = append(a, "--symlink", r, p)
 			}
 		}
-		if !homeRO {
-			a = append(a, "--remount-ro", pl.Home)
+	}
+	// NAT-HOST5: a program reached through symlinks outside what is bound (~/.local/bin/node under the home's tmpfs):
+	// the links again, read-only with the home, to the real install bound above (RuntimeRO).
+	if !pl.AllowAll {
+		all := append(append(append(append([]string{}, rw...), ro...), pl.RuntimeRO...), pl.Runtime...)
+		for _, p := range sortedKeys(pl.ProgLinks) {
+			if homeRW && within(p, pl.Home) || contains(all, p) || underAny(p, all) || isBlocked(p, pl.Blocked) {
+				continue
+			}
+			a = append(a, "--symlink", pl.ProgLinks[p], p)
 		}
+	}
+	if !pl.AllowAll && !homeRW && !homeRO {
+		a = append(a, "--remount-ro", pl.Home)
 	}
 	a = append(a, "--setenv", "TMPDIR", pl.Tmp, "--seccomp", strconv.Itoa(sfd), "--")
 	return append(a, argv...)
