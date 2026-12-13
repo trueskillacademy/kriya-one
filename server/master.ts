@@ -726,7 +726,10 @@ async function loop() {
         } catch (e) {
           console.error(`memory log: ${(e as Error).message}`);
         }
-        startProblem = r.sent ? null : startProblemOf(r.reason, r.error);
+        const problem = r.sent ? null : startProblemOf(r.reason, r.error);
+        // NAT-UX7: the chat says so too (once, until it changes), with the way to Settings, never "not running".
+        if (problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY) store.postChat('event', NO_ENGINE_READY, { kind: 'no-engine', error: true });
+        startProblem = problem;
         if (!r.sent) {
           requeue(items);
           // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
@@ -755,6 +758,8 @@ async function loop() {
 /** Why the assistant could not start its turn, for the status (masterView.problem); null when nothing is known. */
 let startProblem: string | null = null;
 export const NO_ENGINE_READY = 'No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts';
+/** Where NO_ENGINE_READY's link goes (web/one/routes.js: Sign-ins → AI accounts, in both Settings modes). */
+export const NO_ENGINE_HREF = '#settings/signins/accounts';
 export function startProblemOf(reason: string | undefined, error: string | undefined): string | null {
   if (reason === 'signed-out' || (error && /not (?:signed|logged) in|sign in (?:again|to)/i.test(error))) return NO_ENGINE_READY;
   return error ? `The assistant can’t start: ${error}` : null;
@@ -984,6 +989,7 @@ export async function masterView(): Promise<SessionView> {
     ...(await masterSession.view()),
     inbox: store.state.inbox.length,
     problem: startProblem,
+    problemHref: startProblem === NO_ENGINE_READY ? NO_ENGINE_HREF : null,
     // The context % (contextPct, from the session) and the level the server compacts at (0: off), with why a compaction
     // over it waits (an approval, a review, an awaited watch, the last one minutes ago), for the top bar's tooltip.
     autoCompactPct: autoCompactLevel(),

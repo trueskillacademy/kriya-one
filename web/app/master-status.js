@@ -92,6 +92,8 @@ export function renderMaster() {
   paintChips(el, [
     ['state', h('span', { class: `pill ${m.status} dot-only`, title: label, role: 'img', 'aria-label': label }, h('span', { class: 'dot' }))],
     ['op', m.op ? h('span', { class: 'pill op' }, h('span', { class: 'dot' }), opLabel(m.op)) : null],
+    // NAT-UX7: no AI engine is ready: the way to sign in, next to the status that says so.
+    ['problem', m.problemHref && label === m.problem ? h('a', { class: 'chip warn link no-engine', href: m.problemHref, title: m.problem }, h('b', {}, 'Sign in to an AI engine')) : null],
     ['inbox', m.inbox ? chip('inbox', `${m.inbox} waiting`, 'messages waiting for the assistant', 'warn') : null],
     ['workers', h('button', { class: `chip link${running ? ' live' : ''}`, title: `${workersTitle()} (open the workers view)`, onclick: () => (setView('workers'), reveal('canvas')) }, h('span', { class: 'k' }, icon('bot')), h('b', {}, `${running}`), h('span', { class: 'k' }, running === 1 ? 'worker' : 'workers'),
       onHost ? h('span', { class: 'k host-count' }, icon('server'), `${onHost} on host`) : null)],

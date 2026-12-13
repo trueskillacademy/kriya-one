@@ -58,6 +58,8 @@ export interface SessionView {
   // Why the assistant can't start (no AI engine signed in, the guard refused it …): what the status says instead of
   // "Not running" while the server itself is fine. Null once a turn starts.
   problem?: string | null;
+  /** NAT-UX7: where `problem`'s link goes (no AI engine ready → Settings → Sign-ins → AI accounts), else null. */
+  problemHref?: string | null;
   // Housekeeping in progress: compacting or clearing the conversation.
   op?: 'compacting' | 'clearing' | 'switching' | null;
   // Auto-compaction (0.4.12, CX1): the context % the server compacts at (0 off, null when the harness reports no

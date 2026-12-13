@@ -30,3 +30,23 @@ test('masterView carries the problem (null while nothing is wrong)', async () =>
   const v = await master.masterView();
   assert.equal(v.problem, null);
 });
+
+test('NAT-UX7: no engine ready → the chat says so once with the way to Settings → Sign-ins (never "Kriya is not running")', () => {
+  assert.equal(master.NO_ENGINE_HREF, '#settings/signins/accounts');
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'master.ts'), 'utf8');
+  assert.match(src, /if \(problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY\) store\.postChat\('event', NO_ENGINE_READY, \{ kind: 'no-engine', error: true \}\);/);
+  assert.match(src, /problemHref: startProblem === NO_ENGINE_READY \? NO_ENGINE_HREF : null/);
+  const chat = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'chat.js'), 'utf8');
+  assert.match(chat, /const NO_ENGINE_HREF = '#settings\/signins\/accounts';/);
+  assert.match(chat, /meta\.kind === 'no-engine'[\s\S]{0,300}h\('a', \{ href: NO_ENGINE_HREF \}, 'Open Settings → Sign-ins'\)/);
+  const bar = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'master-status.js'), 'utf8');
+  assert.match(bar, /\['problem', m\.problemHref && label === m\.problem \? h\('a'/);
+  for (const f of ['web/app/chat.js', 'web/app/master-status.js', 'web/app/status-dot.js', 'server/master.ts']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8'), /Kriya is not running/);
+  }
+});
+
+test('NAT-UX7: masterView has no link while nothing is wrong', async () => {
+  const v = await master.masterView();
+  assert.equal(v.problemHref, null);
+});
