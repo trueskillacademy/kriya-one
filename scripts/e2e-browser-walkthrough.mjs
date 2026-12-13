@@ -17,8 +17,9 @@
 //   node scripts/e2e-browser-walkthrough.mjs --url http://127.0.0.1:8810 --password … --home ~/Kriya/assistant/agent
 //   node scripts/e2e-browser-walkthrough.mjs --list [--instance …]      the plan and the engines' sign-in, changes nothing
 //
-// --instance DIR     a native install's folder (kriya-one.env: UPA_PORT, KRIYA_ONE_PORT, UPA_HOME); the sign-in cookie is
-//                    made from its settings key (<UPA_HOME>/.one/one.json cookieKey) — run it as the install's user
+// --instance DIR     a native install's folder (kriya-one.env: KRIYA_ONE_PORT or UPA_PORT, else 8810; UPA_HOME; CRLF on
+//                    Windows is fine, e.g. --instance %USERPROFILE%\Kriya\assistant); the sign-in cookie is made from
+//                    its settings key (<UPA_HOME>/.one/one.json cookieKey) — run it as the install's user
 // --url, --password  (or KRIYA_URL, KRIYA_PASSWORD) any instance, signed in with its password; --home its agent folder
 // --key KEY          (or KRIYA_SETTINGS_KEY) the settings key instead of the password
 // --timeout S        per engine (default 180)    --yes   no 5 s pause before the conversation is cleared
@@ -33,8 +34,10 @@ import path from 'node:path';
 export const PROMPT = "Open https://example.com in the web browser, click the 'More information' link, and tell me the page title and the first heading.";
 export const ENGINES = ['claude', 'codex', 'agy'];
 export const REPLY_RE = /IANA|Example Domains/i;
-const OPEN_RE = /browser_open/;
-const CLICK_RE = /browser_(act|click)/;
+const OPEN_RE = /^browser_open$/;
+const CLICK_RE = /^browser_(act|click)$/;
+/** The panel port when the install's env file names none: kriya-native.ps1 / kriya-native.sh's default. */
+export const DEFAULT_PORT = 8810;
 
 const argv = process.argv.slice(2);
 const has = (n) => argv.includes(n);
@@ -44,12 +47,13 @@ const arg = (n, d) => {
 };
 const expand = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
 
-/** kriya-one.env → its values (KEY=value, quotes stripped). */
+/** kriya-one.env → its values (KEY=value, quotes stripped, comments skipped). Windows writes it with CRLF
+ *  (kriya-native.ps1); a BOM, if an editor added one, is skipped. */
 export function readEnvFile(file) {
   const out = {};
-  for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
-    const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (m) out[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  for (const l of fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    if (m) out[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, '$2');
   }
   return out;
 }
@@ -57,11 +61,18 @@ export function readEnvFile(file) {
 /** The sign-in cookie's value for a settings key (server/http.ts: HMAC-SHA256(key, "upa-auth")). */
 export const cookieValue = (key) => crypto.createHmac('sha256', key).update('upa-auth').digest('hex');
 
+/** The Kriya web-browser verb of an activity step (browser_open …), or null: every engine names it
+ *  mcp__web-browser__<verb> (Antigravity too, since 0.5.0 RC3: ACT1); agy's older mcp_web-browser_<verb>. Not agy's
+ *  own built-in browser (browser_click_element …) or a web fetch. */
+export function browserVerb(step) {
+  return String(step?.tool ?? '').match(/^mcp__?web-browser__?(browser_[a-z_]+)$/)?.[1] ?? null;
+}
+
 /** Did this turn drive the browser? Its activity steps ({tool, text, ok}) → the checks. */
 export function judgeSteps(steps) {
-  const browser = steps.filter((s) => /browser_/.test(s.tool ?? ''));
+  const browser = steps.filter((s) => browserVerb(s));
   const failed = browser.filter((s) => s.ok === false);
-  return { browser, failed, opened: browser.some((s) => OPEN_RE.test(s.tool) && s.ok !== false), clicked: browser.some((s) => CLICK_RE.test(s.tool) && s.ok !== false) };
+  return { browser, failed, opened: browser.some((s) => OPEN_RE.test(browserVerb(s)) && s.ok !== false), clicked: browser.some((s) => CLICK_RE.test(browserVerb(s)) && s.ok !== false) };
 }
 
 /** Files in the web-browser tool's data folder changed since `since` (ms), browserd.log first. */
@@ -85,17 +96,29 @@ export function toolDataWritten(agentHome, since) {
 
 // ---------------------------------------------------------------- the instance
 
-function resolveTarget() {
-  const inst = expand(arg('--instance', process.env.KRIYA_INSTANCE || ''));
-  let url = arg('--url', process.env.KRIYA_URL || '');
-  let home = expand(arg('--home', process.env.KRIYA_AGENT_HOME || ''));
+const portOf = (v) => {
+  const n = Number.parseInt(String(v ?? '').trim(), 10);
+  return Number.isInteger(n) && n >= 1024 && n <= 65000 ? n : null;
+};
+
+/** Where Kriya is and how to sign in: --instance DIR (its kriya-one.env; the port as kriya-native.ps1 / .sh and the
+ *  desktop app read it: KRIYA_ONE_PORT, UPA_PORT, else 8810), or --url with --password / --key. */
+export function resolveTarget(o = {}) {
+  const inst = expand(o.instance || '');
+  let url = o.url || '';
+  let home = expand(o.home || '');
   let cookiePort = '';
-  let key = arg('--key', process.env.KRIYA_SETTINGS_KEY || '');
+  let key = o.key || '';
   if (inst) {
-    const env = readEnvFile(path.join(inst, 'kriya-one.env'));
-    url ||= `http://127.0.0.1:${env.UPA_PORT || env.KRIYA_ONE_PORT}`;
-    home ||= env.UPA_HOME || path.join(inst, 'agent');
-    cookiePort = env.KRIYA_ONE_PORT || '';
+    let env = {};
+    try {
+      env = readEnvFile(path.join(inst, 'kriya-one.env'));
+    } catch {}
+    const port = portOf(env.KRIYA_ONE_PORT) ?? portOf(env.UPA_PORT) ?? DEFAULT_PORT;
+    const bind = env.KRIYA_ONE_BIND === 'localhost' ? 'localhost' : '127.0.0.1';
+    url ||= `http://${bind}:${port}`;
+    home ||= env.UPA_HOME || env.KRIYA_AGENT_ROOT || path.join(inst, 'agent');
+    cookiePort = String(port);
     if (!key) {
       try {
         key = JSON.parse(fs.readFileSync(path.join(home, '.one', 'one.json'), 'utf8')).cookieKey || '';
@@ -103,8 +126,17 @@ function resolveTarget() {
     }
   }
   if (url && !cookiePort) cookiePort = new URL(url).port;
-  return { url: url.replace(/\/$/, ''), home, key, password: arg('--password', process.env.KRIYA_PASSWORD || ''), cookiePort };
+  return { url: url.replace(/\/$/, ''), home, key, password: o.password || '', cookiePort };
 }
+
+const targetFromArgs = () =>
+  resolveTarget({
+    instance: arg('--instance', process.env.KRIYA_INSTANCE || ''),
+    url: arg('--url', process.env.KRIYA_URL || ''),
+    home: arg('--home', process.env.KRIYA_AGENT_HOME || ''),
+    key: arg('--key', process.env.KRIYA_SETTINGS_KEY || ''),
+    password: arg('--password', process.env.KRIYA_PASSWORD || ''),
+  });
 
 class Kriya {
   constructor(t) {
@@ -184,17 +216,37 @@ async function waitIdle(k, ms) {
   }
 }
 
-/** The engine's own record of a failed tool call (agy/codex steps.jsonl; Claude's transcript), the last few. */
-function engineToolErrors(home, engine) {
+/** An error as words: a string, or an object's message (agy's {type, message}), never "[object Object]". */
+export function errorWords(e) {
+  if (e == null) return '';
+  if (typeof e === 'string') return e;
+  if (typeof e === 'object') return String(e.message ?? e.error ?? e.detail ?? JSON.stringify(e));
+  return String(e);
+}
+
+/** The engine's own record of a failed tool call (agy/codex steps.jsonl), the last few of this turn (events seen at
+ *  or after `since`, ms): an earlier turn's errors are not this run's. agy's MCP calls are named server.tool. */
+export function engineToolErrors(home, engine, since = 0) {
   const out = [];
   try {
     if (engine !== 'claude') {
-      const lines = fs.readFileSync(path.join(home, 'state', 'sessions', 'master', 'steps.jsonl'), 'utf8').trim().split('\n').slice(-400);
+      const lines = fs.readFileSync(path.join(home, 'state', 'sessions', 'master', 'steps.jsonl'), 'utf8').trim().split(/\r?\n/).slice(-2000);
       for (const l of lines) {
-        const e = JSON.parse(l).e;
+        let rec;
+        try {
+          rec = JSON.parse(l);
+        } catch {
+          continue;
+        }
+        if (rec?.k !== 'ev' || !(Number(rec.t) >= since)) continue;
+        const e = rec.e;
         const s = e?.step_update;
-        if (s?.tool_info?.error) out.push(`${s.tool_name ?? s.tool_info.name}: ${String(s.tool_info.error).slice(0, 400)}`);
-        if (e?.event === 'result' && e.result?.status && e.result.status !== 'SUCCESS') out.push(`turn: ${e.result.status} ${String(e.result.error ?? '').slice(0, 300)}`);
+        if (s?.tool_info?.error || (s?.step_type === 'tool' && s?.state === 'ERROR')) {
+          const p = s.tool_info?.parameters ?? {};
+          const name = (s.tool_name ?? s.tool_info?.name) === 'call_mcp_tool' && p.ServerName ? `${p.ServerName}.${p.ToolName}` : (s.tool_name ?? s.tool_info?.name ?? 'tool');
+          out.push(`${name}: ${errorWords(s.tool_info?.error ?? s.tool_info?.output ?? 'failed').slice(0, 400)}`);
+        }
+        if (e?.event === 'result' && e.result?.status && e.result.status !== 'SUCCESS') out.push(`turn: ${e.result.status} ${errorWords(e.result.error).slice(0, 300)}`);
         const item = e?.item ?? e?.msg;
         if (item && /error/i.test(String(item.status ?? item.type ?? '')) && /browser/.test(JSON.stringify(item))) out.push(JSON.stringify(item).slice(0, 400));
       }
@@ -254,10 +306,10 @@ async function runEngine(k, t, engine, timeoutS) {
         .get('/api/master/screen')
         .then((s) => String(s.screen ?? '').split('\n').slice(-80).join('\n'))
         .catch((e) => `(no console: ${e.message})`);
-      if (t.home) r.engineToolErrors = engineToolErrors(t.home, engine);
+      if (t.home) r.engineToolErrors = engineToolErrors(t.home, engine, since);
     }
   } catch (e) {
-    r.errors.push(e.message);
+    r.errors.push(errorWords(e?.message ?? e));
   }
   r.seconds = Math.round((Date.now() - t0) / 1000);
   return r;
@@ -291,7 +343,7 @@ function writeReport(out, report) {
 }
 
 async function main() {
-  const t = resolveTarget();
+  const t = targetFromArgs();
   const list = has('--list');
   const wanted = arg('--engines', ENGINES.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
   const timeoutS = Number(arg('--timeout', '180'));
