@@ -287,7 +287,9 @@ function setCtl(on, tell = true) {
   $('ctl').classList.toggle('on', on);
   $('ctl').textContent = on ? 'Hand back' : 'Take control';
   stage.classList.toggle('controlling', on);
-  if (on) stage.focus();
+  // Focus only on the user's own click: a state restored on load (tell false) has no user activation, and a sandboxed
+  // frame refuses focus() then with a console error (Permissions policy focus-without-user-activation).
+  if (on && (tell || navigator.userActivation?.isActive)) stage.focus();
   if (tell) fetch(api('control'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
   if (tell && window.UPA?.setState) UPA.setState({ user_control: on }).catch(() => {});
 }

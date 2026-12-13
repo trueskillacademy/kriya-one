@@ -167,7 +167,8 @@ await ctx.close();
 const phone2 = await fakeAdbd({ auth: false, video: { w: 270, h: 480, packets, intervalMs: 40, loop: true } });
 void savedPort;
 // The backend dials ANDROID_ADB; the second fake listens elsewhere, so start a second backend for the remaining views.
-app.kill();
+// The first backend gives its port back before the second takes it (EADDRINUSE on a busy machine, NAT-CI1).
+if (app.exitCode === null && app.signalCode === null) await new Promise((r) => (app.once('exit', r), app.kill()));
 const app2 = spawn('node', [path.join(DIR, 'server.mjs')], { env: { ...process.env, PORT: String(appPort), ANDROID_ADB: `127.0.0.1:${phone2.port}`, ANDROID_HELPER_URL: `http://127.0.0.1:${helperPort}`, ANDROID_HELPER_TOKEN: 'x', ANDROID_DEVICE_STATE: tmp, UPA_SERVICE_VISION_LIST: '' }, stdio: ['ignore', 'pipe', 'inherit'] });
 let log2 = '';
 app2.stdout.on('data', (d) => (log2 += d));
