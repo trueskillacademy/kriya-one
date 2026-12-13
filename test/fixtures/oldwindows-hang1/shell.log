@@ -1,0 +1,26 @@
+2026-12-13T06:40:35.105Z KriyaOne 0.5.0 pid 11016 (win32/x64) appRoot=C:\Users\Admin\AppData\Local\Kriya\One\app instance=C:\Users\Admin\Kriya\assistant cwd=C:\Users\Admin\Kriya\assistant
+2026-12-13T06:40:35.743Z boot local: http://127.0.0.1:8810/
+2026-12-13T06:40:36.844Z backend: version 0.5.0 build 0.5.0+e3285d9b8a33.20261213T053719Z pid 3348; this app: version 0.5.0 build 0.5.0+e3285d9b8a33.20261213T053719Z
+2026-12-13T06:46:54.607Z watchdog: the backend (up 418 s) has not answered /healthz for 95 s: restarting it
+2026-12-13T06:46:54.956Z run restart: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 restart -NoWait -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app (cwd C:\Users\Admin\Kriya\assistant)
+2026-12-13T06:46:55.478Z run restart: exit 0
+2026-12-13T06:46:57.493Z waiting 2 s: start command ended (0), supervisor up, server up, logs 971 B
+2026-12-13T06:48:28.073Z start failed: unresponsive (start command code 0)
+2026-12-13T06:50:04.731Z watchdog: the backend (up 608 s) has not answered /healthz for 97 s: restarting it
+2026-12-13T06:50:04.815Z run restart: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 restart -NoWait -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app (cwd C:\Users\Admin\Kriya\assistant)
+2026-12-13T06:50:05.120Z run restart: exit 0
+2026-12-13T06:50:07.139Z waiting 2 s: start command ended (0), supervisor up, server up, logs 971 B
+2026-12-13T06:51:40.098Z KriyaOne 0.5.0 pid 10788 (win32/x64) appRoot=C:\Users\Admin\AppData\Local\Kriya\One\app instance=C:\Users\Admin\Kriya\assistant cwd=C:\Users\Admin\Kriya\assistant
+2026-12-13T06:51:40.477Z boot local: http://127.0.0.1:8810/
+2026-12-13T06:51:47.742Z run start: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 start -NoWait -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app (cwd C:\Users\Admin\Kriya\assistant)
+2026-12-13T06:51:48.064Z run start: exit 0
+2026-12-13T06:51:49.803Z waiting 2 s: start command ended (0), supervisor up, server up, logs 971 B
+2026-12-13T06:53:20.445Z backend: running but not answering /healthz: restarting it (kriya-native restart)
+2026-12-13T06:53:20.450Z run restart: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 restart -NoWait -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app (cwd C:\Users\Admin\Kriya\assistant)
+2026-12-13T06:53:20.778Z run restart: exit 0
+2026-12-13T06:53:22.784Z waiting 2 s: start command ended (0), supervisor up, server up, logs 971 B
+2026-12-13T06:54:53.405Z start failed: unresponsive (start command code 0)
+2026-12-13T06:54:53.409Z dialog: Kriya did not start
+2026-12-13T06:54:53.409Z Kriya is running but not answering, and restarting it did not help.
+2026-12-13T06:54:53.409Z 
+2026-12-13T06:54:53.409Z Nothing answered on http://127.0.0.1:8810/. Logs: C:\Users\Admin\Kriya\assistant\logs\shell.log and C:\Users\Admin\Kriya\assistant\logs\server.log

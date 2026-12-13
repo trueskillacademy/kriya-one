@@ -1,0 +1,9 @@
+2026-12-13T06:39:51.8090549Z [9196] kriya-native.ps1 restart -Name assistant -Data C:\Users\Admin\Kriya -AppRoot  -NoWait (user Admin, PowerShell 5.1.19041.6456)
+2026-12-13T06:39:51.9989499Z [9196] kriya-native.ps1 stop -Name assistant -Data C:\Users\Admin\Kriya -AppRoot  -NoWait (user Admin, PowerShell 5.1.19041.6456)
+2026-12-13T06:39:53.3507291Z [7312] supervisor: node (pid 8492) exited with code 0 after 2470 s
+2026-12-13T06:39:53.5214926Z [9196] stopped native instance assistant
+2026-12-13T06:39:53.5436221Z [9196] kriya-native.ps1 start -Name assistant -Data C:\Users\Admin\Kriya -AppRoot  -NoWait (user Admin, PowerShell 5.1.19041.6456)
+2026-12-13T06:39:54.1697803Z [9196] start: launched supervisor (pid 8396): C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 supervise -Name assistant -Port 8810 -Bind 127.0.0.1 -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app
+2026-12-13T06:39:54.1803841Z [9196] Kriya One Native "assistant" is starting (supervisor pid 8396): http://127.0.0.1:8810 (logs: C:\Users\Admin\Kriya\assistant\logs\server.log)
+2026-12-13T06:39:55.6491107Z [8396] kriya-native.ps1 supervise -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app  (user Admin, PowerShell 5.1.19041.6456)
+2026-12-13T06:39:56.5098683Z [8396] supervisor: started node (pid 3348): C:\Users\Admin\AppData\Local\Kriya\One\runtime\node\node.exe C:\Users\Admin\AppData\Local\Kriya\One\app\scripts\native-start.mjs --name assistant --port 8810 --bind 127.0.0.1 --data C:\Users\Admin\Kriya
