@@ -14,7 +14,8 @@ import { tmpDir } from './harness.ts';
 // the real sh and curl against a fake Kriya One (no /host/bin) and a fake Kriya portal (/host/<v>/…, SHA256SUMS,
 // latest.json), for every platform (a fake uname), with a fake kriya-host that logs what it is asked to do.
 
-const VERSION = '0.5.0';
+// This Kriya One's own version: the Kriya Host version its scripts ask the portal for first.
+const VERSION: string = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')).version;
 const PLATFORMS = [
   ['linux', 'amd64', 'x86_64', 'Linux'],
   ['linux', 'arm64', 'aarch64', 'Linux'],
