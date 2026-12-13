@@ -59,6 +59,8 @@ Options:
   --no-node-modules   Omit node_modules from Contents/Resources/kriya (fast test builds)
   --no-tar            Skip writing Kriya-One-<ver>-<arch>-unsigned.app.tar.gz
   --no-dmg            Skip writing .dmg even when running on macOS
+  --no-package-check  Skip NAT-PKG1's check of the bundle (scripts/package-check.mjs --boot: on by default when
+                      node_modules are bundled)
   --flavor F          release (default) or lab: Kriya One Lab, side by side with Kriya One (see the header)
   -h, --help          Show this help
 EOF
@@ -707,6 +709,7 @@ main() {
   INCLUDE_NM=1
   MAKE_TAR=1
   MAKE_DMG=1
+  PACKAGE_CHECK=1
   HOST_OS="${KRIYA_PACKAGE_OS:-$(uname -s)}"
   FLAVOR="${KRIYA_BUILD_FLAVOR:-release}"
 
@@ -723,6 +726,7 @@ main() {
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-tar) MAKE_TAR=0; shift ;;
       --no-dmg) MAKE_DMG=0; shift ;;
+      --no-package-check) PACKAGE_CHECK=0; shift ;;
       --flavor) [ $# -ge 2 ] || die "--flavor needs release or lab"; FLAVOR="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
@@ -782,6 +786,10 @@ main() {
     cp -R "$REPO/$_dir" "$app_root/$_dir"
   done
   rm -rf "$app_root"/tools/*/state
+  # NAT-PKG1: Settings → Machines → Add machine serves host/install/install.sh and .ps1 from the app (server/hosts/config.ts
+  # hostScripts). 0.5.0's bundle left them out: /host/install.sh answered 500 (scripts/package-check.mjs catches it).
+  mkdir -p "$app_root/host"
+  cp -R "$REPO/host/install" "$app_root/host/install"
 
   for _f in package.json package-lock.json VERSION LICENSE NOTICE THIRD_PARTY_LICENSES.md README.md; do
     [ -f "$REPO/$_f" ] || continue
@@ -841,6 +849,14 @@ EOF
   [ "$BUNDLE_ELECTRON" = 1 ] || _hooks_opt=--allow-no-electron
   node "$REPO/scripts/release-no-test-hooks.mjs" --expect "$FLAVOR" ${_hooks_opt:+"$_hooks_opt"} "$app_dir" ||
     die "release-no-test-hooks failed for the $FLAVOR flavour: $app_dir"
+  # NAT-PKG1: the bundle's server, started on its own (a temp HOME, a free port pair), serves every route of
+  # scripts/package-manifest.json: Add machine's install scripts and a Kriya Host per os/arch (or their portal
+  # fallback), the help, the vendored files. --binaries none: the build doesn't download from the portal.
+  if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
+    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
+      die "the package check failed for $app_dir: $OUT_DIR/package-check-$FLAVOR/package-check.md"
+    note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-$FLAVOR/package-check.md)"
+  fi
   note "Verified bundle: $app_dir"
 
   # Changing Info.plist and the executable's name breaks Electron's own signature: re-sign ad hoc so Apple silicon runs it.

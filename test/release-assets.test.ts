@@ -64,7 +64,9 @@ test('sources tarball: no tag yet is HEAD (the tag goes on HEAD); a tag on anoth
 test('release.mjs: the sources tarball is a Release asset and has its line in SHA256SUMS', () => {
   const src = fs.readFileSync(path.join(REPO, 'scripts/release.mjs'), 'utf8');
   assert.match(src, /import \{ sourceArchive \} from '\.\/release-source\.mjs'/);
-  assert.match(src, /const names = \[\.\.\.assets, \.\.\.bundles, source\.name, 'latest\.json', \.\.\.sboms\]/);
+  // CHANGELOG.md too: every file of the Release is in SHA256SUMS (NAT-PKG1's --release check).
+  assert.match(src, /const names = \[\.\.\.assets, \.\.\.bundles, source\.name, 'latest\.json', 'CHANGELOG\.md', \.\.\.sboms\]/);
+  assert.match(src, /scripts\/package-check\.mjs'\), \.\.\.args\]/, 'the package check runs in the release');
   assert.doesNotMatch(src, /docker|ghcr|build-arch|layer-scan|imagetools/i, 'no image step in the release');
   const doc = fs.readFileSync(path.join(REPO, 'docs/RELEASING.md'), 'utf8');
   assert.match(doc, /kriya-one-X\.Y\.Z-source\.tar\.gz/);

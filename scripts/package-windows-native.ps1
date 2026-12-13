@@ -120,7 +120,8 @@ $cmdWrapper = @(
 [IO.File]::WriteAllText((Join-Path $StageBin 'kriya-one-native.cmd'), ($cmdWrapper + "`r`n"), [Text.UTF8Encoding]::new($false))
 
 # ---------------------------------------------------------------- 3. Stage Kriya One application files
-$appDirs = @('server', 'web', 'bin', 'tools', 'scripts', 'templates', 'brands', 'deploy\one')
+# NAT-PKG1: host\install (Add machine's install.sh / install.ps1, served at /host/: server/hosts/config.ts hostScripts).
+$appDirs = @('server', 'web', 'bin', 'tools', 'scripts', 'templates', 'brands', 'deploy\one', 'host\install')
 $appFiles = @('package.json', 'package-lock.json', 'VERSION', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md', 'README.md')
 
 foreach ($d in $appDirs) {
@@ -157,6 +158,15 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "npm ci --omit=dev failed ($LASTEXITCODE)" }
 } finally {
   Pop-Location
+}
+
+# NAT-PKG1: the staged app's server, started on its own (a temp HOME, a free port pair), serves every route of
+# scripts/package-manifest.json: Add machine's install scripts and a Kriya Host per os/arch (or their portal fallback),
+# the help, the vendored files. --binaries none: the build doesn't download from the portal.
+if (-not $env:KRIYA_NO_PACKAGE_CHECK) {
+  Write-Host "+ Package check (scripts/package-check.mjs --boot)..."
+  & node (Join-Path $RepoRoot 'scripts\package-check.mjs') --boot $StageApp --binaries none --out (Join-Path $OutDir "package-check-$Flavor") | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "the package check failed for $StageApp ($(Join-Path $OutDir "package-check-$Flavor\package-check.md"))" }
 }
 
 # V2 core size gate: assert neither onnxruntime-node nor audiocpp_server is bundled in core installer.
