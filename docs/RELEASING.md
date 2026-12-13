@@ -46,6 +46,7 @@ own no-reply form for maintainer commits made on its behalf: `True Skill Academy
 | 4. Assets | `npm run release` (`-- --dry-run` first) | checks (versions agree, the CHANGELOG section, a clean tree, release-identity, `scripts/arch-map.mjs --check`, the release notes, no placeholder pins), then `scripts/portal-stage.mjs` → `dist/portal/`; `scripts/arch-map.mjs` → `dist/architecture/`; `dist/release/`: install.sh, install.ps1, kriya-native.sh, kriya-native.ps1, the native bundles, CHANGELOG.md, the app `kriya-one-X.Y.Z-source.tar.gz`, `latest.json` and SHA256SUMS. The app is `git archive` of the tag vX.Y.Z (`kriya-one-X.Y.Z/` inside, gzipped by git: the same tag gives the same bytes; without the tag yet, of HEAD, the commit it goes on; a tag on another commit stops the release; `scripts/release-source.mjs`). `latest.json` is the release manifest the installers and Settings → Updates read: the version, the revision, the notes and, per platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`), the archive's URL, SHA-256 and size. `--git-tag` adds the local tag first. `--sbom` (needs syft) adds the source SBOMs (`scripts/sbom.sh`, docs/SECURITY-SUPPLY-CHAIN.md). |
 | 5. Throwaway checks | from the release commit: `sh deploy/one/install.sh --name relcheck --port 8850` (a checkout installs itself, nothing is downloaded), setup and a chat; Windows: `install.ps1 -Name relcheck` | the native guard on (Settings → Security), a real chat turn (below). Remove each throwaway afterwards: `--uninstall --purge`. |
 | 5b. Browser walkthrough (**mandatory**, real devices) | on a real Mac, Windows PC and Linux computer, each with the release installed: `node scripts/e2e-browser-walkthrough.mjs --instance <install folder> --out <report dir>` | for **every master engine signed in there** (Claude Code, Codex, Antigravity): the assistant opens example.com in the web browser, clicks a link and names the page. Below, "The browser walkthrough". A FAIL stops the release; a SKIP (engine not signed in) is said in the report. |
+| 5c. Add machine, end to end (**mandatory**; Linux in the default run, Mac and Windows by hand on real devices) | on the throwaway of step 5, as its user: `node scripts/e2e-add-machine.mjs --instance ~/Kriya/relcheck --out <report dir>` (Mac/Windows: `--list` prints the steps) | below, "Add machine, end to end". A FAIL stops the release. |
 | 6. **(publish)** Tag and GitHub Release | `git push origin main vX.Y.Z`; `gh release create vX.Y.Z --title "Kriya One X.Y.Z" --notes-file dist/release-notes/github.md dist/release/*` (the plain-words highlights, then the CHANGELOG section folded), with `latest.json` uploaded last: installed Kriya Ones update from it | its assets include Kriya One's own sources, `kriya-one-X.Y.Z-source.tar.gz`, checked by SHA256SUMS. A pre-release is marked as one and never becomes `releases/latest`. |
 | 7. **(publish)** Portal | in the portal checkout: `scripts/portal.sh fetch vX.Y.Z` (from the GitHub Release) or `scripts/portal.sh stage` (from this checkout: install.sh, install.ps1 and the CHANGELOG), `scripts/portal.sh host` (Kriya Host's launchers and binaries) and `scripts/portal.sh arch` (the architecture map of this version → the portal's `site/docs/architecture/index.html`, committed in the portal with the release's docs) and `scripts/portal.sh notes` (docs/WHATS-NEW.md → the portal's `releases/WHATS-NEW.md`, committed there: `/releases/` and the home page's "New" strip are built from it and the staged CHANGELOG); then the portal's `./build.sh` (checks every checksum, and fails when the CHANGELOG has a version the notes don't) and `./deploy.sh` | `PORTAL_DIR` defaults to `../kriya-portal`. The map is made from this checkout (`scripts/arch-map.mjs`, its VERSION): run `arch` from the release commit, so `/docs/architecture/` says the version that is published. |
 | 8. Live checks | on throwaways: a fresh install from the portal (`curl -fsSL https://getkriya.in/install.sh \| sh -s -- --name relcheck --port 8850`, its install.sh checked against SHA256SUMS), setup without a code, sign-in, a chat turn; an install of the previous native release (`--version <previous>`) updated through Settings → Updates keeps its data, password and setup | uninstall every throwaway with `--purge` at the end, and say each result in the release report. |
@@ -92,6 +93,32 @@ release report.
 - The deterministic side of the same bug class runs in CI on every commit: `test/nat-td1-tool-data.test.ts` checks
   that each Kriya tool, started the way sessions start it, can write `tool-data/<slug>` for every engine's guard plan
   on darwin, linux and win32 (live under the real Seatbelt guard on a Mac), and that the engine still can't read it.
+
+### Add machine, end to end
+
+0.5.0 shipped with Settings → Devices → Machines → Add machine broken on every native install: the join command's
+download of Kriya Host 404'd (only the old Docker image had the programs to hand out), and on a computer already joined
+to another Kriya the installer would have taken over that join. No release step ran the command the card prints.
+`scripts/e2e-add-machine.mjs` is that step. Against a running install, on the same computer, it twice (a scratch home
+with no Kriya Host; a scratch home whose `~/.kriya-host` is joined to another, fake Kriya) opens the Machines card in
+Chromium, clicks **Get a join code**, takes the Linux/macOS command **exactly as the card prints it** and runs it with
+`sh` (HOME = the scratch folder; `systemctl` faked so no real login service is touched; its own tmux
+socket). PASS when: the download worked (from the Kriya portal with `checksum OK`, or from the install's own
+downloads), kriya-host joined, the machine shows online in Machines, a one-line task job on it ends `done`, and in the
+second run the other `~/.kriya-host` is byte for byte untouched and the new join lives in `~/.kriya-host-<host>-<port>`.
+It then removes the machine, stops that kriya-host and deletes the scratch folder (`--keep` keeps it), and puts back
+"Ask me before each host worker" and "Keep Kriya Host up to date", which it turns off for the run. Attach its
+`e2e-add-machine-<time>.md` to the release report.
+
+- **Linux: in the default run** (the throwaway install of step 5).
+- **macOS and Windows, real devices, by hand** (a LaunchAgent or logon task can't be kept apart from the computer's own
+  as safely as a systemd unit): `node scripts/e2e-add-machine.mjs --list --instance <install folder>` prints the
+  steps: the card's command (Windows: its PowerShell one) with `HOME` (Windows: `$env:USERPROFILE`) pointed at an empty
+  folder, then once more with a `.kriya-host/config.json` joined to another address in it; check `checksum OK`, the
+  machine online, a task job `done`, the other folder untouched; remove the machines and delete the folders.
+- The deterministic side runs in CI on every commit: `test/nat-host3-install.test.ts` runs the served `install.sh`
+  for linux and darwin × amd64 and arm64 against a fake Kriya One and portal (checksum, refusals, the folder choice),
+  and `install.ps1` the same way in PowerShell when a PowerShell image is there.
 
 ## Release notes: one source, four places
 
