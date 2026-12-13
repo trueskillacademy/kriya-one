@@ -77,6 +77,23 @@ To keep both, install 0.5 under another name on Linux: `curl -fsSL https://getkr
 | macOS · Intel | `Kriya-One-0.5.0-x64-unsigned.dmg` | *(from SHA256SUMS)* |
 | Windows 10/11 · 64-bit | `KriyaOne-Setup-0.5.0-x64-unsigned.exe` | *(from SHA256SUMS)* |
 | Linux | `install.sh` (above) | *(from SHA256SUMS)* |
+| Linux desktop app · x86-64 / ARM64 | `Kriya-One-<version>-linux-<x64\|arm64>.AppImage` or `kriya-one_<version>_<amd64\|arm64>.deb` | *(from SHA256SUMS)* |
+
+### Linux: the desktop app (AppImage or .deb)
+
+The same app as on Mac and Windows: its own window, Kriya One in your app menu, and at first start the choice
+between **Run Kriya on this computer** and **Connect to a Kriya server**. On this computer it runs Kriya in the
+background as a systemd user service, so your assistant starts when you log in, also with the window closed.
+
+- **One line:** `install.sh` offers the app when you run it on a desktop (`--app` installs it without asking,
+  `--no-app` never asks). It goes to `~/.local/share/kriya-one/Kriya-One.AppImage`, no administrator needed.
+- **AppImage:** `chmod +x Kriya-One-*.AppImage`, then open it. It adds itself to your app menu.
+- **Debian / Ubuntu:** `sudo apt install ./kriya-one_*.deb` (into `/opt/kriya-one`; on Ubuntu 24.04 and later it
+  also does the one-time sandbox step below). Remove it with `sudo apt remove kriya-one`.
+
+On Ubuntu 24.04 and later an AppImage can't use Chromium's own sandbox for its window (the same AppArmor rule as
+below); it then starts with `--no-sandbox` for the window only and says so in its log. Your assistant's own sandbox
+is the one below, and is never skipped. The .deb ships a profile for its window, so it keeps both.
 
 Kriya One isn't signed by Apple or Microsoft yet, so the first time you open it your computer warns you. This is
 expected. Here is how to get past it once.
@@ -147,7 +164,8 @@ and on a default Ubuntu desktop Kriya can't chat until this is allowed for Kriya
 sudo sh ~/Kriya/app/current/deploy/one/kriya-native.sh sandbox-enable
 ```
 
-(Kriya's setup page and **Settings → Safety Shield → Command fence** show this command with the exact path of your
+With the desktop app's `.deb`, installing the package already does this (it runs as root anyway); the command is
+for the one-line install and the AppImage. (Kriya's setup page and **Settings → Safety Shield → Command fence** show this command with the exact path of your
 install, and a **Check again** button.) It:
 
 1. copies the system's `/usr/bin/bwrap` to **`/usr/local/libexec/kriya-one/bwrap`**, owned by root (only the
@@ -182,6 +200,13 @@ put something else there (Kriya ignores the copy if it is not root-owned).
 The trade-off: the copy does not update when `apt` updates bubblewrap. Run `sandbox-enable` again after a bubblewrap
 update to refresh it. bubblewrap is LGPL-2.0-or-later; Kriya does not ship it, the copy is made on your computer
 from your distribution's package.
+
+### Check it on a default Ubuntu desktop
+
+`scripts/verify-lnx1-ubuntu.sh` (in the source, or `~/Kriya/app/current/scripts/`) runs the whole check as you: the
+restriction, the command Kriya prints, `sandbox-enable` (it asks for your password), Kriya's copy and profile, a real
+sandbox start as you, and that the system's bwrap stays restricted. `--disable-after` also checks the way back;
+`--no-sudo` only looks. It prints PASS/FAIL lines and writes a log next to where you run it.
 
 ### Check, and remove
 

@@ -131,6 +131,8 @@ test('package-linux-native.sh: pinned Electron + AppImage runtime, the layout re
   assert.match(src, /write_build_id "\$app_root\/BUILD_ID"/);
   assert.match(src, /chmod 4755 \/opt\/kriya-one\/chrome-sandbox/);
   assert.match(src, /KRIYA_ALLOW_CROSS_ARCH/);
+  // NAT-LNX1b: installing the .deb (root already) does the one-time sandbox step, only where Ubuntu restricts userns.
+  assert.match(src, /apparmor_restrict_unprivileged_userns 2>\/dev\/null\)" = 1 \] && \[ -x \/usr\/bin\/bwrap \]; then\n\s+sh \/opt\/kriya-one\/resources\/kriya\/deploy\/one\/kriya-native\.sh sandbox-enable \|\|/);
   assert.equal(spawnSync('bash', ['-n', path.join(REPO, 'scripts', 'package-linux-native.sh')]).status, 0);
 });
 

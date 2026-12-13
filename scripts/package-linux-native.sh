@@ -240,6 +240,14 @@ PROFILE
       apparmor_parser -r -T -W /etc/apparmor.d/kriya-one >/dev/null 2>&1 || true
     fi
   fi
+  # NAT-LNX1b: Kriya's own sandbox (bubblewrap) on Ubuntu 24.04+: the same one-time step the setup page shows
+  # (sudo sh …/kriya-native.sh sandbox-enable), done here because installing the package already runs as root.
+  # It allows only Kriya's root-owned bwrap copy; nothing else is opened. Not removed with the package: a Kriya
+  # installed with the one-line installer uses the same copy (sandbox-disable removes it).
+  if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && [ -x /usr/bin/bwrap ]; then
+    sh /opt/kriya-one/resources/kriya/deploy/one/kriya-native.sh sandbox-enable ||
+      echo "Kriya One: its sandbox needs one more step: sudo sh /opt/kriya-one/resources/kriya/deploy/one/kriya-native.sh sandbox-enable" >&2
+  fi
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
   command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
