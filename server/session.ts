@@ -514,7 +514,10 @@ export class Session {
       const cmd = `${this.startPrefix()}${guard.wrapArgv(args).map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
       await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, path.join(this.dir, 'env'));
     }
-    store.update(() => (rec.configHash = hash));
+    store.update(() => {
+      rec.configHash = hash;
+      rec.build = config.build; // NAT-UPG5
+    });
     this.startedAt = Date.now();
     return { restarted: true };
   }

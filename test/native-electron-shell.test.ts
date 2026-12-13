@@ -90,8 +90,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs;
     // NAT-UPG2 the check of a backend left running by an upgrade (identity, process, turn wait, restart): ~290 lines
     // NAT-INST1 the first-launch tip (blockedReason, quarantineTip, tellUnsigned): ~50 lines; the RC's 0.4 check
-    // (oldInstance) ~20; NAT-VOX1 the restart of a backend that runs but does not answer (on open, the watchdog): ~110
-    assert.ok(loc < 1810, `the shell stays thin (${loc} lines)`);
+    // (oldInstance) ~20; NAT-VOX1 the restart of a backend that runs but does not answer (on open, the watchdog): ~110;
+    // NAT-HANG1 the Windows spawn without DETACHED_PROCESS, the "ran" check and the shell killing the frozen server on the port itself: ~55
+    assert.ok(loc < 1865, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {

@@ -156,6 +156,47 @@ export function backendCommand(action, { platform = process.platform, appRoot, l
   return [node.bin, [path.join(appRoot, 'scripts', 'native-start.mjs'), '--name', inst.name, '--port', String(port || DEFAULT_PORT), '--data', inst.dataDir], node.env];
 }
 
+// NAT-HANG1 (oldwindows RC2/RC3): every kriya-native.ps1 the shell ran (start on open, restart by the watchdog) ended
+// "exit 0" in ~0.3 s with no line in kriya-native.log. detached: true is DETACHED_PROCESS on Windows: powershell.exe
+// gets no console at all and quits before it reads the script (windowsHide's CREATE_NO_WINDOW is ignored with it).
+// On Windows the script runs attached and hidden; the supervisor it launches (Start-Process) outlives the shell anyway.
+export function backendSpawnOptions(action, platform = process.platform) {
+  return { windowsHide: true, detached: platform !== 'win32' && action !== 'stop' };
+}
+
+/** NAT-HANG1: kriya-native.ps1 prints this first; a Windows "exit 0" without it is a script that never ran. */
+export const RAN_MARK = /^kriya-native: ran (install|start|supervise|stop|restart|recover|uninstall)\b/m;
+export const scriptDidNotRun = ({ platform = process.platform, code, out = '', file = '' }) =>
+  platform === 'win32' && code === 0 && /powershell(\.exe)?$/i.test(file) && !RAN_MARK.test(String(out));
+
+/** Listening pids on 127.0.0.1/0.0.0.0:<port> from `netstat -ano -p TCP` (Windows). */
+export function netstatListeners(text, port) {
+  const pids = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)$/i);
+    if (m && Number(m[1]) === Number(port) && Number(m[2]) > 0) pids.add(Number(m[2]));
+  }
+  return [...pids];
+}
+
+/**
+ * NAT-HANG1: the shell's own last resort when the script did not run: kill the frozen server, the node.exe (or
+ * kriya-win-guard.exe) that holds Kriya's port; its supervisor then starts a new one. Never a pid file's pid (it may
+ * have been given to another program since) and never taskkill /T (it follows parent ids, which reuse makes wrong:
+ * NAT-HOST2). Returns the pids it killed.
+ */
+export function killFrozenServer({ port, platform = process.platform, exec = defaultExec } = {}) {
+  if (platform !== 'win32' || !port) return [];
+  const killed = [];
+  for (const p of netstatListeners(exec('netstat.exe', ['-ano', '-p', 'TCP']), port)) {
+    const image = (exec('tasklist.exe', ['/FI', `PID eq ${p}`, '/FO', 'CSV', '/NH']).match(/^"([^"]+)"/m) || [])[1] || '';
+    if (!/^(node|kriya-win-guard)\.exe$/i.test(image)) continue;
+    exec('taskkill.exe', ['/PID', String(p), '/F']);
+    killed.push(p);
+  }
+  return killed;
+}
+
 // ---------------------------------------------------------------- remote URLs & persistent shell-config.json (NAT-REMOTE1)
 
 /** Strictly validate and normalize a remote Kriya server URL (http: or https:, no embedded credentials). */

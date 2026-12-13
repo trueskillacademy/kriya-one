@@ -48,6 +48,8 @@ type jobSpec struct {
 	ExitFile string `json:"exitFile,omitempty"`
 	AuthFile string `json:"authFile,omitempty"`
 	AuthLink string `json:"authLink,omitempty"`
+	// NAT-HOST4 (Windows): files copied into the job instead of linked; a newer copy goes back after the turn.
+	Copies []fileCopy `json:"copies,omitempty"`
 	// EndAfter: the final event's marker in Stdout (Qwen Code's `"type":"result"`). A CLI still up LingerS seconds after
 	// it (Qwen Code 0.29.4 waits ~45 s for its HTTP MCP client to close) is ended, and the turn counts as that event says.
 	EndAfter string `json:"endAfter,omitempty"`
@@ -322,6 +324,7 @@ func endEngine(sp jobSpec, code int, why string) {
 	if sp.AuthFile != "" && sp.AuthLink != "" {
 		codexAuthBack(sp.AuthFile, sp.AuthLink)
 	}
+	syncCopiesBack(sp.Copies)
 	if sp.Stdin != "" {
 		_ = os.Remove(sp.Stdin)
 	}
@@ -370,6 +373,9 @@ func readCtl(job string) (*jobCtl, error) {
 
 var errNoJob = errors.New("no such job session")
 
+// jobCallTimeout: how long one request to a job's supervisor may take (the tests shorten it).
+var jobCallTimeout = 20 * time.Second
+
 // jobCall: one request to the job's supervisor; errNoJob when there is none (never started, ended, or gone).
 func jobCall(job string, r jobReq) (map[string]any, error) {
 	c, err := readCtl(job)
@@ -381,7 +387,7 @@ func jobCall(job string, r jobReq) (map[string]any, error) {
 		return nil, errNoJob
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(jobCallTimeout))
 	r.Token = c.Token
 	b, _ := json.Marshal(r)
 	if _, err := conn.Write(append(b, '\n')); err != nil {

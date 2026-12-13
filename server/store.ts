@@ -36,6 +36,8 @@ export interface SessionRecord {
   // Codex (codex.ts): the thread the next turn resumes; Antigravity (agy.ts): its conversation id. None before the
   // first turn and after a compaction.
   threadId?: string | null;
+  // NAT-UPG5: the build (config.build) that started the running session; another build restarts it between turns.
+  build?: string | null;
 }
 
 export interface CanvasVersion {

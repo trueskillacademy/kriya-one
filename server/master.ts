@@ -27,6 +27,7 @@ import { NOT_SIGNED_IN } from './screen.ts';
 /** A local model needs no sign-in: Claude Code saying "log in" there means the endpoint refused its key. */
 const LOCAL_REFUSED = 'The local model refused the request (Claude Code asked to log in): check its address and API key in Settings → Models & services, then Test it. No Claude sign-in is needed on a local model';
 import { Session, type SessionSpec } from './session.ts';
+import { restartForNewBuild } from './buildrestart.ts';
 import { atomicWrite, store, type InboxItem } from './store.ts';
 import { listTools, mcpServersFor } from './tools.ts';
 import { earlySay, splitSay } from './voice.ts';
@@ -665,6 +666,13 @@ let harnessSwitch: { from: MasterHarness; to: MasterHarness } | null = null;
 type MasterHarness = typeof config.masterHarness;
 // startMaster ran: from then on an engine change waits for the loop (syncMasterConfig).
 let started = false;
+// NAT-UPG5: until the session is known to run this server's build, the loop looks between turns (logged once).
+let buildLook = true;
+let buildWaitSaid = false;
+const buildLog = (l: string) => {
+  if (!/once it is idle/.test(l) || !buildWaitSaid) console.log(l);
+  if (/once it is idle/.test(l)) buildWaitSaid = true;
+};
 
 async function loop() {
   if (running) return;
@@ -679,6 +687,15 @@ async function loop() {
       if (harnessSwitch) {
         await runHarnessSwitch();
         continue;
+      }
+      // NAT-UPG5: an upgrade left the session (and its tool MCPs) on the old build: restart it now, between turns.
+      if (buildLook && agentsOn() && masterSession instanceof Session) {
+        const a = await restartForNewBuild(masterSession, config.build, buildLog);
+        if (a !== 'wait') buildLook = false;
+        if (a === 'restart') {
+          warm = false;
+          continue;
+        }
       }
       // Between turns, so at the end of every turn and before the next inbox item is delivered: compact by itself when
       // the context is over the threshold (autocompact.ts); the waiting items stay in the inbox until it is done.
@@ -1212,6 +1229,8 @@ export function startMaster() {
   if (agentsOn()) startAutoCompact(autoHooks);
   // A model switch held by an approval, a review or an awaited watch: look again every 30 s.
   setInterval(() => pendingSwitch && kickMaster(), RETRY_MS).unref();
+  // NAT-UPG5: a session busy at start (a turn, a question to the user) is looked at again until it is idle.
+  setInterval(() => buildLook && kickMaster(), RETRY_MS).unref();
   setInterval(publishView, 1500).unref();
   // A machine joined or removed (Kriya Host's own module, no event here) or anything else without a setupChanged():
   // the setup is looked at every 10 s too; the instructions are written only when it changed (cheap file reads).

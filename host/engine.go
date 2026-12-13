@@ -75,9 +75,12 @@ func endpointArg(a map[string]any) (*engineEndpoint, error) {
 	return e, nil
 }
 
-// engineJobs: whether this machine runs engine jobs (not on Windows yet: agy's own HOME is a tree of symlinks, and
-// Codex's sign-in a linked file, which Windows allows only with Developer Mode or as an administrator).
-func engineJobs() bool { return runtime.GOOS != "windows" }
+// engineJobs: whether this machine runs engine jobs. On Windows the job's HOME has no link any more (NAT-HOST4,
+// nolinks.go: copies + sync-back), but Codex and agy jobs there wait for the real-device check: until then only with
+// KRIYA_HOST_WINDOWS_ENGINE_JOBS=1 (the verify script on a test PC sets it).
+func engineJobs() bool {
+	return runtime.GOOS != "windows" || os.Getenv("KRIYA_HOST_WINDOWS_ENGINE_JOBS") == "1"
+}
 
 const engineWindows = "Codex and Antigravity host workers don't run on Windows machines yet; use Claude Code (harness claude) or a task job there"
 
@@ -251,6 +254,14 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		auth := filepath.Join(codexAuthDir(), "auth.json")
 		link := filepath.Join(ch, "auth.json")
 		_ = os.Remove(link)
+		if engineNoLinks {
+			// NAT-HOST4: a copy, and a refreshed sign-in back after the turn (only while the real one is there).
+			if !copyFileIn(auth, link) && !nonEmptyFile(link) {
+				return nil, errors.New("can't copy Codex's sign-in into the job")
+			}
+			sp.Copies = append(sp.Copies, fileCopy{Real: auth, Copy: link})
+			break
+		}
 		if err := os.Symlink(auth, link); err != nil {
 			return nil, fmt.Errorf("can't link Codex's sign-in into the job: %v", err)
 		}
@@ -307,11 +318,16 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		_ = os.Chmod(h, 0o700)
 		real := home()
 		_ = os.MkdirAll(filepath.Join(real, ".gemini", "antigravity-cli"), 0o700)
-		if err := linkEntries(real, h, map[string]bool{".gemini": true}); err != nil {
-			return nil, err
-		}
-		if err := linkEntries(filepath.Join(real, ".gemini"), filepath.Join(h, ".gemini"), map[string]bool{"config": true, "GEMINI.md": true, "AGENTS.md": true}); err != nil {
-			return nil, err
+		if engineNoLinks {
+			// NAT-HOST4: copies of what agy needs, never a link (the guarded agy can't cross one on Windows).
+			sp.Copies = append(sp.Copies, copyAgyHome(real, h)...)
+		} else {
+			if err := linkEntries(real, h, map[string]bool{".gemini": true}); err != nil {
+				return nil, err
+			}
+			if err := linkEntries(filepath.Join(real, ".gemini"), filepath.Join(h, ".gemini"), map[string]bool{"config": true, "GEMINI.md": true, "AGENTS.md": true}); err != nil {
+				return nil, err
+			}
 		}
 		sp.Stdin = filepath.Join(dir, "prompt.jsonl")
 		if err := writeFileAtomic(sp.Stdin, []byte(prompt)); err != nil {

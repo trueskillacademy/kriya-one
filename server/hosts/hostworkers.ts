@@ -1136,6 +1136,22 @@ async function pump(id: string, resume = false) {
 }
 
 /**
+ * NAT-HOST2 (oldwindows 13 Dec: "no trace of it (its state folder is gone)" right after Kriya Host reconnected): one
+ * read of a task job. `st` is jobstate's answer (null: the machine did not answer, e.g. offline or reconnecting).
+ * A job is lost only when the machine keeps saying it has no such job for `lostMs` (an older Kriya Host said so for a
+ * supervisor that was merely slow to answer); any read that sees it resets that. Kriya Host 0.5.1 reports a killed
+ * supervisor as an exit (code -1, its output kept), which ends the job like any other exit.
+ */
+export const TASK_LOST_MS = Number(process.env.UPA_TASK_LOST_MS) || 60_000;
+export function taskJobRead(st: { exists?: boolean; running?: boolean; exit?: unknown } | null, missSince: number, now: number, lostMs = TASK_LOST_MS): { verdict: 'ended' | 'lost' | 'wait'; missSince: number } {
+  if (st && !st.running && st.exit) return { verdict: 'ended', missSince: 0 };
+  if (!st) return { verdict: 'wait', missSince }; // no answer says nothing about the job
+  if (st.exists) return { verdict: 'wait', missSince: 0 };
+  const since = missSince || now;
+  return { verdict: now - since >= lostMs ? 'lost' : 'wait', missSince: since };
+}
+
+/**
  * A task job on its joined machine: copy the folder there, start the script (once: after a launchpad restart it is
  * polled again, not restarted), wait for it to end (offline meanwhile: keep waiting, up to its timeout and 10 minutes),
  * then finish like a worker would: done on exit code 0, else failed, with the end of its output; the folder is copied
@@ -1168,10 +1184,13 @@ async function runTask(w: HostWorker) {
   }
   const until = Date.parse(w.createdAt) + ((w.timeoutS ?? TASK_TIMEOUT_S) + 600) * 1000;
   let st: any = null;
+  let missSince = 0;
   while (find(w.id)?.status !== 'stopped') {
     st = await joinedCall<any>(j, 'jobstate', { job: w.id, lines: 60 }).catch(() => null);
-    if (st && !st.running && st.exit) break;
-    if (st && !st.exists) return fail(`${j.label} has no trace of it (its state folder is gone)`);
+    const r = taskJobRead(st, missSince, Date.now());
+    missSince = r.missSince;
+    if (r.verdict === 'ended') break;
+    if (r.verdict === 'lost') return fail(`${j.label} has no such job: no supervisor and no exit code for ${Math.round(TASK_LOST_MS / 1000)} s (Kriya Host there was restarted and the job with it, or its state folder was removed)`);
     if (Date.now() > until) return fail(`no end reported by ${j.label} within its timeout`);
     await sleep(2000);
   }

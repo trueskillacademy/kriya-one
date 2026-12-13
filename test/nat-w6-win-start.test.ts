@@ -274,7 +274,7 @@ describe('NAT-WIN2 kriya-native.ps1: logged, -NoWait / -NoStart, no stale pid, n
   });
 
   test('start: a stale pid (reused by another program) is not "already running"; a live supervisor is "already starting"; -NoWait returns', () => {
-    assert.match(ps, /\$proc\.ProcessName -in @\('node', 'powershell', 'pwsh', 'kriya-win-guard'\)/);
+    assert.match(ps, /\$kinds = @\('node', 'powershell', 'pwsh', 'kriya-win-guard'\)\n\s*if \(\$proc\.ProcessName -in \$kinds\) \{ return \$proc \}/);
     assert.match(ps, /function Test-KriyaSupervisorProcess\(\$proc\)/);
     assert.match(ps, /\$cl -like '\*kriya-native\.ps1\*' -and \$cl -like '\* supervise \*'/);
     const start = block('start', 'stop');
@@ -395,12 +395,15 @@ describe('NAT-WIN2 kriya-native.ps1 run for real (pwsh)', { skip: !PWSH ? 'no Po
     const stranger = spawn('sleep', ['60'], { stdio: 'ignore' }); // the pid Windows gave to something else
     // Kriya's own kinds: node.exe on Windows (Node 24 calls itself "MainThread" on Linux), powershell / pwsh
     const kriyaNode = spawn(PWSH, ['-NoProfile', '-Command', 'Start-Sleep 60'], { stdio: 'ignore' });
+    // NAT-HANG1: pwsh launches the supervisor here too now: its "node" only says it ran (never a real server on 8810).
+    const fakeNode = path.join(tmpRoot, 'fake-node-stale.sh');
+    fs.writeFileSync(fakeNode, '#!/bin/sh\nif [ "$1" = "-v" ]; then echo v24.11.0; fi\nexit 0\n', { mode: 0o755 });
     try {
       fs.writeFileSync(path.join(inst, 'kriya-native.pid'), `${stranger.pid}\r\n`);
-      const r = await runPs(['start', '-NoWait', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO]);
+      const r = await runPs(['start', '-NoWait', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO, '-Port', '18899'], { KRIYA_NODE_BIN: fakeNode });
       assert.doesNotMatch(r.out, /already running/, 'went on to launch a supervisor');
       fs.writeFileSync(path.join(inst, 'kriya-native.pid'), `${kriyaNode.pid}\r\n`);
-      const r2 = await runPs(['start', '-NoWait', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO]);
+      const r2 = await runPs(['start', '-NoWait', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO, '-Port', '18899'], { KRIYA_NODE_BIN: fakeNode });
       assert.equal(r2.code, 0, r2.out);
       assert.match(r2.out, new RegExp(`kriya-one \\(assistant\\) is already running \\(pid ${kriyaNode.pid}\\)`));
     } finally {

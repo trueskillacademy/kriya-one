@@ -86,7 +86,16 @@ async function tellUnsigned() {
 
 // ---------------------------------------------------------------- backend lifecycle (local mode only)
 
-function run(action, { timeoutMs = 120_000 } = {}) {
+// NAT-HANG1: on Windows a script that "exited 0" without its "ran" line never ran: kill the frozen server, run it again.
+async function run(action, opts) {
+  const r = await runOnce(action, opts);
+  if (!lib.scriptDidNotRun({ code: r.code, out: r.out, file: r.file })) return r;
+  slog(`run ${action}: kriya-native.ps1 exited ${r.code} without running (no "ran" line)`);
+  if (action === 'stop' || action === 'restart') slog(`run ${action}: killed the frozen server itself: ${lib.killFrozenServer({ port: ports.port }).join(', ') || 'none on the port'}`);
+  return runOnce(action === 'restart' ? 'start' : action, opts);
+}
+
+function runOnce(action, { timeoutMs = 120_000 } = {}) {
   const cmd = lib.backendCommand(action, {
     appRoot: paths.appRoot,
     launcher: paths.launcher,
@@ -105,11 +114,11 @@ function run(action, { timeoutMs = 120_000 } = {}) {
     const done = (r) => {
       clearTimeout(timer);
       slog(`run ${action}: ${r.code === null ? `no exit after ${Math.round(timeoutMs / 1000)} s` : `exit ${r.code}`}`);
-      resolve(r);
+      resolve({ ...r, file });
     };
     try {
-      // detached + windowsHide: the backend Kriya starts outlives this window, and no console window flashes on Windows.
-      child = spawn(file, args, { cwd, env: { ...process.env, ...extraEnv }, windowsHide: true, detached: action !== 'stop', stdio: ['ignore', 'pipe', 'pipe'] });
+      // detached (not on Windows: NAT-HANG1) + windowsHide: the backend outlives this window, no console flashes.
+      child = spawn(file, args, { cwd, env: { ...process.env, ...extraEnv }, ...lib.backendSpawnOptions(action), stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       slog(`run ${action}: spawn failed: ${e}`);
       resolve({ code: -1, out: String(e) });
