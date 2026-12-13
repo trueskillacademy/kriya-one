@@ -125,6 +125,16 @@ test('VoiceBenchmark: off with KRIYA_VOICE_BENCH=0, and nothing to run without t
   assert.equal((await bench({ engineInstalled: () => false }).b.run()).skipped, 'the voice engine is not installed yet');
 });
 
+test('VoiceBenchmark never runs where VOX3 keeps the native engine off (no AVX, or it crashed twice), not even from the setup', async () => {
+  const why = 'This processor (Intel Celeron J1900) has no AVX: voice runs in the window.';
+  const { b, calls } = bench({ nativeBlocked: () => why });
+  assert.equal((await b.run()).skipped, why);
+  assert.equal((await b.run({ fromSetup: true })).skipped, why);
+  b.ensureOnce();
+  assert.equal(calls.length, 0);
+  assert.equal((await bench({ nativeBlocked: () => '' }).b.run()).ok, true);
+});
+
 test('VoiceBenchmark: two asks at once run one test; a result from other hardware is not used', async () => {
   const { b, calls, dir } = bench();
   const [x, y] = await Promise.all([b.run(), b.run()]);
