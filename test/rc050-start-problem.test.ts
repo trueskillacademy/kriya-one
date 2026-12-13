@@ -57,7 +57,7 @@ test('NAT-UX7: masterView has no link while nothing is wrong', async () => {
 });
 
 test('NAT-UX7: Claude Code quitting at once because nobody signed in (reason "exited") is the no-engine case too', () => {
-  const exited = { ok: false, sent: false, text: '', reason: 'exited' as const };
+  const exited: { ok: boolean; sent: boolean; text: string; reason: string; error?: string } = { ok: false, sent: false, text: '', reason: 'exited' };
   const out = [{ id: 'claude', signedIn: false }, { id: 'codex', signedIn: true }] as never;
   const r = master.notSignedInExit(exited, 'claude', out);
   assert.equal(r.reason, 'signed-out');
@@ -66,5 +66,5 @@ test('NAT-UX7: Claude Code quitting at once because nobody signed in (reason "ex
   assert.equal(master.notSignedInExit(exited, 'codex', out).reason, 'exited');
   assert.equal(master.notSignedInExit(exited, 'agy', out).reason, 'exited');
   assert.equal(master.notSignedInExit({ ...exited, sent: true }, 'claude', out).reason, 'exited');
-  assert.equal(master.notSignedInExit({ ...exited, reason: 'timeout' as never }, 'claude', out).reason, 'timeout');
+  assert.equal(master.notSignedInExit({ ...exited, reason: 'timeout' }, 'claude', out).reason, 'timeout');
 });

@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { tmpDir } from './harness.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
+// @ts-expect-error: a plain .mjs module, no types
 const lib = await import('../desktop/lib.mjs');
 // @ts-expect-error: a plain .mjs script, no types
 const hooks = await import('../scripts/release-no-test-hooks.mjs');
