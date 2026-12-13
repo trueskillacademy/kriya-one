@@ -111,7 +111,8 @@ test('status: ready, harness not installed, needs the Responses API, unreachable
   assert.equal(st('claude-code·inkling-2-mini'), 'ready');
   assert.equal(st('codex·inkling-2-mini'), 'ready');
   assert.equal(st('opencode·inkling-2-mini'), 'harness-missing');
-  assert.match(oss.statusOf(oss.get('opencode·inkling-2-mini')!).why!, /isn’t installed here yet \(it isn’t part of the Kriya One image\)/);
+  assert.match(oss.statusOf(oss.get('opencode·inkling-2-mini')!).why!, /isn’t installed here yet \(downloaded on demand\)/);
+  assert.doesNotMatch(oss.statusOf(oss.get('opencode·inkling-2-mini')!).why!, /image|container|docker/i, 'native: no image to be part of');
   // Codex on an endpoint without /v1/responses: shown as such, with the hint.
   assert.equal(st('codex·qwen3-coder-30b-a3b-instruct'), 'needs-responses');
   assert.match(oss.statusOf(oss.get('codex·qwen3-coder-30b-a3b-instruct')!).why!, /Responses API .* use OpenCode for this model/);

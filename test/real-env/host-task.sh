@@ -1,9 +1,9 @@
 #!/bin/sh
-# REAL-ENV P0 host task for the Mac and spark-master (docs/testing/real-env.md). Run from the repo checkout of the
+# REAL-ENV P0 host task for the Mac and the Linux test server (docs/testing/real-env.md). Run from the repo checkout of the
 # commit under test, on the machine itself, as the person's own user (never with sudo):
 #
 #   Mac:          sh test/real-env/host-task.sh mac   <Lab .app.tar.gz|.dmg|.app> <release .app> [<Lab N+1> [<Lab N+2>]]
-#   spark-master: sh test/real-env/host-task.sh linux --build
+#   the Linux test server: sh test/real-env/host-task.sh linux --build
 #
 # Results: ~/KriyaLab/results/<machine>-p0-<UTC time>/ (REPORT.md, report.html, results.jsonl, screenshots/).
 # The Lab is kept running afterwards (lived-in); "sh test/real-env/host-task.sh stop" quits it.
@@ -32,7 +32,7 @@ case "$machine" in
       sums="${REAL_ENV_ELECTRON_SUMS:-}"
       [ -n "$zip" ] && [ -n "$sums" ] || { echo "set REAL_ENV_ELECTRON_ZIP=<electron-v45.7.0-linux-arm64.zip> and REAL_ENV_ELECTRON_SUMS=<SHASUMS256.txt>" >&2; exit 2; }
       set -- --build-linux --electron-zip "$zip" --electron-sums "$sums"
-      # spark-master's AppArmor blocks bubblewrap until /etc/apparmor.d/bwrap exists (root): see the report's host.native-guard line
+      # the Linux test server's AppArmor blocks bubblewrap until /etc/apparmor.d/bwrap exists (root): see the report's host.native-guard line
       [ "${REAL_ENV_GUARDED_ONLY:-0}" = 1 ] || set -- "$@" --unguarded-host
     fi
     ;;

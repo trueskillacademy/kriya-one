@@ -116,7 +116,10 @@ test('verifyGithubNotes and --check fail when Known advisories is stripped from 
 test('CLI: --github includes Known advisories and --check-github fails when stripped while one is open', async () => {
   const gh = spawnSync('node', [SCRIPT, '--github'], { cwd: root, encoding: 'utf8' });
   assert.equal(gh.status, 0, gh.stderr);
-  assert.match(visibleGithubNotes(gh.stdout), /Known security advisories not fixed yet/);
+  // The newest notes carry the section exactly while an advisory is open (scripts/advisories.mjs). Native 0.5 has none
+  // (4ea32fe emptied OPEN_ADVISORIES with the image), so its notes must not invent one.
+  if (OPEN_ADVISORIES.length) assert.match(visibleGithubNotes(gh.stdout), /Known security advisories not fixed yet/);
+  else assert.doesNotMatch(visibleGithubNotes(gh.stdout), /Known security advisories not fixed yet/);
   assert.doesNotMatch(visibleGithubNotes(gh.stdout), /^### Known advisories$/m);
 
   // 0.4.16 WHATS-NEW omitted the "Known advisories" heading while CHANGELOG had "Not fixed yet"

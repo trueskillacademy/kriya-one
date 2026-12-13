@@ -1,4 +1,4 @@
-// RE-06 finding (spark-master, 12 Dec): switching the master from Claude Code to Codex or Antigravity leaves the
+// RE-06 finding (the Linux test server, 12 Dec): switching the master from Claude Code to Codex or Antigravity leaves the
 // Claude Code TUI running in tmux session upa-master (server/master.ts switchHarness() ends nothing; tmux outlives
 // the backend restart by design), and Codex's / Antigravity's view() reports "working" whenever a upa-master session
 // exists (server/codex.ts, server/agy.ts: live = busy || hasSession). The panel then shows "working" with no turn,

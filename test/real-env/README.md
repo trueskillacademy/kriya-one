@@ -6,7 +6,7 @@ stays manual.
 
 ```
 run.mjs            the runner: install + launch the Lab, start the sidecar, sign in, run a tier, write REPORT.md
-host-task.sh       the Mac and spark-master host task (wraps run.mjs)
+host-task.sh       the Mac and the Linux test server host task (wraps run.mjs)
 host-task.ps1      the oldwindows host task
 sidecar/           the Lab control sidecar (shipped inside Lab builds as lab/sidecar; run from a copy in
                    ~/KriyaLab/lab-control/sidecar): 127.0.0.1, bearer token in ~/KriyaLab/lab-control/token (0600)

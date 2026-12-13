@@ -37,7 +37,7 @@ sign-ins (it is the same OS user), but it never signs anything out: sign-out tes
 scripts/package-macos-native.sh --flavor lab            # dist/native-macos/Kriya One Lab.app + KriyaOneLab-…tar.gz/.dmg
 # Windows (on oldwindows)
 pwsh scripts/package-windows-native.ps1 -Flavor lab     # dist/native-windows/KriyaOneLab-Setup-<v>-x64-unsigned.exe
-# Linux run mode (spark-master): a folder app built from this checkout + the pinned Electron zip
+# Linux run mode (the Linux test server): a folder app built from this checkout + the pinned Electron zip
 node test/real-env/run.mjs --machine linux --tier p0 --build-linux --electron-zip <electron-v45.7.0-linux-arm64.zip> --electron-sums <SHASUMS256.txt>
 ```
 
@@ -78,7 +78,7 @@ REAL_ENV_TOKENS=1 REAL_ENV_BUDGET_USD=1 node test/real-env/run.mjs --machine mac
   --n1 <Lab build N+1> --n2 <Lab build N+2> --out ~/KriyaLab/results/<date>
 ```
 
-The host-task scripts wrap this command: `test/real-env/host-task.sh` for the Mac and spark-master, and
+The host-task scripts wrap this command: `test/real-env/host-task.sh` for the Mac and the Linux test server, and
 `test/real-env/host-task.ps1` for oldwindows.
 
 | Option | Meaning |
@@ -95,7 +95,7 @@ only their CLI's default model. Every engine runs at effort `low`.
 
 ### Linux run mode
 
-spark-master has no desktop session. The runner starts a headless GNOME Shell Wayland display, which needs no root
+the Linux test server has no desktop session. The runner starts a headless GNOME Shell Wayland display, which needs no root
 (`gnome-shell --headless --wayland --virtual-monitor 1280x860`; its runtime dir is in `~/KriyaLab/lab-control/wl`), and
 the real Lab window runs on it with `--ozone-platform=wayland`. It also runs with `--no-sandbox`:
 `chrome-sandbox` can't be setuid root without sudo, and the same AppArmor rule blocks the user-namespace sandbox.
@@ -145,7 +145,7 @@ Tick each line in the release's REPORT.md.
 
 - [ ] **Artefact:** P0 tested the **packaged** artefacts (sha256 listed) built from commit `<sha>`, not a checkout. Lab and release share the commit and differ only in the flavour file.
 - [ ] **Release check:** `release-no-test-hooks` passed on every release artefact, and its fuses read off (`RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments`).
-- [ ] **Machines:** P0 ran on **all three** machines (Mac, oldwindows, spark-master). Skips are listed with their reasons. A skip of RE-02, RE-04 or RE-07 on the Mac or Windows blocks the release.
+- [ ] **Machines:** P0 ran on **all three** machines (Mac, oldwindows, the Linux test server). Skips are listed with their reasons. A skip of RE-02, RE-04 or RE-07 on the Mac or Windows blocks the release.
 - [ ] **Guard on:** `KRIYA_NATIVE_GUARD` was **not** `unguarded` anywhere (no `--unguarded-host` run counts here). The report's `host.native-guard` check passed: bwrap, Seatbelt or AppContainer active.
 - [ ] **Session host:** the macOS and Linux runs used **tmux** (Windows: direct). QA2's `KRIYA_SESSION_HOST=direct` result is not counted as tmux coverage.
 - [ ] **Real harnesses:** they were signed in and their versions recorded. Any stream-shape drift (`stream-snapshots`, `drift: changed`) is resolved or waived in writing.

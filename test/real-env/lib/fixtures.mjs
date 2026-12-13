@@ -15,7 +15,7 @@ import { CONTROL, LAB_DIR, waitFor } from './lab.mjs';
 export const TWIN = { name: 're00', port: Number(process.env.REAL_ENV_TWIN_PORT || 0) || 8850, dataDir: path.join(LAB_DIR, 're00') };
 
 /**
- * spark-master is shared: another person's Kriya may already listen on 8850. The twin takes the first port from 8850
+ * the Linux test server is shared: another person's Kriya may already listen on 8850. The twin takes the first port from 8850
  * whose panel AND canvas (+100) ports are both free right now.
  */
 export async function pickTwinPort() {

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { freePort, tmpDir } from './harness.ts';
+import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // NAT-SW1 / SW3 (found on the founder's Mac): an engine switch made while the master is mid-turn. Settings → Engine
 // restarts the server onto the new engine; the old engine's turn lives on in tmux (upa-master). Before the fix, the
@@ -24,7 +24,7 @@ const CODEX_LOG = path.join(tmp, 'codex-calls.jsonl');
 const AGY_LOG = path.join(tmp, 'agy-calls.jsonl');
 const AGY_HOME = path.join(tmp, 'agent-home');
 const PORT = await freePort();
-const OLD_PORT = await freePort();
+const OLD_PORT = await freePort(2);
 
 fs.mkdirSync(path.join(tmp, 'bin'), { recursive: true });
 fs.writeFileSync(path.join(tmp, 'bin', 'codex'), `#!/bin/sh\nFAKE_CODEX_LOG=${CODEX_LOG} exec node ${path.join(REPO, 'test', 'fixtures', 'fake-codex.mjs')} "$@"\n`, { mode: 0o755 });
@@ -49,7 +49,7 @@ delete process.env.UPA_LAUNCHPAD_URL;
 
 // The backend before the switch: Codex, mid-turn when it exits.
 const old = spawnSync(process.execPath, [path.join(REPO, 'test', 'fixtures', 'nat-w6-old-backend.ts')], {
-  env: { ...process.env, UPA_PORT: String(OLD_PORT), FAKE_CODEX_LOG: CODEX_LOG, OLD_TURN_MS: '5000' },
+  env: { ...process.env, ...agentPorts(OLD_PORT), FAKE_CODEX_LOG: CODEX_LOG, OLD_TURN_MS: '5000' },
   encoding: 'utf8',
   timeout: 60_000,
 });

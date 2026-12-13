@@ -123,7 +123,9 @@ test('installed on the desktop, the title bar joins the header; standalone elsew
   assert.match(css, /var\(--tb-w, env\(titlebar-area-width/);
   const js = fs.readFileSync(path.join(REPO, 'web', 'onechrome.js'), 'utf8');
   assert.match(js, /'geometrychange'/);
-  assert.match(js, /Tip: click ⌃ in the title bar to hide it and give Kriya more room/);
+  // NAT-UI2 (def9387) removed the browser-PWA "click ⌃ in the title bar" tip on purpose: it must not come back.
+  assert.doesNotMatch(js, /Tip: click ⌃ in the title bar/);
+  assert.match(js, /export const titlebarTipWanted = \(\) => false;/);
 });
 
 test('the settings page title names Kriya One once', () => {
