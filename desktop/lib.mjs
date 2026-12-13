@@ -1098,3 +1098,132 @@ export function osSpy(kind, data, env = process.env) {
 
 /** Folder-picker dry mode: only with the spy on AND KRIYA_QA_OS_SPY_DRY=1. */
 export const osSpyDry = (env = process.env) => !!osSpyFile(env) && env.KRIYA_QA_OS_SPY_DRY === '1';
+
+// ---------------------------------------------------------------- NAT-LNX2: the Linux desktop app (AppImage, .deb)
+// The .deb installs the app in /opt/kriya-one (a stable folder: its resources/kriya is the app root the systemd unit
+// runs). An AppImage runs from a FUSE mount that changes on every start and goes away when the window quits, so the
+// backend can't run from it: its resources/{kriya,node} are copied once per build to <data>/app/desktop-<id>/ and the
+// backend runs from there (kriya-native.sh finds the AppImage again through desktop-bin, for `open`).
+
+/** The AppImage this shell runs from, or '' (the .deb, a dev checkout, another OS). */
+export function appImagePath({ env = process.env, platform = process.platform, resourcesPath = '' } = {}) {
+  if (platform !== 'linux' || !resourcesPath) return '';
+  const img = String(env.APPIMAGE || '');
+  const mount = String(env.APPDIR || '');
+  if (!img || !path.isAbsolute(img) || !isFile(img)) return '';
+  // The resources must be the mounted AppImage's own (APPDIR), not a folder that merely inherited APPIMAGE.
+  if (mount && !path.resolve(resourcesPath).startsWith(path.resolve(mount) + path.sep)) return '';
+  return img;
+}
+
+/** Where an AppImage's app is copied: <data>/app/desktop-<16 hex of its BUILD_ID (else version)>. */
+export function appImageStageDir(dataDir, srcAppRoot) {
+  const id = appIdentity(srcAppRoot);
+  return path.join(dataDir, 'app', `desktop-${sha16(id?.build || id?.version || 'unknown')}`);
+}
+
+/**
+ * Copy the AppImage's resources/kriya and resources/node to the stage folder (once per build; a stage whose BUILD_ID
+ * matches is reused) and record the AppImage's path in <stage>/desktop-bin. Returns { appRoot, node, launcher, staged }.
+ */
+export async function stageAppImage({ resourcesPath, dataDir, appImage, log = () => {}, fsp = fs.promises } = {}) {
+  const src = path.join(resourcesPath, 'kriya');
+  const stage = appImageStageDir(dataDir, src);
+  const appRoot = path.join(stage, 'kriya');
+  const nodeBin = path.join(stage, 'node', 'bin', 'node');
+  const want = appIdentity(src)?.build || '';
+  const have = appIdentity(appRoot)?.build || '';
+  let staged = false;
+  if (!(want && have === want && isFile(path.join(appRoot, 'server', 'main.ts')))) {
+    const tmp = `${stage}.tmp-${process.pid}`;
+    log(`appimage: copying the app to ${stage}`);
+    await fsp.rm(tmp, { recursive: true, force: true });
+    await fsp.mkdir(tmp, { recursive: true });
+    await fsp.cp(src, path.join(tmp, 'kriya'), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    if (isFile(path.join(resourcesPath, 'node', 'bin', 'node'))) {
+      await fsp.cp(path.join(resourcesPath, 'node'), path.join(tmp, 'node'), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    }
+    await fsp.rm(stage, { recursive: true, force: true });
+    await fsp.rename(tmp, stage);
+    staged = true;
+  }
+  await fsp.writeFile(path.join(stage, 'desktop-bin'), `${appImage}\n`);
+  return { appRoot, node: isFile(nodeBin) ? { bin: nodeBin, env: {} } : null, launcher: '', staged };
+}
+
+/**
+ * Old AppImage stages (<data>/app/desktop-*) other than `keep` and the one the instance's kriya-one.env still runs
+ * from: removed (an AppImage update leaves its previous copy behind otherwise). Returns the folders removed.
+ */
+export function pruneAppImageStages({ dataDir, keep = [], rm = (p) => fs.rmSync(p, { recursive: true, force: true }) } = {}) {
+  const dir = path.join(dataDir, 'app');
+  const keepSet = new Set(keep.filter(Boolean).map((k) => path.resolve(k)));
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const gone = [];
+  for (const n of names) {
+    if (!/^desktop-[0-9a-f]{16}$/.test(n)) continue;
+    const p = path.join(dir, n);
+    if (keepSet.has(path.resolve(p))) continue;
+    rm(p);
+    gone.push(p);
+  }
+  return gone;
+}
+
+/** The stage folder an app root is in (<data>/app/desktop-<id>/kriya → <data>/app/desktop-<id>), or ''. */
+export const stageOf = (appRoot) => (appRoot && /^desktop-[0-9a-f]{16}$/.test(path.basename(path.dirname(appRoot))) ? path.dirname(appRoot) : '');
+
+/** The .desktop entry an AppImage puts in ~/.local/share/applications (Exec = the AppImage, wherever it was saved). */
+export function appImageDesktopEntry(appImage, version = '') {
+  const q = /[\s"'\\$`]/.test(appImage) ? `"${appImage.replace(/(["\\$`])/g, '\\$1')}"` : appImage;
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Kriya One',
+    'GenericName=AI assistant',
+    'Comment=Your local AI assistant: chat, canvas, workers and voice',
+    `Exec=${q} %U`,
+    'Icon=kriya-one',
+    'Terminal=false',
+    'Categories=Utility;',
+    'Keywords=AI;assistant;chat;Kriya;',
+    'StartupWMClass=kriya-one',
+    'StartupNotify=true',
+    ...(version ? [`X-AppImage-Version=${version}`] : []),
+    'X-Kriya-AppImage=1',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The app menu entry + icon for an AppImage (the .deb has its own in /usr/share): written to the user's
+ * ~/.local/share when missing or when it points at another AppImage path; left alone when a system-wide
+ * kriya-one.desktop exists or the user's entry is not ours (no X-Kriya-AppImage). Returns 'written' | 'current' | 'skipped'.
+ */
+export function integrateAppImage({ appImage, iconSrc, version = '', env = process.env, home = os.homedir(), systemDirs = ['/usr/share/applications', '/usr/local/share/applications'] } = {}) {
+  if (!appImage) return 'skipped';
+  if (systemDirs.some((d) => isFile(path.join(d, 'kriya-one.desktop')))) return 'skipped';
+  const dataHome = env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : path.join(home, '.local', 'share');
+  const entry = path.join(dataHome, 'applications', 'kriya-one.desktop');
+  const icon = path.join(dataHome, 'icons', 'hicolor', '512x512', 'apps', 'kriya-one.png');
+  const text = appImageDesktopEntry(appImage, version);
+  let cur = null;
+  try {
+    cur = fs.readFileSync(entry, 'utf8');
+  } catch {}
+  if (cur !== null && !cur.includes('X-Kriya-AppImage=1')) return 'skipped';
+  const iconOk = isFile(icon);
+  if (cur === text && iconOk) return 'current';
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, text, { mode: 0o644 });
+  if (iconSrc && isFile(iconSrc)) {
+    fs.mkdirSync(path.dirname(icon), { recursive: true });
+    fs.copyFileSync(iconSrc, icon);
+  }
+  return 'written';
+}

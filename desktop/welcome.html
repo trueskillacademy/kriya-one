@@ -748,6 +748,8 @@
 
   const heroTitle = document.getElementById('hero-title');
   const heroSub = document.getElementById('hero-sub');
+  // NAT-LNX2: "the menu bar" is the Mac's; Windows and Linux have Kriya's icon in the tray (and its window's menu).
+  if (api && api.platform && api.platform !== 'darwin') heroSub.textContent = heroSub.textContent.replace('from the menu bar', 'from Kriya’s tray icon');
   const viewChooser = document.getElementById('view-chooser');
   const viewRemote = document.getElementById('view-remote');
   const cardLocal = document.getElementById('card-local');

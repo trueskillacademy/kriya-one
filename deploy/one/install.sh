@@ -19,6 +19,8 @@
 #   --model-url URL    a local model server (Ollama, llama.cpp, vLLM…) the setup offers as the engine; --model NAME
 #   --version X.Y.Z    install that release instead of the newest
 #   --no-open          don't open the app window at the end
+#   --app / --no-app   Linux: install (or don't offer) the Kriya One desktop app, an AppImage in
+#                      ~/.local/share/kriya-one with an app menu entry (asked when there is a display and a terminal)
 #   --check            only check this computer (Node.js, the OS sandbox) and change nothing
 #   --uninstall        stop and remove the service (keeps your data; add --purge to remove it too)
 # Env: KRIYA_UPDATE_MANIFEST_URL (another manifest; its host is allowed too), KRIYA_APP_ROOT (use this unpacked app).
@@ -29,7 +31,7 @@ say() { printf '\033[1m%s\033[0m\n' "$*"; }
 die() { printf 'kriya-one install: %s\n' "$*" >&2; exit 1; }
 
 NAME=assistant PORT="" BIND="" KDIR="${KRIYA_DIR:-$HOME/Kriya}" VERSION="" HTTPS="" ACTION=install PURGE="" NO_OPEN=""
-SHARES="" MODEL_URL="" MODEL_NAME=""
+SHARES="" MODEL_URL="" MODEL_NAME="" DESKTOP_APP=""
 while [ $# -gt 0 ]; do
   case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
   case "$1" in
@@ -47,7 +49,9 @@ while [ $# -gt 0 ]; do
     --check) ACTION=check; shift ;;
     --uninstall) ACTION=uninstall; shift ;;
     --purge) PURGE=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0" 2>/dev/null || true; exit 0 ;;
+    --app) DESKTOP_APP=yes; shift ;;
+    --no-app) DESKTOP_APP=no; shift ;;
+    -h|--help) sed -n '2,26p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1 (--help lists them)" ;;
   esac
 done
@@ -127,6 +131,73 @@ elif [ -f "$ENVF" ]; then
   [ -z "$OLD_PORT" ] || [ -z "$(healthz)" ] || RUNNING=1
 fi
 
+# ---------------------------------------------------------------- NAT-LNX2: the Linux desktop app (AppImage)
+# Offered after the app download (the release's SHA256SUMS lists Kriya-One-<version>-linux-<arch>.AppImage): asked on
+# a terminal with a display, --app installs it, --no-app never asks. An AppImage installed earlier is kept up to date.
+# It goes to ~/.local/share/kriya-one/Kriya-One.AppImage with an app menu entry + icon (no sudo); the .deb is the
+# alternative for Debian/Ubuntu (sudo apt install ./kriya-one_<version>_<arch>.deb).
+APPIMG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kriya-one"
+APPIMG="$APPIMG_DIR/Kriya-One.AppImage"
+want_desktop_app() {
+  [ "$PLATFORM" = linux ] && [ "$ACTION" = install ] && [ -n "${REL:-}" ] && [ -f "${TMP:-}/SHA256SUMS" ] || return 1
+  [ "$DESKTOP_APP" != no ] || return 1
+  [ "$DESKTOP_APP" != yes ] || return 0
+  [ ! -f "$APPIMG" ] || return 0 # installed before: update it
+  [ ! -x "${KRIYA_LINUX_APP_DIR:-/opt/kriya-one}/kriya-one" ] || return 1 # the .deb is installed
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then return 1; fi
+  if ! { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null; then
+    say "Tip: the Kriya One desktop app (its own window, in your app menu): run this again with  sh -s -- --app"
+    return 1
+  fi
+  printf 'Also install the Kriya One desktop app (its own window, in your app menu)? [Y/n] ' >/dev/tty
+  _ans=""
+  read -r _ans </dev/tty || _ans=n
+  case "$_ans" in ''|y|Y|yes|Yes) return 0 ;; esac
+  say "Not installing the desktop app. Later: run this again with  sh -s -- --app"
+  return 1
+}
+desktop_entry() { # the same entry the app writes itself (desktop/lib.mjs appImageDesktopEntry)
+  printf '[Desktop Entry]\nType=Application\nName=Kriya One\nGenericName=AI assistant\n'
+  printf 'Comment=Your local AI assistant: chat, canvas, workers and voice\nExec="%s" %%U\nIcon=kriya-one\n' "$APPIMG"
+  printf 'Terminal=false\nCategories=Utility;\nKeywords=AI;assistant;chat;Kriya;\nStartupWMClass=kriya-one\n'
+  printf 'StartupNotify=true\nX-AppImage-Version=%s\nX-Kriya-AppImage=1\n' "$REL"
+}
+install_desktop_app() {
+  _f="Kriya-One-$REL-linux-$ARCH.AppImage"
+  _want=$(awk -v f="$_f" '($2 == f || $2 == "*" f) && length($1) == 64 { print $1; exit }' "$TMP/SHA256SUMS")
+  if [ -z "$_want" ]; then
+    [ "$DESKTOP_APP" != yes ] || say "Kriya One $REL has no desktop app for linux-$ARCH yet: only the background service and the browser."
+    return 0
+  fi
+  if [ -f "$APPIMG" ] && [ "$(sha256 "$APPIMG")" = "$_want" ]; then
+    say "The Kriya One desktop app $REL is already installed ($APPIMG)."
+  else
+    say "Kriya One $REL: downloading the desktop app ($_f)"
+    fetch "${MANIFEST%/*}/$_f" "$TMP/app.AppImage"
+    [ "$(sha256 "$TMP/app.AppImage")" = "$_want" ] || die "the desktop app's SHA-256 doesn't match the release's SHA256SUMS: it was not installed"
+    mkdir -p "$APPIMG_DIR"
+    chmod 0755 "$TMP/app.AppImage"
+    mv -f "$TMP/app.AppImage" "$APPIMG"
+    say "Checked: the desktop app's SHA-256 matches the release's SHA256SUMS."
+  fi
+  _apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  _icon="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps/kriya-one.png"
+  if [ -f "$_apps/kriya-one.desktop" ] && ! grep -q '^X-Kriya-AppImage=1' "$_apps/kriya-one.desktop"; then
+    say "Kept your own $_apps/kriya-one.desktop."
+  else
+    mkdir -p "$_apps"
+    desktop_entry >"$_apps/kriya-one.desktop"
+  fi
+  # The icon from inside the AppImage (its runtime unpacks one file; no FUSE needed).
+  _x=$(mktemp -d "$TMP/icon.XXXXXX")
+  if (cd "$_x" && "$APPIMG" --appimage-extract kriya-one.png >/dev/null 2>&1) && [ -f "$_x/squashfs-root/kriya-one.png" ]; then
+    mkdir -p "$(dirname "$_icon")"
+    cp "$_x/squashfs-root/kriya-one.png" "$_icon"
+  fi
+  rm -rf "$_x"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$_apps" 2>/dev/null || true
+  say "The Kriya One desktop app is in your app menu (Kriya One). It opens its own window; your assistant keeps running in the background."
+}
 # ---------------------------------------------------------------- the app: this checkout, or the release download
 APP="${KRIYA_APP_ROOT:-}"
 _self=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P || true)
@@ -155,6 +226,7 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
   APP="$KDIR/app/$REL"
   if [ -n "$RUNNING" ] && [ "$(field version "$(healthz)")" = "$REL" ] && [ "$(real_dir "$OLD_APP")" = "$(real_dir "$APP")" ]; then
     say "Kriya One $REL is already installed and running (http://127.0.0.1:$OLD_PORT)."
+    if want_desktop_app; then install_desktop_app; fi
     exit 0
   fi
   if [ "$(cat "$APP/.release-sha256" 2>/dev/null)" != "$WANT" ] || [ ! -f "$APP/server/main.ts" ]; then
@@ -173,6 +245,8 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
 fi
 [ -n "$APP" ] || APP="$KDIR/app/current"
 NATIVE="$APP/deploy/one/kriya-native.sh"
+
+if want_desktop_app; then install_desktop_app; fi
 [ -f "$NATIVE" ] || die "no Kriya One app at $APP (install it first)"
 
 # ---------------------------------------------------------------- over a running instance: wait, restart, check

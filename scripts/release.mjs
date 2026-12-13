@@ -16,8 +16,10 @@
 //         - the app (kriya-one-<version>-source.tar.gz: git archive of the tag, scripts/release-source.mjs): what the
 //           launchers install and Kriya Native's self-updater downloads, checks (SHA-256) and swaps in;
 //         - the native bundles built for this release when they are there: dist/macos-native/ (the .app tarball and
-//           .dmg: scripts/package-macos-native.sh, --mac builds it here) and dist/windows-native/ (the setup .exe:
-//           scripts/package-windows-native.ps1, .github/workflows/build-windows-native.yml);
+//           .dmg: scripts/package-macos-native.sh, --mac builds it here), dist/windows-native/ (the setup .exe:
+//           scripts/package-windows-native.ps1, .github/workflows/build-windows-native.yml) and dist/linux-native/
+//           (the Linux desktop app, NAT-LNX2: Kriya-One-<v>-linux-<arch>.AppImage + kriya-one_<v>_<arch>.deb,
+//           scripts/package-linux-native.sh on an arm64 and an x86-64 Linux machine, the second one's files copied in);
 //         - latest.json: the native release manifest (server/oneversion.ts DEFAULT_NATIVE_MANIFEST_URL): the version,
 //           the notes, and per platform (darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64) the app's URL,
 //           SHA-256 and size;
@@ -169,10 +171,10 @@ run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
 // NAT-UPG3: install-app.sh / install-app.ps1 are the desktop app's one-line installers (and what its Update button runs).
 const assets = ['install.sh', 'install.ps1', 'install-app.sh', 'install-app.ps1', 'kriya-native.sh', 'kriya-native.ps1'];
-/** The native bundles built for this version (dist/macos-native, dist/windows-native), when they are there. */
+/** The native bundles built for this version (dist/macos-native, dist/windows-native, dist/linux-native), when they are there. */
 const nativeBundles = () =>
-  ['dist/macos-native', 'dist/windows-native'].flatMap((d) =>
-    fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|zip|app\.tar\.gz|exe)$/.test(f)).map((f) => `${d}/${f}`) : [],
+  ['dist/macos-native', 'dist/windows-native', 'dist/linux-native'].flatMap((d) =>
+    fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|zip|app\.tar\.gz|exe|AppImage|deb)$/.test(f)).map((f) => `${d}/${f}`) : [],
   );
 // NAT-SEC2: every native bundle of this release is a RELEASE build: no lab / test file or marker, no test hook off
 // the allowlist, Electron's RunAsNode / NODE_OPTIONS / --inspect fuses off (scripts/release-no-test-hooks.mjs; a

@@ -8,7 +8,7 @@
 //   options: --allow-no-electron (a --no-electron test build), --json
 //
 // An artefact is a folder (Kriya One.app, a Windows stage or install folder, a Linux app root), a .tar.gz/.tgz,
-// a .zip, a .dmg (macOS: hdiutil attach -readonly -nobrowse) or a setup .exe (innounp when it is on PATH; else the
+// a .zip, a Linux .deb or .AppImage (NAT-LNX2), a .dmg (macOS: hdiutil attach -readonly -nobrowse) or a setup .exe (innounp when it is on PATH; else the
 // receipt <exe>.no-test-hooks.json the Windows packager writes after checking its stage, matched by SHA-256).
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -232,8 +232,42 @@ export function unpack(artefact, expect) {
     if (r.expect !== expect || r.ok !== true) throw new Error(`${receipt}: the packager's check was ${r.expect} ok=${r.ok}, not ${expect} ok`);
     return { receipt: r };
   }
+  // NAT-LNX2: the Linux desktop app. A .deb's files (dpkg-deb -x; its app is opt/kriya-one); an AppImage's squashfs,
+  // read at the end of its ELF runtime (unsquashfs -o: nothing is run, so an arm64 AppImage is checked on x86-64 too).
+  if (lower.endsWith('.deb')) {
+    ok(spawnSync('dpkg-deb', ['-x', artefact, tmp], { encoding: 'utf8' }), `dpkg-deb -x ${artefact}`);
+    return { dir: tmp, cleanup };
+  }
+  if (lower.endsWith('.appimage')) {
+    const dir = path.join(tmp, 'AppDir');
+    ok(spawnSync('unsquashfs', ['-q', '-n', '-d', dir, '-o', String(appImageOffset(artefact)), artefact], { encoding: 'utf8' }), `unsquashfs ${artefact}`);
+    return { dir, cleanup };
+  }
   cleanup();
-  throw new Error(`${artefact}: not a folder, .tar.gz, .zip, .dmg or .exe`);
+  throw new Error(`${artefact}: not a folder, .tar.gz, .zip, .dmg, .exe, .deb or .AppImage`);
+}
+
+/** Where an AppImage's squashfs starts: the end of its ELF runtime (section headers last: e_shoff + e_shnum × e_shentsize). */
+export function appImageOffset(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const h = Buffer.alloc(64);
+    fs.readSync(fd, h, 0, 64, 0);
+    if (h.readUInt32BE(0) !== 0x7f454c46) throw new Error(`${file}: not an AppImage (no ELF runtime)`);
+    const is64 = h[4] === 2;
+    const le = h[5] === 1;
+    const u16 = (o) => (le ? h.readUInt16LE(o) : h.readUInt16BE(o));
+    const u32 = (o) => (le ? h.readUInt32LE(o) : h.readUInt32BE(o));
+    const shoff = is64 ? Number(le ? h.readBigUInt64LE(0x28) : h.readBigUInt64BE(0x28)) : u32(0x20);
+    const [shentsize, shnum] = is64 ? [u16(0x3a), u16(0x3c)] : [u16(0x2e), u16(0x30)];
+    const off = shoff + shentsize * shnum;
+    const magic = Buffer.alloc(4);
+    fs.readSync(fd, magic, 0, 4, off);
+    if (magic.toString('latin1') !== 'hsqs') throw new Error(`${file}: no squashfs after the AppImage runtime (offset ${off})`);
+    return off;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** Checks each artefact; returns [{ artefact, ok, bundles: [...], error }]. */
