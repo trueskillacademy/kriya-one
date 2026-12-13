@@ -2347,11 +2347,17 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     if ((p === '/api/one/voice/engine' || p === '/api/one/voice/native/status') && method === 'GET') {
       const stateFile = file('voice-autosetup.json');
+      // NAT-VOX2: the hardware, the computer test and what 'auto' runs here (and why); an install never tested gets
+      // one test in the background when voice is quiet.
+      const native = isNativeRuntime();
+      if (native) voiceHost.benchmark.ensureOnce();
+      const auto = native ? voiceHost.autoModels() : null;
       return ctx.json(res, 200, {
-        nativeAvailable: isNativeRuntime(),
+        nativeAvailable: native,
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
-        profile: detectProfile(),
+        profile: { ...detectProfile(), ...(auto ? { defaultAsr: auto.asr, defaultTts: auto.tts } : {}) },
+        ...(native ? { hw: voiceHost.benchmark.view() } : {}),
         caps: voiceHost.capabilities(),
         // NAT-VOX3: the processor (name, AVX) and why the native engine isn't used here (Settings → How voice runs here).
         cpu: voiceHost.cpu(),
@@ -2359,6 +2365,12 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         autoSetup: voiceHost.autoSetupStatus(stateFile),
         bootstrap: voiceHost.bootstrapStatus(stateFile),
       }), true;
+    }
+    // NAT-VOX2: Settings → Voice → How voice runs here → "Re-test this computer" (≤ 10 s, its own process).
+    if (p === '/api/one/voice/native/retest' && method === 'POST') {
+      if (!isNativeRuntime()) throw new OneError('the computer test is only available in Kriya Native mode', 409);
+      const r = await voiceHost.retest();
+      return ctx.json(res, 200, { ok: r.ok, ...(r.skipped ? { skipped: r.skipped } : {}), changed: r.changed, hw: voiceHost.benchmark.view() }), true;
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('native voice engine install is only available in Kriya Native mode', 409);

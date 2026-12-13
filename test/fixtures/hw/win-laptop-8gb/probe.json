@@ -1,0 +1,1 @@
+{"cpu":{"Name":"11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz","NumberOfCores":4,"NumberOfLogicalProcessors":8},"gpu":[{"Name":"Intel(R) Iris(R) Xe Graphics","AdapterRAM":1073741824,"AdapterCompatibility":"Intel Corporation"}],"os":{"TotalVisibleMemorySize":8183264,"FreePhysicalMemory":3145728,"Version":"10.0.22631"},"isa":{"avx":true,"avx2":true,"avx512":true}}

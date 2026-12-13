@@ -7,6 +7,8 @@ import { cpuBlocksNativeVoice, probeCpuFeatures, shortCpuName, type CpuFeatures 
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { ASR_MODELS, TTS_MODELS } from '../web/browservoicelib.js';
+import { VoiceBenchmark } from './voicebench.ts';
+import { hardwareFromCaps } from './voicehw.ts';
 import { detectProfile, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
@@ -423,6 +425,8 @@ export interface VoiceHostOptions {
   probeCpu?: () => CpuFeatures;
   /** NAT-VOX3: where the native engine's crashes are counted (default <home>/.one/voice-native-crashes.json). */
   crashFile?: () => string;
+  /** NAT-VOX2: the hardware probe + micro-benchmark behind 'auto' (tests inject one). */
+  benchmark?: VoiceBenchmark;
 }
 
 /** NAT-VOX3: 'browser': the native engine is not used on this computer (no AVX, or it crashed twice); voice runs in the window. */
@@ -522,6 +526,11 @@ export interface VoiceBootstrapStatus {
 
 export const VOICE_SELF_TEST_PHRASE = 'Hello from Kriya';
 
+/** NAT-VOX2: tell the ONNX daemon what 'auto' means (voicedaemon/server.ts; ignored on the low-RAM profile). */
+export function autoModelEnv(auto: { asr: string; tts: string }): NodeJS.ProcessEnv {
+  return { KRIYA_VOICE_AUTO_ASR: auto.asr, KRIYA_VOICE_AUTO_TTS: auto.tts };
+}
+
 /** Friendly, jargon-free 1-line summary of how local voice runs on this computer (NAT-UX1). */
 export function voiceEngineSummary(caps: VoiceCapabilities): string {
   if (caps.os === 'darwin' && caps.arch === 'arm64' && caps.gpu.kind === 'metal') {
@@ -561,13 +570,15 @@ export function voiceModelsLine(m: { asr: string; tts: string }): string {
 export function resolveActiveVoiceModels(
   env: NodeJS.ProcessEnv = process.env,
   caps?: VoiceCapabilities,
+  /** NAT-VOX2: what 'auto' means here (server/voiceselect.ts); else detectProfile's defaults. */
+  auto?: { asr: string; tts: string },
 ): { asr: string; tts: string } {
   const totalBytes = caps ? Math.round(caps.ramGb * 1024 ** 3) : os.totalmem();
   const profile = detectProfile(env, totalBytes, undefined, caps?.os, caps?.arch);
   const asrCfg = config.nativeVoice?.asr?.trim();
   const ttsCfg = config.nativeVoice?.tts?.trim();
-  const asr = asrCfg && asrCfg !== 'auto' ? asrCfg : profile.defaultAsr;
-  const tts = ttsCfg && ttsCfg !== 'auto' ? ttsCfg : profile.defaultTts;
+  const asr = asrCfg && asrCfg !== 'auto' ? asrCfg : (auto?.asr ?? profile.defaultAsr);
+  const tts = ttsCfg && ttsCfg !== 'auto' ? ttsCfg : (auto?.tts ?? profile.defaultTts);
   return { asr, tts };
 }
 
@@ -670,6 +681,8 @@ export interface AutoSetupNativeVoiceOptions {
   warmupModels?: boolean;
   /** Run live TTS -> ASR round-trip self-test before marking ready (defaults to same as warmupModels; skipped in fast test env). */
   runSelfTest?: boolean;
+  /** NAT-VOX2: run the computer test before the models (default: in real runs, i.e. no injected installer). */
+  benchmark?: boolean;
   /** Optional explicit ASR / TTS model ids (mainly for deterministic tests). */
   asrModel?: string;
   ttsModel?: string;
@@ -702,8 +715,25 @@ export class VoiceHost {
   /** NAT-VOX1: autoSetup ran (or looked at its saved state) in this process: a saved error is tried again only once per start. */
   private autoSetupLooked = false;
 
+  /** NAT-VOX2: this computer's hardware, its voice test and the models 'auto' runs (server/voiceselect.ts). */
+  readonly benchmark: VoiceBenchmark;
+
   constructor(opts: VoiceHostOptions = {}) {
     this.opts = opts;
+    this.benchmark =
+      opts.benchmark ??
+      new VoiceBenchmark({
+        stateFile: () => path.join(paths.home, '.one', 'voice-bench.json'),
+        engineRoot: () => this.engineRoot(),
+        // VOX1's lease: a turn or the setup in progress holds the voice host; the test waits for quiet.
+        busy: () => this.activeRequests > 0 || !!this.autoSetupPromise,
+        engineInstalled: () => this.getBackend('onnx').isInstalled(this.engineRoot()),
+        nativeBlocked: () => this.nativeBlock()?.message ?? '',
+        language: () => config.nativeVoice?.language || 'en',
+        env: opts.env,
+        // Given capabilities (tests, or a host told what it is): the selector sees the same machine.
+        ...(opts.detectCaps ? { probe: () => hardwareFromCaps(this.capabilities()) } : {}),
+      });
     this.registerBackend(new OnnxVoiceBackend());
     this.registerBackend(new AudioCppVoiceBackend());
   }
@@ -865,6 +895,29 @@ export class VoiceHost {
     }
   }
 
+  /** NAT-VOX2: the models 'auto' runs here (the measured choice, else the hardware table; the low-RAM row below 6 GB). */
+  autoModels(): { asr: string; tts: string } {
+    try {
+      const s = this.benchmark.selection();
+      return { asr: s.asr, tts: s.tts };
+    } catch (e) {
+      const p = detectProfile(this.opts.env ?? process.env);
+      console.error(`voicehost: voice model selection failed (${(e as Error).message}); using ${p.defaultAsr} + ${p.defaultTts}`);
+      return { asr: p.defaultAsr, tts: p.defaultTts };
+    }
+  }
+
+  /**
+   * NAT-VOX2: "Re-test this computer". When the choice changes and the ONNX daemon is idle, it is stopped so the next
+   * turn starts it with the new models (it never stops under a turn).
+   */
+  async retest() {
+    const r = await this.benchmark.run();
+    const onnx = this.backends.get('onnx');
+    if (r.changed && onnx?.isRunning() && this.activeRequests === 0) await onnx.stop().catch(() => {});
+    return r;
+  }
+
   private engineRoot(): string {
     return this.opts.engineRoot?.() ?? config.voiceEngineDir ?? voiceEngineRoot();
   }
@@ -947,7 +1000,7 @@ export class VoiceHost {
         hardIdleMs: hardMs,
         asrModel: config.nativeVoice?.asr,
         ttsModel: config.nativeVoice?.tts,
-        env: this.opts.env,
+        env: { ...(this.opts.env ?? {}), ...autoModelEnv(this.autoModels()) },
       });
       this.lastActivity = Date.now();
       this.armIdleTimers(b);
@@ -1323,7 +1376,7 @@ export class VoiceHost {
     const env = this.opts.env ?? process.env;
     const caps = this.capabilities();
     const engineSummary = voiceEngineSummary(caps);
-    const activeModels = resolveActiveVoiceModels(env, caps);
+    const activeModels = resolveActiveVoiceModels(env, caps, this.autoModels());
 
     // Mid-chat on-demand model download takes immediate precedence so the Chat pill never looks frozen (NAT-UX3).
     if (this.activeDownload && this.bootstrapState.state !== 'downloading_engine' && this.bootstrapState.state !== 'downloading_models') {
@@ -1479,7 +1532,7 @@ export class VoiceHost {
         const caps = this.capabilities();
         const env = this.opts.env ?? process.env;
         const engineSummary = voiceEngineSummary(caps);
-        const models = pub.models ?? resolveActiveVoiceModels(env, caps);
+        const models = pub.models ?? resolveActiveVoiceModels(env, caps, this.autoModels());
         this.bootstrapState =
           pub.state === 'ready'
             ? {
@@ -1513,10 +1566,10 @@ export class VoiceHost {
       const target = caps.recommendedBackend;
       const root = this.engineRoot();
       const env = this.opts.env ?? process.env;
-      const resolvedDefaults = resolveActiveVoiceModels(env, caps);
+      const resolvedDefaults = resolveActiveVoiceModels(env, caps, this.autoModels());
       const pick = (m: string | undefined) => (m?.trim() && m.trim() !== 'auto' ? m.trim() : '');
-      const activeAsr = pick(opts.asrModel) || resolvedDefaults.asr;
-      const activeTts = pick(opts.ttsModel) || resolvedDefaults.tts;
+      let activeAsr = pick(opts.asrModel) || resolvedDefaults.asr;
+      let activeTts = pick(opts.ttsModel) || resolvedDefaults.tts;
       const activeModels = { asr: activeAsr, tts: activeTts };
 
       const steps: VoiceBootstrapSteps = {
@@ -1625,6 +1678,20 @@ export class VoiceHost {
 
         if (opts.onEnableNative) {
           await opts.onEnableNative({ backend: target, caps });
+        }
+
+        // NAT-VOX2: test this computer once (a few seconds, its own process) before any model is downloaded, so
+        // 'auto' downloads the measured choice. Skippable (KRIYA_VOICE_BENCH=0); a failed test leaves the table's.
+        const shouldBench = opts.benchmark ?? (!opts.installBackend && env.UPA_NO_AGENTS !== '1' && env.KRIYA_VOICE_AUTO_SETUP !== '0');
+        if (shouldBench && !this.benchmark.lastBench()) {
+          setBootstrap({ state: 'checking', label: 'Testing this computer’s speed for voice…', pct: 46 });
+          const b = await this.benchmark.run({ fromSetup: true }).catch((e) => ({ ok: false, skipped: (e as Error).message }) as { ok: boolean; skipped?: string });
+          if (!b.ok) console.log(`voice setup: computer test skipped (${b.skipped ?? 'no result'}); using the hardware table`);
+          const auto = resolveActiveVoiceModels(env, caps, this.autoModels());
+          activeAsr = pick(opts.asrModel) || auto.asr;
+          activeTts = pick(opts.ttsModel) || auto.tts;
+          activeModels.asr = activeAsr;
+          activeModels.tts = activeTts;
         }
 
         this.autoSetupState = {

@@ -4,7 +4,8 @@
 // (web/onevoice.js nativePanel group 'engine'). Advanced › Voice › Models: the models, voice and language (group
 // 'models'). Voice in this browser or on your own servers draws that path instead.
 import { nativePanel } from '../../onevoice.js';
-import { ASR_MODELS, TTS_MODELS } from '../../browservoicelib.js';
+import { ASR_MODELS, gpuClass, TTS_MODELS } from '../../browservoicelib.js';
+import { adapterProfile } from '../../gpucheck.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, every, h, live, msg, say, svg, visualCard } from '../ui.js';
@@ -104,6 +105,107 @@ export function voiceSvg(boxes, narrow = false) {
     }));
 }
 
+/** WebGPU in this window (Electron's renderer, or the browser): what the in-browser voice could use. Asked once. */
+let webgpu = null;
+async function webgpuLine() {
+  if (webgpu !== null) return webgpu;
+  try {
+    const a = await globalThis.navigator?.gpu?.requestAdapter?.();
+    const c = gpuClass(a ? adapterProfile(a) : null);
+    webgpu = c.kind === 'none' || c.kind === 'software' ? 'not available in this window' : `${c.name} (${c.kind})`;
+  } catch {
+    webgpu = 'not available in this window';
+  }
+  return webgpu;
+}
+
+const PROVIDER = { cpu: 'processor', dml: 'DirectML (GPU)', coreml: 'CoreML (Apple GPU)', cuda: 'CUDA (NVIDIA GPU)' };
+const rtfText = (r) => (r == null ? '—' : `${r}×`);
+const whenText = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+
+/** NAT-VOX2: "This computer": the hardware, the computer test, the models 'auto' picked and why (st.hw from the status). */
+export function hwFacts(hw) {
+  const x = hw?.hardware;
+  if (!x) return [];
+  const cpu = x.cpu ?? {};
+  const g = x.gpu;
+  const gpuLine = g ? `${g.name}${g.unified ? ' (shares the computer’s memory)' : g.integrated ? ' (built into the processor)' : g.vramGb ? ` (${g.vramGb} GB of its own)` : ''}` : 'none found';
+  const facts = [
+    ['Memory', `${x.ramGb} GB${x.freeRamGb != null ? `, ${x.freeRamGb} GB free` : ''}`],
+    ['Processor', `${cpu.model || 'unknown'}${cpu.threads ? ` · ${cpu.cores ? `${cpu.cores} cores, ` : ''}${cpu.threads} threads` : ''}${cpu.isa?.length ? ` · ${cpu.isa.filter((i) => /avx2|avx512$|neon|sve2?$/.test(i)).join(', ').toUpperCase()}` : cpu.isaKnown ? ' · no AVX' : ''}`],
+    ['Graphics', gpuLine],
+    ['Voice engine can use', (x.providers ?? ['cpu']).map((p) => PROVIDER[p] ?? p).join(', ')],
+  ];
+  if (webgpu) facts.push(['WebGPU (this window)', webgpu]);
+  const b = hw.bench;
+  const cpuB = b?.providers?.cpu;
+  facts.push(['Speed test', b && cpuB?.ok
+    ? `${whenText(b.at)}: ${cpuB.refRtf1} s per test second on one core, ${cpuB.gflops} GFLOP/s on ${b.threads} threads${Object.entries(b.providers).filter(([k, v]) => k !== 'cpu' && v?.ok).map(([k, v]) => ` · ${PROVIDER[k] ?? k}: ${v.refRtf} s`).join('')} · peak ${b.peakRssMb} MB, ${(b.ms / 1000).toFixed(1)} s`
+    : hw.running ? 'testing…' : `not tested yet${hw.skipped ? ` (${hw.skipped})` : ''}`]);
+  return facts;
+}
+
+function chosenLine(rows, id, kind) {
+  const r = rows?.find((x) => x.id === id);
+  if (!r) return `${kind}: ${id}`;
+  return `${kind}: ${r.label} — ${Math.round(r.downloadMb)} MB download, ~${r.ramMb} MB memory${r.rtf != null ? `, ${rtfText(r.rtf)} real time on the ${PROVIDER[r.provider] ?? r.provider}` : ''}`;
+}
+
+function candidatesTable(sel) {
+  const rows = [...(sel.asrRows ?? []), ...(sel.ttsRows ?? [])];
+  return h('div', { class: 'vhw-table', tabindex: '0', role: 'region', 'aria-labelledby': 'vhw-cap' },
+    h('table', {},
+      h('caption', { id: 'vhw-cap' }, `Every model, as the rule sees it (limits: listening under 0.3× real time, speaking under 0.5×; memory voice may use: ${sel.budgetMb >= 1000 ? `${(sel.budgetMb / 1024).toFixed(1)} GB` : `${sel.budgetMb} MB`})`),
+      h('thead', {}, h('tr', {}, ['Model', 'Kind', 'Download', 'Memory', 'Speed here', 'Verdict'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, rows.map((r) => h('tr', { 'data-model': r.id, class: r.verdict === 'picked' ? 'picked' : '' },
+        h('th', { scope: 'row' }, r.label),
+        h('td', {}, r.kind === 'asr' ? 'listening' : 'speaking'),
+        h('td', {}, `${Math.round(r.downloadMb)} MB`),
+        h('td', {}, `${r.ramMb} MB`),
+        h('td', {}, rtfText(r.rtf)),
+        h('td', {}, r.verdict))))));
+}
+
+/** The "This computer" block with "Re-test this computer". onDone(answer) gets the new status part. */
+export function hwBlock(hw, onRetest, $m = msg(), ui = { testing: false }) {
+  if (!hw?.selection) return null;
+  const sel = hw.selection;
+  const $btn = h('button', { type: 'button', name: 'voice-retest', 'aria-describedby': 'vhw-retest-note' }, hw.running ? 'Testing…' : 'Re-test this computer');
+  if (hw.running) $btn.disabled = true;
+  $btn.addEventListener('click', async () => {
+    let next = null;
+    ui.testing = true;
+    await busy($btn, async () => {
+      $btn.textContent = 'Testing… (up to 10 s)';
+      say($m, '');
+      try {
+        const r = await api('/api/one/voice/native/retest', {});
+        say($m, r.ok ? (r.changed ? 'Tested. The automatic models changed: they download the next time you talk.' : 'Tested. The automatic models stay the same.') : `Not tested: ${r.skipped}.`, r.ok ? 'ok' : 'err');
+        next = r.hw;
+      } catch (err) {
+        say($m, err.message, 'err');
+      } finally {
+        $btn.textContent = 'Re-test this computer';
+      }
+    });
+    ui.testing = false;
+    if (next) onRetest?.(next);
+  });
+  const rule = sel.rule === 'measured' ? 'measured on this computer' : sel.rule === 'low-ram' ? 'low-memory rule' : 'hardware table (no test yet)';
+  return h('div', { class: 'vhw', 'data-voice-hw': sel.rule },
+    h('h3', {}, 'This computer'),
+    h('dl', { class: 'vhw-facts' }, hwFacts(hw).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+    h('h3', {}, 'Models chosen automatically'),
+    h('ul', { class: 'vhw-chosen' }, h('li', {}, chosenLine(sel.asrRows, sel.asr, 'Listening')), h('li', {}, chosenLine(sel.ttsRows, sel.tts, 'Speaking'))),
+    h('p', { class: 'vhw-why', 'data-voice-why': '' }, h('b', {}, 'Why: '), sel.why, h('span', { class: 'muted' }, ` (${rule})`)),
+    (hw.hardware?.notes ?? []).length ? h('p', { class: 'muted small' }, hw.hardware.notes.join(' · ')) : null,
+    h('details', { class: 'vhw-more' }, h('summary', {}, 'Every model and why it was or wasn’t picked'), candidatesTable(sel)),
+    h('div', { class: 'row' }, $btn, h('span', { class: 'muted small', id: 'vhw-retest-note' }, 'A few seconds of work on a fixed test, in its own process; never while you are talking.')));
+}
+
 function saveRow(panel, $m) {
   const $save = h('button', { type: 'button', class: 'primary', name: 'voice-native-save' }, 'Save');
   $save.addEventListener('click', () =>
@@ -123,10 +225,22 @@ function saveRow(panel, $m) {
 export function voiceMapCard() {
   const $m = msg();
   const $fig = h('div', { class: 'dg-wrap', 'data-voice-map': '' });
+  const $hw = h('div', { 'data-voice-hw-wrap': '' });
+  const $hwMsg = msg();
+  const ui = { testing: false };
+  const drawHw = () => {
+    // A test this page asked for is not redrawn away by the 5-s refresh; the open "every model" list stays open.
+    if (ui.testing) return;
+    const open = !!$hw.querySelector('details.vhw-more[open]');
+    const block = st?.hw ? hwBlock(st.hw, (hw) => ((st = { ...st, hw }), drawHw()), $hwMsg, ui) : null;
+    if (block && open) block.querySelector('details.vhw-more')?.setAttribute('open', '');
+    $hw.replaceChildren(...(block ? [block, $hwMsg] : []));
+  };
   let st = S.voice.engine ? { ...S.voice.engine, engines: S.voice.engine } : null;
   const narrow = () => $fig.getBoundingClientRect().width > 0 && $fig.getBoundingClientRect().width < 620;
   const draw = () => {
     $fig.replaceChildren(voiceSvg(voicePath(st), narrow()));
+    drawHw();
     const $why = $card?.querySelector('[data-voice-block]');
     if ($why) {
       const b = S.voice.effective === 'native' ? st?.block : null;
@@ -154,12 +268,14 @@ export function voiceMapCard() {
     $fig,
     // NAT-VOX3: why voice runs in the window here, in words (the picture's box says it in short).
     h('p', { class: 'note', 'data-voice-block': '', hidden: true }),
+    $hw,
     panel ? h('h3', {}, 'Speech engine') : null,
     panel?.el,
     panel ? saveRow(panel, $m) : h('p', { class: 'note' }, S.voice.nativeAvailable ? 'Voice doesn’t run in the background on this computer now. To use the speech engine here, pick “Native background service” under Voice.' : 'This Kriya runs voice in your browser or on your own servers: choose under Voice.'),
     $m);
   draw();
   void refresh();
+  void webgpuLine().then(() => drawHw());
   every($card, 5000, refresh);
   if ('ResizeObserver' in window) new ResizeObserver(() => draw()).observe($fig);
   return live($card, () => (refresh(), panel?.refreshStatus()));

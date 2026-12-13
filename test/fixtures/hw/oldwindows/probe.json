@@ -1,0 +1,1 @@
+{"cpu":{"Name":"Intel(R) Celeron(R) CPU  J1900  @ 1.99GHz","NumberOfCores":4,"NumberOfLogicalProcessors":4},"gpu":[{"Name":"Intel(R) HD Graphics","AdapterRAM":2147483648,"AdapterCompatibility":"Intel Corporation"}],"os":{"TotalVisibleMemorySize":3670016,"FreePhysicalMemory":1048576,"Version":"10.0.19045"},"isa":{"avx":false,"avx2":false,"avx512":false}}

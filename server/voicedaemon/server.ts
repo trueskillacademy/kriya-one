@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { ONNX_ENGINE_VERSION } from '../voiceengineinstall.ts';
 import * as voiceModels from '../voicemodels.ts';
 import * as voiceRuntime from '../voiceruntime.ts';
-import { getOrLoadAsr, getOrLoadTts, listOnnxModels, listVoicesForModel, runAsr, runTts } from './drivers.ts';
-import { detectProfile, VoiceRuntimeManager } from './runtime.ts';
+import { getOrLoadAsr, getOrLoadTts, listOnnxModels, listVoicesForModel, ONNX_ASR_IDS, ONNX_TTS_IDS, runAsr, runTts } from './drivers.ts';
+import { detectProfile, withAutoModels, VoiceRuntimeManager } from './runtime.ts';
 import { AudioDecodeError, decodeTo16k, encodeWav } from './wav.ts';
 
 // Standalone Node 24 loopback HTTP voice daemon (Stage 2A default backend).
@@ -96,7 +96,8 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
     voiceRuntime.setRoot(opts.runtimeDir ?? env.KRIYA_VOICE_RUNTIME_DIR!);
   }
 
-  const profile = detectProfile(env);
+  // NAT-VOX2: 'auto' is the main server's measured choice (KRIYA_VOICE_AUTO_ASR/TTS, server/voiceselect.ts).
+  const profile = withAutoModels(detectProfile(env), env, { asr: ONNX_ASR_IDS, tts: ONNX_TTS_IDS });
   let server: http.Server | null = null;
   let closing = false;
 
