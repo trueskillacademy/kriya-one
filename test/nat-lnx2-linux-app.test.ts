@@ -153,3 +153,11 @@ test('release-no-test-hooks: an AppImage\'s squashfs is found after its ELF runt
   fs.writeFileSync(f, Buffer.from('not an elf'));
   assert.throws(() => hooks.appImageOffset(f), /not an AppImage/);
 });
+
+test('package-linux-native.sh ships host/install (Add machine) and runs the NAT-PKG1 package check on the app folder', () => {
+  const src = fs.readFileSync(path.join(REPO, 'scripts', 'package-linux-native.sh'), 'utf8');
+  assert.match(src, /cp -R "\$REPO\/host\/install" "\$app_root\/host\/install"/, '/host/install.sh would answer 500 (as 0.5.0 on Mac and Windows)');
+  assert.match(src, /resources\/kriya\/host\/install\/install\.sh/, 'verify_root requires it');
+  assert.match(src, /scripts\/package-check\.mjs" --boot "\$root\/resources\/kriya"/);
+  assert.match(src, /--no-package-check\) PACKAGE_CHECK=0/);
+});

@@ -14,6 +14,7 @@
 # Usage:
 #   bash scripts/package-linux-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
 #        [--electron-version 45.7.0] [--no-appimage] [--no-deb] [--no-node-bundle] [--no-node-modules]
+#        [--no-package-check]   (NAT-PKG1: scripts/package-check.mjs --boot on the app folder, on by default)
 # Writes in --out (default dist/linux-native):
 #   Kriya-One-<ver>-linux-<arch>.AppImage, kriya-one_<ver>_<amd64|arm64>.deb, SHA256SUMS-linux-<arch>
 #   (the release's SHA256SUMS takes these lines: scripts/release.mjs reads dist/linux-native/).
@@ -311,7 +312,7 @@ verify_root() {
     resources/app/flavor.mjs resources/app/updater.mjs resources/app/preload.cjs resources/app/splash.html resources/app/welcome.html \
     resources/app/icons/icon.png resources/kriya/server/main.ts resources/kriya/server/nativeguard.ts \
     resources/kriya/bin/kriya-native-shell.mjs resources/kriya/scripts/native-start.mjs \
-    resources/kriya/deploy/one/kriya-native.sh resources/kriya/package.json resources/kriya/VERSION \
+    resources/kriya/deploy/one/kriya-native.sh resources/kriya/host/install/install.sh resources/kriya/package.json resources/kriya/VERSION \
     resources/kriya/BUILD_ID; do
     [ -e "$root/$_req" ] || die "verification failed: missing $_req"
   done
@@ -334,7 +335,7 @@ main() {
   case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
   NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
   ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}"
-  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1
+  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1 PACKAGE_CHECK=1
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
@@ -347,6 +348,7 @@ main() {
       --no-deb) MAKE_DEB=0; shift ;;
       --no-node-bundle) BUNDLE_NODE=0; shift ;;
       --no-node-modules) INCLUDE_NM=0; shift ;;
+      --no-package-check) PACKAGE_CHECK=0; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
     esac
@@ -393,6 +395,10 @@ main() {
   write_build_id "$app_root/BUILD_ID"
   cp "$REPO/scripts/native-start.mjs" "$REPO/scripts/native-e2e-harness.mjs" "$app_root/scripts/"
   cp "$REPO/deploy/one/kriya-native.sh" "$app_root/deploy/one/kriya-native.sh"
+  # NAT-PKG1: Settings → Machines → Add machine serves host/install/install.sh and .ps1 from the app (server/hosts/config.ts
+  # hostScripts); without them /host/install.sh answers 500 (as 0.5.0's Mac and Windows bundles did).
+  mkdir -p "$app_root/host"
+  cp -R "$REPO/host/install" "$app_root/host/install"
   chmod 0755 "$app_root/bin/kriya-native-shell.mjs" "$app_root/scripts/native-start.mjs" "$app_root/deploy/one/kriya-native.sh"
   [ ! -f "$app_root/bin/upa" ] || chmod 0755 "$app_root/bin/upa"
 
@@ -423,6 +429,14 @@ EOF
   verify_root "$root"
   node "$REPO/scripts/release-no-test-hooks.mjs" "$root" || die "release-no-test-hooks failed: $root"
   note "Verified app folder: $root"
+  # NAT-PKG1: start the packaged app on its own and ask for every route of scripts/package-manifest.json.
+  if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
+    local pk_node=node
+    [ ! -x "$root/resources/node/bin/node" ] || pk_node="$root/resources/node/bin/node"
+    node "$REPO/scripts/package-check.mjs" --boot "$root/resources/kriya" --node "$pk_node" --binaries none --out "$OUT_DIR/package-check-linux-$ARCH" >/dev/null ||
+      die "the package check failed for $root: $OUT_DIR/package-check-linux-$ARCH/package-check.md"
+    note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-linux-$ARCH/package-check.md)"
+  fi
 
   local appimage="$OUT_DIR/Kriya-One-${VERSION}-linux-${ARCH}.AppImage"
   local deb
