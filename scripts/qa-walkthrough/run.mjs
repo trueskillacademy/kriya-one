@@ -239,7 +239,7 @@ if (picker) { fs.mkdirSync(${JSON.stringify(pickedDir)}, { recursive: true }); p
 process.exit(0);
 `;
 
-function installWorld(root, { signedIn, spyFile }) {
+export function installWorld(root, { signedIn, spyFile }) {
   const homeDir = path.join(root, 'home');
   const agentDir = path.join(root, 'agent');
   const claudeDir = path.join(homeDir, '.claude');
