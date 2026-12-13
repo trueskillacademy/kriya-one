@@ -4,6 +4,19 @@
 
 ### Install
 
+- **Kriya One for Linux as a desktop app** (NAT-LNX2): an AppImage (any distribution) and a `.deb` (Debian/Ubuntu),
+  x86-64 and ARM64. The same app as on Mac and Windows: its own window, Kriya One in the app menu, the choice between
+  running Kriya on this computer and connecting to a Kriya server; on this computer it runs Kriya as a systemd user
+  service, so the assistant starts at login. The one-line installer offers it on a desktop (`--app` / `--no-app`).
+- **Ubuntu 24.04+: the `.deb` does the sandbox step itself** (NAT-LNX1b), and `scripts/verify-lnx1-ubuntu.sh`
+  checks the whole fix on a default Ubuntu desktop.
+- **Your services survive the move to 0.5** (NAT-MIG2): a `services.json` from 0.4 (speech, voice, model servers) is
+  imported into 0.5's registry at start, by Backup → Restore, or with `kriya-native.sh import-services FILE`.
+  Services already set up are kept; Docker's `host.docker.internal` becomes `127.0.0.1`.
+- **No AI engine signed in** (NAT-UX7): the chat says "No AI engine is ready" with a link to Settings → Sign-ins,
+  instead of "Couldn't reach the assistant: session not ready (exited)".
+- `/healthz` reports the build on a Linux install from the sources tarball too (it carries `BUILD_ID`).
+
 - **Add machine works on a native Kriya One.** The join command in Settings → Devices → Machines ended in a 404 on the
   0.5.0 native installs (`curl: (22)` after "Downloading kriya-host … from <your Kriya>"): only the old Docker image
   had the Kriya Host programs to hand out. Now, when your Kriya One has none of its own, the command downloads the
