@@ -422,6 +422,9 @@ export function alwaysBlockedPaths(
     }
     raw.push(pm.join(pm.dirname(agentHome), 'kriya-one.env'));
   }
+  // NAT-VSC1: the VS Code on the canvas keeps its settings, state, extensions and their stored sign-ins here
+  // (vscodeinstall.ts vscodeDataDir: KRIYA_VSCODE_HOME, else ~/Kriya/vscode, + data).
+  raw.push(pm.join(env.KRIYA_VSCODE_HOME?.trim() ? pm.resolve(env.KRIYA_VSCODE_HOME.trim()) : pm.join(env.KRIYA_DIR?.trim() ? pm.resolve(env.KRIYA_DIR.trim()) : pm.join(homeDir, 'Kriya'), 'vscode'), 'data'));
   if (!win || process.platform === 'win32') raw.push(...discoverKriyaInstanceSecrets(homeDir));
 
   // Session doors (SSH/GPG agent sockets, session D-Bus, systemd user socket)

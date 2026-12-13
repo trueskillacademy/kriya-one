@@ -21,6 +21,18 @@
   join to another Kriya present), and checks the checksum, the machine online, a task job on it and the other join
   untouched, then removes the machine. Linux runs it automatically; on a Mac and a Windows PC it lists the steps.
 
+### Code
+
+- **VS Code on the canvas in the native edition.** The Docker edition had VS Code in the browser; the native one now
+  gets it too, on Mac (Apple silicon and Intel), Windows (x64) and Linux (x64 and Arm): the first time you or the
+  assistant open VS Code, Kriya downloads code-server 4.150.0 for your computer (about 210 MB, checked against its
+  pinned SHA-256 and its licences) into `~/Kriya/vscode`, and the canvas shows the download until VS Code is there.
+  It starts on demand behind Kriya's sign-in on the canvas origin and stops after 15 minutes without use; the
+  assistant's `code_open`, `code_diff`, `code_focus`, `code_run` and `code_state` work against it. Settings → VS Code
+  shows whether it is installed, downloading or ready (Download now, Try again, Remove). When it can't be downloaded
+  (offline, no build for the computer, or `KRIYA_VSCODE_DOWNLOAD=0`), the assistant offers to open the folder in the
+  VS Code installed on your computer instead.
+
 ## 0.5.0 (2026-12-12)
 
 The first public native-only release: Kriya One now runs straight on your Mac, Windows PC or Linux computer, with no

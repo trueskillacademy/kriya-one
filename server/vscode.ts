@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { ensureApp, proxy, proxyUpgrade, stopWhenIdle } from './apps.ts';
+import { ensureApp, proxy, proxyUpgrade, stopApp, stopWhenIdle } from './apps.ts';
 import * as canvas from './canvas.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { apiUrl, config, paths } from './config.ts';
@@ -35,6 +35,7 @@ import { getTool } from './tools.ts';
 import { refuseUpgrade } from './ws.ts';
 import { NOTICE_CSP } from './panelauth.ts';
 import { hardenedGitArgs } from './safeenv.ts';
+import * as vsInstall from './vscodeinstall.ts';
 
 export const SLUG = 'vscode';
 export const APP_KEY = `tool-${SLUG}`;
@@ -54,7 +55,23 @@ export class VsCodeError extends Error {
 /** This server's key for the extension's calls: in code-server's environment only, new on every start. */
 export const KEY = crypto.randomBytes(24).toString('base64url');
 
-export const codeServerDir = () => path.resolve(process.env.KRIYA_CODE_SERVER_DIR || '/opt/code-server');
+/**
+ * The code-server release: KRIYA_CODE_SERVER_DIR (tests, a hand-made one), else on a native install the one Kriya
+ * fetched for this computer (vscodeinstall.ts, NAT-VSC1), else the Docker image's /opt/code-server.
+ */
+export const codeServerDir = () => {
+  if (process.env.KRIYA_CODE_SERVER_DIR) return path.resolve(process.env.KRIYA_CODE_SERVER_DIR);
+  if (isNative()) {
+    const pin = vsInstall.currentPin();
+    if (pin) return vsInstall.installedDir(pin) ?? vsInstall.releaseDir(pin);
+  }
+  return path.resolve('/opt/code-server');
+};
+
+/** Native, no release yet, and one can be fetched for this computer (downloads not turned off). */
+export const canFetch = (env: NodeJS.ProcessEnv = process.env) => isNative(env) && !process.env.KRIYA_CODE_SERVER_DIR && !!vsInstall.currentPin() && !vsInstall.downloadsOff(env);
+/** Native and the release isn't there (yet): the canvas shows the download, or the user's own VS Code is offered. */
+export const needsFetch = () => !codeServerVersion() && isNative();
 
 /** The code-server release this server would run, or null when there is none (an image without it, a dev checkout). */
 export function codeServerVersion(dir = codeServerDir()): string | null {
@@ -151,9 +168,54 @@ export function openDesktopVsCode(
   return { mode: 'desktop', binary: bin, args, folder, file: opts.file ?? null };
 }
 
-/** Is VS Code there: built-in tool loaded with either code-server or (in native mode) desktop VS Code? */
+/**
+ * Is VS Code there: the built-in tool with code-server, or (native, NAT-VSC1) code-server that can be fetched for this
+ * computer, or the user's own desktop VS Code.
+ */
 export const available = (env: NodeJS.ProcessEnv = process.env) =>
-  getTool(SLUG)?.source === 'builtin' && (!!codeServerVersion() || (isNative(env) && !!findDesktopVsCode(env)));
+  getTool(SLUG)?.source === 'builtin' && (!!codeServerVersion() || (isNative(env) && (canFetch(env) || !!findDesktopVsCode(env))));
+
+/** Start fetching code-server (native, not there yet), in the background. Resolves when it is ready or failed. */
+export function startFetch(): Promise<string | null> {
+  if (!canFetch() || codeServerVersion()) return Promise.resolve(null);
+  return vsInstall.install().catch((e) => {
+    console.error(`vscode: code-server could not be installed: ${(e as Error).message}`);
+    return null;
+  });
+}
+
+/** What a verb says while code-server is being fetched (null once it's there). */
+function fetchNote(): { installing: string; note: string } | null {
+  if (!needsFetch()) return null;
+  const st = vsInstall.status();
+  const mb = (n?: number | null) => Math.round((n ?? 0) / 1048576);
+  return {
+    installing: st.state,
+    note: `VS Code is being set up for the first time (code-server ${st.version}, ${mb(st.size)} MB download${st.state === 'downloading' ? `: ${mb(st.bytes)} MB so far` : ''}). It shows on the canvas by itself when ready (usually a minute or two); what you asked for happens then. Settings → VS Code shows the progress.`,
+  };
+}
+
+/** Why VS Code can't be on the canvas here, and the desktop VS Code offer (native: no download possible, or it failed). */
+function offerDesktop(why: string): never {
+  const desk = findDesktopVsCode();
+  throw new VsCodeError(
+    desk
+      ? `${why} The user's own VS Code is installed on this computer (${desk}): offer to open it there, and if they want that, call code_open({folder, file?, line?, desktop: true}).`
+      : `${why} No desktop VS Code was found on this computer either (install Visual Studio Code, or set KRIYA_VSCODE_BIN).`,
+    desk ? 409 : 404,
+  );
+}
+
+/** Native without code-server: fetch it (waiting briefly to catch a download that can't even start), or offer the desktop VS Code. */
+async function fetchOrOffer() {
+  if (!needsFetch()) return;
+  const st = vsInstall.status();
+  if (st.state === 'unsupported') offerDesktop(`VS Code for the canvas (code-server) has no build for this computer (${process.platform} ${process.arch}).`);
+  if (st.state === 'disabled' || !canFetch()) offerDesktop('Downloading VS Code for the canvas is turned off on this computer (KRIYA_VSCODE_DOWNLOAD=0).');
+  const p = startFetch();
+  const quick = await Promise.race([p.then((dir) => ({ dir })), new Promise<null>((r) => setTimeout(() => r(null), Number(process.env.UPA_VSCODE_FETCH_PEEK_MS) || 8000).unref?.())]);
+  if (quick && !quick.dir) offerDesktop(`VS Code for the canvas could not be downloaded (${vsInstall.status().error ?? 'unknown error'}).`);
+}
 
 // ---------------------------------------------------------------- folders
 
@@ -559,7 +621,9 @@ export const itemFolder = (item: CanvasItem | null) => (typeof item?.state?.fold
 
 /** Show VS Code on the canvas with `folder` open (one item: it reloads on the new folder); in front unless focus is false. */
 export function openItem(folder: string, focus = true) {
-  if (!available()) throw new VsCodeError('VS Code is not in this installation (Kriya One\'s image ships it: /opt/code-server)', 404);
+  if (!available()) throw new VsCodeError('VS Code is not in this installation', 404);
+  // NAT-VSC1: native, not fetched yet: fetch it; meanwhile the item shows the download (serve below).
+  if (needsFetch()) void startFetch();
   const item = currentItem();
   const title = `VS Code · ${path.basename(folder) || folder}`;
   return canvas.openTool({ tool: SLUG, title, ...(item ? { item_id: item.id } : {}), state: { folder }, focus });
@@ -586,7 +650,7 @@ const deliveryNote = (o: { state: string; result?: Record<string, unknown> }) =>
 
 // ---------------------------------------------------------------- the verbs
 
-export async function codeOpen(a: { folder?: string; file?: string; line?: number; column?: number }) {
+export async function codeOpen(a: { folder?: string; file?: string; line?: number; column?: number; desktop?: boolean }): Promise<Record<string, any>> {
   if (!a.folder && !a.file) throw new VsCodeError('give folder (and optionally file and line) or file');
   const file = a.file ? allowedFile(a.file) : null;
   if (a.file && !file) throw new VsCodeError(`${a.file} is not a file the assistant can see (or it doesn't exist). ${whereTo()}`, 403);
@@ -594,8 +658,9 @@ export async function codeOpen(a: { folder?: string; file?: string; line?: numbe
   if (a.folder && !folder) throw new VsCodeError(`${a.folder} is not a folder the assistant can see (or it doesn't exist). ${whereTo()}`, 403);
   if (file && folder && !within(file, folder)) folder = null;
   folder ??= folderFor(file!);
-  // T4: In native mode when /opt/code-server is absent, fall back cleanly to native desktop VS Code.
-  if (!codeServerVersion() && isNative()) {
+  // The user's own desktop VS Code, when they asked for it (NAT-VSC1: offered when code-server can't be fetched).
+  if (a.desktop) {
+    if (!isNative()) throw new VsCodeError('desktop: true opens the VS Code installed on the computer Kriya runs on: only on a native install', 400);
     const opened = openDesktopVsCode(folder, { file, line: a.line, column: a.column });
     return {
       item_id: '',
@@ -603,23 +668,29 @@ export async function codeOpen(a: { folder?: string; file?: string; line?: numbe
       binary: opened.binary,
       folder,
       ...(file ? { file, line: a.line ?? null } : {}),
-      shown: `Opened in native desktop VS Code (${opened.binary})`,
+      shown: `Opened in the desktop VS Code on this computer (${opened.binary})`,
     };
   }
+  await fetchOrOffer();
   const shown = openItem(folder);
-  if (!file) return { item_id: shown.item_id, folder, shown: 'VS Code is in front on the canvas with the folder open' };
+  const fetching = fetchNote();
+  if (!file) return { item_id: shown.item_id, folder, shown: 'VS Code is in front on the canvas with the folder open', ...(fetching ?? {}) };
   const c = enqueue(folder, { type: 'open', file, ...(a.line ? { line: a.line } : {}), ...(a.column ? { column: a.column } : {}) });
+  if (fetching) return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
   return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o) };
 }
 
-export async function codeDiff(a: { folder?: string; file?: string; base?: string }) {
+export async function codeDiff(a: { folder?: string; file?: string; base?: string }): Promise<Record<string, any>> {
   const plan = diffPlan(a);
   const folder = a.file && itemFolder(currentItem()) && within(allowedFile(a.file) ?? '', itemFolder(currentItem())!) ? itemFolder(currentItem())! : plan.folder;
+  await fetchOrOffer();
   const shown = openItem(folder);
+  const fetching = fetchNote();
   const files = plan.pairs.map((p) => `${p.status} ${p.path}`);
-  if (!plan.pairs.length) return { item_id: shown.item_id, folder, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)` };
+  if (!plan.pairs.length) return { item_id: shown.item_id, folder, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)`, ...(fetching ? { installing: fetching.installing } : {}) };
   const c = enqueue(folder, { type: 'diff', title: plan.title, pairs: plan.pairs.map((p) => ({ original: p.original, modified: p.modified })) });
+  if (fetching) return { item_id: shown.item_id, folder, base: plan.base, files, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
   return { item_id: shown.item_id, folder, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o) };
 }
@@ -697,7 +768,9 @@ function logRun(command: string, args: unknown, v: Verdict) {
  * Without one: says so plainly (code_open picks the folder).
  */
 function shownFolder(front: boolean): { item_id: string; folder: string; reopened: boolean } {
-  if (!available()) throw new VsCodeError('VS Code is not in this installation (Kriya One\'s image ships it: /opt/code-server)', 404);
+  if (!available()) throw new VsCodeError('VS Code is not in this installation', 404);
+  const fetching = fetchNote();
+  if (fetching) throw new VsCodeError(`VS Code is not on the canvas yet: ${fetching.note}`, 409);
   const item = currentItem();
   const folder = itemFolder(item) ? allowedFolder(itemFolder(item)) : null;
   if (!item || !folder) throw new VsCodeError('VS Code is not open on the canvas: code_open({folder}) first (the folder its commands work in), then code_run / code_state.', 409);
@@ -745,10 +818,14 @@ export async function codeState() {
 /** Start code-server (once) and return its port. */
 export async function ensure(): Promise<number> {
   const tool = getTool(SLUG);
-  if (!tool || tool.source !== 'builtin' || !codeServerVersion()) throw new VsCodeError('VS Code is not in this installation', 404);
+  if (!tool || tool.source !== 'builtin' || !codeServerVersion()) throw new VsCodeError(needsFetch() ? 'VS Code is being set up (Settings → VS Code)' : 'VS Code is not in this installation', needsFetch() ? 503 : 404);
   stopWhenIdle(APP_KEY, Math.max(1, Number(process.env.UPA_VSCODE_IDLE_MIN) || 15) * 60_000);
-  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/` };
+  const dir = codeServerDir();
+  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: dir, UPA_BASE: `/tools/${SLUG}/app/` };
   if (process.env.KRIYA_VSCODE_DATA) env.KRIYA_VSCODE_DATA = process.env.KRIYA_VSCODE_DATA;
+  else if (isNative()) env.KRIYA_VSCODE_DATA = vsInstall.vscodeDataDir();
+  // NAT-VSC1: the release Kriya fetched gets this Kriya's extension (a Kriya upgrade brings its new one).
+  if (isNative() && !process.env.KRIYA_CODE_SERVER_DIR) vsInstall.refreshKriyaControl(dir);
   return ensureApp(APP_KEY, path.join(tool.dir, 'start.sh'), env, { KRIYA_VSCODE_KEY: KEY });
 }
 
@@ -767,6 +844,7 @@ export function withoutOurCookie(req: http.IncomingMessage) {
 
 /** An HTTP request for the app (http.ts, after the canvas token and the CSP): to code-server, the Host header kept. */
 export async function serve(req: http.IncomingMessage, res: http.ServerResponse, upstreamPath: string) {
+  if (needsFetch()) return settingUp(res, upstreamPath);
   const port = await ensure();
   withoutOurCookie(req);
   return proxy(req, res, port, upstreamPath, true);
@@ -800,6 +878,46 @@ export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null)
 @media (prefers-color-scheme:dark){body{color:#dde;background:#1e1f24}}main{max-width:36em;padding:24px}h1{font-size:18px;margin:0 0 8px}</style>
 <main id="kriya-vscode-needs-canvas-origin" data-why="${kind}"><h1>${say[0]}</h1>
 ${say[1]}</main>`);
+}
+
+/**
+ * NAT-VSC1: the VS Code item while code-server is fetched (native, first use): the download's progress, a page that
+ * reloads itself every 2 s and becomes VS Code when it is there; or why it can't be, and what to do instead.
+ */
+export function settingUp(res: http.ServerResponse, upstreamPath = '/') {
+  const st = vsInstall.status();
+  if (canFetch() && (st.state === 'not-installed')) void startFetch();
+  const now = vsInstall.status();
+  const busy = now.state === 'downloading' || now.state === 'installing' || now.state === 'not-installed';
+  const mb = (n?: number | null) => Math.round((n ?? 0) / 1048576);
+  const pct = now.size ? Math.min(100, Math.floor(((now.bytes ?? 0) / now.size) * 100)) : 0;
+  const esc = (t: string) => t.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]!);
+  const steps: Record<string, string> = { download: 'Downloading', unpack: 'Unpacking', licence: 'Checking licences', patch: 'Applying security fixes', extension: 'Adding Kriya’s extension', check: 'Checking it starts' };
+  const desk = findDesktopVsCode();
+  const [title, body] = busy
+    ? [
+        'Setting up VS Code',
+        `<p>${now.state === 'installing' ? esc(steps[now.step ?? ''] ?? 'Installing') + '…' : `Downloading VS Code for the canvas (code-server ${esc(now.version)}): ${mb(now.bytes)} of ${mb(now.size)} MB.`}</p>
+<progress max="100" value="${now.state === 'installing' ? 100 : pct}"></progress>
+<p class="s">Only the first time. It opens here by itself when it’s ready.</p>`,
+      ]
+    : [
+        'VS Code can’t open on the canvas here',
+        `<p>${
+          now.state === 'unsupported'
+            ? `VS Code for the canvas has no build for this computer (${esc(process.platform)} ${esc(process.arch)}).`
+            : now.state === 'disabled'
+              ? 'Downloading VS Code for the canvas is turned off on this computer.'
+              : `The download didn’t work: ${esc(now.error ?? 'unknown error')}.`
+        }</p><p>${now.state === 'error' ? 'Try again from <b>Settings → VS Code</b>. ' : ''}${desk ? 'You can also open the folder in the VS Code installed on this computer: ask the assistant, or use <b>Settings → VS Code</b>.' : ''}</p>`,
+      ];
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  res.end(`<!doctype html><meta charset="utf-8"><title>VS Code</title>${busy ? `<meta http-equiv="refresh" content="2">` : ''}
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#334;background:#f6f7fb}
+@media (prefers-color-scheme:dark){body{color:#dde;background:#1e1f24}}main{max-width:36em;padding:24px}h1{font-size:18px;margin:0 0 8px}
+progress{width:100%;height:10px}.s{opacity:.7;font-size:13px}</style>
+<main id="kriya-vscode-setting-up" data-state="${now.state}" data-path="${esc(upstreamPath.slice(0, 200))}"><h1>${title}</h1>
+${body}</main>`);
 }
 
 const UPGRADE = /^\/_c\/([\w-]{32})\/tools\/vscode\/app(\/[^?#]*)?(\?.*)?$/;
@@ -861,6 +979,22 @@ export async function extRoute(req: http.IncomingMessage, res: http.ServerRespon
   return (json(res, 404, { error: 'not found' }), true);
 }
 
+/** Where VS Code comes from here, for the panel (Settings → VS Code, the picker). */
+export function installInfo() {
+  const native = isNative();
+  const own = !native || !!process.env.KRIYA_CODE_SERVER_DIR;
+  let desktop: string | null = null;
+  try {
+    desktop = native ? findDesktopVsCode() : null;
+  } catch {}
+  return {
+    native,
+    // 'bundled': code-server comes with the installation (KRIYA_CODE_SERVER_DIR, the Docker image) or there is none.
+    install: own ? { state: codeServerVersion() ? 'ready' : 'none', version: codeServerVersion(), bundled: true } : vsInstall.status(),
+    desktop,
+  };
+}
+
 /** The panel's calls (signed in, on the panel's port: never a canvas page's token): status, the folder picker, open, the theme. */
 export async function panelRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (r: http.IncomingMessage) => Promise<any>): Promise<boolean> {
   const p = url.pathname;
@@ -868,11 +1002,36 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
   try {
     if (p === '/api/vscode' && req.method === 'GET') {
       const item = currentItem();
-      return (json(res, 200, { available: available(), version: codeServerVersion(), folder: item && !item.closed ? itemFolder(item) : null, places: roots() }), true);
+      return (json(res, 200, { available: available(), version: codeServerVersion(), folder: item && !item.closed ? itemFolder(item) : null, places: roots(), ...installInfo() }), true);
+    }
+    // NAT-VSC1: Settings → VS Code: fetch code-server now (or again after a failure), remove it, or open a folder in the
+    // desktop VS Code instead.
+    if (p === '/api/vscode/install' && req.method === 'POST') {
+      if (!canFetch()) throw new VsCodeError(isNative() ? 'VS Code for the canvas can’t be downloaded on this computer' : 'VS Code comes with this installation', 409);
+      void startFetch();
+      return (json(res, 200, installInfo()), true);
+    }
+    if (p === '/api/vscode/uninstall' && req.method === 'POST') {
+      if (!isNative() || process.env.KRIYA_CODE_SERVER_DIR) throw new VsCodeError('only a VS Code Kriya downloaded can be removed', 409);
+      stopApp(APP_KEY);
+      try {
+        vsInstall.uninstall();
+      } catch (e) {
+        throw new VsCodeError((e as Error).message, 409);
+      }
+      return (json(res, 200, installInfo()), true);
+    }
+    if (p === '/api/vscode/desktop' && req.method === 'POST') {
+      const b = await readJson(req);
+      const folder = allowedFolder(b?.folder);
+      if (!folder) throw new VsCodeError(`${b?.folder} is not a folder the assistant can see. ${whereTo()}`, 403);
+      if (!isNative()) throw new VsCodeError('only on a native install', 409);
+      const o = openDesktopVsCode(folder);
+      return (json(res, 200, { folder, binary: o.binary }), true);
     }
     if (p === '/api/vscode/theme' && req.method === 'POST') return (json(res, 200, { theme: setTheme((await readJson(req))?.mode) }), true);
-    if (p === '/api/vscode/bridge' && req.method === 'GET') return (json(res, 200, { ...bridgeSettings(), available: available() }), true);
-    if (p === '/api/vscode/bridge' && req.method === 'POST') return (json(res, 200, { ...setBridgeSettings(await readJson(req)), available: available() }), true);
+    if (p === '/api/vscode/bridge' && req.method === 'GET') return (json(res, 200, { ...bridgeSettings(), available: available(), ...installInfo() }), true);
+    if (p === '/api/vscode/bridge' && req.method === 'POST') return (json(res, 200, { ...setBridgeSettings(await readJson(req)), available: available(), ...installInfo() }), true);
     if (p === '/api/vscode/folders' && req.method === 'GET') return (json(res, 200, listFolders(url.searchParams.get('path'))), true);
     if (p === '/api/vscode/open' && req.method === 'POST') {
       const b = await readJson(req);
