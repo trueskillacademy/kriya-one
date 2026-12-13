@@ -32,15 +32,20 @@ test('masterView carries the problem (null while nothing is wrong)', async () =>
 });
 
 test('NAT-UX7: no engine ready → the chat says so once with the way to Settings → Sign-ins (never "Kriya is not running")', () => {
-  assert.equal(master.NO_ENGINE_HREF, '#settings/signins/accounts');
+  assert.equal(master.NO_ENGINE_HREF, '/setup#settings/signins/accounts');
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'master.ts'), 'utf8');
-  assert.match(src, /if \(problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY\) store\.postChat\('event', NO_ENGINE_READY, \{ kind: 'no-engine', error: true \}\);/);
+  assert.ok(src.includes("if (problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY && r.reason !== 'signed-out') store.postChat('event', NO_ENGINE_READY, { kind: 'no-engine', error: true });"));
   assert.match(src, /problemHref: startProblem === NO_ENGINE_READY \? NO_ENGINE_HREF : null/);
   const chat = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'chat.js'), 'utf8');
-  assert.match(chat, /const NO_ENGINE_HREF = '#settings\/signins\/accounts';/);
+  assert.match(chat, /const NO_ENGINE_HREF = '\/setup#settings\/signins\/accounts';/);
   assert.match(chat, /meta\.kind === 'no-engine'[\s\S]{0,300}h\('a', \{ href: NO_ENGINE_HREF \}, 'Open Settings → Sign-ins'\)/);
   const bar = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'master-status.js'), 'utf8');
-  assert.match(bar, /\['problem', m\.problemHref && label === m\.problem \? h\('a'/);
+  assert.match(bar, /const problemChip = \(m, label\) => \(m\.problemHref && label === m\.problem \? h\('a'/);
+  assert.equal(bar.match(/\['problem', problemChip\(m, label\)\]/g)?.length, 2, 'in both bar layouts');
+  // A signed-out turn's own note carries the link (kind no-engine); the loop adds its line only for other causes.
+  assert.ok(src.includes("if (r.reason === 'signed-out' && !r.sent && masterHarness !== 'local') store.postChat('event', `No AI engine is ready: ${r.error ?? "), 'an unsent signed-out turn: No AI engine is ready, with the link');
+  assert.ok(src.includes("error: true, kind: 'no-engine', ...turnOrigin() });"));
+  assert.match(src, /startProblem !== NO_ENGINE_READY && r\.reason !== 'signed-out'\) store\.postChat/);
   for (const f of ['web/app/chat.js', 'web/app/master-status.js', 'web/app/status-dot.js', 'server/master.ts']) {
     assert.doesNotMatch(fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8'), /Kriya is not running/);
   }
@@ -49,4 +54,17 @@ test('NAT-UX7: no engine ready → the chat says so once with the way to Setting
 test('NAT-UX7: masterView has no link while nothing is wrong', async () => {
   const v = await master.masterView();
   assert.equal(v.problemHref, null);
+});
+
+test('NAT-UX7: Claude Code quitting at once because nobody signed in (reason "exited") is the no-engine case too', () => {
+  const exited = { ok: false, sent: false, text: '', reason: 'exited' as const };
+  const out = [{ id: 'claude', signedIn: false }, { id: 'codex', signedIn: true }] as never;
+  const r = master.notSignedInExit(exited, 'claude', out);
+  assert.equal(r.reason, 'signed-out');
+  assert.equal(master.startProblemOf(r.reason, r.error), master.NO_ENGINE_READY);
+  // Signed in (or not known): an exit stays an exit; a turn that was sent or finished is never re-labelled.
+  assert.equal(master.notSignedInExit(exited, 'codex', out).reason, 'exited');
+  assert.equal(master.notSignedInExit(exited, 'agy', out).reason, 'exited');
+  assert.equal(master.notSignedInExit({ ...exited, sent: true }, 'claude', out).reason, 'exited');
+  assert.equal(master.notSignedInExit({ ...exited, reason: 'timeout' as never }, 'claude', out).reason, 'timeout');
 });

@@ -21,7 +21,7 @@ import { LocalSession, localLlm } from './local.ts';
 import { agyRunEffort } from './agyproto.ts';
 import { helpSection } from './help.ts';
 import { localModelsSection } from './onemodels.ts';
-import { enginesReference, enginesSection, nudgeAfter } from './engineregistry.ts';
+import { enginesReference, enginesSection, list as engineList, nudgeAfter } from './engineregistry.ts';
 import * as delegateGuard from './delegateguard.ts';
 import { NOT_SIGNED_IN } from './screen.ts';
 /** A local model needs no sign-in: Claude Code saying "log in" there means the endpoint refused its key. */
@@ -727,8 +727,9 @@ async function loop() {
           console.error(`memory log: ${(e as Error).message}`);
         }
         const problem = r.sent ? null : startProblemOf(r.reason, r.error);
-        // NAT-UX7: the chat says so too (once, until it changes), with the way to Settings, never "not running".
-        if (problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY) store.postChat('event', NO_ENGINE_READY, { kind: 'no-engine', error: true });
+        // NAT-UX7: the chat says so too (once, until it changes), with the way to Settings, never "not running"
+        // (a 'signed-out' turn has said it already, with the link).
+        if (problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY && r.reason !== 'signed-out') store.postChat('event', NO_ENGINE_READY, { kind: 'no-engine', error: true });
         startProblem = problem;
         if (!r.sent) {
           requeue(items);
@@ -759,7 +760,15 @@ async function loop() {
 let startProblem: string | null = null;
 export const NO_ENGINE_READY = 'No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts';
 /** Where NO_ENGINE_READY's link goes (web/one/routes.js: Sign-ins → AI accounts, in both Settings modes). */
-export const NO_ENGINE_HREF = '#settings/signins/accounts';
+export const NO_ENGINE_HREF = '/setup#settings/signins/accounts';
+/**
+ * NAT-UX7: a session that exits before the turn starts while its engine is known to be signed out (the engines check:
+ * Claude Code with no sign-in quits at once, so the turn says 'exited', not 'signed-out') is the no-engine case.
+ */
+export function notSignedInExit<T extends { ok: boolean; sent: boolean; reason: string; error?: string }>(r: T, harness: string, records = engineList()): T {
+  if (r.ok || r.sent || (r.reason !== 'exited' && r.reason !== 'error')) return r;
+  return records.find((e) => e.id === harness)?.signedIn === false ? { ...r, reason: 'signed-out', error: `sign in to ${harnessInfo(harness as MasterHarness).label} (Settings → Sign-ins → AI accounts)` } : r;
+}
 export function startProblemOf(reason: string | undefined, error: string | undefined): string | null {
   if (reason === 'signed-out' || (error && /not (?:signed|logged) in|sign in (?:again|to)/i.test(error))) return NO_ENGINE_READY;
   return error ? `The assistant can’t start: ${error}` : null;
@@ -779,7 +788,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   // The "stay free" guard counts this turn's tool calls (not housekeeping's).
   delegateGuard.turnStart();
   const nudgeAt = opts.quiet ? 0 : nudgeAfter();
-  const r = await masterSession.runTurn(masterSpec(), prompt, {
+  const r0 = await masterSession.runTurn(masterSpec(), prompt, {
     timeoutMs: 60 * 60_000,
     onEvent: (e) => {
       // A spoken reply's SAY line goes out as soon as the transcript has it (voice.ts earlySay).
@@ -797,6 +806,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
       }
     },
   });
+  const r = notSignedInExit(r0, masterHarness);
   if (r.ok) {
     setupTold?.commit();
     const settled = opts.items ? settleTurn(opts.items, r.text) : { silent: false, text: r.text };
@@ -815,7 +825,10 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   } else {
     const why = r.reason === 'timeout' ? 'it ran past an hour' : r.reason === 'exited' ? `the ${harnessInfo(masterHarness).label} session exited` : (r.error ?? r.reason);
     // Codex and Antigravity say their own sign-in message (Settings → Providers); Claude's is the screen's.
-    if (r.reason === 'signed-out') store.postChat('event', `${masterHarness === 'codex' || masterHarness === 'agy' ? (r.error ?? `${harnessInfo(masterHarness).label} is not signed in`) : masterHarness === 'local' ? LOCAL_REFUSED : (r.error ?? NOT_SIGNED_IN)}. ${r.sent ? 'This message was not answered.' : 'Your message is kept and is sent once it is signed in.'}`, { error: true, ...turnOrigin() });
+    // NAT-UX7: not started for want of a sign-in: "No AI engine is ready: sign in…" (which one), with the way to
+    // Settings → Sign-ins (kind 'no-engine': web/app/chat.js adds the link).
+    if (r.reason === 'signed-out' && !r.sent && masterHarness !== 'local') store.postChat('event', `No AI engine is ready: ${r.error ?? `sign in to ${harnessInfo(masterHarness).label} (Settings → Sign-ins → AI accounts)`}. Your message is kept and is sent once it is signed in.`, { error: true, kind: 'no-engine', ...turnOrigin() });
+    else if (r.reason === 'signed-out') store.postChat('event', `${masterHarness === 'codex' || masterHarness === 'agy' ? (r.error ?? `${harnessInfo(masterHarness).label} is not signed in`) : masterHarness === 'local' ? LOCAL_REFUSED : (r.error ?? NOT_SIGNED_IN)}. ${r.sent ? 'This message was not answered.' : 'Your message is kept and is sent once it is signed in.'}`, { error: true, ...turnOrigin() });
     else store.postChat('event', r.sent ? `The turn ended early: ${why}.` : `Couldn't reach the assistant: ${why}. Your message is kept and will be sent on the next try.`, { error: true, ...turnOrigin() });
   }
   return { ...r, silent: false };

@@ -20,7 +20,7 @@ import { openWorker } from '/ui/app/workers.js';
 
 // The source line above a message: an icon, who it came from and when.
 /** NAT-UX7: Settings → Sign-ins → AI accounts (server/master.ts NO_ENGINE_HREF). */
-const NO_ENGINE_HREF = '#settings/signins/accounts';
+const NO_ENGINE_HREF = '/setup#settings/signins/accounts';
 const from = (ic, label, ts, extra) => h('div', { class: 'from' }, icon(ic), h('span', { class: 'who' }, label), extra ? h('span', { class: 'what' }, extra) : null, ts ? h('time', {}, time(ts)) : null);
 
 function renderMessage(m) {
