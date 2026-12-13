@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkApp, checkRelease, checkRoutes, freePortPair, summarize, toMarkdown } from '../../scripts/package-check.mjs';
+import { KriyaClient } from './sidecar/kriya.mjs';
 import { appDir, buildDevChannel, installOneLiner, PUBLIC_INSTALL, serveChannel, uninstall, waitHealthy } from '../../scripts/release-channel.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -140,6 +141,15 @@ async function main() {
       const t = Date.now();
       const out = path.join(OUT, `${journey}-add-machine`);
       log(`▶ ${journey}: Add machine end to end (scripts/e2e-add-machine.mjs --instance ${inst.dir})`);
+      // As a person would have: the first-run password set (this machine, no setup code), so the settings answer.
+      // No engine is chosen and setup isn't finished, so no master starts on this machine's accounts.
+      try {
+        const k = new KriyaClient({ base: inst.url, port: Number(new URL(inst.url).port), controlDir: path.join(scratch, `${journey}-control`) });
+        fs.mkdirSync(k.controlDir, { recursive: true, mode: 0o700 });
+        await k.signIn({ finish: false });
+      } catch (e) {
+        log(`  (first-run password: ${e.message})`);
+      }
       const r = await runNode([path.join(REPO, 'scripts', 'e2e-add-machine.mjs'), '--instance', inst.dir, '--out', out], { log });
       const verdicts = [...r.out.matchAll(/^\s*(PASS|FAIL|SKIP)\b[^\n]*$/gm)].map((m) => m[0].trim());
       row(journey, { id: 'add-machine', status: r.code === 0 ? 'pass' : 'fail', detail: `exit ${r.code}; ${verdicts.join(' / ').slice(0, 400) || r.out.trim().split('\n').slice(-3).join(' / ')} (${path.relative(OUT, out)}/)` }, Math.round((Date.now() - t) / 1000));

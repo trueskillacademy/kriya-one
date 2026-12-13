@@ -68,7 +68,7 @@ export class KriyaClient {
    * Signed in like a browser: first run sets the Lab's password (kept 0600 in lab-control, random per Lab), else
    * /login with it. Then finishes the first-run setup on `engine` when it was never finished.
    */
-  async signIn({ engine = 'claude', model = 'claude-haiku-5-5', effort = 'low' } = {}) {
+  async signIn({ engine = 'claude', model = 'claude-haiku-5-5', effort = 'low', finish = true } = {}) {
     const st = await (await fetch(`${this.base}/api/one/status`)).json();
     if (st.pending) {
       const password = crypto.randomBytes(18).toString('base64url');
@@ -87,7 +87,8 @@ export class KriyaClient {
     }
     await this.#panelToken();
     const after = await (await fetch(`${this.base}/api/one/status`)).json();
-    if (!after.setupDone) {
+    // finish false: the password only (NAT-TEST2: Add machine on a fresh install, no engine started on this machine's accounts)
+    if (finish && !after.setupDone) {
       await this.post('/api/one/engine', { id: engine, model: model || '', ...(effort ? { effort } : {}) });
       await this.post('/api/one/setup/finish', {});
       this.log({ kind: 'setup-finish', engine, model, effort });
