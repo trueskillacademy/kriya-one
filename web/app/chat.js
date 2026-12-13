@@ -19,6 +19,8 @@ import { openWorker } from '/ui/app/workers.js';
 // ---------------- chat ----------------
 
 // The source line above a message: an icon, who it came from and when.
+/** NAT-UX7: Settings → Sign-ins → AI accounts (server/master.ts NO_ENGINE_HREF). */
+const NO_ENGINE_HREF = '/setup#settings/signins/accounts';
 const from = (ic, label, ts, extra) => h('div', { class: 'from' }, icon(ic), h('span', { class: 'who' }, label), extra ? h('span', { class: 'what' }, extra) : null, ts ? h('time', {}, time(ts)) : null);
 
 function renderMessage(m) {
@@ -48,6 +50,11 @@ function renderMessage(m) {
   if (meta.kind === 'audio' && meta.audio) return audioCard(m, meta.audio);
   if (meta.kind === 'handoff-out' || meta.kind === 'handoff-in') return handoffCard(m, meta.kind, meta.handoff ?? {});
   if (meta.kind === 'browser-handoff') return browserHandoffLine(m, meta);
+  // NAT-UX7: no AI engine is ready (none signed in): what to do, with the way there.
+  if (meta.kind === 'no-engine') {
+    return h('div', { class: 'msg event error no-engine', 'data-id': m.id }, icon('user'),
+      h('span', { class: 'ev-text' }, m.text, ' · ', h('a', { href: NO_ENGINE_HREF }, 'Open Settings → Sign-ins')));
+  }
   if (meta.kind === 'compact') {
     return h('div', { class: 'msg compact', 'data-id': m.id },
       h('details', {}, h('summary', {}, `🗜 ${m.text} · ${meta.removed ?? 0} earlier messages folded into a summary · ${time(m.ts)}`),

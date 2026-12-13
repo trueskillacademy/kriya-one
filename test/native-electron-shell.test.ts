@@ -92,7 +92,8 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // NAT-INST1 the first-launch tip (blockedReason, quarantineTip, tellUnsigned): ~50 lines; the RC's 0.4 check
     // (oldInstance) ~20; NAT-VOX1 the restart of a backend that runs but does not answer (on open, the watchdog): ~110;
     // NAT-HANG1 the Windows spawn without DETACHED_PROCESS, the "ran" check and the shell killing the frozen server on the port itself: ~55
-    assert.ok(loc < 1865, `the shell stays thin (${loc} lines)`);
+    // NAT-LNX2 the AppImage (its app copied out of the changing mount, the menu entry, old copies pruned): ~165
+    assert.ok(loc < 2035, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {

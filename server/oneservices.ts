@@ -86,6 +86,8 @@ export type Deps = {
   speechUnused?: () => string | null;
   /** The health check's period (ms); 0: none. Default KRIYA_ONE_HEALTH_MS or 5 minutes. */
   healthMs?: number;
+  /** Remove one of the server's own files (NAT-MIG2: services-import.json once imported). */
+  remove?: (name: string) => void;
 };
 
 export class ServiceError extends Error {
@@ -97,6 +99,8 @@ export class ServiceError extends Error {
 }
 
 const FILE = 'registry.json';
+/** NAT-MIG2: an old services.json handed over while the server was stopped (kriya-native.sh import-services). */
+export const IMPORT_FILE = 'services-import.json';
 const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 const TOKEN_RE = /^[\x21-\x7e]{1,4096}$/;
@@ -137,6 +141,21 @@ export function init(x: Deps) {
   reg = { version: 1, services: [], ...(saved && Array.isArray(saved.services) ? { services: saved.services.filter((s) => s && ID_RE.test(s.id) && KINDS.includes(s.kind) && typeof s.url === 'string'), migrated: saved.migrated === true } : {}) };
   migrate();
   for (const e of reg.services) registerFor(e);
+  // NAT-MIG2: a services.json from before (a move to 0.5 copied it next to an empty registry), or one handed to
+  // `kriya-native import-services` while the server was stopped (services-import.json): its services join the
+  // registry before one.ts writes services.json again from the registry (which used to reset it to {}).
+  booting = true;
+  try {
+    for (const name of [IMPORT_FILE, 'services.json']) {
+      const old = x.read<unknown>(name);
+      if (!old) continue;
+      const r = importServices(old);
+      if (r.added.length || r.skipped.length) console.log(`services: imported from ${name}: ${r.added.length ? `added ${r.added.join(', ')}` : 'nothing new'}${r.skipped.length ? `; skipped ${r.skipped.map((k) => `${k.id} (${k.why})`).join(', ')}` : ''}`);
+      if (name === IMPORT_FILE) x.remove?.(IMPORT_FILE);
+    }
+  } finally {
+    booting = false;
+  }
   save();
   startHealth(x.healthMs ?? (Number(process.env.KRIYA_ONE_HEALTH_MS) || 5 * 60_000));
 }
@@ -269,7 +288,7 @@ type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' 
  * Add a service, or change one (`id`; or the same address and kind). `token` only from the panel: left out keeps the
  * saved one, empty clears it. The first of a kind is its default. `found`: what a probe learnt.
  */
-export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Entry {
+export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}, newId?: string): Entry {
   if (!raw || typeof raw !== 'object') throw new ServiceError('a service is an object');
   const old = raw.id !== undefined && raw.id !== null && raw.id !== '' ? must(String(raw.id)) : null;
   const addr = raw.url !== undefined && raw.url !== null && raw.url !== '' ? normalizeUrl(raw.url) : null;
@@ -290,7 +309,8 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Ent
   const protocol = raw.protocol !== undefined && raw.protocol !== 'auto' && raw.protocol !== '' ? checkProtocol(raw.protocol) : found.protocol ?? same?.protocol;
   const language = raw.language !== undefined ? checkLanguage(raw.language) : same?.language ?? '';
   const e: Entry = {
-    id: same?.id ?? freeId(kind),
+    // NAT-MIG2: an imported service keeps its old id when that id is valid and free.
+    id: same?.id ?? (newId && ID_RE.test(newId) && !reg.services.some((x) => x.id === newId) ? newId : freeId(kind)),
     kind,
     label: label || same?.label || LABELS[kind],
     url: addr?.url ?? same!.url,
@@ -387,8 +407,77 @@ export function setModel(id: string, model: unknown) {
   return e;
 }
 
-const changed = () => d().apply?.();
+// While init() imports an old services.json (NAT-MIG2) nothing is applied yet: one.ts applies it right after init().
+let booting = false;
+const changed = () => (booting ? undefined : d().apply?.());
 export const restartNeeded = () => d().restart?.() ?? false;
+
+// ---------------------------------------------------------------- NAT-MIG2: an old services.json into the registry
+
+/** Docker's names for this computer (0.4's services.json has them): natively that is this computer, 127.0.0.1. */
+const DOCKER_HOSTS = ['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'];
+export type ImportResult = { added: string[]; present: string[]; skipped: { id: string; why: string }[] };
+
+/**
+ * The services of a services.json (the generated file of 0.4 / the launchpad: { services: { id: { kind, label, url,
+ * health_path, token, default, model, models, voice, protocol, language } } }; a registry.json's { services: [...] }
+ * is taken too) added to the registry, as the user adds them in Settings (same checks; no probe now, the health check
+ * runs as usual). A service already there (same kind and address) is left as it is; its id is kept when it is free.
+ */
+export function importServices(data: unknown): ImportResult {
+  const out: ImportResult = { added: [], present: [], skipped: [] };
+  const src = (data as { services?: unknown } | null)?.services;
+  const items: [string, Record<string, unknown>][] = Array.isArray(src)
+    ? src.filter((v) => v && typeof v === 'object').map((v, i) => [String((v as { id?: unknown }).id ?? `#${i + 1}`), v as Record<string, unknown>])
+    : src && typeof src === 'object'
+      ? Object.entries(src as Record<string, unknown>).filter(([, v]) => v && typeof v === 'object') as [string, Record<string, unknown>][]
+      : [];
+  if (!items.length && (src === undefined || src === null || typeof src !== 'object')) throw new ServiceError('not a services.json: it has no "services"');
+  for (const [key, v] of items) {
+    try {
+      let url = String(v.typed ?? v.url ?? '').trim();
+      const u = (() => {
+        try {
+          return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`);
+        } catch {
+          return null;
+        }
+      })();
+      if (u && DOCKER_HOSTS.includes(u.hostname)) url = (u.hostname = '127.0.0.1', u.toString().replace(/\/+$/, ''));
+      const kind = checkKind(v.kind);
+      const addr = normalizeUrl(url);
+      if (reg.services.some((x) => x.kind === kind && x.url === addr.url)) {
+        out.present.push(key);
+        continue;
+      }
+      const e = upsert(
+        {
+          url,
+          kind,
+          ...(typeof v.label === 'string' && v.label.trim() ? { label: v.label } : {}),
+          ...(typeof v.token === 'string' && v.token ? { token: v.token } : {}),
+          ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}),
+          ...(Array.isArray(v.models) ? { models: v.models.filter((m) => typeof m === 'string' && MODEL_RE.test(m)) } : {}),
+          ...(typeof v.voice === 'string' && v.voice ? { voice: v.voice } : {}),
+          ...(v.protocol === 'openai' ? { protocol: 'openai' } : {}),
+          ...(typeof v.language === 'string' && v.language ? { language: v.language } : {}),
+          ...(typeof v.health_path === 'string' && v.health_path ? { health_path: v.health_path } : {}),
+          // The default of its kind only where there is none yet (an import never takes it from one chosen here).
+          ...(v.default === true && !reg.services.some((x) => x.kind === kind && x.default) ? { default: true } : {}),
+          ...(v.enabled === false ? { enabled: false } : {}),
+        },
+        'user',
+        {},
+        key,
+      );
+      out.added.push(e.id);
+    } catch (err) {
+      out.skipped.push({ id: key, why: (err as Error).message });
+    }
+  }
+  if (out.added.length) changed();
+  return out;
+}
 
 // ---------------------------------------------------------------- the settings Kriya changes itself (item 8)
 

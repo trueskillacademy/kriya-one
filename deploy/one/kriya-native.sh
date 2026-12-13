@@ -49,6 +49,8 @@ Commands:
   sandbox-setup    Linux: check it, and when Ubuntu 24.04+ blocks it, explain and offer the one-time fix (asks first)
   sandbox-enable   Linux, as root (sudo): install Kriya's own bwrap copy + an AppArmor profile allowing only it
   sandbox-disable  Linux, as root (sudo): remove that profile and copy
+  import-services FILE  Bring the services of an old services.json (or registry.json) into this Kriya One: what a move
+               to 0.5 needs (its services live in .one/registry.json); while Kriya runs at once, else at its next start
 
 Options:
   --name NAME        Instance name (default: assistant)
@@ -551,6 +553,9 @@ find_chromium_darwin() {
 
 # The Kriya One desktop shell, when there is one: KRIYA_DESKTOP_BIN, or the Kriya One.app this Kriya came in (its
 # Contents/Resources/kriya) when that app carries the Electron shell. Opening it again only focuses its window.
+# NAT-LNX2, Linux: the app folder this Kriya came in (/opt/kriya-one/resources/kriya → /opt/kriya-one/kriya-one), the
+# AppImage an AppImage's copy came from (<data>/app/desktop-<id>/desktop-bin), else an installed desktop app
+# (the .deb's /opt/kriya-one, or the AppImage install.sh --app put in ~/.local/share/kriya-one).
 desktop_shell() {
   if [ -n "${KRIYA_DESKTOP_BIN:-}" ] && [ -x "$KRIYA_DESKTOP_BIN" ]; then
     printf '%s\n' "$KRIYA_DESKTOP_BIN"
@@ -564,7 +569,28 @@ desktop_shell() {
         return 0
       fi
       ;;
+    */resources/kriya)
+      _lx=${APP_ROOT%/resources/kriya}/kriya-one
+      if [ "$OS_NAME" = Linux ] && [ -x "$_lx" ]; then
+        printf '%s\n' "$_lx"
+        return 0
+      fi
+      ;;
   esac
+  [ "$OS_NAME" = Linux ] || return 1
+  if [ -n "${APP_ROOT:-}" ] && [ -f "$APP_ROOT/../desktop-bin" ]; then
+    _img=$(head -n 1 "$APP_ROOT/../desktop-bin" 2>/dev/null || true)
+    if [ -n "$_img" ] && [ -x "$_img" ]; then
+      printf '%s\n' "$_img"
+      return 0
+    fi
+  fi
+  for _lx in "${KRIYA_LINUX_APP_DIR:-/opt/kriya-one}/kriya-one" "${XDG_DATA_HOME:-$HOME/.local/share}/kriya-one/Kriya-One.AppImage"; do
+    if [ -x "$_lx" ]; then
+      printf '%s\n' "$_lx"
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -576,6 +602,8 @@ open_app_window() {
     return 0
   fi
   _shell=$(desktop_shell || true)
+  # Linux without a GUI display: no window at all (below).
+  if [ "$OS_NAME" = Linux ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then _shell=""; fi
   if [ -n "$_shell" ] && [ "${KRIYA_OPEN_BROWSER:-app}" != "default" ]; then
     case "$_shell" in
       *.app) "${KRIYA_OPEN_BIN:-/usr/bin/open}" "$_shell" >/dev/null 2>&1 || true ;;
@@ -1258,6 +1286,29 @@ cmd_uninstall() {
   fi
 }
 
+# ---------------------------------------------------------------- NAT-MIG2: an old services.json into the registry
+# 0.5 keeps services in $INSTDIR/agent/.one/registry.json and writes services.json from it, so a services.json copied
+# over from 0.4 was reset to {}. Running: the server imports it now (kriya-one services import, the CLI socket);
+# stopped: it waits in .one/services-import.json, which the server imports at its next start (then removes).
+cmd_import_services() {
+  _from=$1
+  [ -f "$_from" ] || die "no such file: $_from"
+  load_native_env || true
+  [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/server/onecli-run.ts" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
+  ensure_node
+  ensure_node_strip_types
+  node -e 'const d = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (!d || typeof d.services !== "object" || d.services === null) process.exit(3)' "$_from" 2>/dev/null ||
+    die "$_from is not a services.json (no \"services\" in it)"
+  if [ -S "$INSTDIR/agent/.one/cli.sock" ] && wait_healthz 3; then
+    UPA_HOME="$INSTDIR/agent" node "$APP_ROOT/server/onecli-run.ts" services import "$_from"
+    return
+  fi
+  mkdir -p "$INSTDIR/agent/.one"
+  chmod 700 "$INSTDIR/agent/.one" 2>/dev/null || true
+  (umask 077 && cp "$_from" "$INSTDIR/agent/.one/services-import.json.tmp" && mv -f "$INSTDIR/agent/.one/services-import.json.tmp" "$INSTDIR/agent/.one/services-import.json")
+  say "Kriya One \"$NAME\" is not running: its services are imported when it starts (sh $0 start --name $NAME)."
+}
+
 main() {
   [ $# -ge 1 ] || { usage; exit 0; }
   CMD="$1"
@@ -1267,6 +1318,7 @@ main() {
     install|start|open|stop|restart|status|logs|uninstall|unit|plist|check|recover) ;;
     sandbox-status|sandbox-setup|sandbox-enable|sandbox-disable) ;;
     https|funnel) REACH_ARG="${1:-}"; [ "$REACH_ARG" = on ] || [ "$REACH_ARG" = off ] || die "$CMD on|off"; shift ;;
+    import-services) IMPORT_FROM="${1:-}"; [ -n "$IMPORT_FROM" ] && [ "${IMPORT_FROM#-}" = "$IMPORT_FROM" ] || die "import-services FILE (an old .one/services.json or .one/registry.json)"; shift ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
 
@@ -1315,7 +1367,7 @@ main() {
   [ -z "$APP_ROOT" ] || APP_ROOT=$(expand_home "$APP_ROOT")
   INSTDIR="$KDIR/$NAME"
   ENVFILE="$INSTDIR/kriya-one.env"
-  case "$CMD" in install|start|open|stop|restart|uninstall|unit|plist|recover|https|funnel) refuse_old_instance ;; esac
+  case "$CMD" in install|start|open|stop|restart|uninstall|unit|plist|recover|https|funnel|import-services) refuse_old_instance ;; esac
 
   case "$CMD" in
     install) cmd_install ;;
@@ -1335,6 +1387,7 @@ main() {
     sandbox-enable) cmd_sandbox_enable ;;
     sandbox-disable) cmd_sandbox_disable ;;
     https|funnel) cmd_reach "$CMD" "$REACH_ARG" ;;
+    import-services) cmd_import_services "$IMPORT_FROM" ;;
   esac
 }
 

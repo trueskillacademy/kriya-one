@@ -44,9 +44,28 @@ test('sources tarball: git archive of the tag, kriya-one-<version>/ inside, trac
   const b = sourceArchive({ repo: d, version: '1.2.3', out: out2 });
   assert.equal(a.name, 'kriya-one-1.2.3-source.tar.gz');
   assert.equal(a.ref, 'v1.2.3');
-  assert.deepEqual(tarList(path.join(out1, a.name)).sort(), ['kriya-one-1.2.3/', 'kriya-one-1.2.3/VERSION', 'kriya-one-1.2.3/server/', 'kriya-one-1.2.3/server/a.ts']);
+  assert.deepEqual(tarList(path.join(out1, a.name)).sort(), ['kriya-one-1.2.3/', 'kriya-one-1.2.3/BUILD_ID', 'kriya-one-1.2.3/VERSION', 'kriya-one-1.2.3/server/', 'kriya-one-1.2.3/server/a.ts']);
   assert.equal(sha(path.join(out1, a.name)), sha(path.join(out2, b.name)), 'reproducible');
   assert.equal(a.sha256, sha(path.join(out1, a.name)));
+});
+
+test('NAT-PUB1: the sources tarball carries BUILD_ID (<version>+<commit>.<commit time>), so a Linux /healthz build is not null', () => {
+  const d = repo();
+  git(d, 'tag', '-a', 'v1.2.3', '-m', 'Kriya One 1.2.3');
+  const out = fs.mkdtempSync(path.join(ROOT, 'out-'));
+  const a = sourceArchive({ repo: d, version: '1.2.3', out });
+  const head = git(d, 'rev-parse', 'HEAD');
+  assert.match(a.build, new RegExp(`^1\\.2\\.3\\+${head.slice(0, 12)}\\.\\d{8}T\\d{6}Z$`));
+  const r = spawnSync('tar', ['-xzOf', path.join(out, a.name), 'kriya-one-1.2.3/BUILD_ID'], { encoding: 'utf8' });
+  assert.equal(r.stdout, `${a.build}\n`);
+  // What the server reads (server/config.ts readBuildId accepts it).
+  assert.match(a.build, /^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/);
+});
+
+test('NAT-LNX2: release.mjs takes the Linux desktop app (dist/linux-native: .AppImage, .deb) into the assets and SHA256SUMS', () => {
+  const src = fs.readFileSync(path.join(REPO, 'scripts/release.mjs'), 'utf8');
+  assert.match(src, /\['dist\/macos-native', 'dist\/windows-native', 'dist\/linux-native'\]/);
+  assert.match(src, /exe\|AppImage\|deb\)\$\/\.test\(f\)/);
 });
 
 test('sources tarball: no tag yet is HEAD (the tag goes on HEAD); a tag on another commit is refused', () => {

@@ -39,13 +39,20 @@ try {
 } catch {
   /* keep the cwd we were given */
 }
-const paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
+let paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
+// NAT-LNX2: an AppImage's own folder is a mount that changes every start: its app is copied to <data>/app/desktop-<id>
+// first (ensureStableApp), and the backend runs from there.
+const APPIMAGE = lib.appImagePath({ resourcesPath: app.isPackaged ? process.resourcesPath : '' });
 let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
 // NAT-WIN2: every backend start, its output and why it failed go to logs\shell.log (the dialog points there).
 const logsDir = path.join(inst.instDir, 'logs');
 const slog = lib.shellLogger(path.join(logsDir, 'shell.log'));
 slog(`KriyaOne ${app.getVersion()} pid ${process.pid} (${process.platform}/${process.arch}) appRoot=${paths.appRoot || '(none)'} instance=${inst.instDir} cwd=${process.cwd()}`);
+
+if (APPIMAGE && process.env.KRIYA_CHROMIUM_SANDBOX === 'off') {
+  slog('appimage: this system refuses unprivileged user namespaces (Ubuntu 24.04+ AppArmor): the window runs without Chromium\'s sandbox. The .deb (setuid chrome-sandbox + an AppArmor profile) keeps it.');
+}
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null;
@@ -85,6 +92,25 @@ async function tellUnsigned() {
 }
 
 // ---------------------------------------------------------------- backend lifecycle (local mode only)
+
+let stableApp = null;
+function ensureStableApp() {
+  if (!APPIMAGE) return Promise.resolve(true);
+  stableApp ??= lib
+    .stageAppImage({ resourcesPath: process.resourcesPath, dataDir: inst.dataDir, appImage: APPIMAGE, log: slog })
+    .then((r) => {
+      paths = { ...paths, appRoot: r.appRoot, node: r.node || paths.node };
+      slog(`appimage: ${APPIMAGE} → app ${r.appRoot}${r.staged ? ' (copied now)' : ''}`);
+      return true;
+    })
+    .catch((e) => {
+      stableApp = null;
+      slog(`appimage: copying the app failed: ${e?.stack || e}`);
+      lastFailure = { reason: 'start-failed', code: -1, out: `Kriya One could not copy its app to ${inst.dataDir}: ${e?.message || e}` };
+      return false;
+    });
+  return stableApp;
+}
 
 // NAT-HANG1: on Windows a script that "exited 0" without its "ran" line never ran: kill the frozen server, run it again.
 async function run(action, opts) {
@@ -190,6 +216,7 @@ async function checkRunningBackend(seq) {
  * and wait for it as long as it shows signs of life (NAT-WIN2: no fixed 30 s timeout; a slow PC shows progress).
  */
 async function ensureBackend(seq, { action = 'start' } = {}) {
+  if (!(await ensureStableApp())) return false;
   if (action === 'start' && (await lib.healthy(ports.base))) return checkRunningBackend(seq);
   if (action === 'start' && (await lib.waitHealthy(ports.base, { timeoutMs: lib.START_LIMITS.graceMs }))) return checkRunningBackend(seq);
   // F11 (specs/electronLifecycle.qnt RemoteNeverStartsLocal): the user may have picked Remote during the wait.
@@ -293,6 +320,10 @@ async function bootLocal() {
       if (seq !== bootSeq) return;
       await mainWindow?.loadURL(ports.base).catch(() => {});
       startWatch();
+      if (APPIMAGE) {
+        const keep = [lib.stageOf(paths.appRoot), lib.stageOf(lib.readEnvFile(inst.envFile).KRIYA_APP_ROOT || '')];
+        for (const p of lib.pruneAppImageStages({ dataDir: inst.dataDir, keep })) slog(`appimage: removed the old copy ${p}`);
+      }
       return;
     }
     if (seq !== bootSeq) return;
@@ -633,6 +664,14 @@ app.on('window-all-closed', () => {
 app.whenReady().then(() => {
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(ICONS, 'icon.png'));
   guardPermissions();
+  if (APPIMAGE) {
+    // NAT-LNX2: the app menu entry + icon for this AppImage (the .deb ships its own).
+    try {
+      slog(`appimage: menu entry ${lib.integrateAppImage({ appImage: APPIMAGE, iconSrc: path.join(ICONS, 'icon.png'), version: app.getVersion() })}`);
+    } catch (e) {
+      slog(`appimage: menu entry failed: ${e}`);
+    }
+  }
   createTray();
   createWindow();
   boot();

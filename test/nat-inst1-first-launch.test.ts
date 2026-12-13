@@ -81,7 +81,7 @@ describe('NAT-INST1 the website: docs/install.md and the download links', () => 
     assert.match(mac, /local zip_name="Kriya-One-\$\{VERSION\}-\$\{ARCH\}-unsigned\.zip"/);
     assert.match(mac, /ditto -c -k --sequesterRsrc --keepParent "\$app_dir" "\$OUT_DIR\/\$zip_name"/);
     const rel = fs.readFileSync(path.join(REPO, 'scripts', 'release.mjs'), 'utf8');
-    assert.match(rel, /\\\.\(dmg\|zip\|app\\\.tar\\\.gz\|exe\)\$/);
+    assert.match(rel, /\\\.\(dmg\|zip\|app\\\.tar\\\.gz\|exe\|AppImage\|deb\)\$/); // + NAT-LNX2's Linux app
     assert.match(rel, /'install\.sh', 'install\.ps1', 'install-app\.sh', 'install-app\.ps1'/);
   });
 });
