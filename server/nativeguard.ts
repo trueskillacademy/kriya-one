@@ -336,13 +336,21 @@ export function isBlockedPath(p: string, blocked: string[]): boolean {
   return blocked.some((b) => within(p, b));
 }
 
-function discoverKriyaInstanceSecrets(homeDir: string): string[] {
+/**
+ * The other Kriya One instances on this computer and their secrets: under ~/Kriya, $KRIYA_DIR (an absolute path: a
+ * `--data` folder) and the folders ~/.config/kriya-one/*.dir name, as host/sandbox.go kriyaInstances (NAT-SEC3).
+ */
+function discoverKriyaInstanceSecrets(homeDir: string, kriyaDirEnv?: string): string[] {
   const out: string[] = [];
   const candidates = new Set<string>();
-  const kriyaDir = path.join(homeDir, 'Kriya');
-  try {
-    for (const e of fs.readdirSync(kriyaDir)) candidates.add(path.join(kriyaDir, e));
-  } catch {}
+  const bases = new Set([path.join(homeDir, 'Kriya')]);
+  const kd = kriyaDirEnv?.trim();
+  if (kd && path.isAbsolute(kd)) bases.add(path.resolve(kd));
+  for (const base of bases) {
+    try {
+      for (const e of fs.readdirSync(base)) candidates.add(path.join(base, e));
+    } catch {}
+  }
   const cfgDir = path.join(homeDir, '.config', 'kriya-one');
   try {
     for (const f of fs.readdirSync(cfgDir)) {
@@ -352,10 +360,10 @@ function discoverKriyaInstanceSecrets(homeDir: string): string[] {
     }
   } catch {}
   for (const d of candidates) {
+    // A fresh instance may have only `.one` yet (as host/sandbox.go counts it).
     const looksLikeKriya =
       fs.existsSync(path.join(d, 'kriya-one.env')) ||
-      fs.existsSync(path.join(d, 'agent', 'state')) ||
-      fs.existsSync(path.join(d, 'data', 'state'));
+      ['agent', 'data'].some((sub) => fs.existsSync(path.join(d, sub, 'state')) || fs.existsSync(path.join(d, sub, '.one')));
     if (!looksLikeKriya) continue;
     out.push(path.join(d, 'kriya-one.env'));
     for (const sub of ['agent', 'data']) {
@@ -411,7 +419,7 @@ export function alwaysBlockedPaths(
     }
   } catch {}
 
-  // Current instance secrets/vault/state + any other Kriya instances under ~/Kriya
+  // Current instance secrets/vault/state + any other Kriya instances (~/Kriya, $KRIYA_DIR, ~/.config/kriya-one/*.dir)
   const agentIsAbs = agentHome && (win ? isWinStylePath(agentHome) || path.isAbsolute(agentHome) : path.isAbsolute(agentHome));
   if (agentIsAbs) {
     for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
@@ -425,7 +433,7 @@ export function alwaysBlockedPaths(
   // NAT-VSC1: the VS Code on the canvas keeps its settings, state, extensions and their stored sign-ins here
   // (vscodeinstall.ts vscodeDataDir: KRIYA_VSCODE_HOME, else ~/Kriya/vscode, + data).
   raw.push(pm.join(env.KRIYA_VSCODE_HOME?.trim() ? pm.resolve(env.KRIYA_VSCODE_HOME.trim()) : pm.join(env.KRIYA_DIR?.trim() ? pm.resolve(env.KRIYA_DIR.trim()) : pm.join(homeDir, 'Kriya'), 'vscode'), 'data'));
-  if (!win || process.platform === 'win32') raw.push(...discoverKriyaInstanceSecrets(homeDir));
+  if (!win || process.platform === 'win32') raw.push(...discoverKriyaInstanceSecrets(homeDir, env.KRIYA_DIR));
 
   // Session doors (SSH/GPG agent sockets, session D-Bus, systemd user socket)
   if (env.SSH_AUTH_SOCK && path.isAbsolute(env.SSH_AUTH_SOCK)) raw.push(env.SSH_AUTH_SOCK);
