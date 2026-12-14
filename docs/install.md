@@ -74,7 +74,7 @@ To keep both, install 0.5 under another name on Linux: `curl -fsSL https://getkr
 | | Download | SHA-256 |
 |---|---|---|
 | macOS · Apple silicon | `Kriya-One-0.5.0-arm64-unsigned.dmg` | *(from SHA256SUMS)* |
-| macOS · Intel | `Kriya-One-0.5.0-x64-unsigned.dmg` | *(from SHA256SUMS)* |
+| Intel Mac (macOS 12+) | `Kriya-One-<version>-x64-unsigned.dmg` | *(from SHA256SUMS)* |
 | Windows 10/11 · 64-bit | `KriyaOne-Setup-0.5.0-x64-unsigned.exe` | *(from SHA256SUMS)* |
 | Linux | `install.sh` (above) | *(from SHA256SUMS)* |
 | Linux desktop app · x86-64 / ARM64 | `Kriya-One-<version>-linux-<x64\|arm64>.AppImage` or `kriya-one_<version>_<amd64\|arm64>.deb` | *(from SHA256SUMS)* |

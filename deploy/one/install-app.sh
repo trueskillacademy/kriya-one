@@ -16,6 +16,7 @@
 #   --progress FILE   progress as JSON lines (for the app)                  for a reply however long it takes)
 # Env: KRIYA_CHANNEL (the release channel: the folder with latest.json and SHA256SUMS), KRIYA_RELEASE_BASE (where
 # releases/download/v<X.Y.Z> are), KRIYA_APPLICATIONS (default /Applications).
+# Intel Macs (x86_64) get Kriya-One-<v>-x64-unsigned.*, which needs macOS 12+; Apple silicon gets the arm64 app.
 set -eu
 
 CHANNEL="${KRIYA_CHANNEL:-https://github.com/trueskillacademy/kriya-one/releases/latest/download}"
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --no-open) NO_OPEN=1; shift ;;
     --from-app) FROM_APP=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; exit 0 ;;
     *) printf 'kriya-one install-app: unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -52,7 +53,13 @@ die() {
 printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' || die "--name: a-z, 0-9 and -, up to 31 characters"
 [ -z "$VERSION" ] || printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || die "--version: X.Y.Z"
 [ "${KRIYA_NATIVE_OS:-$(uname -s)}" = Darwin ] || die "this installs the macOS app; on Linux run: curl -fsSL https://getkriya.in/install.sh | bash"
-case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $(uname -m)" ;; esac
+_m="${KRIYA_NATIVE_ARCH:-$(uname -m)}"
+case "$_m" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $_m" ;; esac
+# NAT-MACX64: the Intel Mac app (Electron 43 + Node.js 22) runs on macOS 12 and later; say so before any download.
+MACOS="${KRIYA_MACOS_VERSION:-$(sw_vers -productVersion 2>/dev/null || true)}"
+if [ "$ARCH" = x64 ] && [ -n "$MACOS" ] && [ "${MACOS%%.*}" -lt 12 ] 2>/dev/null; then
+  die "Kriya One for Intel Macs needs macOS 12 (Monterey) or newer; this Mac has macOS $MACOS. Nothing was changed."
+fi
 case "$KDIR" in /*) ;; *) KDIR="$HOME/${KDIR#\~/}" ;; esac
 APPS="${KRIYA_APPLICATIONS:-/Applications}"
 [ -w "$APPS" ] || [ -n "${KRIYA_APPLICATIONS:-}" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }
@@ -169,6 +176,9 @@ for _f in "Kriya-One-$V-$ARCH-unsigned.zip" "Kriya-One-$V-$ARCH-unsigned.dmg" "K
   WANT=$(awk -v f="$_f" '($2 == f || $2 == "*" f) && $1 ~ /^[0-9a-f]+$/ && length($1) == 64 { print $1; exit }' "$TMP/SHA256SUMS")
   [ -z "$WANT" ] || { FILE=$_f; break; }
 done
+if [ -z "$FILE" ] && [ "$ARCH" = x64 ]; then
+  die "the release $V has no Intel Mac app (Kriya-One-$V-x64-unsigned.zip) in its SHA256SUMS yet: nothing was changed. Run this again later, or pick a version that has one: --version X.Y.Z"
+fi
 [ -n "$FILE" ] || die "the release $V has no Mac app for $ARCH in its SHA256SUMS (the release changed meanwhile? run this again)"
 if [ -z "$FORCE" ] && [ "$OLD_VER" = "$V" ] && [ -n "$OLD_BUILD" ] && [ -z "$FROM_APP" ]; then
   progress "done" "Kriya One $V is already installed in $APPS"
