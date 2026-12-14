@@ -13,11 +13,12 @@ import * as kittenLib from '../../web/vendor/voice/kitten.js';
 import { onnxNodeModulesDir, voiceEngineRoot } from '../voiceengineinstall.ts';
 import * as voiceModels from '../voicemodels.ts';
 import * as voiceRuntime from '../voiceruntime.ts';
+import { patchOrtSessionMetadata } from './ortcompat.ts';
 import { ortSessionOptions, selectExecutionProviders, type LoadedModelHandle, type VoiceRuntimeManager } from './runtime.ts';
 
 // Native ONNX Runtime drivers for all 12 Kriya ONNX voice models (8 ASR, 3 ONNX TTS, 1 Silero VAD).
 // Reads weights directly off $UPA_HOME/.one/voice-models/ via voicemodels.resolveLocalOrEnsure() with zero duplicate
-// caches, and loads onnxruntime-node + @huggingface/transformers + kokoro-js from ~/Kriya/engine/voice/v1.31.1/.
+// caches, and loads onnxruntime-node + @huggingface/transformers + kokoro-js from ~/Kriya/engine/voice/v1.31.1/ (v1.19.2 on Intel Macs).
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -59,6 +60,8 @@ export async function loadOrt(): Promise<any> {
   }
   const req = createRequire(pkgJson);
   cachedOrt = req('onnxruntime-node');
+  // Intel Macs' onnxruntime-node 1.19.2: sessions get inputMetadata / outputMetadata (transformers 4 reads them).
+  patchOrtSessionMetadata(cachedOrt);
   return cachedOrt;
 }
 
@@ -98,6 +101,8 @@ function makeMirrorFetch(): typeof fetch {
 
 async function loadTransformers(): Promise<any> {
   if (cachedTf) return cachedTf;
+  // The same onnxruntime-node module transformers requires: loaded (and, on 1.19.2, patched) first.
+  await loadOrt();
   const nm = engineNmDir();
   const entry = path.join(nm, '@huggingface', 'transformers', 'dist', 'transformers.node.mjs');
   if (!fs.existsSync(entry)) {

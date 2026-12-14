@@ -1,25 +1,36 @@
-# NAT-MACX64 · Kriya One for macOS, built on GitHub's macOS runners: the Intel (x86_64) app for macOS 12 Monterey and
-# later (Electron 43 + Node.js 22 LTS, the last built for macOS 12), and the Apple silicon (arm64) app for parity.
+# NAT-MACX64 · Kriya One for Intel Macs, built on GitHub's macos-15-intel runner: the x86_64 app for macOS 12 Monterey
+# and later (Electron 43 + Node.js 22 LTS, the last built for macOS 12). This is the only GitHub build: the Apple
+# silicon app is built as before, off GitHub.
 #
 # Build only: no test suite, no secrets, no signing, no publishing, no release. The packager's own checks run on the
 # runner: the bundle layout, the Electron fuses (release-no-test-hooks), the package check (the bundle's server started
 # on its own, every route of scripts/package-manifest.json) and, for x64, the Mach-O check (every binary x86_64 and
-# built for macOS <= 12.0). The unsigned .dmg / .zip / SHA256SUMS are kept as a workflow artifact for 14 days.
+# built for macOS <= 12.0). Then the native voice engine smoke (NAT-MACX64-ONNX): the Intel Mac ONNX Runtime
+# (onnxruntime-node 1.19.2) is installed as the app installs it, Mach-O checked (<= 12.0), and run under the bundled
+# Node 22: Kitten TTS nano speaks, Parakeet 110M and Moonshine tiny transcribe, Silero VAD scores, with timings.
+# The unsigned .dmg / .zip / SHA256SUMS are kept as a workflow artifact for 14 days.
 #
-# Runs on a push to a build/** branch, or by hand.
+# Runs on a push to a build/** branch or a release tag (v*), or by hand for any ref (a release tag or branch).
 name: Build macOS Native (Unsigned .dmg)
 
 on:
   push:
     branches:
       - 'build/**'
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag, branch or commit to build (empty: the ref this runs on)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-native-mac-${{ github.ref }}
+  group: build-native-mac-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,14 +44,13 @@ jobs:
         include:
           - runner: macos-15-intel
             arch: x64
-          - runner: macos-15
-            arch: arm64
     env:
       OUT: dist/macos-native-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -102,6 +112,24 @@ jobs:
             wait "$PID"; echo "the desktop shell exited early (status $?)" | tee -a "$LOG"; cat "$LOG"; exit 1
           fi
 
+      - name: Voice engine smoke (Intel Mac ONNX Runtime under the bundled Node 22)
+        if: matrix.arch == 'x64'
+        run: |
+          set -euo pipefail
+          NODE22="$OUT/Kriya One.app/Contents/Resources/node/bin/node"
+          SMOKE="$RUNNER_TEMP/voice-smoke"
+          rm -rf "$SMOKE"; mkdir -p "$SMOKE"
+          {
+            echo "## Voice engine smoke ($(sw_vers -productVersion), $(uname -m), $(sysctl -n machdep.cpu.brand_string), bundled Node $("$NODE22" -v))"
+            "$NODE22" scripts/voice-engine-smoke.mjs --dir "$SMOKE" --out "$OUT/voice-smoke-x64.json" --wav "$OUT/voice-smoke-x64.wav" \
+              --tts kitten-nano,supertonic-3 --asr parakeet-110m,moonshine-tiny
+            echo; echo '### Mach-O check of the installed engine (x86_64, macOS <= 12.0)'
+            node scripts/macho-check.mjs --arch x64 --min 12.0 "$SMOKE/engine/voice"
+            for f in "$SMOKE"/engine/voice/*/node_modules/onnxruntime-node/bin/*/darwin/x64/*; do
+              echo "$(basename "$f"): $(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print "minos " $2; exit}')"
+            done
+          } 2>&1 | tee "$OUT/voice-smoke-x64.md"
+
       - name: Upload the unsigned app, checksums and check logs
         uses: actions/upload-artifact@v4
         with:
@@ -113,5 +141,6 @@ jobs:
             ${{ env.OUT }}/build-check-${{ matrix.arch }}.md
             ${{ env.OUT }}/shell-smoke-${{ matrix.arch }}.log
             ${{ env.OUT }}/package-check-release/package-check.md
+            ${{ env.OUT }}/voice-smoke-x64.*
           retention-days: 14
           if-no-files-found: error

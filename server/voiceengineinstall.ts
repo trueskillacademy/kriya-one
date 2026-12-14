@@ -9,6 +9,14 @@ import zlib from 'node:zlib';
 // installers, preserving 49-99 MB installer sizes). Zero Python, zero npm CLI required, MIT / Apache-2.0 only.
 
 export const ONNX_ENGINE_VERSION = 'v1.31.1';
+/**
+ * NAT-MACX64-ONNX · Intel Macs: onnxruntime-node dropped its darwin/x64 prebuilt after 1.23.2, and 1.20.1 .. 1.23.2's
+ * darwin/x64 binaries need macOS 13.3 / 13.4 (Mach-O LC_BUILD_VERSION minos). 1.19.2 is the newest release whose
+ * darwin/x64 binding and dylib are built for macOS 11.0, so Intel Macs (macOS 12+) get 1.19.2 (napi-v3); every other
+ * platform keeps 1.31.1. 1.19.2 runs the voice models (opset <= 21, IR <= 10) on CPU; checked by
+ * scripts/voice-engine-smoke.mjs on the macos-15-intel runner.
+ */
+export const ONNX_MAC_X64_ENGINE_VERSION = 'v1.19.2';
 export const AUDIOCPP_ENGINE_VERSION = 'v0.9.8';
 
 export type VoiceEngineBackendId = 'onnx' | 'audiocpp';
@@ -30,7 +38,7 @@ export interface PinnedNpmPackage {
  * Notice: `phonemizer` (eSpeak NG, GPL-3.0) is intentionally omitted here — Kokoro loads it exclusively from
  * `$UPA_HOME/.one/voice-runtime/` (server/voiceruntime.ts) only if the user selects Kokoro.
  */
-export const ONNX_PACKAGES: PinnedNpmPackage[] = [
+const ORT_131: PinnedNpmPackage[] = [
   {
     name: 'onnxruntime-node',
     version: '1.31.1',
@@ -45,6 +53,28 @@ export const ONNX_PACKAGES: PinnedNpmPackage[] = [
     sha512: 'F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==',
     bytes: 45_000,
   },
+];
+
+/** onnxruntime-node 1.19.2 (MIT, 2024-09) for darwin/x64: its napi-v3 darwin/x64 files are built for macOS 11.0. */
+const ORT_1192: PinnedNpmPackage[] = [
+  {
+    name: 'onnxruntime-node',
+    version: '1.19.2',
+    tarball: 'https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.19.2.tgz',
+    sha512: '9eHMP/HKbbeUcqte1JYzaaRC8JPn7ojWeCeoyShO86TOR97OCyIyAIOGX3V95ErjslVhJRXY8Em/caIUc0hm1Q==',
+    bytes: 69_912_718,
+  },
+  {
+    name: 'onnxruntime-common',
+    version: '1.19.2',
+    tarball: 'https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.19.2.tgz',
+    sha512: 'a4R7wYEVFbZBlp0BfhpbFWqe4opCor3KM+5Wm22Az3NGDcQMiU2hfG/0MfnBs+1ZrlSGmlgWeMcXQkDk1UFb8Q==',
+    bytes: 45_000,
+  },
+];
+
+/** The JS side of the engine, the same on every platform. */
+const ENGINE_JS: PinnedNpmPackage[] = [
   {
     name: '@huggingface/transformers',
     version: '4.3.2',
@@ -74,6 +104,33 @@ export const ONNX_PACKAGES: PinnedNpmPackage[] = [
     bytes: 1_200_000,
   },
 ];
+
+/** The default engine (onnxruntime-node 1.31.1): every platform but darwin/x64. */
+export const ONNX_PACKAGES: PinnedNpmPackage[] = [...ORT_131, ...ENGINE_JS];
+/** The Intel Mac engine (onnxruntime-node 1.19.2). */
+export const ONNX_MAC_X64_PACKAGES: PinnedNpmPackage[] = [...ORT_1192, ...ENGINE_JS];
+
+export interface OnnxRuntimePin {
+  /** The engine folder's name under <engineRoot>/voice/ (and what /health reports), e.g. 'v1.31.1'. */
+  version: string;
+  /** onnxruntime-node's native folder: bin/<napi>/<platform>/<arch>. */
+  napi: 'napi-v6' | 'napi-v3';
+  packages: PinnedNpmPackage[];
+}
+
+/** Which ONNX Runtime this platform gets (darwin/x64: 1.19.2, see ONNX_MAC_X64_ENGINE_VERSION; else 1.31.1). */
+export function onnxRuntimeFor(platform: NodeJS.Platform = process.platform, arch: string = process.arch): OnnxRuntimePin {
+  if (platform === 'darwin' && arch === 'x64') return { version: ONNX_MAC_X64_ENGINE_VERSION, napi: 'napi-v3', packages: ONNX_MAC_X64_PACKAGES };
+  return { version: ONNX_ENGINE_VERSION, napi: 'napi-v6', packages: ONNX_PACKAGES };
+}
+
+/** The engine version this platform installs and runs ('v1.19.2' on Intel Macs, else 'v1.31.1'). */
+export const onnxEngineVersion = (platform: NodeJS.Platform = process.platform, arch: string = process.arch): string =>
+  onnxRuntimeFor(platform, arch).version;
+
+/** onnxruntime-node's native folder for this platform, relative to the package: bin/napi-v6/linux/x64. */
+export const ortHostBinRel = (platform: NodeJS.Platform = process.platform, arch: string = process.arch): string =>
+  `bin/${onnxRuntimeFor(platform, arch).napi}/${platform}/${arch}`;
 
 export interface AudioCppAsset {
   id: string;
@@ -177,8 +234,10 @@ export function voiceEngineRoot(
   return pm.join(kriyaBase, 'engine');
 }
 
-export const onnxEngineDir = (engineRoot = voiceEngineRoot()) => path.join(engineRoot, 'voice', ONNX_ENGINE_VERSION);
-export const onnxNodeModulesDir = (engineRoot = voiceEngineRoot()) => path.join(onnxEngineDir(engineRoot), 'node_modules');
+export const onnxEngineDir = (engineRoot = voiceEngineRoot(), platform: NodeJS.Platform = process.platform, arch: string = process.arch) =>
+  path.join(engineRoot, 'voice', onnxEngineVersion(platform, arch));
+export const onnxNodeModulesDir = (engineRoot = voiceEngineRoot(), platform: NodeJS.Platform = process.platform, arch: string = process.arch) =>
+  path.join(onnxEngineDir(engineRoot, platform, arch), 'node_modules');
 export const audioCppEngineDir = (engineRoot = voiceEngineRoot()) => path.join(engineRoot, 'audiocpp', AUDIOCPP_ENGINE_VERSION);
 
 /** Select the best pinned audio.cpp v0.9.8 asset for the host OS/arch, or null when unsupported (e.g. linux/arm64). */
@@ -451,12 +510,16 @@ export function extractZip(zip: Buffer, destDir: string, opts: { filter?: (relPa
 export function dedupDarwinDylibs(onnxPkgDir: string): { linked: string[]; savedBytes: number } {
   const linked: string[] = [];
   let savedBytes = 0;
-  const darwinRoot = path.join(onnxPkgDir, 'bin', 'napi-v6', 'darwin');
-  if (!fs.existsSync(darwinRoot)) return { linked, savedBytes };
-
-  for (const archDir of fs.readdirSync(darwinRoot, { withFileTypes: true })) {
-    if (!archDir.isDirectory()) continue;
-    const dir = path.join(darwinRoot, archDir.name);
+  const binRoot = path.join(onnxPkgDir, 'bin');
+  // bin/napi-v6/darwin (1.31.1) or bin/napi-v3/darwin (1.19.2, Intel Macs).
+  const darwinRoots = fs.existsSync(binRoot)
+    ? fs.readdirSync(binRoot).map((n) => path.join(binRoot, n, 'darwin')).filter((d) => fs.existsSync(d))
+    : [];
+  const archDirs = darwinRoots.flatMap((root) =>
+    fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => ({ name: d.name, dir: path.join(root, d.name) })),
+  );
+  for (const archDir of archDirs) {
+    const dir = archDir.dir;
     const entries = fs.readdirSync(dir);
     const versioned = entries.find((f) => /^libonnxruntime\.\d+\.\d+\.\d+\.dylib$/.test(f));
     if (!versioned) continue;
@@ -493,7 +556,7 @@ export function dedupDarwinDylibs(onnxPkgDir: string): { linked: string[]; saved
 }
 
 /**
- * Prune non-host onnxruntime-node prebuilt binaries (keeping only bin/napi-v6/<platform>/<arch>),
+ * Prune non-host onnxruntime-node prebuilt binaries (keeping only bin/<napi>/<platform>/<arch>, napi-v3 on Intel Macs),
  * remove unused sharp / onnxruntime-web / nested onnxruntime-node directories, and deduplicate macOS dylibs.
  */
 export function pruneOnnxInstall(
@@ -505,12 +568,13 @@ export function pruneOnnxInstall(
   const nm = path.join(installRoot, 'node_modules');
   const ortPkg = path.join(nm, 'onnxruntime-node');
   const binDir = path.join(ortPkg, 'bin');
+  const keepNapi = onnxRuntimeFor(platform, arch).napi;
 
   if (fs.existsSync(binDir)) {
     for (const napi of fs.readdirSync(binDir, { withFileTypes: true })) {
       if (!napi.isDirectory()) continue;
       const napiPath = path.join(binDir, napi.name);
-      if (napi.name !== 'napi-v6') {
+      if (napi.name !== keepNapi) {
         fs.rmSync(napiPath, { recursive: true, force: true });
         removed.push(`onnxruntime-node/bin/${napi.name}`);
         continue;
@@ -520,14 +584,14 @@ export function pruneOnnxInstall(
         const osPath = path.join(napiPath, osDir.name);
         if (osDir.name !== platform) {
           fs.rmSync(osPath, { recursive: true, force: true });
-          removed.push(`onnxruntime-node/bin/napi-v6/${osDir.name}`);
+          removed.push(`onnxruntime-node/bin/${napi.name}/${osDir.name}`);
           continue;
         }
         for (const archDir of fs.readdirSync(osPath, { withFileTypes: true })) {
           if (!archDir.isDirectory()) continue;
           if (archDir.name !== arch) {
             fs.rmSync(path.join(osPath, archDir.name), { recursive: true, force: true });
-            removed.push(`onnxruntime-node/bin/napi-v6/${osDir.name}/${archDir.name}`);
+            removed.push(`onnxruntime-node/bin/${napi.name}/${osDir.name}/${archDir.name}`);
           }
         }
       }
@@ -717,24 +781,25 @@ export function isOnnxInstalled(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): boolean {
-  const nm = onnxNodeModulesDir(engineRoot);
+  const nm = onnxNodeModulesDir(engineRoot, platform, arch);
   const ortPkg = path.join(nm, 'onnxruntime-node', 'package.json');
-  const hostBin = path.join(nm, 'onnxruntime-node', 'bin', 'napi-v6', platform, arch);
+  const hostBin = path.join(nm, 'onnxruntime-node', ...ortHostBinRel(platform, arch).split('/'));
   const tfPkg = path.join(nm, '@huggingface', 'transformers', 'package.json');
   return fs.existsSync(ortPkg) && fs.existsSync(hostBin) && fs.existsSync(tfPkg);
 }
 
 /**
  * Download, verify (SHA-512), extract, prune, deduplicate, and GPL-check the Stage 2A ONNX voice engine
- * into `<engineRoot>/voice/v1.31.1/`.
+ * into `<engineRoot>/voice/<onnxEngineVersion()>/` (v1.31.1; v1.19.2 on Intel Macs).
  */
 export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<OnnxInstallResult> {
   const engineRoot = opts.engineRoot ?? voiceEngineRoot();
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
-  const packages = opts.packages ?? ONNX_PACKAGES;
+  const pin = onnxRuntimeFor(platform, arch);
+  const packages = opts.packages ?? pin.packages;
   const fetcher = opts.fetcher ?? fetch;
-  const dest = onnxEngineDir(engineRoot);
+  const dest = onnxEngineDir(engineRoot, platform, arch);
   const lockKey = `onnx:${dest}`;
 
   if (inflightMap.has(lockKey)) return inflightMap.get(lockKey) as Promise<OnnxInstallResult>;
@@ -810,14 +875,15 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
         });
         const tar = zlib.gunzipSync(tgz);
         const pkgDest = path.join(tmp, 'node_modules', ...pkg.name.split('/'));
-        const hostPrefix = `bin/napi-v6/${platform}/${arch}/`;
+        const hostBin = ortHostBinRel(platform, arch);
+        const napiDir = `bin/${pin.napi}`;
         extractTar(tar, pkgDest, {
           stripComponents: 1,
           filter: (rel) => {
             if (pkg.name === 'onnxruntime-node' && rel.startsWith('bin/')) {
-              if (!rel.startsWith('bin/napi-v6/')) return false;
+              if (!rel.startsWith(`${napiDir}/`)) return false;
               // Allow directory entries leading up to host bin or files inside host bin.
-              return rel === 'bin/napi-v6' || rel === `bin/napi-v6/${platform}` || rel === `bin/napi-v6/${platform}/${arch}` || rel.startsWith(hostPrefix);
+              return rel === napiDir || rel === `${napiDir}/${platform}` || rel === hostBin || rel.startsWith(`${hostBin}/`);
             }
             // Never extract browser bundles containing inlined GPL eSpeak NG WASM or unused duplicate voice embeddings.
             if (pkg.name === 'kokoro-js') {
@@ -836,10 +902,10 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
       const { removed, dylibDedup } = pruneOnnxInstall(tmp, platform, arch);
 
       // Verify host binary dir is present for onnxruntime-node.
-      const hostBinDir = path.join(tmp, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6', platform, arch);
+      const hostBinDir = path.join(tmp, 'node_modules', 'onnxruntime-node', ...ortHostBinRel(platform, arch).split('/'));
       if (!fs.existsSync(hostBinDir)) {
         throw new VoiceEngineInstallError(
-          `onnxruntime-node@${ONNX_ENGINE_VERSION} has no prebuilt binary for ${platform}/${arch}`,
+          `onnxruntime-node@${pin.version} has no prebuilt binary for ${platform}/${arch}`,
           409,
         );
       }
@@ -856,7 +922,7 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
       // Write install manifest for introspection.
       const manifest = {
         backend: 'onnx',
-        version: ONNX_ENGINE_VERSION,
+        version: pin.version,
         platform,
         arch,
         installedAt: new Date().toISOString(),
@@ -874,7 +940,7 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
       return {
         dir: dest,
         nodeModules: path.join(dest, 'node_modules'),
-        version: ONNX_ENGINE_VERSION,
+        version: pin.version,
         platform,
         arch,
         bytes,
@@ -1093,7 +1159,7 @@ export function voiceEnginesStatus(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ) {
-  const onnxDir = onnxEngineDir(engineRoot);
+  const onnxDir = onnxEngineDir(engineRoot, platform, arch);
   const onnxInstalled = isOnnxInstalled(engineRoot, platform, arch);
   const acppDir = audioCppEngineDir(engineRoot);
   const acppBin = findAudioCppBinary(engineRoot, platform);
@@ -1110,7 +1176,7 @@ export function voiceEnginesStatus(
     arch,
     onnx: {
       id: 'onnx' as const,
-      version: ONNX_ENGINE_VERSION,
+      version: onnxEngineVersion(platform, arch),
       installed: onnxInstalled,
       supported: ['linux', 'darwin', 'win32'].includes(platform) && ['x64', 'arm64'].includes(arch),
       dir: onnxDir,
