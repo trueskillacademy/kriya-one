@@ -23,21 +23,26 @@ import { clip, commandWords, consoleBlock, consoleBody, diffBody, fmtDur, retryA
 // which the session HOME links and the guard's agy allowlist opens, and the probe runs the way a session does
 // (agy.ts agyProbe). A sign-in that lives only in the Keychain is reported as not signed in, with why.
 
-/** The build Kriya installs on first use (and WITH_AGY=1 in the image); the protocol was checked against it. */
-export const AGY_VERSION = '1.5.16';
-export const AGY_BUILD = '1.5.16-5250855658717184';
+/**
+ * NAT-AGY-VER1 · The build Kriya falls back to when Google's release manifest can't be read (Kriya installs the
+ * latest: enginelatest.ts), and Kriya Host's build: at or above the floor.
+ */
+export const AGY_VERSION = '1.5.30';
+/** NAT-AGY-VER1 · The oldest agy Kriya runs: 1.5.16 has no `agy login` and can't read the unified token file. */
+export const AGY_MIN_VERSION = '1.5.30';
+export const AGY_BUILD = '1.5.30-6546581994995712';
 const BASE = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}`;
 /** The official installer's own download (its manifest, pinned): one tar.gz with one binary, `antigravity`. */
 export const AGY_DOWNLOADS = {
-  x86_64: { url: `${BASE}/linux-x64/cli_linux_x64.tar.gz`, sha512: '3dee9f26e298156db673f6ce2a0f5dfed5b30006e04ceb9809c68070e7b717587b33a3da0f8bc2eda45af81a50bc8b14c82b28ae5832bcfe3e7fd49397117b31' },
-  aarch64: { url: `${BASE}/linux-arm/cli_linux_arm64.tar.gz`, sha512: '23c193151499a4986fd5fa0d8132665cc8ffbad6cc0b3ff4fd53a2cb68abb76b149a992b836d53063443cd89add335f14d8134fb02abdcecbf6e1eaef6c53d33' },
+  x86_64: { url: `${BASE}/linux-x64/cli_linux_x64.tar.gz`, sha512: 'de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868' },
+  aarch64: { url: `${BASE}/linux-arm/cli_linux_arm64.tar.gz`, sha512: '9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83' },
 };
 /** Pinned native downloads for Kriya Host (EN2, Linux + macOS arm64/x64; mirrored in host/harness_agy.go). */
 export const AGY_HOST_DOWNLOADS = {
   'linux/amd64': AGY_DOWNLOADS.x86_64,
   'linux/arm64': AGY_DOWNLOADS.aarch64,
-  'darwin/amd64': { url: `${BASE}/darwin-x64/cli_mac_x64.tar.gz`, sha512: 'b3eae073ee633032e9d473cdc7725c30bdfe2e09436bc36cfb3422e7e5fa3733de9591a7f78d02362294e7bf87e345d70e5d839689e526129a6f3fc041857a05' },
-  'darwin/arm64': { url: `${BASE}/darwin-arm/cli_mac_arm64.tar.gz`, sha512: '33f5617dc74fea606d47b2483c6d271c850c9f3c9c55b724c664c3c0d4b82100d819fbcf55714f851765f6628d4296883ac8939b4fdeb55d5e6b9ce923135d18' },
+  'darwin/amd64': { url: `${BASE}/darwin-x64/cli_mac_x64.tar.gz`, sha512: '8ac994f0f24e0817e5641ebfd51517d392f629570f8462cbdbc08a26df79609bdc939806670ce1e10fa0dd44d1e26f528b85f4fffd3b5812088cca99cbfadfec' },
+  'darwin/arm64': { url: `${BASE}/darwin-arm/cli_mac_arm64.tar.gz`, sha512: 'e6fcb2c45c73fb3865dd7e15c41a42d93c2d20133dd99899f74e369f9e2580a40cd42b231c047948e2d41aef7400808a6a64b65002a321a5ae330f6c64c039c6' },
 } as const;
 
 // Kriya One (KRIYA_MODE=one) signs in on its own settings page (server/one.ts); env, not config: the launchpad imports this file.
@@ -244,6 +249,20 @@ export const promptLine = (prompt: string) => JSON.stringify({ event: 'user', me
  * `sha512sum -c` if available else `shasum -a 512 -c` (macOS standard). Leaves `$?` non-zero on failure and says why
  * on stderr. `binDir` is a path, or with `word` a shell word as it is (`"$HOME/.local/bin"`).
  */
+/**
+ * NAT-AGY-VER1 · Shell lines that install the build Google's manifest names (enginelatest.ts fetchLatest): its tarball
+ * over HTTPS only (curl --proto =https; a test's localhost server aside), its sha512 checked before anything is
+ * unpacked, the one binary moved into `binDir` as agy. Fails (non-zero, why on stderr) on any mismatch.
+ */
+export function agyLatestLines(binDir: string, l: { url: string; sha512: string; version: string }): string {
+  const proto = /^http:\/\/127\.0\.0\.1:/.test(l.url) ? '' : '--proto =https --tlsv1.2 ';
+  const verify = `(if command -v sha512sum >/dev/null 2>&1; then echo ${shq(`${l.sha512}  `)}"$agy_t/agy.tgz" | sha512sum -c --quiet -; elif command -v shasum >/dev/null 2>&1; then echo ${shq(`${l.sha512}  `)}"$agy_t/agy.tgz" | shasum -a 512 -c - >/dev/null; else echo "Antigravity CLI: need sha512sum or shasum" >&2; false; fi) || { echo "Antigravity CLI ${l.version}: the download does not match the sha512 of Google's manifest: not installed" >&2; false; }`;
+  return [
+    `echo "Antigravity CLI ${l.version}: downloading from Google (its release manifest)…"`,
+    `agy_t=$(mktemp -d) && curl -fsSL ${proto}-o "$agy_t/agy.tgz" ${shq(l.url)} && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${shq(binDir)} && mv -f "$agy_t/antigravity" ${shq(binDir)}/agy && chmod 755 ${shq(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${shq(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]`,
+  ].join('\n');
+}
+
 export function installLines(binDir: string, word = false): string {
   const d = AGY_HOST_DOWNLOADS;
   const sh = word ? (s: string) => s : shq;

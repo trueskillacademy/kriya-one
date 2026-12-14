@@ -46,6 +46,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     const c = v.cli;
     const cliReady = !c || c.state === 'installed' || c.state === 'outdated';
     if (c && c.state !== 'installed') parts.push(cliBox(c));
+    // NAT-AGY-VER1: what the last update did when it was not plain (a new version rolled back, a copy restored).
+    if (c?.note && !plain) parts.push(h('p', { class: 'note small', 'data-cli-note': e.id }, c.note));
     if (!cliReady) {
       if (v.signedIn) parts.push(h('p', { class: 'muted small' }, `Your ${e.label} sign-in is kept: it works again once ${c.label} is installed.`));
     } else if (v.signedIn) {
@@ -146,8 +148,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       return h(
         'div',
         { class: 'cli-install', 'data-cli': 'outdated' },
-        h('p', { class: 'muted small' }, `${c.label} ${c.version} is installed here; Kriya One is tested with ${c.want}.`),
-        h('div', { class: 'row' }, btn('install', `Update to ${c.want}`, { note: `Updating ${c.label}…`, act: 'cli-update' })),
+        // NAT-AGY-VER1: below the floor Kriya runs; the update takes the vendor's latest (checked, rolled back if it fails).
+        h('p', { class: 'muted small' }, `${c.label} ${c.version} is installed here; Kriya needs ${c.floor || c.want} or newer.`),
+        h('div', { class: 'row' }, btn('install', c.latest ? `Update to ${c.latest}` : 'Update to the latest', { note: `Updating ${c.label}…`, act: 'cli-update' })),
       );
     return h(
       'div',

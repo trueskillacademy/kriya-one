@@ -154,11 +154,11 @@ test('NAT-AGY7: the row shows the version that ran (1.5.28) with the pin second;
     await enginesPage(p);
     const sum = row(p, 'agy').locator('[data-engine-sum=agy]');
     await p.waitForFunction(() => /version 1\.5\.28/.test(document.querySelector('[data-engine-sum=agy]')?.textContent ?? ''), null, { timeout: 30_000 });
-    assert.match((await sum.textContent())!, /version 1\.5\.28 \(Kriya tested 1\.5\.16\)/);
+    assert.match((await sum.textContent())!, /version 1\.5\.28 \(Kriya tested 1\.5\.30\)/);
     await row(p, 'agy').locator('button[data-act=engine-open]').click();
     const v = row(p, 'agy').locator('[data-engine-version=agy]');
     await v.waitFor();
-    assert.match((await v.textContent())!, /Installed: Antigravity 1\.5\.28\. Kriya One is tested with 1\.5\.16\. Antigravity updates itself when you use it outside Kriya; Kriya’s own runs never update it\./);
+    assert.match((await v.textContent())!, /Installed: Antigravity 1\.5\.28\. Kriya One is tested with 1\.5\.30\. Antigravity updates itself when you use it outside Kriya; Kriya’s own runs never update it\./);
     if (SHOTS) await row(p, 'agy').screenshot({ path: shot(dark, 'engines-agy-version') });
     await p.close();
   }

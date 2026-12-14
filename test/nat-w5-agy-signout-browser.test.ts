@@ -46,7 +46,7 @@ const ctl = fs.existsSync(${JSON.stringify(CONTROL)}) ? JSON.parse(fs.readFileSy
 const file = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true';
 const on = () => fs.existsSync(file) || (!forced && fs.existsSync(${JSON.stringify(KEYCHAIN)}));
-if (a[0] === '--version') { console.log('1.5.16'); process.exit(0); }
+if (a[0] === '--version') { console.log('1.5.30'); process.exit(0); }
 if (a[0] === '--help') { console.log('Available subcommands:\\n  logout          Sign out and clear saved credentials\\n  models          List available models'); process.exit(0); }
 if (a[0] === 'models') { console.log('Fetching available models...'); if (!on()) { console.error('Error: Please sign in to view available models.'); process.exit(1); } console.log('gemini-4-neon-high\\tGemini 4 Neon (High)'); process.exit(0); }
 if (a[0] === 'logout') { if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true' && !ctl.stubborn) fs.rmSync(file, { force: true }); console.log('Signed out.'); process.exit(0); }

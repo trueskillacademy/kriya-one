@@ -2,9 +2,10 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGY_VERSION, installLines } from './agyproto.ts';
+import { AGY_AUTH_ENV, AGY_VERSION, agyLatestLines, installLines } from './agyproto.ts';
 import { CLAUDE_CODE_VERSION, compareVersions, parseVersion } from './claudecode.ts';
 import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
+import { fetchLatest, FLOORS, FOLLOW_LATEST, NPM_PACKAGES, type Latest, type LatestId } from './enginelatest.ts';
 import { config, paths } from './config.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
@@ -52,8 +53,14 @@ export type CliStatus = {
   state: CliState;
   /** The version found here (null: none, or it didn't answer). */
   version: string | null;
-  /** The version Kriya One installs (its pin). */
+  /** The version Kriya One installs: the vendor's latest when known (NAT-AGY-VER1), else its floor / pin. */
   want: string;
+  /** NAT-AGY-VER1: the oldest version Kriya runs (below it: outdated). */
+  floor: string;
+  /** NAT-AGY-VER1: the vendor's latest, when Kriya has asked its channel. */
+  latest: string | null;
+  /** NAT-AGY-VER1: what the last update did when it was not plain (a new version rolled back, a copy restored). */
+  note: string | null;
   licence: string;
   /** Where it is (or will be) installed. */
   bin: string;
@@ -66,14 +73,15 @@ export type CliStatus = {
 
 type Spec = {
   label: string;
+  /** The pin (on-demand engines), or the floor of an engine that follows the latest (NAT-AGY-VER1). */
   want: string;
   licence: string;
   /** The host a download needs (the offline check). */
   host: string;
   /** Where an install puts the binary. */
   target: () => string;
-  /** The shell lines that install it (as the session user). */
-  script: () => string;
+  /** The shell lines that install it (as the session user): the vendor's latest when `latest` is given. */
+  script: (latest?: Latest) => string;
 };
 
 const home = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) =>
@@ -112,7 +120,7 @@ export const SPECS: Record<CliId, Spec> = {
     licence: "proprietary (Anthropic's terms): not in the image, installed from npm on first use",
     host: 'registry.npmjs.org',
     target: () => npmBinTarget('claude'),
-    script: () => `echo "Downloading Claude Code ${CLAUDE_CODE_VERSION} from npm…"\n${npm(`@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`)}`,
+    script: (l) => `echo "Downloading Claude Code ${l?.version ?? CLAUDE_CODE_VERSION} from npm…"\n${npm(`${NPM_PACKAGES.claude}@${l?.version ?? CLAUDE_CODE_VERSION}`)}`,
   },
   codex: {
     label: 'Codex',
@@ -120,7 +128,7 @@ export const SPECS: Record<CliId, Spec> = {
     licence: 'Apache-2.0: in the image',
     host: 'registry.npmjs.org',
     target: () => npmBinTarget('codex'),
-    script: () => `echo "Downloading Codex ${CODEX_VERSION} from npm…"\n${npm(CODEX_PACKAGE)}`,
+    script: (l) => `echo "Downloading Codex ${l?.version ?? CODEX_VERSION} from npm…"\n${npm(l ? `${NPM_PACKAGES.codex}@${l.version}` : CODEX_PACKAGE)}`,
   },
   opencode: {
     label: 'OpenCode',
@@ -159,11 +167,14 @@ export const SPECS: Record<CliId, Spec> = {
   },
   agy: {
     label: 'Antigravity CLI',
-    want: AGY_VERSION,
+    want: FLOORS.agy,
     licence: "proprietary (Google's terms): not in the image, installed from Google's download on first use",
     host: 'storage.googleapis.com',
     target: () => path.join(agyBinDir(), 'agy'),
-    script: () => `echo "Downloading the Antigravity CLI ${AGY_VERSION} from Google…"\n${installLines(agyBinDir())}\necho "Checked against its sha512 and installed."`,
+    script: (l) =>
+      l?.url && l.sha512
+        ? `${agyLatestLines(agyBinDir(), { url: l.url, sha512: l.sha512, version: l.version })} && echo "Checked against the sha512 of Google's manifest and installed."`
+        : `echo "Downloading the Antigravity CLI ${AGY_VERSION} from Google…"\n${installLines(agyBinDir())} && echo "Checked against its sha512 and installed."`,
   },
 };
 
@@ -241,6 +252,32 @@ export function resolveNpmBin(
   return win ? 'npm.cmd' : 'npm';
 }
 
+/** NAT-AGY-VER1: the copy probe() chose (the newest at or above the floor) per CLI. */
+const chosen = new Map<CliId, string>();
+/** Every copy of a CLI on the search path (bare names only), in search order. */
+export function candidates(id: CliId): string[] {
+  const b = configured(id);
+  if (hasPathSep(b)) return [];
+  const win = process.platform === 'win32';
+  const names = win && !/\.(exe|cmd|bat|com)$/i.test(b) ? [`${b}.cmd`, `${b}.exe`, `${b}.bat`, b] : [b];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const d of [...searchPath(), path.dirname(SPECS[id].target())]) {
+    for (const n of names) {
+      const cand = path.join(d, n);
+      let real = cand;
+      try {
+        real = fs.realpathSync(cand);
+      } catch {}
+      if (seen.has(real) || !executable(cand)) continue;
+      seen.add(real);
+      out.push(cand);
+      break;
+    }
+  }
+  return out;
+}
+
 /** The CLI's binary here: the configured path, or the bare name on the PATH; null when there is none. */
 export function resolveBin(
   id: CliId,
@@ -257,6 +294,9 @@ export function resolveBin(
     for (const n of names) if (checkExec(n)) return n;
     return null;
   }
+  // NAT-AGY-VER1: the newest copy on this computer (probe() picked it among every one on the search path).
+  const pick = chosen.get(id);
+  if (pick && platform === process.platform && env === process.env && checkExec(pick)) return pick;
   for (const d of searchPath(platform, env, execPath)) {
     for (const n of names) {
       const cand = pm.join(d, n);
@@ -290,7 +330,8 @@ function spawnSpec(file: string, args: string[], opts: { env: Record<string, str
 
 // ---------------------------------------------------------------- state
 
-const st = new Map<CliId, { state: CliState; version: string | null; progress: string | null; startedAt: string | null; error: string | null; attempts: number; checkedAt: number }>();
+const st = new Map<CliId, { state: CliState; version: string | null; progress: string | null; startedAt: string | null; error: string | null; attempts: number; checkedAt: number; latest?: string | null; note?: string | null }>();
+const isLatestId = (id: CliId): id is LatestId => (FOLLOW_LATEST as readonly string[]).includes(id);
 const running = new Map<CliId, Promise<CliStatus>>();
 const listeners = new Set<(id: CliId, s: CliStatus) => void>();
 export const onChange = (fn: (id: CliId, s: CliStatus) => void) => (listeners.add(fn), () => listeners.delete(fn));
@@ -325,11 +366,37 @@ export async function check(id: CliId, fresh = false): Promise<CliStatus> {
 /** Look now (install's own checks, while its run is in `running`). */
 async function probe(id: CliId): Promise<CliStatus> {
   const cur = st.get(id);
-  const bin = resolveBin(id);
-  const version = bin ? await versionOf(bin) : null;
   const want = SPECS[id].want;
+  let bin: string | null = null;
+  let version: string | null = null;
+  const all = hasPathSep(configured(id)) ? [] : candidates(id).slice(0, 6);
+  if (all.length > 1) {
+    // NAT-AGY-VER1: prefer the newest copy already on this computer (Kriya's own folder first on the PATH held a stale
+    // 1.5.16 while 1.5.30 sat in ~/.local/bin): highest version wins, the search order breaks ties.
+    const vs = await Promise.all(all.map((b) => versionOf(b)));
+    let best = -1;
+    for (let i = 0; i < all.length; i++) if (vs[i] && (best < 0 || compareVersions(vs[i]!, vs[best]!) > 0)) best = i;
+    if (best >= 0) [bin, version] = [all[best]!, vs[best]!];
+    else bin = all[0]!;
+    chosen.set(id, bin);
+  } else {
+    chosen.delete(id);
+    bin = resolveBin(id);
+    version = bin ? await versionOf(bin) : null;
+  }
+  // NAT-AGY-VER1: Kriya's own copy stopped answering (a broken update, a bad write): the last known-good goes back.
+  if (bin && !version && bin === SPECS[id].target() && !running.has(id) && lastGoodVersion(id)) {
+    const back = lastGoodVersion(id)!;
+    if (restoreLastGood(id)) {
+      version = await versionOf(bin);
+      const note = `${SPECS[id].label} here stopped answering, so Kriya put back the last copy that worked (${back}).`;
+      console.log(`kriya-one: ${note}`);
+      st.set(id, { ...(cur ?? { progress: null, startedAt: null, error: null, attempts: 0 }), state: 'installed', version, checkedAt: Date.now(), note, error: null, progress: null });
+    }
+  }
   const state: CliState = !bin ? (cur && ['failed', 'offline', 'installing'].includes(cur.state) ? cur.state : 'missing') : version && compareVersions(version, want) < 0 ? 'outdated' : 'installed';
-  st.set(id, { ...(cur ?? { progress: null, startedAt: null, error: null, attempts: 0 }), state, version, checkedAt: Date.now(), ...(state === 'installed' ? { error: null, progress: null } : {}) });
+  const now = st.get(id);
+  st.set(id, { ...(now ?? { progress: null, startedAt: null, error: null, attempts: 0 }), state, version, checkedAt: Date.now(), ...(state === 'installed' ? { error: null, progress: null } : {}) });
   return status(id);
 }
 
@@ -342,7 +409,10 @@ export function status(id: CliId): CliStatus {
     label: spec.label,
     state: s?.state ?? (resolveBin(id) ? 'installed' : 'missing'),
     version: s?.version ?? null,
-    want: spec.want,
+    want: (isLatestId(id) && s?.latest) || spec.want,
+    floor: spec.want,
+    latest: s?.latest ?? null,
+    note: s?.note ?? null,
     licence: spec.licence,
     bin: resolveBin(id) ?? (hasPathSep(configured(id)) ? configured(id) : spec.target()),
     progress: s?.progress ?? null,
@@ -388,10 +458,10 @@ const WIN_NPM_SPECS: Partial<Record<CliId, { pkg: string; extra?: string[] }>> =
   qwen: { pkg: QWEN_PACKAGE, extra: ['--omit=optional'] },
 };
 
-function runScript(id: CliId): Promise<{ code: number; tail: string }> {
+function runScript(id: CliId, latest?: Latest): Promise<{ code: number; tail: string }> {
   fs.mkdirSync(path.dirname(logFile(id)), { recursive: true, mode: 0o700 });
   const log = fs.createWriteStream(logFile(id), { flags: 'a', mode: 0o600 });
-  log.write(`\n[${new Date().toISOString()}] installing ${SPECS[id].label} ${SPECS[id].want}\n`);
+  log.write(`\n[${new Date().toISOString()}] installing ${SPECS[id].label} ${latest?.version ?? SPECS[id].want}${latest ? ` (the vendor's latest, ${latest.source})` : ''}\n`);
   const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
   const cwd = fs.existsSync(home()) ? home() : process.platform === 'win32' ? os.tmpdir() : '/';
   if (process.platform === 'win32') {
@@ -401,7 +471,8 @@ function runScript(id: CliId): Promise<{ code: number; tail: string }> {
       return Promise.resolve({ code: 1, tail: `${SPECS[id].label} has no automated Windows installer yet (Linux and macOS arm64/x64 builds are supported)` });
     }
     const npmBin = resolveNpmBin();
-    const args = ['install', '-g', '--no-audit', '--no-fund', '--loglevel', 'http', '--prefix', npmPrefix(), ...(winNpm.extra ?? []), winNpm.pkg];
+    const pkg = latest && (id === 'claude' || id === 'codex') ? `${NPM_PACKAGES[id]}@${latest.version}` : winNpm.pkg;
+    const args = ['install', '-g', '--no-audit', '--no-fund', '--loglevel', 'http', '--prefix', npmPrefix(), ...(winNpm.extra ?? []), pkg];
     return new Promise((resolve) => {
       const p = spawnSpec(npmBin, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
       const lines: string[] = [];
@@ -434,7 +505,7 @@ function runScript(id: CliId): Promise<{ code: number; tail: string }> {
       });
     });
   }
-  const c = runAs('bash', ['-c', `set -o pipefail\n${SPECS[id].script()}`], env);
+  const c = runAs('bash', ['-c', `set -o pipefail\n${SPECS[id].script(latest)}`], env);
   return new Promise((resolve) => {
     const p = spawn(c.file, c.args, { env: c.env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     const lines: string[] = [];
@@ -457,59 +528,229 @@ function runScript(id: CliId): Promise<{ code: number; tail: string }> {
   });
 }
 
+// ---------------------------------------------------------------- NAT-AGY-VER1: latest, smoke test, last known-good
+
+/** What Kriya knows of each engine's versions: the last that passed its smoke test, the one before, the last that failed. */
+type VersionsRec = Partial<Record<CliId, { good?: string; previous?: string; failed?: string; why?: string; at?: string; updateCheckedAt?: number }>>;
+const versionsFile = () => path.join(paths.home, '.one', 'engine-versions.json');
+export function versionsRecord(): VersionsRec {
+  try {
+    return JSON.parse(fs.readFileSync(versionsFile(), 'utf8')) as VersionsRec;
+  } catch {
+    return {};
+  }
+}
+function recordVersion(id: CliId, patch: NonNullable<VersionsRec[CliId]>) {
+  const all = versionsRecord();
+  all[id] = { ...(all[id] ?? {}), ...patch, at: new Date().toISOString() };
+  try {
+    fs.mkdirSync(path.dirname(versionsFile()), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(versionsFile(), JSON.stringify(all, null, 2), { mode: 0o600 });
+  } catch (e) {
+    console.error(`kriya-one: engine versions not saved: ${(e as Error).message}`);
+  }
+}
+
+/** Where the last known-good copy of an engine Kriya installed is kept (its own folder; never the user's own copies). */
+const lastGoodDir = (id: CliId) => path.join(paths.home, '.one', 'engine-last-good', id);
+/** What a copy of the CLI is: its binary (or the npm link) and, for an npm CLI, its package folder. */
+function ownedPaths(id: CliId): string[] {
+  const pkg = id === 'claude' || id === 'codex' ? NPM_PACKAGES[id] : id === 'opencode' ? OPENCODE_NPM : id === 'pi' ? PI_NPM : id === 'qwen' ? QWEN_NPM : null;
+  const lib = pkg ? (process.platform === 'win32' ? path.join(npmPrefix(), 'node_modules', pkg) : path.join(npmPrefix(), 'lib', 'node_modules', pkg)) : null;
+  return [SPECS[id].target(), ...(lib ? [lib] : [])];
+}
+export function lastGoodVersion(id: CliId): string | null {
+  try {
+    return (JSON.parse(fs.readFileSync(path.join(lastGoodDir(id), 'copy.json'), 'utf8')) as { version?: string }).version ?? null;
+  } catch {
+    return null;
+  }
+}
+/** Keep Kriya's current copy (it answered `version`) as the last known-good: copied, links kept as links. */
+function saveLastGood(id: CliId, version: string): boolean {
+  const dir = lastGoodDir(id);
+  const tmp = `${dir}.new`;
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    const saved: { from: string; as: string }[] = [];
+    ownedPaths(id).forEach((p, i) => {
+      if (!fs.existsSync(p) && !isLink(p)) return;
+      fs.cpSync(p, path.join(tmp, String(i)), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+      saved.push({ from: p, as: String(i) });
+    });
+    if (!saved.length) return (fs.rmSync(tmp, { recursive: true, force: true }), false);
+    fs.writeFileSync(path.join(tmp, 'copy.json'), JSON.stringify({ version, saved, at: new Date().toISOString() }));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(tmp, dir);
+    return true;
+  } catch (e) {
+    console.error(`kriya-one: ${SPECS[id].label}: could not keep the last known-good copy: ${(e as Error).message}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    return false;
+  }
+}
+const isLink = (p: string) => {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+/** Put the last known-good copy back where it was. */
+function restoreLastGood(id: CliId): boolean {
+  const dir = lastGoodDir(id);
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'copy.json'), 'utf8')) as { saved: { from: string; as: string }[] };
+    for (const { from, as } of meta.saved) {
+      fs.rmSync(from, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(from), { recursive: true });
+      fs.cpSync(path.join(dir, as), from, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    }
+    return true;
+  } catch (e) {
+    console.error(`kriya-one: ${SPECS[id].label}: could not put the last known-good copy back: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+/** The sign-in status call of each engine (read-only; exit 0 = signed in). */
+const STATUS_ARGS: Partial<Record<CliId, string[]>> = { claude: ['auth', 'status'], codex: ['login', 'status'], agy: ['models'] };
+/** Run the CLI's sign-in status call: exit code, null when it crashed, hung or could not start. */
+function signInStatus(id: CliId, bin: string): Promise<number | null> {
+  const args = STATUS_ARGS[id];
+  if (!args) return Promise.resolve(0);
+  return new Promise((resolve) => {
+    const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), DISABLE_AUTOUPDATER: '1', ...(id === 'agy' ? { ...AGY_AUTH_ENV, HOME: config.agyHome } : {}), ...(id === 'codex' && config.codexAuthDir ? { CODEX_HOME: config.codexAuthDir } : {}) };
+    const p = spawnSpec(bin, args, { env, stdio: 'ignore' });
+    const t = setTimeout(() => p.kill('SIGKILL'), 45_000);
+    p.on('error', () => (clearTimeout(t), resolve(null)));
+    p.on('close', (code, signal) => (clearTimeout(t), resolve(signal || code === null || code >= 124 ? null : code)));
+  });
+}
+/** Does this copy work: its version (at least the floor, and the one asked for), and a sign-in status call that answers and keeps a sign-in the old copy had. */
+async function smoke(id: CliId, bin: string, o: { expect?: string; signedInBefore: boolean }): Promise<{ ok: boolean; version: string | null; why?: string }> {
+  const version = await versionOf(bin);
+  if (!version) return { ok: false, version, why: '`--version` did not answer' };
+  if (compareVersions(version, SPECS[id].want) < 0) return { ok: false, version, why: `it is ${version}, below the ${SPECS[id].want} Kriya needs` };
+  if (o.expect && version !== o.expect) return { ok: false, version, why: `it says ${version}, not ${o.expect}` };
+  const code = await signInStatus(id, bin);
+  if (code === null) return { ok: false, version, why: 'its sign-in status call crashed or hung' };
+  if (o.signedInBefore && code !== 0) return { ok: false, version, why: 'it can’t read the sign-in the version before it had' };
+  return { ok: true, version };
+}
+
+let lastUpdateCheck = new Map<CliId, number>();
+/** Tests: forget when the start-time update ran. */
+export const resetUpdateClock = () => void (lastUpdateCheck = new Map());
+
 /**
- * Install (or update) the CLI at its pinned version, unless that version (or newer) is here. One install per CLI at a
- * time: a second caller gets the same promise. Offline: state 'offline'. A failed try is tried once more.
+ * Install (or update) the CLI. Engines that follow the latest (FOLLOW_LATEST: Claude Code, Codex, Antigravity) take
+ * the vendor's latest from its official channel (enginelatest.ts; its pin when the channel can't be read), the others
+ * their pin. Kriya's current copy, when it works, is kept as the last known-good first; the new one is smoke-tested
+ * and rolled back when it fails (the note says so). Without `update`, a copy at or above the floor is left as it is.
+ * One install per CLI at a time: a second caller gets the same promise. Offline: state 'offline'.
  */
-export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
+export function install(id: CliId, why = 'asked', o: { update?: boolean } = {}): Promise<CliStatus> {
   if (!enabled()) return Promise.resolve(status(id));
   const cur = running.get(id);
   if (cur) return cur;
   const p = (async () => {
     const spec = SPECS[id];
     const before = await probe(id);
-    if (before.state === 'installed') return before;
+    if (before.state === 'installed' && !o.update) return before;
     if (hasPathSep(configured(id)) && !configured(id).startsWith(home())) {
       set(id, { state: 'failed', error: `${spec.label} is set to ${configured(id)}, which is not there (UPA_${id.toUpperCase()}_BIN): Kriya One installs it only in its own folder` });
       return status(id);
     }
-    console.log(`kriya-one: installing ${spec.label} ${spec.want} (${why}) into ${spec.target()}`);
-    set(id, { state: 'installing', progress: `Checking that ${spec.host} can be reached…`, startedAt: new Date().toISOString(), error: null, attempts: 0 });
+    set(id, { state: 'installing', progress: `Checking that ${spec.host} can be reached…`, startedAt: new Date().toISOString(), error: null, note: null, attempts: 0 });
     const net = await reach(spec.host, _test.fetcher);
+    const back = (patch: Partial<NonNullable<ReturnType<typeof st.get>>>) => (set(id, { ...patch, ...(before.state === 'installed' || before.state === 'outdated' ? { state: before.state } : {}) }), status(id));
     if (!net.ok && net.tls) {
       console.error(`kriya-one: ${spec.label}: ${spec.host} answered with a certificate this computer doesn't trust (TLS proxy?)`);
-      set(id, { state: 'failed', progress: null, error: tlsTrustText(spec.host) });
-      return status(id);
+      return back({ state: 'failed', progress: null, error: tlsTrustText(spec.host) });
     }
     if (!net.ok) {
       const error = `This Kriya One can't reach ${spec.host}, so ${spec.label} can't be downloaded. Kriya One doesn't include ${spec.label} (it is ${spec.licence.split(' (')[0].split(':')[0]}): it installs it the first time it's needed. Connect this machine to the internet and press Retry (it is also tried again at the next start).`;
       console.error(`kriya-one: ${spec.label}: offline (${spec.host} unreachable)`);
-      set(id, { state: 'offline', progress: null, error });
-      return status(id);
+      return back({ state: 'offline', progress: null, error });
     }
+    // The vendor's latest (NAT-AGY-VER1); the pin when its channel can't be read.
+    let latest: Latest | undefined;
+    if (isLatestId(id)) {
+      try {
+        latest = await fetchLatest(id, _test.fetcher, true);
+        set(id, { latest: latest.version });
+      } catch (e) {
+        console.error(`kriya-one: ${spec.label}: the vendor's latest could not be read (${(e as Error).message}): installing ${spec.want}`);
+      }
+      if (latest && compareVersions(latest.version, spec.want) < 0) {
+        console.error(`kriya-one: ${spec.label}: the vendor's latest (${latest.version}) is below Kriya's minimum ${spec.want}: installing ${spec.want}`);
+        latest = undefined;
+      }
+    }
+    const target = latest?.version ?? spec.want;
+    if (before.state === 'installed' && before.version && compareVersions(before.version, target) >= 0) return back({ progress: null, note: null });
+    // Kriya's own copy, when it answers, is the last known-good (a user's own copy elsewhere is never touched).
+    const ownBefore = executable(spec.target()) ? await versionOf(spec.target()) : null;
+    const signedBefore = ownBefore ? (await signInStatus(id, spec.target())) === 0 : false;
+    const kept = ownBefore && compareVersions(ownBefore, spec.want) >= 0 ? saveLastGood(id, ownBefore) : false;
+    console.log(`kriya-one: installing ${spec.label} ${target} (${why}${latest ? `, the vendor's latest from ${latest.source === 'manifest' ? "Google's release manifest" : 'npm'}` : ''}) into ${spec.target()}${kept ? `; ${ownBefore} kept as the last known-good` : ''}`);
     let last = '';
     for (let attempt = 1; attempt <= _test.tries; attempt++) {
-      set(id, { state: 'installing', attempts: attempt, progress: attempt > 1 ? `Trying again (${attempt}/${_test.tries})…` : `Downloading ${spec.label} ${spec.want}…` });
-      const r = await runScript(id);
-      const after = await probe(id);
-      if (r.code === 0 && after.state === 'installed') {
-        console.log(`kriya-one: ${spec.label} ${after.version} installed (${after.bin})`);
-        set(id, { state: 'installed', progress: null, error: null });
+      set(id, { state: 'installing', attempts: attempt, progress: attempt > 1 ? `Trying again (${attempt}/${_test.tries})…` : `Downloading ${spec.label} ${target}…` });
+      const r = await runScript(id, latest);
+      const sm = r.code === 0 ? await smoke(id, spec.target(), { expect: latest?.version, signedInBefore: signedBefore }) : null;
+      if (sm?.ok) {
+        recordVersion(id, { good: sm.version!, ...(ownBefore ? { previous: ownBefore } : {}) });
+        chosen.delete(id);
+        await probe(id);
+        console.log(`kriya-one: ${spec.label} ${sm.version} installed and checked (${spec.target()})`);
+        set(id, { state: 'installed', progress: null, error: null, note: null });
         return status(id);
       }
-      last = r.code === 0 ? `the install finished but ${spec.label} doesn't answer (${after.state})` : r.tail || `exit ${r.code}`;
+      last = r.code !== 0 ? r.tail || `exit ${r.code}` : `${spec.label} ${target} failed its check: ${sm!.why}`;
       if (r.code !== 0 && isTlsTrustError(r.tail)) {
-        set(id, { state: 'failed', progress: null, error: tlsTrustText(spec.host) });
-        return status(id);
+        last = tlsTrustText(spec.host);
+        break;
       }
+      if (sm) break; // it installed and does not work: trying the same download again won't help
       if (attempt < _test.tries) await new Promise((res) => setTimeout(res, _test.retryMs));
     }
+    recordVersion(id, { failed: target, why: last.split('\n').pop()!.slice(0, 300) });
+    // Roll back to the last known-good copy (or leave the old one, which an install that failed early never replaced).
+    if (kept && restoreLastGood(id)) {
+      const now = await probe(id);
+      const note = `Kriya tried ${spec.label} ${target} and it didn’t work (${last.split('\n').pop()!.slice(0, 200)}), so it went back to ${now.version ?? ownBefore}: kept ${ownBefore}.`;
+      console.error(`kriya-one: ${spec.label}: ${target} rolled back to ${ownBefore}: ${last.split('\n').pop()}`);
+      set(id, { state: now.state === 'missing' ? 'failed' : now.state, progress: null, error: null, note });
+      return status(id);
+    }
     console.error(`kriya-one: ${spec.label}: install failed: ${last.split('\n').pop()}`);
-    set(id, { state: 'failed', progress: null, error: `${spec.label} ${spec.want} didn't install: ${last.slice(-400)}. Press Retry; the full log is in ${logFile(id).replace(paths.home, '~/Kriya/<name>/data')}.` });
+    const now = await probe(id);
+    if (now.state === 'installed' && before.state === 'installed') return back({ progress: null, note: `Kriya tried ${spec.label} ${target} and it didn’t install (${last.split('\n').pop()!.slice(0, 200)}): ${now.version} stays.` });
+    set(id, { state: 'failed', progress: null, error: /proxy/.test(last) ? last : `${spec.label} ${target} didn't install: ${last.slice(-400)}. Press Retry; the full log is in ${logFile(id).replace(paths.home, '~/Kriya/<name>/data')}.` });
     return status(id);
   })().finally(() => running.delete(id));
   running.set(id, p);
   return p;
+}
+
+/** NAT-AGY-VER1: update an installed engine to the vendor's latest when Kriya's own copy is older (at most once a day). */
+export async function updateIfOlder(id: CliId, why = 'at start'): Promise<CliStatus> {
+  const s = status(id);
+  if (!enabled() || !isLatestId(id) || running.has(id) || s.state !== 'installed' || !s.version) return s;
+  if (Date.now() - (lastUpdateCheck.get(id) ?? 0) < 24 * 60 * 60_000) return s;
+  lastUpdateCheck.set(id, Date.now());
+  if (resolveBin(id) !== SPECS[id].target()) return s; // the user's own copy (newer, or theirs to update)
+  let l: Latest;
+  try {
+    l = await fetchLatest(id, _test.fetcher);
+  } catch {
+    return s;
+  }
+  set(id, { latest: l.version });
+  return compareVersions(s.version, l.version) < 0 ? install(id, `${why}: ${s.version} → ${l.version}`, { update: true }) : status(id);
 }
 
 /** Ensure the CLI is installed when auto-install is enabled (checks fresh if missing, then installs if needed). */
@@ -619,7 +860,10 @@ export async function ensureAtStart(o: { engine: string; workerEngines: string[]
   for (const id of ON_DEMAND) want.delete(id);
   const jobs = [...want].map(async (id) => {
     const s = await check(id, true);
-    if (s.state === 'installed') return s;
+    if (s.state === 'installed') {
+      void updateIfOlder(id).catch(() => {}); // NAT-AGY-VER1: in the background, never blocking the start
+      return s;
+    }
     return install(id, s.state === 'outdated' ? `update from ${s.version}` : 'at start');
   });
   const mine = own ? jobs[[...want].indexOf(own)] : null;

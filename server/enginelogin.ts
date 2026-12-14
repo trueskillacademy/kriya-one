@@ -975,7 +975,7 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
     const id = cli.cliFor(e);
     if (config.mode !== 'one' || !id || !cli.enabled()) throw new EngineError(`${LABEL[e]} is not installed by Kriya One here`, 404);
     const s = await cli.check(id, true);
-    if (s.state !== 'installed') void cli.install(id, s.state === 'outdated' ? `update from ${s.version}` : 'Retry');
+    void cli.install(id, s.state === 'outdated' ? `update from ${s.version}` : s.state === 'installed' ? 'Update to the latest' : 'Retry', { update: true }); // NAT-AGY-VER1
     return poll(e);
   }
   if (e === 'local') throw new EngineError('a local model needs no sign-in');
