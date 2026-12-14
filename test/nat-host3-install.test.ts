@@ -332,3 +332,60 @@ test('install.ps1: a bad checksum is refused', { skip: !havePwsh && 'no PowerShe
     portal.sums = keep;
   }
 });
+
+// ---------------------------------------------------------------- NAT-SEC5: a join run inside a Kriya Host job
+
+// Incident 14 Dec 2026: a job's shell carried the KRIYA_HOST_HOME of the Kriya Host running it, and a join for a test
+// Kriya run there rewrote that Kriya Host. A join (--join) in a job of the Kriya Host it would act on is refused before
+// anything is downloaded or written, unless KRIYA_HOST_HOME_EXPLICIT=1; a separate folder and updates still work.
+test('NAT-SEC5: --join inside a job of the Kriya Host it would replace is refused; nothing changes', async () => {
+  const home = tmpDir('kriya-sec5-');
+  const own = path.join(home, '.kriya-host');
+  withProfile(own, 'https://real-kriya.example.net:18850');
+  const before = snapshot(own);
+  const job = path.join(own, 'jobs', 'hw1');
+  for (const env of [{ KRIYA_HOST_HOME: own, HW_STATE: job }, { KRIYA_HOST_HOME: own, KRIYA_HOST_JOB_HOME: own }]) {
+    const r = await run({ home, env });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, /runs inside a job of the Kriya Host/, r.out);
+    assert.match(r.out, /KRIYA_HOST_HOME_EXPLICIT=1/);
+    assert.deepEqual(r.calls, []);
+    assert.deepEqual(snapshot(own), before, 'config, key and binary untouched');
+  }
+});
+
+test('NAT-SEC5: inside a job, a folder of its own (a test Kriya Host) or the explicit opt-in still joins', async () => {
+  const home = tmpDir('kriya-sec5-');
+  const own = path.join(home, '.kriya-host');
+  withProfile(own, 'https://real-kriya.example.net:18850');
+  const before = snapshot(own);
+  const test1 = path.join(home, 'test-kh');
+  let r = await run({ home, env: { KRIYA_HOST_HOME: test1, HW_STATE: path.join(own, 'jobs', 'hw1'), KRIYA_HOST_JOB_HOME: own } });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(fs.existsSync(path.join(test1, 'bin', 'kriya-host')));
+  assert.deepEqual(snapshot(own), before);
+  r = await run({ home, env: { KRIYA_HOST_HOME: own, HW_STATE: path.join(own, 'jobs', 'hw1'), KRIYA_HOST_HOME_EXPLICIT: '1' } });
+  assert.equal(r.status, 0, r.out);
+});
+
+test('NAT-SEC5: an update (no --join) run as a task job of the same Kriya Host still updates it in place (KH1)', async () => {
+  const home = tmpDir('kriya-sec5-');
+  const own = path.join(home, '.kriya-host');
+  withProfile(own, KRIYA);
+  const r = await run({ home, args: [], env: { HW_STATE: path.join(own, 'jobs', 'hwt1') } });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(read(path.join(own, 'bin', 'kriya-host')), bins['kriya-host-linux-amd64']);
+});
+
+test('NAT-SEC5 install.ps1: -Join inside a job of the Kriya Host it would replace is refused', { skip: !havePwsh && 'no PowerShell image', timeout: 120_000 }, async () => {
+  const home = tmpDir('kriya-sec5-ps-');
+  const own = path.join(home, '.kriya-host');
+  withProfile(own, 'https://real-kriya.example.net:18850');
+  const before = snapshot(own);
+  fs.writeFileSync(path.join(home, 'install.ps1'), script('install.ps1'));
+  const child = spawnSync('docker', ['run', '--rm', '--network', 'host', '-v', `${home}:${home}`, '-e', `USERPROFILE=${home}`, '-e', `HOME=${home}`, '-e', `KRIYA_HOST_HOME=${own}`, '-e', `HW_STATE=${path.join(own, 'jobs', 'hw1')}`, '-u', `${process.getuid!()}:${process.getgid!()}`, pwshImage, 'pwsh', '-NoProfile', '-Command', `& ${home}/install.ps1 -Join ABCD-EFGH`], { encoding: 'utf8', timeout: 110_000 });
+  const out = child.stdout + child.stderr;
+  assert.notEqual(child.status, 0, out);
+  assert.match(out, /runs inside a job of the Kriya Host/, out);
+  assert.deepEqual(snapshot(own), before);
+});

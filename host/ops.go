@@ -551,7 +551,7 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	if usesJobd() {
-		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())
+		env := claudeJobEnv(dir) // NAT-SEC5: KRIYA_HOST_JOB_HOME for the hook, never KRIYA_HOST_HOME
 		for k, v := range envArg(a) {
 			env = append(env, k+"="+v)
 		}
@@ -593,9 +593,10 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	}
 	cmd := pre + strings.Join(quoted, " ") + "; echo; echo '[claude exited; Kriya restarts it before the next turn]'; exec bash -l"
 	targs := []string{"new-session", "-d", "-s", "upa-hw-" + job, "-x", "200", "-y", "50", "-c", folder, "-e", "HW_STATE=" + dir,
-		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one (KRIYA_HOST_HOME): else
-		// it checks HW_STATE against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya.
-		"-e", "KRIYA_HOST_HOME=" + baseDir()}
+		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one: else it checks HW_STATE
+		// against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya. NAT-SEC5: as
+		// KRIYA_HOST_JOB_HOME (only the hook reads it), not KRIYA_HOST_HOME, which every command would inherit.
+		"-e", jobHomeVar + "=" + baseDir()}
 	for k, v := range envArg(a) {
 		targs = append(targs, "-e", k+"="+v)
 	}
@@ -647,6 +648,7 @@ func opStopFile(a map[string]any) (any, error) {
 // ---------------------------------------------------------------- hooks (Claude Code calls these in a job)
 
 func cmdHook(args []string) {
+	hookHome()
 	in, _ := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
 	kind := ""
 	if len(args) > 0 {

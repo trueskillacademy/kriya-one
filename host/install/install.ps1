@@ -85,6 +85,17 @@ if (-not $env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_UNIT) {
   if ($env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_LAUNCHPAD_HEAL) { $env:KRIYA_HOST_LAUNCHPAD_HEAL = 'off' }
 }
 if ($env:KRIYA_HOST_HOME) { $khome = $env:KRIYA_HOST_HOME -replace '^~[\\/]', ($env:USERPROFILE + '\') }
+# NAT-SEC5 (as install.sh): inside a Kriya Host job, -Join on the Kriya Host running that job is refused unless
+# KRIYA_HOST_HOME_EXPLICIT=1 (a KRIYA_HOST_HOME the job inherited would replace its key, config and task).
+$jobHome = ''
+if ($env:HW_STATE -and ($env:HW_STATE -match '^(.*)[\\/]jobs[\\/][^\\/]+[\\/]?$')) { $jobHome = $Matches[1] }
+if (-not $jobHome -and $env:KRIYA_HOST_JOB_HOME) { $jobHome = $env:KRIYA_HOST_JOB_HOME }
+if ($Join -and $jobHome -and $env:KRIYA_HOST_HOME_EXPLICIT -ne '1') {
+  $norm = { param($p) try { (Resolve-Path -LiteralPath $p -ErrorAction Stop).Path.TrimEnd('\', '/') } catch { $p.TrimEnd('\', '/') } }
+  if ((& $norm $khome) -eq (& $norm $jobHome)) {
+    throw "this runs inside a job of the Kriya Host in ${jobHome}: joining here would replace that Kriya Host's key, config and logon task. For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); to re-join this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
+  }
+}
 $dir = Join-Path $khome 'bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'kriya-host.exe'
