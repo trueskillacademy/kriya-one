@@ -3,7 +3,7 @@
 // "session not ready (exited)". Here: the tmux resolution order (bundled > system > direct), the direct host's
 // pseudo-terminal for Claude, the package check of the bundle, and the packagers' wiring.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import {
   activateBundledTmux,
   DirectSessionHost,
   NO_PTY_MESSAGE,
+  MAC_PTY_RELAY,
   ptyCommand,
   resolveSessionHostKind,
   resolveTmux,
@@ -140,8 +141,12 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     assert.equal(lin.args[4], '/dev/null');
     assert.match(lin.args[3]!, /^stty cols 200 rows 50 2>\/dev\/null; SHELL='\/bin\/zsh' exec '\/x\/claude' '--model' 'it'\\''s'$/);
     assert.equal(lin.env.SHELL, '/bin/sh', 'script runs its -c command with $SHELL');
-    const mac = ptyCommand(['/x/claude'], {}, 'darwin', find)!;
-    assert.deepEqual(mac.args.slice(0, 4), ['-q', '/dev/null', '/bin/sh', '-c']);
+    const mac = ptyCommand(['/x/claude', "it's"], { SHELL: '/bin/zsh' }, 'darwin', find)!;
+    assert.equal(mac.file, '/bin/sh', 'macOS: a shell relays the keys into script through a real pipe');
+    assert.deepEqual(mac.args.slice(0, 3), ['-c', MAC_PTY_RELAY, 'sh']);
+    assert.deepEqual(mac.args.slice(3, 8), ['/usr/bin/script', '-q', '/dev/null', '/bin/sh', '-c']);
+    assert.match(mac.args[8]!, /^stty cols 200 rows 50 2>\/dev\/null; SHELL='\/bin\/zsh' exec '\/x\/claude' 'it'\\''s'$/);
+    assert.equal(mac.args.length, 9);
     assert.equal(ptyCommand(['/x/claude'], {}, 'win32', find), null);
     assert.equal(ptyCommand(['/x/claude'], {}, 'linux', () => null), null);
   });
@@ -195,11 +200,15 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     }
   });
 
-  // macOS (0.5.2 real-device gate): BSD script(1) calls tcgetattr on its stdin; a Node 'pipe' stdin is a socketpair,
-  // so it dies "tcgetattr/ioctl: Operation not supported on socket" and Claude never starts. A FIFO gives ENOTTY,
-  // which BSD script tolerates. This stand-in behaves like BSD script and runs the real one (util-linux) otherwise.
-  const hasScript = posix && spawnSync('sh', ['-c', 'command -v script && command -v mkfifo']).stdout.toString().trim().split('\n').length === 2;
+  // macOS (0.5.2 real-device gate): BSD script(1) calls tcgetattr on its stdin and quits on a socket ("tcgetattr/ioctl:
+  // Operation not supported on socket"). A Node 'pipe' stdin is a socketpair, and on macOS a FIFO is socket-backed too
+  // (53e7420 tried one: same error on a real Mac). Only an anonymous pipe() works, so a shell relays the keys with cat.
+  // On a Mac these tests run the real /usr/bin/script; elsewhere a stand-in that behaves like BSD script (refuses a
+  // socket stdin, takes BSD's argv) and runs the local util-linux script.
+  const bsdNative = process.platform === 'darwin';
+  const hasScript = posix && spawnSync('sh', ['-c', 'command -v script']).stdout.toString().trim().length > 0;
   const fakeBsdScript = (dir: string) => {
+    if (bsdNative) return '/usr/bin/script';
     const real = spawnSync('sh', ['-c', 'command -v script']).stdout.toString().trim();
     const bin = path.join(dir, 'bsd-script');
     fs.writeFileSync(
@@ -211,17 +220,41 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     );
     return bin;
   };
+  const macHost = (script: string) => new DirectSessionHost({ platform: 'darwin', findBin: (b) => (b === 'script' ? script : null) });
+  /** The pids still in a process group (the direct host's session: sh, cat, script). */
+  const groupPids = (pgid: number) =>
+    spawnSync('pgrep', ['-g', String(pgid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
-  test('ptyCommand: on macOS the terminal reads from a FIFO, never a socket; on Linux a pipe is fine', () => {
-    const find = (bin: string) => (bin === 'script' ? '/usr/bin/script' : null);
-    assert.equal(ptyCommand(['/x/claude'], {}, 'darwin', find)!.stdin, 'fifo');
-    assert.equal(ptyCommand(['/x/claude'], {}, 'linux', find)!.stdin, 'pipe');
+  test('BSD script refuses a socket for stdin; behind the relay (a real pipe) it runs', { skip: !hasScript }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notmux1-bsd-'));
+    try {
+      const script = fakeBsdScript(dir);
+      const inner = 'if [ -t 0 ]; then echo "started on a terminal"; fi';
+      // A socketpair stdin (Node's 'pipe'), as the direct host had it before: script quits.
+      const bare = spawnSync(script, ['-q', '/dev/null', '/bin/sh', '-c', inner], { input: 'x\n', encoding: 'utf8', timeout: 10_000 });
+      assert.notEqual(bare.status, 0);
+      assert.match(bare.stderr, /Operation not supported on socket/);
+      // The same through the relay (keys through it: the startDirect tests below). Not in a group of its own: its stdin
+      // EOF (stopping its group, see MAC_PTY_RELAY) must not reach the test runner's group.
+      const r = spawnSync('/bin/sh', ['-c', MAC_PTY_RELAY, 'sh', script, '-q', '/dev/null', '/bin/sh', '-c', inner], { input: '', encoding: 'utf8', timeout: 10_000 });
+      assert.ok(r.status === 0 || r.signal === 'SIGTERM', `${r.status} ${r.signal} ${r.stderr}`);
+      assert.match(r.stdout, /started on a terminal/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('macOS direct host (BSD script): Claude starts, a paste reaches it and Enter submits', { skip: !hasScript }, async () => {
     const { dir, bin } = fakeClaude();
-    const script = fakeBsdScript(dir);
-    const host = new DirectSessionHost({ platform: 'darwin', findBin: (b) => (b === 'script' ? script : null) });
+    const host = macHost(fakeBsdScript(dir));
     try {
       await host.startDirect('notmux1-mac', { file: bin, args: [], cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir }, tty: true });
       assert.ok(await waitFor(async () => /TTY ok 50 200/.test(await host.capturePane('notmux1-mac'))), await host.capturePane('notmux1-mac'));
@@ -237,23 +270,69 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     }
   });
 
-  test('macOS direct host: C-c reaches the program as ^C on its terminal, and the FIFO folder is removed', { skip: !hasScript }, async () => {
+  test('macOS direct host: C-c reaches the program as ^C on its terminal; stopping it leaves no cat, script or program', { skip: !hasScript }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notmux1-mac-int-'));
     const bin = path.join(dir, 'claude');
-    fs.writeFileSync(bin, '#!/bin/sh\ntrap \'echo "got SIGINT"; exit 0\' INT\necho ready\nwhile :; do sleep 0.1; done\n', { mode: 0o755 });
-    const script = fakeBsdScript(dir);
-    const before = new Set(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('kriya-pty-')));
-    const host = new DirectSessionHost({ platform: 'darwin', findBin: (b) => (b === 'script' ? script : null) });
+    const pidFile = path.join(dir, 'pid');
+    fs.writeFileSync(bin, `#!/bin/sh\necho $$ > '${pidFile}'\ntrap 'echo "got SIGINT"' INT\necho ready\nwhile :; do sleep 0.1; done\n`, { mode: 0o755 });
+    const host = macHost(fakeBsdScript(dir));
     try {
       await host.startDirect('notmux1-mac-int', { file: bin, args: [], cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir }, tty: true });
       assert.ok(await waitFor(async () => /ready/.test(await host.capturePane('notmux1-mac-int'))), await host.capturePane('notmux1-mac-int'));
+      const pgid = (await host.paneInfo('notmux1-mac-int'))!.pid;
       await host.sendKeys('notmux1-mac-int', 'C-c');
       assert.ok(await waitFor(async () => /got SIGINT/.test(await host.capturePane('notmux1-mac-int'))), await host.capturePane('notmux1-mac-int'));
+      const prog = Number(fs.readFileSync(pidFile, 'utf8'));
+      assert.ok(alive(prog), 'the program traps ^C and keeps running');
+      assert.ok(groupPids(pgid).length >= 2, 'sh, cat and script run in the session\'s process group');
       await host.killSession('notmux1-mac-int');
-      const left = fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('kriya-pty-') && !before.has(f));
-      assert.deepEqual(left, [], 'no FIFO folder left behind');
+      assert.ok(await waitFor(async () => groupPids(pgid).length === 0 && !alive(prog), 5000), `left: ${groupPids(pgid)} program ${alive(prog)}`);
     } finally {
       await host.killAll();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('macOS direct host: when the program exits by itself, the relay (cat) exits too and the session ends', { skip: !hasScript }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notmux1-mac-exit-'));
+    const bin = path.join(dir, 'claude');
+    fs.writeFileSync(bin, '#!/bin/sh\necho ready\nIFS= read -r l\necho "bye:[$l]"\nexit 3\n', { mode: 0o755 });
+    const host = macHost(fakeBsdScript(dir));
+    try {
+      await host.startDirect('notmux1-mac-exit', { file: bin, args: [], cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir }, tty: true, exitFile: path.join(dir, 'exit') });
+      assert.ok(await waitFor(async () => /ready/.test(await host.capturePane('notmux1-mac-exit'))), await host.capturePane('notmux1-mac-exit'));
+      const pgid = (await host.paneInfo('notmux1-mac-exit'))!.pid;
+      await host.sendText('notmux1-mac-exit', 'quit\r');
+      assert.ok(await waitFor(async () => !(await host.hasSession('notmux1-mac-exit'))), `still running: ${groupPids(pgid)}`);
+      assert.match(await host.capturePane('notmux1-mac-exit'), /bye:\[quit\]/);
+      assert.deepEqual(groupPids(pgid), [], 'no cat or script left');
+    } finally {
+      await host.killAll();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('macOS relay: when Kriya goes away (its end of stdin closes), script and the program stop too', { skip: !hasScript }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notmux1-mac-eof-'));
+    const bin = path.join(dir, 'claude');
+    const pidFile = path.join(dir, 'pid');
+    // Like Claude Code: a terminal in raw mode, so the ^D BSD script sends on EOF does not end it.
+    fs.writeFileSync(bin, `#!/bin/sh\necho $$ > '${pidFile}'\nstty raw -echo\necho ready\nwhile :; do sleep 0.1; done\n`, { mode: 0o755 });
+    const pty = ptyCommand([bin], { PATH: '/usr/bin:/bin', HOME: dir }, 'darwin', (b) => (b === 'script' ? fakeBsdScript(dir) : null))!;
+    const child = spawn(pty.file, pty.args, { cwd: dir, env: pty.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    let out = '';
+    child.stdout!.on('data', (d) => (out += d));
+    const exited = new Promise((r) => child.on('exit', r));
+    try {
+      assert.ok(await waitFor(async () => /ready/.test(out)), out);
+      const prog = Number(fs.readFileSync(pidFile, 'utf8'));
+      child.stdin!.end();
+      await exited;
+      assert.ok(await waitFor(async () => groupPids(child.pid!).length === 0 && !alive(prog), 5000), `left: ${groupPids(child.pid!)} program ${alive(prog)}`);
+    } finally {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {}
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
