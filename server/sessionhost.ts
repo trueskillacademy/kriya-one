@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { killTree } from './killtree.ts';
-import { onPath, scrubbedEnv } from './safeenv.ts';
+import { onPath, scrubbedEnv, SYSTEM_PATH } from './safeenv.ts';
 
 // Cross-OS SessionHost abstraction (X1): supports both tmux (when available on POSIX) and a pure-Node
 // DirectSessionHost (cross-platform child_process.spawn with line-buffered output ring, graceful stdin/interrupt,
@@ -36,6 +37,12 @@ export interface DirectLaunchSpec {
    * installed exits 127 from the guard wrapper, mapped back to missingExitCode / missingMessage.
    */
   wrap?: (argv: string[]) => string[];
+  /**
+   * NAT-NOTMUX1: run on a pseudo-terminal (`script`), for an interactive program such as Claude Code: without a terminal
+   * it falls into `--print`, waits for stdin and exits. Its screen is then kept by a small terminal model (TermScreen)
+   * and keys are sent as a terminal sends them (Enter = CR, bracketed paste).
+   */
+  tty?: boolean;
 }
 
 /** Exit code of bin/kriya-native-shell.mjs when the wrapped engine binary is not installed. */
@@ -90,6 +97,194 @@ function writeAtomicText(file: string, content: string): void {
   fs.renameSync(tmp, file);
 }
 
+/** The size of a direct session's pseudo-terminal (as tmux's `new-session -x 200 -y 50`). */
+export const PTY_COLS = 200;
+export const PTY_ROWS = 50;
+
+/**
+ * NAT-NOTMUX1: the screen of a program on a pseudo-terminal, kept as lines of text (what `tmux capture-pane -p` gives):
+ * printable text, CR/LF/BS/TAB, the cursor moves (CUU/CUD/CUF/CUB/CHA/CUP) and erases (EL/ED) that an inline renderer
+ * (Claude Code's, with CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN) redraws with. Colours and modes are dropped.
+ */
+export class TermScreen {
+  lines: string[] = [''];
+  row = 0;
+  col = 0;
+  private pending = '';
+  readonly cols: number;
+  readonly rows: number;
+  private readonly maxLines: number;
+  constructor(cols = PTY_COLS, rows = PTY_ROWS, maxLines = MAX_RING_LINES) {
+    this.cols = cols;
+    this.rows = rows;
+    this.maxLines = maxLines;
+  }
+
+  /** First line of the visible screen (CUP is relative to it). */
+  private get top(): number {
+    return Math.max(0, this.lines.length - this.rows);
+  }
+
+  private ensureRow(r: number): void {
+    while (this.lines.length <= r) this.lines.push('');
+  }
+
+  private put(ch: string): void {
+    if (this.col >= this.cols) {
+      this.row++;
+      this.col = 0;
+    }
+    this.ensureRow(this.row);
+    const chars = Array.from(this.lines[this.row]!);
+    while (chars.length < this.col) chars.push(' ');
+    chars[this.col] = ch;
+    this.lines[this.row] = chars.join('');
+    this.col++;
+  }
+
+  private csi(params: string, final: string): void {
+    if (params.startsWith('?') || params.startsWith('>') || params.startsWith('=')) return; // private modes
+    const nums = params.split(';').map((x) => Number.parseInt(x, 10));
+    const n = (i = 0, d = 1) => (Number.isFinite(nums[i]) && nums[i]! > 0 ? nums[i]! : d);
+    const line = () => Array.from(this.lines[this.row] ?? '');
+    switch (final) {
+      case 'A': this.row = Math.max(this.top, this.row - n()); break;
+      case 'B': this.row += n(); this.ensureRow(this.row); break;
+      case 'C': this.col = Math.min(this.cols - 1, this.col + n()); break;
+      case 'D': this.col = Math.max(0, this.col - n()); break;
+      case 'E': this.row += n(); this.col = 0; this.ensureRow(this.row); break;
+      case 'F': this.row = Math.max(this.top, this.row - n()); this.col = 0; break;
+      case 'G': this.col = Math.min(this.cols - 1, n() - 1); break;
+      case 'H': case 'f': {
+        const top = this.top;
+        this.row = top + Math.min(this.rows, n(0)) - 1;
+        this.col = Math.min(this.cols - 1, n(1) - 1);
+        this.ensureRow(this.row);
+        break;
+      }
+      case 'K': {
+        this.ensureRow(this.row);
+        const mode = Number.isFinite(nums[0]) ? nums[0] : 0;
+        const l = line();
+        if (mode === 0) this.lines[this.row] = l.slice(0, this.col).join('');
+        else if (mode === 1) this.lines[this.row] = ' '.repeat(Math.min(this.col + 1, l.length)) + l.slice(this.col + 1).join('');
+        else this.lines[this.row] = '';
+        break;
+      }
+      case 'J': {
+        this.ensureRow(this.row);
+        const mode = Number.isFinite(nums[0]) ? nums[0] : 0;
+        if (mode === 0) {
+          this.lines[this.row] = line().slice(0, this.col).join('');
+          this.lines.length = this.row + 1;
+        } else if (mode === 2 || mode === 3) {
+          // Clear the screen: what was on it stays above, as scrollback (tmux's clear keeps history too).
+          this.lines.push(...Array(this.rows).fill(''));
+          this.row = this.top;
+          if (mode === 3) {
+            this.lines = Array(this.rows).fill('');
+            this.row = 0;
+          }
+        }
+        break;
+      }
+      default: break; // SGR (m) and the rest: no change to the text
+    }
+  }
+
+  write(chunk: string): void {
+    const s = this.pending + chunk;
+    this.pending = '';
+    let i = 0;
+    while (i < s.length) {
+      const c = s[i]!;
+      if (c === '\x1b') {
+        if (i + 1 >= s.length) {
+          this.pending = s.slice(i);
+          break;
+        }
+        const k = s[i + 1]!;
+        if (k === '[') {
+          const m = /^\x1b\[([0-9;?>=]*)[ -/]*([@-~])/.exec(s.slice(i, i + 64));
+          if (!m) {
+            if (s.length - i < 64 && /^\x1b\[[0-9;?>= -/]*$/.test(s.slice(i))) this.pending = s.slice(i);
+            if (this.pending) break;
+            i += 2;
+            continue;
+          }
+          this.csi(m[1]!, m[2]!);
+          i += m[0].length;
+        } else if (k === ']' || k === 'P' || k === '_' || k === '^') {
+          // OSC / DCS / APC / PM: up to BEL or ST.
+          const rest = s.slice(i + 2);
+          const end = rest.search(/\x07|\x1b\\/);
+          if (end < 0) {
+            this.pending = s.slice(i);
+            break;
+          }
+          i += 2 + end + (rest[end] === '\x07' ? 1 : 2);
+        } else {
+          i += k === '(' || k === ')' || k === '#' ? 3 : 2; // charset selection and two-byte escapes
+        }
+        continue;
+      }
+      if (c === '\r') this.col = 0;
+      else if (c === '\n') {
+        this.row++;
+        this.ensureRow(this.row);
+      } else if (c === '\b') this.col = Math.max(0, this.col - 1);
+      else if (c === '\t') this.col = Math.min(this.cols - 1, (Math.floor(this.col / 8) + 1) * 8);
+      else if (c >= ' ' && c !== '\x7f') {
+        // A whole code point (a surrogate pair is one character on the screen).
+        const cp = s.codePointAt(i)!;
+        const ch = String.fromCodePoint(cp);
+        this.put(ch);
+        i += ch.length;
+        continue;
+      }
+      i++;
+    }
+    if (this.lines.length > this.maxLines) {
+      const drop = this.lines.length - this.maxLines;
+      this.lines.splice(0, drop);
+      this.row = Math.max(0, this.row - drop);
+    }
+  }
+
+  /** The last `n` lines, trailing blanks trimmed (as capture-pane -J). */
+  text(n: number): string {
+    const all = this.lines.map((l) => l.replace(/\s+$/, ''));
+    while (all.length > 1 && all[all.length - 1] === '') all.pop();
+    return all.slice(-Math.max(1, n)).join('\n');
+  }
+}
+
+const shArg = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * NAT-NOTMUX1: argv that runs `argv` on a new pseudo-terminal of PTY_COLS x PTY_ROWS with the system's `script`
+ * (util-linux on Linux, BSD on macOS: both always there), stdin/stdout passed through. null: no `script` here.
+ */
+export function ptyCommand(
+  argv: string[],
+  env: Record<string, string>,
+  platform: NodeJS.Platform = process.platform,
+  find: (bin: string, dirs?: string) => string | null = onPath,
+): { file: string; args: string[]; env: Record<string, string> } | null {
+  if (platform === 'win32') return null;
+  const script = find('script', SYSTEM_PATH);
+  if (!script) return null;
+  // The program's own SHELL back (util-linux script runs its -c command with $SHELL, so it gets /bin/sh here).
+  const shell = env.SHELL ? `SHELL=${shArg(env.SHELL)} ` : '';
+  const inner = `stty cols ${PTY_COLS} rows ${PTY_ROWS} 2>/dev/null; ${shell}exec ${argv.map(shArg).join(' ')}`;
+  if (platform === 'darwin') return { file: script, args: ['-q', '/dev/null', '/bin/sh', '-c', inner], env };
+  return { file: script, args: ['-q', '-e', '-c', inner, '/dev/null'], env: { ...env, SHELL: '/bin/sh' } };
+}
+
+/** What a direct Claude session says when it can't have a terminal (shown in the chat with "session not ready"). */
+export const NO_PTY_MESSAGE =
+  "Claude Code can't start: it needs a terminal, and this computer has neither tmux nor the `script` program. Reinstall Kriya One (the app bundles tmux) or install tmux, then restart Kriya.";
+
 interface DirectEntry {
   name: string;
   proc: ChildProcess;
@@ -101,9 +296,15 @@ interface DirectEntry {
   partial: string;
   maxLines: number;
   closed: Promise<void>;
+  /** On a pseudo-terminal: its screen (capturePane reads it) instead of the line ring. */
+  screen?: TermScreen;
 }
 
 function appendOutput(entry: DirectEntry, chunk: string): void {
+  if (entry.screen) {
+    entry.screen.write(chunk);
+    return;
+  }
   const normalized = chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const combined = entry.partial + normalized;
   const parts = combined.split('\n');
@@ -117,6 +318,7 @@ function appendOutput(entry: DirectEntry, chunk: string): void {
 }
 
 function readRing(entry: DirectEntry, lines: number, ansi: boolean): string {
+  if (entry.screen) return entry.screen.text(lines);
   const all = entry.partial ? [...entry.lines, entry.partial] : entry.lines;
   const slice = all.slice(-Math.max(1, lines)).join('\n');
   return ansi ? slice : stripAnsi(slice);
@@ -155,6 +357,13 @@ export class DirectSessionHost implements SessionHost {
   async pasteAndSubmit(name: string, text: string): Promise<void> {
     const s = this.sessions.get(name);
     if (!s || s.exited || !s.proc.stdin || s.proc.stdin.destroyed) return;
+    if (s.screen) {
+      // As tmux paste-buffer -p: one bracketed paste (newlines don't submit early), then Enter (CR) on its own.
+      await new Promise<void>((resolve) => s.proc.stdin!.write(`\x1b[200~${text}\x1b[201~`, () => resolve()));
+      await new Promise((r) => setTimeout(r, 500));
+      if (!s.exited && !s.proc.stdin.destroyed) await new Promise<void>((resolve) => s.proc.stdin!.write('\r', () => resolve()));
+      return;
+    }
     await new Promise<void>((resolve) => {
       s.proc.stdin!.write(`${text}\n`, () => resolve());
     });
@@ -164,6 +373,12 @@ export class DirectSessionHost implements SessionHost {
     const s = this.sessions.get(name);
     if (!s || s.exited) return;
     for (const k of keys) {
+      if (s.screen) {
+        // A terminal: the line discipline turns ^C into SIGINT itself; Enter is CR.
+        const mapped = k === 'Enter' ? '\r' : KEY_MAP[k] ?? k;
+        if (s.proc.stdin && !s.proc.stdin.destroyed) s.proc.stdin.write(mapped);
+        continue;
+      }
       if (k === 'C-c' && process.platform !== 'win32' && s.pid) {
         try {
           process.kill(-s.pid, 'SIGINT');
@@ -226,6 +441,14 @@ export class DirectSessionHost implements SessionHost {
       spawnArgs = c.args;
       spawnEnv = c.env;
     }
+    // NAT-NOTMUX1: an interactive program gets a pseudo-terminal, or doesn't start (saying why), never a bare pipe.
+    if (spec.tty) {
+      const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv });
+      if (!pty) return this.failStart(name, spec, NO_PTY_MESSAGE);
+      spawnFile = pty.file;
+      spawnArgs = pty.args;
+      spawnEnv = pty.env;
+    }
 
     const outStream = spec.stdoutFile ? fs.createWriteStream(spec.stdoutFile, { flags: 'a' }) : null;
     const errStream = spec.stderrFile ? fs.createWriteStream(spec.stderrFile, { flags: 'a' }) : null;
@@ -252,6 +475,7 @@ export class DirectSessionHost implements SessionHost {
       partial: '',
       maxLines: this.maxLines,
       closed,
+      ...(spec.tty ? { screen: new TermScreen(PTY_COLS, PTY_ROWS, this.maxLines) } : {}),
     };
     this.sessions.set(name, entry);
 
@@ -345,6 +569,34 @@ export class DirectSessionHost implements SessionHost {
     });
   }
 
+  /** A session that could not start: its pane says why, it has exited (127) and its exitFile says so. */
+  private failStart(name: string, spec: DirectLaunchSpec, message: string): void {
+    const entry: DirectEntry = {
+      name,
+      proc: { stdin: null, pid: 0 } as unknown as ChildProcess,
+      pid: 0,
+      command: path.basename(spec.file),
+      exited: true,
+      exitCode: 127,
+      lines: [message],
+      partial: '',
+      maxLines: this.maxLines,
+      closed: Promise.resolve(),
+    };
+    this.sessions.set(name, entry);
+    if (spec.stderrFile) {
+      try {
+        fs.appendFileSync(spec.stderrFile, `${message}\n`, 'utf8');
+      } catch {}
+    }
+    if (spec.exitFile) {
+      try {
+        writeAtomicText(spec.exitFile, '127\n');
+      } catch {}
+    }
+    console.error(`kriya: ${name}: ${message}`);
+  }
+
   /** Legacy string-command fallback (POSIX shell only; structured callers should use startDirect). */
   async newSession(name: string, cwd: string, env: Record<string, string>, cmd: string, _envFile: string): Promise<void> {
     if (process.platform === 'win32') {
@@ -360,11 +612,80 @@ export class DirectSessionHost implements SessionHost {
   }
 }
 
-/** Decide whether to use 'tmux' (POSIX with tmux on PATH) or 'direct' (Windows or zero-tmux POSIX). */
+/** This app's folder (server/..): KRIYA_APP_ROOT when set (native installs), else the checkout. */
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** NAT-NOTMUX1: where the Mac and Linux apps bundle tmux (scripts/build-tmux.sh), relative to the app folder. */
+export const BUNDLED_TMUX_DIR = path.join('vendor', 'tmux');
+
+export interface TmuxResolution {
+  /** The tmux program. */
+  bin: string;
+  /** 'bundled': the app's own (vendor/tmux); 'system': one on the PATH. */
+  source: 'bundled' | 'system';
+  /** The bundled terminfo folder (TERMINFO_DIRS), for the bundled tmux. */
+  terminfo?: string;
+}
+
+const runs = new Map<string, boolean>();
+/** An executable file that runs here (`tmux -V`, asked once per path): a bundled build too new for this glibc doesn't. */
+const isExecutable = (f: string) => {
+  try {
+    fs.accessSync(f, fs.constants.X_OK);
+    if (!fs.statSync(f).isFile()) return false;
+  } catch {
+    return false;
+  }
+  if (!runs.has(f)) {
+    const r = spawnSync(f, ['-V'], { timeout: 5000, encoding: 'utf8', env: { PATH: SYSTEM_PATH } });
+    const ok = r.status === 0 && /^tmux /.test(r.stdout || '');
+    if (!ok) console.error(`kriya: the bundled tmux ${f} does not run here (${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 200)}); using a system tmux or none`);
+    runs.set(f, ok);
+  }
+  return runs.get(f)!;
+};
+
+/**
+ * NAT-NOTMUX1: the tmux Kriya runs: the app's bundled one first (a fresh Mac has none, many Linux desktops neither),
+ * then one on the PATH; null when there is none (or on Windows): sessions then run on the DirectSessionHost.
+ */
+export function resolveTmux(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  appRoot = env.KRIYA_APP_ROOT || APP_DIR,
+  exec: (f: string) => boolean = isExecutable,
+  find: (bin: string, dirs?: string) => string | null = onPath,
+): TmuxResolution | null {
+  if (platform === 'win32') return null;
+  const dir = path.join(appRoot, BUNDLED_TMUX_DIR);
+  const bundled = path.join(dir, 'bin', 'tmux');
+  if (exec(bundled)) return { bin: bundled, source: 'bundled', terminfo: path.join(dir, 'share', 'terminfo') };
+  const sys = find('tmux', env.PATH || SYSTEM_PATH);
+  // A PATH that leads back to the bundled one (the service PATH has it first) is still the bundled one.
+  return sys ? { bin: sys, source: 'system' } : null;
+}
+
+/**
+ * At server start: put the bundled tmux first on this process's PATH (so every `tmux` Kriya and its sessions run is
+ * it) and its terminfo first in TERMINFO_DIRS (the trailing empty entry keeps the system's own folders after it).
+ * Returns what resolveTmux found, for the start-up log.
+ */
+export function activateBundledTmux(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): TmuxResolution | null {
+  const r = resolveTmux(env, platform);
+  if (r?.source !== 'bundled') return r;
+  const binDir = path.dirname(r.bin);
+  const parts = (env.PATH || SYSTEM_PATH).split(':').filter((p) => p && p !== binDir);
+  env.PATH = [binDir, ...parts].join(':');
+  const rest = (env.TERMINFO_DIRS ?? '').split(':').filter((p) => p && p !== r.terminfo);
+  env.TERMINFO_DIRS = [r.terminfo!, ...rest, ''].join(':');
+  return r;
+}
+
+/** Decide whether to use 'tmux' (bundled, else on PATH; POSIX) or 'direct' (Windows or no tmux at all). */
 export function resolveSessionHostKind(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  hasTmux: () => boolean = () => !!onPath('tmux'),
+  hasTmux: () => boolean = () => !!resolveTmux(env, platform),
 ): SessionHostKind {
   const forced = (env.KRIYA_SESSION_HOST || '').trim().toLowerCase();
   if (forced === 'direct') return 'direct';

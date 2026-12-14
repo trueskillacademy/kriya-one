@@ -203,6 +203,16 @@ export function hasClaudeDescendant(psOutput: string, rootPid: number): boolean 
 }
 
 /** Is a `claude` process in the foreground of the pane (directly or as a descendant of the bash -lc / guard wrapper)? */
+/**
+ * NAT-NOTMUX1: why Claude Code exited at start, for the chat: the last lines it printed (e.g. "Input must be provided
+ * … when using --print", or that it has no terminal), else nothing.
+ */
+export function exitedWhy(pane: string): string {
+  const lines = pane.split('\n').map((l) => l.trim()).filter((l) => l && !/^\[claude exited; upa restarts it/.test(l));
+  const tail = lines.slice(-3).join(' ').replace(/\s+/g, ' ').trim();
+  return tail ? `: Claude Code said: ${tail.length > 300 ? `…${tail.slice(-300)}` : tail}` : '';
+}
+
 async function claudeRunning(tmuxName: string): Promise<boolean> {
   const host = getSessionHost();
   const info = await paneInfo(tmuxName);
@@ -504,11 +514,13 @@ export class Session {
     const host = getSessionHost();
     if (host.kind === 'direct') {
       const argv = guard.wrapArgv(args);
+      // NAT-NOTMUX1: Claude Code's interactive UI needs a terminal (on a pipe it falls into --print and exits).
       await host.startDirect(this.tmuxName, {
         file: argv[0]!,
         args: argv.slice(1),
         cwd: spec.cwd,
         env: sessionEnv,
+        tty: true,
       });
     } else {
       const cmd = `${this.startPrefix()}${guard.wrapArgv(args).map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
@@ -595,7 +607,7 @@ export class Session {
           await this.ensure(spec);
           screen = await this.waitReady();
         }
-        if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
+        if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})${screen.status === 'exited' ? exitedWhy(await capturePane(this.tmuxName, 40)) : ''}` };
         // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
         if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };
         const file = transcriptPath(spec.cwd, rec.sessionId, this.configDir);

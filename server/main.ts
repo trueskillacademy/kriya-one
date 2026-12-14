@@ -22,7 +22,7 @@ import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
 import { onPath } from './safeenv.ts';
-import { getDirectSessionHost } from './sessionhost.ts';
+import { activateBundledTmux, getDirectSessionHost } from './sessionhost.ts';
 import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
 import * as memlog from './memlog.ts';
@@ -78,6 +78,10 @@ if (!local && !config.password) {
   console.error(`Refusing to listen on ${config.host} without UPA_PASSWORD.`);
   process.exit(1);
 }
+// NAT-NOTMUX1: the Mac and Linux apps bundle tmux (vendor/tmux): first on this process's PATH, so the sessions run on it
+// whether or not the computer has its own.
+const tmuxFound = activateBundledTmux();
+if (isNative()) console.log(`kriya-native: session host ${tmuxFound ? `tmux (${tmuxFound.source}: ${tmuxFound.bin})` : 'direct (no tmux: Claude Code runs on a pseudo-terminal)'}`);
 // Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
 // Native mode (D13, KRIYA_RUNTIME=native): zero-dependency desktops (Windows, fresh macOS/Linux) may not have tmux or jq
 // installed; warn rather than refusing to boot the panel/canvas server.
