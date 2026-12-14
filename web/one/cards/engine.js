@@ -96,7 +96,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
         parts.push(h('div', { class: 'row' }, btn('start', plain ? 'Sign in with Claude' : 'Sign in with Claude.ai', { cls: 'primary', body: { method: 'claudeai' }, act: 'start-claudeai' }), $console));
       }
       // NAT-WIN5: agy is signed in on this PC (Windows Credential Manager): use that sign-in, checked the guarded way.
-      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, v.importable ? btn('import', 'Use the Antigravity sign-in on this PC', { cls: 'primary', note: 'Checking the sign-in on this PC…' }) : null, btn('start', 'Sign in with Google', { cls: v.importable ? null : 'primary' })));
+      // NAT-AGY-MAC1: on a Mac too (its Keychain; macOS may ask to allow it): "… on this Mac".
+      const where = v.importWhere || 'PC';
+      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, v.importable ? btn('import', `Use the Antigravity sign-in on this ${where}`, { cls: 'primary', note: `Checking the sign-in on this ${where}…` }) : null, btn('start', 'Sign in with Google', { cls: v.importable ? null : 'primary' })));
       if (e.id === 'codex') {
         const $key = h('input', { type: 'password', name: 'codex-key', 'data-transient': '', autocomplete: 'off', placeholder: 'sk-…', 'aria-label': 'OpenAI API key' });
         const $use = h('button', { type: 'submit' }, 'Use this key');
@@ -155,6 +157,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     );
   }
   const act = async (what, body, note = '') => {
+    const whereBefore = state.importWhere || 'PC'; // NAT-AGY-MAC1: the import's answer is signed in (no importWhere any more)
     seq++;
     say($m, note);
     if (what === 'start') draw({ status: 'starting', signedIn: false });
@@ -179,7 +182,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
               : out
                 ? `Signed out of ${e.label}. Sign in again any time.`
                 : r.signedIn
-                  ? what === 'import' ? `Signed in to ${e.label} with the sign-in on this PC${r.checked?.ok ? ', and it answered a test message' : ''}.` : `Signed in to ${e.label}.`
+                  ? what === 'import' ? `Signed in to ${e.label} with the sign-in on this ${whereBefore}${r.checked?.ok ? ', and it answered a test message' : ''}.` : `Signed in to ${e.label}.`
                   : what === 'cancel'
                     ? 'Sign-in cancelled.'
                     : '');
