@@ -333,8 +333,12 @@ export class DirectSessionHost implements SessionHost {
   private readonly sessions = new Map<string, DirectEntry>();
   private readonly maxLines: number;
 
-  constructor(opts: { maxLines?: number } = {}) {
+  /** Finds `script` for a pseudo-terminal (tests replace it). */
+  private readonly findBin: (bin: string, dirs?: string) => string | null;
+
+  constructor(opts: { maxLines?: number; findBin?: (bin: string, dirs?: string) => string | null } = {}) {
     this.maxLines = Math.max(100, opts.maxLines ?? MAX_RING_LINES);
+    this.findBin = opts.findBin ?? onPath;
   }
 
   async hasSession(name: string): Promise<boolean> {
@@ -443,7 +447,7 @@ export class DirectSessionHost implements SessionHost {
     }
     // NAT-NOTMUX1: an interactive program gets a pseudo-terminal, or doesn't start (saying why), never a bare pipe.
     if (spec.tty) {
-      const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv });
+      const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv }, process.platform, this.findBin);
       if (!pty) return this.failStart(name, spec, NO_PTY_MESSAGE);
       spawnFile = pty.file;
       spawnArgs = pty.args;
