@@ -11,6 +11,37 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.2 (2026-12-14)
+
+> Kriya One for Intel Macs (macOS 12+), Kriya brings its own tmux, live download progress with clear reasons when a download fails, a worker strip above the message box, and engines that follow the vendor's latest version.
+
+### Install
+
+- **Intel Mac (macOS 12+)**: a Kriya One app for Intel Macs from macOS 12 Monterey; the installer and the in-app Update pick the right app for your Mac by themselves.
+- **Kriya brings its own tmux**: the Mac and Linux apps include tmux, so a Mac without Homebrew runs the assistant as it should; even with no tmux at all, Claude Code no longer quits as it starts.
+- **Apple-chip Macs need macOS 13.5 or newer**, and the installer says so before downloading anything.
+- **Linux polish**: clearer sandbox steps on Ubuntu, a safer sudo command from an AppImage, Settings → Updates explains the `.deb` and AppImage downloads, and `kriya-host stop` stops a Kriya Host started without systemd.
+
+### Workers & engines
+
+- **Download progress you can follow**: engines, the GitHub and Firebase tools, voice models and VS Code show MB, %, speed and time left; a failed download says why (offline, a company proxy, disk full) with Try again.
+- **The worker strip**: your workers at work show above the message box with their engine, state and machine; hover or tap for details. The message box grows as you type.
+- **Engines follow the vendor's latest version**: Claude Code, Codex and Antigravity update to the vendor's latest, checked and tested first, and go back to the previous version if the new one doesn't work.
+- **A plain message when your Claude plan can't run Claude Code or the model**, with other models and engines to pick instead.
+- **Works behind company networks**: Kriya and its engines trust the certificates installed on your computer.
+- **Antigravity on a Mac**: use the sign-in already on your Mac, or sign in with Google inside the sandbox.
+
+### Voice
+
+- **On-device voice on Intel Macs**, with a clear fallback to in-browser voice on a computer the voice engine doesn't support.
+
+### Security
+
+- **The guard hides the 0.5 folders of other Kriya One installs on the same computer**, including their VS Code data, from workers.
+- **On macOS, Claude Code's commands run inside the guard again.**
+- **Host workers keep their Kriya Host's folder to themselves**, and each Kriya Host on a computer has its own tmux server.
+- **Allow sudo per machine**: Settings → Machines → Actions, off by default, and it asks before turning on.
+
 ## 0.5.1 (2026-12-14)
 
 > Update Kriya One from inside the app, a Linux desktop app (AppImage and .deb), VS Code on the canvas, voice models picked for your computer, and Add machine that works on native installs, Windows included.

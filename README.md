@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-informational)](CHANGELOG.md)
+[![Version 0.5.2](https://img.shields.io/badge/version-0.5.2-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.1
+## What's new in 0.5.2
 
-- **Update from inside the app**: Settings → System shows when a newer Kriya One is out, with what changed, and an **Update** button that runs the same checked installer; after an update the assistant moves to the new version by itself, never mid-reply.
-- **Kriya One for Linux as a desktop app**: an AppImage for any distribution and a `.deb` for Debian and Ubuntu, x86-64 and Arm, with its own window and menu entry; removing the `.deb` stops its background service cleanly and keeps your data.
-- **Your 0.4 services come along**: speech, voice and model servers set up in 0.4 are imported into 0.5 at start or from a backup.
-- **Windows restarts reliably**: a frozen Kriya One is really stopped and started again, and stopping it never touches other programs.
-- **A clear message when no AI engine is ready**, with a link to Settings → Sign-ins, instead of a technical error.
-- **Host workers start on Linux computers whose programs are linked from your home folder** (for example `~/.local/bin/node`), also inside the sandbox.
-- **Add machine works on a native Kriya One, Windows included**: the join command downloads the official Kriya Host and runs it only if its checksum matches the published list.
+- **Intel Mac (macOS 12+)**: a Kriya One app for Intel Macs from macOS 12 Monterey; the installer and the in-app Update pick the right app for your Mac by themselves.
+- **Kriya brings its own tmux**: the Mac and Linux apps include tmux, so a Mac without Homebrew runs the assistant as it should; even with no tmux at all, Claude Code no longer quits as it starts.
+- **Apple-chip Macs need macOS 13.5 or newer**, and the installer says so before downloading anything.
+- **Linux polish**: clearer sandbox steps on Ubuntu, a safer sudo command from an AppImage, Settings → Updates explains the `.deb` and AppImage downloads, and `kriya-host stop` stops a Kriya Host started without systemd.
+- **Download progress you can follow**: engines, the GitHub and Firebase tools, voice models and VS Code show MB, %, speed and time left; a failed download says why (offline, a company proxy, disk full) with Try again.
+- **The worker strip**: your workers at work show above the message box with their engine, state and machine; hover or tap for details. The message box grows as you type.
+- **Engines follow the vendor's latest version**: Claude Code, Codex and Antigravity update to the vendor's latest, checked and tested first, and go back to the previous version if the new one doesn't work.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.1 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.1) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.2 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.2) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

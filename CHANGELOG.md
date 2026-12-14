@@ -2,6 +2,76 @@
 
 ## Unreleased
 
+## 0.5.2 (2026-12-14)
+
+### Install
+
+- **Intel Mac (macOS 12+)** (NAT-MACX64): Kriya One as an app for Intel Macs from macOS 12 Monterey, built with
+  Electron 43 and Node.js 22 LTS (the last of each built for macOS 12): `Kriya-One-<version>-x64-unsigned.dmg`, listed
+  as "Intel Mac (macOS 12+)" on the download page. `install-app.sh` and the in-app Update take the Intel files on an
+  Intel Mac, and stop before any download on a macOS older than 12. The one-line install (`kriya-native.sh`) on an
+  Intel Mac below macOS 13.5 runs on Node.js 22.24.0, checked against its pinned SHA-256.
+- **Kriya brings its own tmux** (NAT-NOTMUX1): the Mac and Linux apps ship tmux 3.5a, built from pinned, checksummed
+  sources (libevent 2.1.12, ncurses 6.5, and utf8proc 2.9.0 on macOS, all linked in; licences in THIRD_PARTY_LICENSES.md),
+  used before any tmux on the computer. A Mac without Homebrew's tmux now runs the assistant as it should. With no
+  tmux at all, Claude Code runs on a pseudo-terminal instead of quitting as it starts, and the chat says why when it
+  does quit. The package check runs the bundled tmux; the `.deb` no longer recommends tmux.
+- **Native voice on Intel Macs** (NAT-MACX64-ONNX): the voice engine there is onnxruntime-node 1.19.2, the last with
+  an Intel Mac build, so Settings → Voice sets up on-device voice instead of asking for attention again and again.
+  When no engine build exists for a computer, voice says so and uses the in-browser voice.
+- **Apple-chip Macs need macOS 13.5 or newer** (NAT-MACMIN1): the app said 13.0, but its Node.js 24 needs 13.5. The
+  app (LSMinimumSystemVersion) and `install-app.sh` now say 13.5, and the installer stops early on an older macOS.
+- **Linux** (NAT-LNX3): the sandbox step names Ubuntu's own bwrap profile when that is what blocks; "Check again"
+  shows its result once; from an AppImage or a checkout, the sudo command copies `kriya-native.sh` to a root-owned file
+  and checks its SHA-256 before running it. Settings → Updates explains the `.deb` and AppImage downloads instead of
+  showing an Update button. The menu entry and icon are readable by every user. `kriya-host stop` also stops a Kriya
+  Host that was started without systemd.
+- **Updates** (NAT-UPD2): pre-release versions are ordered correctly (0.5.2-rc.1 before 0.5.2) in the server and the
+  desktop app; a Mac instance in its own folder (`--data`) keeps `KRIYA_DIR` in its LaunchAgent.
+
+### Workers & engines
+
+- **Download progress everywhere** (NAT-PROG1): AI engines (also their updates to the latest version), the GitHub CLI,
+  the Firebase tools, voice models, the voice engine and VS Code show MB done of the total, %, speed and time left in
+  Setup, Settings and a top-bar chip. A failed download names its cause (offline, a TLS proxy, disk full, a stall, a
+  checksum, a server error) and has a Try again button.
+- **The worker strip** (NAT-WSTRIP1): the workers at work show above the message box as their engine's mark with
+  their state (working, waiting for you, stalled, finished, failed) and the machine they run on; hover, keyboard or a
+  tap opens the details, `+N` and "Workers ›" the rest. The message box grows with what you type, with no scrollbar
+  until 8 lines. Engine marks from Simple Icons 16.41.0 (CC0-1.0), served by Kriya itself.
+- **Engines follow the vendor's latest version** (NAT-AGY-VER1): Claude Code, Codex and Antigravity install the latest
+  from the vendor's own channel (npm; Google's release manifest, its sha512 checked before unpacking), check it starts
+  and keeps your sign-in, and go back to the previous copy when it doesn't. At start an older engine is updated in the
+  background, at most once a day. Antigravity needs 1.5.30 or newer (also in Kriya Host).
+- **When your Claude plan can't run Claude Code** (NAT-PLAN1): the chat and Settings → AI engines say so plainly and
+  suggest another model or engine, instead of "session not ready (exited)"; any other exit at start says what Claude
+  Code printed.
+- **Company networks** (NAT-TLS1): Kriya and its engines trust the computer's certificate store, so downloads work
+  behind a TLS-inspecting proxy whose root certificate is installed (on Node.js 22, through an exported bundle); an
+  untrusted proxy is named as the cause. `NODE_USE_SYSTEM_CA=0` turns it off.
+- **Antigravity sign-in on a Mac** (NAT-AGY-MAC1): Sign in with Google runs inside the engine sandbox, and "Use the
+  Antigravity sign-in on this Mac" takes an existing sign-in from the Keychain (macOS asks first).
+
+### Security
+
+- Kriya Host's guard also hides the 0.5 folder layout of other Kriya One instances on the same computer (under
+  `~/Kriya`, `$KRIYA_DIR` and the folders the installer recorded), and their VS Code data; the native workers' guard
+  covers instances under `$KRIYA_DIR` too (NAT-SEC3).
+- On macOS, Claude Code's commands run inside the guard again (NAT-SEC4).
+- Host workers no longer pass the Kriya Host's folder to the commands they run, and joining or removing a Kriya Host
+  from inside one of its own jobs is refused unless asked for explicitly (NAT-SEC5).
+- Each Kriya Host on a computer has its own tmux server. A second Kriya Host's jobs started before the update keep
+  running on the shared one until they finish (NAT-HOST6).
+- Settings → Machines → a machine → Actions: **Allow sudo**, off by default; turning it on asks first (NAT-HOST6).
+
+### Release and tests
+
+- The Intel Mac app is built by `.github/workflows/build-native-mac.yml` on any ref (a tag push builds it), with a
+  Mach-O check (every binary x86_64 and built for macOS 12) and a voice smoke test; `npm run release` takes it from
+  `dist/macos-native-x64/` and checks its SHA256SUMS.
+- `npm run test:node22`: the unit suite under Node.js 22 LTS, the Intel Mac app's runtime.
+- The QA harness uses ports from 19700 and finds Playwright's Chromium on macOS (NAT-QA3).
+
 ## 0.5.1 (2026-12-14)
 
 ### Install
