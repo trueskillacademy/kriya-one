@@ -325,6 +325,8 @@ export const paths = {
   hookMjs: path.join(APP_ROOT, 'bin', 'upa-hook.mjs'),
   guardHook: path.join(APP_ROOT, 'bin', 'upa-guard-hook.mjs'),
   nativeShell: path.join(APP_ROOT, 'bin', 'kriya-native-shell.mjs'),
+  // NAT-SEC4: the same guarded shell under the name engines accept for SHELL / CLAUDE_CODE_SHELL (a bash).
+  nativeShellBash: path.join(APP_ROOT, 'bin', 'guard-shell', 'bash'),
   // JAIL2: the upa MCP server over stdio for Antigravity (its token from the environment, not a file).
   mcpStdio: path.join(APP_ROOT, 'bin', 'upa-mcp-stdio.mjs'),
   // NAT-TD1: a Kriya tool's MCP server for an engine in the guard, relayed to the server that runs it (toolbroker.ts).

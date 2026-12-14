@@ -183,7 +183,12 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
   const shellPlanFile = path.join(confDir, 'native-guard.json');
   atomicWrite(shellPlanFile, JSON.stringify(shellPlan, null, 2) + '\n', 0o640);
   const { node, shell } = nodeAndShell();
-  const guardEnv: Record<string, string> = { SHELL: shell, CLAUDE_CODE_SHELL: shell, KRIYA_NATIVE_PLAN: shellPlanFile };
+  // NAT-SEC4: engines run SHELL / CLAUDE_CODE_SHELL only when it names a bash (Claude Code ignored the .mjs and ran the
+  // login shell: on macOS, where its process is not wrapped, outside the guard). bin/guard-shell/bash runs the same
+  // guarded shell with this Node. Windows keeps the .mjs path (Git Bash is found separately there: session.ts X12).
+  const shellEnv = process.platform === 'win32' ? shell : paths.nativeShellBash;
+  const guardEnv: Record<string, string> = { SHELL: shellEnv, CLAUDE_CODE_SHELL: shellEnv, KRIYA_NATIVE_PLAN: shellPlanFile };
+  if (process.platform !== 'win32') guardEnv.KRIYA_NATIVE_NODE = node;
 
   if (!enginePlan) {
     return { mode: 'guard', env: guardEnv, wrapArgv: (a) => a, wrapCmd: (c) => c, engineWrapped: false, shellPlan, shellPlanFile };
