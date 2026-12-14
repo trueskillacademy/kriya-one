@@ -5,6 +5,7 @@
 // working for 6 hours): the spinner block directly above the input box, the footer under it, and a dialog drawn at
 // the bottom under its own rule. Claude Code draws those flush left; replies and tool output are indented or start
 // with ●, the user's prompts with ❯.
+import { isPlanText } from './claudeplan.ts';
 
 export type ScreenStatus = 'starting' | 'working' | 'attention' | 'idle' | 'exited';
 
@@ -123,6 +124,10 @@ export function readScreen(text: string, claudeRunning: boolean): ScreenRead {
   if (reply.some((l) => LOGIN_EXPIRED.test(l))) return { status: 'idle', waitingFor: LOGIN_EXPIRED_TEXT, activity: null, loginExpired: true };
   const apiError = reply.map((l) => API_ERROR.exec(l)?.[1]).find(Boolean);
   if (apiError) return { status: 'idle', waitingFor: null, activity: null, apiError: apiError.trim().slice(0, 300) };
+  // NAT-PLAN1: "There's an issue with the selected model … you may not have access to it" (no "API Error" prefix):
+  // the same end of the turn, read as a plan problem by session.ts.
+  const planLine = reply.find((l) => isPlanText(l));
+  if (planLine) return { status: 'idle', waitingFor: null, activity: null, apiError: planLine.replace(/^\s*[⎿●]\s*/, '').trim().slice(0, 300) };
   return { status: 'idle', waitingFor: null, activity: null };
 }
 

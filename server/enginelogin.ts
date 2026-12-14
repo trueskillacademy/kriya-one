@@ -5,6 +5,7 @@ import path from 'node:path';
 import { agyProbe, type ProbeLaunch } from './agy.ts';
 import { AGY_AUTH_ENV, AGY_KEYRING, AGY_VERSION, agyAuthDir, agyAuthEnvLine, agyHomeEnv, isAgyTokenFile, osStoreName, parseAgyModels, parseAgyUsage, type AgyModel, type AgyUsage } from './agyproto.ts';
 import * as claudeLogin from './claudelogin.ts';
+import { claudeProblem } from './claudeplan.ts';
 import * as cli from './engineinstall.ts';
 import { CODEX_VERSION } from './codexproto.ts';
 import { config, paths, readSecretsFile } from './config.ts';
@@ -847,7 +848,11 @@ export async function agyLogout(force = false): Promise<Flow> {
 
 // ---------------------------------------------------------------- Claude (claudelogin.ts), in the same shape
 
-const fromClaude = (l: claudeLogin.Login): Flow => ({ engine: 'claude', status: l.status, url: l.url, code: null, signedIn: l.signedIn, screen: l.screen });
+// NAT-PLAN1: signed in, but the plan has no Claude Code / no access to the model: the box says so (note).
+const fromClaude = (l: claudeLogin.Login): Flow => {
+  const plan = claudeProblem();
+  return { engine: 'claude', status: l.status, url: l.url, code: null, signedIn: l.signedIn, screen: l.screen, ...(plan ? { note: plan } : {}) };
+};
 
 /**
  * NAT-AGY3: `claude auth logout`; a sign-in left over is an answer with Force sign out, which also removes Claude

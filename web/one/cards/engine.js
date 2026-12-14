@@ -53,7 +53,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       // NAT-WIN5: Antigravity's last guarded test reply (after "Use the Antigravity sign-in on this PC", or asked here).
       const ck = e.id === 'agy' ? v.checked : null;
       parts.push(
-        h('p', {}, chip('Signed in', 'ok', { dot: true }), ck?.ok ? ' · checked with a test reply' : ` ${e.label} is ready.`),
+        h('p', {}, chip('Signed in', 'ok', { dot: true }), ck?.ok ? ' · checked with a test reply' : v.note ? '' : ` ${e.label} is ready.`),
+        // NAT-PLAN1: signed in, yet the plan has no Claude Code / no access to the model: what to do.
+        v.note ? h('p', { class: 'note small', 'data-signin-note': e.id, 'data-signin-plan': e.id === 'claude' ? '' : null }, v.note) : null,
         ck ? h('p', { class: `small ${ck.ok ? 'muted' : 'msg err'}`, 'data-signin-checked': ck.ok ? 'ok' : 'failed' }, ck.ok ? `${e.label} answered a short test message${ck.model ? ` on ${ck.model}` : ''} in ${(ck.ms / 1000).toFixed(1)} s, run the way the assistant runs it.` : `The test message got no proper answer${ck.said ? ` (${e.label} said: ${ck.said})` : ''}. Try again, or sign out and sign in again.`) : null,
         h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), e.id === 'agy' ? btn('test', 'Check with a test reply', { note: 'Sending a short test message…' }) : null, v.forceable ? forceBtn(v) : null),
       );
