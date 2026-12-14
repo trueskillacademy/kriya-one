@@ -472,7 +472,8 @@ EOF
   if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
     local pk_node=node
     [ ! -x "$root/resources/node/bin/node" ] || pk_node="$root/resources/node/bin/node"
-    node "$REPO/scripts/package-check.mjs" --boot "$root/resources/kriya" --node "$pk_node" --binaries none $([ "$BUNDLE_TMUX" = 0 ] || echo --bundle) --out "$OUT_DIR/package-check-linux-$ARCH" >/dev/null ||
+    PC_BUNDLE=--bundle; [ "$BUNDLE_TMUX" != 0 ] || PC_BUNDLE= # NAT-NOTMUX1: check the bundled tmux too
+    node "$REPO/scripts/package-check.mjs" --boot "$root/resources/kriya" --node "$pk_node" --binaries none ${PC_BUNDLE:+"$PC_BUNDLE"} --out "$OUT_DIR/package-check-linux-$ARCH" >/dev/null ||
       die "the package check failed for $root: $OUT_DIR/package-check-linux-$ARCH/package-check.md"
     note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-linux-$ARCH/package-check.md)"
   fi

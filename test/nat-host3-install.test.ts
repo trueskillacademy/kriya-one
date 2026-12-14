@@ -344,7 +344,7 @@ test('NAT-SEC5: --join inside a job of the Kriya Host it would replace is refuse
   withProfile(own, 'https://real-kriya.example.net:18850');
   const before = snapshot(own);
   const job = path.join(own, 'jobs', 'hw1');
-  for (const env of [{ KRIYA_HOST_HOME: own, HW_STATE: job }, { KRIYA_HOST_HOME: own, KRIYA_HOST_JOB_HOME: own }]) {
+  for (const env of [{ KRIYA_HOST_HOME: own, HW_STATE: job }, { KRIYA_HOST_HOME: own, KRIYA_HOST_JOB_HOME: own }] as Record<string, string>[]) {
     const r = await run({ home, env });
     assert.notEqual(r.status, 0, r.out);
     assert.match(r.out, /runs inside a job of the Kriya Host/, r.out);

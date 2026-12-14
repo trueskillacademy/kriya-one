@@ -920,7 +920,8 @@ EOF
       set -- --node "$contents/Resources/node/bin/node"
       note "Package check with the bundled Node.js $("$contents/Resources/node/bin/node" -v)"
     fi
-    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none "$@" $([ "$BUNDLE_TMUX" = 0 ] || echo --bundle) --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
+    PC_BUNDLE=--bundle; [ "$BUNDLE_TMUX" != 0 ] || PC_BUNDLE= # NAT-NOTMUX1: check the bundled tmux too
+    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none "$@" ${PC_BUNDLE:+"$PC_BUNDLE"} --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
       die "the package check failed for $app_dir: $OUT_DIR/package-check-$FLAVOR/package-check.md"
     note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-$FLAVOR/package-check.md)"
   fi

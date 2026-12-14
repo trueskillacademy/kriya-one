@@ -18,6 +18,7 @@ import {
   resolveTmux,
   TermScreen,
 } from '../server/sessionhost.ts';
+// @ts-expect-error: a plain .mjs script without type declarations
 import { checkBundle, loadManifest } from '../scripts/package-check.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -266,7 +267,7 @@ describe('NAT-NOTMUX1: packaging', () => {
     const mac = fs.readFileSync(path.join(REPO, 'scripts', 'package-macos-native.sh'), 'utf8');
     for (const [name, src] of [['linux', lin], ['macos', mac]] as const) {
       assert.match(src, /scripts\/build-tmux\.sh" "\$app_root\/vendor\/tmux"/, name);
-      assert.match(src, /package-check\.mjs" --boot [^\n]*echo --bundle/, name);
+      assert.match(src, /PC_BUNDLE=--bundle; \[ "\$BUNDLE_TMUX" != 0 \] \|\| PC_BUNDLE=[^\n]*\n[^\n]*package-check\.mjs" --boot [^\n]*\$\{PC_BUNDLE:\+"\$PC_BUNDLE"\}/, name);
       assert.match(src, /--no-tmux\) BUNDLE_TMUX=0/, name);
     }
     assert.match(mac, /arm64\) export MACOSX_DEPLOYMENT_TARGET="\$\{MACOSX_DEPLOYMENT_TARGET:-13\.0\}"/);
@@ -285,6 +286,7 @@ describe('NAT-NOTMUX1: packaging', () => {
   });
 
   test('the service PATH (systemd, launchd, the launcher) has the bundled tmux first', { skip: !posix }, async (t) => {
+    // @ts-expect-error: a plain .mjs script without type declarations
     const ns = await import('../scripts/native-start.mjs');
     const appRoot = fakeApp();
     const bare = fakeApp({ tmux: false });
