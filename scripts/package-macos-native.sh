@@ -11,12 +11,16 @@
 #   Contents/Resources/kriya.icns         the app icon
 #   - On macOS (Darwin): ad-hoc re-signs the bundle (codesign --sign -) and builds `Kriya-One-<version>-<arch>-unsigned.dmg`
 #     with an `/Applications` symlink via a headless hdiutil (-nobrowse: nothing opens in Finder).
+#   - --arch x64 (NAT-MACX64, Intel Macs down to macOS 12 Monterey): Electron 43 and Node.js 22 LTS, the last of each
+#     built for macOS 12 (Electron 44+ needs 13.0, Node.js 24 13.5); LSMinimumSystemVersion 12.0; scripts/macho-check.mjs
+#     then checks every Mach-O in the bundle is x86_64 and built for macOS <= 12.0. arm64 keeps Electron 45 + Node.js 24.
+#   - SHA256SUMS in --out lists the archives this run wrote (.dmg/.zip on macOS, .app.tar.gz elsewhere).
 #   - On Linux: builds & verifies `Kriya One.app` + `Kriya-One-<version>-<arch>-unsigned.app.tar.gz` and prints the exact
 #     1-line `hdiutil create` command to produce the DMG on macOS.
 #
 # Usage:
 #   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
-#        [--electron-version 45.7.0] [--no-electron] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
+#        [--electron-version 45.7.0 (x64: 43.9.2)] [--no-electron] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
 #        [--flavor release|lab]
 #
 # Flavours (NAT-SEC2 / NAT-TEST1, REPORT nat-sim-vs-real-gaps §6): the same code either way.
@@ -37,6 +41,28 @@ DEFAULT_NODE_VERSION="24.24.0"
 DEFAULT_ELECTRON_VERSION="45.7.0"
 ELECTRON_SHA256_DARWIN_ARM64="6ccded869a1211225ae94258a0988429fe02aedbdafd979e09fb91c9445a01b3"
 ELECTRON_SHA256_DARWIN_X64="1c1610dd4f2176690ad8b89a4db62f1beef155c05db372bd5c5c4493f5bc3091"
+DEFAULT_MIN_MACOS="13.0"
+# NAT-MACX64: the Intel build runs on macOS 12 (Monterey): the last Electron and Node.js LTS built for it (LC_BUILD_VERSION
+# minos 12.0 and 11.0; Electron 44+ is 13.0, Node.js 24 is 13.5). The server runs on Node.js >= 22.6 (scripts/native-start.mjs).
+X64_NODE_VERSION="22.24.0"
+X64_ELECTRON_VERSION="43.9.2"
+X64_MIN_MACOS="12.0"
+
+# The Electron pins by version and arch (the x64 build's Electron 43 as well).
+electron_pin() {
+  case "$1-$2" in
+    "$DEFAULT_ELECTRON_VERSION-arm64") echo "$ELECTRON_SHA256_DARWIN_ARM64" ;;
+    "$DEFAULT_ELECTRON_VERSION-x64") echo "$ELECTRON_SHA256_DARWIN_X64" ;;
+    43.9.2-x64) echo 14d55f2240fef60bb4afbd5570e86ae4a1c476c15e099b0fd981384fd6047a30 ;;
+    43.9.2-arm64) echo b77db9739fff6922052219adc7a70fe892afaeb0f277a4249fd441434299a372 ;;
+  esac
+}
+# Node.js pins (NAT-MACX64): nodejs.org's SHASUMS256.txt lines, checked again against SHASUMS256.txt.
+node_pin() {
+  case "$1-$2" in
+    22.24.0-x64) echo c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741 ;;
+  esac
+}
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
@@ -50,9 +76,9 @@ Usage: bash scripts/package-macos-native.sh [options]
 Options:
   --out DIR           Output directory (default: dist/macos-native)
   --version VER       Override version string (default: contents of VERSION)
-  --arch ARCH         Target architecture label: arm64 (default) or x64
-  --node-version VER  Standalone Node.js 24 LTS version to bundle (default: 24.24.0)
-  --electron-version VER  Electron release for the desktop shell (default: 45.7.0, SHA-256 pinned)
+  --arch ARCH         Target architecture label: arm64 (default) or x64 (Intel, macOS 12+)
+  --node-version VER  Standalone Node.js LTS version to bundle (default: 24.24.0; x64: 22.24.0, SHA-256 pinned)
+  --electron-version VER  Electron release for the desktop shell (default: 45.7.0; x64: 43.9.2; SHA-256 pinned)
   --no-electron       Omit the Electron shell (fast test builds: Contents/MacOS/KriyaOne runs kriya-launcher and
                       opens Kriya in a browser window instead)
   --no-node-bundle    Omit standalone Node.js binary from Contents/Resources/node (fast test builds)
@@ -121,6 +147,11 @@ bundle_node() {
   local expected actual
   expected=$(awk -v f="$tgz_name" '$2 == f || $2 == ("./" f) { print tolower($1); exit }' "$sums_path")
   [ -n "$expected" ] || die "could not find $tgz_name in SHASUMS256.txt"
+  local pinned
+  pinned=$(node_pin "$ver" "$ARCH")
+  if [ -n "$pinned" ] && [ "$expected" != "$pinned" ]; then
+    die "Node.js SHASUMS256.txt for $tgz_name ($expected) does not match the pinned SHA-256 ($pinned)"
+  fi
   actual=$(sha256_file "$tgz_path")
   if [ "$actual" != "$expected" ]; then
     rm -f "$tgz_path"
@@ -167,13 +198,8 @@ bundle_electron() {
   local zip_name="electron-v${ver}-darwin-${ARCH}.zip"
   local zip_path="$cache_dir/$zip_name"
   local sums_path="$cache_dir/SHASUMS256-electron-v${ver}.txt"
-  local pinned=""
-  if [ "$ver" = "$DEFAULT_ELECTRON_VERSION" ]; then
-    case "$ARCH" in
-      arm64) pinned="$ELECTRON_SHA256_DARWIN_ARM64" ;;
-      x64) pinned="$ELECTRON_SHA256_DARWIN_X64" ;;
-    esac
-  fi
+  local pinned
+  pinned=$(electron_pin "$ver" "$ARCH")
 
   mkdir -p "$cache_dir"
   note "Fetching Electron v${ver} (${zip_name}) + SHASUMS256.txt..."
@@ -188,7 +214,7 @@ bundle_electron() {
   if [ -n "$pinned" ] && [ "$expected" != "$pinned" ]; then
     die "Electron SHASUMS256.txt for $zip_name ($expected) does not match the pinned SHA-256 ($pinned)"
   fi
-  [ -n "$pinned" ] || note "warning: Electron v${ver} is not the pinned v${DEFAULT_ELECTRON_VERSION}; checking SHASUMS256.txt only"
+  [ -n "$pinned" ] || note "warning: Electron v${ver} (${ARCH}) is not the pinned v${DEFAULT_ELECTRON_VERSION} (x64: v${X64_ELECTRON_VERSION}); checking SHASUMS256.txt only"
   actual=$(sha256_file "$zip_path")
   if [ "$actual" != "$expected" ]; then
     rm -f "$zip_path"
@@ -301,7 +327,7 @@ write_info_plist() {
     <string>${secondary_arch}</string>
   </array>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>${MIN_MACOS}</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.productivity</string>
   <key>LSEnvironment</key>
@@ -704,8 +730,8 @@ main() {
   OUT_DIR="$REPO/dist/macos-native"
   VERSION=$(tr -d ' \t\r\n' <"$REPO/VERSION")
   ARCH="arm64"
-  NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
-  ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}"
+  NODE_VERSION="${KRIYA_NODE_VERSION:-}"
+  ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-}"
   BUNDLE_ELECTRON=1
   BUNDLE_NODE=1
   INCLUDE_NM=1
@@ -736,7 +762,8 @@ main() {
   done
 
   case "$ARCH" in
-    arm64|x64) ;;
+    arm64) MIN_MACOS="$DEFAULT_MIN_MACOS"; NODE_VERSION="${NODE_VERSION:-$DEFAULT_NODE_VERSION}"; ELECTRON_VERSION="${ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}" ;;
+    x64) MIN_MACOS="$X64_MIN_MACOS"; NODE_VERSION="${NODE_VERSION:-$X64_NODE_VERSION}"; ELECTRON_VERSION="${ELECTRON_VERSION:-$X64_ELECTRON_VERSION}" ;;
     *) die "unsupported --arch '$ARCH' (use arm64 or x64)" ;;
   esac
   [ -n "$VERSION" ] || die "VERSION is empty"
@@ -754,7 +781,7 @@ main() {
   local app_root="$contents/Resources/kriya"
   local shell_root="$contents/Resources/app"
 
-  say "Building unsigned $APP_NAME.app (v${VERSION}, ${ARCH}, ${FLAVOR}) in ${OUT_DIR}"
+  say "Building unsigned $APP_NAME.app (v${VERSION}, ${ARCH}, ${FLAVOR}, macOS ${MIN_MACOS}+) in ${OUT_DIR}"
   rm -rf "$app_dir"
   if [ "$BUNDLE_ELECTRON" = 1 ]; then
     bundle_electron "$app_dir" "${KRIYA_ELECTRON_CACHE:-$OUT_DIR/.cache}"
@@ -857,10 +884,22 @@ EOF
   # NAT-PKG1: the bundle's server, started on its own (a temp HOME, a free port pair), serves every route of
   # scripts/package-manifest.json: Add machine's install scripts and a Kriya Host per os/arch (or their portal
   # fallback), the help, the vendored files. --binaries none: the build doesn't download from the portal.
+  # NAT-MACX64: the Intel build, made on an Intel Mac, boots with its own bundled Node.js (22 LTS), as the app runs.
   if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
-    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
+    set --
+    if [ "$ARCH" = x64 ] && [ "$HOST_OS" = Darwin ] && [ "$(uname -m)" = x86_64 ] && [ -x "$contents/Resources/node/bin/node" ]; then
+      set -- --node "$contents/Resources/node/bin/node"
+      note "Package check with the bundled Node.js $("$contents/Resources/node/bin/node" -v)"
+    fi
+    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none "$@" --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
       die "the package check failed for $app_dir: $OUT_DIR/package-check-$FLAVOR/package-check.md"
     note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-$FLAVOR/package-check.md)"
+  fi
+  # NAT-MACX64: the Intel build's Mach-O files are all x86_64 and built for macOS <= LSMinimumSystemVersion (a
+  # --no-electron test build has none of its own to check).
+  if [ "$ARCH" = x64 ] && [ "$BUNDLE_ELECTRON" = 1 ]; then
+    node "$REPO/scripts/macho-check.mjs" --arch x64 --min "$MIN_MACOS" "$app_dir" ||
+      die "the Mach-O check failed for $app_dir (a binary not x86_64, or built for a macOS newer than $MIN_MACOS)"
   fi
   note "Verified bundle: $app_dir"
 
@@ -915,6 +954,23 @@ EOF
     fi
     note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
   fi
+  write_sums "$OUT_DIR" "$dmg_name" "$zip_name" "$tar_name"
+}
+
+# SHA256SUMS (sha256sum's text format) for the archives this run wrote; none written, no file.
+write_sums() {
+  local dir="$1"
+  shift
+  local _f _lines=""
+  rm -f "$dir/SHA256SUMS"
+  for _f in "$@"; do
+    [ -f "$dir/$_f" ] || continue
+    _lines="${_lines}$(sha256_file "$dir/$_f")  $_f
+"
+  done
+  [ -n "$_lines" ] || return 0
+  printf '%s' "$_lines" >"$dir/SHA256SUMS"
+  note "Wrote $dir/SHA256SUMS"
 }
 
 main "$@"

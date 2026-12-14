@@ -144,7 +144,14 @@ after(() => inst._resetState());
 describe('the pins', () => {
   test('one pinned code-server for Mac (arm64, x64), Windows x64 and Linux (amd64, arm64); nothing for other machines', () => {
     assert.equal(inst.platformKey('darwin', 'arm64'), 'macos-arm64');
-    assert.equal(inst.platformKey('darwin', 'x64'), 'macos-amd64');
+    assert.equal(inst.platformKey('darwin', 'x64', '24.6.0'), 'macos-amd64');
+    // NAT-MACX64: code-server's macos-amd64 Node.js is built for macOS 13.5 (Darwin 22.6): none for older Intel Macs.
+    assert.equal(inst.platformKey('darwin', 'x64', '22.6.0'), 'macos-amd64');
+    assert.equal(inst.platformKey('darwin', 'x64', '22.5.0'), null, 'macOS 13.4');
+    assert.equal(inst.platformKey('darwin', 'x64', '21.6.0'), null, 'macOS 12.7 (Monterey)');
+    assert.match(inst.macosTooOld('darwin', 'x64', '21.6.0') ?? '', /macOS 13\.5 or newer on an Intel Mac/);
+    assert.equal(inst.macosTooOld('darwin', 'arm64', '21.6.0'), null, 'Apple silicon: code-server arm64 is not this gate');
+    assert.equal(inst.macosTooOld('linux', 'x64', '5.0.0'), null);
     assert.equal(inst.platformKey('win32', 'x64'), 'windows-amd64');
     assert.equal(inst.platformKey('linux', 'x64'), 'linux-amd64');
     assert.equal(inst.platformKey('linux', 'arm64'), 'linux-arm64');

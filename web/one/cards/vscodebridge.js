@@ -43,7 +43,7 @@ function source(d, act) {
     case 'error':
       return [head(pill('err', 'Failed'), `The download didn’t work: ${i.error}`), h('div', { class: 'row' }, btn('vscode-install', 'Try again', '/api/vscode/install', 'Downloading VS Code…')), desk];
     case 'unsupported':
-      return [head(pill('warn', 'Not available'), `VS Code for the canvas has no build for this computer (${i.platform ?? 'this OS and processor'}).`), desk];
+      return [head(pill('warn', 'Not available'), i.error || `VS Code for the canvas has no build for this computer (${i.platform ?? 'this OS and processor'}).`), desk];
     case 'disabled':
       return [head(pill('warn', 'Off'), 'Downloading VS Code for the canvas is turned off on this computer (KRIYA_VSCODE_DOWNLOAD=0).'), desk];
     default:

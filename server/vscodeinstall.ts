@@ -32,6 +32,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
@@ -57,12 +58,23 @@ export const PINS: Record<CsPlatform, Pin> = {
   'windows-amd64': asset('windows-amd64', 207_550_980, 'dc56d4d0d4d6cff4af4e838b6f16401ac75c363328ffc87a374f84505e2fb6c4'),
 };
 
-/** This computer's code-server build, or null (no build: Windows on Arm, 32-bit, other OSes). */
-export function platformKey(platform: NodeJS.Platform = process.platform, arch: string = process.arch): CsPlatform | null {
+/**
+ * NAT-MACX64: code-server's macos-amd64 build carries a Node.js built for macOS 13.5 (LC_BUILD_VERSION minos), which
+ * does not start on an older Intel Mac (Kriya One's Intel build runs from macOS 12). Darwin 22.6 is macOS 13.5.
+ * The reason Settings shows, or null when this Mac (or OS) is not too old for it.
+ */
+export function macosTooOld(platform: NodeJS.Platform = process.platform, arch: string = process.arch, release: string = os.release()): string | null {
+  if (platform !== 'darwin' || arch !== 'x64') return null;
+  const [maj = 0, min = 0] = release.split('.').map((x) => Number(x) || 0);
+  return maj > 22 || (maj === 22 && min >= 6) ? null : 'VS Code for the canvas needs macOS 13.5 or newer on an Intel Mac (code-server’s build); the rest of Kriya One works on this Mac.';
+}
+
+/** This computer's code-server build, or null (no build: Windows on Arm, 32-bit, other OSes, Intel Macs before macOS 13.5). */
+export function platformKey(platform: NodeJS.Platform = process.platform, arch: string = process.arch, release: string = os.release()): CsPlatform | null {
   const cpu = arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : null;
   if (!cpu) return null;
   if (platform === 'linux') return `linux-${cpu}`;
-  if (platform === 'darwin') return `macos-${cpu}`;
+  if (platform === 'darwin') return macosTooOld(platform, arch, release) ? null : `macos-${cpu}`;
   if (platform === 'win32' && cpu === 'amd64') return 'windows-amd64';
   return null;
 }
@@ -132,7 +144,10 @@ let inflight: Promise<string> | null = null;
 export function status(): InstallStatus {
   const pin = currentPin();
   const base = { version: CODE_SERVER_VERSION, platform: pin?.platform ?? null, size: pin?.size ?? null };
-  if (!pin) return { ...base, state: 'unsupported' };
+  if (!pin) {
+    const why = macosTooOld();
+    return { ...base, state: 'unsupported', ...(why ? { error: why } : {}) };
+  }
   const dir = installedDir(pin);
   if (dir) return { ...base, state: 'ready', dir };
   if (live) return { ...base, state: live.state, bytes: live.bytes, step: live.step, ...(live.error ? { error: live.error } : {}) };
