@@ -76,7 +76,7 @@ case "$OS" in
   Linux)
     TARGET_FLAGS=""
     SYS_TERMINFO="/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/usr/lib/terminfo"
-    KEY="linux-$ARCH-glibc$(ldd --version 2>/dev/null | head -n 1 | awk '{print $NF}')"
+    KEY="linux-$ARCH-glibc$(ldd --version 2>/dev/null | awk 'NR==1{print $NF}')"
     ;;
   *) die "unsupported OS $OS (tmux is bundled for macOS and Linux only)" ;;
 esac
@@ -85,7 +85,7 @@ KEY="$KEY-tmux$TMUX_VERSION-ev$LIBEVENT_VERSION-nc$NCURSES_VERSION-u$UTF8PROC_VE
 mkdir -p "$CACHE"
 CACHE=$(CDPATH='' cd -- "$CACHE" && pwd -P)
 
-# Linux: the binary needs the glibc it was built against or newer. KRIYA_TMUX_BUILD_IMAGE=debian:bullseye (glibc 2.31)
+# Linux: the binary needs the glibc it was built against or newer. KRIYA_TMUX_BUILD_IMAGE=ubuntu:22.04 (glibc 2.35)
 # builds it in that container (docker), so it runs on every distribution the app supports; without it the build
 # machine's glibc is the floor (Ubuntu 24.04: 2.38), and Kriya falls back to a system tmux where it can't run.
 if [ "$OS" = Linux ] && [ -n "${KRIYA_TMUX_BUILD_IMAGE:-}" ] && [ -z "${KRIYA_TMUX_IN_CONTAINER:-}" ]; then
@@ -172,6 +172,8 @@ if [ ! -x "$BUILT/bin/tmux" ]; then
     step make make -j"$JOBS"
     cp tmux "$STAGE/bin/tmux" )
   strip "$STAGE/bin/tmux" 2>/dev/null || true
+  # Apple silicon runs only signed code: strip drops the linker's ad-hoc signature, so sign it again (ad hoc).
+  [ "$OS" != Darwin ] || codesign --force --sign - "$STAGE/bin/tmux" >/dev/null 2>&1 || die "could not ad-hoc sign bin/tmux"
   chmod 0755 "$STAGE/bin/tmux"
 
   cp "$WORK/tmux-$TMUX_VERSION/COPYING" "$STAGE/licenses/tmux-COPYING"

@@ -15,6 +15,9 @@
 #   bash scripts/package-linux-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
 #        [--electron-version 45.7.0] [--no-appimage] [--no-deb] [--no-node-bundle] [--no-node-modules]
 #        [--no-package-check]   (NAT-PKG1: scripts/package-check.mjs --boot on the app folder, on by default)
+#        [--no-tmux]            (NAT-NOTMUX1: leave out the bundled tmux, resources/kriya/vendor/tmux; test builds only)
+# tmux 3.5a is built from pinned sources by scripts/build-tmux.sh. KRIYA_TMUX_BUILD_IMAGE (default ubuntu:22.04 when
+# docker runs here, so the binary needs glibc >= 2.34; set it empty to build on this machine's own glibc).
 # Writes in --out (default dist/linux-native):
 #   Kriya-One-<ver>-linux-<arch>.AppImage, kriya-one_<ver>_<amd64|arm64>.deb, SHA256SUMS-linux-<arch>
 #   (the release's SHA256SUMS takes these lines: scripts/release.mjs reads dist/linux-native/).
@@ -41,7 +44,7 @@ say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
 die() { printf 'package-linux-native: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print tolower($1)}'
@@ -209,7 +212,7 @@ Installed-Size: $size
 Maintainer: Kriya One maintainers <https://github.com/trueskillacademy/kriya-one/issues>
 Homepage: https://getkriya.in
 Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libgbm1, libasound2t64 | libasound2, libxss1, libxtst6, libnotify4, xdg-utils, ca-certificates
-Recommends: bubblewrap, tmux, curl
+Recommends: bubblewrap, curl
 Description: Kriya One: your local AI assistant (desktop app)
  Kriya One is a free, open-source assistant that runs on this computer: chat and
  canvas, workers, host workers and voice, on the AI tools you already use.
@@ -339,6 +342,12 @@ verify_root() {
   fi
   # V2 core size gate: native voice engines are downloaded on demand, never bundled.
   [ ! -d "$root/resources/kriya/node_modules/onnxruntime-node" ] || die "verification failed: onnxruntime-node must not be bundled"
+  # NAT-NOTMUX1: the bundled tmux, and it runs here.
+  if [ "$BUNDLE_TMUX" = 1 ]; then
+    [ -x "$root/resources/kriya/vendor/tmux/bin/tmux" ] || die "verification failed: missing resources/kriya/vendor/tmux/bin/tmux"
+    [ -d "$root/resources/kriya/vendor/tmux/share/terminfo" ] || die "verification failed: missing the bundled terminfo"
+    "$root/resources/kriya/vendor/tmux/bin/tmux" -V >/dev/null 2>&1 || die "verification failed: the bundled tmux does not run"
+  fi
   if find "$root" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.so*' \) 2>/dev/null | grep -q .; then
     die "verification failed: a native voice binary must not be bundled"
   fi
@@ -350,7 +359,7 @@ main() {
   case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
   NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
   ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}"
-  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1 PACKAGE_CHECK=1
+  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1 PACKAGE_CHECK=1 BUNDLE_TMUX=1
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
@@ -364,6 +373,7 @@ main() {
       --no-node-bundle) BUNDLE_NODE=0; shift ;;
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-package-check) PACKAGE_CHECK=0; shift ;;
+      --no-tmux) BUNDLE_TMUX=0; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
     esac
@@ -439,6 +449,14 @@ EOF
   fi
 
   [ "$BUNDLE_NODE" = 0 ] || bundle_node "$root/resources/node" "$cache"
+  # NAT-NOTMUX1: tmux for the sessions (server/sessionhost.ts prefers it to a system tmux; first on the service PATH).
+  if [ "$BUNDLE_TMUX" = 1 ]; then
+    if [ -z "${KRIYA_TMUX_BUILD_IMAGE+set}" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+      export KRIYA_TMUX_BUILD_IMAGE=ubuntu:22.04
+    fi
+    [ -n "${KRIYA_TMUX_BUILD_IMAGE:-}" ] || note "warning: building tmux on this machine's glibc ($(ldd --version 2>/dev/null | awk 'NR==1{print $NF}')): it won't run on an older distribution (set KRIYA_TMUX_BUILD_IMAGE=ubuntu:22.04 with docker)"
+    bash "$REPO/scripts/build-tmux.sh" "$app_root/vendor/tmux" --cache "$cache/tmux" || die "could not build the bundled tmux"
+  fi
 
   node "$REPO/scripts/electron-fuses.mjs" write --flavor release "$root" || die "could not set the Electron fuses"
   verify_root "$root"
@@ -448,7 +466,7 @@ EOF
   if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
     local pk_node=node
     [ ! -x "$root/resources/node/bin/node" ] || pk_node="$root/resources/node/bin/node"
-    node "$REPO/scripts/package-check.mjs" --boot "$root/resources/kriya" --node "$pk_node" --binaries none --out "$OUT_DIR/package-check-linux-$ARCH" >/dev/null ||
+    node "$REPO/scripts/package-check.mjs" --boot "$root/resources/kriya" --node "$pk_node" --binaries none $([ "$BUNDLE_TMUX" = 0 ] || echo --bundle) --out "$OUT_DIR/package-check-linux-$ARCH" >/dev/null ||
       die "the package check failed for $root: $OUT_DIR/package-check-linux-$ARCH/package-check.md"
     note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-linux-$ARCH/package-check.md)"
   fi

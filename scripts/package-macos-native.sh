@@ -62,6 +62,9 @@ Options:
   --no-package-check  Skip NAT-PKG1's check of the bundle (scripts/package-check.mjs --boot: on by default when
                       node_modules are bundled)
   --flavor F          release (default) or lab: Kriya One Lab, side by side with Kriya One (see the header)
+  --no-tmux           Leave out the bundled tmux (Contents/Resources/kriya/vendor/tmux: NAT-NOTMUX1, built from pinned
+                      sources by scripts/build-tmux.sh on this Mac, for its own architecture; MACOSX_DEPLOYMENT_TARGET
+                      13.0 for arm64, 12.0 for x64). A bundle packaged on Linux never has it (test builds).
   -h, --help          Show this help
 EOF
 }
@@ -675,6 +678,10 @@ verify_bundle() {
     plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
   fi
   # V2 core size gate: never bundle on-demand native voice engines (onnxruntime-node or audiocpp_server).
+  if [ "$BUNDLE_TMUX" = 1 ]; then
+    [ -x "$app_dir/Contents/Resources/kriya/vendor/tmux/bin/tmux" ] || die "verification failed: missing Contents/Resources/kriya/vendor/tmux/bin/tmux"
+    "$app_dir/Contents/Resources/kriya/vendor/tmux/bin/tmux" -V >/dev/null 2>&1 || die "verification failed: the bundled tmux does not run"
+  fi
   if [ -d "$app_dir/Contents/Resources/kriya/node_modules/onnxruntime-node" ]; then
     die "verification failed: onnxruntime-node must not be bundled in core Kriya One.app (downloaded on demand into ~/Kriya/engine/)"
   fi
@@ -712,6 +719,7 @@ main() {
   MAKE_TAR=1
   MAKE_DMG=1
   PACKAGE_CHECK=1
+  BUNDLE_TMUX=1
   HOST_OS="${KRIYA_PACKAGE_OS:-$(uname -s)}"
   FLAVOR="${KRIYA_BUILD_FLAVOR:-release}"
 
@@ -729,6 +737,7 @@ main() {
       --no-tar) MAKE_TAR=0; shift ;;
       --no-dmg) MAKE_DMG=0; shift ;;
       --no-package-check) PACKAGE_CHECK=0; shift ;;
+      --no-tmux) BUNDLE_TMUX=0; shift ;;
       --flavor) [ $# -ge 2 ] || die "--flavor needs release or lab"; FLAVOR="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
@@ -841,6 +850,22 @@ EOF
     bundle_node "$contents/Resources/node" "${KRIYA_NODE_CACHE:-$OUT_DIR/.cache}"
   fi
 
+  # NAT-NOTMUX1: tmux for the sessions (most Macs have none): built here, for this Mac's architecture only.
+  if [ "$BUNDLE_TMUX" = 1 ]; then
+    if [ "$HOST_OS" != Darwin ]; then
+      note "warning: no bundled tmux (it is built on a Mac): this bundle is a test build"
+      BUNDLE_TMUX=0
+    else
+      case "$(uname -m):$ARCH" in arm64:arm64|x86_64:x64) ;; *) die "the bundled tmux is built for this Mac ($(uname -m)): build --arch $ARCH on a matching Mac (or --no-tmux)" ;; esac
+      case "$ARCH" in arm64) export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}" ;; x64) export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}" ;; esac
+      bash "$REPO/scripts/build-tmux.sh" "$app_root/vendor/tmux" --cache "${KRIYA_TMUX_CACHE:-$OUT_DIR/.cache/tmux}" || die "could not build the bundled tmux"
+      if command -v otool >/dev/null 2>&1; then
+        _minos=$(otool -l "$app_root/vendor/tmux/bin/tmux" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
+        note "Bundled tmux: minos ${_minos:-?} (MACOSX_DEPLOYMENT_TARGET $MACOSX_DEPLOYMENT_TARGET)"
+      fi
+    fi
+  fi
+
   if [ "$FLAVOR" = lab ]; then
     write_lab_files "$shell_root" "$app_root"
   fi
@@ -858,7 +883,7 @@ EOF
   # scripts/package-manifest.json: Add machine's install scripts and a Kriya Host per os/arch (or their portal
   # fallback), the help, the vendored files. --binaries none: the build doesn't download from the portal.
   if [ "$PACKAGE_CHECK" = 1 ] && [ "$INCLUDE_NM" = 1 ]; then
-    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
+    node "$REPO/scripts/package-check.mjs" --boot "$app_root" --binaries none $([ "$BUNDLE_TMUX" = 0 ] || echo --bundle) --out "$OUT_DIR/package-check-$FLAVOR" >/dev/null ||
       die "the package check failed for $app_dir: $OUT_DIR/package-check-$FLAVOR/package-check.md"
     note "Package check: every route of scripts/package-manifest.json served ($OUT_DIR/package-check-$FLAVOR/package-check.md)"
   fi

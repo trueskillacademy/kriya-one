@@ -20,6 +20,7 @@
 // Each route: 200 (a page may redirect to /setup or /login, never 404 or 5xx) and, where the package holds the file, the
 // same SHA-256 as the package's file. A Kriya Host build: served by this Kriya One (its host-dist checksum), or the
 // served install script's portal fallback works (the portal's SHA256SUMS lists it and the download matches).
+// --bundle (with --boot or --url --app): also what a desktop app bundles (manifest.bundle: tmux, run with -V).
 // Options: --binaries full|head|none (full: download every Kriya Host build and check it, the default; head: only ask)
 //          --out DIR (package-check.json + .md)   --json   --keep   --node PATH (--boot: the Node that runs the app)
 // Exit 0 when nothing failed; 1 otherwise. Used by scripts/release.mjs (the release gate), the packagers (the build)
@@ -159,6 +160,26 @@ export function checkRelease(dir, { manifest = loadManifest() } = {}) {
 
 export function checkApp(app, { manifest = loadManifest() } = {}) {
   return manifest.app.files.map((f) => (fs.existsSync(path.join(app, f)) ? pass(`app:${f}`) : fail(`app:${f}`, `missing from ${app}`)));
+}
+
+/** NAT-NOTMUX1: what a desktop app bundles (manifest.bundle): its files, and its programs run here. */
+export function checkBundle(app, { manifest = loadManifest(), platform = process.platform, run = spawnSync } = {}) {
+  const b = manifest.bundle;
+  if (!b) return [];
+  if (!b.platforms.includes(platform)) return [skip('bundle', `nothing bundled on ${platform}`)];
+  const res = b.files.map((f) => (fs.existsSync(path.join(app, f)) ? pass(`bundle:${f}`) : fail(`bundle:${f}`, `missing from ${app}`)));
+  for (const r of b.run) {
+    const file = path.join(app, r.file);
+    if (!fs.existsSync(file)) {
+      res.push(fail(`bundle:run:${r.id}`, `${r.file} is missing`));
+      continue;
+    }
+    const p = run(file, r.args, { encoding: 'utf8', timeout: 10_000, env: { PATH: '/usr/bin:/bin' } });
+    const out = String(p.stdout ?? '').trim();
+    if (p.status === 0 && new RegExp(r.expect).test(out)) res.push(pass(`bundle:run:${r.id}`, `${r.file} ${r.args.join(' ')}: ${out}`));
+    else res.push(fail(`bundle:run:${r.id}`, `${r.file} ${r.args.join(' ')}: exit ${p.status}, "${out || String(p.stderr ?? p.error?.message ?? '').trim().slice(0, 300)}" (expected ${r.expect})`));
+  }
+  return res;
 }
 
 // ---------------------------------------------------------------- the routes of a running install
@@ -399,6 +420,7 @@ async function main(argv) {
     title = `Package check · ${path.basename(app)} started on its own`;
     meta.app = app;
     results.push(...checkApp(app, { manifest }));
+    if (has('--bundle')) results.push(...checkBundle(app, { manifest }));
     const b = await bootApp(app, { node: arg('--node', process.execPath), env: process.env.KRIYA_PORTAL_URL ? { KRIYA_PORTAL_URL: process.env.KRIYA_PORTAL_URL } : {} });
     meta.url = b.url;
     try {
@@ -410,7 +432,7 @@ async function main(argv) {
     const app = arg('--app') ? path.resolve(arg('--app')) : '';
     title = `Package check · ${arg('--url')}`;
     meta.url = arg('--url');
-    if (app) (meta.app = app), results.push(...checkApp(app, { manifest }));
+    if (app) (meta.app = app), results.push(...checkApp(app, { manifest }), ...(has('--bundle') ? checkBundle(app, { manifest }) : []));
     results.push(...(await checkRoutes({ url: arg('--url'), app, manifest, binaries })));
   } else if (arg('--install')) {
     const { installed } = await import('./release-channel.mjs');
