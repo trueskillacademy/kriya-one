@@ -102,7 +102,7 @@ func signinLabel(engine string) string {
 	return engine
 }
 
-func signinTmuxSocket() string { return tmuxSocket + "-signin" }
+func signinTmuxSocket() string { return tmuxSock() + "-signin" }
 
 func resetSigninForTest() {
 	signinState.Lock()

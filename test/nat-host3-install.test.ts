@@ -389,3 +389,21 @@ test('NAT-SEC5 install.ps1: -Join inside a job of the Kriya Host it would replac
   assert.match(out, /runs inside a job of the Kriya Host/, out);
   assert.deepEqual(snapshot(own), before);
 });
+
+// NAT-HOST6: a config.json written on one line (as other tools or an older kriya-host leave it) still names the Kriya
+// it is joined to ("left alone" printed an empty address), and an update finds the folder joined to this Kriya.
+test('NAT-HOST6: one-line config.json: the other Kriya is named, and this Kriya\'s folder is found', async () => {
+  const home = tmpDir('kriya-host6-');
+  const other = path.join(home, '.kriya-host');
+  fs.mkdirSync(path.join(other, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'config.json'), '{"url":"https://other-kriya.example.net:18850","root":"/x","machine":"m1","key":"kh_secret"}');
+  let r = await run({ home });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /\(~\/\.kriya-host\) is joined to https:\/\/other-kriya\.example\.net:18850 already: it is left alone/, r.out);
+  const mine = path.join(home, '.kriya-host-mine');
+  fs.mkdirSync(path.join(mine, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(mine, 'config.json'), `{"url":"${KRIYA}","root":"/y","machine":"m2","key":"kh_mine"}`);
+  r = await run({ home, args: [] });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, new RegExp(`Using the Kriya Host already joined to ${KRIYA.replace(/[.]/g, '\\.')}: ${mine.replace(/[.]/g, '\\.')}`), r.out);
+});

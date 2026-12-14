@@ -94,7 +94,8 @@ esac
 # KRIYA_HOST_HOME: a second Kriya Host beside this machine's own (another Kriya One on it: its join command sets it).
 # Without it (NAT-HOST3): the folder already joined to this Kriya; else ~/.kriya-host when it is free; else (it is
 # joined to another Kriya) one of this Kriya's own, so that join, its key and its service are left alone.
-cfg_str() { sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$2" 2>/dev/null | head -n 1; }
+# NAT-HOST6: the key wherever it is in the file (a config.json on one line printed an empty address).
+cfg_str() { { tr -d '\r\n' <"$2"; } 2>/dev/null | grep -o '"'"$1"'"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^.*:[[:space:]]*"\([^"]*\)"$/\1/'; }
 cfg_url() { cfg_str url "$1" | sed 's#/*$##'; }
 cfg_live() { [ -f "$1" ] && grep -Eq '"key"[[:space:]]*:[[:space:]]*"[^"]' "$1" && ! grep -Eq '"revoked"[[:space:]]*:[[:space:]]*true' "$1"; }
 # url_slug: "https://Big-Box.tail1.ts.net:18850/x" → "big-box-18850" (the first label and the port; kriya-host's urlSlug).
