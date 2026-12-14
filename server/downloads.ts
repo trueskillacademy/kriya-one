@@ -96,8 +96,8 @@ export function classifyDownloadError(err: unknown): DownloadError {
   }
 
   if (
-    /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_BODY_TIMEOUT|TimeoutError|STALLED/i.test(combined) ||
-    /timed?\s*out|stalled|no data for|curl:\s*\(28\)/i.test(combined)
+    /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_BODY_TIMEOUT|TimeoutError|\bSTALLED\b/i.test(combined) ||
+    /timed?\s*out|\bstalled\b|no data for|curl:\s*\(28\)/i.test(combined)
   ) {
     return {
       reason: 'timeout',

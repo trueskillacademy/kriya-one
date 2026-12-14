@@ -72,6 +72,11 @@ describe('NAT-PROG1 download progress model, error classification & server event
     const csum = classifyDownloadError("the download didn't match its pinned SHA-256");
     assert.equal(csum.reason, 'checksum');
 
+    // "installed" / "not installed" contain "stalled": not a timeout (0.5.2 integration: agy's sha512 refusal).
+    const csum2 = classifyDownloadError("Antigravity CLI 1.5.32: the download does not match the sha512 of Google's manifest: not installed");
+    assert.equal(csum2.reason, 'checksum');
+    assert.equal(classifyDownloadError('Claude Code 2.1.401 failed its check: installed but --version exits 139').reason, 'unknown');
+
     const http503 = classifyDownloadError('GitHub answered HTTP 503 for https://github.com/...');
     assert.equal(http503.reason, 'http');
   });

@@ -27,6 +27,7 @@ const ei = await import('../server/engineinstall.ts');
 const latest = await import('../server/enginelatest.ts');
 const { AGY_VERSION, AGY_HOST_DOWNLOADS } = await import('../server/agyproto.ts');
 const { compareVersions } = await import('../server/claudecode.ts');
+const { downloads } = await import('../server/downloads.ts'); // NAT-PROG1 (0.5.2 integration): the installs report progress
 
 let srv: http.Server | null = null;
 after(() => {
@@ -99,6 +100,11 @@ test('Claude Code: the latest is installed (npm, that exact version), smoke-test
     assert.equal(s.latest, '2.1.400');
     assert.deepEqual(seen, ['2.1.400']);
     assert.equal(ei.versionsRecord().claude?.good, '2.1.400');
+    const dl = downloads.get('engine:claude');
+    assert.equal(dl?.state, 'done', 'the latest install shows as a finished download');
+    assert.equal(dl?.pct, 100);
+    assert.match(dl?.name ?? '', /2\.1\.400/);
+    assert.equal(s.download?.state, 'done', 'the engine status carries it');
   } finally {
     ei.SPECS.claude.script = real;
   }
@@ -118,6 +124,8 @@ test('a new version that fails its smoke test is rolled back to the last known-g
     assert.match(execFileSync(ei.SPECS.claude.target(), ['--version'], { encoding: 'utf8' }), /2\.1\.400/);
     assert.equal(ei.versionsRecord().claude?.good, '2.1.400');
     assert.equal(ei.versionsRecord().claude?.failed, '2.1.401');
+    assert.equal(downloads.get('engine:claude')?.state, 'failed', 'a rolled-back update shows as a failed download (Try again)');
+    assert.equal(downloads.get('engine:claude')?.retryTarget, '/api/one/engine/claude/install');
   } finally {
     ei.SPECS.claude.script = real;
   }
@@ -157,12 +165,17 @@ test('agy: the manifest’s tarball over HTTP(S), checked against its sha512 bef
   const s = await ei.install('agy', 'update', { update: true });
   assert.equal(s.state, 'installed', s.error ?? s.note ?? '');
   assert.equal(s.version, '1.5.31');
+  const dl = downloads.get('engine:agy');
+  assert.equal(dl?.state, 'done', 'the latest agy download is tracked');
+  assert.match(dl?.name ?? '', /1\.5\.31/);
   // The same with a checksum that doesn't match: nothing unpacked, 1.5.31 stays.
   latest.clearLatestCache();
   ei._test.fetcher = channels({ agy: { version: '1.5.32', url, sha512: 'b'.repeat(128) } });
   const bad = await ei.install('agy', 'update', { update: true });
   assert.equal(bad.version, '1.5.31');
   assert.match(bad.note ?? bad.error ?? '', /sha512|checksum/i);
+  assert.equal(downloads.get('engine:agy')?.state, 'failed');
+  assert.equal(downloads.get('engine:agy')?.error?.reason, 'checksum', 'the failure is named');
 });
 
 test('a newer copy already on the computer is used instead of Kriya’s older one', async () => {
