@@ -26,6 +26,8 @@ back, so the rule uses a share of the total there. A GPU only counts when the vo
 has a path to it:
 
 - gb10-desktop's NVIDIA GB10 has no path, because there is no CUDA build for linux/arm64. Settings says so.
+- Intel Macs run onnxruntime-node 1.19.2 instead, on the CPU. It is the newest release whose darwin/x64 build loads on
+  macOS 12 (the later darwin/x64 builds need macOS 13.3 or newer, and there are none after 1.23.2).
 - An integrated GPU (Intel HD, UHD or Iris Xe, or an AMD APU) gets no credit. It shares the CPU's memory and is often
   slower than the CPU for these models.
 

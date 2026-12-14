@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ortHostBinRel } from './voiceengineinstall.ts';
 
 // NAT-VOX2: what this computer has for local voice, from cheap OS queries (never a driver install, never sudo):
 // memory (total and free), the CPU (model, cores, threads, vector instructions), the GPUs (kind, own memory where it
@@ -271,7 +272,7 @@ export interface ProbeOptions {
   cpuCount?: number;
   cpuModel?: string;
   io?: ProbeIO;
-  /** onnxruntime-node's native folder (bin/napi-v6/<platform>/<arch>): its CUDA provider library decides CUDA. */
+  /** onnxruntime-node's native folder (bin/napi-v6/<platform>/<arch>; napi-v3 on Intel Macs): its CUDA provider library decides CUDA. */
   ortBinDir?: string | null;
   env?: NodeJS.ProcessEnv;
 }
@@ -381,5 +382,5 @@ export function hardwareFromCaps(caps: { os: NodeJS.Platform; arch: string; ramG
 
 /** onnxruntime-node's native folder inside the installed voice engine (for the CUDA check). */
 export function ortBinDir(nodeModulesDir: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
-  return path.join(nodeModulesDir, 'onnxruntime-node', 'bin', 'napi-v6', platform, arch);
+  return path.join(nodeModulesDir, 'onnxruntime-node', ...ortHostBinRel(platform, arch).split('/'));
 }

@@ -104,6 +104,7 @@ whole picture.
 | `npm run test:unit` / `test:browser` / `test:tools` | one suite |
 | `npm run test:changed` | only the files the branch's changes reach |
 | `npm run test:failed` | only the files that failed last time |
+| `npm run test:node22` | the unit suite on Node.js 22.24.0 LTS (what the Intel Mac app bundles); quirks in `scripts/node22-known-failures.txt` |
 | `npm run coverage` | the same run under V8 coverage, one report (`coverage/index.html`; [docs/COVERAGE.md](docs/COVERAGE.md)) |
 | `npm run ci:local` | the gate before a pull request: lint (with the native copy lint, `scripts/lint-native-copy.mjs`), Go (vet, build for 6 targets, `host/cmd/kriya-win-guard`, test), the Modern Web Guidance scan, the whole suite under coverage with the coverage floor |
 | `npm run ci:local -- --security` | adds the advisory vulnerability scan (OSV-Scanner, npm audit, govulncheck): never fails the run (docs/SECURITY-SUPPLY-CHAIN.md) |

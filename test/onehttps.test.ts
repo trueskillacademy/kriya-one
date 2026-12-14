@@ -229,7 +229,8 @@ test('kriya-native.sh https on (tailscale): tailscale serve for the panel and it
   const data = path.join(ROOT, 'kriya-data');
   fs.mkdirSync(path.join(data, 'secure'), { recursive: true });
   if (!fs.existsSync(path.join(data, 'secure', 'agent'))) fs.symlinkSync(HOME, path.join(data, 'secure', 'agent'));
-  const env = { ...process.env, KRIYA_TAILSCALE: fakeTs, FAKE_TS_STATE: tsState, FAKE_TS_LOG: log, XDG_CONFIG_HOME: path.join(ROOT, 'config') };
+  // The test's own Node (KRIYA_NODE_BIN): kriya-native.sh never downloads one mid-test (on a Node 22 lane it would fetch 24).
+  const env = { ...process.env, KRIYA_NODE_BIN: process.execPath, KRIYA_TAILSCALE: fakeTs, FAKE_TS_STATE: tsState, FAKE_TS_LOG: log, XDG_CONFIG_HOME: path.join(ROOT, 'config') };
   const reach = (args: string[]) => spawnSync('sh', [path.join(REPO, 'deploy/one/kriya-native.sh'), ...args, '--name', 'secure', '--data', data, '--port', String(PORT), '--app-root', REPO], { env, encoding: 'utf8' });
   const web = () => Object.fromEntries(Object.entries<any>(JSON.parse(fs.readFileSync(tsState, 'utf8')).Web).map(([k, x]) => [k.split(':')[1], x.Handlers['/'].Proxy]));
   let r = reach(['https', 'on']);

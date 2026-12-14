@@ -73,6 +73,17 @@ export function on(ev: 'status' | 'stall' | 'restart', fn: Listener) {
   return () => listeners.get(ev)!.delete(fn);
 }
 
+/**
+ * NAT-MACX64: the jobs process and its IPC channel never keep the server alive by themselves (unref), except while a
+ * request waits for its answer: then the channel is ref'd, so a caller with nothing else running (a test, a script)
+ * still gets the answer. Node 24 kept the loop alive for it anyway; Node 22 (the Intel Mac app's) ended it first.
+ */
+function holdWhileBusy() {
+  const ch = child?.channel as unknown as { ref?: () => void; unref?: () => void } | undefined;
+  if (pending.size) ch?.ref?.();
+  else ch?.unref?.();
+}
+
 function start(): ChildProcess {
   if (child) return child;
   const c = fork(WORKER, [], { execArgv: [`--max-old-space-size=${HEAP_MB}`], serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, UPA_JOBS_PROCESS: '1' } });
@@ -104,6 +115,7 @@ function start(): ChildProcess {
     pending.delete(m.id);
     if (p.timer) clearTimeout(p.timer);
     if (p.name) crashes.delete(p.name);
+    holdWhileBusy();
     if (m.ok) p.resolve(m.result);
     else p.reject(Object.assign(new JobError(m.error?.message ?? 'the job failed', m.error?.status ?? 500), { cancelled: !!m.error?.cancelled }));
   });
@@ -170,16 +182,19 @@ export function call<T = any>(op: string, args: Record<string, unknown> = {}, ti
     const timer = timeoutMs
       ? setTimeout(() => {
           pending.delete(id);
+          holdWhileBusy();
           if (name && op === 'pass') c.connected && c.send({ id: nextId++, op: 'cancel', name });
           reject(new JobError(`${op} took longer than ${Math.round(timeoutMs / 1000)} s`, 504));
         }, timeoutMs)
       : null;
     timer?.unref();
     pending.set(id, { resolve, reject, timer, op, name });
+    holdWhileBusy();
     try {
       c.send({ ...args, id, op });
     } catch (e) {
       pending.delete(id);
+      holdWhileBusy();
       if (timer) clearTimeout(timer);
       reject(new JobError(`the jobs process is not reachable: ${(e as Error).message}`));
     }

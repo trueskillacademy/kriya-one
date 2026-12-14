@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const ROWS = [
   [/^Kriya-One-(.+)-arm64-unsigned\.dmg$/, 'macOS · Apple silicon', 'mac'],
-  [/^Kriya-One-(.+)-x64-unsigned\.dmg$/, 'macOS · Intel', 'mac'],
+  [/^Kriya-One-(.+)-x64-unsigned\.dmg$/, 'Intel Mac (macOS 12+)', 'mac'], // NAT-MACX64: built on GitHub (build-native-mac.yml)
   [/^KriyaOne-Setup-(.+)-x64-unsigned\.exe$/, 'Windows 10/11 · 64-bit', 'win'],
   [/^install\.sh$/, 'Linux (and the server)', 'linux'],
 ];

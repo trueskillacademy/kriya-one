@@ -64,7 +64,8 @@ test('NAT-PUB1: the sources tarball carries BUILD_ID (<version>+<commit>.<commit
 
 test('NAT-LNX2: release.mjs takes the Linux desktop app (dist/linux-native: .AppImage, .deb) into the assets and SHA256SUMS', () => {
   const src = fs.readFileSync(path.join(REPO, 'scripts/release.mjs'), 'utf8');
-  assert.match(src, /\['dist\/macos-native', 'dist\/windows-native', 'dist\/linux-native'\]/);
+  // NAT-MACX64: and the Intel Mac app from the GitHub workflow's artifact (dist/macos-native-x64).
+  assert.match(src, /\['dist\/macos-native', 'dist\/macos-native-x64', 'dist\/windows-native', 'dist\/linux-native'\]/);
   assert.match(src, /exe\|AppImage\|deb\)\$\/\.test\(f\)/);
 });
 

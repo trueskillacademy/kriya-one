@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { ONNX_ENGINE_VERSION } from '../voiceengineinstall.ts';
+import { onnxEngineVersion } from '../voiceengineinstall.ts';
 import * as voiceModels from '../voicemodels.ts';
 import * as voiceRuntime from '../voiceruntime.ts';
 import { getOrLoadAsr, getOrLoadTts, listOnnxModels, listVoicesForModel, ONNX_ASR_IDS, ONNX_TTS_IDS, runAsr, runTts } from './drivers.ts';
@@ -133,7 +133,7 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
         return json(res, 200, {
           ok: true,
           backend: 'onnx',
-          version: ONNX_ENGINE_VERSION,
+          version: onnxEngineVersion(),
           pid: process.pid,
           rssMb: runtime.rssMb(),
           ep: runtime.activeEp(),
@@ -153,7 +153,7 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
         return json(res, 200, {
           backend: 'onnx',
           engine: 'onnxruntime-node',
-          version: ONNX_ENGINE_VERSION,
+          version: onnxEngineVersion(),
           pid: process.pid,
           rssMb: runtime.rssMb(),
           ep: runtime.activeEp(),

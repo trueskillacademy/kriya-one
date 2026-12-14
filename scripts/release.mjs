@@ -176,10 +176,30 @@ run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
 // NAT-UPG3: install-app.sh / install-app.ps1 are the desktop app's one-line installers (and what its Update button runs).
 const assets = ['install.sh', 'install.ps1', 'install-app.sh', 'install-app.ps1', 'kriya-native.sh', 'kriya-native.ps1'];
 /** The native bundles built for this version (dist/macos-native, dist/windows-native, dist/linux-native), when they are there. */
+// NAT-MACX64: the Intel Mac app is built on GitHub (.github/workflows/build-native-mac.yml, macos-15-intel, from the
+// release tag); its artifact kriya-one-macos-x64-unsigned is unpacked into dist/macos-native-x64/ (gh run download).
 const nativeBundles = () =>
-  ['dist/macos-native', 'dist/windows-native', 'dist/linux-native'].flatMap((d) =>
+  ['dist/macos-native', 'dist/macos-native-x64', 'dist/windows-native', 'dist/linux-native'].flatMap((d) =>
     fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|zip|app\.tar\.gz|exe|AppImage|deb)$/.test(f)).map((f) => `${d}/${f}`) : [],
   );
+// NAT-MACX64: the x64 Mac files are the workflow's own: each must match the SHA256SUMS that came with them; a release
+// with the Apple silicon app but no Intel one says so (Intel Macs then keep their version: install-app.sh says why).
+{
+  const x64 = file('dist/macos-native-x64');
+  if (fs.existsSync(x64)) {
+    const sumsFile = path.join(x64, 'SHA256SUMS');
+    if (!fs.existsSync(sumsFile)) die('dist/macos-native-x64/ has no SHA256SUMS (unpack the whole kriya-one-macos-x64-unsigned artifact)');
+    const want = new Map(fs.readFileSync(sumsFile, 'utf8').split('\n').map((l) => l.match(/^([0-9a-f]{64}) [ *](.+)$/)).filter(Boolean).map((m) => [m[2].trim(), m[1]]));
+    for (const f of fs.readdirSync(x64).filter((n) => /-x64-unsigned\.(dmg|zip|app\.tar\.gz)$/.test(n))) {
+      if (!f.includes(version)) die(`dist/macos-native-x64/${f} is not Kriya One ${version}`);
+      const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(x64, f))).digest('hex');
+      if (want.get(f) !== got) die(`dist/macos-native-x64/${f}: SHA-256 ${got} does not match its SHA256SUMS`);
+    }
+  }
+  const names = nativeBundles().map((b) => path.basename(b));
+  if (names.some((n) => /-arm64-unsigned\.(dmg|zip)$/.test(n)) && !names.some((n) => /-x64-unsigned\.(dmg|zip)$/.test(n)))
+    console.log('release: note: no Intel Mac app (dist/macos-native-x64/): run .github/workflows/build-native-mac.yml on the tag and unpack its artifact there');
+}
 // NAT-SEC2: every native bundle of this release is a RELEASE build: no lab / test file or marker, no test hook off
 // the allowlist, Electron's RunAsNode / NODE_OPTIONS / --inspect fuses off (scripts/release-no-test-hooks.mjs; a
 // setup.exe is vouched for by the packager's receipt, or innounp). The shipped sources are checked in any case.

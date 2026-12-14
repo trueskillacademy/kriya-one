@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   isOnnxInstalled,
-  ONNX_ENGINE_VERSION,
+  onnxEngineVersion,
   onnxNodeModulesDir,
   voiceEngineRoot,
 } from '../voiceengineinstall.ts';
@@ -21,14 +21,14 @@ import type {
 } from '../voicehost.ts';
 
 // Stage 2A Default Native Voice Backend: spawns server/voicedaemon/server.ts on bundled Node 24
-// with NODE_PATH pointing at ~/Kriya/engine/voice/v1.31.1/node_modules and per-launch KRIYA_VOICE_TOKEN.
+// with NODE_PATH pointing at ~/Kriya/engine/voice/v1.31.1/node_modules (v1.19.2 on Intel Macs) and per-launch KRIYA_VOICE_TOKEN.
 
 const DAEMON_ENTRY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'voicedaemon', 'server.ts');
 
 export class OnnxVoiceBackend implements VoiceBackend {
   readonly id = 'onnx' as const;
   readonly label = 'ONNX Runtime';
-  readonly version = ONNX_ENGINE_VERSION;
+  readonly version = onnxEngineVersion();
 
   private proc: ChildProcess | null = null;
   private baseUrl = '';
@@ -71,7 +71,7 @@ export class OnnxVoiceBackend implements VoiceBackend {
     if (this.isRunning()) return;
     const engineRoot = opts.engineRoot || voiceEngineRoot();
     if (!this.isInstalled(engineRoot)) {
-      throw new Error(`ONNX Runtime voice engine (${ONNX_ENGINE_VERSION}) is not installed in ${engineRoot}`);
+      throw new Error(`ONNX Runtime voice engine (${this.version}) is not installed in ${engineRoot}`);
     }
 
     const token = crypto.randomBytes(24).toString('hex');

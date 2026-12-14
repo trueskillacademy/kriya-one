@@ -1,0 +1,147 @@
+# NAT-MACX64 · Kriya One for Intel Macs, built on GitHub's macos-15-intel runner: the x86_64 app for macOS 12 Monterey
+# and later (Electron 43 + Node.js 22 LTS, the last built for macOS 12). This is the only GitHub build: the Apple
+# silicon app is built as before, off GitHub.
+#
+# Build only: no test suite, no secrets, no signing, no publishing, no release. The packager's own checks run on the
+# runner: the bundle layout, the Electron fuses (release-no-test-hooks), the package check (the bundle's server started
+# on its own, every route of scripts/package-manifest.json) and, for x64, the Mach-O check (every binary x86_64 and
+# built for macOS <= 12.0). Then the native voice engine smoke (NAT-MACX64-ONNX): the Intel Mac ONNX Runtime
+# (onnxruntime-node 1.19.2) is installed as the app installs it, Mach-O checked (<= 12.0), and run under the bundled
+# Node 22: Kitten TTS nano speaks, Parakeet 110M and Moonshine tiny transcribe, Silero VAD scores, with timings.
+# The unsigned .dmg / .zip / SHA256SUMS are kept as a workflow artifact for 14 days.
+#
+# Runs on a push to a build/** branch or a release tag (v*), or by hand for any ref (a release tag or branch).
+name: Build macOS Native (Unsigned .dmg)
+
+on:
+  push:
+    branches:
+      - 'build/**'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag, branch or commit to build (empty: the ref this runs on)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-native-mac-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mac:
+    name: ${{ matrix.runner }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x64
+    env:
+      OUT: dist/macos-native-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Package Kriya One.app (${{ matrix.arch }}) + .dmg + .zip + SHA256SUMS, with the package check
+        run: bash scripts/package-macos-native.sh --arch '${{ matrix.arch }}' --out "$OUT" 2>&1 | tee "$RUNNER_TEMP/package.log"
+
+      - name: Check the artifacts (checksums, architecture, minimum macOS, signature, disk image)
+        run: |
+          set -euo pipefail
+          cd "$OUT"
+          {
+            echo "## Kriya One macOS ${{ matrix.arch }} (${{ matrix.runner }}, $(sw_vers -productVersion), $(uname -m))"
+            echo; echo '### SHA256SUMS'; cat SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
+            APP='Kriya One.app'
+            echo; echo '### Info.plist'
+            for k in CFBundleShortVersionString LSMinimumSystemVersion; do echo "$k: $(/usr/libexec/PlistBuddy -c "Print :$k" "$APP/Contents/Info.plist")"; done
+            echo; echo '### Binaries'
+            for b in "$APP/Contents/MacOS/KriyaOne" "$APP/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" "$APP/Contents/Resources/node/bin/node"; do
+              file "$b"; lipo -info "$b"
+              otool -l "$b" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print "  minos " $2; exit}'
+            done
+            echo "bundled Node.js: $("$APP/Contents/Resources/node/bin/node" -v 2>&1 || echo 'does not run on this runner')"
+            echo; echo '### Mach-O check'
+            node "$GITHUB_WORKSPACE/scripts/macho-check.mjs" --arch '${{ matrix.arch }}' --min "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" "$APP" || echo '(report only for arm64)'
+            echo; echo '### codesign'
+            codesign --verify --deep --strict "$APP"
+            echo 'ad-hoc signature verifies'
+            echo; echo '### hdiutil verify'
+            hdiutil verify Kriya-One-*-'${{ matrix.arch }}'-unsigned.dmg 2>&1 | tail -n 2
+            echo; echo '### Package check'
+            cat package-check-release/package-check.md
+          } 2>&1 | tee "build-check-${{ matrix.arch }}.md"
+          if [ '${{ matrix.arch }}' = x64 ]; then
+            test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' 'Kriya One.app/Contents/Info.plist')" = 12.0
+            lipo -info 'Kriya One.app/Contents/MacOS/KriyaOne' | grep -q 'architecture: x86_64'
+            node "$GITHUB_WORKSPACE/scripts/macho-check.mjs" --arch x64 --min 12.0 'Kriya One.app'
+          fi
+
+      - name: Start the desktop shell for 20 s (it must still be running; first launch shows the mode picker)
+        continue-on-error: true
+        run: |
+          set -u
+          APP="$OUT/Kriya One.app"
+          LOG="$OUT/shell-smoke-${{ matrix.arch }}.log"
+          KRIYA_DESKTOP_NO_TRAY=1 "$APP/Contents/MacOS/KriyaOne" >"$LOG" 2>&1 &
+          PID=$!
+          sleep 20
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "the desktop shell is running after 20 s (pid $PID)" | tee -a "$LOG"
+            kill "$PID"; sleep 2; kill -9 "$PID" 2>/dev/null || true
+          else
+            wait "$PID"; echo "the desktop shell exited early (status $?)" | tee -a "$LOG"; cat "$LOG"; exit 1
+          fi
+
+      - name: Voice engine smoke (Intel Mac ONNX Runtime under the bundled Node 22)
+        if: matrix.arch == 'x64'
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/voice-engine-smoke.mjs ]; then echo 'this ref has no voice engine smoke (before NAT-MACX64-ONNX): skipped' | tee "$OUT/voice-smoke-x64.md"; exit 0; fi
+          NODE22="$OUT/Kriya One.app/Contents/Resources/node/bin/node"
+          SMOKE="$RUNNER_TEMP/voice-smoke"
+          rm -rf "$SMOKE"; mkdir -p "$SMOKE"
+          {
+            echo "## Voice engine smoke ($(sw_vers -productVersion), $(uname -m), $(sysctl -n machdep.cpu.brand_string), bundled Node $("$NODE22" -v))"
+            "$NODE22" scripts/voice-engine-smoke.mjs --dir "$SMOKE" --out "$OUT/voice-smoke-x64.json" --wav "$OUT/voice-smoke-x64.wav" \
+              --tts kitten-nano,supertonic-3 --asr parakeet-110m,moonshine-tiny
+            echo; echo '### Mach-O check of the installed engine (x86_64, macOS <= 12.0)'
+            node scripts/macho-check.mjs --arch x64 --min 12.0 "$SMOKE/engine/voice"
+            for f in "$SMOKE"/engine/voice/*/node_modules/onnxruntime-node/bin/*/darwin/x64/*; do
+              echo "$(basename "$f"): $(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print "minos " $2; exit}')"
+            done
+          } 2>&1 | tee "$OUT/voice-smoke-x64.md"
+
+      - name: Upload the unsigned app, checksums and check logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: kriya-one-macos-${{ matrix.arch }}-unsigned
+          path: |
+            ${{ env.OUT }}/Kriya-One-*-${{ matrix.arch }}-unsigned.dmg
+            ${{ env.OUT }}/Kriya-One-*-${{ matrix.arch }}-unsigned.zip
+            ${{ env.OUT }}/SHA256SUMS
+            ${{ env.OUT }}/build-check-${{ matrix.arch }}.md
+            ${{ env.OUT }}/shell-smoke-${{ matrix.arch }}.log
+            ${{ env.OUT }}/package-check-release/package-check.md
+            ${{ env.OUT }}/voice-smoke-x64.*
+          retention-days: 14
+          if-no-files-found: error

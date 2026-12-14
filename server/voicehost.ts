@@ -10,7 +10,7 @@ import { ASR_MODELS, TTS_MODELS } from '../web/browservoicelib.js';
 import { VoiceBenchmark } from './voicebench.ts';
 import { hardwareFromCaps } from './voicehw.ts';
 import { detectProfile, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
-import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, onnxEngineVersion, voiceEngineRoot, VoiceEngineInstallError, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
@@ -425,6 +425,8 @@ export interface VoiceHostOptions {
   probeCpu?: () => CpuFeatures;
   /** NAT-VOX3: where the native engine's crashes are counted (default <home>/.one/voice-native-crashes.json). */
   crashFile?: () => string;
+  /** NAT-MACX64-ONNX: where "the engine has no build for this computer" is kept (default <home>/.one/voice-native-unavailable.json). */
+  unavailableFile?: () => string;
   /** NAT-VOX2: the hardware probe + micro-benchmark behind 'auto' (tests inject one). */
   benchmark?: VoiceBenchmark;
 }
@@ -434,7 +436,8 @@ export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'rea
 
 /** NAT-VOX3: why the native voice engine is not started on this computer. */
 export interface NativeVoiceBlock {
-  why: 'no-avx' | 'crashed';
+  /** no-engine (NAT-MACX64-ONNX): the engine's install said it has no build for this computer (HTTP 409). */
+  why: 'no-avx' | 'crashed' | 'no-engine';
   /** The processor, short ("Intel Celeron J1900"), '' when unknown. */
   cpu: string;
   /** What Settings and the setup's voice step say. */
@@ -643,6 +646,8 @@ export interface NativeVoiceAutoSetupStatus {
   error?: VoiceSetupError;
   /** How many runs ended in an error (a network error is tried again at the next start, up to AUTO_SETUP_MAX_TRIES). */
   tries?: number;
+  /** NAT-MACX64-ONNX: the ONNX engine version this run installed or tried (an error from another version is retried). */
+  engineVersion?: string;
   startedAt?: string;
   finishedAt?: string;
 }
@@ -825,7 +830,47 @@ export class VoiceHost {
         message: `The native voice engine crashed twice on this computer (${exit}): voice runs in this window instead (in-browser voice). Settings → Voice → retry the setup to try it again.`,
       };
     }
+    const u = this.readUnavailable();
+    if (u) {
+      return {
+        why: 'no-engine',
+        cpu: name,
+        message: `The native voice engine can't be installed on this computer (${u.reason}): voice runs in this window instead (in-browser voice). Settings → Voice → retry the setup to try it again.`,
+      };
+    }
     return null;
+  }
+
+  // ---------------------------------------------------------------- NAT-MACX64-ONNX: no engine build for this computer
+
+  private unavailableFile(): string {
+    return this.opts.unavailableFile?.() ?? path.join(paths.home, '.one', 'voice-native-unavailable.json');
+  }
+
+  /** The saved "no engine build here", only while it is about the engine version this Kriya installs (an update retries). */
+  private readUnavailable(): { reason: string; version: string } | null {
+    try {
+      const r = JSON.parse(fs.readFileSync(this.unavailableFile(), 'utf8'));
+      if (typeof r?.reason !== 'string' || r.version !== onnxEngineVersion()) return null;
+      return { reason: r.reason, version: r.version };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The engine's install said it has no build for this computer: voice moves to the window, with that reason. */
+  noteEngineUnavailable(reason: string): void {
+    try {
+      fs.mkdirSync(path.dirname(this.unavailableFile()), { recursive: true, mode: 0o700 });
+      const rec = { version: onnxEngineVersion(), platform: process.platform, arch: process.arch, reason, at: new Date().toISOString() };
+      fs.writeFileSync(this.unavailableFile(), JSON.stringify(rec, null, 2) + '\n', { mode: 0o600 });
+    } catch {}
+  }
+
+  clearEngineUnavailable(): void {
+    try {
+      fs.rmSync(this.unavailableFile(), { force: true });
+    } catch {}
   }
 
   private blockedBootstrap(blk: NativeVoiceBlock, models: { asr: string; tts: string }): VoiceBootstrapStatus {
@@ -838,7 +883,11 @@ export class VoiceHost {
       steps: {
         engine: { status: 'done', label: 'How voice runs here', detail: blk.message },
         models: { status: 'done', label: 'Voice models', detail: 'This window downloads them the first time you talk' },
-        test: { status: 'done', label: 'Native voice engine', detail: blk.why === 'no-avx' ? 'Not used: it needs a processor with AVX' : 'Not started again after two crashes' },
+        test: {
+          status: 'done',
+          label: 'Native voice engine',
+          detail: blk.why === 'no-avx' ? 'Not used: it needs a processor with AVX' : blk.why === 'no-engine' ? 'Not installed: no build for this computer' : 'Not started again after two crashes',
+        },
       },
     };
   }
@@ -1355,6 +1404,7 @@ export class VoiceHost {
         ...(raw.selfTest && typeof raw.selfTest === 'object' && typeof raw.selfTest.ok === 'boolean' ? { selfTest: raw.selfTest } : {}),
         ...(raw.error && typeof raw.error === 'object' && typeof raw.error.message === 'string' ? { error: raw.error } : {}),
         ...(Number.isInteger(raw.tries) && (raw.tries as number) > 0 ? { tries: raw.tries } : {}),
+        ...(typeof raw.engineVersion === 'string' ? { engineVersion: raw.engineVersion } : {}),
         ...(typeof raw.startedAt === 'string' ? { startedAt: raw.startedAt } : {}),
         ...(typeof raw.finishedAt === 'string' ? { finishedAt: raw.finishedAt } : {}),
       };
@@ -1522,7 +1572,10 @@ export class VoiceHost {
 
     // NAT-VOX3: no native engine (nor its 185 MB download) on a processor without AVX, nor after two native crashes
     // (oldwindows: 0xC0000005 at two starts). Retrying in Settings (force) forgets the crashes, never the processor.
-    if (opts.force) this.clearNativeCrashes();
+    if (opts.force) {
+      this.clearNativeCrashes();
+      this.clearEngineUnavailable();
+    }
     const blocked = this.nativeBlock();
     if (blocked) {
       this.autoSetupLooked = true;
@@ -1534,11 +1587,16 @@ export class VoiceHost {
     const savedBefore = this.readPersistedAutoSetup(stateFile);
     // NAT-VOX1: a setup that failed on a network error (oldwindows: "fetch failed") is tried again once per server
     // start, AUTO_SETUP_MAX_TRIES runs in all, instead of showing the old error for ever. Within one run: no retry spam.
+    // NAT-MACX64-ONNX: an engine install that failed for an engine version this Kriya no longer installs (Intel Macs:
+    // "onnxruntime-node@v1.31.1 has no prebuilt binary for darwin/x64" before 1.19.2) is run again, once.
+    const engineChanged =
+      firstLook && savedBefore?.state === 'error' && savedBefore.error?.stage === 'engine' && savedBefore.engineVersion !== onnxEngineVersion();
     const retryNow =
-      firstLook &&
-      savedBefore?.state === 'error' &&
-      (savedBefore.tries ?? 1) < AUTO_SETUP_MAX_TRIES &&
-      (savedBefore.error ? savedBefore.error.retryable : RETRYABLE_RE.test(savedBefore.note ?? ''));
+      engineChanged ||
+      (firstLook &&
+        savedBefore?.state === 'error' &&
+        (savedBefore.tries ?? 1) < AUTO_SETUP_MAX_TRIES &&
+        (savedBefore.error ? savedBefore.error.retryable : RETRYABLE_RE.test(savedBefore.note ?? '')));
     if (retryNow) console.log(`voice setup: the last try failed (${savedBefore!.note}); trying again (${(savedBefore!.tries ?? 1) + 1}/${AUTO_SETUP_MAX_TRIES})`);
     if (!opts.force && !retryNow) {
       const saved = savedBefore;
@@ -2011,13 +2069,14 @@ export class VoiceHost {
         });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
         this.clearNativeCrashes();
+        this.clearEngineUnavailable();
         console.log(`voice setup: ready (${label}, ${activeAsr} & ${activeTts})`);
         return { ...done };
       } catch (err) {
         const finishedAt = new Date().toISOString();
         const errMsg = (err as Error)?.message || String(err);
         const error = setupError(stage, err, stageModel);
-        const tries = (retryNow || opts.force ? (savedBefore?.state === 'error' ? (savedBefore.tries ?? 1) : 0) : 0) + 1;
+        const tries = (!engineChanged && (retryNow || opts.force) ? (savedBefore?.state === 'error' ? (savedBefore.tries ?? 1) : 0) : 0) + 1;
         // NAT-VOX1: the exact error in server.log, not only in voice-autosetup.json (whose note was "fetch failed").
         console.error(
           `voice setup: failed while ${stage === 'engine' ? 'installing the engine' : stage === 'models' ? `preparing ${stageModel ?? 'the models'}` : 'testing'}: ${errMsg}` +
@@ -2033,6 +2092,8 @@ export class VoiceHost {
           steps.engine.status = 'error';
           steps.engine.detail = errMsg;
         }
+        // NAT-MACX64-ONNX: the engine has no build for this computer (409): voice moves to the window, not "attention needed".
+        if (stage === 'engine' && err instanceof VoiceEngineInstallError && err.status === 409) this.noteEngineUnavailable(errMsg);
         // NAT-VOX3: that was the native engine's second crash here: voice moves to the window now, not "paused".
         const nowBlocked = this.nativeBlock();
         if (nowBlocked) return this.finishBlocked(stateFile, nowBlocked, startedAt);
@@ -2045,6 +2106,7 @@ export class VoiceHost {
           note: errMsg,
           error,
           tries,
+          engineVersion: onnxEngineVersion(),
           startedAt,
           finishedAt,
         };

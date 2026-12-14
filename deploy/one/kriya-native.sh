@@ -89,8 +89,34 @@ expand_home() {
   esac
 }
 
-NODE_VERSION="${KRIYA_NODE_VERSION:-24.24.0}"
 NODE_DIST_URL="${KRIYA_NODE_DIST_URL:-https://nodejs.org/dist}"
+
+# NAT-MACX64: Node.js 24's darwin-x64 build needs macOS 13.5 (its Mach-O minos); an Intel Mac below 13.5 (macOS 12
+# Monterey on a 2017 MacBook Air) gets Node.js 22 LTS instead, the same build the Intel Mac app bundles (built for
+# macOS 11.0). The server runs on Node >= 22.6.
+NODE_LTS22=22.24.0
+old_intel_mac() {
+  [ "$OS_NAME" = Darwin ] || return 1
+  case "${KRIYA_NATIVE_ARCH:-$(uname -m)}" in x86_64|amd64) ;; *) return 1 ;; esac
+  _mv="${KRIYA_MACOS_VERSION:-$(sw_vers -productVersion 2>/dev/null || true)}"
+  _mj=${_mv%%.*}
+  _mr=${_mv#*.}
+  [ "$_mr" != "$_mv" ] || _mr=0
+  _mn=${_mr%%.*}
+  case "$_mj" in ''|*[!0-9]*) return 1 ;; esac
+  case "$_mn" in ''|*[!0-9]*) _mn=0 ;; esac
+  [ "$_mj" -lt 13 ] || { [ "$_mj" -eq 13 ] && [ "$_mn" -lt 5 ]; }
+}
+if old_intel_mac; then NODE_DEFAULT=$NODE_LTS22 NODE_MIN_MAJOR=22; else NODE_DEFAULT=24.24.0 NODE_MIN_MAJOR=24; fi
+NODE_VERSION="${KRIYA_NODE_VERSION:-$NODE_DEFAULT}"
+# Pinned SHA-256s (as scripts/package-macos-native.sh pins the bundle's): the download must match the pin AND
+# nodejs.org's SHASUMS256.txt. Archives without a pin are checked against SHASUMS256.txt only.
+node_pin() {
+  case "$1" in
+    node-v22.24.0-darwin-x64.tar.gz) echo c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741 ;;
+    *) echo '' ;;
+  esac
+}
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -151,7 +177,7 @@ prefer_local_node() {
   fi
   if [ -x "$KDIR/engine/node/bin/node" ]; then
     _eng_maj=$(node_major_of "$KDIR/engine/node/bin/node")
-    if [ "$_eng_maj" -ge 24 ]; then
+    if [ "$_eng_maj" -ge "$NODE_MIN_MAJOR" ]; then
       prepend_path_dir "$KDIR/engine/node/bin"
       return 0
     fi
@@ -159,26 +185,27 @@ prefer_local_node() {
   return 1
 }
 
-# Ensure a standalone Node.js 24 binary is on PATH (zero Homebrew, zero apt, zero sudo):
+# Ensure a standalone Node.js 24 binary is on PATH (zero Homebrew, zero apt, zero sudo); Node.js 22 LTS on an Intel
+# Mac below macOS 13.5 (NODE_MIN_MAJOR 22, see old_intel_mac):
 #   1. Explicit KRIYA_NODE_BIN (supports caller-forced Node 22.6..22.17)
 #   2. Bundled $APP_ROOT/../node/bin/node (inside Kriya One.app)
-#   3. Private $KDIR/engine/node/bin/node (>= 24)
-#   4. Existing system node (>= 24)
-#   5. Auto-download & SHA-256-verify official standalone Node.js 24 tarball into $KDIR/engine/node/
+#   3. Private $KDIR/engine/node/bin/node (>= NODE_MIN_MAJOR)
+#   4. Existing system node (>= NODE_MIN_MAJOR)
+#   5. Auto-download & SHA-256-verify official standalone Node.js tarball (NODE_VERSION) into $KDIR/engine/node/
 ensure_node() {
   if prefer_local_node; then
     return 0
   fi
   if command -v node >/dev/null 2>&1; then
     _sys_maj=$(node_major_of "$(command -v node)")
-    if [ "$_sys_maj" -ge 24 ]; then
+    if [ "$_sys_maj" -ge "$NODE_MIN_MAJOR" ]; then
       return 0
     fi
     if [ "${KRIYA_NO_NODE_DOWNLOAD:-0}" = 1 ]; then
       return 0
     fi
   elif [ "${KRIYA_NO_NODE_DOWNLOAD:-0}" = 1 ]; then
-    die "Node.js >= 24 is required (auto-download disabled via KRIYA_NO_NODE_DOWNLOAD=1)"
+    die "Node.js >= $NODE_MIN_MAJOR is required (auto-download disabled via KRIYA_NO_NODE_DOWNLOAD=1)"
   fi
 
   case "$OS_NAME" in
@@ -219,7 +246,12 @@ ensure_node() {
     rm -rf "$_tmp_dir"
     die "SHA-256 mismatch for $_tgz: expected $_expected, got $_actual"
   fi
-  warn "verified Node.js SHA-256: $_actual"
+  _pinned=$(node_pin "$_tgz")
+  if [ -n "$_pinned" ] && [ "$_actual" != "$_pinned" ]; then
+    rm -rf "$_tmp_dir"
+    die "SHA-256 of $_tgz is not Kriya's pinned one: expected $_pinned, got $_actual"
+  fi
+  warn "verified Node.js SHA-256: $_actual${_pinned:+ (pinned)}"
 
   _inner="node-v${_ver}-${_os_tag}-${_arch_tag}"
   mkdir -p "$_tmp_dir/stage/bin"
