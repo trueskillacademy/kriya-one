@@ -80,7 +80,7 @@ jobs:
           pwsh @argsList
           if ($LASTEXITCODE) { exit 1 }
 
-      - name: Upload unsigned Windows installer & checksums
+      - name: Upload unsigned Windows installer, checksums, the no-test-hooks receipt and the package check
         uses: actions/upload-artifact@v4
         with:
           name: kriya-one-windows-native-unsigned
@@ -88,5 +88,7 @@ jobs:
             dist/windows-native/KriyaOne-Setup-*-x64-unsigned.exe
             dist/windows-native/kriya-win-guard-windows-amd64.exe
             dist/windows-native/SHA256SUMS
+            dist/windows-native/KriyaOne-Setup-*-x64-unsigned.exe.no-test-hooks.json
+            dist/windows-native/package-check-*/package-check.md
           retention-days: 14
           if-no-files-found: error
