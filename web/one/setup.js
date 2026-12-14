@@ -5,11 +5,12 @@
 // - Container mode: classic 5-step flow (Password -> Name & brand + Theme -> Engine -> Voice -> Done) preserved
 //   100% backward-compatible with all existing container setup tests.
 import { HEADLINE, SUBLINE } from '../help/tagline.js';
+import { getDownload, liveDownloadSlot } from '../downloads.js';
 import { patch } from '../kit/live.js';
 import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { deskArt, tour } from '../kit/tour.js';
-import { api } from './core.js';
+import { api, panelCall } from './core.js';
 import { load, pending, reload, render, S, setStep, step } from './state.js';
 import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
 import { themePicker } from './cards/appearance.js';
@@ -289,8 +290,13 @@ function renderNativeFinishingStep(initial = null) {
     'Skip for now — finish in background',
   );
   const $foot = h('div', { class: 'ns-skip-row' }, $skip);
+  const $voiceDl = liveDownloadSlot({
+    match: (d) => d.kind === 'voice-model' || d.kind === 'voice-engine',
+    call: panelCall,
+    dataKey: 'dl-setup-voice',
+  });
 
-  $card.replaceChildren($title, $sub, $steps, $progWrap, $doneBanner, $errBox, $foot);
+  $card.replaceChildren($title, $sub, $steps, $voiceDl, $progWrap, $doneBanner, $errBox, $foot);
   $wrap.replaceChildren(
     h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
     h('div', { class: 'ns-show' }, showcaseCard(), $card),
@@ -466,6 +472,14 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
   const $card = h('div', { class: compact ? 'ns-subcard' : 'ns-provider', 'data-provider': id });
   const $flow = h('div', { class: 'ns-flow' });
   const $m = msg();
+  const $dlSlot = liveDownloadSlot({
+    id: `engine:${id}`,
+    call: panelCall,
+    onRetry: () => startSignIn(wantMethod),
+    onDone: () => void poll(),
+    compact: true,
+    dataKey: `dl-setup-${id}`,
+  });
 
   let state = { status: 'idle', signedIn: info().signedIn === true, cli: info().cli ?? null };
   let wantAutoStart = false;
@@ -576,15 +590,17 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
     if (v.signedIn) {
       parts.push(h('div', { class: 'ns-detected-pill', 'data-provider-ready': id }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), `${meta.name} is signed in — ready to go`));
     } else if (wantAutoStart && isPreparing(v)) {
-      parts.push(
-        h(
-          'div',
-          { class: 'ns-prep', role: 'status', 'data-preparing': id },
-          h('p', { class: 'small' }, h('b', {}, `Preparing ${meta.name}…`)),
-          h('div', { class: 'ns-bar', 'aria-hidden': 'true' }, h('i', {})),
-          h('p', { class: 'muted small' }, 'This happens once and only takes a moment.'),
-        ),
-      );
+      if (!getDownload(`engine:${id}`)) {
+        parts.push(
+          h(
+            'div',
+            { class: 'ns-prep', role: 'status', 'data-preparing': id },
+            h('p', { class: 'small' }, h('b', {}, `Preparing ${meta.name}…`)),
+            h('div', { class: 'ns-bar', 'aria-hidden': 'true' }, h('i', {})),
+            h('p', { class: 'muted small' }, 'This happens once and only takes a moment.'),
+          ),
+        );
+      }
     } else if (v.status === 'waiting-code') {
       const $codeInput = h('input', { name: `${id}-code`, 'data-transient': '', autocomplete: 'off', placeholder: 'Paste your sign-in code here', 'aria-label': `${meta.name} sign-in code` });
       const $send = h('button', { class: 'primary', type: 'submit' }, 'Finish sign-in');
@@ -651,6 +667,7 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
   $card.replaceChildren(
     h(compact ? 'h4' : 'h3', {}, meta.name),
     h('p', { class: 'ns-desc' }, meta.desc),
+    $dlSlot,
     $flow,
   );
   draw(state);

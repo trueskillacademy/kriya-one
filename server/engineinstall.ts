@@ -2,11 +2,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGY_AUTH_ENV, AGY_VERSION, agyLatestLines, installLines } from './agyproto.ts';
+import { AGY_AUTH_ENV, AGY_HOST_DOWNLOADS, AGY_VERSION, agyLatestLines, installLines } from './agyproto.ts';
 import { CLAUDE_CODE_VERSION, compareVersions, parseVersion } from './claudecode.ts';
 import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
 import { fetchLatest, FLOORS, FOLLOW_LATEST, NPM_PACKAGES, type Latest, type LatestId } from './enginelatest.ts';
 import { config, paths } from './config.ts';
+import { downloads, type DownloadItem } from './downloads.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
@@ -69,7 +70,41 @@ export type CliStatus = {
   startedAt: string | null;
   error: string | null;
   attempts: number;
+  /** NAT-PROG1: live structured download progress (bytes, %, speed, ETA, classified failure). */
+  download?: DownloadItem | null;
 };
+
+// NAT-PROG1: what a download is expected to weigh, for the progress bar (agy's archive size is asked of its host).
+const MB = 1024 * 1024;
+const EST_DOWNLOAD_BYTES: Record<CliId, number> = {
+  agy: 290 * MB,
+  claude: 35 * MB,
+  codex: 45 * MB,
+  opencode: OPENCODE_SIZE.downloadMb * MB,
+  pi: PI_SIZE.downloadMb * MB,
+  qwen: QWEN_SIZE.downloadMb * MB,
+};
+const dlId = (id: CliId) => `engine:${id}`;
+const retryPath = (id: CliId) => (ON_DEMAND.includes(id) ? `/api/one/oss/harness/${id}/install` : `/api/one/engine/${id}/install`);
+
+/** The agy archive this install downloads: the vendor's latest (NAT-AGY-VER1), else the pin for this computer. */
+function agyDownloadUrl(latest?: Latest): string | null {
+  if (latest?.url) return latest.url;
+  const osKey = process.platform === 'darwin' ? 'darwin' : process.platform === 'linux' ? 'linux' : null;
+  const archKey = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : null;
+  if (!osKey || !archKey) return null;
+  return AGY_HOST_DOWNLOADS[`${osKey}/${archKey}` as keyof typeof AGY_HOST_DOWNLOADS]?.url ?? null;
+}
+
+async function probeContentLength(url: string, fetcher: typeof fetch): Promise<number | null> {
+  try {
+    const r = await fetcher(url, { method: 'HEAD', signal: AbortSignal.timeout(8_000), redirect: 'follow' });
+    const n = Number(r.headers.get('content-length') || 0);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
 
 type Spec = {
   label: string;
@@ -419,6 +454,7 @@ export function status(id: CliId): CliStatus {
     startedAt: s?.startedAt ?? null,
     error: s?.error ?? null,
     attempts: s?.attempts ?? 0,
+    download: downloads.get(dlId(id)),
   };
 }
 
@@ -458,15 +494,62 @@ const WIN_NPM_SPECS: Partial<Record<CliId, { pkg: string; extra?: string[] }>> =
   qwen: { pkg: QWEN_PACKAGE, extra: ['--omit=optional'] },
 };
 
-function runScript(id: CliId, latest?: Latest): Promise<{ code: number; tail: string }> {
+function runScript(id: CliId, latest?: Latest, totalBytes: number = EST_DOWNLOAD_BYTES[id]): Promise<{ code: number; tail: string }> {
   fs.mkdirSync(path.dirname(logFile(id)), { recursive: true, mode: 0o700 });
   const log = fs.createWriteStream(logFile(id), { flags: 'a', mode: 0o600 });
   log.write(`\n[${new Date().toISOString()}] installing ${SPECS[id].label} ${latest?.version ?? SPECS[id].want}${latest ? ` (the vendor's latest, ${latest.source})` : ''}\n`);
-  const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  // NAT-PROG1: agy's archive goes into a folder of ours (AGY_DL_TMP), so its size can be read while it downloads.
+  const agyTmp = id === 'agy' && process.platform !== 'win32' ? fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-agy-dl-')) : null;
+  const env: Record<string, string> = {
+    ...scrubbedEnv(),
+    PATH: enrichedPath(),
+    HOME: home(),
+    NPM_CONFIG_PREFIX: npmPrefix(),
+    DISABLE_AUTOUPDATER: '1',
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    ...(agyTmp ? { AGY_DL_TMP: agyTmp } : {}),
+  };
   const cwd = fs.existsSync(home()) ? home() : process.platform === 'win32' ? os.tmpdir() : '/';
+  let fetchCount = 0;
+  let agyPoll: NodeJS.Timeout | null = null;
+  const stopPoll = () => {
+    if (agyPoll) {
+      clearInterval(agyPoll);
+      agyPoll = null;
+    }
+    if (agyTmp) {
+      try {
+        fs.rmSync(agyTmp, { recursive: true, force: true });
+      } catch {}
+    }
+  };
+  if (agyTmp) {
+    const tgz = path.join(agyTmp, 'agy.tgz');
+    agyPoll = setInterval(() => {
+      try {
+        const size = fs.statSync(tgz).size;
+        if (size > 0) downloads.progress(dlId(id), Math.min(size, totalBytes), totalBytes, `Downloading ${SPECS[id].label}…`);
+      } catch {}
+    }, 250);
+    agyPoll.unref?.();
+  }
+  // npm's fetches ("npm http fetch GET 200 https://registry.npmjs.org/… 812ms"): the package it is on, and an estimate.
+  const onLine = (l: string) => {
+    const f = /npm http fetch GET (\d+) (\S+)/.exec(l);
+    const shown = f ? `Downloading ${decodeURIComponent(f[2]!.replace(/^https:\/\/[^/]+\//, '').replace(/\/-\/.*$/, ''))}` : /^npm (warn|notice)/i.test(l) ? null : l.slice(0, 200);
+    if (f) {
+      fetchCount++;
+      const frac = Math.min(0.92, 1 - Math.exp(-fetchCount / 14));
+      downloads.progress(dlId(id), Math.round(totalBytes * frac), totalBytes, shown ?? undefined);
+    } else if (/sha512|unpack|extract|checked against/i.test(l)) {
+      downloads.step(dlId(id), 'installing', l.slice(0, 120));
+    }
+    if (shown) set(id, { progress: shown });
+  };
   if (process.platform === 'win32') {
     const winNpm = WIN_NPM_SPECS[id];
     if (!winNpm) {
+      stopPoll();
       log.end('[unsupported on win32]\n');
       return Promise.resolve({ code: 1, tail: `${SPECS[id].label} has no automated Windows installer yet (Linux and macOS arm64/x64 builds are supported)` });
     }
@@ -481,17 +564,16 @@ function runScript(id: CliId, latest?: Latest): Promise<{ code: number; tail: st
         for (const l of String(d).split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
           lines.push(l);
           if (lines.length > 40) lines.shift();
-          const f = /npm http fetch GET (\d+) (\S+)/.exec(l);
-          const shown = f ? `Downloading ${decodeURIComponent(f[2]!.replace(/^https:\/\/[^/]+\//, '').replace(/\/-\/.*$/, ''))}` : /^npm (warn|notice)/i.test(l) ? null : l.slice(0, 200);
-          if (shown) set(id, { progress: shown });
+          onLine(l);
         }
       };
       p.stdout!.on('data', take);
       p.stderr!.on('data', take);
       const t = setTimeout(() => p.kill('SIGKILL'), 15 * 60_000);
-      p.on('error', (e) => (clearTimeout(t), log.end(), resolve({ code: 127, tail: e.message })));
+      p.on('error', (e) => (clearTimeout(t), stopPoll(), log.end(), resolve({ code: 127, tail: e.message })));
       p.on('close', (code) => {
         clearTimeout(t);
+        stopPoll();
         if (code === 0 && id === 'qwen') {
           const nm = path.join(npmPrefix(), 'node_modules', QWEN_NPM, 'node_modules');
           for (const drop of QWEN_PRUNE) {
@@ -514,17 +596,14 @@ function runScript(id: CliId, latest?: Latest): Promise<{ code: number; tail: st
       for (const l of String(d).split('\n').map((x) => x.trim()).filter(Boolean)) {
         lines.push(l);
         if (lines.length > 40) lines.shift();
-        // npm's fetches ("npm http fetch GET 200 https://registry.npmjs.org/… 812ms"): the package it is on.
-        const f = /npm http fetch GET (\d+) (\S+)/.exec(l);
-        const shown = f ? `Downloading ${decodeURIComponent(f[2]!.replace(/^https:\/\/[^/]+\//, '').replace(/\/-\/.*$/, ''))}` : /^npm (warn|notice)/i.test(l) ? null : l.slice(0, 200);
-        if (shown) set(id, { progress: shown });
+        onLine(l);
       }
     };
     p.stdout.on('data', take);
     p.stderr.on('data', take);
     const t = setTimeout(() => p.kill('SIGKILL'), 15 * 60_000);
-    p.on('error', (e) => (clearTimeout(t), log.end(), resolve({ code: 127, tail: e.message })));
-    p.on('close', (code) => (clearTimeout(t), log.end(`[exit ${code}]\n`), resolve({ code: code ?? 1, tail: lines.slice(-5).join('\n') })));
+    p.on('error', (e) => (clearTimeout(t), stopPoll(), log.end(), resolve({ code: 127, tail: e.message })));
+    p.on('close', (code) => (clearTimeout(t), stopPoll(), log.end(`[exit ${code}]\n`), resolve({ code: code ?? 1, tail: lines.slice(-5).join('\n') })));
   });
 }
 
@@ -666,13 +745,16 @@ export function install(id: CliId, why = 'asked', o: { update?: boolean } = {}):
     set(id, { state: 'installing', progress: `Checking that ${spec.host} can be reached…`, startedAt: new Date().toISOString(), error: null, note: null, attempts: 0 });
     const net = await reach(spec.host, _test.fetcher);
     const back = (patch: Partial<NonNullable<ReturnType<typeof st.get>>>) => (set(id, { ...patch, ...(before.state === 'installed' || before.state === 'outdated' ? { state: before.state } : {}) }), status(id));
+    const dlOpts = { kind: 'engine' as const, name: spec.label, bytesTotal: EST_DOWNLOAD_BYTES[id], retryTarget: retryPath(id) };
     if (!net.ok && net.tls) {
       console.error(`kriya-one: ${spec.label}: ${spec.host} answered with a certificate this computer doesn't trust (TLS proxy?)`);
+      downloads.fail(dlId(id), 'self-signed certificate in certificate chain', dlOpts);
       return back({ state: 'failed', progress: null, error: tlsTrustText(spec.host) });
     }
     if (!net.ok) {
       const error = `This Kriya One can't reach ${spec.host}, so ${spec.label} can't be downloaded. Kriya One doesn't include ${spec.label} (it is ${spec.licence.split(' (')[0].split(':')[0]}): it installs it the first time it's needed. Connect this machine to the internet and press Retry (it is also tried again at the next start).`;
       console.error(`kriya-one: ${spec.label}: offline (${spec.host} unreachable)`);
+      downloads.fail(dlId(id), `can't reach ${spec.host}`, dlOpts);
       return back({ state: 'offline', progress: null, error });
     }
     // The vendor's latest (NAT-AGY-VER1); the pin when its channel can't be read.
@@ -696,16 +778,28 @@ export function install(id: CliId, why = 'asked', o: { update?: boolean } = {}):
     const signedBefore = ownBefore ? (await signInStatus(id, spec.target())) === 0 : false;
     const kept = ownBefore && compareVersions(ownBefore, spec.want) >= 0 ? saveLastGood(id, ownBefore) : false;
     console.log(`kriya-one: installing ${spec.label} ${target} (${why}${latest ? `, the vendor's latest from ${latest.source === 'manifest' ? "Google's release manifest" : 'npm'}` : ''}) into ${spec.target()}${kept ? `; ${ownBefore} kept as the last known-good` : ''}`);
+    // NAT-PROG1: the download's progress (Settings → AI engines, Setup, the top bar).
+    let totalBytes = EST_DOWNLOAD_BYTES[id];
+    if (id === 'agy') {
+      const url = agyDownloadUrl(latest);
+      const probed = url ? await probeContentLength(url, _test.fetcher) : null;
+      if (probed) totalBytes = probed;
+    }
+    downloads.start(dlId(id), { ...dlOpts, name: `${spec.label} ${target}`, bytesTotal: totalBytes, step: `Downloading ${spec.label} ${target}…` });
     let last = '';
     for (let attempt = 1; attempt <= _test.tries; attempt++) {
-      set(id, { state: 'installing', attempts: attempt, progress: attempt > 1 ? `Trying again (${attempt}/${_test.tries})…` : `Downloading ${spec.label} ${target}…` });
-      const r = await runScript(id, latest);
+      const stepText = attempt > 1 ? `Trying again (${attempt}/${_test.tries})…` : `Downloading ${spec.label} ${target}…`;
+      downloads.step(dlId(id), 'downloading', stepText, { bytesDone: 0, bytesTotal: totalBytes });
+      set(id, { state: 'installing', attempts: attempt, progress: stepText });
+      const r = await runScript(id, latest, totalBytes);
+      if (r.code === 0) downloads.step(dlId(id), 'installing', `Checking ${spec.label} ${target} works…`);
       const sm = r.code === 0 ? await smoke(id, spec.target(), { expect: latest?.version, signedInBefore: signedBefore }) : null;
       if (sm?.ok) {
         recordVersion(id, { good: sm.version!, ...(ownBefore ? { previous: ownBefore } : {}) });
         chosen.delete(id);
         await probe(id);
         console.log(`kriya-one: ${spec.label} ${sm.version} installed and checked (${spec.target()})`);
+        downloads.done(dlId(id));
         set(id, { state: 'installed', progress: null, error: null, note: null });
         return status(id);
       }
@@ -718,6 +812,7 @@ export function install(id: CliId, why = 'asked', o: { update?: boolean } = {}):
       if (attempt < _test.tries) await new Promise((res) => setTimeout(res, _test.retryMs));
     }
     recordVersion(id, { failed: target, why: last.split('\n').pop()!.slice(0, 300) });
+    downloads.fail(dlId(id), /proxy/.test(last) ? 'self-signed certificate in certificate chain' : last);
     // Roll back to the last known-good copy (or leave the old one, which an install that failed early never replaced).
     if (kept && restoreLastGood(id)) {
       const now = await probe(id);

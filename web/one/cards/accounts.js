@@ -1,6 +1,7 @@
 // Kriya One → Settings → Accounts → GitHub (GH1, GH2: server/githubaccount.ts, docs/kriya-one/GITHUB.md).
 import { button, chip, confirm, statusDot } from '../../kit/kit.js';
-import { api } from '../core.js';
+import { liveDownloadSlot } from '../../downloads.js';
+import { api, panelCall } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { S } from '../state.js';
 import { authLink, busy, copyBtn, every, h, live, msg, say } from '../ui.js';
@@ -26,6 +27,13 @@ const scopeWords = (s) => s.map((x) => SCOPES[x] ?? x).join(' · ');
 export function githubCard() {
   const $card = h('div', { class: 'card', id: 'github' });
   const $m = msg();
+  const $ghDl = liveDownloadSlot({
+    id: 'tool:gh',
+    call: panelCall,
+    onDone: () => void refresh(true).catch(() => {}),
+    compact: true,
+    dataKey: 'dl-gh',
+  });
   let shown = '';
   let workflow = false;
   let machines = null;
@@ -189,7 +197,7 @@ export function githubCard() {
     const G = S.github;
     shown = JSON.stringify(G);
     const body = G.state === 'waiting' && G.pending ? waiting(G) : G.account ? signedIn(G) : signedOut(G);
-    patch($card, [...head(G), ...body, orgApp(G), hostMachines(), notes, $m]);
+    patch($card, [...head(G), $ghDl, ...body, orgApp(G), hostMachines(), notes, $m]);
   };
   S.github ??= { method: 'gh', org: null, state: 'signed-out', manageUrl: '' };
   draw();

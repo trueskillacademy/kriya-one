@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="/ui/vscodepicker.css">
 <link rel="stylesheet" href="/ui/shortcuts.css">
 <link rel="stylesheet" href="/ui/voiceonly.css">
+<link rel="stylesheet" href="/ui/downloads.css">
 </head>
 <!-- booting: nothing shows until the first render of the state (no empty frame, then a filled one). -->
 <body class="booting">
@@ -80,6 +81,15 @@
     <!-- k-follow: the list follows new messages only at the bottom; scrolled up, a "Jump to latest" pill shows (web/kit/live.js). -->
     <div class="k-follow messages-wrap"><div id="messages" class="messages"></div></div>
     <div id="thinking" class="thinking" hidden></div>
+    <!-- NAT-WSTRIP1: slim worker strip docked above the composer (web/app/worker-strip.js). -->
+    <div id="worker-strip" class="worker-strip" data-variant="icons" hidden role="region" aria-label="Background workers">
+      <div id="ws-list" class="ws-list" role="toolbar" aria-label="Active and recent workers"></div>
+      <button id="ws-more" type="button" class="ws-more" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="worker-overflow-popover"></button>
+      <button id="ws-all" type="button" class="ws-all-btn" title="Open full Workers view">
+        <span class="lbl">Workers</span>
+        <span data-icon="chevron-right"></span>
+      </button>
+    </div>
     <form id="composer" class="composer">
       <div id="attachments" class="attachments"></div>
       <div id="compose-note" class="compose-note" role="status" aria-live="polite" hidden></div>
@@ -112,6 +122,38 @@
 <div id="voice-overlay" class="voice-overlay" hidden></div>
 <div id="toast" class="toast" hidden role="status"></div>
 <div id="tv-line" class="tv-line" hidden aria-live="polite"></div>
+<!-- NAT-WSTRIP1: top-layer popovers for worker strip hover/focus/tap details and "+N" overflow list. -->
+<div id="worker-popover" class="ws-pop" popover="manual" role="dialog" aria-label="Worker status">
+  <div class="ws-pop-inner">
+    <div class="ws-pop-head">
+      <span id="ws-pop-ic" class="ws-pop-ic" aria-hidden="true"></span>
+      <span id="ws-pop-name" class="ws-pop-name"></span>
+      <span id="ws-pop-state" class="status-chip"></span>
+      <button id="ws-pop-close" type="button" class="ws-pop-close" aria-label="Close popover" title="Close (Esc)">
+        <span data-icon="x"></span>
+      </button>
+    </div>
+    <div class="ws-pop-meta">
+      <span id="ws-pop-engine" class="ws-pop-engine"></span>
+      <span id="ws-pop-machine" class="host-badge"></span>
+    </div>
+    <div id="ws-pop-summary" class="ws-pop-summary"></div>
+    <div class="ws-pop-foot">
+      <span id="ws-pop-timing"></span>
+      <button id="ws-pop-open" type="button" class="ws-pop-open">Open detail →</button>
+    </div>
+  </div>
+  <span class="ws-pop-arrow" aria-hidden="true"></span>
+</div>
+<div id="worker-overflow-popover" class="ws-ov-pop" popover="manual" role="dialog" aria-label="More workers">
+  <div class="ws-ov-head">
+    <span id="ws-ov-title">More workers</span>
+    <button id="ws-ov-close" type="button" class="ws-pop-close" aria-label="Close list">
+      <span data-icon="x"></span>
+    </button>
+  </div>
+  <div id="ws-ov-list" class="ws-ov-list"></div>
+</div>
 <script type="module" src="/ui/app.js"></script>
 </body>
 </html>

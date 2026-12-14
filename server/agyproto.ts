@@ -259,7 +259,7 @@ export function agyLatestLines(binDir: string, l: { url: string; sha512: string;
   const verify = `(if command -v sha512sum >/dev/null 2>&1; then echo ${shq(`${l.sha512}  `)}"$agy_t/agy.tgz" | sha512sum -c --quiet -; elif command -v shasum >/dev/null 2>&1; then echo ${shq(`${l.sha512}  `)}"$agy_t/agy.tgz" | shasum -a 512 -c - >/dev/null; else echo "Antigravity CLI: need sha512sum or shasum" >&2; false; fi) || { echo "Antigravity CLI ${l.version}: the download does not match the sha512 of Google's manifest: not installed" >&2; false; }`;
   return [
     `echo "Antigravity CLI ${l.version}: downloading from Google (its release manifest)…"`,
-    `agy_t=$(mktemp -d) && curl -fsSL ${proto}-o "$agy_t/agy.tgz" ${shq(l.url)} && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${shq(binDir)} && mv -f "$agy_t/antigravity" ${shq(binDir)}/agy && chmod 755 ${shq(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${shq(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]`,
+    `agy_t="\${AGY_DL_TMP:-$(mktemp -d)}" && mkdir -p "$agy_t" && curl -fsSL ${proto}-o "$agy_t/agy.tgz" ${shq(l.url)} && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${shq(binDir)} && mv -f "$agy_t/antigravity" ${shq(binDir)}/agy && chmod 755 ${shq(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${shq(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]`,
   ].join('\n');
 }
 
@@ -269,7 +269,7 @@ export function installLines(binDir: string, word = false): string {
   const verify = '(if command -v sha512sum >/dev/null 2>&1; then echo "$agy_s  $agy_t/agy.tgz" | sha512sum -c --quiet -; elif command -v shasum >/dev/null 2>&1; then echo "$agy_s  $agy_t/agy.tgz" | shasum -a 512 -c - >/dev/null; else echo "Antigravity CLI: need sha512sum or shasum" >&2; false; fi)';
   return [
     `case "$(uname -s)/$(uname -m)" in Linux/x86_64|Linux/amd64) agy_u=${sh(d['linux/amd64'].url)}; agy_s=${d['linux/amd64'].sha512};; Linux/aarch64|Linux/arm64) agy_u=${sh(d['linux/arm64'].url)}; agy_s=${d['linux/arm64'].sha512};; Darwin/x86_64|Darwin/amd64) agy_u=${sh(d['darwin/amd64'].url)}; agy_s=${d['darwin/amd64'].sha512};; Darwin/aarch64|Darwin/arm64) agy_u=${sh(d['darwin/arm64'].url)}; agy_s=${d['darwin/arm64'].sha512};; *) agy_u=;; esac`,
-    `if [ -z "$agy_u" ]; then echo "Antigravity CLI: no build for $(uname -s)/$(uname -m)" >&2; false; else agy_t=$(mktemp -d) && curl -fsSL -o "$agy_t/agy.tgz" "$agy_u" && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${sh(binDir)} && mv -f "$agy_t/antigravity" ${sh(binDir)}/agy && chmod 755 ${sh(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${sh(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]; fi`,
+    `if [ -z "$agy_u" ]; then echo "Antigravity CLI: no build for $(uname -s)/$(uname -m)" >&2; false; else agy_t="\${AGY_DL_TMP:-$(mktemp -d)}" && mkdir -p "$agy_t" && curl -fsSL -o "$agy_t/agy.tgz" "$agy_u" && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${sh(binDir)} && mv -f "$agy_t/antigravity" ${sh(binDir)}/agy && chmod 755 ${sh(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${sh(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]; fi`,
   ].join('\n');
 }
 

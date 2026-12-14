@@ -12,8 +12,9 @@
 // while a harness downloads.
 
 import { button, chip, confirm, emptyState, toast, toggle } from '../../kit/kit.js';
+import { liveDownloadSlot } from '../../downloads.js';
 import { icon } from '../../icons.js';
-import { api } from '../core.js';
+import { api, panelCall } from '../core.js';
 import { busy, h, restartNotice, say } from '../ui.js';
 
 const API = { openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible', both: 'OpenAI + Anthropic' };
@@ -40,6 +41,13 @@ export function ossEngines(ctx) {
   let tab = null; // the card's tab, to bring Create engine into view
   const $list = h('div', { class: 'oss-list', 'data-oss': 'list' });
   const $pane = h('div', { class: 'eng-pane', 'data-oss': 'pane' }, h('p', { class: 'muted small' }, 'Loading the open-source engines…'));
+  const $ossDl = liveDownloadSlot({
+    match: (d) => d.kind === 'engine' && ['engine:opencode', 'engine:pi', 'engine:qwen'].includes(d.id),
+    call: panelCall,
+    onDone: () => void load().catch(() => {}),
+    compact: true,
+    dataKey: 'dl-oss-engines',
+  });
 
   const engineOf = (id) => O?.engines.find((e) => e.id === id) ?? null;
   const modelOf = (id) => O?.models.find((m) => m.id === id) ?? null;
@@ -102,6 +110,7 @@ export function ossEngines(ctx) {
     return [
       h('div', { class: 'eng-group-h' }, h('h3', {}, 'Open-source engines'), h('span', { class: 'muted small' }, 'a harness × a model endpoint'), h('span', { class: 'sp' }),
         button({ label: 'Create engine', size: 'sm', icon: 'plus', attrs: fk('list-create'), onClick: () => goCreate() })),
+      $ossDl,
       engineList('list'),
       useBar(),
     ];

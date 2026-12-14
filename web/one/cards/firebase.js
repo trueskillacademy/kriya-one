@@ -3,8 +3,9 @@
 // service account JSON key). Individual apps keep their own stack, Firebase project/site, URL, and release history on
 // the app itself. Tokens stay sealed on this machine (.one/publish-secrets.json) and never reach the browser or assistant.
 import { chip, confirm } from '../../kit/kit.js';
+import { liveDownloadSlot } from '../../downloads.js';
 import { patch } from '../../kit/live.js';
-import { api } from '../core.js';
+import { api, panelCall } from '../core.js';
 import { S } from '../state.js';
 import { authLink, busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 
@@ -16,6 +17,13 @@ const when = (iso) =>
 export function firebaseCard() {
   const $card = h('div', { class: 'card', id: 'firebase', 'data-firebase-account': '' });
   const $m = msg();
+  const $fbDl = liveDownloadSlot({
+    id: 'tool:firebase',
+    call: panelCall,
+    onDone: () => void refresh(true).catch(() => {}),
+    compact: true,
+    dataKey: 'dl-firebase',
+  });
 
   // Persistent inputs so live polling never drops focus or typed text
   const $code = h('input', {
@@ -208,7 +216,7 @@ export function firebaseCard() {
   const draw = () => {
     if (!V) return patch($card, [...$head, h('p', { class: 'muted small', 'data-key': 'loading' }, 'Loading…'), $m]);
     const body = V.connected ? signedInBody(V) : V.loginFlow?.status === 'waiting-code' ? waitingBody(V) : signedOutBody(V);
-    patch($card, [...$head, ...body, $m]);
+    patch($card, [...$head, $fbDl, ...body, $m]);
   };
 
   draw();

@@ -1,6 +1,7 @@
 // The assistant's status in the top bar: the state pill, workers, model, context and plan usage chips (compact or
 // full), the thinking strip under the messages, and the Compact / Clear / Interrupt / Restart buttons.
 import { icon } from '/ui/icons.js';
+import { downloadStatusChip } from '/ui/downloads.js';
 import { confirm } from '/ui/kit/kit.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { initModelMenu, modelChip } from '/ui/modelmenu.js';
@@ -47,6 +48,8 @@ export function setCompactBar(on) {
 // Kriya One's header chips (the engine, the quota, the voice warning): boot.js makes them once.
 let $oneChips = null; // kept across renderMaster's redraws of the bar's chips
 export const setOneChips = (el) => ($oneChips = el);
+// Standalone panel (non-one mode): still show the top-bar download status chip when a download runs/fails.
+const $standaloneDlChip = downloadStatusChip({ call: (u, o) => fetch(u, o) });
 
 // ---------------- master status ----------------
 
@@ -85,7 +88,7 @@ export function renderMaster() {
   const limitWait = limitWaitLine([...S.workers, ...S.hostWorkers.workers]);
   const unifiedOne = S.mode === 'one';
   if (compactBar) {
-    paintChips(el, [...compactChips(m, label, running, ctx, usage, limitWait, unifiedOne), ['one', $oneChips]]);
+    paintChips(el, [...compactChips(m, label, running, ctx, usage, limitWait, unifiedOne), ['dl', !unifiedOne ? $standaloneDlChip : null], ['one', $oneChips]]);
     document.getElementById('one-engine')?.syncMaster?.();
     return;
   }
@@ -109,6 +112,7 @@ export function renderMaster() {
     // The weekly limit, pro-rated (item 97, web/usagepaceui.js).
     ['pace', paceChip(m.rateLimits?.sevenDay)],
     ['act', m.activity || m.waitingFor ? h('span', { class: 'act', title: m.activity ?? m.waitingFor }, m.activity ?? m.waitingFor) : null],
+    ['dl', !unifiedOne ? $standaloneDlChip : null],
     ['one', $oneChips],
   ]);
   document.getElementById('one-engine')?.syncMaster?.();

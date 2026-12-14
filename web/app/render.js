@@ -57,6 +57,8 @@ function flush() {
   }
   // FG1: the Fleet map (its own view) and its line in the Workers view follow the workers too.
   if (d.has('workers')) painters.fleet?.();
+  // NAT-WSTRIP1: the worker strip above the composer follows worker updates and selection/view changes.
+  if (d.has('workers') || d.has('workerStrip') || d.has('canvas') || d.has('tabs')) painters.workerStrip?.();
   if (d.has('chat')) painters.chat();
   if (S.loaded) booted();
   catchingUp = false;

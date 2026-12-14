@@ -69,6 +69,7 @@ import '/ui/app/canvas.js';
 import '/ui/app/terminal.js';
 import '/ui/app/devterm.js';
 import '/ui/app/workers.js';
+import '/ui/app/worker-strip.js';
 import '/ui/app/tools.js';
 import '/ui/app/memory.js';
 import '/ui/app/deletes.js';

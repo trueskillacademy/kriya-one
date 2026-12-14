@@ -37,6 +37,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import { config } from './config.ts';
+import { classifyDownloadError, downloads } from './downloads.ts';
 import { kriyaBaseDir } from './runtime.ts';
 
 /** The code-server release Kriya fetches. coder/code-server, MIT. SHA-256s: each archive downloaded and hashed here, and the digest GitHub lists for the asset. */
@@ -181,15 +182,24 @@ export function install(o: InstallOpts = {}): Promise<string> {
   if (done) return Promise.resolve(done);
   if (inflight) return inflight;
   live = { state: 'downloading', bytes: 0, step: 'download' };
+  downloads.start('vscode', {
+    kind: 'vscode',
+    name: 'VS Code',
+    bytesTotal: pin.size,
+    step: `Downloading code-server ${pin.version}…`,
+    retryTarget: '/api/vscode/install',
+  });
   inflight = run(pin, o).then(
     (dir) => {
       live = null;
       inflight = null;
+      downloads.done('vscode');
       return dir;
     },
     (e) => {
       live = { state: 'error', bytes: live?.bytes ?? 0, step: live?.step ?? 'download', error: (e as Error).message };
       inflight = null;
+      downloads.fail('vscode', e);
       throw e;
     },
   );
@@ -204,20 +214,25 @@ async function run(pin: Pin, o: InstallOpts): Promise<string> {
   const archive = path.join(dl, path.basename(new URL(pin.url).pathname));
   await download(pin, archive, o);
   live = { state: 'installing', bytes: pin.size, step: 'unpack' };
+  downloads.step('vscode', 'installing', 'Unpacking VS Code…', { bytesDone: pin.size, bytesTotal: pin.size });
   // Leftovers of an install that stopped half-way.
   for (const e of fs.readdirSync(home)) if (e.startsWith('.staging-')) fs.rmSync(path.join(home, e), { recursive: true, force: true });
   const staging = path.join(home, `.staging-${crypto.randomBytes(6).toString('hex')}`);
   try {
     await extractTarGz(archive, staging, { strip: 1 });
     live.step = 'licence';
+    downloads.step('vscode', 'installing', 'Checking licences…');
     trim(staging);
     const lic = checkLicences(staging);
     live.step = 'patch';
+    downloads.step('vscode', 'installing', 'Applying security fixes…');
     const deps = await patchDeps(staging, o.depPins ?? loadDepPins(), o.fetchImpl ?? fetch, o.registry);
     live.step = 'extension';
+    downloads.step('vscode', 'installing', 'Adding Kriya’s extension…');
     addKriyaControl(staging);
     if (o.smoke !== false) {
       live.step = 'check';
+      downloads.step('vscode', 'installing', 'Checking VS Code starts…');
       smoke(staging, pin.version);
     }
     fs.writeFileSync(path.join(staging, MARKER), JSON.stringify({ version: pin.version, platform: pin.platform, sha256: pin.sha256, url: pin.url, at: new Date().toISOString(), licences: lic, patched: deps }, null, 2));
@@ -266,6 +281,7 @@ async function download(pin: Pin, file: string, o: InstallOpts) {
     } catch {}
     if (have > pin.size) (fs.rmSync(part, { force: true }), (have = 0));
     if (live) live.bytes = have;
+    downloads.progress('vscode', have, pin.size, `Downloading code-server ${pin.version}…`);
     try {
       if (have < pin.size) {
         const ac = new AbortController();
@@ -290,6 +306,7 @@ async function download(pin: Pin, file: string, o: InstallOpts) {
               if (!out.write(c)) await new Promise<void>((res) => out.once('drain', () => res()));
               have += (c as Buffer).length;
               if (live) live.bytes = have;
+              downloads.progress('vscode', have, pin.size, `Downloading code-server ${pin.version}…`);
               if (have > pin.size) throw new VsInstallError(`the download is larger than the release (${pin.size} bytes)`);
             }
           } finally {
@@ -311,6 +328,10 @@ async function download(pin: Pin, file: string, o: InstallOpts) {
       fs.renameSync(part, file);
       return;
     } catch (e) {
+      const classified = classifyDownloadError(e);
+      if (classified.reason === 'tls-proxy' || classified.reason === 'disk-full') {
+        throw new VsInstallError(`${classified.title}: ${classified.detail}`);
+      }
       if ((e as { final?: boolean }).final || attempt >= 3) throw e instanceof VsInstallError ? e : new VsInstallError(`the download of code-server failed: ${(e as Error).message}`);
       await new Promise((r) => setTimeout(r, 1000 * attempt));
     }

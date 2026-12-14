@@ -16,7 +16,7 @@ import { sent } from '/ui/app/cues.js';
 import { $body, $input, h, imageViewer, isImage, pdfViewer, toast } from '/ui/app/dom.js';
 import { markActive, watchFrame } from '/ui/app/idle.js';
 import { reveal } from '/ui/app/layout.js';
-import { registerPainter } from '/ui/app/render.js';
+import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, reviewOn, S, workersTitle } from '/ui/app/state.js';
 import { renderBlob } from '/ui/app/status-dot.js';
 
@@ -83,6 +83,7 @@ export function focusItem(id) {
   S.canvas.focus = id;
   api(`/api/canvas/${id}/focus`, {}).catch(() => {});
   renderCanvas();
+  invalidate('workerStrip');
 }
 
 export function setView(v) {
@@ -90,6 +91,7 @@ export function setView(v) {
   if (v && reviewOn()) void reviewUi.setMode(false);
   S.view = v;
   renderCanvas();
+  invalidate('workerStrip');
 }
 
 // The views live in the ⋯ menu at the end of the tab row (web/launchpad.js); the open one shows as a chip in the row.

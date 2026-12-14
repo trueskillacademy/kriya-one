@@ -15,9 +15,10 @@
 // model picked and not saved yet, a sign-in half done and the focus stay.
 
 import { button, chip, confirm, disclosure, tabs, toggle } from '../../kit/kit.js';
+import { liveDownloadSlot } from '../../downloads.js';
 import { icon } from '../../icons.js';
 import { patch } from '../../kit/live.js';
-import { api } from '../core.js';
+import { api, panelCall } from '../core.js';
 import { reload, S } from '../state.js';
 import { busy, every, h, live, msg, restartNotice, say } from '../ui.js';
 import { agyModelsBox, ENGINE_TEXT, localModelBox, signInBox } from './engine.js';
@@ -510,9 +511,17 @@ export function enginesCard() {
       say($m, err.message, 'err');
     }
   }) });
+  const $enginesDl = liveDownloadSlot({
+    match: (d) => d.kind === 'engine',
+    call: panelCall,
+    onDone: () => void load().catch(() => {}),
+    compact: true,
+    dataKey: 'dl-engines-card',
+  });
   const $card = h('div', { class: 'card', id: 'engines' },
     h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' }, h('h2', {}, 'Engines'), h('span', { style: 'display:flex;flex-direction:row-reverse;align-items:center;gap:8px;min-width:0' }, $again)),
     h('p', { class: 'muted small' }, 'The coding-agent engines your assistant and its workers run on. Claude Code, Codex and Antigravity each sign in with their own account on this computer: Kriya never sees a password or a token. ', h('b', {}, 'Open-source engines'), ' are yours to build: an agent program (harness) on a model you run.'),
+    $enginesDl,
     $tabs, $m);
   draw();
   oss.load().catch((err) => say($m, `Open-source engines: ${err.message}`, 'err'));

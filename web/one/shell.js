@@ -4,6 +4,7 @@
 // with its subsection pills on top; the Express | Advanced switch (web/one/routes.js has both modes' sections).
 import { icon } from '../icons.js';
 import { armOpenFullscreen, fullscreenButton, headerChips } from '../onechrome.js';
+import { connectDownloadsStream, downloadStatusChip } from '../downloads.js';
 import { voiceWarnChip } from '../voicechip.js';
 import { api, panelCall } from './core.js';
 import { M, modeOf, S, setM, setMode } from './state.js';
@@ -37,7 +38,19 @@ armOpenFullscreen();
 let chips = null;
 
 export function header(v) {
-  if (v?.setupDone && !chips) document.getElementById('one-chips')?.replaceChildren(...(chips = [...headerChips({ call: panelCall }), voiceWarnChip({ call: panelCall, open: () => (location.hash = '#settings/models/services') })]));
+  if (v) connectDownloadsStream({ fetchImpl: panelCall });
+  if (v?.setupDone && !chips)
+    document
+      .getElementById('one-chips')
+      ?.replaceChildren(
+        ...(chips = [
+          ...headerChips({ call: panelCall }),
+          voiceWarnChip({ call: panelCall, open: () => (location.hash = '#settings/models/services') }),
+          downloadStatusChip({ call: panelCall }),
+        ]),
+      );
+  else if (v && !v.setupDone && !chips && !document.getElementById('one-downloads'))
+    document.getElementById('one-chips')?.append(downloadStatusChip({ call: panelCall }));
   const brand = document.getElementById('brand');
   brand.replaceChildren(v?.logo ? h('img', { class: 'mark tile', src: v.logo, alt: '' }) : '');
   document.getElementById('name').textContent = v?.name ? `${v.name}${v.org ? ' · ' + v.org : ''}` : 'Kriya One';
