@@ -217,6 +217,16 @@ Description: Kriya One: your local AI assistant (desktop app)
  systemd user unit, so it runs at login) or connects to a Kriya server on
  another computer (the Local / Remote choice at first start).
 EOF
+  write_deb_maintainer_scripts "$stage"
+  rm -f "$out"
+  dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null || { rm -rf "$stage"; die "dpkg-deb failed"; }
+  rm -rf "$stage"
+  say "Created .deb: $out"
+}
+
+# The .deb's maintainer scripts, in <stage>/DEBIAN.
+write_deb_maintainer_scripts() {
+  local stage="$1"
   # postinst: Chromium's setuid sandbox helper (the fallback when user namespaces are refused), and on Ubuntu 24.04+
   # an AppArmor profile that lets only this program create user namespaces (the way Ubuntu ships one per browser).
   cat >"$stage/DEBIAN/postinst" <<'EOF'
@@ -254,9 +264,15 @@ PROFILE
 fi
 exit 0
 EOF
-  cat >"$stage/DEBIAN/postrm" <<'EOF'
-#!/bin/sh
-set -e
+  # NAT-D1: prerm (remove) stops and disables every user's systemd unit of this package (scripts/deb-user-units.sh);
+  # postrm purge runs it once more (it is idempotent). The unit files and the data in ~/Kriya stay.
+  { printf '#!/bin/sh\nset -e\n'; cat "$REPO/scripts/deb-user-units.sh"; cat <<'EOF'; } >"$stage/DEBIAN/prerm"
+if [ "$1" = remove ]; then
+  kriya_deb_user_units || true
+fi
+exit 0
+EOF
+  { printf '#!/bin/sh\nset -e\n'; cat "$REPO/scripts/deb-user-units.sh"; cat <<'EOF'; } >"$stage/DEBIAN/postrm"
 if [ "$1" = remove ] || [ "$1" = purge ]; then
   if [ -f /etc/apparmor.d/kriya-one ]; then
     if command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
@@ -266,13 +282,12 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
   fi
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
 fi
+if [ "$1" = purge ]; then
+  kriya_deb_user_units || true
+fi
 exit 0
 EOF
-  chmod 0755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/postrm"
-  rm -f "$out"
-  dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null || { rm -rf "$stage"; die "dpkg-deb failed"; }
-  rm -rf "$stage"
-  say "Created .deb: $out"
+  chmod 0755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/prerm" "$stage/DEBIAN/postrm"
 }
 
 build_appimage() {

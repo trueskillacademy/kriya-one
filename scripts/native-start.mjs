@@ -80,6 +80,11 @@ export function systemdQuote(value) {
   return escaped;
 }
 
+/** A path for a directive that takes it literally to the end of the line (ConditionPathExists=): only % is special. */
+export function systemdPath(value) {
+  return String(value ?? '').replace(/%/g, '%%');
+}
+
 /** Format a systemd `Environment=` directive safely for values with spaces, `$`, quotes, or `%` (L17). */
 export function systemdEnvLine(key, value) {
   const s = String(value ?? '');
@@ -309,6 +314,13 @@ export function renderSystemdUnit(opts) {
     `Description=Kriya One Native (${name})`,
     'After=network-online.target',
     'Wants=network-online.target',
+    // NAT-D1: an app that is gone (the .deb removed, an AppImage copy pruned) skips the unit instead of failing it
+    // (203/EXEC every RestartSec=3 forever: the default limit, 5 starts in 10 s, is never reached); any other failure
+    // loop stops after 10 starts in 5 min (kriya-native.sh start resets it).
+    'StartLimitIntervalSec=300',
+    'StartLimitBurst=10',
+    ...(nodeBin ? [`ConditionPathExists=${systemdPath(nodeBin)}`] : []),
+    `ConditionPathExists=${systemdPath(path.join(appRoot, 'server', 'main.ts'))}`,
     '',
     '[Service]',
     'Type=simple',

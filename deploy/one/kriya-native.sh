@@ -744,6 +744,11 @@ cmd_start() {
       launchctl bootstrap "$_dom" "$(plist_file)"
     fi
   elif systemd_user_ok && [ -f "$(unit_file)" ]; then
+    # NAT-D1: a unit from before 0.5.1 (no start limit, no ConditionPathExists) is written again; one the .deb's
+    # removal disabled is enabled again (the app is back); a start limit an earlier failure loop reached is reset.
+    grep -q '^StartLimitBurst=' "$(unit_file)" 2>/dev/null || write_systemd_unit
+    systemctl --user is-enabled -q "$(unit_name)" >/dev/null 2>&1 || systemctl --user enable "$(unit_name)" >/dev/null 2>&1 || true
+    systemctl --user reset-failed "$(unit_name)" >/dev/null 2>&1 || true
     systemctl --user start "$(unit_name)"
   else
     _pf=$(pid_file)

@@ -8,6 +8,8 @@
   x86-64 and ARM64. The same app as on Mac and Windows: its own window, Kriya One in the app menu, the choice between
   running Kriya on this computer and connecting to a Kriya server; on this computer it runs Kriya as a systemd user
   service, so the assistant starts at login. The one-line installer offers it on a desktop (`--app` / `--no-app`).
+  Removing the `.deb` stops and disables that service for every user who has one (your data in `~/Kriya` stays), and
+  a service whose app is gone is skipped at login instead of restarting every 3 seconds (NAT-D1).
 - **Ubuntu 24.04+: the `.deb` does the sandbox step itself** (NAT-LNX1b), and `scripts/verify-lnx1-ubuntu.sh`
   checks the whole fix on a default Ubuntu desktop.
 - **Your services survive the move to 0.5** (NAT-MIG2): a `services.json` from 0.4 (speech, voice, model servers) is
