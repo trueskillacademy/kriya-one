@@ -193,6 +193,12 @@ export async function pickAvailablePortPair({
   throw new Error(`no free port pair (port, port+100) found starting at ${startPort} on ${bind}`);
 }
 
+/** NAT-NOTMUX1: the Mac and Linux apps' bundled tmux (scripts/build-tmux.sh), first on the service PATH. */
+export const bundledTmuxBin = (appRoot) => {
+  const dir = appRoot ? path.join(appRoot, 'vendor', 'tmux', 'bin') : '';
+  return dir && fs.existsSync(path.join(dir, 'tmux')) ? dir : '';
+};
+
 /** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
 export function renderLaunchdPlist(opts) {
   const {
@@ -221,7 +227,7 @@ export function renderLaunchdPlist(opts) {
   const userCliDirs = userHome
     ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
     : [];
-  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', kriyaBin, ...userCliDirs].filter(Boolean))];
+  const pathParts = [...new Set([bundledTmuxBin(appRoot), nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', kriyaBin, ...userCliDirs].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const envEntries = [
     ['PATH', pathParts.join(':')],
@@ -307,7 +313,7 @@ export function renderSystemdUnit(opts) {
   const userCliDirs = userHome
     ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
     : [];
-  const pathParts = [...new Set([nodeDir, kriyaBin, ...userCliDirs, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
+  const pathParts = [...new Set([bundledTmuxBin(appRoot), nodeDir, kriyaBin, ...userCliDirs, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const lines = [
     '[Unit]',
@@ -396,7 +402,7 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
         pm.join(homeDir, '.claude', 'local'),
         ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
       ];
-  const mergedPath = [...new Set([kriyaBin, ...basePathParts, ...extraPath].filter(Boolean))].join(delim);
+  const mergedPath = [...new Set([...(win ? [] : [bundledTmuxBin(appRoot)]), kriyaBin, ...basePathParts, ...extraPath].filter(Boolean))].join(delim);
   const posixLang = !win && baseEnv.LANG?.trim() && !/^(?:C|POSIX)$/i.test(baseEnv.LANG.trim()) ? baseEnv.LANG.trim() : 'en_US.UTF-8';
   const posixLcAll = !win && baseEnv.LC_ALL?.trim() && !/^(?:C|POSIX)$/i.test(baseEnv.LC_ALL.trim()) ? baseEnv.LC_ALL.trim() : posixLang;
   return {
@@ -543,7 +549,7 @@ async function main() {
     process.platform === 'darwin'
       ? `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin`
       : process.env.PATH;
-  const tmux = isWin ? null : onPath('tmux', searchPath);
+  const tmux = isWin ? null : onPath('tmux', [bundledTmuxBin(APP_ROOT), searchPath].join(':'));
   const jq = isWin ? null : onPath('jq', searchPath);
   const winGuard = isWin ? winGuardBin(process.env, APP_ROOT) : null;
   const ng = nativeGuardStatus(true);

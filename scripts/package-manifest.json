@@ -8,6 +8,12 @@
     "$comment": "Files the installed app folder must hold (relative to it).",
     "files": ["server/main.ts", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
   },
+  "bundle": {
+    "$comment": "NAT-NOTMUX1: what the Mac and Linux desktop apps bundle beyond the source (package-check.mjs --bundle, which the packagers pass): tmux 3.5a (scripts/build-tmux.sh), which must run on the machine that built it. Not in the one-line source install (it uses a system tmux, else Claude Code on a pseudo-terminal).",
+    "platforms": ["darwin", "linux"],
+    "files": ["vendor/tmux/bin/tmux", "vendor/tmux/share/terminfo", "vendor/tmux/VERSION", "vendor/tmux/licenses/tmux-COPYING", "vendor/tmux/licenses/libevent-LICENSE", "vendor/tmux/licenses/ncurses-COPYING"],
+    "run": [{ "id": "tmux", "file": "vendor/tmux/bin/tmux", "args": ["-V"], "expect": "^tmux 3\\.5a$", "why": "sessions run on it (server/sessionhost.ts resolveTmux): without it a Mac's Claude Code had no terminal" }]
+  },
   "routes": [
     { "id": "healthz", "path": "/healthz", "kind": "healthz", "why": "the launchers, the desktop shell and the updater wait on it" },
     { "id": "setup", "path": "/setup", "kind": "page", "why": "the first-run page" },

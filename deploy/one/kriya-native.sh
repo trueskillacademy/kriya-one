@@ -787,6 +787,7 @@ cmd_start() {
 # two sockets, never another tmux server of the user's. `restart` keeps them (the backend ends a stale one itself).
 stop_tmux_servers() {
   _tmux=$(command -v tmux 2>/dev/null || true)
+  [ -z "${APP_ROOT:-}" ] || [ ! -x "$APP_ROOT/vendor/tmux/bin/tmux" ] || _tmux="$APP_ROOT/vendor/tmux/bin/tmux"
   for _d in /opt/homebrew/bin /usr/local/bin /usr/bin; do
     [ -n "$_tmux" ] || { [ ! -x "$_d/tmux" ] || _tmux="$_d/tmux"; }
   done
@@ -910,6 +911,8 @@ cmd_install() {
   ensure_node
   ensure_node_strip_types
   ensure_app_deps
+  # NAT-NOTMUX1: the app's own tmux (the Mac and Linux apps bundle it), before any on the PATH.
+  [ -z "$APP_ROOT" ] || prepend_path_dir "$APP_ROOT/vendor/tmux/bin"
   # X11 & X8: tmux and jq are strictly optional in Kriya Native (built-in DirectSessionHost + pure-Node hooks).
   command -v tmux >/dev/null 2>&1 || note "tmux not found on PATH (optional — using built-in Node session host)"
   command -v jq >/dev/null 2>&1 || note "jq not found on PATH (optional — using built-in Node hooks)"

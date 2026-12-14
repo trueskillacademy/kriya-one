@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { config, paths } from './config.ts';
 import { insideAppDirs, isNative, stableCwd } from './runtime.ts';
 import { inheritable, scrubbedEnv } from './safeenv.ts';
-import { getSessionHost, registerTmuxHostFactory, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
+import { getSessionHost, registerTmuxHostFactory, resolveTmux, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
 
 // All agent sessions live on one tmux server with its own socket: `tmux -L upa attach -t upa-master`.
 // Every tmux client runs with a scrubbed environment (safeenv.ts), so a tmux server this module starts has no platform
@@ -15,6 +15,9 @@ import { getSessionHost, registerTmuxHostFactory, type DirectLaunchSpec, type Pa
 
 const execFileP = promisify(execFile);
 
+/** NAT-NOTMUX1: the app's bundled tmux, else the one on the PATH (sessionhost.ts resolveTmux). */
+export const tmuxBin = () => resolveTmux()?.bin ?? 'tmux';
+
 /** NAT-UPG1: the cwd of every tmux client, so of a server one starts: the agent's home, never the app bundle. */
 const serverCwd = () => stableCwd([paths.home]);
 
@@ -22,7 +25,7 @@ export async function tmux(args: string[], timeoutMs = 10_000, socket = config.t
   try {
     // SEC1: tmux runs a pane's command with SHELL: plain bash, never the jail's (agent's login shell in the image),
     // so the engines themselves are not jailed; their own commands are (session env SHELL, jail.ts).
-    const c = { file: 'tmux', args: ['-L', socket, ...args], env: { ...scrubbedEnv() } };
+    const c = { file: tmuxBin(), args: ['-L', socket, ...args], env: { ...scrubbedEnv() } };
     const r = await execFileP(c.file, c.args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: c.env, cwd: serverCwd() });
     return { code: 0, stdout: r.stdout, stderr: r.stderr };
   } catch (e: any) {
@@ -182,7 +185,7 @@ async function ensureServer() {
   }
   if (await serverRunning()) return;
   try {
-    await execFileP('systemd-run', ['--user', '--scope', '--quiet', '--collect', `--unit=upa-tmux-${Date.now()}`, 'tmux', '-L', config.tmuxSocket, 'new-session', '-d', '-s', 'upa-keepalive', 'tail -f /dev/null'], {
+    await execFileP('systemd-run', ['--user', '--scope', '--quiet', '--collect', `--unit=upa-tmux-${Date.now()}`, tmuxBin(), '-L', config.tmuxSocket, 'new-session', '-d', '-s', 'upa-keepalive', 'tail -f /dev/null'], {
       timeout: 10_000,
       cwd: serverCwd(),
       env: { ...scrubbedEnv(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}` },

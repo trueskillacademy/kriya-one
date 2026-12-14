@@ -16,7 +16,7 @@ export const NEVER_PASSED = new Set([...PLATFORM_SECRETS, ...CLAUDE_CREDENTIALS]
 const ALLOW = new Set([
   // the basics of a login shell (POSIX + Windows)
   'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'TMPDIR',
-  'TMUX_TMPDIR', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
+  'TMUX_TMPDIR', 'TERMINFO_DIRS', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
   'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP',
   'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'PATHEXT', 'WINDIR', 'ProgramData',
   // browsers, node and package managers in the image
