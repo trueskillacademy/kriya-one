@@ -176,7 +176,7 @@ test('the webhook address: off, own URL (https only), Funnel (public once kriya-
   const data = path.join(ROOT, 'kriya-data');
   fs.mkdirSync(path.join(data, 'hooky'), { recursive: true });
   fs.symlinkSync(HOME, path.join(data, 'hooky', 'agent'));
-  const reach = (args: string[], extra: Record<string, string> = {}) => spawnSync('sh', [path.join(REPO, 'deploy/one/kriya-native.sh'), ...args, '--name', 'hooky', '--data', data, '--port', String(PORT), '--app-root', REPO], { env: { ...process.env, KRIYA_TAILSCALE: fakeTs, ...extra }, encoding: 'utf8' });
+  const reach = (args: string[], extra: Record<string, string> = {}) => spawnSync('sh', [path.join(REPO, 'deploy/one/kriya-native.sh'), ...args, '--name', 'hooky', '--data', data, '--port', String(PORT), '--app-root', REPO], { env: { ...process.env, KRIYA_NODE_BIN: process.execPath, KRIYA_TAILSCALE: fakeTs, ...extra }, encoding: 'utf8' }); // KRIYA_NODE_BIN: no Node download mid-test
   // A failure is reported to the settings page too.
   let r = reach(['funnel', 'on'], { FAIL: '1' });
   assert.notEqual(r.status, 0);

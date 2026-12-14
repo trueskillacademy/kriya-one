@@ -85,3 +85,15 @@ test('Intel Mac below 13.5: a Node.js 22 already in ~/Kriya/engine/node is used 
   const newer = plist(data, { KRIYA_MACOS_VERSION: '14.7.1', KRIYA_NODE_DIST_URL: 'file:///nonexistent-dist' });
   assert.match(newer.stderr, /downloading standalone Node\.js v24\.24\.0/);
 });
+
+test('the Node 22 lane: pinned Node 22.24.0 per platform; only failed files off the known list fail it', async () => {
+  const lane = await import(path.join(REPO, 'scripts', 'test-node22.mjs'));
+  assert.equal(lane.NODE22, '22.24.0');
+  assert.equal(lane.NODE22_PINS['darwin-x64'], PIN_22_X64, 'the same Node the Intel Mac app bundles');
+  for (const k of ['darwin-arm64', 'linux-arm64', 'linux-x64']) assert.match(lane.NODE22_PINS[k], /^[0-9a-f]{64}$/);
+  const known = lane.knownFailures('# header\n\ntest/a.test.ts  # a runner quirk\n');
+  assert.deepEqual([...known], [['test/a.test.ts', 'a runner quirk']]);
+  assert.deepEqual(lane.verdict(['test/a.test.ts', 'test/b.test.ts'], known), { fresh: ['test/b.test.ts'], knownFailed: ['test/a.test.ts'], knownPassed: [] });
+  assert.deepEqual(lane.verdict([], known).knownPassed, ['test/a.test.ts']);
+  assert.equal(lane.knownFailures(fs.readFileSync(path.join(REPO, 'scripts', 'node22-known-failures.txt'), 'utf8')).size, 0, 'none known now');
+});

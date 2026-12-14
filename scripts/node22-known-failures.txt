@@ -1,0 +1,9 @@
+# Test files that fail on Node.js 22 (scripts/test-node22.mjs, npm run test:node22) for a reason outside the code under
+# test: a Node 22 test-runner quirk. One path per line, as scripts/test.mjs prints it; after `#`, why. A failure of one
+# of these does not fail the lane; any other failed file does. Take a line out once the file passes on Node 22.
+#
+# None now (NAT-MACX64). Fixed when the lane was added:
+#   toolguard, responsive-units: Node 22's runner cancels a test awaiting only unref'd handles (server/jobs.ts now
+#     refs its IPC channel while a request waits; responsive-units holds a ref'd timer as the server's socket would).
+#   native-macos, onehooks, onehttps: kriya-native.sh downloaded Node 24 mid-test when `node` was 22 (the tests now
+#     pass their own Node as KRIYA_NODE_BIN).

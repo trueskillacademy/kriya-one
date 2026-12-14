@@ -21,7 +21,13 @@ const { store, SIDE_MIN } = await import('../server/store.ts');
 const { paths } = await import('../server/config.ts');
 const { ChatTail, liveDocs } = await import('../server/memsearchdocs.ts');
 store.load();
-after(() => jobs.stop());
+// The server's listening socket keeps its event loop alive while a verb or a job is awaited; here a ref'd timer does.
+// (Node 22's test runner cancels a test whose promise waits on unref'd timers only; Node 24's waits.)
+const serverAlive = setInterval(() => {}, 1 << 30);
+after(() => {
+  clearInterval(serverAlive);
+  jobs.stop();
+});
 
 const caller = { session: 'master', role: 'master' as const, workerId: null };
 

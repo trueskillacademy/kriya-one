@@ -470,6 +470,7 @@ exit 0
       ...process.env,
       HOME: fakeHome,
       KRIYA_NATIVE_OS: 'Darwin',
+      KRIYA_NODE_BIN: process.execPath, // the test's own Node: no Node download mid-test (a Node 22 lane would fetch 24)
       PATH: `${mockBin}:${process.env.PATH || '/usr/bin:/bin'}`,
     };
     const script = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');

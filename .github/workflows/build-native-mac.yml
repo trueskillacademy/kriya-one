@@ -116,6 +116,7 @@ jobs:
         if: matrix.arch == 'x64'
         run: |
           set -euo pipefail
+          if [ ! -f scripts/voice-engine-smoke.mjs ]; then echo 'this ref has no voice engine smoke (before NAT-MACX64-ONNX): skipped' | tee "$OUT/voice-smoke-x64.md"; exit 0; fi
           NODE22="$OUT/Kriya One.app/Contents/Resources/node/bin/node"
           SMOKE="$RUNNER_TEMP/voice-smoke"
           rm -rf "$SMOKE"; mkdir -p "$SMOKE"
