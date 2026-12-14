@@ -30,8 +30,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
   const $box = h('div', { class: 'signin', 'data-engine': e.id, 'data-key': `signin-${e.id}` });
   const $m = msg();
   const base = `/api/one/engine/${e.id}`;
-  let state = { status: 'idle', signedIn: e.signedIn === true, ...(e.cli ? { cli: e.cli } : {}) };
+  let state = { status: 'idle', signedIn: e.signedIn === true, ...(e.cli ? { cli: e.cli } : {}), ...(e.signedIn === true && e.note ? { note: e.note } : {}) };
   let shown = ''; // the answer as drawn (JSON)
+  let synced = ''; // the last list note sync() asked for
   let seq = 0; // an action since a poll was sent: that poll's answer is old
   // A button of the box: busy while its action runs, and the result shows at it.
   const btn = (what, label, { body = {}, note = '', cls = null, act: name = what } = {}) => h('button', { type: 'button', class: cls, 'data-act': `signin-${name}`, onclick: (ev) => busy(ev.currentTarget, () => act(what, body, note)) }, label);
@@ -211,7 +212,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     if (v.signedIn && !was) (say($m, `Signed in to ${e.label}.`, 'ok'), onChange?.(v));
   };
   draw(state);
-  if (e.signedIn !== true || (e.cli && e.cli.state !== 'installed')) ask().catch(() => {});
+  // NAT-PLAN1 / NAT-AGY-VER1: a signed-in engine with a note (the plan has no Claude Code; an update rolled back) asks too.
+  if (e.signedIn !== true || e.note || e.cli?.note || (e.cli && e.cli.state !== 'installed')) ask().catch(() => {});
   return {
     el: $box,
     pace: () => (state.status === 'waiting-user' ? 2500 : waiting() ? 1000 : 1500),
@@ -221,6 +223,11 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     /** NAT-AGY3: the header's Sign in / Sign out run here (the result shows in this box). */
     run: (what) => act(what, {}, what === 'logout' ? 'Signing out…' : ''),
     signedIn: () => state.signedIn === true,
+    /** NAT-PLAN1 / NAT-AGY-VER1: the engines list has a note this box doesn't show yet: ask (once per new note). */
+    sync: (x) => {
+      const n = x?.note || x?.cli?.note || '';
+      if (n && n !== synced && n !== state.note && n !== state.cli?.note) (synced = n), ask().catch(() => {});
+    },
   };
 }
 
