@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // NAT-VSC1 real-device check (Mac, Windows, Linux): VS Code for the canvas fetched at run time, on this computer,
 // without touching a running Kriya. Run from the repo (or the installed app's folder) with Node 24:
-//   node scripts/verify-vscode-native.mjs            (downloads the pinned release, ~210 MB, into a temp folder)
+//   node scripts/verify-vscode-native.mjs            (downloads the pinned release, 200–220 MB by platform, into a temp folder)
 //   node scripts/verify-vscode-native.mjs --keep     (keeps the temp folder to look at)
 // It checks, and prints PASS/FAIL for each:
 //   1. this OS and CPU have a pinned code-server (server/vscodeinstall.ts PINS);

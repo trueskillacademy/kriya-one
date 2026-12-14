@@ -56,7 +56,7 @@ export async function openVsCodePicker({ api, toast, show }) {
 
   // Start where VS Code is now (or at the places).
   if (st.native && st.install?.state && !['ready', 'unsupported', 'disabled'].includes(st.install.state) && !st.install.bundled)
-    body.append(h('p', { class: 'vsp-note', 'data-vscode-install': st.install.state }, st.install.state === 'error' ? `VS Code for the canvas: the last download failed (${st.install.error}). Open tries again.` : 'The first time, VS Code for the canvas is downloaded (about 210 MB): the canvas shows the progress.'));
+    body.append(h('p', { class: 'vsp-note', 'data-vscode-install': st.install.state }, st.install.state === 'error' ? `VS Code for the canvas: the last download failed (${st.install.error}). Open tries again.` : `The first time, VS Code for the canvas is downloaded${st.install.size ? ` (about ${Math.round(st.install.size / 1048576)} MB)` : ''}: the canvas shows the progress.`));
   const shown = dialog({ title: desktopOnly ? 'Open a folder in your VS Code' : 'Open a folder in VS Code', body, actions: [{ label: 'Cancel', value: null }, { label: 'Open', value: 'open', variant: 'primary' }] });
   const box = document.querySelector('dialog.k-dialog:last-of-type');
   box?.classList.add('vsp-dialog');

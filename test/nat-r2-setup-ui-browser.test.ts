@@ -197,7 +197,8 @@ describe('NAT-UX3: active ASR+TTS pre-download, structured steps, live round-tri
     assert.equal(bs.steps?.test.status, 'done');
     assert.match(bs.steps?.engine.detail ?? '', /audio\.cpp \(Apple Silicon Metal\)/);
     assert.match(bs.steps?.models.detail ?? '', /fluid-speech-mini & supertonic-3/);
-    assert.match(bs.steps?.test.detail ?? '', /Hello from Kriya/);
+    assert.ok((bs.steps?.test.detail ?? '').includes(VOICE_SELF_TEST_PHRASE));
+    assert.equal(res.selfTest?.heard, true);
 
     const persisted = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert.equal(persisted.selfTest.ok, true);
