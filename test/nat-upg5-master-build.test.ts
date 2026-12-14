@@ -94,8 +94,9 @@ describe('NAT-UPG5 wiring: Session.ensure records the build; the master loop loo
   test('the loop: after a turn in flight ended, before the next inbox item; a busy session is looked at again', () => {
     const m = read('server/master.ts');
     const loop = m.slice(m.indexOf('async function loop()'), m.indexOf('/** Why the assistant could not start its turn'));
-    const inflight = loop.indexOf('if (masterSession.record.turn) await runTurn(null);');
-    const look = loop.indexOf('await restartForNewBuild(masterSession, config.build, buildLog)');
+    const inflight = loop.indexOf('await runTurn(null);');
+    // NAT-UPD2: a first look (it only says "once it is idle") before the turn in flight; the one that restarts is after it.
+    const look = loop.indexOf('const a = await restartForNewBuild(masterSession, config.build, buildLog)');
     const inbox = loop.indexOf('if (store.state.inbox.length && agentsOn())');
     assert.ok(inflight > 0 && look > inflight && inbox > look, `order: in flight ${inflight}, look ${look}, inbox ${inbox}`);
     assert.match(loop, /if \(a === 'restart'\) \{\s*warm = false;\s*continue;/);

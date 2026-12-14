@@ -59,13 +59,38 @@ export async function fetchPinned(url, { channel = DEFAULT_CHANNEL, fetchImpl = 
   throw new Error(`too many redirects from ${url}`);
 }
 
-/** "0.4.20" > "0.4.19" (numeric parts; a pre-release tag is ignored, as server/oneversion.ts newer() does). */
+/** "0.4.20" > "0.4.19", "0.5.1-dev.3" > "0.5.1-dev.2", "0.5.1" > "0.5.1-rc.1" (semver, as server/oneversion.ts newer()). */
 export function newer(a, b) {
-  const n = (s) => String(s || '').replace(/^v/, '').replace(/-.*$/, '').split('.').map((x) => Number(x) || 0);
-  const x = n(a);
-  const y = n(b);
-  for (let k = 0; k < Math.max(x.length, y.length); k++) if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) > (y[k] ?? 0);
-  return false;
+  return compareVersions(a, b) > 0;
+}
+
+/** Semver order (NAT-UPD2): the same as server/oneversion.ts compareVersions (a leading v and +build ignored). */
+export function compareVersions(a, b) {
+  const parse = (s) => {
+    const v = String(s || '').trim().replace(/^v/, '').replace(/\+.*$/, '');
+    const dash = v.indexOf('-');
+    const core = (dash < 0 ? v : v.slice(0, dash)).split('.').map((x) => Number(x) || 0);
+    return { core, pre: dash < 0 ? [] : v.slice(dash + 1).split('.') };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let k = 0; k < Math.max(x.core.length, y.core.length); k++) {
+    const d = (x.core[k] ?? 0) - (y.core[k] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  if (!x.pre.length || !y.pre.length) return Math.sign(y.pre.length - x.pre.length);
+  for (let k = 0; k < Math.max(x.pre.length, y.pre.length); k++) {
+    const p = x.pre[k];
+    const q = y.pre[k];
+    if (p === undefined || q === undefined) return p === undefined ? -1 : 1;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Math.sign(Number(p) - Number(q));
+    if (pn !== qn) return pn ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return 0;
 }
 
 /** The release file the installer would take for this computer (the first one SHA256SUMS lists), as install-app.* do. */

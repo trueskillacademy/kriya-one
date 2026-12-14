@@ -233,6 +233,9 @@ export function renderLaunchdPlist(opts) {
     ['KRIYA_MODE', 'one'],
     ['KRIYA_APP_ROOT', appRoot],
     ['KRIYA_ONE_NAME', name],
+    // NAT-UPD2: the data folder, as the systemd unit has it: without it a --data instance's VS Code (and the rest that
+    // reads KRIYA_DIR) went to ~/Kriya.
+    ['KRIYA_DIR', path.dirname(instanceDir)],
     ['KRIYA_AGENT_ROOT', agentRoot],
     ['UPA_HOME', agentRoot],
     ['KRIYA_SHARED_ROOT', sharedRoot],

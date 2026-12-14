@@ -680,8 +680,12 @@ async function loop() {
   try {
     // NAT-SW1: the engine changed (the server restarted onto it): the old engine's turn in flight ends there first.
     if (harnessSwitch) await runHarnessSwitch();
-    // A turn in flight when the server stopped: wait for it to end.
-    if (masterSession.record.turn) await runTurn(null);
+    // A turn in flight when the server stopped: wait for it to end. NAT-UPD2: on a new build, say first that the
+    // session restarts once it is idle (the look below, after the turn, does it; it was never said mid-turn).
+    if (masterSession.record.turn) {
+      if (buildLook && agentsOn() && masterSession instanceof Session && (await restartForNewBuild(masterSession, config.build, buildLog)) !== 'wait') buildLook = false;
+      await runTurn(null);
+    }
     for (;;) {
       // The engine changed while the master ran: between turns.
       if (harnessSwitch) {
