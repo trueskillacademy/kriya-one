@@ -27,8 +27,16 @@ export function sandboxStep(d, { where = 'setup' } = {}) {
         render();
         return;
       }
+      // NAT-LNX3 D3: draw the page again from the new diagnosis (the heading follows it: "load the profile" once
+      // the profile is on disk), then say "Still blocked" once, in the step's own line: not again at the button and
+      // in a toast (say() does both), where the long error showed it two or three times.
       const next = r.nativeSecurity?.guard?.linux;
-      say($m, `Still blocked${next?.probeError ? `: ${next.probeError}` : ''}. Run the command above, then check again.`, 'err');
+      const text = `Still blocked${next?.probeError ? `: ${next.probeError}` : ''}. Run the command above, then check again.`;
+      await reload();
+      render();
+      const $now = document.querySelector(`[data-sandbox-where="${where}"] [data-sandbox-msg]`) ?? $m;
+      $now.textContent = text;
+      $now.className = 'msg err';
     } catch (err) {
       say($m, err.message, 'err');
     }

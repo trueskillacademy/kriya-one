@@ -12,6 +12,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { apparmorProfileText } from '../server/linuxsandbox.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REAL_UID_MAP = 'bwrap: setting up uid map: Permission denied';
@@ -47,6 +48,10 @@ after(async () => {
 });
 
 const FIXED = path.join(ROOT, 'fixed');
+const BWRAP = path.join(ROOT, 'bwrap');
+const PROFILE = path.join(ROOT, 'sysroot', 'etc', 'apparmor.d', 'kriya-bwrap');
+/** How often "Still blocked" is on the page (the step, the button's status, toasts). */
+const stillBlocked = (page: Page) => page.evaluate(() => (document.body.innerText.match(/Still blocked/g) ?? []).length);
 
 async function boot(): Promise<string> {
   const port = await freePort(2);
@@ -129,7 +134,7 @@ test('setup: the sandbox step explains, shows the exact command, Check again re-
   assert.match(await step.locator('h2').innerText(), /One more step: allow Kriya’s safety sandbox/);
   assert.match(await step.locator('.sb-why').innerText(), /Ubuntu 24\.04 and later block .*kernel\.apparmor_restrict_unprivileged_userns = 1/);
   const cmd = await step.locator('[data-sandbox-command]').innerText();
-  assert.match(cmd, /^sudo sh '.*\/deploy\/one\/kriya-native\.sh' sandbox-enable$/);
+  assert.match(cmd, /^sudo sh (?:-c '[^\n]*' kriya )?'[^'\n]*\/deploy\/one\/kriya-native\.sh'(?: [0-9a-f]{64})? sandbox-enable$/);
   assert.match(await step.locator('.sb-meanwhile').innerText(), /signing in to your AI accounts work now[\s\S]*never runs them unprotected/);
   // It comes before the provider cards, and the page keeps its no-jargon rule.
   assert.ok(await p.evaluate(() => {
@@ -149,6 +154,19 @@ test('setup: the sandbox step explains, shows the exact command, Check again re-
   // Check again before the fix: still blocked, with the real error; the guard is not bypassed.
   await p.click('[data-act="sandbox-check"]');
   await p.waitForFunction(() => /Still blocked: bwrap: setting up uid map: Permission denied/.test(document.querySelector('[data-sandbox-msg]')?.textContent ?? ''));
+  // NAT-LNX3 D3: said once (not again at the button and in a toast: it showed two or three times).
+  await p.waitForTimeout(300);
+  assert.equal(await stillBlocked(p), 1, 'Still blocked shows once');
+  // The profile is written but bwrap still fails (not loaded yet): Check again → the heading follows the new cause.
+  fs.writeFileSync(PROFILE, apparmorProfileText(BWRAP));
+  await p.click('[data-act="sandbox-check"]');
+  await p.waitForSelector('[data-sandbox-where="setup"][data-sandbox-step="profile-not-loaded"]');
+  assert.match(await p.locator('[data-sandbox-where="setup"] h2').innerText(), /Almost there: load Kriya’s sandbox profile/);
+  await p.waitForFunction(() => /Still blocked/.test(document.querySelector('[data-sandbox-where="setup"] [data-sandbox-msg]')?.textContent ?? ''));
+  await p.waitForTimeout(300);
+  assert.equal(await stillBlocked(p), 1, 'Still blocked shows once after the step is drawn again');
+  await shot(p, 'setup-sandbox-still-blocked-light');
+  fs.rmSync(PROFILE);
   const st1 = await p.evaluate(async () => (await fetch('/api/one/state')).json());
   assert.equal(st1.nativeSecurity.guard.state, 'unavailable');
   assert.deepEqual(st1.nativeSecurity.engines.map((e: { process: string }) => e.process), ['refused', 'refused', 'refused', 'refused', 'refused']);
@@ -176,6 +194,14 @@ test('setup: the sandbox step explains, shows the exact command, Check again re-
   await d.waitForSelector('[data-sandbox-where="setup"][data-sandbox-step="userns-restricted"]');
   assert.equal(await d.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(8, 9, 12)');
   await shot(d, 'setup-sandbox-dark');
+  fs.writeFileSync(PROFILE, apparmorProfileText(BWRAP));
+  await d.click('[data-act="sandbox-check"]');
+  await d.waitForSelector('[data-sandbox-where="setup"][data-sandbox-step="profile-not-loaded"]');
+  await d.waitForFunction(() => /Still blocked/.test(document.querySelector('[data-sandbox-where="setup"] [data-sandbox-msg]')?.textContent ?? ''));
+  await d.waitForTimeout(300);
+  assert.equal(await stillBlocked(d), 1);
+  await shot(d, 'setup-sandbox-still-blocked-dark');
+  fs.rmSync(PROFILE);
 
   // ---- Settings → Security & logins → Protection (after finishing setup): the same step, light and dark
   await d.click('[data-act="native-finish"]');

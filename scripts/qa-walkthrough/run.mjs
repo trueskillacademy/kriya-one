@@ -122,19 +122,31 @@ export const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('h
 
 // ---------------------------------------------------------------- environment: chromium, ports, playwright
 
-export function resolveChromium(explicit = '') {
+// Playwright's browser cache: ~/.cache/ms-playwright (Linux), ~/Library/Caches/ms-playwright (macOS, NAT-QA3),
+// %LOCALAPPDATA%\ms-playwright (Windows); PLAYWRIGHT_BROWSERS_PATH first when set.
+const PW_RELS = [
+  'chrome-linux/headless_shell', 'chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-headless-shell-linux-arm64/chrome-headless-shell',
+  'chrome-linux64/chrome', 'chrome-linux-arm64/chrome', 'chrome-linux/chrome',
+  'chrome-headless-shell-mac-arm64/chrome-headless-shell', 'chrome-headless-shell-mac-x64/chrome-headless-shell',
+  'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+  'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  'chrome-win/chrome.exe', 'chrome-win64/chrome.exe',
+];
+export function resolveChromium(explicit = '', { home = os.homedir(), env = process.env, system = ['/usr/local/bin/chromium-headless-shell'] } = {}) {
   // headless-shell first: full chromium aborts in sandboxed containers (process_singleton socket() EPERM).
-  const cands = [explicit, process.env.KRIYA_QA_CHROMIUM, '/usr/local/bin/chromium-headless-shell', process.env.CHROMIUM_PATH];
+  const cands = [explicit, env.KRIYA_QA_CHROMIUM, ...system, env.CHROMIUM_PATH];
   for (const c of cands) if (c && fs.existsSync(c)) return c;
-  const cacheDir = path.join(os.homedir(), '.cache', 'ms-playwright');
-  try {
-    for (const d of fs.readdirSync(cacheDir).filter((d) => /^chromium(_headless_shell)?-\d+$/.test(d)).sort().reverse()) {
-      for (const rel of ['chrome-linux/headless_shell', 'chrome-linux64/chrome', 'chrome-linux/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium', 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-win/chrome.exe', 'chrome-win64/chrome.exe']) {
-        const p = path.join(cacheDir, d, rel);
-        if (fs.existsSync(p)) return p;
+  const caches = [env.PLAYWRIGHT_BROWSERS_PATH, path.join(home, '.cache', 'ms-playwright'), path.join(home, 'Library', 'Caches', 'ms-playwright'), env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'ms-playwright')].filter(Boolean);
+  for (const cacheDir of caches) {
+    try {
+      for (const d of fs.readdirSync(cacheDir).filter((d) => /^chromium(_headless_shell)?-\d+$/.test(d)).sort().reverse()) {
+        for (const rel of PW_RELS) {
+          const p = path.join(cacheDir, d, rel);
+          if (fs.existsSync(p)) return p;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
   return '';
 }
 
@@ -156,18 +168,13 @@ function portFree(port) {
   });
 }
 
-async function ephemeralPair() {
-  for (let i = 0; i < 20; i++) {
-    const p = await new Promise((resolve) => {
-      const s = net.createServer();
-      s.listen(0, '127.0.0.1', () => {
-        const port = s.address().port;
-        s.close(() => resolve(port));
-      });
-    });
-    if (p < 65000 && (await portFree(p + 1))) return p;
-  }
-  throw new Error('no free port pair');
+/**
+ * A free port pair (port, port+1) from `from` (NAT-QA3): like scripts/package-check.mjs freePortPair, never the
+ * OS's ephemeral range (macOS hands out 49152+, where a port can be taken again by an outgoing connection mid-run).
+ */
+export async function portPairFrom(from = 19700, free = portFree) {
+  for (let p = from + Math.floor(Math.random() * 200); p < from + 2000; p += 2) if ((await free(p)) && (await free(p + 1))) return p;
+  throw new Error(`no free port pair from ${from}`);
 }
 
 // ---------------------------------------------------------------- the mock Claude 2.1.345 and the OS-Spy shims
@@ -415,7 +422,7 @@ export async function runWalkthrough(opts) {
   const browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
   try {
     for (const leg of plan({ themes: opts.themes, filter: opts.filter })) {
-      const port = portBase ? portBase + 2 * worldN : await ephemeralPair();
+      const port = portBase ? portBase + 2 * worldN : await portPairFrom();
       worldN++;
       const root = fs.mkdtempSync(path.join(os.tmpdir(), `nat-qa2-${leg.world}-${leg.theme}-`));
       const w = installWorld(root, { signedIn: leg.world === 'signedin', spyFile });

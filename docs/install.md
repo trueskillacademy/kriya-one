@@ -11,7 +11,7 @@ files**, checked against the same SHA-256 checksums.
 
 Open **Terminal** (macOS), **PowerShell** (Windows) or a terminal (Linux), paste one line, and press Return.
 
-**macOS** (Apple silicon and Intel)
+**macOS** (Apple silicon and Intel; macOS 13.5 or newer)
 
 ```sh
 curl -fsSL https://getkriya.in/install-app.sh | bash

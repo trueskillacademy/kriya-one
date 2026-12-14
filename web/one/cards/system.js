@@ -41,6 +41,11 @@ async function comeBack($m) {
   say($m, 'Kriya has not come back yet. Check that the computer it runs on is on, then load this page again.', 'err');
 }
 
+/** NAT-LNX3 F3: how Kriya One updates on Linux (no in-place update there). */
+const PACKAGE_HOW_START = 'On Linux, Kriya One updates with its package: install the new .deb, or download the new AppImage, from ';
+const PACKAGE_HOW_END = '. Your chats, settings and files stay.';
+const PACKAGE_HOW = `${PACKAGE_HOW_START}the download page${PACKAGE_HOW_END}`;
+
 const APP_STEPS = { waiting: 'Waiting for the reply to finish', downloading: 'Downloading', verifying: 'Checking the download', installing: 'Installing', restarting: 'Restarting' };
 const APP_BUSY = Object.keys(APP_STEPS);
 
@@ -102,10 +107,12 @@ function appUpdate(bridge, $m) {
     } else {
       row = h('p', { class: 'muted small', 'data-update': s.state }, s.text);
     }
+    // NAT-LNX3 F3: an app that can't update itself (Linux: the .deb or AppImage does) shows no Check for updates.
+    const unsupported = s.state === 'unsupported';
     patch($body, [
-      APP_BUSY.includes(s.state) ? null : h('div', { class: 'row' }, $check),
-      row,
-      h('p', { class: 'muted small', 'data-key': 'update-how' }, 'Kriya One checks for updates when it starts and once a day. An update is downloaded over HTTPS from Kriya’s release, checked against the release’s SHA-256 checksums, and the version you have is kept until the new one answers.'),
+      APP_BUSY.includes(s.state) || unsupported ? null : h('div', { class: 'row' }, $check),
+      unsupported ? null : row,
+      h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': unsupported ? 'package' : 'app' }, unsupported ? PACKAGE_HOW : 'Kriya One checks for updates when it starts and once a day. An update is downloaded over HTTPS from Kriya’s release, checked against the release’s SHA-256 checksums, and the version you have is kept until the new one answers.'),
     ]);
     if (st) dispatchEvent(new CustomEvent('kriya:update-status', { detail: st }));
   }
@@ -123,6 +130,8 @@ export function systemCard() {
   let up = null; // GET /api/one/update/status (Kriya Native)
   let shown = ''; // what is drawn now (JSON): the same again draws nothing
   const native = () => v?.selfUpdateSupported === true;
+  // Kriya Native that updates with its package (Linux): Check for updates says what is new, never Update now.
+  const packaged = () => v?.runtime === 'native' && !native();
   const appBridge = typeof window.kriyaDesktop?.update?.status === 'function' ? window.kriyaDesktop.update : null;
   const $app = appBridge ? appUpdate(appBridge, $m) : null;
 
@@ -194,14 +203,16 @@ export function systemCard() {
     patch($body, [
       h('dl', { class: 'kv small' },
         h('dt', {}, 'Version'), h('dd', { 'data-version': v.version }, h('b', {}, v.version)),
-        h('dt', { 'data-adv': '' }, 'Runs'), h('dd', { 'data-adv': '', 'data-runtime': native() ? 'native' : 'source' }, native() ? `On this computer (${v.platform})` : 'From a source checkout'),
+        h('dt', { 'data-adv': '' }, 'Runs'), h('dd', { 'data-adv': '', 'data-runtime': v.runtime === 'native' ? 'native' : 'source' }, v.runtime === 'native' ? `On this computer (${v.platform})` : 'From a source checkout'),
         // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
         v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null),
       $app ?? $checkRow,
       $app ? null : result(),
       $app ? null : native()
         ? h('p', { class: 'muted small', 'data-key': 'update-how' }, express ? 'Kriya updates itself on this computer. Your chats, settings and files stay.' : 'Updates come from the Kriya One release channel: the download is checked (SHA-256) before it is swapped in, and the previous version is kept, so a failed start goes back by itself.')
-        : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
+        : packaged()
+          ? h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'package' }, PACKAGE_HOW_START, h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, 'the download page'), PACKAGE_HOW_END)
+          : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
       !$app && native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
     ]);
   }

@@ -27,6 +27,8 @@
 # NAT-SEC2: the Electron binary gets the release fuses (scripts/electron-fuses.mjs) and the finished folder is checked
 # by scripts/release-no-test-hooks.mjs.
 set -euo pipefail
+# NAT-LNX3 D2: what the packages carry is 0644 / 0755 whatever the builder's umask (002 made the .desktop and icon 0664).
+umask 022
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH='' cd -- "$SELF_DIR/.." && pwd -P)
@@ -200,6 +202,7 @@ build_deb() {
   write_desktop_entry "$stage/usr/share/applications/kriya-one.desktop" /opt/kriya-one/kriya-one
   sed -i '/^X-AppImage-Version=/d' "$stage/usr/share/applications/kriya-one.desktop"
   cp "$REPO/desktop/icons/icon.png" "$stage/usr/share/icons/hicolor/512x512/apps/kriya-one.png"
+  chmod 0644 "$stage/usr/share/applications/kriya-one.desktop" "$stage/usr/share/icons/hicolor/512x512/apps/kriya-one.png"
   local size
   size=$(du -sk "$stage/opt" "$stage/usr" | awk '{s += $1} END {print s}')
   cat >"$stage/DEBIAN/control" <<EOF
@@ -312,6 +315,7 @@ build_appimage() {
   ln -s kriya-one.png "$appdir/.DirIcon"
   mkdir -p "$appdir/usr/share/icons/hicolor/512x512/apps"
   cp "$REPO/desktop/icons/icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/kriya-one.png"
+  chmod 0644 "$appdir/kriya-one.desktop" "$appdir/kriya-one.png" "$appdir/usr/share/icons/hicolor/512x512/apps/kriya-one.png"
   local sq="$appdir.squashfs"
   rm -f "$sq"
   mksquashfs "$appdir" "$sq" -root-owned -noappend -comp zstd -Xcompression-level 19 -b 1M -quiet >/dev/null ||

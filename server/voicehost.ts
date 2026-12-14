@@ -495,6 +495,8 @@ export interface VoiceSelfTestResult {
   skipped?: boolean;
   phrase?: string;
   transcript?: string;
+  /** NAT-QA3: the transcript matches the phrase (selfTestHeard: a fuzzy match). */
+  heard?: boolean;
   ttsModel?: string;
   asrModel?: string;
   audioBytes?: number;
@@ -524,7 +526,22 @@ export interface VoiceBootstrapStatus {
   downloading?: ModelDownloadProgress | null;
 }
 
-export const VOICE_SELF_TEST_PHRASE = 'Hello from Kriya';
+// NAT-QA3: no names in the phrase: speech-to-text heard "Hello from Kriya" as "Hello from Korea" (a name it doesn't
+// know), and the setup page then showed "Verified (Hello from Korea)". Plain words come back as they were said.
+export const VOICE_SELF_TEST_PHRASE = 'Hello, this is a voice test';
+
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
+/**
+ * Did speech-to-text hear the self-test phrase? A fuzzy match: at least 60% of the phrase's words, in any order
+ * (a dropped "a", "test" heard as "tests", punctuation and case never fail it).
+ */
+export function selfTestHeard(transcript: string, phrase = VOICE_SELF_TEST_PHRASE): boolean {
+  const want = words(phrase);
+  const got = new Set(words(transcript).map((w) => w.replace(/s$/, '')));
+  if (!want.length) return false;
+  const hit = want.filter((w) => got.has(w.replace(/s$/, ''))).length;
+  return hit / want.length >= 0.6;
+}
 
 /** NAT-VOX2: tell the ONNX daemon what 'auto' means (voicedaemon/server.ts; ignored on the low-RAM profile). */
 export function autoModelEnv(auto: { asr: string; tts: string }): NodeJS.ProcessEnv {
@@ -1938,6 +1955,7 @@ export class VoiceHost {
               ok: true,
               phrase: VOICE_SELF_TEST_PHRASE,
               transcript,
+              heard: selfTestHeard(transcript),
               ttsModel: ttsRes.model || activeTts,
               asrModel: asrRes.model || activeAsr,
               audioBytes: audio.length,

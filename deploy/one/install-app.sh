@@ -53,6 +53,13 @@ printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' || die "--name: a-z
 [ -z "$VERSION" ] || printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || die "--version: X.Y.Z"
 [ "${KRIYA_NATIVE_OS:-$(uname -s)}" = Darwin ] || die "this installs the macOS app; on Linux run: curl -fsSL https://getkriya.in/install.sh | bash"
 case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $(uname -m)" ;; esac
+# NAT-MACMIN1: the app's Node.js 24 needs macOS 13.5 (Info.plist LSMinimumSystemVersion): say so before downloading.
+MIN_MACOS=13.5
+MACOS_VER="${KRIYA_MACOS_VERSION:-$(sw_vers -productVersion 2>/dev/null || true)}"
+ver_lt() { printf '%s %s\n' "$1" "$2" | awk '{ n = split($1, a, "."); m = split($2, b, "."); for (i = 1; i <= 3; i++) { x = (i <= n ? a[i] : 0) + 0; y = (i <= m ? b[i] : 0) + 0; if (x != y) exit !(x < y) } exit 1 }'; }
+if [ "$ARCH" = arm64 ] && [ -n "$MACOS_VER" ] && ver_lt "$MACOS_VER" "$MIN_MACOS"; then
+  die "Kriya One for Macs with Apple chips needs macOS $MIN_MACOS or newer; this Mac has macOS $MACOS_VER. Update macOS (System Settings → General → Software Update), then run this again."
+fi
 case "$KDIR" in /*) ;; *) KDIR="$HOME/${KDIR#\~/}" ;; esac
 APPS="${KRIYA_APPLICATIONS:-/Applications}"
 [ -w "$APPS" ] || [ -n "${KRIYA_APPLICATIONS:-}" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }

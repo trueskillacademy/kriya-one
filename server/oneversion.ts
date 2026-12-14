@@ -90,13 +90,40 @@ export function nativeManifestUrl(env: NodeJS.ProcessEnv = process.env): string 
 
 /** The image the installer ran (KRIYA_ONE_IMAGE in the container) and the tag it follows: a version tag follows latest. */
 export function newer(a: string, b: string): boolean {
-  const n = (s: string) => s.replace(/^v/, '').replace(/-.*$/, '').split('.').map((x) => Number(x) || 0);
-  const x = n(a);
-  const y = n(b);
-  for (let k = 0; k < Math.max(x.length, y.length); k++) {
-    if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) > (y[k] ?? 0);
+  return compareVersions(a, b) > 0;
+}
+
+/**
+ * Semver order (NAT-UPD2): X.Y.Z numerically, then a pre-release below its release (0.5.1-rc.1 < 0.5.1), pre-release
+ * identifiers one by one (numbers as numbers, below words; fewer below more): 0.5.1-dev.2 < 0.5.1-dev.3 < 0.5.1-dev.10.
+ * A leading v and +build metadata are ignored. desktop/updater.mjs compareVersions is the same.
+ */
+export function compareVersions(a: string, b: string): number {
+  const parse = (s: string) => {
+    const v = String(s || '').trim().replace(/^v/, '').replace(/\+.*$/, '');
+    const dash = v.indexOf('-');
+    const core = (dash < 0 ? v : v.slice(0, dash)).split('.').map((x) => Number(x) || 0);
+    return { core, pre: dash < 0 ? [] : v.slice(dash + 1).split('.') };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let k = 0; k < Math.max(x.core.length, y.core.length); k++) {
+    const d = (x.core[k] ?? 0) - (y.core[k] ?? 0);
+    if (d) return Math.sign(d);
   }
-  return false;
+  if (!x.pre.length || !y.pre.length) return Math.sign(y.pre.length - x.pre.length);
+  for (let k = 0; k < Math.max(x.pre.length, y.pre.length); k++) {
+    const p = x.pre[k];
+    const q = y.pre[k];
+    if (p === undefined || q === undefined) return p === undefined ? -1 : 1;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Math.sign(Number(p) - Number(q));
+    if (pn !== qn) return pn ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return 0;
 }
 
 /** The CHANGELOG's sections ("## 0.5.0 …", newest first) newer than `from` and up to `to`. */
@@ -275,6 +302,11 @@ function readMountinfo(): string {
   }
 }
 
+/** Kriya Native updates itself in place on macOS and Windows; on Linux the package (.deb, AppImage) updates it. */
+export function selfUpdateSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== 'linux';
+}
+
 /** What Settings → Updates shows. */
 export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, cpuArch: string = process.arch) {
   const name = env.KRIYA_ONE_NAME || 'assistant';
@@ -284,7 +316,8 @@ export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Plat
       channel: 'native' as const,
       platform: nativePlatformKey(platform, cpuArch),
       manifestUrl: nativeManifestUrl(env),
-      selfUpdateSupported: true,
+      // NAT-LNX3 F3: Linux installs (the .deb, the AppImage, install.sh) update with their package, never in place.
+      selfUpdateSupported: selfUpdateSupported(platform),
       sharesApi: true,
       shares: shares(env, '', platform),
       addShare: null,
