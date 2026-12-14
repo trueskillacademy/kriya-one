@@ -1421,9 +1421,11 @@ export function integrateAppImage({ appImage, iconSrc, version = '', env = proce
   if (cur === text && iconOk) return 'current';
   fs.mkdirSync(path.dirname(entry), { recursive: true });
   fs.writeFileSync(entry, text, { mode: 0o644 });
+  fs.chmodSync(entry, 0o644); // NAT-LNX3 D2: never group-writable, whatever the umask or an older copy had
   if (iconSrc && isFile(iconSrc)) {
     fs.mkdirSync(path.dirname(icon), { recursive: true });
     fs.copyFileSync(iconSrc, icon);
+    fs.chmodSync(icon, 0o644);
   }
   return 'written';
 }

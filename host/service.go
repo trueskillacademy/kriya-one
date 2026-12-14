@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -692,11 +693,22 @@ func stopService() error {
 	}
 	switch runtime.GOOS {
 	case "linux":
-		if r := run(20*time.Second, "", "systemctl", "--user", "stop", unitName()); r.Code != 0 {
+		r := run(20*time.Second, "", "systemctl", "--user", "stop", unitName())
+		// NAT-LNX3 F4: a host that start ran in the background (no systemd --user: a container, WSL, a minimal
+		// server) has only its pid file; stop ends that one too.
+		if pid := stopBackgroundHost(); pid > 0 {
+			fmt.Printf("Stopped the kriya-host that ran in the background (pid %d; started without systemd).\n", pid)
+			if r.Code != 0 {
+				return nil
+			}
+		} else if r.Code != 0 {
 			return fmt.Errorf("systemctl --user stop: %s", strings.TrimSpace(r.Stderr))
 		}
 	case "darwin":
 		run(10*time.Second, "", "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+plistLabel())
+		if pid := stopBackgroundHost(); pid > 0 {
+			fmt.Printf("Stopped the kriya-host that ran in the background (pid %d).\n", pid)
+		}
 	case "windows":
 		stopWindowsService()
 	default:
@@ -718,8 +730,52 @@ func fallbackStart(exe, why string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	writeServicePid(cmd.Process.Pid) // kriya-host stop finds it here (NAT-LNX3 F4)
 	fmt.Printf("Note: %s; started kriya-host in the background (pid %d). Start it again after a reboot: %s run\n", why, cmd.Process.Pid, exe)
 	return nil
+}
+
+// isBackgroundHost: is pid a running `kriya-host run` (what fallbackStart starts)? A pid file can outlive its process
+// and the number be reused: only a process whose arguments include "run" is ever stopped. Overridable in tests.
+var isBackgroundHost = func(pid int) bool {
+	var args []string
+	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil {
+		args = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+	} else if out := run(5*time.Second, "", "ps", "-o", "command=", "-p", strconv.Itoa(pid)); out.Code == 0 {
+		args = strings.Fields(out.Stdout)
+	}
+	for _, a := range args[min(1, len(args)):] {
+		if a == "run" {
+			return true
+		}
+	}
+	return false
+}
+
+// stopBackgroundHost (Linux, macOS): end the kriya-host fallbackStart left running (its pid file in the config
+// folder): SIGTERM, then a kill after 5 s. Returns its pid, or 0 when there was none.
+func stopBackgroundHost() int {
+	b, err := os.ReadFile(servicePidPath())
+	if err != nil {
+		return 0
+	}
+	defer os.Remove(servicePidPath())
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 || pid == os.Getpid() || !isBackgroundHost(pid) {
+		return 0
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil || p.Signal(syscall.SIGTERM) != nil {
+		return 0
+	}
+	for i := 0; i < 50; i++ {
+		if p.Signal(syscall.Signal(0)) != nil {
+			return pid
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = p.Kill()
+	return pid
 }
 
 func xmlEscape(s string) string {

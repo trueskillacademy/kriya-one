@@ -275,6 +275,11 @@ function readMountinfo(): string {
   }
 }
 
+/** Kriya Native updates itself in place on macOS and Windows; on Linux the package (.deb, AppImage) updates it. */
+export function selfUpdateSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== 'linux';
+}
+
 /** What Settings → Updates shows. */
 export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, cpuArch: string = process.arch) {
   const name = env.KRIYA_ONE_NAME || 'assistant';
@@ -284,7 +289,8 @@ export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Plat
       channel: 'native' as const,
       platform: nativePlatformKey(platform, cpuArch),
       manifestUrl: nativeManifestUrl(env),
-      selfUpdateSupported: true,
+      // NAT-LNX3 F3: Linux installs (the .deb, the AppImage, install.sh) update with their package, never in place.
+      selfUpdateSupported: selfUpdateSupported(platform),
       sharesApi: true,
       shares: shares(env, '', platform),
       addShare: null,

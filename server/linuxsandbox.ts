@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_ROOT } from './config.ts';
@@ -148,10 +149,45 @@ export function kriyaBwrapState(file = KRIYA_BWRAP, stat: (p: string) => fs.Stat
   return f.isFile() && safe(f) && safe(d) ? 'installed' : 'untrusted';
 }
 
-/** The one command that installs Kriya's profile (a person runs it: it needs their password once). */
-export function sandboxEnableCommand(appRoot = APP_ROOT): string {
+/**
+ * NAT-LNX3 D4: what `sudo` runs when the script is not in a root-owned folder (the AppImage's copy in ~/Kriya/app, a
+ * source checkout): root copies it to a fresh root-owned temp file, checks that copy's SHA-256 against the one Kriya
+ * showed, and runs only the copy. Anything that can write the user's folder can't swap in other code between the
+ * moment the person reads the command and the moment root runs it. $1 the script, $2 its SHA-256, $3 the action.
+ * deploy/one/kriya-native.sh SB_VERIFIED is the same text (test/nat-lnx3-linux-polish.test.ts compares them).
+ */
+export const VERIFIED_SUDO_SH =
+  'f=$(mktemp) || exit 1; if cat "$1" >"$f" && echo "$2  $f" | sha256sum -c --status; then sh "$f" "$3"; r=$?; else echo "Kriya: $1 changed after Kriya showed this command, so it was not run. Copy the command from Kriya again." >&2; r=1; fi; rm -f "$f"; exit $r';
+
+/** Is `file` and every folder above it root-owned and writable by no one else (so only root can change what runs)? */
+export function rootOwnedChain(file: string, stat: (p: string) => fs.Stats = fs.statSync): boolean {
+  try {
+    for (let p = path.resolve(file); ; p = path.dirname(p)) {
+      const s = stat(p);
+      if (s.uid !== 0 || (s.mode & 0o022) !== 0) return false;
+      if (p === path.dirname(p)) return true;
+    }
+  } catch {
+    return false;
+  }
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * The one command that installs Kriya's profile (a person runs it: it needs their password once). A root-owned
+ * script (the .deb's /opt/kriya-one) runs as it is; any other is copied and checked first (VERIFIED_SUDO_SH).
+ */
+export function sandboxEnableCommand(appRoot = APP_ROOT, io: { stat?: (p: string) => fs.Stats; read?: (p: string) => Buffer } = {}, action = 'sandbox-enable'): string {
   const sh = path.join(appRoot, 'deploy', 'one', 'kriya-native.sh');
-  return `sudo sh '${sh.replace(/'/g, `'\\''`)}' sandbox-enable`;
+  if (rootOwnedChain(sh, io.stat)) return `sudo sh ${shq(sh)} ${action}`;
+  let sum = '';
+  try {
+    sum = crypto.createHash('sha256').update((io.read ?? fs.readFileSync)(sh)).digest('hex');
+  } catch {
+    return `sudo sh ${shq(sh)} ${action}`; // no script to check (a test's app root): the plain form names it
+  }
+  return `sudo sh -c ${shq(VERIFIED_SUDO_SH)} kriya ${shq(sh)} ${sum} ${action}`;
 }
 
 const STILL_WORKS = [
@@ -174,7 +210,10 @@ export function diagnoseLinuxSandbox(i: {
   if (i.probe.state === 'missing' || i.probe.state === 'unsupported')
     return { ...base, state: 'missing', command: 'sudo apt install bubblewrap', why: 'Kriya’s sandbox uses bubblewrap (bwrap), which is not installed on this computer.' };
   const command = sandboxEnableCommand(i.appRoot);
-  if (i.sysctl === 1 && i.profile)
+  // NAT-LNX3 F2: "written but not loaded" only for Kriya's own profile. Another one that names this bwrap (Ubuntu's
+  // bwrap-userns-restrict for /usr/bin/bwrap: its children run under unpriv_bwrap, which still can't map users) is
+  // loaded and still blocks: that is the restriction itself, and Kriya's own copy + profile is the fix.
+  if (i.sysctl === 1 && i.profile?.name === KRIYA_APPARMOR_NAME)
     return {
       ...base,
       state: 'profile-not-loaded',
@@ -186,7 +225,7 @@ export function diagnoseLinuxSandbox(i: {
       ...base,
       state: 'userns-restricted',
       command,
-      why: 'Ubuntu 24.04 and later block the kind of sandbox Kriya puts every AI assistant in (kernel.apparmor_restrict_unprivileged_userns = 1). The command installs a root-owned copy of bubblewrap for Kriya and an AppArmor profile that allows only that copy; the rest of this computer keeps the restriction.',
+      why: `Ubuntu 24.04 and later block the kind of sandbox Kriya puts every AI assistant in (kernel.apparmor_restrict_unprivileged_userns = 1).${i.profile ? ` The system’s own bubblewrap profile (${i.profile.name}, ${i.profile.file}) does not allow it either.` : ''} The command installs a root-owned copy of bubblewrap for Kriya and an AppArmor profile that allows only that copy; the rest of this computer keeps the restriction.`,
     };
   return {
     ...base,

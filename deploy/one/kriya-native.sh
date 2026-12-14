@@ -1045,7 +1045,37 @@ SB_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 
 self_path() { printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)" "$(basename -- "$0")"; }
 sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-sandbox_cmd() { printf 'sudo sh %s %s\n' "$(sh_quote "$(self_path)")" "$1"; }
+# NAT-LNX3 D4: a script outside a root-owned folder (the AppImage's copy in ~/Kriya/app, a source checkout) is never run
+# by root as it is: root copies it to a fresh root-owned temp file, checks the copy's SHA-256 against the one shown,
+# and runs the copy (server/linuxsandbox.ts VERIFIED_SUDO_SH is the same text). $1 script, $2 SHA-256, $3 action.
+# shellcheck disable=SC2016 # expands in the root shell sudo starts, not here
+SB_VERIFIED='f=$(mktemp) || exit 1; if cat "$1" >"$f" && echo "$2  $f" | sha256sum -c --status; then sh "$f" "$3"; r=$?; else echo "Kriya: $1 changed after Kriya showed this command, so it was not run. Copy the command from Kriya again." >&2; r=1; fi; rm -f "$f"; exit $r'
+# The file and every folder above it root-owned and writable by no one else.
+sb_root_chain() {
+  _p=$1
+  while :; do
+    [ "$(stat -c %u "$_p" 2>/dev/null)" = 0 ] || return 1
+    case "$(stat -c %a "$_p" 2>/dev/null)" in *[2367]? | *[2367]) return 1 ;; esac
+    [ "$_p" != / ] || return 0
+    _p=$(dirname "$_p")
+  done
+}
+sb_self_sum() { sha256sum "$(self_path)" 2>/dev/null | awk '{print $1}'; }
+sandbox_cmd() {
+  if sb_root_chain "$(self_path)"; then
+    printf 'sudo sh %s %s\n' "$(sh_quote "$(self_path)")" "$1"
+  else
+    printf 'sudo sh -c %s kriya %s %s %s\n' "$(sh_quote "$SB_VERIFIED")" "$(sh_quote "$(self_path)")" "$(sb_self_sum)" "$1"
+  fi
+}
+# Run this script's ACTION as root the same way sandbox_cmd shows it.
+sb_sudo() {
+  if sb_root_chain "$(self_path)"; then
+    sudo sh "$(self_path)" "$1"
+  else
+    sudo sh -c "$SB_VERIFIED" kriya "$(self_path)" "$(sb_self_sum)" "$1"
+  fi
+}
 
 sb_profile_text() {
   cat <<EOF
@@ -1239,7 +1269,7 @@ cmd_sandbox_setup() {
   note "It needs your password once:"
   note "  $_cmd"
   if sb_ask "${KRIYA_SANDBOX_ENABLE:-}" "Run it now?"; then
-    sudo sh "$(self_path)" sandbox-enable || warn "sandbox-enable did not finish: run the command above"
+    sb_sudo sandbox-enable || warn "sandbox-enable did not finish: run the command above"
   else
     note "Not changed. Run the command above when you are ready; Kriya's setup and Settings show it too."
   fi
@@ -1257,7 +1287,7 @@ sandbox_uninstall_offer() {
   note "Kriya's sandbox profile ($SB_PROFILE) and its bubblewrap copy ($KRIYA_BWRAP) are still installed."
   note "To remove them (needs your password once): $_cmd"
   if sb_ask "${KRIYA_SANDBOX_DISABLE:-}" "Remove them now?"; then
-    sudo sh "$(self_path)" sandbox-disable || warn "sandbox-disable did not finish: run the command above"
+    sb_sudo sandbox-disable || warn "sandbox-disable did not finish: run the command above"
   fi
 }
 

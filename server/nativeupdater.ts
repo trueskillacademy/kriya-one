@@ -638,7 +638,7 @@ export async function confirmAfterSoak(opts: {
 /** Snapshot of updater state for Settings → System. */
 export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env) {
   return {
-    supported: isNative(env),
+    supported: isNative(env) && oneVersion.selfUpdateSupported(),
     current: oneVersion.version(env),
     platform: oneVersion.nativePlatformKey(),
     manifestUrl: oneVersion.nativeManifestUrl(env),
@@ -662,6 +662,10 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   }
   if (!isNative()) {
     throw new UpdaterError('self-updater is only available in Kriya Native mode', 409, 'native_only');
+  }
+  // NAT-LNX3 F3: on Linux the package updates Kriya (a new .deb or AppImage); nothing is swapped in place.
+  if (!oneVersion.selfUpdateSupported() && (p === '/api/one/update/apply' || p === '/api/one/update/rollback')) {
+    throw new UpdaterError('on Linux, Kriya One updates with its package (.deb or AppImage): get the new version from the download page', 409, 'linux_package');
   }
   if (p === '/api/one/update/check' && method === 'POST') {
     const result = await checkUpdate();

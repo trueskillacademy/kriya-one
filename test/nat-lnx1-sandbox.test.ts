@@ -19,6 +19,9 @@ const ls = await import('../server/linuxsandbox.ts');
 const ng = await import('../server/nativeguard.ts');
 
 const REAL_UID_MAP = 'bwrap: setting up uid map: Permission denied';
+// The sudo command: plain for a root-owned script, else the copy-and-check form (NAT-LNX3 D4; a checkout is user-owned).
+const SUDO_RE = (action: string, anchored = false) => new RegExp(`${anchored ? '^' : ''}sudo sh (?:-c '[^\\n]*' kriya )?'[^'\\n]*kriya-native\\.sh'(?: [0-9a-f]{64})? ${action}${anchored ? '$' : ''}`);
+const NATIVE_SUM = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'deploy', 'one', 'kriya-native.sh'))).digest('hex');
 const REAL_RTM_NEWADDR = 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted';
 
 const ROOT = tmpDir('kriya-nat-lnx1-');
@@ -173,7 +176,7 @@ describe('NAT-LNX1 the Linux guard reports it (fail closed, the exact step)', ()
     assert.equal(caps.linux?.sysctl, 1);
     assert.equal(caps.linux?.profile, null);
     assert.equal(caps.linux?.probeError, REAL_UID_MAP);
-    assert.match(caps.hint, /^sudo sh '.*\/deploy\/one\/kriya-native\.sh' sandbox-enable$/);
+    assert.match(caps.hint, SUDO_RE('sandbox-enable', true));
     assert.match(caps.reason, /Ubuntu/);
     assert.throws(() => ng.requireNativeGuard(env, caps), (e: Error) => e.name === 'NativeGuardUnavailableError' && /sandbox-enable/.test(e.message));
     // Check again after the fix: the same probe now works.
@@ -207,7 +210,7 @@ describe('NAT-LNX1 kriya-native.sh sandbox-enable / sandbox-disable / sandbox-se
     const r = native(['sandbox-enable']);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /needs root once/);
-    assert.match(r.stderr, /sudo sh '.*kriya-native\.sh' sandbox-enable/);
+    assert.match(r.stderr, SUDO_RE('sandbox-enable'));
   });
 
   test('sandbox-enable (staged root): Kriya’s bwrap copy + the same profile, parsed; idempotent; sandbox-disable removes both', () => {
@@ -259,7 +262,7 @@ describe('NAT-LNX1 kriya-native.sh sandbox-enable / sandbox-disable / sandbox-se
     assert.equal(no.status, 0, no.stderr);
     assert.match(no.stdout, /apparmor_restrict_unprivileged_userns/);
     assert.match(no.stdout, /setting up uid map: Permission denied/);
-    assert.match(no.stdout, /sudo sh '.*kriya-native\.sh' sandbox-enable/);
+    assert.match(no.stdout, SUDO_RE('sandbox-enable'));
     assert.match(no.stdout, /\/usr\/local\/libexec\/kriya-one\/bwrap/);
     assert.equal(fs.existsSync(sudoLog), false, 'no answer → no sudo');
 
@@ -270,7 +273,7 @@ describe('NAT-LNX1 kriya-native.sh sandbox-enable / sandbox-disable / sandbox-se
     const yes = native(['sandbox-setup'], { ...base, KRIYA_SANDBOX_ENABLE: 'yes' });
     assert.equal(yes.status, 0, yes.stderr);
     const args = fs.readFileSync(sudoLog, 'utf8').trim().split('\n');
-    assert.deepEqual(args.slice(-2), [NATIVE_SH, 'sandbox-enable']);
+    assert.deepEqual(args.slice(-3), [NATIVE_SH, NATIVE_SUM, 'sandbox-enable'], 'a user-owned script: root runs a checked copy (NAT-LNX3 D4)');
 
     fs.writeFileSync(fb.fixed, '');
     fs.rmSync(sudoLog);
@@ -306,7 +309,7 @@ describe('NAT-LNX1 kriya-native.sh sandbox-enable / sandbox-disable / sandbox-se
     fs.rmSync(path.join(kdir, 'other'), { recursive: true });
     const last = native(['uninstall', '--no-systemd', '--name', 'lnx1-uninst', '--data', kdir, '--app-root', REPO], env);
     assert.equal(last.status, 0, last.stderr);
-    assert.match(last.stdout, /sudo sh '.*kriya-native\.sh' sandbox-disable/);
+    assert.match(last.stdout, SUDO_RE('sandbox-disable'));
     assert.equal(fs.existsSync(path.join(r, 'etc', 'apparmor.d', 'kriya-bwrap')), true, 'not removed without the user saying yes');
   });
 });
