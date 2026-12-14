@@ -158,13 +158,29 @@ func alwaysBlocked() []string {
 	return dedupe(expandAll(b))
 }
 
-// kriyaInstances: the secret parts of each Kriya One on this machine (~/Kriya/<name>, or the folder its
-// ~/.config/kriya-one/<name>.dir names): kriya-one.env (its saved settings), and in data/ (the container's /agent)
-// what the in-container jail hides too: .one (settings, secrets, the vault), state (sessions, approvals), tool-data
-// (tools' sign-ins, the browser), .provision. Its workspaces, shared files and the rest stay as they are.
+// kriyaInstances: the secret parts of each Kriya One on this machine (~/Kriya/<name>, $KRIYA_DIR/<name>, or the
+// folder its ~/.config/kriya-one/<name>.dir names): kriya-one.env (its saved settings), and what the jail hides in
+// its agent home, in both layouts (NAT-SEC3): data/ (the container's /agent, up to 0.4) and agent/ (native, 0.5):
+// .one (settings, secrets, the vault key, tokens), state (sessions, approvals, the vault), tool-data (tools'
+// sign-ins, the browser), .provision. Also each Kriya folder's VS Code data (vscode/data: its password, sign-ins).
+// Its workspaces, shared files and the rest stay as they are.
 func kriyaInstances() []string {
 	h := home()
-	dirs, _ := filepath.Glob(filepath.Join(h, "Kriya", "*"))
+	bases := []string{filepath.Join(h, "Kriya")}
+	if d := strings.TrimSpace(os.Getenv("KRIYA_DIR")); d != "" {
+		if a, err := filepath.Abs(expand(d)); err == nil {
+			bases = append(bases, a)
+		}
+	}
+	var dirs, out []string
+	for _, b := range bases {
+		m, _ := filepath.Glob(filepath.Join(b, "*"))
+		dirs = append(dirs, m...)
+		out = append(out, filepath.Join(b, "vscode", "data"))
+	}
+	if d := strings.TrimSpace(os.Getenv("KRIYA_VSCODE_HOME")); filepath.IsAbs(d) {
+		out = append(out, filepath.Join(d, "data"))
+	}
 	if m, _ := filepath.Glob(filepath.Join(h, ".config", "kriya-one", "*.dir")); len(m) > 0 {
 		for _, f := range m {
 			if b, err := os.ReadFile(f); err == nil {
@@ -174,19 +190,33 @@ func kriyaInstances() []string {
 			}
 		}
 	}
-	var out []string
 	for _, d := range dirs {
-		if st, err := os.Stat(filepath.Join(d, "kriya-one.env")); err != nil || st.IsDir() {
-			if _, err := os.Stat(filepath.Join(d, "data", "state")); err != nil {
-				continue // not a Kriya One
-			}
+		if !isKriyaOne(d) {
+			continue
 		}
 		out = append(out, filepath.Join(d, "kriya-one.env"))
-		for _, s := range []string{".one", "state", "tool-data", ".provision"} {
-			out = append(out, filepath.Join(d, "data", s))
+		for _, layout := range []string{"data", "agent"} {
+			for _, s := range []string{".one", "state", "tool-data", ".provision"} {
+				out = append(out, filepath.Join(d, layout, s))
+			}
 		}
 	}
 	return out
+}
+
+// isKriyaOne: d holds a Kriya One (its kriya-one.env, or an agent home in either layout with state or .one).
+func isKriyaOne(d string) bool {
+	if st, err := os.Stat(filepath.Join(d, "kriya-one.env")); err == nil && !st.IsDir() {
+		return true
+	}
+	for _, layout := range []string{"data", "agent"} {
+		for _, s := range []string{"state", ".one"} {
+			if st, err := os.Stat(filepath.Join(d, layout, s)); err == nil && st.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sessionDoors: the user session's sockets that lead to keys (the SSH agent, gpg-agent, GNOME Keyring and its SSH

@@ -267,8 +267,9 @@ describe('S2/S3/S4 · every engine in the native guard, fail closed', () => {
       assert.deepEqual(argv.slice(1, 6), [paths.nativeShell, '--plan', g.enginePlanFile, '--exec', '--'], engine);
       assert.deepEqual(argv.slice(-2), ['engine-bin', '--flag']);
       assert.match(g.wrapCmd('codex exec -'), /kriya-native-shell\.mjs' '--plan' '.*native-guard-engine\.json' -c 'codex exec -'/);
-      assert.equal(g.env.CLAUDE_CODE_SHELL, paths.nativeShell);
-      assert.equal(g.env.SHELL, paths.nativeShell);
+      // NAT-SEC4: under a name engines accept for a shell (a bash), running kriya-native-shell.mjs.
+      assert.equal(g.env.CLAUDE_CODE_SHELL, paths.nativeShellBash);
+      assert.equal(g.env.SHELL, paths.nativeShellBash);
       const shellPlan = JSON.parse(fs.readFileSync(g.shellPlanFile!, 'utf8'));
       const enginePlan = JSON.parse(fs.readFileSync(g.enginePlanFile!, 'utf8'));
       assert.equal(shellPlan.role, 'shell');

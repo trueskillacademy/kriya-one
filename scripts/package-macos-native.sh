@@ -650,6 +650,7 @@ verify_bundle() {
     "$app_dir/Contents/Resources/kriya/server/main.ts" \
     "$app_dir/Contents/Resources/kriya/server/nativeguard.ts" \
     "$app_dir/Contents/Resources/kriya/bin/kriya-native-shell.mjs" \
+    "$app_dir/Contents/Resources/kriya/bin/guard-shell/bash" \
     "$app_dir/Contents/Resources/kriya/scripts/native-start.mjs" \
     "$app_dir/Contents/Resources/kriya/deploy/one/kriya-native.sh" \
     "$app_dir/Contents/Resources/kriya/deploy/one/install-app.sh" \

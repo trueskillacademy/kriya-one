@@ -1,0 +1,10 @@
+#!/bin/sh
+# NAT-SEC4 · The guarded shell under the name engines accept for a shell.
+#
+# Claude Code (2.1.x) only takes CLAUDE_CODE_SHELL when it names a bash or zsh; anything else (kriya-native-shell.mjs)
+# is ignored and it runs the login shell instead, outside the guard. So SHELL / CLAUDE_CODE_SHELL point here, and this
+# runs bin/kriya-native-shell.mjs with the same arguments: every command still runs in the session's guard plan
+# ($KRIYA_NATIVE_PLAN), and without a plan or a guard it refuses (exit 126), it never falls back to a plain shell.
+d=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 126
+node=${KRIYA_NATIVE_NODE:-node}
+exec "$node" --experimental-strip-types --no-warnings "$d/../kriya-native-shell.mjs" "$@"

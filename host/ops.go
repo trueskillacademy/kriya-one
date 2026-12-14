@@ -1,12 +1,14 @@
 package main
 
 // The calls Kriya may make on this machine, and nothing else: no general shell. Every job lives in tmux session
-// upa-hw-<id> on socket "kriya-host", its folder inside the root chosen at join time, its state in
+// upa-hw-<id> on this Kriya Host's own socket (tmuxSock: "kriya-host" for ~/.kriya-host), its folder inside the root chosen at join time, its state in
 // ~/.kriya-host/jobs/<id>. Claude Code is this machine's own (`claude`, signed in by its owner).
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +23,34 @@ import (
 	"time"
 )
 
-// The jobs' tmux socket (KRIYA_HOST_TMUX_SOCKET: tests use their own).
-var tmuxSocket = firstNonEmpty(os.Getenv("KRIYA_HOST_TMUX_SOCKET"), "kriya-host")
+// The jobs' tmux socket when set (tests); else tmuxSock().
+var tmuxSocket = ""
+
+var reSockJunk = regexp.MustCompile(`[^a-z0-9_-]+`)
+
+// tmuxSock: the jobs' tmux socket: $KRIYA_HOST_TMUX_SOCKET, else one per Kriya Host (NAT-HOST6: two Kriya Hosts on one
+// machine shared "kriya-host", each other's jobs and token in one server): the machine's own (~/.kriya-host) keeps
+// "kriya-host" (its running jobs are found after an update), ~/.kriya-host-<name> gets "kriya-host-<name>", any other
+// folder "kriya-host-<hash of its path>".
+func tmuxSock() string {
+	if tmuxSocket != "" {
+		return tmuxSocket
+	}
+	if s := os.Getenv("KRIYA_HOST_TMUX_SOCKET"); s != "" {
+		return s
+	}
+	b := baseDir()
+	if samePath(b, filepath.Join(home(), ".kriya-host")) {
+		return "kriya-host"
+	}
+	if n := filepath.Base(b); strings.HasPrefix(n, ".kriya-host-") && samePath(filepath.Dir(b), home()) {
+		if slug := strings.Trim(reSockJunk.ReplaceAllString(strings.ToLower(strings.TrimPrefix(n, ".kriya-host-")), "-"), "-"); slug != "" && len(slug) <= 28 {
+			return "kriya-host-" + slug
+		}
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(b)))
+	return "kriya-host-" + hex.EncodeToString(sum[:])[:12]
+}
 
 var (
 	reJob    = regexp.MustCompile(`^hw[a-z0-9]{1,16}$`)
@@ -240,7 +268,7 @@ func runEnv(timeout time.Duration, env []string, stdin string, name string, args
 }
 
 func tmux(stdin string, args ...string) res {
-	return run(15*time.Second, stdin, tmuxBin, append([]string{"-L", tmuxSocket}, args...)...)
+	return run(15*time.Second, stdin, tmuxBin, append([]string{"-L", tmuxSock()}, args...)...)
 }
 
 // The tmux commands Kriya drives a job with, each on the job's own session or buffer only.
@@ -473,7 +501,7 @@ func ensureTmuxServer(c *Config) {
 		return
 	}
 	env := tmuxServerEnv(c)
-	start := []string{tmuxBin, "-L", tmuxSocket, "new-session", "-d", "-s", "kriya-host-keepalive", "tail -f /dev/null"}
+	start := []string{tmuxBin, "-L", tmuxSock(), "new-session", "-d", "-s", "kriya-host-keepalive", "tail -f /dev/null"}
 	if runtime.GOOS == "linux" && tmuxScope {
 		if _, err := exec.LookPath("systemd-run"); err == nil {
 			r := runEnv(10*time.Second, env, "", "systemd-run", append([]string{"--user", "--scope", "--quiet", "--collect", "--unit=kriya-host-tmux-" + strconv.FormatInt(time.Now().UnixNano(), 10)}, start...)...)
@@ -551,7 +579,7 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	if usesJobd() {
-		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())
+		env := claudeJobEnv(dir) // NAT-SEC5: KRIYA_HOST_JOB_HOME for the hook, never KRIYA_HOST_HOME
 		for k, v := range envArg(a) {
 			env = append(env, k+"="+v)
 		}
@@ -593,9 +621,10 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	}
 	cmd := pre + strings.Join(quoted, " ") + "; echo; echo '[claude exited; Kriya restarts it before the next turn]'; exec bash -l"
 	targs := []string{"new-session", "-d", "-s", "upa-hw-" + job, "-x", "200", "-y", "50", "-c", folder, "-e", "HW_STATE=" + dir,
-		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one (KRIYA_HOST_HOME): else
-		// it checks HW_STATE against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya.
-		"-e", "KRIYA_HOST_HOME=" + baseDir()}
+		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one: else it checks HW_STATE
+		// against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya. NAT-SEC5: as
+		// KRIYA_HOST_JOB_HOME (only the hook reads it), not KRIYA_HOST_HOME, which every command would inherit.
+		"-e", jobHomeVar + "=" + baseDir()}
 	for k, v := range envArg(a) {
 		targs = append(targs, "-e", k+"="+v)
 	}
@@ -647,6 +676,7 @@ func opStopFile(a map[string]any) (any, error) {
 // ---------------------------------------------------------------- hooks (Claude Code calls these in a job)
 
 func cmdHook(args []string) {
+	hookHome()
 	in, _ := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
 	kind := ""
 	if len(args) > 0 {

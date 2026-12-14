@@ -259,6 +259,10 @@ func cmdJoin(args []string) {
 		fmt.Printf("This machine is joined to %s already: %s gets a Kriya Host of its own, in %s (service kriya-host-%s).\n", previousURL(), u, h, slug)
 		fmt.Printf("Later commands for it need: KRIYA_HOST_HOME=%s KRIYA_HOST_UNIT=kriya-host-%s kriya-host status|stop|uninstall\n", h, slug)
 	}
+	// NAT-SEC5: not the Kriya Host this job runs under (an inherited KRIYA_HOST_HOME), before the join code is spent.
+	if err := refuseOwnJobHost("joining"); err != nil {
+		fail("not joining: %v", err)
+	}
 	// The service this join starts must be free or this folder's own: checked before the join code is spent.
 	if !*noStart && !*replace {
 		if err := foreignService("start"); err != nil {
@@ -490,6 +494,9 @@ func cmdStatus() {
 }
 
 func cmdUninstall(args []string) {
+	if err := refuseOwnJobHost("uninstalling"); err != nil {
+		fail("not uninstalling: %v", err)
+	}
 	what := "service removed"
 	if err := uninstallService(); err != nil {
 		fmt.Fprintln(os.Stderr, "kriya-host: "+err.Error())

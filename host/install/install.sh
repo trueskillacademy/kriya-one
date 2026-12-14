@@ -94,7 +94,8 @@ esac
 # KRIYA_HOST_HOME: a second Kriya Host beside this machine's own (another Kriya One on it: its join command sets it).
 # Without it (NAT-HOST3): the folder already joined to this Kriya; else ~/.kriya-host when it is free; else (it is
 # joined to another Kriya) one of this Kriya's own, so that join, its key and its service are left alone.
-cfg_str() { sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$2" 2>/dev/null | head -n 1; }
+# NAT-HOST6: the key wherever it is in the file (a config.json on one line printed an empty address).
+cfg_str() { { tr -d '\r\n' <"$2"; } 2>/dev/null | grep -o '"'"$1"'"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^.*:[[:space:]]*"\([^"]*\)"$/\1/'; }
 cfg_url() { cfg_str url "$1" | sed 's#/*$##'; }
 cfg_live() { [ -f "$1" ] && grep -Eq '"key"[[:space:]]*:[[:space:]]*"[^"]' "$1" && ! grep -Eq '"revoked"[[:space:]]*:[[:space:]]*true' "$1"; }
 # url_slug: "https://Big-Box.tail1.ts.net:18850/x" → "big-box-18850" (the first label and the port; kriya-host's urlSlug).
@@ -147,6 +148,19 @@ fi
 khome="${KRIYA_HOST_HOME:-$HOME/.kriya-host}"
 # shellcheck disable=SC2088 # "~/" as typed (quoted in the variable), expanded here
 case "$khome" in "~/"*) khome="$HOME/${khome#\~/}" ;; esac
+# NAT-SEC5: inside a Kriya Host job (HW_STATE=<its folder>/jobs/<job>, or KRIYA_HOST_JOB_HOME), a join is refused when
+# it would act on the Kriya Host running that job (a KRIYA_HOST_HOME the job inherited): it would replace that
+# Kriya Host's key, config and service. A folder of its own (a test Kriya Host) or KRIYA_HOST_HOME_EXPLICIT=1 joins;
+# an update without --join (KH1, run as a task job of that Kriya Host) goes on.
+job_home=""
+case "${HW_STATE:-}" in /*/jobs/*) job_home=${HW_STATE%/jobs/*} ;; esac
+[ -n "$job_home" ] || job_home=${KRIYA_HOST_JOB_HOME:-}
+if [ -n "$join" ] && [ -n "$job_home" ] && [ "${KRIYA_HOST_HOME_EXPLICIT:-}" != 1 ]; then
+  real_dir() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
+  if [ "$(real_dir "$khome")" = "$(real_dir "$job_home")" ]; then
+    die "this runs inside a job of the Kriya Host in $job_home: joining here would replace that Kriya Host's key, config and service. For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); to re-join this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
+  fi
+fi
 dir="$khome/bin"
 mkdir -p "$dir"
 chmod 700 "$khome"

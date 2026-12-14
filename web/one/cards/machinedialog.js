@@ -2,10 +2,11 @@
 // dialog (the kit's dialog, size 'lg': showModal, Esc / the backdrop / Done / ✕ close it, the focus goes back to the row
 // or the Guard button that opened it; a full-screen sheet on a phone). Tabs: Overview, Harnesses (install / uninstall
 // with progress, EN1), Guard (HS1, machineguard.js), Engines (signed in, Computer control), Actions (Update Kriya
-// Host, Remove). The Machines card (machines.js) reads /api/one/machines every 5 s and calls drawMachineDialog():
+// Host, Allow sudo (NAT-HOST6), Remove). The Machines card (machines.js) reads /api/one/machines every 5 s and calls drawMachineDialog():
 // the open dialog is patched in place (web/kit/live.js), so what is typed and the focus stay.
-import { button, chip, dialog, statusDot, tabs } from '../../kit/kit.js';
+import { button, chip, confirm, dialog, statusDot, tabs, toggle } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
+import { api } from '../core.js';
 import { h, msg, say } from '../ui.js';
 import { GUARD_STATUS, guardBadge, guardPanel } from './machineguard.js';
 import { healthKvItems, healthWarningBanner, limitsSection } from './machinehealth.js';
@@ -230,6 +231,7 @@ function draw() {
   patch(panels.actions, [
     // KH1: the Kriya Host version, the latest, the update's status, Update now (machineupdate.js).
     updateCard(mc, ctx.updateHost, sayHere),
+    sudoCard(mc, ctx, sayHere),
     h(
       'div',
       { class: 'mc-action-card mc-action-card--danger' },
@@ -237,4 +239,30 @@ function draw() {
       button({ label: 'Remove machine', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', attrs: { name: 'machine-remove', 'aria-label': `Remove ${mc.label}` }, onClick: ctx.remove(mc, sayHere) }),
     ),
   ]);
+}
+
+// NAT-HOST6: "Allow sudo" on this machine (the server's flag, hostlink.ts; a host worker gets sudo only when this is on
+// and its own brief allows it). Off by default; turning it on asks first, turning it off doesn't.
+const SUDO_WARNING = (label) =>
+  `Host workers on ${label} may then run commands as root with sudo, when a worker's brief allows it. A worker that goes wrong, or is talked into it by what it reads, could change anything on ${label}. Kriya can't type a sudo password: this is for a machine where sudo needs none, or one you set up for it.`;
+function sudoCard(mc, ctx, sayHere) {
+  const set = async (on) => {
+    if (on && !(await confirm({ title: `Allow sudo on ${mc.label}?`, message: SUDO_WARNING(mc.label), ok: 'Allow sudo', danger: true }))) throw new Error('cancelled');
+    try {
+      await api(`/api/one/machines/${mc.id}/sudo`, { on });
+      await ctx.refresh();
+      sayHere(on ? `${mc.label}: host workers may use sudo when their brief allows it.` : `${mc.label}: no sudo for host workers.`, 'ok');
+    } catch (err) {
+      sayHere(err.message, 'err');
+      throw err;
+    }
+  };
+  const sw = toggle({ checked: !!mc.sudo, name: 'machine-sudo', onChange: set });
+  sw.querySelector('[role=switch]').setAttribute('aria-label', `Allow sudo on ${mc.label}`);
+  return h(
+    'div',
+    { class: `mc-action-card${mc.sudo ? ' mc-action-card--danger' : ''}`, 'data-machine-sudo': mc.sudo ? 'on' : 'off' },
+    h('div', { class: 'mc-action-text' }, h('b', {}, 'Allow sudo'), h('span', { class: 'small muted' }, mc.sudo ? `On: a host worker on ${mc.label} may use sudo when its brief allows it.` : `Off: no host worker on ${mc.label} may use sudo.`)),
+    sw,
+  );
 }

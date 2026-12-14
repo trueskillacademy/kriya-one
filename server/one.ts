@@ -2608,6 +2608,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // HS1: the guard's settings for host workers on a machine (onehosts.ts guard, hosts/guard.ts).
     const gm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/guard$/);
     if (gm && method === 'POST') return ctx.json(res, 200, await oneHosts.guard(gm[1]!, await ctx.readJson(req))), true;
+    // NAT-HOST6: Allow sudo on a machine (onehosts.ts sudo; off by default, the panel asks the owner first).
+    const sm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/sudo$/);
+    if (sm && method === 'POST') return ctx.json(res, 200, await oneHosts.sudo(sm[1]!, await ctx.readJson(req))), true;
     // HW-CAP: optional power-user per-machine worker scope limits (onehosts.ts limits, hosts/limits.ts).
     const lm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/limits$/);
     if (lm && method === 'POST') return ctx.json(res, 200, await oneHosts.limits(lm[1]!, await ctx.readJson(req))), true;

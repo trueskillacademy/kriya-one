@@ -480,6 +480,24 @@ export async function guard(id: string, b: any) {
   }
 }
 
+/**
+ * NAT-HOST6: "Allow sudo" on a machine (Settings → Devices → Machines → Actions; off by default, the panel asks the
+ * owner before turning it on). With it off, no host worker there gets sudo (hostworkers.ts); with it on, a worker gets
+ * it only when its own brief allows sudo. Audited (hostlink.update: host.update with sudo).
+ */
+export async function sudo(id: string, b: any) {
+  const m = await need();
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (typeof b?.on !== 'boolean') throw new OneHostsError('on must be true or false', 400);
+  try {
+    const r = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { sudo: b.on });
+    return { ok: true, id: r.id, sudo: r.sudo };
+  } catch (e) {
+    apiError(e);
+  }
+}
+
 /** HW-CAP: optional power-user per-machine worker scope limits (Settings → Devices → Machines → Advanced limits). */
 export async function limits(id: string, b: any) {
   const m = await need();

@@ -410,9 +410,9 @@ func TestInteractiveJobThroughTmuxEmulation(t *testing.T) {
 	waitFor(t, "the restarted prompt", 20*time.Second, func() bool { return strings.Contains(pane(), "fake claude ready") })
 	tmuxCall(t, c, "", "kill-session", "-t", "=upa-hw-hwint1")
 	// Only the allowed env reached it, the job's state folder is named, and its Kriya Host (R14: the Stop hook runs as
-	// this one, also a second one beside ~/.kriya-host).
+	// this one, also a second one beside ~/.kriya-host), as KRIYA_HOST_JOB_HOME, never KRIYA_HOST_HOME (NAT-SEC5).
 	b, _ := os.ReadFile(filepath.Join(jobDir("hwint1"), "spec.json"))
-	if strings.Contains(string(b), "BAD=") || !strings.Contains(string(b), "HW_ID=hwint1") || !strings.Contains(string(b), "HW_STATE=") || !strings.Contains(string(b), "KRIYA_HOST_HOME="+strings.Trim(jsonStr(baseDir()), `"`)) {
+	if strings.Contains(string(b), "BAD=") || !strings.Contains(string(b), "HW_ID=hwint1") || !strings.Contains(string(b), "HW_STATE=") || !strings.Contains(string(b), jobHomeVar+"="+strings.Trim(jsonStr(baseDir()), `"`)) || strings.Contains(string(b), "KRIYA_HOST_HOME=") {
 		t.Fatalf("%s", b)
 	}
 }
