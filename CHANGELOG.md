@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.1 (2026-12-14)
+
 ### Install
 
 - **Kriya One for Linux as a desktop app** (NAT-LNX2): an AppImage (any distribution) and a `.deb` (Debian/Ubuntu),
@@ -77,6 +79,26 @@
   shows whether it is installed, downloading or ready (Download now, Try again, Remove). When it can't be downloaded
   (offline, no build for the computer, or `KRIYA_VSCODE_DOWNLOAD=0`), the assistant offers to open the folder in the
   VS Code installed on your computer instead.
+
+### Kriya Host
+
+- **Host workers start on Linux computers where the sandbox uses bubblewrap.** When `node` (or an npm-installed
+  `claude` or `codex`) was reached through a link in your home folder, such as `~/.local/bin/node`, the sandbox hid
+  the link and the worker quit at once with `/usr/bin/env: 'node': No such file or directory`. The links to a job's
+  programs are now recreated inside the sandbox (NAT-HOST5).
+
+### Releases
+
+- **Every release checks its packages as people get them** (docs/RELEASING.md, steps 4b and 5d):
+  `scripts/package-check.mjs` checks that the release folder, an installed copy and each desktop bundle have and
+  serve every file they must, with their checksums (NAT-PKG1), and `test/real-env/installed.mjs` installs the release
+  with the public one-liner, fresh and over the previous version, then runs Add machine and the walkthroughs on it
+  (NAT-TEST2).
+
+### Known limitations
+
+- **The apps are not signed by Apple or Microsoft yet** (docs/install.md says how to open them the first time).
+- **Kriya Host's file guard and the macOS command sandbox get further hardening in 0.5.2.**
 
 ## 0.5.0 (2026-12-12)
 

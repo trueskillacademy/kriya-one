@@ -11,17 +11,36 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
-<!--
-0.5.1 (unreleased; becomes its "## 0.5.1 (date)" section at the release bump, docs/RELEASING.md step 1b):
+## 0.5.1 (2026-12-14)
 
-> Add machine works on the native Kriya One: the join command gets the official, checked Kriya Host by itself, and a computer already joined to another Kriya keeps that join.
+> Update Kriya One from inside the app, a Linux desktop app (AppImage and .deb), VS Code on the canvas, voice models picked for your computer, and Add machine that works on native installs, Windows included.
 
-Install:
+### Install
 
-- **Add machine works on a native Kriya One**: the join command downloads the official Kriya Host for your computer and runs it only if its checksum matches the published list.
+- **Update from inside the app**: Settings → System shows when a newer Kriya One is out, with what changed, and an **Update** button that runs the same checked installer; after an update the assistant moves to the new version by itself, never mid-reply.
+- **Kriya One for Linux as a desktop app**: an AppImage for any distribution and a `.deb` for Debian and Ubuntu, x86-64 and Arm, with its own window and menu entry; removing the `.deb` stops its background service cleanly and keeps your data.
+- **Your 0.4 services come along**: speech, voice and model servers set up in 0.4 are imported into 0.5 at start or from a backup.
+- **Windows restarts reliably**: a frozen Kriya One is really stopped and started again, and stopping it never touches other programs.
+
+### Workers & engines
+
+- **A clear message when no AI engine is ready**, with a link to Settings → Sign-ins, instead of a technical error.
+- **Host workers start on Linux computers whose programs are linked from your home folder** (for example `~/.local/bin/node`), also inside the sandbox.
+
+### Browser & devices
+
+- **Add machine works on a native Kriya One, Windows included**: the join command downloads the official Kriya Host and runs it only if its checksum matches the published list.
 - **A computer already joined to another Kriya keeps that join**: the new one gets a folder and a background service of its own, and the command says which.
-- **Every release now tries Add machine for real** before it ships, with the command exactly as Settings shows it.
--->
+- **VS Code on the canvas** on Mac, Windows and Linux: downloaded and checked the first time you or the assistant open it, and it stops by itself when not in use.
+
+### Voice
+
+- **Voice models that suit your computer**: "Auto" looks at your memory, processor and graphics card, runs a short speed test once, and Settings → Voice says what it picked and why.
+
+### Security
+
+- **Ubuntu 24.04+: the `.deb` does the sandbox step itself**, so the assistant is protected from the first start.
+- **Every release is checked as people get it**: installed with the public one-liner, fresh and over the previous version, then Add machine is tried for real.
 
 ## 0.5.0 (2026-12-12)
 

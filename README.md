@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.1-dev.2](https://img.shields.io/badge/version-0.5.1--dev.2-informational)](CHANGELOG.md)
+[![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.0
+## What's new in 0.5.1
 
-- **Native only, no Docker**: a desktop app on macOS and Windows and a background service on Linux, running on the computer itself; Docker, Colima, Podman and WSL are no longer used.
-- **One line to install or update**: `curl -fsSL https://getkriya.in/install-app.sh | bash` (macOS), `irm https://getkriya.in/install-app.ps1 | iex` (Windows), `curl -fsSL https://getkriya.in/install.sh | sh` (Linux). HTTPS from Kriya's release hosts only, checked against the release's `SHA256SUMS` before anything changes; run it again any time.
-- **Safe updates over a running Kriya**: a reply in progress is waited for, Kriya restarts on the new version, and if it doesn't answer the previous version comes back by itself; your data is never touched.
-- **Plain downloads with their checksums** and the one-time steps past the unsigned-app warning (macOS Open Anyway, Windows Run anyway), also shown by the app the first time.
-- **Windows starts reliably**, also on slow PCs, with a clear "Starting Kriya…" note, and at sign-in also when your user folder has a non-English letter (for example `C:\Users\José`).
-- **An older Kriya One 0.4 on the same computer is left alone**: the installers and the app say how to move over instead of reusing its folder or port.
-- **Known limitations**: no automatic move from the Docker version (0.4.x): remove it, move its folder aside and sign in again; the apps are not yet signed by Apple or Microsoft; the in-app Update button comes in 0.5.1 (run the one line again to update); no VS Code in the native app yet.
+- **Update from inside the app**: Settings → System shows when a newer Kriya One is out, with what changed, and an **Update** button that runs the same checked installer; after an update the assistant moves to the new version by itself, never mid-reply.
+- **Kriya One for Linux as a desktop app**: an AppImage for any distribution and a `.deb` for Debian and Ubuntu, x86-64 and Arm, with its own window and menu entry; removing the `.deb` stops its background service cleanly and keeps your data.
+- **Your 0.4 services come along**: speech, voice and model servers set up in 0.4 are imported into 0.5 at start or from a backup.
+- **Windows restarts reliably**: a frozen Kriya One is really stopped and started again, and stopping it never touches other programs.
+- **A clear message when no AI engine is ready**, with a link to Settings → Sign-ins, instead of a technical error.
+- **Host workers start on Linux computers whose programs are linked from your home folder** (for example `~/.local/bin/node`), also inside the sandbox.
+- **Add machine works on a native Kriya One, Windows included**: the join command downloads the official Kriya Host and runs it only if its checksum matches the published list.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.0 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.0) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.1 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.1) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
