@@ -205,6 +205,9 @@ const handlePrompt = (raw) => {
   drawPrompt();
 };
 
+// Like real Claude Code: on a terminal (the direct host's pseudo-terminal, NAT-NOTMUX1) stdin is in raw mode, so a
+// pasted multi-line prompt arrives whole instead of line by line (canonical mode would end the turn at its first line).
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   pending += chunk;

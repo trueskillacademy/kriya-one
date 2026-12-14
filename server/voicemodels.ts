@@ -488,6 +488,22 @@ export function prefetch(c: Choice): void {
     // Compute total missing bytes across the files to fetch so progress bar reflects real MB.
     const missing: { repo: string; file: string; size: number }[] = [];
     let totalBytes = 0;
+    // One listing per repo for the sizes: a listing that fails is not cached by listing(), so asking it again per file
+    // would send Hugging Face a tree request (with retries) for every file of that repo.
+    const repoListing = new Map<string, Promise<Map<string, Entry> | null>>();
+    const sizesOf = (repo: string) => {
+      if (!repoListing.has(repo)) {
+        repoListing.set(
+          repo,
+          listing(repo, REVISIONS[repo]!).catch((e) => {
+            st.error = (e as Error).message;
+            firstErr ??= e;
+            return null;
+          }),
+        );
+      }
+      return repoListing.get(repo)!;
+    };
     for (const x of files) {
       const own = localSource(x.repo, x.file);
       if (own && fs.existsSync(own) && fs.statSync(own).isFile()) {
@@ -499,13 +515,7 @@ export function prefetch(c: Choice): void {
         st.done++;
         continue;
       }
-      let size = 0;
-      try {
-        size = (await listing(x.repo, REVISIONS[x.repo]!)).get(x.file)?.size ?? 0;
-      } catch (e) {
-        st.error = (e as Error).message;
-        firstErr ??= e;
-      }
+      const size = (await sizesOf(x.repo))?.get(x.file)?.size ?? 0;
       totalBytes += size;
       missing.push({ repo: x.repo, file: x.file, size });
     }

@@ -91,8 +91,9 @@ $jobHome = ''
 if ($env:HW_STATE -and ($env:HW_STATE -match '^(.*)[\\/]jobs[\\/][^\\/]+[\\/]?$')) { $jobHome = $Matches[1] }
 if (-not $jobHome -and $env:KRIYA_HOST_JOB_HOME) { $jobHome = $env:KRIYA_HOST_JOB_HOME }
 if ($Join -and $jobHome -and $env:KRIYA_HOST_HOME_EXPLICIT -ne '1') {
-  $norm = { param($p) try { (Resolve-Path -LiteralPath $p -ErrorAction Stop).Path.TrimEnd('\', '/') } catch { $p.TrimEnd('\', '/') } }
-  if ((& $norm $khome) -eq (& $norm $jobHome)) {
+  # A function, not a script block run with & (every & in this script runs a .exe: test/nat-win-join1-ps-exe).
+  function Get-KhNormPath([string]$p) { try { (Resolve-Path -LiteralPath $p -ErrorAction Stop).Path.TrimEnd('\', '/') } catch { $p.TrimEnd('\', '/') } }
+  if ((Get-KhNormPath $khome) -eq (Get-KhNormPath $jobHome)) {
     throw "this runs inside a job of the Kriya Host in ${jobHome}: joining here would replace that Kriya Host's key, config and logon task. For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); to re-join this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
   }
 }

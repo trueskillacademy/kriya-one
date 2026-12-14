@@ -17,7 +17,7 @@ import (
 
 func fakeAgyServer(t *testing.T, body []byte) *httptest.Server {
 	t.Helper()
-	spec, err := agySpecFor(runtime.GOOS, runtime.GOARCH, "1.5.16")
+	spec, err := agySpecFor(runtime.GOOS, runtime.GOARCH, "1.5.30")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -44,7 +44,7 @@ func TestAgyPlatformSpecs(t *testing.T) {
 		{"darwin", "amd64", "darwin-x64/cli_mac_x64.tar.gz"},
 		{"darwin", "arm64", "darwin-arm/cli_mac_arm64.tar.gz"},
 	} {
-		s, err := agySpecFor(tc.goos, tc.goarch, "1.5.16")
+		s, err := agySpecFor(tc.goos, tc.goarch, "1.5.30")
 		if err != nil {
 			t.Fatalf("%s/%s: %v", tc.goos, tc.goarch, err)
 		}
@@ -52,7 +52,7 @@ func TestAgyPlatformSpecs(t *testing.T) {
 			t.Fatalf("%s/%s: bad spec %+v", tc.goos, tc.goarch, s)
 		}
 	}
-	if _, err := agySpecFor("windows", "amd64", "1.5.16"); err == nil {
+	if _, err := agySpecFor("windows", "amd64", "1.5.30"); err == nil {
 		t.Fatal("expected windows to be unsupported for native agy tar.gz")
 	}
 	if _, err := agySpecFor("linux", "arm64", "9.9.9"); err == nil {
@@ -63,7 +63,7 @@ func TestAgyPlatformSpecs(t *testing.T) {
 func TestAgyNativeInstallRetryAndUninstall(t *testing.T) {
 	c := harnessHost(t)
 	body := tgz(t, map[string]string{
-		"antigravity": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1.5.16; exit 0; fi\nif [ \"$1\" = \"models\" ]; then echo 'Please sign in first' >&2; exit 1; fi\nexit 0\n",
+		"antigravity": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1.5.30; exit 0; fi\nif [ \"$1\" = \"models\" ]; then echo 'Please sign in first' >&2; exit 1; fi\nexit 0\n",
 	})
 	sum := sha512.Sum512(body)
 	goodHex := hex.EncodeToString(sum[:])
@@ -75,7 +75,7 @@ func TestAgyNativeInstallRetryAndUninstall(t *testing.T) {
 	fakeAgyServer(t, body)
 
 	// Reject explicit npm method for agy.
-	if _, err := dispatch(c, "harness", []byte(`{"harness":"agy","action":"install","version":"1.5.16","method":"npm"}`)); err == nil {
+	if _, err := dispatch(c, "harness", []byte(`{"harness":"agy","action":"install","version":"1.5.30","method":"npm"}`)); err == nil {
 		t.Fatal("expected npm method to be rejected for agy")
 	}
 
@@ -84,7 +84,7 @@ func TestAgyNativeInstallRetryAndUninstall(t *testing.T) {
 	agySHA512Override = badHex
 	t.Cleanup(func() { agySHA512Override = prev })
 
-	r := call(t, c, "harness", map[string]any{"harness": "agy", "action": "install", "version": "1.5.16"})
+	r := call(t, c, "harness", map[string]any{"harness": "agy", "action": "install", "version": "1.5.30"})
 	if r["ok"] != true || r["method"] != "native" {
 		t.Fatalf("unexpected start response: %+v", r)
 	}
@@ -99,7 +99,7 @@ func TestAgyNativeInstallRetryAndUninstall(t *testing.T) {
 
 	// Retry with matching sha512 -> succeeds, installs into ~/.local/bin/agy and harnessBinDir, reports progress.
 	agySHA512Override = goodHex
-	r = call(t, c, "harness", map[string]any{"harness": "agy", "action": "install", "version": "1.5.16"})
+	r = call(t, c, "harness", map[string]any{"harness": "agy", "action": "install", "version": "1.5.30"})
 	if r["ok"] != true || r["method"] != "native" {
 		t.Fatalf("unexpected retry response: %+v", r)
 	}
@@ -114,7 +114,7 @@ func TestAgyNativeInstallRetryAndUninstall(t *testing.T) {
 		t.Fatalf("expected installedBy(%s)=kriya, got %q", localBin, by)
 	}
 	e := probeAgy("now")
-	if !e.Found || e.Version != "1.5.16" || e.SignedIn == nil || *e.SignedIn {
+	if !e.Found || e.Version != "1.5.30" || e.SignedIn == nil || *e.SignedIn {
 		t.Fatalf("unexpected probeAgy: %+v", e)
 	}
 
