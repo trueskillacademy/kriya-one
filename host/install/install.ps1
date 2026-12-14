@@ -88,6 +88,8 @@ if ($env:KRIYA_HOST_HOME) { $khome = $env:KRIYA_HOST_HOME -replace '^~[\\/]', ($
 $dir = Join-Path $khome 'bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'kriya-host.exe'
+# The download's own name ends in .exe: PowerShell runs only PATHEXT files (kriya-host.exe.new is a "document").
+$new = Join-Path $dir 'kriya-host.new.exe'
 if ($CheckToken -and $CheckToken -notmatch '^[0-9a-f]{32}$') { throw "-CheckToken is 32 hex characters" }
 function Fail-Update([string]$why) {
   Write-Host "kriya-host update: $why"
@@ -101,10 +103,10 @@ $fetched = $false
 if (-not $Portal) {
   Write-Host "Downloading kriya-host for windows/$arch from $Url"
   try {
-    Invoke-WebRequest -UseBasicParsing -Uri "$Url/host/bin/kriya-host-windows-$arch.exe" -OutFile "$exe.new"
+    Invoke-WebRequest -UseBasicParsing -Uri "$Url/host/bin/kriya-host-windows-$arch.exe" -OutFile $new
     $fetched = $true
   } catch {
-    Remove-Item -Force -ErrorAction SilentlyContinue "$exe.new"
+    Remove-Item -Force -ErrorAction SilentlyContinue $new
     # NAT-HOST3: no download of its own here (a native Kriya One): the official Kriya Host from the Kriya portal, for
     # this Kriya One's version, else the portal's latest; checked below against the portal's SHA256SUMS.
     if ($DlPortal -notmatch $UrlRe) { $DlPortal = 'https://getkriya.in' }
@@ -139,13 +141,13 @@ if (-not $fetched) {
   if ($Sha256 -cnotmatch '^[0-9a-f]{64}$') { Fail-Update "-Portal needs -Sha256 <the binary's SHA-256 from the portal's SHA256SUMS>" }
   $src = "$Portal/host/$Version/kriya-host-windows-$arch.exe"
   Write-Host "Downloading kriya-host $Version for windows/$arch from $src"
-  try { Invoke-WebRequest -UseBasicParsing -Uri $src -OutFile "$exe.new" } catch { Fail-Update "the download of kriya-host $Version from $src failed" }
+  try { Invoke-WebRequest -UseBasicParsing -Uri $src -OutFile $new } catch { Fail-Update "the download of kriya-host $Version from $src failed" }
   # Checked before it is ever run.
-  $got = (Get-FileHash -Algorithm SHA256 "$exe.new").Hash.ToLowerInvariant()
-  if ($got -ne $Sha256) { Remove-Item -Force "$exe.new"; Fail-Update "checksum mismatch for kriya-host $Version (windows/$arch): expected $Sha256, got $got; nothing was installed" }
+  $got = (Get-FileHash -Algorithm SHA256 $new).Hash.ToLowerInvariant()
+  if ($got -ne $Sha256) { Remove-Item -Force $new; Fail-Update "checksum mismatch for kriya-host $Version (windows/$arch): expected $Sha256, got $got; nothing was installed" }
   Write-Host "kriya-host ${Version}: checksum OK ($got)"
-  $says = "$(& "$exe.new" version | Select-Object -First 1)".Trim()
-  if ($says -ne $Version) { Remove-Item -Force "$exe.new"; Fail-Update "the downloaded kriya-host says $says, not $Version; nothing was installed" }
+  $says = "$(& $new version | Select-Object -First 1)".Trim()
+  if ($says -ne $Version) { Remove-Item -Force $new; Fail-Update "the downloaded kriya-host says $says, not $Version; nothing was installed" }
 }
 $old = $null
 # A running program can't be replaced but can be renamed: nothing is stopped here (install-service ends and restarts
@@ -155,7 +157,7 @@ if (Test-Path $exe) {
   $old = if (Test-Path "$exe.old") { "$exe.old-$([DateTime]::UtcNow.Ticks)" } else { "$exe.old" }
   Move-Item -Force $exe $old
 }
-Move-Item -Force "$exe.new" $exe
+Move-Item -Force $new $exe
 if ($Join) {
   $skipJoin = $false
   $cfgPath = Join-Path $khome 'config.json'

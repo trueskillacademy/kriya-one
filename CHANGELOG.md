@@ -25,6 +25,10 @@
   official Kriya Host from getkriya.in (the one for your Kriya One's version, else the newest) and runs it only if
   its SHA-256 matches the portal's `SHA256SUMS`; otherwise nothing is installed. Linux, macOS and Windows
   (`install.sh`, `install.ps1`); a Kriya One that has its own downloads keeps using them.
+- **Add machine works on Windows.** The PowerShell join command saved the downloaded Kriya Host as
+  `kriya-host.exe.new` and then ran it to check its version, which Windows refuses ("Cannot run a document in the
+  middle of a pipeline"), so it failed on every Windows PC. It now downloads to `kriya-host.new.exe`; the checksum
+  is still checked before it runs, then its version, and only then does it replace `kriya-host.exe` (NAT-WIN-JOIN1).
 - **Adding a computer that is already joined to another Kriya no longer takes over that join.** When
   `~/.kriya-host` (Windows: `%USERPROFILE%\.kriya-host`) is joined to a different Kriya, the install command leaves
   it alone and gives this Kriya a Kriya Host of its own, `~/.kriya-host-<host>-<port>` with its own service
