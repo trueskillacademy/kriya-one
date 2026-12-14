@@ -11,6 +11,7 @@ import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
 import { isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
 import { scrubbedEnv, sessionPath } from './safeenv.ts';
+import { isTlsTrustError, tlsTrustText } from './systemca.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
 // (@anthropic-ai/claude-code) and Google's Antigravity CLI (agy) are proprietary: they are not redistributed in the
@@ -353,11 +354,15 @@ export function status(id: CliId): CliStatus {
 
 /** Is the internet (the download's host) reachable? Any HTTP answer is yes. */
 export async function online(host: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  return (await reach(host, fetcher)).ok;
+}
+/** NAT-TLS1: reachable, or why not: `tls` when the host answered with a certificate this computer doesn't trust (a company proxy). */
+export async function reach(host: string, fetcher: typeof fetch = fetch): Promise<{ ok: boolean; tls: boolean }> {
   try {
     await fetcher(`https://${host}/`, { method: 'HEAD', signal: AbortSignal.timeout(10_000), redirect: 'manual' });
-    return true;
-  } catch {
-    return false;
+    return { ok: true, tls: false };
+  } catch (e) {
+    return { ok: false, tls: isTlsTrustError(e) };
   }
 }
 
@@ -470,7 +475,13 @@ export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
     }
     console.log(`kriya-one: installing ${spec.label} ${spec.want} (${why}) into ${spec.target()}`);
     set(id, { state: 'installing', progress: `Checking that ${spec.host} can be reached…`, startedAt: new Date().toISOString(), error: null, attempts: 0 });
-    if (!(await online(spec.host, _test.fetcher))) {
+    const net = await reach(spec.host, _test.fetcher);
+    if (!net.ok && net.tls) {
+      console.error(`kriya-one: ${spec.label}: ${spec.host} answered with a certificate this computer doesn't trust (TLS proxy?)`);
+      set(id, { state: 'failed', progress: null, error: tlsTrustText(spec.host) });
+      return status(id);
+    }
+    if (!net.ok) {
       const error = `This Kriya One can't reach ${spec.host}, so ${spec.label} can't be downloaded. Kriya One doesn't include ${spec.label} (it is ${spec.licence.split(' (')[0].split(':')[0]}): it installs it the first time it's needed. Connect this machine to the internet and press Retry (it is also tried again at the next start).`;
       console.error(`kriya-one: ${spec.label}: offline (${spec.host} unreachable)`);
       set(id, { state: 'offline', progress: null, error });
@@ -487,6 +498,10 @@ export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
         return status(id);
       }
       last = r.code === 0 ? `the install finished but ${spec.label} doesn't answer (${after.state})` : r.tail || `exit ${r.code}`;
+      if (r.code !== 0 && isTlsTrustError(r.tail)) {
+        set(id, { state: 'failed', progress: null, error: tlsTrustText(spec.host) });
+        return status(id);
+      }
       if (attempt < _test.tries) await new Promise((res) => setTimeout(res, _test.retryMs));
     }
     console.error(`kriya-one: ${spec.label}: install failed: ${last.split('\n').pop()}`);

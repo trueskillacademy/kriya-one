@@ -229,6 +229,7 @@ export function renderLaunchdPlist(opts) {
     ['LANG', lang || 'en_US.UTF-8'],
     ['LC_ALL', lcAll || lang || 'en_US.UTF-8'],
     ...(nodeOptions ? [['NODE_OPTIONS', nodeOptions]] : []),
+    ['NODE_USE_SYSTEM_CA', '1'], // NAT-TLS1: the OS trust store too (a company proxy's root)
     ['KRIYA_RUNTIME', 'native'],
     ['KRIYA_MODE', 'one'],
     ['KRIYA_APP_ROOT', appRoot],
@@ -327,6 +328,7 @@ export function renderSystemdUnit(opts) {
     `WorkingDirectory=${systemdQuote(instanceDir)}`, // NAT-UPG1: never the app folder an upgrade replaces
     `EnvironmentFile=-${systemdQuote(envFile)}`,
     systemdEnvLine('PATH', pathParts.join(':')),
+    'Environment=NODE_USE_SYSTEM_CA=1', // NAT-TLS1
     'Environment=KRIYA_RUNTIME=native',
     'Environment=KRIYA_MODE=one',
     systemdEnvLine('KRIYA_APP_ROOT', appRoot),
@@ -404,6 +406,7 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
     PATH: mergedPath,
     ...(!win ? { LANG: posixLang, LC_ALL: posixLcAll } : {}),
     ...(mergedNodeOpts ? { NODE_OPTIONS: mergedNodeOpts } : {}),
+    NODE_USE_SYSTEM_CA: baseEnv.NODE_USE_SYSTEM_CA === '0' ? '0' : '1', // NAT-TLS1
     KRIYA_RUNTIME: 'native',
     KRIYA_MODE: 'one',
     KRIYA_APP_ROOT: appRoot,

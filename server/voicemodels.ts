@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { isTlsTrustError, TLS_PROXY_HINT } from './systemca.ts';
 import type http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -120,7 +121,8 @@ export function netDetail(e: unknown): { message: string; code?: string } {
   const cause = err?.cause;
   const code = err?.code || cause?.code || cause?.errors?.find((x) => x?.code)?.code;
   const why = cause?.message && cause.message !== err?.message ? `: ${cause.message}` : '';
-  return { message: `${err?.message || String(e)}${why}`, ...(code ? { code } : {}) };
+  const proxy = isTlsTrustError(e) ? ` (${TLS_PROXY_HINT})` : ''; // NAT-TLS1
+  return { message: `${err?.message || String(e)}${why}${proxy}`, ...(code ? { code } : {}) };
 }
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms).unref());
