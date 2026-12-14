@@ -21,6 +21,8 @@ import { openWorker } from '/ui/app/workers.js';
 // The source line above a message: an icon, who it came from and when.
 /** NAT-UX7: Settings → Sign-ins → AI accounts (server/master.ts NO_ENGINE_HREF). */
 const NO_ENGINE_HREF = '/setup#settings/signins/accounts';
+/** NAT-PLAN1: Settings → AI engines (server/claudeplan.ts PLAN_HREF). */
+const PLAN_HREF = '/setup#settings/assistant/engines';
 const from = (ic, label, ts, extra) => h('div', { class: 'from' }, icon(ic), h('span', { class: 'who' }, label), extra ? h('span', { class: 'what' }, extra) : null, ts ? h('time', {}, time(ts)) : null);
 
 function renderMessage(m) {
@@ -54,6 +56,11 @@ function renderMessage(m) {
   if (meta.kind === 'no-engine') {
     return h('div', { class: 'msg event error no-engine', 'data-id': m.id }, icon('user'),
       h('span', { class: 'ev-text' }, m.text, ' · ', h('a', { href: NO_ENGINE_HREF }, 'Open Settings → Sign-ins')));
+  }
+  // NAT-PLAN1: the Claude plan doesn't include Claude Code / the model: pick another model or engine.
+  if (meta.kind === 'engine-plan') {
+    return h('div', { class: 'msg event error no-engine engine-plan', 'data-id': m.id }, icon('user'),
+      h('span', { class: 'ev-text' }, m.text, ' · ', h('a', { href: PLAN_HREF }, 'Open Settings → AI engines')));
   }
   if (meta.kind === 'compact') {
     return h('div', { class: 'msg compact', 'data-id': m.id },

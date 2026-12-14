@@ -1,6 +1,7 @@
 // SET2: the console is also kept in memory, for Settings → System & diagnostics → Logs (server/onelogs.ts).
 import { capture as captureConsole, shutdownCode } from './onelogs.ts';
 captureConsole();
+import { applySystemCa } from './systemca.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllApps } from './apps.ts';
@@ -39,6 +40,12 @@ import * as oneHosts from './onehosts.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
 import { voiceHost } from './voicehost.ts';
+
+// NAT-TLS1: trust the OS certificate store (a company proxy's root) in this process and its children, before any download.
+{
+  const ca = applySystemCa({ bundleFile: path.join(paths.home, '.one', 'system-ca.pem') });
+  console.log(`tls: system trust store ${ca.mode === 'off' ? 'off (NODE_USE_SYSTEM_CA=0)' : ca.mode === 'none' ? `not used (${ca.why ?? 'none'})` : `used (${ca.system} certificates${ca.bundle ? `, bundle for children: ${ca.bundle}` : ''})`}`);
+}
 
 // upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
 

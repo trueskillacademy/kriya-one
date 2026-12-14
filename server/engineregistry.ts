@@ -1,3 +1,4 @@
+import { claudeProblem } from './claudeplan.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
@@ -431,7 +432,8 @@ async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
     const signedIn = await engines.signedIn('claude');
     const [v, acct] = await Promise.all([version(config.claudeBin), signedIn ? engines.runCli(config.claudeBin, ['auth', 'status', '--json'], 15_000) : null]);
     const q = signedIn ? claudeQuota(claudeRateLimits()) : null;
-    return { ...base, version: v, signedIn, account: acct ? claudeAccount(acct.out) : null, models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
+    const plan = claudeProblem(); // NAT-PLAN1: signed in, but the plan has no Claude Code / no access to the model
+    return { ...base, version: v, ...(plan ? { note: plan } : {}), signedIn, account: acct ? claudeAccount(acct.out) : null, models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
   }
   if (id === 'codex') {
     // NAT-CDX2: `codex login status` asked as a session runs Codex (its guard, CODEX_HOME, the file store): signed in

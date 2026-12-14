@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	agyPinnedVersion = "1.5.16"
-	agyPinnedBuild   = "1.5.16-5250855658717184"
+	agyPinnedVersion = "1.5.30"
+	agyPinnedBuild   = "1.5.30-6546581994995712"
 )
 
 type agyDownloadSpec struct {
@@ -35,25 +35,25 @@ var agyPinnedSpecs = map[string]agyDownloadSpec{
 		Version: agyPinnedVersion,
 		Build:   agyPinnedBuild,
 		RelPath: "linux-x64/cli_linux_x64.tar.gz",
-		SHA512:  "3dee9f26e298156db673f6ce2a0f5dfed5b30006e04ceb9809c68070e7b717587b33a3da0f8bc2eda45af81a50bc8b14c82b28ae5832bcfe3e7fd49397117b31",
+		SHA512:  "de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868",
 	},
 	"linux/arm64": {
 		Version: agyPinnedVersion,
 		Build:   agyPinnedBuild,
 		RelPath: "linux-arm/cli_linux_arm64.tar.gz",
-		SHA512:  "23c193151499a4986fd5fa0d8132665cc8ffbad6cc0b3ff4fd53a2cb68abb76b149a992b836d53063443cd89add335f14d8134fb02abdcecbf6e1eaef6c53d33",
+		SHA512:  "9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83",
 	},
 	"darwin/amd64": {
 		Version: agyPinnedVersion,
 		Build:   agyPinnedBuild,
 		RelPath: "darwin-x64/cli_mac_x64.tar.gz",
-		SHA512:  "b3eae073ee633032e9d473cdc7725c30bdfe2e09436bc36cfb3422e7e5fa3733de9591a7f78d02362294e7bf87e345d70e5d839689e526129a6f3fc041857a05",
+		SHA512:  "8ac994f0f24e0817e5641ebfd51517d392f629570f8462cbdbc08a26df79609bdc939806670ce1e10fa0dd44d1e26f528b85f4fffd3b5812088cca99cbfadfec",
 	},
 	"darwin/arm64": {
 		Version: agyPinnedVersion,
 		Build:   agyPinnedBuild,
 		RelPath: "darwin-arm/cli_mac_arm64.tar.gz",
-		SHA512:  "33f5617dc74fea606d47b2483c6d271c850c9f3c9c55b724c664c3c0d4b82100d819fbcf55714f851765f6628d4296883ac8939b4fdeb55d5e6b9ce923135d18",
+		SHA512:  "e6fcb2c45c73fb3865dd7e15c41a42d93c2d20133dd99899f74e369f9e2580a40cd42b231c047948e2d41aef7400808a6a64b65002a321a5ae330f6c64c039c6",
 	},
 }
 

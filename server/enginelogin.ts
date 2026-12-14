@@ -5,6 +5,7 @@ import path from 'node:path';
 import { agyProbe, type ProbeLaunch } from './agy.ts';
 import { AGY_AUTH_ENV, AGY_KEYRING, AGY_VERSION, agyAuthDir, agyAuthEnvLine, agyHomeEnv, isAgyTokenFile, osStoreName, parseAgyModels, parseAgyUsage, type AgyModel, type AgyUsage } from './agyproto.ts';
 import * as claudeLogin from './claudelogin.ts';
+import { claudeProblem } from './claudeplan.ts';
 import * as cli from './engineinstall.ts';
 import { CODEX_VERSION } from './codexproto.ts';
 import { config, paths, readSecretsFile } from './config.ts';
@@ -51,6 +52,8 @@ export type Flow = {
   forceStore?: string;
   /** NAT-WIN5: agy has a sign-in of its own in Windows Credential Manager: "Use the Antigravity sign-in on this PC" (POST …/import). */
   importable?: boolean;
+  /** NAT-AGY-MAC1: the button's word for this computer ("Use the Antigravity sign-in on this Mac" / "… this PC"). */
+  importWhere?: 'Mac' | 'PC';
   /** NAT-WIN5: the last guarded test reply (POST …/test, and after an import): a sign-in that really answers. */
   checked?: AgyCheck;
   /** NAT-WIN5: agy prints the link and never opens a browser itself (`agy login --no-browser`): the page opens it. */
@@ -470,7 +473,7 @@ async function agyOsStoreDelete(): Promise<boolean> {
 let agyKeychainOnly = false;
 export const agyKeychainNote = (platform: NodeJS.Platform = osStore.platform) =>
   agyImportable(platform)
-    ? `Antigravity is signed in on this PC, in ${osStoreName(platform)}, which Kriya’s sandbox can’t read. Use the Antigravity sign-in on this PC copies it into Antigravity’s own sign-in file, which the assistant and its workers can use (Kriya checks it first), or sign in with Google here.`
+    ? `Antigravity is signed in on this ${agyImportWhere(platform)}, in ${osStoreName(platform)}, which Kriya’s sandbox can’t read. Use the Antigravity sign-in on this ${agyImportWhere(platform)} copies it into Antigravity’s own sign-in file, which the assistant and its workers can use (Kriya checks it first${platform === 'darwin' ? '; macOS may ask you to allow it' : ''}), or sign in with Google here.`
     : `Antigravity’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Antigravity sign-in in Antigravity’s own file, which the assistant and its workers can use; this note then goes away.`;
 let keychainAt = 0;
 async function agyOutsideSignedIn(): Promise<boolean> {
@@ -565,9 +568,11 @@ export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null;
  * once from Kriya" (NAT-AGY2), which is also what Windows offers next to it.
  * NAT-AGY6 holds: what agy says outside the guard only makes the offer; the sign-in is always the guarded probe's.
  */
-export const agyImportable = (platform: NodeJS.Platform = osStore.platform) => platform === 'win32';
-/** Writes agy's own entry, as stored, to `dest`: ok, none (there is no entry), error. A test puts its own here. */
-export type AgyStoreReader = (dest: string) => Promise<'ok' | 'none' | 'error'>;
+export const agyImportable = (platform: NodeJS.Platform = osStore.platform) => platform === 'win32' || platform === 'darwin';
+/** NAT-AGY-MAC1: what the user calls this computer on the import button. */
+export const agyImportWhere = (platform: NodeJS.Platform = osStore.platform): 'Mac' | 'PC' => (platform === 'darwin' ? 'Mac' : 'PC');
+/** Writes agy's own entry, as stored, to `dest`: ok, none (there is no entry), denied (macOS: not allowed), error. A test puts its own here. */
+export type AgyStoreReader = (dest: string) => Promise<'ok' | 'none' | 'denied' | 'error'>;
 let storeReader: AgyStoreReader | null = null;
 export const setAgyStoreReader = (f: AgyStoreReader | null) => void (storeReader = f);
 /** Where the reader writes agy's entry (an env var: the path is never on a command line either). */
@@ -593,6 +598,31 @@ const credManReader: AgyStoreReader = async (dest) => {
   if (r.code !== 0 && r.code !== 3) console.log(`agy import: reading Antigravity’s entry from ${osStoreName(osStore.platform)} failed (exit ${r.code}): ${r.out.trim().split('\n')[0]?.slice(0, 200) ?? ''}`);
   return r.code === 0 ? 'ok' : r.code === 3 ? 'none' : 'error';
 };
+/**
+ * NAT-AGY-MAC1 · macOS: agy's own Keychain item (service gemini, account antigravity: AGY_KEYRING, nothing else), its
+ * secret read by /usr/bin/security into memory and written to `dest` (0600): never printed, logged or on a command
+ * line. The item's access list trusts agy, so macOS asks the user to allow it (the user's click started this).
+ * security exits 44 when there is no such item, 51/128/36 when it was not allowed (denied, cancelled, locked).
+ */
+const keychainReader: AgyStoreReader = (dest) =>
+  new Promise((resolve) => {
+    execFile(osStore.bins.security, ['find-generic-password', '-s', AGY_KEYRING.service, '-a', AGY_KEYRING.user, '-w'], { encoding: 'buffer', timeout: 120_000, maxBuffer: 1 << 20 }, (err, stdout) => {
+      const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? ((err as unknown as { code: number }).code) : -1) : 0;
+      if (code === 0 && stdout.length) {
+        let b = Buffer.from(stdout);
+        while (b.length && (b[b.length - 1] === 0x0a || b[b.length - 1] === 0x0d)) b = b.subarray(0, b.length - 1);
+        try {
+          fs.writeFileSync(dest, b, { mode: 0o600 });
+          return resolve('ok');
+        } catch {
+          return resolve('error');
+        }
+      }
+      if (code === 44) return resolve('none');
+      console.log(`agy import: reading Antigravity’s item from the macOS Keychain did not work (security exit ${code})`);
+      resolve(code === 51 || code === 128 || code === 36 || code === 25 ? 'denied' : 'error');
+    });
+  });
 /** go-keyring's own encodings (macOS: base64/hex with a prefix) and a wide-char blob, to the bytes agy stored. */
 export function keyringBlobBytes(b: Buffer): Buffer {
   if (b.length >= 4 && b.length % 2 === 0 && b[0] !== 0 && b[1] === 0 && b[3] === 0) b = Buffer.from(b.toString('utf16le'), 'utf8');
@@ -606,7 +636,8 @@ export const agyTokenName = (version: string | null) => (version && /^1\.(?:[0-4
 
 async function agyImport(): Promise<Flow> {
   const store = osStoreName(osStore.platform);
-  if (!agyImportable()) throw new EngineError(`Using Antigravity’s own sign-in is for Windows; here, sign in with Google (Kriya keeps it in Antigravity’s own file)`, 409);
+  if (!agyImportable()) throw new EngineError(`Using Antigravity’s own sign-in is for Windows and macOS; here, sign in with Google (Kriya keeps it in Antigravity’s own file)`, 409);
+  const where = agyImportWhere();
   const before = await agySignedIn(true);
   if (before === true) throw new EngineError('Antigravity is already signed in for Kriya: nothing to copy', 409);
   if (before === null) return { ...(await agyPoll()), error: `Kriya can’t check Antigravity the way the assistant runs it${agyLast?.why ? ` (${agyLast.why})` : ''}, so it copied nothing.` };
@@ -616,12 +647,17 @@ async function agyImport(): Promise<Flow> {
   const tmp = `${target}.kriya-import`;
   const backup = `${target}.before-import`;
   fs.rmSync(tmp, { force: true });
-  const read = await (storeReader ?? credManReader)(tmp).catch(() => 'error' as const);
+  const read = await (storeReader ?? (osStore.platform === 'darwin' ? keychainReader : credManReader))(tmp).catch(() => 'error' as const);
   if (read !== 'ok' || !fs.existsSync(tmp) || fs.statSync(tmp).size === 0) {
     fs.rmSync(tmp, { force: true });
     return {
       ...(await agyPoll()),
-      error: read === 'none' ? `There is no Antigravity sign-in in ${store} on this PC: Sign in with Google here instead.` : `Kriya couldn’t read Antigravity’s sign-in from ${store}: Sign in with Google here instead.`,
+      error:
+        read === 'none'
+          ? `There is no Antigravity sign-in in ${store} on this ${where}: Sign in with Google here instead.`
+          : read === 'denied'
+            ? `macOS didn’t let Kriya read Antigravity’s sign-in from ${store}. Try again and choose Allow when macOS asks, or Sign in with Google here instead.`
+            : `Kriya couldn’t read Antigravity’s sign-in from ${store}: Sign in with Google here instead.`,
     };
   }
   fs.writeFileSync(tmp, keyringBlobBytes(fs.readFileSync(tmp)), { mode: 0o600 });
@@ -704,10 +740,21 @@ async function agyPoll(fresh = false): Promise<Flow> {
     ...flow,
     ...(note ? { note } : {}),
     ...(agyNoBrowser && flow.status === 'waiting-code' && flow.url ? { openHere: true } : {}),
-    ...(!ok && agyKeychainOnly && agyImportable() && agyLast?.signedIn === false ? { importable: true } : {}),
+    ...(!ok && agyKeychainOnly && agyImportable() && agyLast?.signedIn === false ? { importable: true, importWhere: agyImportWhere() } : {}),
     ...(ok && agyChecked ? { checked: agyChecked } : {}),
   };
 }
+
+/**
+ * NAT-AGY-MAC1 · On macOS the sign-in runs inside the engine sandbox, exactly as the sessions and the probe run agy
+ * (agyProbe: the probe HOME linking the real ~/.gemini, AGY_AUTH_ENV, the Seatbelt profile with no Keychain): agy can't
+ * reach securityd, so its composite storage writes its own file (~/.gemini/antigravity-cli/…), the one the sessions
+ * read, whatever env a build honours. Elsewhere the file-store env is enough (Linux: no Seatbelt; Windows: NAT-WIN5).
+ */
+export const agyLoginSandboxed = (platform: NodeJS.Platform = osStore.platform) => platform === 'darwin';
+/** The tmux line of a sandboxed sign-in: the probe launch (its env and cwd) as a shell command. */
+export const buildAgyGuardedStartCmd = (l: { file: string; args: string[]; env: Record<string, string>; cwd?: string }, pathEnv = loginPath()) =>
+  `export PATH=${q(pathEnv)}; ${l.cwd ? `cd ${q(l.cwd)} && ` : ''}env ${Object.entries(l.env).map(([k, v]) => q(`${k}=${v}`)).join(' ')} ${[l.file, ...l.args].map(q).join(' ')}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
 
 /** NAT-WIN5: the sign-in going on is `agy login --no-browser` (agy prints the link; the page opens it). */
 let agyNoBrowser = false;
@@ -719,7 +766,16 @@ async function agyStart(): Promise<Flow> {
   const bin = resolveEngineBin('agy');
   const args = agyLoginArgs((await run(bin, ['--help'], { timeoutMs: 15_000, env: AGY_ENV() })).out);
   agyNoBrowser = args.length > 0;
-  if (claudeLogin.useDirectSpawn()) {
+  const sandboxed = agyLoginSandboxed() ? probeLaunch(bin, args) : null;
+  if (sandboxed?.refused) console.log(`agy sign-in: the engine sandbox is not usable (${sandboxed.refused}): signing in with agy’s file-store setting only`);
+  if (sandboxed && !sandboxed.refused) {
+    console.log('agy sign-in: inside the engine sandbox (no Keychain), so Antigravity keeps it in its own file');
+    if (claudeLogin.useDirectSpawn()) agyProc.start(sandboxed.file, sandboxed.args, { ...sessionEnv(), ...sandboxed.env }, sandboxed.cwd ?? paths.master);
+    else {
+      agyProc.kill();
+      await newSession(AGY_SESSION, buildAgyGuardedStartCmd(sandboxed), 400);
+    }
+  } else if (claudeLogin.useDirectSpawn()) {
     agyProc.start(bin, args, { ...sessionEnv(), ...AGY_ENV() }, paths.master);
   } else {
     agyProc.kill();
@@ -847,7 +903,11 @@ export async function agyLogout(force = false): Promise<Flow> {
 
 // ---------------------------------------------------------------- Claude (claudelogin.ts), in the same shape
 
-const fromClaude = (l: claudeLogin.Login): Flow => ({ engine: 'claude', status: l.status, url: l.url, code: null, signedIn: l.signedIn, screen: l.screen });
+// NAT-PLAN1: signed in, but the plan has no Claude Code / no access to the model: the box says so (note).
+const fromClaude = (l: claudeLogin.Login): Flow => {
+  const plan = claudeProblem();
+  return { engine: 'claude', status: l.status, url: l.url, code: null, signedIn: l.signedIn, screen: l.screen, ...(plan ? { note: plan } : {}) };
+};
 
 /**
  * NAT-AGY3: `claude auth logout`; a sign-in left over is an answer with Force sign out, which also removes Claude
@@ -915,7 +975,7 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
     const id = cli.cliFor(e);
     if (config.mode !== 'one' || !id || !cli.enabled()) throw new EngineError(`${LABEL[e]} is not installed by Kriya One here`, 404);
     const s = await cli.check(id, true);
-    if (s.state !== 'installed') void cli.install(id, s.state === 'outdated' ? `update from ${s.version}` : 'Retry');
+    void cli.install(id, s.state === 'outdated' ? `update from ${s.version}` : s.state === 'installed' ? 'Update to the latest' : 'Retry', { update: true }); // NAT-AGY-VER1
     return poll(e);
   }
   if (e === 'local') throw new EngineError('a local model needs no sign-in');

@@ -83,6 +83,7 @@ export function enginesCard() {
   // An engine's sign-in (signed in: Sign out) under a fold, open when the engine is opened (NAT-AGY3: at the top).
   const signFold = (e) => {
     const sign = signOf(e);
+    sign.sync?.(e);
     const f = folds.get(e.id) ?? folds.set(e.id, disclosure({ summary: `Sign in to ${e.label}`, hint: ' ', open: true, attrs: { 'data-key': `sign-${e.id}`, 'data-sign': e.id } }, sign.el)).get(e.id);
     const hint = e.signedIn ? 'signed in · sign out' : e.signedIn === null ? 'not checked yet' : 'not signed in';
     const $h = f.querySelector('.k-disclosure-hint');
@@ -252,7 +253,8 @@ export function enginesCard() {
   const row = (base) => {
     const r = reg(base.id);
     // The registry knows the sign-in more freshly (it checks every 15 minutes and after each sign-in).
-    const e = { ...base, signedIn: r && r.signedIn !== null && base.id !== 'local' ? r.signedIn : base.signedIn };
+    // NAT-PLAN1: the registry's note too (a signed-in Claude whose plan has no Claude Code): the sign-in box shows it.
+    const e = { ...base, signedIn: r && r.signedIn !== null && base.id !== 'local' ? r.signedIn : base.signedIn, ...(r?.note ? { note: r.note } : {}) };
     const open = opened.has(e.id);
     const [cls, text] = status(e);
     const c = chosen();

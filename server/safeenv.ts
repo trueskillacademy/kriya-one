@@ -20,7 +20,7 @@ const ALLOW = new Set([
   'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP',
   'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'PATHEXT', 'WINDIR', 'ProgramData',
   // browsers, node and package managers in the image
-  'PLAYWRIGHT_BROWSERS_PATH', 'CHROMIUM_PATH', 'NPM_CONFIG_PREFIX', 'NODE_EXTRA_CA_CERTS',
+  'PLAYWRIGHT_BROWSERS_PATH', 'CHROMIUM_PATH', 'NPM_CONFIG_PREFIX', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', // NAT-TLS1
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
   // where Claude Code keeps its login and settings (tests point it at a temp folder)
   'CLAUDE_CONFIG_DIR',

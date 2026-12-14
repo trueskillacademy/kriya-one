@@ -8,6 +8,7 @@ import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { seedClaudeOnboarding } from './claudeseed.ts';
+import { explainClaudeExit, isPlanText, noteClaudeProblem, planText } from './claudeplan.ts';
 import { claudeDenyRules } from './jail.ts';
 import { engineGuard, engineToolServers } from './engineguard.ts';
 import { nativeGuardStatus } from './nativeguard.ts';
@@ -69,7 +70,8 @@ export interface TurnResult {
   sent: boolean;
   text: string;
   // api-error: the turn ended on an API error (apiretry.ts); `error` is the error line.
-  reason: 'done' | 'timeout' | 'cancelled' | 'exited' | 'signed-out' | 'api-error' | 'error';
+  // plan (NAT-PLAN1): the Claude plan doesn't include Claude Code or the model; `error` says so plainly.
+  reason: 'done' | 'timeout' | 'cancelled' | 'exited' | 'signed-out' | 'api-error' | 'plan' | 'error';
   error?: string;
 }
 
@@ -607,7 +609,16 @@ export class Session {
           await this.ensure(spec);
           screen = await this.waitReady();
         }
-        if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})${screen.status === 'exited' ? exitedWhy(await capturePane(this.tmuxName, 40)) : ''}` };
+        if (screen.status === 'exited') {
+          // NAT-PLAN1: never a bare "exited": what Claude Code said as it quit (a plan without Claude Code / the model).
+          const why = explainClaudeExit(await capturePane(this.tmuxName, 200).catch(() => ''));
+          if (why.kind === 'plan') {
+            noteClaudeProblem(why.text);
+            return { ok: false, sent, text: '', reason: 'plan', error: why.text };
+          }
+          return { ok: false, sent, text: '', reason: 'error', error: `session not ready (exited): ${why.text}` };
+        }
+        if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
         // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
         if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };
         const file = transcriptPath(spec.cwd, rec.sessionId, this.configDir);
@@ -679,7 +690,14 @@ export class Session {
       const text = (stop?.last_assistant_message ?? parser.lastText ?? '').trim();
       // A Claude Code that does fire the Stop hook on an API error: the same case.
       if (reason === 'done' && isApiErrorText(text)) [reason, apiError] = ['api-error', text];
+      // NAT-PLAN1: the model (or Claude Code) refused for the plan: said plainly, kept for Settings.
+      if ((reason === 'api-error' && isPlanText(apiError)) || (reason === 'done' && text.length < 600 && isPlanText(text))) {
+        const error = planText((reason === 'api-error' ? apiError : text).replace(/\s+/g, ' ').slice(0, 300));
+        noteClaudeProblem(error);
+        return { ok: false, sent, text: '', reason: 'plan', error };
+      }
       if (reason === 'api-error') return { ok: false, sent, text: apiError, reason, error: apiError };
+      if (reason === 'done') noteClaudeProblem(null);
       return { ok: reason === 'done', sent, text, reason, ...(reason === 'signed-out' ? { error: expired ? `${LOGIN_EXPIRED_TEXT}: ${NOT_SIGNED_IN.replace(/^Not signed in to Claude: /, '')}` : NOT_SIGNED_IN } : {}) };
     } catch (e) {
       return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };

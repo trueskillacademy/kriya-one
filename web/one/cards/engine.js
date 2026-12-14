@@ -30,8 +30,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
   const $box = h('div', { class: 'signin', 'data-engine': e.id, 'data-key': `signin-${e.id}` });
   const $m = msg();
   const base = `/api/one/engine/${e.id}`;
-  let state = { status: 'idle', signedIn: e.signedIn === true, ...(e.cli ? { cli: e.cli } : {}) };
+  let state = { status: 'idle', signedIn: e.signedIn === true, ...(e.cli ? { cli: e.cli } : {}), ...(e.signedIn === true && e.note ? { note: e.note } : {}) };
   let shown = ''; // the answer as drawn (JSON)
+  let synced = ''; // the last list note sync() asked for
   let seq = 0; // an action since a poll was sent: that poll's answer is old
   // A button of the box: busy while its action runs, and the result shows at it.
   const btn = (what, label, { body = {}, note = '', cls = null, act: name = what } = {}) => h('button', { type: 'button', class: cls, 'data-act': `signin-${name}`, onclick: (ev) => busy(ev.currentTarget, () => act(what, body, note)) }, label);
@@ -46,6 +47,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     const c = v.cli;
     const cliReady = !c || c.state === 'installed' || c.state === 'outdated';
     if (c && c.state !== 'installed') parts.push(cliBox(c));
+    // NAT-AGY-VER1: what the last update did when it was not plain (a new version rolled back, a copy restored).
+    if (c?.note && !plain) parts.push(h('p', { class: 'note small', 'data-cli-note': e.id }, c.note));
     if (!cliReady) {
       if (v.signedIn) parts.push(h('p', { class: 'muted small' }, `Your ${e.label} sign-in is kept: it works again once ${c.label} is installed.`));
     } else if (v.signedIn) {
@@ -53,7 +56,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       // NAT-WIN5: Antigravity's last guarded test reply (after "Use the Antigravity sign-in on this PC", or asked here).
       const ck = e.id === 'agy' ? v.checked : null;
       parts.push(
-        h('p', {}, chip('Signed in', 'ok', { dot: true }), ck?.ok ? ' · checked with a test reply' : ` ${e.label} is ready.`),
+        h('p', {}, chip('Signed in', 'ok', { dot: true }), ck?.ok ? ' · checked with a test reply' : v.note ? '' : ` ${e.label} is ready.`),
+        // NAT-PLAN1: signed in, yet the plan has no Claude Code / no access to the model: what to do.
+        v.note ? h('p', { class: 'note small', 'data-signin-note': e.id, 'data-signin-plan': e.id === 'claude' ? '' : null }, v.note) : null,
         ck ? h('p', { class: `small ${ck.ok ? 'muted' : 'msg err'}`, 'data-signin-checked': ck.ok ? 'ok' : 'failed' }, ck.ok ? `${e.label} answered a short test message${ck.model ? ` on ${ck.model}` : ''} in ${(ck.ms / 1000).toFixed(1)} s, run the way the assistant runs it.` : `The test message got no proper answer${ck.said ? ` (${e.label} said: ${ck.said})` : ''}. Try again, or sign out and sign in again.`) : null,
         h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), e.id === 'agy' ? btn('test', 'Check with a test reply', { note: 'Sending a short test message…' }) : null, v.forceable ? forceBtn(v) : null),
       );
@@ -94,7 +99,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
         parts.push(h('div', { class: 'row' }, btn('start', plain ? 'Sign in with Claude' : 'Sign in with Claude.ai', { cls: 'primary', body: { method: 'claudeai' }, act: 'start-claudeai' }), $console));
       }
       // NAT-WIN5: agy is signed in on this PC (Windows Credential Manager): use that sign-in, checked the guarded way.
-      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, v.importable ? btn('import', 'Use the Antigravity sign-in on this PC', { cls: 'primary', note: 'Checking the sign-in on this PC…' }) : null, btn('start', 'Sign in with Google', { cls: v.importable ? null : 'primary' })));
+      // NAT-AGY-MAC1: on a Mac too (its Keychain; macOS may ask to allow it): "… on this Mac".
+      const where = v.importWhere || 'PC';
+      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, v.importable ? btn('import', `Use the Antigravity sign-in on this ${where}`, { cls: 'primary', note: `Checking the sign-in on this ${where}…` }) : null, btn('start', 'Sign in with Google', { cls: v.importable ? null : 'primary' })));
       if (e.id === 'codex') {
         const $key = h('input', { type: 'password', name: 'codex-key', 'data-transient': '', autocomplete: 'off', placeholder: 'sk-…', 'aria-label': 'OpenAI API key' });
         const $use = h('button', { type: 'submit' }, 'Use this key');
@@ -142,8 +149,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       return h(
         'div',
         { class: 'cli-install', 'data-cli': 'outdated' },
-        h('p', { class: 'muted small' }, `${c.label} ${c.version} is installed here; Kriya One is tested with ${c.want}.`),
-        h('div', { class: 'row' }, btn('install', `Update to ${c.want}`, { note: `Updating ${c.label}…`, act: 'cli-update' })),
+        // NAT-AGY-VER1: below the floor Kriya runs; the update takes the vendor's latest (checked, rolled back if it fails).
+        h('p', { class: 'muted small' }, `${c.label} ${c.version} is installed here; Kriya needs ${c.floor || c.want} or newer.`),
+        h('div', { class: 'row' }, btn('install', c.latest ? `Update to ${c.latest}` : 'Update to the latest', { note: `Updating ${c.label}…`, act: 'cli-update' })),
       );
     return h(
       'div',
@@ -153,6 +161,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     );
   }
   const act = async (what, body, note = '') => {
+    const whereBefore = state.importWhere || 'PC'; // NAT-AGY-MAC1: the import's answer is signed in (no importWhere any more)
     seq++;
     say($m, note);
     if (what === 'start') draw({ status: 'starting', signedIn: false });
@@ -177,7 +186,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
               : out
                 ? `Signed out of ${e.label}. Sign in again any time.`
                 : r.signedIn
-                  ? what === 'import' ? `Signed in to ${e.label} with the sign-in on this PC${r.checked?.ok ? ', and it answered a test message' : ''}.` : `Signed in to ${e.label}.`
+                  ? what === 'import' ? `Signed in to ${e.label} with the sign-in on this ${whereBefore}${r.checked?.ok ? ', and it answered a test message' : ''}.` : `Signed in to ${e.label}.`
                   : what === 'cancel'
                     ? 'Sign-in cancelled.'
                     : '');
@@ -203,7 +212,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     if (v.signedIn && !was) (say($m, `Signed in to ${e.label}.`, 'ok'), onChange?.(v));
   };
   draw(state);
-  if (e.signedIn !== true || (e.cli && e.cli.state !== 'installed')) ask().catch(() => {});
+  // NAT-PLAN1 / NAT-AGY-VER1: a signed-in engine with a note (the plan has no Claude Code; an update rolled back) asks too.
+  if (e.signedIn !== true || e.note || e.cli?.note || (e.cli && e.cli.state !== 'installed')) ask().catch(() => {});
   return {
     el: $box,
     pace: () => (state.status === 'waiting-user' ? 2500 : waiting() ? 1000 : 1500),
@@ -213,6 +223,11 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     /** NAT-AGY3: the header's Sign in / Sign out run here (the result shows in this box). */
     run: (what) => act(what, {}, what === 'logout' ? 'Signing out…' : ''),
     signedIn: () => state.signedIn === true,
+    /** NAT-PLAN1 / NAT-AGY-VER1: the engines list has a note this box doesn't show yet: ask (once per new note). */
+    sync: (x) => {
+      const n = x?.note || x?.cli?.note || '';
+      if (n && n !== synced && n !== state.note && n !== state.cli?.note) (synced = n), ask().catch(() => {});
+    },
   };
 }
 

@@ -242,8 +242,8 @@ test('BUG B repro: agy signed in only in Windows Credential Manager reads "not s
   assert.equal(f.importable, true, 'offered: Use the Antigravity sign-in on this PC');
   assert.match(f.note!, /Windows Credential Manager/);
   assert.match(f.note!, /Use the Antigravity sign-in on this PC/);
-  // The same case on macOS / Linux: the note (sign in once from Kriya), no import (their stores ask the user or may be locked).
-  for (const platform of ['darwin', 'linux'] as const) {
+  // NAT-AGY-MAC1: macOS offers it too (its Keychain; test/nat-agy-mac1-signin.test.ts); Linux: the note only (its store may be locked).
+  for (const platform of ['linux'] as const) {
     engines.setOsStore({ platform });
     engines.setAgyProbeLaunch(guardedProbe); // a fresh answer
     const m = await engines.poll('agy');
@@ -307,11 +307,11 @@ test('BUG B: an import the guarded agy can’t use is put back exactly as it was
   assert.ok(!fs.existsSync(TOKEN));
 });
 
-test('BUG B: import is Windows only, and refused while Kriya is already signed in', async () => {
+test('BUG B: import is Windows and macOS only (NAT-AGY-MAC1), and refused while Kriya is already signed in', async () => {
   engines.setAgyStoreReader(fakeReader);
   signInInTerminal();
-  engines.setOsStore({ platform: 'darwin' });
-  await assert.rejects(engines.act('agy', 'import', {}), /Windows/);
+  engines.setOsStore({ platform: 'linux' });
+  await assert.rejects(engines.act('agy', 'import', {}), /Windows and macOS/);
   engines.setOsStore({ platform: 'win32' });
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   fs.writeFileSync(TOKEN, JSON.stringify({ refresh_token: 'kriya-own' }));

@@ -1,3 +1,4 @@
+import { planChatLine, planText } from './claudeplan.ts';
 import * as childProcess from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -791,6 +792,7 @@ export function notSignedInExit<T extends { ok: boolean; sent: boolean; reason: 
   return records.find((e) => e.id === harness)?.signedIn === false ? { ...r, reason: 'signed-out', error: `sign in to ${harnessInfo(harness as MasterHarness).label} (Settings → Sign-ins → AI accounts)` } : r;
 }
 export function startProblemOf(reason: string | undefined, error: string | undefined): string | null {
+  if (reason === 'plan') return error ?? planText();
   if (reason === 'signed-out' || (error && /not (?:signed|logged) in|sign in (?:again|to)/i.test(error))) return NO_ENGINE_READY;
   return error ? `The assistant can’t start: ${error}` : null;
 }
@@ -844,11 +846,15 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   if (r.reason === 'cancelled') {
     store.postChat('event', 'Interrupted.');
   } else {
-    const why = r.reason === 'timeout' ? 'it ran past an hour' : r.reason === 'exited' ? `the ${harnessInfo(masterHarness).label} session exited` : (r.error ?? r.reason);
+    const why = r.reason === 'timeout' ? 'it ran past an hour' : r.reason === 'exited' ? `the ${harnessInfo(masterHarness).label} session exited` : (r.error ?? r.reason).replace(/^session not ready \(exited\):\s*/, '');
     // Codex and Antigravity say their own sign-in message (Settings → Providers); Claude's is the screen's.
     // NAT-UX7: not started for want of a sign-in: "No AI engine is ready: sign in…" (which one), with the way to
     // Settings → Sign-ins (kind 'no-engine': web/app/chat.js adds the link).
-    if (r.reason === 'signed-out' && !r.sent && masterHarness !== 'local') store.postChat('event', `No AI engine is ready: ${r.error ?? `sign in to ${harnessInfo(masterHarness).label} (Settings → Sign-ins → AI accounts)`}. Your message is kept and is sent once it is signed in.`, { error: true, kind: 'no-engine', ...turnOrigin() });
+    // NAT-PLAN1: the Claude plan doesn't include Claude Code / the model: said plainly, with the way to another engine.
+    if (r.reason === 'plan') {
+      const line = planChatLine(harnessInfo(masterHarness).label, r.error, r.sent);
+      store.postChat('event', line.text, { ...line.meta, ...turnOrigin() });
+    } else if (r.reason === 'signed-out' && !r.sent && masterHarness !== 'local') store.postChat('event', `No AI engine is ready: ${r.error ?? `sign in to ${harnessInfo(masterHarness).label} (Settings → Sign-ins → AI accounts)`}. Your message is kept and is sent once it is signed in.`, { error: true, kind: 'no-engine', ...turnOrigin() });
     else if (r.reason === 'signed-out') store.postChat('event', `${masterHarness === 'codex' || masterHarness === 'agy' ? (r.error ?? `${harnessInfo(masterHarness).label} is not signed in`) : masterHarness === 'local' ? LOCAL_REFUSED : (r.error ?? NOT_SIGNED_IN)}. ${r.sent ? 'This message was not answered.' : 'Your message is kept and is sent once it is signed in.'}`, { error: true, ...turnOrigin() });
     else store.postChat('event', r.sent ? `The turn ended early: ${why}.` : `Couldn't reach the assistant: ${why}. Your message is kept and will be sent on the next try.`, { error: true, ...turnOrigin() });
   }

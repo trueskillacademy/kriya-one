@@ -46,7 +46,7 @@ const ctl = fs.existsSync(${JSON.stringify(CONTROL)}) ? JSON.parse(fs.readFileSy
 const file = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true';
 const on = () => fs.existsSync(file) || (!forced && fs.existsSync(${JSON.stringify(KEYCHAIN)}));
-if (a[0] === '--version') { console.log('1.5.16'); process.exit(0); }
+if (a[0] === '--version') { console.log('1.5.30'); process.exit(0); }
 if (a[0] === '--help') { console.log('Available subcommands:\\n  logout          Sign out and clear saved credentials\\n  models          List available models'); process.exit(0); }
 if (a[0] === 'models') { console.log('Fetching available models...'); if (!on()) { console.error('Error: Please sign in to view available models.'); process.exit(1); } console.log('gemini-4-neon-high\\tGemini 4 Neon (High)'); process.exit(0); }
 if (a[0] === 'logout') { if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true' && !ctl.stubborn) fs.rmSync(file, { force: true }); console.log('Signed out.'); process.exit(0); }
@@ -297,5 +297,49 @@ test('NAT-WIN5: a sign-in in Windows Credential Manager offers "Use the Antigrav
     await p.close();
   }
   fs.rmSync(KEYCHAIN, { force: true });
+  assert.deepEqual(errors, []);
+});
+
+test('0.5.2 engines: the Mac offer (AGY-MAC1), the Claude plan note (PLAN1) and an update rolled back (AGY-VER1) in the sign-in boxes (light + dark)', { skip, timeout: 120_000 }, async () => {
+  // The server here is Linux: the answers a Mac / an Enterprise seat / a failed update give are stood in for (the
+  // server side: test/nat-agy-mac1-signin.test.ts, nat-plan1-claude-plan.test.ts, nat-agy-ver1-latest.test.ts).
+  const macNote = 'Antigravity is signed in on this Mac, in the macOS Keychain, which Kriya’s sandbox can’t read. Use the Antigravity sign-in on this Mac copies it into Antigravity’s own sign-in file, which the assistant and its workers can use (Kriya checks it first; macOS may ask you to allow it), or sign in with Google here.';
+  const agyMac = { engine: 'agy', status: 'idle', url: null, code: null, signedIn: false, screen: '', note: macNote, importable: true, importWhere: 'Mac' };
+  const planNote = 'Your Claude plan doesn’t include Claude Code or this model: pick another model, or switch the assistant to another engine (Codex, Antigravity or a local model) in Settings → AI engines. (Claude Code said: There’s an issue with the selected model (claude-opus-5-5). It may not exist or you may not have access to it.)';
+  const cliRolled = { id: 'claude', label: 'Claude Code', state: 'installed', version: '2.1.346', want: '2.1.350', floor: '2.1.322', latest: '2.1.350', note: 'Kriya tried Claude Code 2.1.350 and it didn’t work (`--version` did not answer), so it went back to 2.1.346: kept 2.1.346.', licence: 'proprietary', bin: '/x/claude', progress: null, startedAt: null, error: null, attempts: 1 };
+  const claudePlan = { engine: 'claude', status: 'signed-in', url: null, code: null, signedIn: true, screen: '', note: planNote, cli: cliRolled };
+  for (const dark of [false, true]) {
+    const p = await signedIn(dark);
+    await p.route('**/api/one/engine/agy', (r) => r.fulfill({ json: agyMac }));
+    await p.route('**/api/one/engine/claude', (r) => r.fulfill({ json: claudePlan }));
+    // The engines list carries the plan note too (engineregistry.ts), so the signed-in box asks for it.
+    await p.route((u) => u.pathname === '/api/one/engines', async (r) => {
+      const j = await (await r.fetch()).json();
+      const mark = (o: unknown): void => {
+        if (Array.isArray(o)) return o.forEach(mark);
+        if (o && typeof o === 'object') {
+          if ((o as { id?: string }).id === 'claude' && 'signedIn' in (o as object)) (o as { note?: string }).note = planNote;
+          Object.values(o).forEach(mark);
+        }
+      };
+      mark(j);
+      await r.fulfill({ json: j });
+    });
+    await p.goto(`${BASE}/setup#settings/assistant/engines`);
+    await p.waitForFunction(() => /not signed in/.test(document.querySelector('#engines [data-engine-row=agy] .eng-chips')?.textContent ?? ''), null, { timeout: 30_000 });
+    await row(p, 'agy').locator('.eng-chips button[data-act=eng-signin]').click();
+    const use = row(p, 'agy').locator('button[data-act=signin-import]');
+    await use.waitFor({ timeout: 30_000 });
+    assert.equal(await use.textContent(), 'Use the Antigravity sign-in on this Mac');
+    assert.match((await row(p, 'agy').locator('[data-signin-note=agy]').textContent())!, /macOS Keychain/);
+    if (SHOTS) await row(p, 'agy').locator('[data-sign=agy]').screenshot({ path: path.join(SHOTS, `052-agy-mac1-offer-${dark ? 'dark' : 'light'}.png`) });
+    await row(p, 'claude').locator('button[data-act=engine-open], button.eng-toggle').first().click();
+    const plan = row(p, 'claude').locator('[data-signin-note=claude]');
+    await plan.waitFor({ timeout: 30_000 });
+    assert.match((await plan.textContent())!, /Claude plan doesn’t include Claude Code or this model/);
+    assert.match((await row(p, 'claude').locator('[data-cli-note=claude]').textContent())!, /went back to 2\.1\.346/);
+    if (SHOTS) await row(p, 'claude').locator('[data-sign=claude]').screenshot({ path: path.join(SHOTS, `052-claude-plan1-ver1-${dark ? 'dark' : 'light'}.png`) });
+    await p.close();
+  }
   assert.deepEqual(errors, []);
 });
