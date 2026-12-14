@@ -67,6 +67,7 @@ import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts'
 import { skillNames, validName as validSkillName } from './skills.ts';
 import * as vscode from './vscode.ts';
 import * as devTerm from './devterm.ts';
+import { downloads } from './downloads.ts';
 import * as shortcuts from './shortcuts.ts';
 
 // One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
@@ -320,6 +321,7 @@ async function uiState() {
     tools: listTools().map(toolSummary),
     updates: pendingUpdates(),
     watchdog: watchdog.watchdogView(),
+    downloads: downloads.snapshot(),
     mode: config.mode,
     config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: Object.entries(FAMILIES).map(([alias, f]) => ({ alias, ...f })), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
   };

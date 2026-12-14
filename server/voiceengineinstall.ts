@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { downloads } from './downloads.ts';
 
 // V2 Native Background Voice Engine Installer (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Downloads SHA-512 / SHA-256 verified runtime engines on demand into ~/Kriya/engine/ (never bundled into core
@@ -739,6 +740,16 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
 
   if (inflightMap.has(lockKey)) return inflightMap.get(lockKey) as Promise<OnnxInstallResult>;
 
+  const dlId = 'voice:engine:onnx';
+  const estTotal = packages.reduce((sum, p) => sum + (p.bytes ?? 0), 0);
+  downloads.start(dlId, {
+    kind: 'voice-engine',
+    name: 'Voice engine (ONNX)',
+    bytesTotal: estTotal > 0 ? estTotal : null,
+    step: 'Starting voice engine download…',
+    retryTarget: '/api/one/voice/engine/install',
+  });
+
   const report = (p: Omit<InstallProgress, 'backend'>) => {
     const downloadedBytes = p.downloadedBytes ?? p.loaded;
     const totalBytes = p.totalBytes ?? p.total;
@@ -752,6 +763,10 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
       totalMb: toMb(totalBytes),
     };
     progressMap.set('onnx', full);
+    if (p.state === 'downloading') downloads.progress(dlId, downloadedBytes, totalBytes > 0 ? totalBytes : null, `Downloading ${p.step}…`);
+    else if (p.state === 'verifying' || p.state === 'extracting') downloads.step(dlId, 'installing', p.step);
+    else if (p.state === 'done') downloads.done(dlId);
+    else if (p.state === 'error') downloads.fail(dlId, p.error || p.step);
     opts.onProgress?.(full);
   };
 
@@ -974,6 +989,15 @@ export async function installAudioCppEngine(opts: AudioCppInstallOptions = {}): 
 
   if (inflightMap.has(lockKey)) return inflightMap.get(lockKey) as Promise<AudioCppInstallResult>;
 
+  const dlId = 'voice:engine:audiocpp';
+  downloads.start(dlId, {
+    kind: 'voice-engine',
+    name: 'Voice engine (audio.cpp)',
+    bytesTotal: asset.bytes > 0 ? asset.bytes : null,
+    step: `Downloading ${asset.filename}…`,
+    retryTarget: '/api/one/voice/engine/install',
+  });
+
   const report = (p: Omit<InstallProgress, 'backend'>) => {
     const downloadedBytes = p.downloadedBytes ?? p.loaded;
     const totalBytes = p.totalBytes ?? p.total;
@@ -987,6 +1011,10 @@ export async function installAudioCppEngine(opts: AudioCppInstallOptions = {}): 
       totalMb: toMb(totalBytes),
     };
     progressMap.set('audiocpp', full);
+    if (p.state === 'downloading') downloads.progress(dlId, downloadedBytes, totalBytes > 0 ? totalBytes : null, `Downloading ${p.step}…`);
+    else if (p.state === 'verifying' || p.state === 'extracting') downloads.step(dlId, 'installing', p.step);
+    else if (p.state === 'done') downloads.done(dlId);
+    else if (p.state === 'error') downloads.fail(dlId, p.error || p.step);
     opts.onProgress?.(full);
   };
 

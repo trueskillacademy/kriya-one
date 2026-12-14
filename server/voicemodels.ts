@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ASR_MODELS, modelFiles, TTS_MODELS, VAD_MODEL } from '../web/browservoicelib.js';
+import { downloads } from './downloads.ts';
 
 // The in-browser voice's model mirror (docs/kriya-one/browser-voice.md). Browsers load the weights from this server
 // (GET /voice-models/<org>/<repo>/resolve/<revision>/<file>) and fall back to Hugging Face when it can't serve them.
@@ -237,7 +238,7 @@ async function renameRetry(from: string, to: string) {
 }
 
 /** One attempt: the rest of the file from `tmp`'s size on (Range), into `tmp`. Never blocks the event loop. */
-async function downloadOnce(url: string, tmp: string, want: Entry, label: string): Promise<void> {
+async function downloadOnce(url: string, tmp: string, want: Entry, label: string, onBytes?: (have: number) => void): Promise<void> {
   let have = 0;
   try {
     have = fs.statSync(tmp).size;
@@ -246,6 +247,7 @@ async function downloadOnce(url: string, tmp: string, want: Entry, label: string
     fs.rmSync(tmp, { force: true });
     have = 0;
   }
+  onBytes?.(have);
   if (have === want.size) return;
   const ac = new AbortController();
   let stall: NodeJS.Timeout | null = null;
@@ -264,13 +266,17 @@ async function downloadOnce(url: string, tmp: string, want: Entry, label: string
       const d = netDetail(e);
       throw new MirrorError(502, `${label}: ${d.message} (${url})`, { url, code: d.code, retryable: true });
     }
-    if (have > 0 && r.status === 200) have = 0; // the server ignored the Range: from the start
+    if (have > 0 && r.status === 200) (have = 0), onBytes?.(0); // the server ignored the Range: from the start
     if (!(r.status === 200 || (have > 0 && r.status === 206)) || !r.body) {
       if (r.status === 416) fs.rmSync(tmp, { force: true });
       throw new MirrorError(r.status === 404 ? 404 : 502, `${label}: Hugging Face answered HTTP ${r.status} (${url})`, { url, retryable: retryableStatus(r.status) || r.status === 416 });
     }
     const body = Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
-    body.on('data', arm);
+    body.on('data', (chunk: Buffer) => {
+      arm();
+      have += chunk.length;
+      onBytes?.(have);
+    });
     try {
       await pipeline(body, fs.createWriteStream(tmp, { mode: 0o600, flags: have > 0 ? 'a' : 'w' }));
     } catch (e) {
@@ -291,8 +297,10 @@ async function sha256File(f: string): Promise<string> {
 }
 
 const inflight = new Map<string, Promise<string>>();
+const fileProgressListeners = new Map<string, Set<(have: number, total: number) => void>>();
+
 /** The file on disk, downloaded (and checked) first if it isn't there yet. */
-export function ensureFile(repo: string, rev: string, file: string): Promise<string> {
+export function ensureFile(repo: string, rev: string, file: string, onBytes?: (have: number, total: number) => void): Promise<string> {
   const own = localSource(repo, file);
   if (own && fs.existsSync(own) && fs.statSync(own).isFile()) return Promise.resolve(own);
   // Not on Hugging Face, or the mirror is off (a local source is served then, but nothing is downloaded): 404.
@@ -300,6 +308,11 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
   const dest = local(repo, rev, file);
   if (fs.existsSync(dest)) return Promise.resolve(dest);
   const key = dest;
+  if (onBytes) {
+    let set = fileProgressListeners.get(key);
+    if (!set) fileProgressListeners.set(key, (set = new Set()));
+    set.add(onBytes);
+  }
   if (!inflight.has(key)) {
     const p = (async () => {
       const want = (await listing(repo, rev)).get(file);
@@ -310,9 +323,16 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
       const tmp = `${dest}.${process.pid}.part`;
       const resumed = adoptPart(dest, tmp);
       if (resumed > 0) console.log(`voice-models: ${label}: resuming at ${resumed} of ${want.size} bytes`);
+      const notify = (have: number) => {
+        for (const fn of fileProgressListeners.get(key) ?? []) {
+          try {
+            fn(have, want.size);
+          } catch {}
+        }
+      };
       for (let attempt = 1; ; attempt++) {
         try {
-          await downloadOnce(url, tmp, want, label);
+          await downloadOnce(url, tmp, want, label, notify);
           const size = fs.statSync(tmp).size;
           if (size < want.size) throw new MirrorError(502, `${label}: got ${size} bytes, the repo says ${want.size} (${url})`, { url, retryable: true });
           if (size > want.size) {
@@ -324,6 +344,7 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
             throw new MirrorError(502, `${label}: its SHA-256 is not the repo's (${url})`, { url, code: 'SHA256', retryable: true });
           }
           await renameRetry(tmp, dest);
+          notify(want.size);
           return dest;
         } catch (e) {
           const me = e instanceof MirrorError ? e : new MirrorError(502, `${label}: ${netDetail(e).message} (${url})`, { url, code: netDetail(e).code });
@@ -344,7 +365,10 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
       }
     })();
     inflight.set(key, p);
-    p.finally(() => inflight.delete(key)).catch(() => {});
+    p.finally(() => {
+      inflight.delete(key);
+      fileProgressListeners.delete(key);
+    }).catch(() => {});
   }
   return inflight.get(key)!;
 }
@@ -403,6 +427,16 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 
 export type Choice = { asr: string; tts: string; ttsVoice?: string; device: string };
 const prefetching = new Map<string, { done: number; total: number; error?: string }>();
+let lastPrefetchChoice: Choice | null = null;
+
+/** Retry the last voice-model prefetch (POST /api/one/voice/prefetch). */
+export function retryPrefetch(c?: Choice | null): boolean {
+  const target = c ?? lastPrefetchChoice;
+  if (!target || !mirrorOn()) return false;
+  prefetching.delete(JSON.stringify(target));
+  prefetch(target);
+  return true;
+}
 
 /** What 'auto' can become in a browser (browservoicelib recommendAsr, English: Parakeet Ultra is opt-in only). */
 export const AUTO_ASR = ['parakeet-110m', 'fluid-speech-mini', 'moonshine-base'];
@@ -426,12 +460,16 @@ export function choiceFiles(c: Choice): { repo: string; file: string }[] {
 /** Download what a choice needs, in the background (one at a time). */
 export function prefetch(c: Choice): void {
   if (!mirrorOn()) return;
+  lastPrefetchChoice = c;
   const key = JSON.stringify(c);
   if (prefetching.has(key) && !prefetching.get(key)!.error) return;
   const files = choiceFiles(c).filter((x) => REVISIONS[x.repo]);
   const st = { done: 0, total: files.length } as { done: number; total: number; error?: string };
   prefetching.set(key, st);
+  const dlId = 'voice:models';
+  const modelName = 'Voice models';
   void (async () => {
+    let firstErr: unknown = null;
     // Folders ("web/zac/") and globs ("web/edit/*.json") are what the repo has under them.
     for (const x of [...files]) {
       if (!x.file.endsWith('/') && !x.file.includes('*')) continue;
@@ -441,19 +479,67 @@ export function prefetch(c: Choice): void {
         for (const f of (await listing(x.repo, REVISIONS[x.repo]!)).keys()) if (re.test(f)) files.push({ repo: x.repo, file: f });
       } catch (e) {
         st.error = (e as Error).message;
+        firstErr ??= e;
       }
     }
     st.total = files.length;
+    // Compute total missing bytes across the files to fetch so progress bar reflects real MB.
+    const missing: { repo: string; file: string; size: number }[] = [];
+    let totalBytes = 0;
     for (const x of files) {
+      const own = localSource(x.repo, x.file);
+      if (own && fs.existsSync(own) && fs.statSync(own).isFile()) {
+        st.done++;
+        continue;
+      }
+      const dest = local(x.repo, REVISIONS[x.repo]!, x.file);
+      if (fs.existsSync(dest)) {
+        st.done++;
+        continue;
+      }
+      let size = 0;
       try {
-        await ensureFile(x.repo, REVISIONS[x.repo]!, x.file);
+        size = (await listing(x.repo, REVISIONS[x.repo]!)).get(x.file)?.size ?? 0;
+      } catch (e) {
+        st.error = (e as Error).message;
+        firstErr ??= e;
+      }
+      totalBytes += size;
+      missing.push({ repo: x.repo, file: x.file, size });
+    }
+    if (!missing.length && !st.error) return;
+    downloads.start(dlId, {
+      kind: 'voice-model',
+      name: modelName,
+      bytesTotal: totalBytes > 0 ? totalBytes : null,
+      step: `Downloading voice models (0/${missing.length})…`,
+      retryTarget: '/api/one/voice/prefetch',
+    });
+    let completedBytes = 0;
+    for (let i = 0; i < missing.length; i++) {
+      const x = missing[i]!;
+      const stepLabel = `Downloading ${path.basename(x.file)} (${i + 1}/${missing.length})…`;
+      try {
+        await ensureFile(x.repo, REVISIONS[x.repo]!, x.file, (have, fileTotal) => {
+          const effTotal = totalBytes > 0 ? Math.max(totalBytes, completedBytes + fileTotal) : null;
+          downloads.progress(dlId, completedBytes + have, effTotal, stepLabel);
+        });
+        completedBytes += x.size;
       } catch (e) {
         // A variant a repo doesn't have isn't an error worth stopping for; anything else is shown.
-        if (!(e instanceof MirrorError && e.status === 404)) st.error = (e as Error).message;
+        if (!(e instanceof MirrorError && e.status === 404)) {
+          st.error = (e as Error).message;
+          firstErr ??= e;
+        }
       }
       st.done++;
     }
-    if (st.error) console.error(`voice-models: prefetch: ${st.error}`);
+    if (st.error) {
+      console.error(`voice-models: prefetch: ${st.error}`);
+      downloads.fail(dlId, firstErr ?? st.error);
+    } else {
+      downloads.done(dlId);
+    }
   })();
 }
 

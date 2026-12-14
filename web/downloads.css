@@ -1,0 +1,264 @@
+/* NAT-PROG1: download progress cards, top-bar status chip, and popover (light + dark, var(--ts-*) tokens only). */
+
+.dl-slot { display: grid; gap: 8px; }
+.dl-slot[hidden] { display: none !important; }
+
+.dl-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--ts-radius-md, 10px);
+  border: 1px solid var(--ts-border);
+  background: var(--ts-surface-sunken, var(--ts-bg));
+  color: var(--ts-text);
+}
+.dl-card.dl-compact { padding: 8px 10px; gap: 5px; }
+.dl-card[data-state="failed"] {
+  border-color: color-mix(in srgb, var(--ts-danger) 50%, var(--ts-border));
+  background: color-mix(in srgb, var(--ts-danger-bg) 75%, var(--ts-surface));
+}
+.dl-card[data-state="done"] {
+  border-color: color-mix(in srgb, var(--ts-success) 40%, var(--ts-border));
+}
+
+.dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dl-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.dl-title-wrap .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ts-link, var(--ts-primary));
+}
+.dl-card[data-state="failed"] .dl-title-wrap .icon { color: var(--ts-danger); }
+.dl-card[data-state="done"] .dl-title-wrap .icon { color: var(--ts-success); }
+
+.dl-name {
+  font: 600 13px/1.3 var(--ts-font-sans);
+  color: var(--ts-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: var(--ts-radius-full, 999px);
+  font: 500 11px/1.5 var(--ts-font-mono);
+  background: var(--ts-info-bg);
+  color: var(--ts-info);
+  border: 1px solid color-mix(in srgb, var(--ts-info) 35%, transparent);
+}
+.dl-card[data-state="failed"] .dl-state {
+  background: var(--ts-danger-bg);
+  color: var(--ts-danger);
+  border-color: color-mix(in srgb, var(--ts-danger) 40%, transparent);
+}
+.dl-card[data-state="done"] .dl-state {
+  background: var(--ts-success-bg);
+  color: var(--ts-success);
+  border-color: color-mix(in srgb, var(--ts-success) 40%, transparent);
+}
+
+.dl-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ts-text) 10%, var(--ts-surface));
+  overflow: hidden;
+}
+.dl-fill {
+  display: block;
+  height: 100%;
+  width: var(--dl-p, 0%);
+  border-radius: 999px;
+  background: var(--ts-primary);
+  transition: width 180ms linear;
+}
+.dl-card[data-state="done"] .dl-fill { background: var(--ts-success); }
+.dl-card[data-state="failed"] .dl-fill { background: var(--ts-danger); }
+.dl-track.indeterminate .dl-fill {
+  width: 38%;
+  animation: dl-indet 1.4s ease-in-out infinite;
+}
+
+.dl-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font: 500 11.5px/1.4 var(--ts-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ts-text-muted);
+}
+.dl-step {
+  font-family: var(--ts-font-sans);
+  font-weight: 400;
+  color: var(--ts-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.dl-err {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--ts-radius-sm, 6px);
+  border: 1px solid color-mix(in srgb, var(--ts-danger) 40%, transparent);
+  border-left: 3px solid var(--ts-danger);
+  background: var(--ts-surface);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.dl-err-title {
+  font-weight: 600;
+  color: var(--ts-danger);
+}
+.dl-err-hint {
+  color: var(--ts-text);
+}
+.dl-err-detail {
+  font: 400 11px/1.35 var(--ts-font-mono);
+  color: var(--ts-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.dl-actions button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  border-radius: var(--ts-radius-sm, 6px);
+}
+.dl-actions .dl-dismiss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ts-text-muted);
+  font-weight: 500;
+}
+.dl-actions .dl-dismiss:hover {
+  color: var(--ts-text);
+  background: color-mix(in srgb, var(--ts-text) 8%, transparent);
+}
+
+/* Top bar status chip */
+.chip.one-dl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.chip.one-dl[hidden] { display: none !important; }
+.chip.one-dl .icon { width: 14px; height: 14px; flex: none; }
+.chip.one-dl[data-dl-state="active"] {
+  border-color: color-mix(in srgb, var(--ts-info) 55%, transparent);
+}
+.chip.one-dl[data-dl-state="active"] .dl-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ts-info);
+  animation: dl-pulse 1.6s ease-in-out infinite;
+}
+.chip.one-dl[data-dl-state="failed"] {
+  border-color: color-mix(in srgb, var(--ts-danger) 65%, transparent);
+  background: color-mix(in srgb, var(--ts-danger) 20%, transparent);
+}
+.chip.one-dl[data-dl-state="failed"] .dl-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ts-danger);
+}
+
+/* Top bar popover listing active and failed downloads */
+.dl-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(390px, calc(100vw - 20px));
+  border: 1px solid var(--ts-border-strong);
+  border-radius: var(--ts-radius-md, 10px);
+  background: var(--ts-surface-raised, var(--ts-surface));
+  color: var(--ts-text);
+  box-shadow: var(--ts-shadow-3);
+  z-index: 60;
+}
+.dl-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px 8px 13px;
+  border-bottom: 1px solid var(--ts-border);
+  font: 600 12.5px/1.2 var(--ts-font-mono);
+  color: var(--ts-text-muted);
+}
+.dl-pop-close {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ts-radius-xs, 4px);
+  background: transparent;
+  color: var(--ts-text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dl-pop-close:hover { background: var(--ts-surface-sunken); color: var(--ts-text); }
+.dl-pop-close .icon { width: 14px; height: 14px; }
+.dl-pop-body {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  max-height: min(65vh, 420px);
+  overflow-y: auto;
+}
+.dl-pop-empty {
+  margin: 0;
+  padding: 8px 4px;
+  font-size: 13px;
+  color: var(--ts-text-muted);
+}
+
+@keyframes dl-indet {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(100%); }
+  100% { transform: translateX(270%); }
+}
+@keyframes dl-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-track.indeterminate .dl-fill,
+  .chip.one-dl .dl-chip-dot { animation: none !important; }
+  .dl-fill { transition: none !important; }
+}

@@ -1,8 +1,9 @@
 // Kriya One → setup step 4 and Settings → Voice & speech → Voice: in this browser (web/onevoice.js), on the user's
 // speech servers (voiceServers below: the registry's services of Models & services), or off.
 import { browserPanel, nativePanel } from '../../onevoice.js';
+import { liveDownloadSlot } from '../../downloads.js';
 import { toggle } from '../../kit/kit.js';
-import { api } from '../core.js';
+import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, live, msg, restartNotice, say } from '../ui.js';
 
@@ -58,6 +59,13 @@ export function voiceCard(next, warm = null) {
   const $fields = h('div', {}, servers.el, $fallback);
   const $result = h('div', { class: 'small' });
   const $m = msg();
+  const $voiceDl = liveDownloadSlot({
+    match: (d) => d.kind === 'voice-model' || d.kind === 'voice-engine',
+    call: panelCall,
+    onDone: () => void native?.refreshStatus(),
+    compact: true,
+    dataKey: 'dl-voice-card',
+  });
   const $test = h('button', { type: 'button' }, 'Test');
   const $download = h('button', { type: 'button' }, 'Download now');
   const $save = h('button', { class: 'primary', type: 'submit' }, next ? 'Save and continue' : 'Save');
@@ -153,6 +161,7 @@ export function voiceCard(next, warm = null) {
     },
     h('h2', {}, 'Voice'),
     h('p', { class: 'muted small' }, nativeAvail ? 'Talk to the assistant and hear it answer. By default, Kriya Native runs speech models in a lightweight background service on this computer (0 MB RAM when idle).' : 'Talk to the assistant and hear it answer. By default the speech models run in your browser, on this computer: no voice servers to set up.'),
+    $voiceDl,
     native ? radio('native', 'Native background service (recommended)', 'Speech-to-text and speech run locally in a background service on this computer (ONNX Runtime or optional audio.cpp): works across all browsers and phones, sleeps to 0 MB RAM when idle.') : null,
     native ? native.el : null,
     native && !next ? h('p', { class: 'small', 'data-voice-more': '' }, 'Its speech engine, memory and models: ', h('a', { href: '#settings/voice/how' }, 'How voice runs here'), ' · ', h('a', { href: '#settings/voice/models' }, 'Models'), '.') : null,

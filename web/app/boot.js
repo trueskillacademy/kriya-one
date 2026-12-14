@@ -7,6 +7,7 @@ import { onCanvasTokenRefused, setCanvasConfig } from '/ui/canvasframe.js';
 import { clickerFromHost, refreshHostClicker } from '/ui/clicker.js';
 import { mountComposerMic } from '/ui/composermic.js';
 import { isDesk, onDeskAction } from '/ui/desk.js';
+import { applyDownloads, downloadStatusChip } from '/ui/downloads.js';
 import { initDictate, openDictation } from '/ui/dictate.js';
 import { setPadEnabled } from '/ui/gamepad.js';
 import { helpButton, openHelp } from '/ui/help/help.js';
@@ -56,6 +57,7 @@ function load() {
       const [s, brand] = await Promise.all([api('/api/state'), S.brand ? S.brand : api('/api/brand').catch(() => null)]);
       S.brand = brand;
       Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, devterm: s.devterm ?? null, mode: s.mode ?? 'multi' });
+      applyDownloads(s.downloads ?? []);
       setCanvasConfig(s.config?.canvas);
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();
@@ -214,6 +216,9 @@ function connect() {
       case 'publish':
         void refreshPublishApps();
         break;
+      case 'downloads':
+        applyDownloads(e.items ?? []);
+        break;
     }
   };
   // Every (re)connect: the server learns again whether this tab is in view (it forgets on a restart); then where each
@@ -264,6 +269,7 @@ function mountOneChrome() {
         },
       }),
       voiceWarnChip({ call: panelFetch }),
+      downloadStatusChip({ call: panelFetch }),
     ),
   );
   renderMaster();

@@ -2,7 +2,8 @@
 // sign-in, Antigravity's models and usage, a Local model typed in) are also those of Settings → Assistant → Engines
 // (cards/engines.js, 0.4.7: the one card that has the engines, the assistant's default among them and the workers').
 import { chip, confirm } from '../../kit/kit.js';
-import { api } from '../core.js';
+import { getDownload, liveDownloadSlot } from '../../downloads.js';
+import { api, panelCall } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { reload, S } from '../state.js';
 import { authLink, busy, every, h, live, msg, openAuthUrl, say } from '../ui.js';
@@ -30,6 +31,14 @@ export function signInBox(e, onChange, { plain = false } = {}) {
   const $box = h('div', { class: 'signin', 'data-engine': e.id, 'data-key': `signin-${e.id}` });
   const $m = msg();
   const base = `/api/one/engine/${e.id}`;
+  const $dlSlot = liveDownloadSlot({
+    id: `engine:${e.id}`,
+    call: panelCall,
+    onRetry: () => act('install', {}, 'Trying again…'),
+    onDone: () => void ask().catch(() => {}),
+    compact: true,
+    dataKey: `dl-engine-${e.id}`,
+  });
   let state = { status: 'idle', signedIn: e.signedIn === true, ...(e.cli ? { cli: e.cli } : {}) };
   let shown = ''; // the answer as drawn (JSON)
   let seq = 0; // an action since a poll was sent: that poll's answer is old
@@ -45,7 +54,11 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     // of the image; server/engineinstall.ts installs them on first use). No sign-in until it is.
     const c = v.cli;
     const cliReady = !c || c.state === 'installed' || c.state === 'outdated';
-    if (c && c.state !== 'installed') parts.push(cliBox(c));
+    parts.push($dlSlot);
+    if (c && c.state !== 'installed') {
+      const liveDl = getDownload(`engine:${e.id}`);
+      if (!liveDl || liveDl.state === 'done' || c.state === 'outdated') parts.push(cliBox(c));
+    }
     if (!cliReady) {
       if (v.signedIn) parts.push(h('p', { class: 'muted small' }, `Your ${e.label} sign-in is kept: it works again once ${c.label} is installed.`));
     } else if (v.signedIn) {

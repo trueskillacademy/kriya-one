@@ -33,7 +33,9 @@ export type UpaEvent =
   // Open the user's Help at a section (help.ts, the help_lookup verb's open: true; web/help/help.js).
   | { type: 'help'; link: string }
   // PUB1: per-app publish choices/status changed (publish.ts): refresh the per-app Publish / Status panel.
-  | { type: 'publish' };
+  | { type: 'publish' }
+  // NAT-PROG1: live download progress for engines, CLI tools, voice models/runtime, and VS Code (server/downloads.ts).
+  | { type: 'downloads'; items: unknown[] };
 
 export interface ChatMessage {
   id: string;

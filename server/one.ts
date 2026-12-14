@@ -50,6 +50,7 @@ import { detectProfile } from './voicedaemon/runtime.ts';
 import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as engineInstall from './engineinstall.ts';
+import { downloads } from './downloads.ts';
 import * as ossEngines from './ossengines.ts';
 import { fromThisMachine } from './onethismachine.ts';
 import { accounts, disk, setOwnersKept, trustedOwner as ownTrusted } from './ownfile.ts';
@@ -2269,6 +2270,35 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/panel' && method === 'GET') return ctx.json(res, 200, { panel: panelAuth.fromPanel(req) }), true;
 
     if (p === '/api/one/state' && method === 'GET') return ctx.json(res, 200, await view()), true;
+    // NAT-PROG1: download progress snapshot, SSE event stream, dismiss, and voice-model prefetch retry.
+    if (p === '/api/one/downloads' && method === 'GET') return ctx.json(res, 200, { items: downloads.snapshot() }), true;
+    if (p === '/api/one/downloads/dismiss' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      return ctx.json(res, 200, { ok: true, dismissed: typeof b?.id === 'string' ? downloads.dismiss(b.id) : false, items: downloads.snapshot() }), true;
+    }
+    if (p === '/api/one/downloads/events' && method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.write('retry: 2000\n\n');
+      const send = (items: unknown[]) => res.write(`data: ${JSON.stringify({ type: 'downloads', items })}\n\n`);
+      send(downloads.snapshot());
+      const off = downloads.onChange(send);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      req.on('close', () => {
+        off();
+        clearInterval(ping);
+      });
+      return true;
+    }
+    if (p === '/api/one/voice/prefetch' && method === 'POST') {
+      const nv = s.voice?.native;
+      const bv = s.voice?.browser;
+      const choice =
+        effectiveVoice() === 'native' && nv
+          ? { asr: nv.asr, tts: nv.tts === 'auto' ? resolveActiveVoiceModels().tts : nv.tts, device: 'wasm' }
+          : bv ?? { asr: DEFAULT_ASR, tts: DEFAULT_TTS, device: 'auto' };
+      const started = voiceModels.retryPrefetch(choice);
+      return ctx.json(res, 200, { ok: started, items: downloads.snapshot() }), true;
+    }
     if (p === '/api/one/appearance' && method === 'GET') return ctx.json(res, 200, { theme: uiTheme() || 'system', chosen: !!uiTheme() }), true;
     if (p === '/api/one/appearance' && method === 'POST') return ctx.json(res, 200, setUiTheme((await ctx.readJson(req))?.theme)), true;
     if (p === '/api/one/prefs' && method === 'GET') return ctx.json(res, 200, { prefs: { ...(s.prefs ?? {}) } }), true;

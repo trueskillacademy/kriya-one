@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { config, REPO } from './config.ts';
+import { classifyDownloadError, downloads } from './downloads.ts';
 import { resolveNpmBin } from './engineinstall.ts';
 import { killTree } from './killtree.ts';
 import { prependPath } from './managedtools.ts';
@@ -275,14 +276,44 @@ export function installFirebaseTools(o: { npmBin?: string; env?: NodeJS.ProcessE
     const delim = platform === 'win32' ? ';' : ':';
     const nodeDir = (platform === 'win32' ? path.win32 : path).dirname(process.execPath);
     const runEnv: Record<string, string> = { ...scrubbedEnv(env), PATH: [nodeDir, defaultSystemPath(platform, env)].join(delim), NPM_CONFIG_PREFIX: prefix, NPM_CONFIG_UPDATE_NOTIFIER: 'false' };
-    const r = await (o.run ?? runCmd)(cmd.file, cmd.args, { env: runEnv, timeoutMs: 10 * 60_000, verbatim: cmd.verbatim });
+    const estBytes = 95 * 1024 * 1024;
+    downloads.start('tool:firebase', {
+      kind: 'tool',
+      name: 'Firebase CLI',
+      bytesTotal: estBytes,
+      step: `Downloading firebase-tools ${FIREBASE_TOOLS_VERSION} from npm…`,
+      retryTarget: '/api/one/accounts/firebase/start',
+    });
+    let elapsedTicks = 0;
+    const tick = setInterval(() => {
+      elapsedTicks++;
+      const frac = Math.min(0.9, 1 - Math.exp(-elapsedTicks / 18));
+      downloads.progress('tool:firebase', Math.round(estBytes * frac), estBytes, `Installing firebase-tools ${FIREBASE_TOOLS_VERSION}…`);
+    }, 500);
+    tick.unref?.();
+    let r: { code: number; out: string };
+    try {
+      r = await (o.run ?? runCmd)(cmd.file, cmd.args, { env: runEnv, timeoutMs: 10 * 60_000, verbatim: cmd.verbatim });
+    } finally {
+      clearInterval(tick);
+    }
     const bin = managedFirebaseBin(env, platform);
     if (r.code !== 0 || !exists(bin)) {
-      const why = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|network/i.test(r.out) ? 'npm couldn’t reach the internet from this computer' : r.out.trim().split('\n').slice(-2).join(' ').slice(0, 200) || `npm exited with ${r.code}`;
+      const classified = classifyDownloadError(r.out);
+      const why =
+        classified.reason === 'tls-proxy'
+          ? `${classified.title}`
+          : classified.reason === 'disk-full'
+            ? `${classified.title}`
+            : /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|network/i.test(r.out)
+              ? 'npm couldn’t reach the internet from this computer'
+              : r.out.trim().split('\n').slice(-2).join(' ').slice(0, 200) || `npm exited with ${r.code}`;
+      downloads.fail('tool:firebase', r.out || why);
       throw new PublishFirebaseError(`Kriya couldn’t set up the Firebase tools on this computer (${why}). Try again, or sign in with a service account key below.`, 502);
     }
     prependPath(managedFirebaseDir(env, platform), env === process.env ? process.env : env, platform);
     cliCache = null;
+    downloads.done('tool:firebase');
     console.log(`kriya-one: installed firebase-tools ${FIREBASE_TOOLS_VERSION} into ${prefix}`);
     return bin;
   })()

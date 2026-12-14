@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { classifyDownloadError, downloads } from './downloads.ts';
 import { kriyaBinDir } from './runtime.ts';
 
 // NAT-GH1 / NAT-FB1: CLIs Kriya installs for itself on demand, so a fresh native machine needs no Homebrew, no sudo
@@ -179,19 +180,46 @@ export function managedGhPath(env: NodeJS.ProcessEnv = process.env, platform: No
   return (platform === 'win32' ? path.win32 : path).join(managedGhDir(env, platform), platform === 'win32' ? 'gh.exe' : 'gh');
 }
 
-async function download(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
+async function download(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  onBytes?: (loaded: number, total: number | null) => void,
+): Promise<Buffer> {
   let r: Response;
   try {
     r = await fetchImpl(url, { redirect: 'follow', headers: { 'user-agent': 'Kriya-One' }, signal: AbortSignal.timeout(timeoutMs) });
-  } catch {
+  } catch (e) {
+    const c = classifyDownloadError(e);
+    if (c.reason === 'tls-proxy') throw new ToolInstallError(`GitHub CLI couldn’t be downloaded: ${c.title}. ${c.hint}`, 502);
     throw new ToolInstallError('GitHub couldn’t be reached from this computer: check its internet connection and try again', 502);
   }
   if (!r.ok) throw new ToolInstallError(`GitHub CLI couldn’t be downloaded (HTTP ${r.status})`, 502);
   const len = Number(r.headers.get('content-length') || 0);
   if (len > MAX_DOWNLOAD) throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
-  const b = Buffer.from(await r.arrayBuffer());
-  if (b.length > MAX_DOWNLOAD) throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
-  return b;
+  if (!r.body || !onBytes) {
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length > MAX_DOWNLOAD) throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
+    onBytes?.(b.length, len || b.length);
+    return b;
+  }
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      loaded += value.byteLength;
+      if (loaded > MAX_DOWNLOAD) {
+        await reader.cancel().catch(() => {});
+        throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
+      }
+      chunks.push(value);
+      onBytes(loaded, len > 0 ? len : null);
+    }
+  }
+  return Buffer.concat(chunks);
 }
 
 export type GhInstallOpts = {
@@ -222,13 +250,30 @@ export async function installGh(o: GhInstallOpts = {}): Promise<string> {
   const pinned = pins[asset.name]?.toLowerCase();
   if (!pinned) throw new ToolInstallError(`No checksum is pinned for ${asset.name}: Kriya won’t install it`, 501);
   const base = `${GH_RELEASES()}/v${version}`;
-  const sums = parseChecksums((await download(`${base}/gh_${version}_checksums.txt`, fetchImpl, timeoutMs)).toString('utf8'));
-  if (sums.get(asset.name) !== pinned) throw new ToolInstallError('GitHub CLI’s published checksum doesn’t match the one Kriya expects: nothing was installed', 502);
-  const archive = await download(`${base}/${asset.name}`, fetchImpl, timeoutMs);
-  if (sha256(archive) !== pinned) throw new ToolInstallError('The GitHub CLI download didn’t match its checksum (it may have been changed on the way): nothing was installed', 502);
-  const bin = asset.kind === 'zip' ? zipEntry(archive, asset.entry) : tarGzEntry(archive, asset.entry);
-  if (!bin || !bin.length) throw new ToolInstallError('The GitHub CLI download has no gh program in it', 502);
-  const dest = o.dest ?? managedGhPath(env, platform);
-  writeAtomic(dest, bin, 0o755);
-  return dest;
+  downloads.start('tool:gh', {
+    kind: 'tool',
+    name: 'GitHub CLI',
+    bytesTotal: 14 * 1024 * 1024,
+    step: `Checking checksums for gh ${version}…`,
+    retryTarget: '/api/one/accounts/github/start',
+  });
+  try {
+    const sums = parseChecksums((await download(`${base}/gh_${version}_checksums.txt`, fetchImpl, timeoutMs)).toString('utf8'));
+    if (sums.get(asset.name) !== pinned) throw new ToolInstallError('GitHub CLI’s published checksum doesn’t match the one Kriya expects: nothing was installed', 502);
+    downloads.step('tool:gh', 'downloading', `Downloading ${asset.name}…`);
+    const archive = await download(`${base}/${asset.name}`, fetchImpl, timeoutMs, (loaded, total) => {
+      downloads.progress('tool:gh', loaded, total ?? 14 * 1024 * 1024, `Downloading ${asset.name}…`);
+    });
+    downloads.step('tool:gh', 'installing', 'Verifying SHA-256 and unpacking…');
+    if (sha256(archive) !== pinned) throw new ToolInstallError('The GitHub CLI download didn’t match its checksum (it may have been changed on the way): nothing was installed', 502);
+    const bin = asset.kind === 'zip' ? zipEntry(archive, asset.entry) : tarGzEntry(archive, asset.entry);
+    if (!bin || !bin.length) throw new ToolInstallError('The GitHub CLI download has no gh program in it', 502);
+    const dest = o.dest ?? managedGhPath(env, platform);
+    writeAtomic(dest, bin, 0o755);
+    downloads.done('tool:gh');
+    return dest;
+  } catch (e) {
+    downloads.fail('tool:gh', e);
+    throw e;
+  }
 }
