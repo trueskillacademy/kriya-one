@@ -227,6 +227,9 @@ if (args[0] === 'auth' && args[1] === 'login') {
     process.stdout.write('\\n● ' + reply.replace(/\\n/g, '\\n  ') + '\\n');
     prompt();
   };
+  // Like Claude Code (Ink): on a terminal (the direct host's pseudo-terminal since NAT-NOTMUX1) stdin is in raw mode, so
+  // a pasted multi-line prompt arrives whole; canonical mode would split "[you (spoken) · hh:mm]" from the question.
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => { pending += c; clearTimeout(timer); timer = setTimeout(() => { const t = pending; pending = ''; handle(t); }, 120); });
   process.stdin.on('end', () => process.exit(0));
@@ -339,7 +342,8 @@ async function stopServer(srv) {
       srv.child.kill('SIGTERM');
     });
   }
-  if (process.platform !== 'win32') spawnSync('tmux', ['-L', srv.socket, 'kill-server'], { stdio: 'ignore' });
+  // The sessions' tmux and the sign-in one (claudelogin.ts: kriya-signin-<socket>, left running by `auth login`).
+  if (process.platform !== 'win32') for (const s of [srv.socket, `kriya-signin-${srv.socket}`]) spawnSync('tmux', ['-L', s, 'kill-server'], { stdio: 'ignore' });
 }
 
 const readJsonl = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []);

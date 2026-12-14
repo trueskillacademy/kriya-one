@@ -10,7 +10,9 @@ import zlib from 'node:zlib';
 // @ts-ignore .mjs without types
 import { JOURNEYS, THEMES, plan, validateManifest, keyOf } from '../scripts/qa-walkthrough/journeys.mjs';
 // @ts-ignore
-import { parseArgs, scanText, detectReloadLoop, evaluateCheckpoint, allowedHttp, secFetchFor, ENV_LIMIT_RE } from '../scripts/qa-walkthrough/run.mjs';
+import { parseArgs, scanText, detectReloadLoop, evaluateCheckpoint, allowedHttp, secFetchFor, ENV_LIMIT_RE, installWorld } from '../scripts/qa-walkthrough/run.mjs';
+import { spawnSync } from 'node:child_process';
+import { DirectSessionHost } from '../server/sessionhost.ts';
 // @ts-ignore
 import { decodePngGray, dHash, hamming, fingerprint, cacheDecision, packShards, runShard, tokenStats, juryWorkflowPy, imageTokens, VERDICT_SCHEMA } from '../scripts/qa-walkthrough/shard.mjs';
 // @ts-ignore
@@ -110,6 +112,40 @@ describe('journeys.mjs manifest', () => {
 });
 
 // ---------------------------------------------------------------- run.mjs invariants
+
+describe('run.mjs mock Claude on the direct host (0.5.2 chat-spoken-turn)', () => {
+  // NAT-NOTMUX1 runs Claude on a pseudo-terminal and pastes each turn as one bracketed paste, then Enter (CR) 0.5 s
+  // later. Claude Code (Ink) reads its terminal in raw mode, so the paste arrives whole. A mock left in canonical mode
+  // gets the spoken header "[you (spoken) · hh:mm]" as one turn and the question as another: no SAY: reply, meta.say null.
+  const hasScript = process.platform !== 'win32' && spawnSync('sh', ['-c', 'command -v script']).stdout.length > 0;
+  test('a pasted spoken prompt is ONE turn, answered with SAY:', { skip: !hasScript }, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa2-mock-tty-'));
+    const host = new DirectSessionHost();
+    try {
+      const w = installWorld(root, { signedIn: true, spyFile: path.join(root, 'spy.jsonl') });
+      fs.writeFileSync(path.join(w.agentDir, 'CLAUDE.md'), 'Spoken turns: start the reply with SAY: and one short sentence.\n');
+      const env = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: w.homeDir, CLAUDE_CONFIG_DIR: w.claudeDir };
+      await host.startDirect('qa2-mock', { file: w.claudeBin, args: ['--session-id', 'qa2-tty'], cwd: w.agentDir, env, tty: true });
+      const waitFor = async (fn: () => boolean | Promise<boolean>, ms = 10_000) => {
+        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await fn()) return true;
+        return false;
+      };
+      assert.ok(await waitFor(async () => /❯/.test(await host.capturePane('qa2-mock'))), await host.capturePane('qa2-mock'));
+      await host.pasteAndSubmit('qa2-mock', '[you (spoken) · 12:00]\nCheck my setup');
+      const turns = () => (fs.existsSync(w.mockLog) ? fs.readFileSync(w.mockLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === 'turn') : []);
+      assert.ok(await waitFor(() => turns().length > 0), 'no turn');
+      await new Promise((r) => setTimeout(r, 1200)); // a second (split) turn would land by now
+      const t = turns();
+      assert.equal(t.length, 1, `turns: ${JSON.stringify(t.map((x) => x.prompt))}`);
+      assert.equal(t[0].spoken, true);
+      assert.match(t[0].prompt, /\[you \(spoken\) · 12:00\]\s+Check my setup/);
+      assert.match(await host.capturePane('qa2-mock'), /SAY: Hello! Everything is set up/);
+    } finally {
+      await host.killAll();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('run.mjs invariants', () => {
   test('parseArgs: defaults, both themes, errors', () => {

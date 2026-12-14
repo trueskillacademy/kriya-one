@@ -1,6 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './killtree.ts';
 import { onPath, scrubbedEnv, SYSTEM_PATH } from './safeenv.ts';
@@ -264,21 +267,54 @@ const shArg = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /**
  * NAT-NOTMUX1: argv that runs `argv` on a new pseudo-terminal of PTY_COLS x PTY_ROWS with the system's `script`
  * (util-linux on Linux, BSD on macOS: both always there), stdin/stdout passed through. null: no `script` here.
+ * `stdin`: what the terminal's input must come from. BSD script calls tcgetattr on its stdin and quits on a socket
+ * ("Operation not supported on socket"), and a Node 'pipe' is a socketpair: on macOS it reads from a FIFO instead
+ * (tcgetattr there is ENOTTY, which it tolerates). util-linux script takes the pipe.
  */
 export function ptyCommand(
   argv: string[],
   env: Record<string, string>,
   platform: NodeJS.Platform = process.platform,
   find: (bin: string, dirs?: string) => string | null = onPath,
-): { file: string; args: string[]; env: Record<string, string> } | null {
+): { file: string; args: string[]; env: Record<string, string>; stdin: 'pipe' | 'fifo' } | null {
   if (platform === 'win32') return null;
   const script = find('script', SYSTEM_PATH);
   if (!script) return null;
   // The program's own SHELL back (util-linux script runs its -c command with $SHELL, so it gets /bin/sh here).
   const shell = env.SHELL ? `SHELL=${shArg(env.SHELL)} ` : '';
   const inner = `stty cols ${PTY_COLS} rows ${PTY_ROWS} 2>/dev/null; ${shell}exec ${argv.map(shArg).join(' ')}`;
-  if (platform === 'darwin') return { file: script, args: ['-q', '/dev/null', '/bin/sh', '-c', inner], env };
-  return { file: script, args: ['-q', '-e', '-c', inner, '/dev/null'], env: { ...env, SHELL: '/bin/sh' } };
+  if (platform === 'darwin') return { file: script, args: ['-q', '/dev/null', '/bin/sh', '-c', inner], env, stdin: 'fifo' };
+  return { file: script, args: ['-q', '-e', '-c', inner, '/dev/null'], env: { ...env, SHELL: '/bin/sh' }, stdin: 'pipe' };
+}
+
+/**
+ * A FIFO for a terminal's input (macOS, see ptyCommand): `read` is the child's stdin (a blocking read end), `input`
+ * the stream Kriya writes keys to. The FIFO itself is unlinked once both ends are open, so nothing is left on disk.
+ */
+export function openInputFifo(): { read: number; input: net.Socket } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-pty-'));
+  const fifo = path.join(dir, 'in');
+  try {
+    const r = spawnSync('mkfifo', ['-m', '600', fifo], { encoding: 'utf8', env: { PATH: SYSTEM_PATH }, timeout: 5000 });
+    if (r.status !== 0) throw new Error(`mkfifo failed: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim()}`);
+    // A non-blocking read end lets the write end open at once; then a blocking read end for the child (so its reads
+    // block as on a terminal), and the non-blocking one goes.
+    const probe = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    let write: number;
+    let read: number;
+    try {
+      write = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+      read = fs.openSync(fifo, fs.constants.O_RDONLY);
+    } finally {
+      fs.closeSync(probe);
+    }
+    const input = new net.Socket({ fd: write, readable: false, writable: true });
+    // The program gone (no reader): EPIPE on the next key, never an uncaught error.
+    input.on('error', () => {});
+    return { read, input };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** What a direct Claude session says when it can't have a terminal (shown in the chat with "session not ready"). */
@@ -298,7 +334,11 @@ interface DirectEntry {
   closed: Promise<void>;
   /** On a pseudo-terminal: its screen (capturePane reads it) instead of the line ring. */
   screen?: TermScreen;
+  /** Where its keys go when that is not proc.stdin (macOS: the FIFO of its terminal, see ptyCommand). */
+  input?: Writable;
 }
+
+const stdinOf = (s: DirectEntry): Writable | null => s.input ?? s.proc.stdin ?? null;
 
 function appendOutput(entry: DirectEntry, chunk: string): void {
   if (entry.screen) {
@@ -336,9 +376,13 @@ export class DirectSessionHost implements SessionHost {
   /** Finds `script` for a pseudo-terminal (tests replace it). */
   private readonly findBin: (bin: string, dirs?: string) => string | null;
 
-  constructor(opts: { maxLines?: number; findBin?: (bin: string, dirs?: string) => string | null } = {}) {
+  /** The OS whose `script` runs the pseudo-terminal (tests simulate macOS's on Linux). */
+  private readonly platform: NodeJS.Platform;
+
+  constructor(opts: { maxLines?: number; findBin?: (bin: string, dirs?: string) => string | null; platform?: NodeJS.Platform } = {}) {
     this.maxLines = Math.max(100, opts.maxLines ?? MAX_RING_LINES);
     this.findBin = opts.findBin ?? onPath;
+    this.platform = opts.platform ?? process.platform;
   }
 
   async hasSession(name: string): Promise<boolean> {
@@ -360,16 +404,17 @@ export class DirectSessionHost implements SessionHost {
 
   async pasteAndSubmit(name: string, text: string): Promise<void> {
     const s = this.sessions.get(name);
-    if (!s || s.exited || !s.proc.stdin || s.proc.stdin.destroyed) return;
+    const input = s ? stdinOf(s) : null;
+    if (!s || s.exited || !input || input.destroyed) return;
     if (s.screen) {
       // As tmux paste-buffer -p: one bracketed paste (newlines don't submit early), then Enter (CR) on its own.
-      await new Promise<void>((resolve) => s.proc.stdin!.write(`\x1b[200~${text}\x1b[201~`, () => resolve()));
+      await new Promise<void>((resolve) => input.write(`\x1b[200~${text}\x1b[201~`, () => resolve()));
       await new Promise((r) => setTimeout(r, 500));
-      if (!s.exited && !s.proc.stdin.destroyed) await new Promise<void>((resolve) => s.proc.stdin!.write('\r', () => resolve()));
+      if (!s.exited && !input.destroyed) await new Promise<void>((resolve) => input.write('\r', () => resolve()));
       return;
     }
     await new Promise<void>((resolve) => {
-      s.proc.stdin!.write(`${text}\n`, () => resolve());
+      input.write(`${text}\n`, () => resolve());
     });
   }
 
@@ -380,7 +425,8 @@ export class DirectSessionHost implements SessionHost {
       if (s.screen) {
         // A terminal: the line discipline turns ^C into SIGINT itself; Enter is CR.
         const mapped = k === 'Enter' ? '\r' : KEY_MAP[k] ?? k;
-        if (s.proc.stdin && !s.proc.stdin.destroyed) s.proc.stdin.write(mapped);
+        const input = stdinOf(s);
+        if (input && !input.destroyed) input.write(mapped);
         continue;
       }
       if (k === 'C-c' && process.platform !== 'win32' && s.pid) {
@@ -401,9 +447,10 @@ export class DirectSessionHost implements SessionHost {
 
   async sendText(name: string, text: string): Promise<void> {
     const s = this.sessions.get(name);
-    if (!s || s.exited || !s.proc.stdin || s.proc.stdin.destroyed) return;
+    const input = s ? stdinOf(s) : null;
+    if (!s || s.exited || !input || input.destroyed) return;
     await new Promise<void>((resolve) => {
-      s.proc.stdin!.write(text, () => resolve());
+      input.write(text, () => resolve());
     });
   }
 
@@ -412,7 +459,7 @@ export class DirectSessionHost implements SessionHost {
     if (!s) return;
     if (!s.exited) {
       try {
-        s.proc.stdin?.end();
+        stdinOf(s)?.end();
       } catch {}
       killTree(s.pid, 'SIGTERM');
       await Promise.race([s.closed, new Promise((r) => setTimeout(r, 1500))]);
@@ -446,24 +493,38 @@ export class DirectSessionHost implements SessionHost {
       spawnEnv = c.env;
     }
     // NAT-NOTMUX1: an interactive program gets a pseudo-terminal, or doesn't start (saying why), never a bare pipe.
+    let fifo: { read: number; input: net.Socket } | null = null;
     if (spec.tty) {
-      const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv }, process.platform, this.findBin);
+      const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv }, this.platform, this.findBin);
       if (!pty) return this.failStart(name, spec, NO_PTY_MESSAGE);
       spawnFile = pty.file;
       spawnArgs = pty.args;
       spawnEnv = pty.env;
+      if (pty.stdin === 'fifo') {
+        try {
+          fifo = openInputFifo();
+        } catch (e) {
+          return this.failStart(name, spec, `Claude Code can't start: no input for its terminal (${(e as Error).message}).`);
+        }
+      }
     }
 
     const outStream = spec.stdoutFile ? fs.createWriteStream(spec.stdoutFile, { flags: 'a' }) : null;
     const errStream = spec.stderrFile ? fs.createWriteStream(spec.stderrFile, { flags: 'a' }) : null;
 
-    const proc = spawn(spawnFile, spawnArgs, {
-      cwd: spec.cwd,
-      env: spawnEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: !isWin,
-      windowsHide: true,
-    });
+    let proc: ChildProcess;
+    try {
+      proc = spawn(spawnFile, spawnArgs, {
+        cwd: spec.cwd,
+        env: spawnEnv,
+        stdio: [fifo ? fifo.read : 'pipe', 'pipe', 'pipe'],
+        detached: !isWin,
+        windowsHide: true,
+      });
+    } finally {
+      // The child has its own copy of the FIFO's read end.
+      if (fifo) fs.closeSync(fifo.read);
+    }
 
     let resolveClosed!: () => void;
     const closed = new Promise<void>((r) => (resolveClosed = r));
@@ -480,6 +541,7 @@ export class DirectSessionHost implements SessionHost {
       maxLines: this.maxLines,
       closed,
       ...(spec.tty ? { screen: new TermScreen(PTY_COLS, PTY_ROWS, this.maxLines) } : {}),
+      ...(fifo ? { input: fifo.input } : {}),
     };
     this.sessions.set(name, entry);
 
@@ -529,6 +591,7 @@ export class DirectSessionHost implements SessionHost {
     const finalize = async (rawCode: number | null) => {
       if (entry.exited) return;
       entry.exited = true;
+      entry.input?.destroy();
       let rc = rawCode ?? (spawnError?.code === 'ENOENT' && spec.missingExitCode !== undefined ? spec.missingExitCode : 1);
       if (spawnError?.code === 'ENOENT' && spec.missingExitCode !== undefined) {
         rc = spec.missingExitCode;
@@ -683,6 +746,13 @@ export function activateBundledTmux(env: NodeJS.ProcessEnv = process.env, platfo
   const rest = (env.TERMINFO_DIRS ?? '').split(':').filter((p) => p && p !== r.terminfo);
   env.TERMINFO_DIRS = [r.terminfo!, ...rest, ''].join(':');
   return r;
+}
+
+/** The start-up log line: the session host actually used (a forced KRIYA_SESSION_HOST=direct too), and which tmux. */
+export function sessionHostLine(kind: SessionHostKind, tmux: TmuxResolution | null): string {
+  return kind === 'tmux' && tmux
+    ? `kriya-native: session host tmux (${tmux.source}: ${tmux.bin})`
+    : 'kriya-native: session host direct (KRIYA_SESSION_HOST=direct or no tmux: Claude Code runs on a pseudo-terminal)';
 }
 
 /** Decide whether to use 'tmux' (bundled, else on PATH; POSIX) or 'direct' (Windows or no tmux at all). */
