@@ -198,7 +198,7 @@ API key, or a free local model.
 **Does it work without the cloud?** With a local model and the browser voice, yes: nothing needs to leave your
 computer.
 
-**Which computer do I need?** A Mac (Apple silicon or Intel), Windows 10/11 (x64), or Linux (arm64 or x86-64), with
+**Which computer do I need?** A Mac (Apple silicon or Intel) with macOS 13.5 or newer, Windows 10/11 (x64), or Linux (arm64 or x86-64), with
 about 4 GB of free memory. A GPU makes the browser voice faster but isn't required.
 
 **Can I run more than one?** Yes: `--name work`, `--name home`; each has its own port, data and sign-in.

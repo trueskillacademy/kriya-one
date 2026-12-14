@@ -29,6 +29,9 @@
 #                      Resources/kriya/lab/sidecar/ (test/real-env/sidecar/), CDP on 127.0.0.1 (--inspect fuse on).
 #                      Never a runtime switch: KRIYA_BUILD_FLAVOR=lab is the same as --flavor lab.
 set -euo pipefail
+# NAT-MACMIN1: the bundled Node.js 24 needs macOS 13.5 (Node 24's own minimum); 13.0 let macOS open an app whose
+# server could not start. deploy/one/install-app.sh and docs/install.md say the same.
+MIN_MACOS="${KRIYA_MIN_MACOS:-13.5}"
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH='' cd -- "$SELF_DIR/.." && pwd -P)
@@ -301,7 +304,7 @@ write_info_plist() {
     <string>${secondary_arch}</string>
   </array>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>${MIN_MACOS}</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.productivity</string>
   <key>LSEnvironment</key>
