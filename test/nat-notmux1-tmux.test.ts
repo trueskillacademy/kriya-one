@@ -284,9 +284,16 @@ describe('NAT-NOTMUX1: packaging', () => {
     assert.equal(spawnSync('bash', ['-n', path.join(REPO, 'scripts', 'build-tmux.sh')]).status, 0);
   });
 
-  test('the service PATH (systemd, launchd, the launcher) has the bundled tmux first', async () => {
+  test('the service PATH (systemd, launchd, the launcher) has the bundled tmux first', { skip: !posix }, async (t) => {
     const ns = await import('../scripts/native-start.mjs');
-    const appRoot = '/opt/kriya-one/resources/kriya';
+    const appRoot = fakeApp();
+    const bare = fakeApp({ tmux: false });
+    t.after(() => {
+      fs.rmSync(appRoot, { recursive: true, force: true });
+      fs.rmSync(bare, { recursive: true, force: true });
+    });
+    // Only an app that has one (a dev checkout or the one-line install has none: PATH as before).
+    assert.equal(ns.bundledTmuxBin(bare), '');
     const unit = ns.renderSystemdUnit({ name: 'n', appRoot, instanceDir: '/home/u/Kriya/n', nodeBin: '/opt/kriya-one/resources/node/bin/node', port: 19700, bind: '127.0.0.1', home: '/home/u' });
     assert.match(unit, new RegExp(`^Environment="?PATH=${appRoot}/vendor/tmux/bin:`, 'm'));
     const plist = ns.renderLaunchdPlist({ name: 'n', appRoot, instanceDir: '/Users/u/Kriya/n', nodeBin: '/x/node/bin/node', port: 19700, bind: '127.0.0.1', home: '/Users/u' });

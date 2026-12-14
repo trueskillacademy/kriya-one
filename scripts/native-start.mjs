@@ -194,7 +194,10 @@ export async function pickAvailablePortPair({
 }
 
 /** NAT-NOTMUX1: the Mac and Linux apps' bundled tmux (scripts/build-tmux.sh), first on the service PATH. */
-export const bundledTmuxBin = (appRoot) => (appRoot ? path.join(appRoot, 'vendor', 'tmux', 'bin') : '');
+export const bundledTmuxBin = (appRoot) => {
+  const dir = appRoot ? path.join(appRoot, 'vendor', 'tmux', 'bin') : '';
+  return dir && fs.existsSync(path.join(dir, 'tmux')) ? dir : '';
+};
 
 /** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
 export function renderLaunchdPlist(opts) {

@@ -852,7 +852,7 @@ EOF
 
   # NAT-NOTMUX1: tmux for the sessions (most Macs have none): built here, for this Mac's architecture only.
   if [ "$BUNDLE_TMUX" = 1 ]; then
-    if [ "$HOST_OS" != Darwin ]; then
+    if [ "$(uname -s)" != Darwin ]; then
       note "warning: no bundled tmux (it is built on a Mac): this bundle is a test build"
       BUNDLE_TMUX=0
     else
