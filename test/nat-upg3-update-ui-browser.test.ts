@@ -220,3 +220,48 @@ test('outside the app (a browser, or the remote panel without update): no chip, 
     await ctx.close();
   }
 });
+
+// NAT-LNX3 F3: a Kriya One that updates with its package (Linux .deb / AppImage) never offers an in-place update.
+test('NAT-LNX3 F3: the Linux app (its shell says "unsupported"): no Check for updates, how to update with the package', { skip, timeout: 60_000 }, async () => {
+  const { ctx, page } = await context(false);
+  try {
+    await page.goto(`${BASE}/setup#settings/system/version`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(card);
+    await page.evaluate((s) => ((window as unknown as { __upd: unknown }).__upd = s, dispatchEvent(new Event('focus'))), updateView({ supported: false }) as unknown);
+    const how = page.locator(`${card} [data-update-how="package"]`);
+    await how.waitFor({ timeout: 5_000 });
+    assert.equal(await how.innerText(), 'On Linux, Kriya One updates with its package: install the new .deb, or download the new AppImage, from the download page. Your chats, settings and files stay.');
+    assert.equal(await page.locator(`${card} [name="check-updates"]`).count(), 0, 'no Check for updates in an app that cannot update itself');
+    assert.equal(await page.locator(`${card} [name="apply-update"]`).count(), 0);
+    assert.equal(await page.locator(`${card} [data-update]`).count(), 0, 'no state row either');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('NAT-LNX3 F3: Kriya Native on Linux in a browser: "On this computer", a newer version shown without Update now, the download page linked', { skip, timeout: 60_000 }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  await ctx.addCookies(cookie);
+  await ctx.route(/huggingface\.co|\/voice-models\//, () => {});
+  await ctx.route(/\/api\/one\/version$/, async (route) => {
+    const r = await route.fetch();
+    route.fulfill({ response: r, json: { ...(await r.json()), runtime: 'native', platform: 'linux', selfUpdateSupported: false, portal: 'https://getkriya.in', last: { newer: true, latest: '9.9.9', at: AT } } });
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
+  try {
+    await page.goto(`${BASE}/setup#settings/system/version`, { waitUntil: 'domcontentloaded' });
+    const how = page.locator('[data-system] [data-update-how="package"]');
+    await how.waitFor({ timeout: 10_000 });
+    assert.match(await how.innerText(), /^On Linux, Kriya One updates with its package: install the new \.deb, or download the new AppImage, from the download page\. Your chats, settings and files stay\.$/);
+    assert.equal(await how.locator('a').getAttribute('href'), 'https://getkriya.in');
+    assert.equal(await page.locator('[data-system] [data-runtime]').getAttribute('data-runtime'), 'native');
+    assert.match(await page.locator('[data-system] [data-update="newer"]').innerText(), /Kriya One 9\.9\.9 is available/);
+    assert.equal(await page.locator('[data-system] [name="apply-update"]').count(), 0, 'no Update now where Kriya does not update itself');
+    assert.equal(await page.locator('[data-system] [name="check-updates"]').count(), 1, 'Check for updates still says what is new');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
