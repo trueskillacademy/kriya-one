@@ -109,6 +109,8 @@ export function findAllowingProfile(bwrap: string, dir = APPARMOR_DIR): { file: 
   try {
     targets.add(fs.realpathSync(bwrap));
   } catch {}
+  // NAT-LNX3: Kriya's own profile first, so a system one for the same bwrap never hides it.
+  names = [...names.filter((n) => n === KRIYA_APPARMOR_NAME), ...names.filter((n) => n !== KRIYA_APPARMOR_NAME)];
   for (const n of names) {
     const file = path.join(dir, n);
     let text: string;

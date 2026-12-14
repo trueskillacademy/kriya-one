@@ -56,6 +56,15 @@ describe('NAT-LNX3 F2: only Kriya’s own profile is "not loaded yet"', () => {
     assert.equal(d.state, 'profile-not-loaded');
   });
 
+  test('both on disk for the same bwrap (Ubuntu’s and Kriya’s): Kriya’s own profile is the one reported', () => {
+    const dir = path.join(ROOT, 'both', 'apparmor.d');
+    fs.mkdirSync(dir, { recursive: true });
+    const bin = '/opt/x/bwrap';
+    fs.writeFileSync(path.join(dir, 'bwrap-userns-restrict'), UBUNTU_BWRAP_PROFILE(bin));
+    fs.writeFileSync(path.join(dir, 'kriya-bwrap'), ls.apparmorProfileText(bin));
+    assert.deepEqual(ls.findAllowingProfile(bin, dir), { file: path.join(dir, 'kriya-bwrap'), name: 'kriya-bwrap' });
+  });
+
   test('the guard itself (a staged Ubuntu 24.04 with its bwrap-userns-restrict) says userns-restricted, not "not loaded"', { skip: linux }, () => {
     const r = path.join(ROOT, 'ubuntu');
     fs.mkdirSync(path.join(r, 'proc', 'sys', 'kernel'), { recursive: true });
