@@ -57,8 +57,12 @@ func TestTmuxSocketTwoHostsLive(t *testing.T) {
 	h := t.TempDir()
 	// Isolation (14 Dec 2026: a check here once killed the machine's live Kriya Host server): tmux runs through a
 	// wrapper that puts every server in this test's own TMUX_TMPDIR and refuses the names live servers use.
-	tdir := filepath.Join(h, "tmux")
-	_ = os.MkdirAll(tdir, 0o700)
+	// A short folder of its own (a socket path has ~104 bytes; a test's temp dir under macOS's TMPDIR is longer).
+	tdir, err := os.MkdirTemp("/tmp", "kh6-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tdir) })
 	wrap := filepath.Join(h, "tmux-wrap")
 	script := "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in kriya-host|kriya-host-signin|kriya-one-*) echo 'test tmux: refused socket' \"$a\" >&2; exit 99 ;; esac; done\n" +
 		"TMUX_TMPDIR='" + tdir + "' exec '" + real + "' \"$@\"\n"
