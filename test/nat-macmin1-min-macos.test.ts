@@ -50,7 +50,7 @@ describe('NAT-MACMIN1 macOS 13.5 or newer', () => {
   });
 
   test('the docs say 13.5', () => {
-    assert.match(fs.readFileSync(path.join(REPO, 'docs', 'install.md'), 'utf8'), /\*\*macOS\*\* \(Apple silicon and Intel; macOS 13\.5 or newer\)/);
-    assert.match(fs.readFileSync(path.join(REPO, 'README.md'), 'utf8'), /macOS 13\.5 or newer/);
+    assert.match(fs.readFileSync(path.join(REPO, 'docs', 'install.md'), 'utf8'), /\*\*macOS\*\* \(Apple silicon: macOS 13\.5 or newer; Intel: macOS 12 or newer\)/);
+    assert.match(fs.readFileSync(path.join(REPO, 'README.md'), 'utf8'), /Apple silicon \(macOS 13\.5 or newer\) or Intel \(macOS 12 or newer\)/);
   });
 });
