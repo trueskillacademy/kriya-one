@@ -13,7 +13,7 @@ import of a file that isn't there). Any of them may import the shared modules of
 ```
 app.js            the entry: load order, then the boot wiring
 boot              the state, the live stream
-chat · controls
+chat · controls · worker-strip
 settings-menu · workers
 fleetmap
 master-status · review-mode · voice-ui · voice-only · tools · memory · terminal · deletes · lifecycle · publish
@@ -22,7 +22,7 @@ status-dot · talk
 approvals · composer · read-aloud · updates · wake
 cues · idle
 layout · render · timers
-api · dom · state
+api · dom · state · worker-strip-model
 ```
 
 ## Modules
@@ -57,6 +57,8 @@ api · dom · state
 | [voice-ui.js](voice-ui.js) | the speaker button, desk pause, the listening pill, hands-free, the voice chip and check | api, canvas, dom, state, status-dot, talk, updates |
 | [voice-only.js](voice-only.js) | voice-only mode: one big button (start, send, cancel, Repeat, back to the full panel), `setVoiceOnly`; the bar's switch on a phone | dom, state, talk, wake |
 | [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, fleetmap, render, state, terminal |
+| [worker-strip-model.js](worker-strip-model.js) | NAT-WSTRIP1: pure data normalization, priority sorting, 15-min recent filter, elapsed/relative formatting, and width-based capacity for the worker strip | – |
+| [worker-strip.js](worker-strip.js) | NAT-WSTRIP1: slim worker strip docked above the composer, engine logos, state/host badges, "+N" overflow, native Popover API hover/focus/tap details, click-to-open in Workers | canvas, layout, render, state, worker-strip-model, workers |
 | [fleetmodel.js](fleetmodel.js) | FG1: the Fleet map's data without the DOM: `buildFleet`, `nodesFor` (the > 8 rule), `engineCounts`, `needsUpdate`, `fleetSummary`, `taskOf` | – |
 | [fleetmap.js](fleetmap.js) | FG1: the Fleet map view (`fleet`, ⋯ → Workers → Fleet map) and its button in the Workers view (`fleetEntry`); `GET /api/one/fleet`; the `fleet` painter | canvas, dom, fleetmodel, render, state |
 | [settings-menu.js](settings-menu.js) | the sliders menu, `settings()` (opens the Settings dialog) | api, cues, dom, layout, master-status, state, timers, updates, voice-ui |

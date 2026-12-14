@@ -60,7 +60,7 @@ function load() {
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();
       // One render of all of it; what is already on screen stays as it is (see renderChat, renderItem).
-      invalidate('review', 'updates', 'master', 'canvas', 'chat');
+      invalidate('review', 'updates', 'master', 'canvas', 'workers', 'chat');
       S.loaded = true;
       void refreshPublishApps();
       openFromHash();

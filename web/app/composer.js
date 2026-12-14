@@ -14,15 +14,21 @@ import { viaOf } from '/ui/app/via.js';
 const $form = document.getElementById('composer');
 const $atts = document.getElementById('attachments');
 
-// The box grows with its text: by CSS where the browser can (field-sizing: content, in style.css; max-height 220px),
-// by this script elsewhere.
-const CSS_SIZED = CSS.supports('field-sizing', 'content');
+// The box grows with its text: by CSS where the browser can (field-sizing: content, in style.css; up to ~8 lines),
+// by this script elsewhere, with .is-scrollable gating overflow-y so no scrollbar ever shows at rest or short text.
+const CSS_SIZED = typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content');
 export function fitInput() {
-  if (CSS_SIZED) return;
-  $input.style.height = 'auto';
-  $input.style.height = Math.min($input.scrollHeight, 220) + 'px';
+  const maxH = parseFloat(getComputedStyle($input).maxHeight) || 180;
+  if (!CSS_SIZED) {
+    $input.style.height = 'auto';
+    if ($input.value.length > 0) $input.style.height = `${Math.min($input.scrollHeight, maxH)}px`;
+  }
+  const needsScroll = $input.value.length > 0 && $input.scrollHeight > maxH + 2;
+  $input.classList.toggle('is-scrollable', needsScroll);
 }
 $input.addEventListener('input', fitInput);
+window.addEventListener('resize', fitInput);
+fitInput();
 $input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();

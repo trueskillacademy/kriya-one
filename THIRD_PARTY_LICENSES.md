@@ -129,6 +129,7 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/fonts/` | IBM Plex Sans and Mono, Roboto Slab, Chakra Petch, JetBrains Mono (latin subsets, woff2, from Google Fonts), self-hosted for canvas pages | SIL Open Font License 1.1 (`web/fonts/LICENSES.md`) |
 | `web/qrcode.mjs` | QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase | MIT (notice in the file; text below) |
 | `web/icons.js`, `web/help/help.js`, `brands/kriya/kit.js` (inlined icon paths) | Lucide icons (lucide.dev), Copyright (c) Lucide Contributors; parts from Feather, Copyright (c) Cole Bemis | ISC (Lucide), MIT (Feather); texts below |
+| `web/icons/*.svg` (`claude.svg`, `anthropic.svg`, `openai.svg`, `googlegemini.svg`) | Simple Icons 16.41.0 (simpleicons.org) | CC0-1.0 (SVG files; underlying vendor marks remain trademarks of Anthropic, OpenAI and Google — see `web/icons/NOTES.md`) |
 | `web/vendor/voice/voicelibs.js` | Transformers.js 4.3.2 with the ONNX Runtime Web it bundles | Apache-2.0 / MIT |
 | `web/vendor/voice/ort-wasm-simd-threaded.asyncify.*`, `web/vendor/voice/ort-wasm/`, `web/vendor/voice/ort-jspi/` | ONNX Runtime Web | MIT |
 | `web/vendor/voice/kokorolibs.js` | kokoro-js 1.2.1, with a stub in place of its `phonemizer` package: **eSpeak NG is not included** | Apache-2.0. Loaded only when the Kokoro voice is chosen. |
