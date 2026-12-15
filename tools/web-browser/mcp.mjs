@@ -11,7 +11,7 @@ import { guard } from './lib/relogin.mjs';
 import { applyLocation, applyPermissions, describe as describePermissions, setRule } from './lib/permissions.mjs';
 import { extract, writeTable } from './lib/tables.mjs';
 import { clearStep, markStep, userScrollNote } from './lib/watchscroll.mjs';
-import { STATE, VIEWPORT, Tab, browserCdp, displayFor, dropSession, getSession, http, pages, saveSession, sessionName, sessions, statePath } from './lib/browser.mjs';
+import { STATE, VIEWPORT, Tab, browserCdp, displayFor, dropSession, getSession, http, pages, saveSession, sessionName, sessions, statePath, takeInstallNote } from './lib/browser.mjs';
 import { dropSink } from './lib/audio.mjs';
 import { closeContext, saveProfile } from './lib/private.mjs';
 import { refreshSettings } from './lib/settings.mjs';
@@ -135,7 +135,8 @@ server.registerTool(
     if (/^chrome-error:/.test(info.url) && tab.doc) info = { url: tab.doc.url, title: `HTTP ${tab.doc.status}` };
     const line = `opened${getSession(s)?.private ? ' (private)' : ''} → ${pageLine(info)}${auto.length ? `; ${auto.join('; ')}` : ''}`;
     mark(tab, { kind: 'status', text: line });
-    return text(line + switched + note(s) + (after ? `\n${after}` : '') + (await playbookNote(upa, info.url)), 900);
+    // NAT-BROWSER1: the first browser_open on a computer with no browser installed Kriya's own Chromium: say so.
+    return text(line + takeInstallNote() + switched + note(s) + (after ? `\n${after}` : '') + (await playbookNote(upa, info.url)), 900);
   }),
 );
 

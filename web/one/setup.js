@@ -16,6 +16,7 @@ import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from '
 import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
+import { browserLine, browserStep } from './cards/browser.js';
 import { sandboxStep } from './cards/sandbox.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
@@ -787,6 +788,8 @@ function renderNativeProviderStep() {
   // NAT-LNX1: Linux blocks the sandbox every assistant runs in (Ubuntu 24.04+): the one-time step comes first.
   const sandbox = S.nativeSecurity?.guard?.linux;
   if (sandbox && S.nativeSecurity.guard.state === 'unavailable') cards.push(sandboxStep(sandbox, { where: 'setup' }));
+  // NAT-BROWSER1: no browser on this computer and Kriya's own Chromium not (yet) installed: say why, offer Retry.
+  if (S.browser && S.browser.state !== 'ready') cards.push(browserStep(S.browser, { where: 'setup' }));
   if (hasReady) {
     const readyItems = detected.map((d) =>
       detected.length > 1
@@ -864,6 +867,8 @@ function renderNativeProviderStep() {
       { class: 'ns-wrap', 'data-native-setup': 'providers' },
       h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
       ...cards,
+      // NAT-BROWSER1: which browser the assistant's web browser uses (Chrome, Edge, … or Kriya's own Chromium).
+      S.browser?.state === 'ready' ? browserLine(S.browser) : null,
     ),
   );
 }

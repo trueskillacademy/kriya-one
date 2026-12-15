@@ -290,6 +290,28 @@ function Enable-KriyaNodeStripTypes([string]$nodeBin) {
   @()
 }
 
+# NAT-BROWSER1: the assistant's web browser needs a Chromium-based browser: the Chrome, Edge, Brave or Chromium this
+# computer has, else Kriya's own Chromium, downloaded once (playwright-core, with the Node Kriya runs on) with a
+# progress line. Never stops the install or the upgrade: Setup then shows "Browser: not installed - why - Retry".
+# -Background (the desktop app's -NoWait / -NoStart runs): in a hidden process, its output in logs\browser-install.log.
+# KRIYA_NO_BROWSER_INSTALL=1: skip it (the first browser_open installs it then).
+function Install-KriyaBrowser([string]$root, [string]$nodeBin, [string]$instDir, [switch]$Background) {
+  if ($env:KRIYA_NO_BROWSER_INSTALL -eq '1' -or $NoAgents) { return }
+  $eb = Join-Path $root 'tools\web-browser\bin\ensure-browser.mjs'
+  if (-not $nodeBin -or -not (Test-Path -LiteralPath $eb -PathType Leaf)) { return }
+  $agentHome = Join-Path $instDir 'agent'
+  if ($Background) {
+    $log = Join-Path $instDir 'logs\browser-install.log'
+    try {
+      Start-Process -FilePath $nodeBin -ArgumentList @("`"$eb`"", '--home', "`"$agentHome`"") -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" | Out-Null
+      Note "Browser: checked in the background (log: $log)"
+    } catch { Warn "the browser check did not start (Setup can retry): $($_.Exception.Message)" }
+    return
+  }
+  try { & $nodeBin $eb --home $agentHome | ForEach-Object { Note $_ } }
+  catch { Warn "the browser check did not finish (Setup can retry): $($_.Exception.Message)" }
+}
+
 # The app's runtime dependencies (an app unpacked by deploy/one/install.ps1 has none yet): npm ci, production only.
 function Install-KriyaAppDeps([string]$root, [string]$nodeBin) {
   if (Test-Path -LiteralPath (Join-Path $root 'node_modules') -PathType Container) { return }
@@ -1016,6 +1038,7 @@ function Invoke-KriyaNative {
     'restart' {
       $Command = 'stop'; Invoke-KriyaNative
       $Command = 'start'; Invoke-KriyaNative
+      Install-KriyaBrowser $root $nodeBin $instDir -Background:$NoWait
     }
 
     'status' {
@@ -1101,11 +1124,13 @@ function Invoke-KriyaNative {
         Write-KriyaNativeLog "install: auto-start $mode"
       }
       if ($NoStart) {
+        Install-KriyaBrowser $root $nodeBin $instDir -Background
         Say "Kriya One Native `"$Name`" is installed in $instDir (not started: Kriya One starts it when it opens)."
         return
       }
       $Command = 'start'
       Invoke-KriyaNative
+      Install-KriyaBrowser $root $nodeBin $instDir -Background:$NoWait
     }
 
     'uninstall' {

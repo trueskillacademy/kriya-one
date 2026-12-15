@@ -875,6 +875,7 @@ cmd_restart() {
     cmd_install
   else
     cmd_start
+    ensure_browser
   fi
 }
 
@@ -966,11 +967,23 @@ cmd_install() {
     note "systemd --user unavailable; using PID/log management under $INSTDIR"
   fi
   cmd_start
+  ensure_browser
   if [ "$OS_NAME" = Linux ] && [ "$NO_AGENTS" != 1 ] && [ "$NO_OPEN" != 1 ] && [ "${KRIYA_NO_OPEN:-0}" != 1 ]; then
     if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
       open_app_window
     fi
   fi
+}
+
+# NAT-BROWSER1: the assistant's web browser needs a Chromium-based browser: the Chrome, Chromium, Edge or Brave this
+# computer has, else Kriya's own Chromium, downloaded once (playwright-core, with the Node Kriya runs on) with a
+# progress line. Never stops the install or the upgrade: Setup then shows "Browser: not installed — why — Retry".
+# KRIYA_NO_BROWSER_INSTALL=1: skip it (the first browser_open installs it then).
+ensure_browser() {
+  [ "${KRIYA_NO_BROWSER_INSTALL:-0}" != 1 ] || return 0
+  [ "$NO_AGENTS" != 1 ] || return 0
+  [ -f "$APP_ROOT/tools/web-browser/bin/ensure-browser.mjs" ] || return 0
+  node "$APP_ROOT/tools/web-browser/bin/ensure-browser.mjs" --home "$INSTDIR/agent" || warn "the browser check did not finish (Setup can retry)"
 }
 
 # The app's runtime dependencies (an app unpacked by deploy/one/install.sh has none yet): npm ci, production only.

@@ -916,6 +916,16 @@ export const VERBS: Record<string, Verb> = {
     },
   },
   // ---- end code tools and file search (workstream D)
+  // NAT-BROWSER1: the web-browser tool's first browser_open on a computer with no browser: the server installs Kriya's
+  // own Chromium (outside the engine's sandbox; browserinstall.ts) and answers once it is there, or "installing".
+  browser_install: {
+    description: 'Install Kriya’s own Chromium for the web browser when this computer has no Chrome, Chromium, Edge or Brave; answers its state (ready, installing, failed and why).',
+    input: {},
+    roles: [],
+    forTools: true,
+    timeoutMs: 3 * 60_000,
+    run: async () => (await import('./browserinstall.ts')).installForTool(),
+  },
   // The browser secrets vault (vault.ts): tools only (the web-browser tool's browser_list_secrets / browser_fill_secret / browser_check_secret).
   vault_list: {
     description: 'The vault entries this agent may use: names, sites and field labels (never values).',

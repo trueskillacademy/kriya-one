@@ -7,7 +7,6 @@
 // applies the identity to every target.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensurePulse, pulseEnv } from './audio.mjs';
@@ -15,6 +14,8 @@ import { ensureDisplay, xvfbPath } from './display.mjs';
 import { displayWanted, gpuWanted, identity, siteNeedsDisplay, softwareRenderer } from './engine.mjs';
 import { readSettings } from './settings.mjs';
 import { audioOn } from './sound.mjs';
+import { findBrowsers, major, pickForProfile } from './browserfind.mjs';
+import { browserOrInstall, ensureBrowserInstalled, installCommand, runInstaller, verifyBrowser } from './browserinstall.mjs';
 import { SCHEME, connectUrl, jsonRequest, placement } from './sockcdp.mjs';
 
 export const TOOL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,84 +30,9 @@ fs.mkdirSync(STATE, { recursive: true });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function chromePath(env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
-  const pm = platform === 'win32' ? path.win32 : path;
-  const cands = [env.WEB_BROWSER_CHROME, env.CHROMIUM_PATH];
-  if (platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? pm.join(env.USERPROFILE, 'AppData', 'Local') : '');
-    const progFiles = env.ProgramFiles || 'C:\\Program Files';
-    const progFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-    for (const root of [env.PLAYWRIGHT_BROWSERS_PATH, localAppData ? pm.join(localAppData, 'ms-playwright') : '']) {
-      if (!root || !exists(root)) continue;
-      let entries = [];
-      try {
-        entries = readdir(root);
-      } catch {
-        continue;
-      }
-      const dirs = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-      for (const d of dirs) for (const s of ['chrome-win64\\chrome.exe', 'chrome-win\\chrome.exe']) cands.push(pm.join(root, d, s));
-    }
-    // System Chrome, Microsoft Edge, and Brave (Chromium) on Windows (real DirectX/ANGLE GPU support)
-    cands.push(
-      pm.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      pm.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      ...(localAppData ? [pm.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
-      pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
-      pm.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-      pm.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-      ...(localAppData ? [pm.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
-    );
-    return cands.find((f) => f && exists(f)) ?? null;
-  }
-  cands.push('/usr/local/bin/chromium');
-  const native = env.KRIYA_RUNTIME === 'native';
-  const fallbackHome = native ? os.homedir() : '/home/agent';
-  const home = env.HOME || fallbackHome;
-  const pwRoots = [
-    env.PLAYWRIGHT_BROWSERS_PATH,
-    ...(platform === 'darwin' ? [path.join(home, 'Library/Caches/ms-playwright')] : []),
-    path.join(home, '.cache/ms-playwright'),
-  ];
-  for (const root of pwRoots) {
-    if (!root || !exists(root)) continue;
-    let entries = [];
-    try {
-      entries = readdir(root);
-    } catch {
-      continue;
-    }
-    const dirs = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-    const subpaths =
-      platform === 'darwin'
-        ? [
-            'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-            'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-            'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
-            'chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium',
-            'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
-          ]
-        : ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome'];
-    for (const d of dirs) for (const s of subpaths) cands.push(path.join(root, d, s));
-  }
-  if (native) {
-    if (platform === 'darwin') {
-      cands.push(
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-        '/Applications/Chromium.app/Contents/MacOS/Chromium',
-        '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-        '/opt/homebrew/bin/chromium',
-      );
-    } else {
-      cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/snap/bin/chromium');
-    }
-  }
-  return cands.find((f) => f && exists(f)) ?? null;
-}
+// Which browser (lib/browserfind.mjs: CHROMIUM_PATH, then an installed Chrome / Chromium / Edge / Brave, then Kriya's
+// own Chromium) and, when there is none, installing Kriya's own (lib/browserinstall.mjs, NAT-BROWSER1).
+export { chromePath } from './browserfind.mjs';
 
 /** Helpful guidance when no Chromium-compatible browser is installed (including Safari-only Macs, T6). */
 export function browserMissingHint(platform = process.platform) {
@@ -194,6 +120,55 @@ export async function http(p, method = 'GET', timeout = 2000) {
 
 export async function running() {
   try { await http('/json/version', 'GET', 1000); return true; } catch { return false; }
+}
+
+/** A browser's version without running it where that opens a window (Windows: its Application\<version> folder), or ''. */
+function exeVersion(exe) {
+  if (process.platform === 'win32') {
+    try { return fs.readdirSync(path.dirname(exe)).filter((d) => /^\d+\.\d+\.\d+\.\d+$/.test(d)).sort((a, b) => major(a) - major(b)).pop() ?? ''; } catch { return ''; }
+  }
+  try { return execFileSync(exe, ['--version'], { encoding: 'utf8', timeout: 5000 }).match(/(\d+\.\d+\.\d+\.\d+)/)?.[1] ?? ''; } catch { return ''; }
+}
+
+// ---------------------------------------------------------------- NAT-BROWSER1: the browser, or Kriya's own installed
+let installNote = '';
+/** The note for the call that started the browser after Kriya installed its own Chromium (once), else ''. */
+export function takeInstallNote() {
+  const n = installNote;
+  installNote = '';
+  return n;
+}
+
+/** Kriya's own Chromium: through the Kriya server when there is one (it runs outside the engine's sandbox, writes the
+ *  state Setup shows), else here. Returns lib/browserinstall.mjs ensureBrowserInstalled's result. */
+async function installBrowser() {
+  const env = process.env;
+  if (env.UPA_API && env.UPA_TOKEN) {
+    const until = Date.now() + 25 * 60_000;
+    for (;;) {
+      const r = await fetch(`${env.UPA_API}/api/agent/browser_install`, { method: 'POST', headers: { authorization: `Bearer ${env.UPA_TOKEN}`, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(5 * 60_000) })
+        .then(async (x) => (x.ok ? x.json() : { state: 'failed', why: (await x.json().catch(() => ({}))).error || `HTTP ${x.status}` }))
+        .catch((e) => ({ state: 'failed', why: e.message }));
+      if (r.state !== 'installing' || Date.now() > until) return r;
+    }
+  }
+  const nodeModules = env.UPA_NODE_MODULES || path.resolve(TOOL_DIR, '..', '..', 'node_modules');
+  const c = installCommand({ nodeModules });
+  return ensureBrowserInstalled({ stateDir: STATE, find: () => findBrowsers()[0] ?? null, install: ({ log }) => runInstaller({ ...c, log }), verify: (exe) => verifyBrowser(exe), log: (l) => console.error(`web-browser: ${l}`) });
+}
+
+/** The browser to launch: the first found, unless the profile was made by a newer one (pickForProfile); none → install. */
+async function pickBrowser() {
+  const found = findBrowsers();
+  if (found.length > 1) {
+    let last = '';
+    try { last = fs.readFileSync(path.join(PROFILE, 'Last Version'), 'utf8').trim(); } catch {}
+    if (last) return pickForProfile(found, last, exeVersion).path;
+  }
+  if (found.length) return found[0].path;
+  const r = await browserOrInstall({ find: () => findBrowsers()[0] ?? null, install: installBrowser });
+  installNote = r.note;
+  return r.exe;
 }
 
 function chromeVersion(exe) {
@@ -287,8 +262,7 @@ let nextLaunch = null; // restartBrowser(): the display to launch with once
 export function ensureBrowser() {
   starting ??= (async () => {
     if ((await running()) && !(await retireStaleBroker())) return void (await ensureGuard());
-    const exe = chromePath();
-    if (!exe) throw new Error(browserMissingHint());
+    const exe = await pickBrowser(); // none: Kriya's own Chromium is installed first (or the reason it could not be)
     let fd = null;
     for (let i = 0; i < 100 && fd === null; i++) {
       try { fd = fs.openSync(LOCK, 'wx'); } catch {

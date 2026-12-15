@@ -69,6 +69,7 @@ import * as vscode from './vscode.ts';
 import * as devTerm from './devterm.ts';
 import { downloads } from './downloads.ts';
 import * as shortcuts from './shortcuts.ts';
+import { browserHealth } from './browserinstall.ts';
 
 // One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
 
@@ -478,8 +479,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // high (Docker must not flap); `degraded` says so.
   if (p === '/healthz') {
     const l = lag.view();
+    // NAT-BROWSER1: browser = which browser the web-browser tool uses (state, label, kind, name), never its path.
     // NAT-UPG2: build, app (folder id) and appStale tell the desktop shell whether this is the app it would start.
-    return json(res, 200, { ok: true, runtime: config.runtime, agent: config.agentId || null, version: config.version, build: config.build, app: config.appId, appStale: appRootStale(), master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
+    return json(res, 200, { ok: true, runtime: config.runtime, agent: config.agentId || null, version: config.version, build: config.build, app: config.appId, appStale: appRootStale(), master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus(), browser: browserHealth() });
   }
 
   // The android-device live view's phone video and input (phonelink.ts): its ticket, no cookie.

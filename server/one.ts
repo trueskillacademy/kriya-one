@@ -1768,6 +1768,8 @@ async function view() {
     secretsForCommands: commandSecrets(),
     // S8: natively, what really protects the machine (the OS guard, engines, vault key custody, egress, tool tokens).
     nativeSecurity: (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus()),
+    // NAT-BROWSER1: the web browser's browser (an installed Chrome / Edge / Brave / Chromium, or Kriya's own), or why none.
+    browser: (await import('./browserinstall.ts')).browserView(),
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
@@ -2499,6 +2501,12 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     // NAT-LNX1: Check again (setup and Settings → Protection) after the user ran the sandbox fix: probe the OS guard
     // afresh (sessions read the same cache, so they start without a restart) and answer the new protection view.
+    // NAT-BROWSER1: Setup's Retry: install Kriya's own Chromium now (in the background; the page reloads the state).
+    if (p === '/api/one/browser/install' && method === 'POST') {
+      const b = await import('./browserinstall.ts');
+      if (b.browserView().state !== 'ready') void b.installBrowser({ force: true }).catch(() => {});
+      return ctx.json(res, 200, { ok: true, browser: b.browserView() }), true;
+    }
     if (p === '/api/one/guard/check' && method === 'POST') {
       const ng = (await import('./nativeguard.ts')).nativeGuardStatus(true);
       const view = (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus());

@@ -1012,6 +1012,10 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 .signin [data-signin-note] { margin: 0 0 8px; }
 
 /* NAT-LNX1: the one-time sandbox step (setup and Settings → Protection), strictly --ts-* tokens */
+.br-step { display: grid; gap: 12px; border-color: color-mix(in srgb, var(--ts-warning) 45%, var(--ts-border)); }
+.br-step h2 { margin: 0; color: var(--ts-text); }
+.br-step p { margin: 0; }
+.br-line { margin: 4px 0 0; text-align: center; }
 .sb-step { display: grid; gap: 12px; border-color: color-mix(in srgb, var(--ts-warning) 45%, var(--ts-border)); }
 .sb-step h2 { margin: 0; color: var(--ts-text); }
 .sb-step h3 { margin: 0 0 4px; font-size: 14px; }

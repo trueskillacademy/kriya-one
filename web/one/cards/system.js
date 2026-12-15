@@ -205,7 +205,9 @@ export function systemCard() {
         h('dt', {}, 'Version'), h('dd', { 'data-version': v.version }, h('b', {}, v.version)),
         h('dt', { 'data-adv': '' }, 'Runs'), h('dd', { 'data-adv': '', 'data-runtime': v.runtime === 'native' ? 'native' : 'source' }, v.runtime === 'native' ? `On this computer (${v.platform})` : 'From a source checkout'),
         // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
-        v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null),
+        v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null,
+        // NAT-BROWSER1: the assistant's web browser (/healthz browser): an installed Chrome / Edge / Brave / Chromium, or Kriya's own.
+        v.health?.browser ? [h('dt', {}, 'Web browser'), h('dd', { 'data-key': 'browser', 'data-browser-state': v.health.browser.state }, v.health.browser.state === 'ready' ? v.health.browser.label : v.health.browser.state === 'installing' ? 'Installing Kriya’s own Chromium…' : 'Not installed (see Setup to retry)')] : null),
       $app ?? $checkRow,
       $app ? null : result(),
       $app ? null : native()
