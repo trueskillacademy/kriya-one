@@ -15,7 +15,7 @@ import path from 'node:path';
 import { browserLabel } from './browserfind.mjs';
 
 export const FAIL_RETRY_MS = 10 * 60_000;
-/** The longest an install may take (a slow line: ~180 MB). */
+/** The longest an install may take (a slow line: ~300 MB: Chromium and its headless shell). */
 export const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const STALE_MS = INSTALL_TIMEOUT_MS + 60_000;
 const LINUX_DEPS = 'its system libraries are missing: run `sudo npx playwright-core install-deps chromium`, or install Google Chrome or Chromium';

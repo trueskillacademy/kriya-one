@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.5.3
+
+### Install
+
+- **If no browser is found, Kriya installs one** (NAT-BROWSER1): the assistant's web browser uses the Chrome,
+  Chromium, Microsoft Edge or Brave this computer has, first (Linux: the PATH, `/usr/bin`, `/opt`, `/snap`; macOS:
+  `/Applications` and `~/Applications`; Windows: Program Files and your user's AppData). When there is none, the
+  install and the upgrade (`kriya-native.sh install` / `restart`, `kriya-native.ps1 install` / `restart`, which the
+  Windows setup and the Mac app's first start run) download Kriya's own Chromium once, with a progress line, using the
+  Node.js Kriya runs on. A failed download never stops the install: Setup shows "Browser: not installed", why, and
+  Retry. The first web page the assistant opens on a computer without a browser installs it too, and says so, instead
+  of failing with "no Chromium found". Setup, Settings → System and `/healthz` show which browser is in use.
+  `PLAYWRIGHT_BROWSERS_PATH`, when set, is the only place Kriya's own Chromium is looked for and installed. A browser
+  profile last opened by a newer Chromium stays on it, so its sign-ins are not reset by an older system Chrome.
+
 ## 0.5.2 (2026-12-14)
 
 ### Install

@@ -46,9 +46,9 @@ export function browserStep(b, { where = 'setup' } = {}) {
     { class: 'card br-step', 'data-browser-step': b.state, 'data-browser-where': where, 'aria-labelledby': `br-title-${where}` },
     h('div', { class: 'sb-head' }, chip(b.state === 'installing' ? 'Downloading' : 'No browser', b.state === 'installing' ? 'info' : 'warn', { dot: true }), h('h2', { id: `br-title-${where}` }, HEAD[b.state] ?? HEAD.failed)),
     h('p', { 'data-browser-why': '' }, b.state === 'installing'
-      ? `No Chrome, Chromium, Edge or Brave was found on this computer, so Kriya is downloading its own Chromium (about 180 MB, once) for the assistant’s web browser.`
+      ? `No Chrome, Chromium, Edge or Brave was found on this computer, so Kriya is downloading its own Chromium (about 300 MB, once) for the assistant’s web browser.`
       : cap(b.why || 'No browser was found on this computer.')),
-    b.state === 'installing' ? null : h('p', { class: 'muted small' }, 'Everything else works. Install Google Chrome, Microsoft Edge or Brave and Kriya uses it, or let Kriya download its own Chromium (about 180 MB).'),
+    b.state === 'installing' ? null : h('p', { class: 'muted small' }, 'Everything else works. Install Google Chrome, Microsoft Edge or Brave and Kriya uses it, or let Kriya download its own Chromium (about 300 MB).'),
     b.state === 'installing' ? null : h('div', { class: 'row' }, retry),
     $m,
   );

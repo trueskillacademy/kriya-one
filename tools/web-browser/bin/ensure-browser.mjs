@@ -35,7 +35,7 @@ if (!stateDir) {
   process.exit(2);
 }
 
-say(`none found on this computer (no Chrome, Chromium, Edge or Brave): installing Kriya’s own Chromium (about 180 MB, once) into ${kriyaBrowserDir()}…`);
+say(`none found on this computer (no Chrome, Chromium, Edge or Brave): installing Kriya’s own Chromium (about 300 MB, once) into ${kriyaBrowserDir()}…`);
 const nodeModules = process.env.UPA_NODE_MODULES || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules');
 const cmd = installCommand({ nodeModules });
 // The download's own progress bar prints a line per few percent: keep the ones at each 10 %, and every other line.

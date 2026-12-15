@@ -14,12 +14,13 @@ import { VERBS } from '../server/verbs.ts';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KRIYA = { path: '/c/ms-playwright/chromium-1248/chrome-linux-arm64/chrome', kind: 'kriya' as const, name: 'Chromium' };
 
-function deps(over: Partial<Deps> = {}): Deps & { calls: number; have: typeof KRIYA | null } {
-  const d = {
+type FakeDeps = Deps & { calls: number; have: typeof KRIYA | null };
+function deps(over: Partial<Deps> = {}): FakeDeps {
+  const d: FakeDeps = {
     calls: 0,
-    have: null as typeof KRIYA | null,
+    have: null,
     stateDir: tmpDir('kriya-browser1-'),
-    find: () => d.have,
+    find: (): typeof KRIYA | null => d.have,
     install: async () => {
       d.calls++;
       d.have = KRIYA;
