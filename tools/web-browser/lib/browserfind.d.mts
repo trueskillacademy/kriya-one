@@ -10,4 +10,6 @@ export declare function findBrowser(env?: NodeJS.ProcessEnv, platform?: NodeJS.P
 export declare function chromePath(env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, exists?: Exists, readdir?: Readdir): string | null;
 export declare function browserLabel(b: FoundBrowser | null | undefined): string;
 export declare function major(v: string | null | undefined): number;
-export declare function pickForProfile(found: FoundBrowser[], profileVersion: string, versionOf: (p: string) => string): FoundBrowser | null;
+export declare function pickForProfile(found: FoundBrowser[], profileVersion: string, versionOf: (p: string) => string, used?: { path: string; kind?: FoundBrowser['kind'] } | null): FoundBrowser | null;
+export declare function profileBrowser(stateDir: string, o?: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; exists?: Exists; readdir?: Readdir; versionOf?: (p: string) => string }): FoundBrowser | null;
+export declare function recordBrowserUsed(stateDir: string, b: FoundBrowser | null | undefined): void;

@@ -3,9 +3,11 @@
 // Playwright cache), else none. No real browser is needed.
 //   node tools/web-browser/test/browserfind-test.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { browserLabel, chromePath, findBrowser, findBrowsers, kriyaBrowserDir, pickForProfile } from '../lib/browserfind.mjs';
+import { browserLabel, chromePath, findBrowser, findBrowsers, kriyaBrowserDir, pickForProfile, profileBrowser, recordBrowserUsed } from '../lib/browserfind.mjs';
 
 /** A fake file tree: `exists` and `readdir` over a list of files (their folders exist too). */
 function tree(files, sep = '/') {
@@ -189,8 +191,52 @@ test('a profile last opened by a newer Chromium keeps it (an older system Chrome
   const versions = { '/usr/bin/google-chrome': '143.0.7499.40', [LCACHE]: '156.0.8078.4' };
   const v = (p) => versions[p] ?? '';
   assert.equal(pickForProfile(found, '', v).path, '/usr/bin/google-chrome'); // a new profile: the system's
-  assert.equal(pickForProfile(found, '143.0.7499.40', v).path, '/usr/bin/google-chrome');
+  assert.equal(pickForProfile(found, '143.0.7499.40', v, { path: '/usr/bin/google-chrome', kind: 'system' }).path, '/usr/bin/google-chrome');
   assert.equal(pickForProfile(found, '156.0.8078.4', v).path, LCACHE); // made by Kriya's own 156: stays on it
   assert.equal(pickForProfile(found.slice(0, 1), '156.0.8078.4', v).path, '/usr/bin/google-chrome'); // nothing fits: the first
   assert.equal(pickForProfile([], '1.0', v), null);
+});
+
+// ---------------------------------------------------------------- an existing profile keeps the browser that made it
+// A profile made by Kriya's own Chromium (Chrome for Testing) and then opened by Google Chrome loses its logins on
+// macOS: the two keep the cookie key under different Keychain items ("Chromium Safe Storage" vs "Chrome Safe
+// Storage"), and Chrome can't read the other's. So a profile stays on the browser recorded for it; a profile from
+// 0.5.2 or earlier (no record: it was made by the Playwright cache, which 0.5.2 preferred) stays on Kriya's own.
+const MCHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const MCACHE2 = MCACHE.replace('chromium-1248', 'chromium-1255');
+test('a profile keeps the browser recorded for it; a 0.5.2 profile (no record) keeps Kriya’s own; a new one takes the system’s', () => {
+  const found = findBrowsers(M, 'darwin', tree([MCHROME, MCACHE]).exists, tree([MCHROME, MCACHE]).readdir);
+  assert.deepEqual(found.map((b) => b.kind), ['system', 'kriya']);
+  const v = (p) => (p === MCHROME ? '143.0.7499.40' : '140.0.7339.16');
+  assert.equal(pickForProfile(found, '', v, null).path, MCHROME); // no profile yet: the system's
+  assert.equal(pickForProfile(found, '140.0.7339.16', v, null).path, MCACHE); // 0.5.2's profile: Kriya's own (logins)
+  assert.equal(pickForProfile(found, '140.0.7339.16', v, { path: MCACHE, kind: 'kriya' }).path, MCACHE);
+  assert.equal(pickForProfile(found, '143.0.7499.40', v, { path: MCHROME, kind: 'system' }).path, MCHROME);
+  // Kriya's own Chromium was updated (a new chromium-N): still Kriya's own, the newest
+  const found2 = findBrowsers(M, 'darwin', tree([MCHROME, MCACHE, MCACHE2]).exists, tree([MCHROME, MCACHE, MCACHE2]).readdir);
+  assert.equal(pickForProfile(found2, '140.0.7339.16', v, { path: MCACHE, kind: 'kriya' }).path, MCACHE2);
+  // the recorded browser is gone (Chrome uninstalled): the next that is not older than the profile
+  assert.equal(pickForProfile(found.slice(1), '143.0.7499.40', v, { path: MCHROME, kind: 'system' }).path, MCACHE);
+  // set by hand: always that one
+  const withEnv = [{ path: '/x/chrome', kind: 'env', name: 'Chromium' }, ...found];
+  assert.equal(pickForProfile(withEnv, '140.0.7339.16', v, { path: MCACHE, kind: 'kriya' }).path, '/x/chrome');
+});
+
+test('profileBrowser / recordBrowserUsed: the state folder holds the record next to the profile', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browserfind-'));
+  try {
+    const files = [MCHROME, MCACHE];
+    const t = tree(files);
+    const pick = (o = {}) => profileBrowser(dir, { env: M, platform: 'darwin', exists: t.exists, readdir: t.readdir, versionOf: () => '', ...o })?.path;
+    assert.equal(pick(), MCHROME); // no profile
+    fs.mkdirSync(path.join(dir, 'profile'));
+    fs.writeFileSync(path.join(dir, 'profile', 'Last Version'), '140.0.7339.16\n');
+    assert.equal(pick(), MCACHE); // a 0.5.2 profile
+    recordBrowserUsed(dir, { path: MCHROME, kind: 'system', name: 'Google Chrome' });
+    assert.equal(pick(), MCHROME);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'browser-used.json'), 'utf8')).kind, 'system');
+    assert.equal(profileBrowser(dir, { env: M, platform: 'darwin', exists: () => false, readdir: () => [] }), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

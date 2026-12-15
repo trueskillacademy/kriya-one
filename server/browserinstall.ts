@@ -5,7 +5,7 @@
 // (<agent>/tool-data/web-browser/browser-install.json, which the install scripts write too) are the tool's own:
 // tools/web-browser/lib/browserfind.mjs and browserinstall.mjs.
 import path from 'node:path';
-import { browserLabel, findBrowser, kriyaBrowserDir, type FoundBrowser } from '../tools/web-browser/lib/browserfind.mjs';
+import { browserLabel, kriyaBrowserDir, profileBrowser, type FoundBrowser } from '../tools/web-browser/lib/browserfind.mjs';
 import { ensureBrowserInstalled, installCommand, readStatus, runInstaller, verifyBrowser, type BrowserInstallResult } from '../tools/web-browser/lib/browserinstall.mjs';
 import { paths } from './config.ts';
 
@@ -30,12 +30,16 @@ export interface Deps {
 }
 
 const toolEnv = (): NodeJS.ProcessEnv => ({ ...process.env, KRIYA_RUNTIME: process.env.KRIYA_RUNTIME || 'native' });
-export const defaultDeps = (): Deps => ({
-  stateDir: process.env.WEB_BROWSER_STATE || path.join(paths.home, 'tool-data', 'web-browser'),
-  find: () => findBrowser(toolEnv()),
-  install: ({ log }) => runInstaller({ ...installCommand({ nodeModules: path.join(paths.appRoot, 'node_modules') }), log }),
-  verify: (exe) => verifyBrowser(exe),
-});
+export const defaultDeps = (): Deps => {
+  const stateDir = process.env.WEB_BROWSER_STATE || path.join(paths.home, 'tool-data', 'web-browser');
+  return {
+    stateDir,
+    // the one the tool runs: an existing profile stays on its browser (profileBrowser)
+    find: () => profileBrowser(stateDir, { env: toolEnv() }),
+    install: ({ log }) => runInstaller({ ...installCommand({ nodeModules: path.join(paths.appRoot, 'node_modules') }), log }),
+    verify: (exe) => verifyBrowser(exe),
+  };
+};
 
 let running: Promise<BrowserInstallResult> | null = null;
 let cache: { at: number; view: BrowserView } | null = null;

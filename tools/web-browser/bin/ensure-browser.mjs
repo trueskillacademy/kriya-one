@@ -10,7 +10,7 @@
 // --strict     exit 1 when there is no browser at the end (default: 0, the install goes on)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browserLabel, findBrowser, kriyaBrowserDir } from '../lib/browserfind.mjs';
+import { browserLabel, findBrowser, kriyaBrowserDir, profileBrowser } from '../lib/browserfind.mjs';
 import { ensureBrowserInstalled, installCommand, runInstaller, verifyBrowser } from '../lib/browserinstall.mjs';
 
 const argv = process.argv.slice(2);
@@ -19,9 +19,11 @@ const has = (n) => argv.includes(n);
 process.env.KRIYA_RUNTIME ||= 'native'; // run by the native install scripts: system browsers count
 const home = arg('--home') || process.env.UPA_HOME || '';
 const stateDir = arg('--state') || process.env.WEB_BROWSER_STATE || (home ? path.join(home, 'tool-data', 'web-browser') : '');
-// Plain ASCII: a Windows console (kriya-native.ps1) shows typographic quotes and dashes garbled.
-const say = (s) => console.log(`Browser: ${s}`.replace(/[\u2018\u2019]/g, "'").replace(/\u2014/g, '-'));
-const find = () => findBrowser();
+// Plain ASCII: a Windows console (kriya-native.ps1) shows typographic quotes, dashes and the ellipsis garbled.
+const ascii = (s) => String(s).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/[^\x09\x0a\x0d\x20-\x7e]/g, '?');
+const say = (s) => console.log(ascii(`Browser: ${s}`));
+// the one the tool will run (an existing profile stays on its browser), so the label Setup shows matches
+const find = () => (stateDir ? profileBrowser(stateDir) : findBrowser());
 
 const have = find();
 if (have || has('--check')) {
@@ -46,7 +48,7 @@ const log = (l) => {
     if (Number(pct) < lastPct + 10 && Number(pct) !== 100) return;
     lastPct = Number(pct) === 100 ? -10 : Number(pct);
   }
-  console.log(`  ${l}`);
+  console.log(ascii(`  ${l}`));
 };
 const r = await ensureBrowserInstalled({ stateDir, find, install: ({ log: l }) => runInstaller({ ...cmd, log: l }), verify: (exe) => verifyBrowser(exe), force: has('--force'), log });
 if (r.state === 'ready') say(`ready — ${browserLabel(r.browser)} — ${r.browser.path}`);

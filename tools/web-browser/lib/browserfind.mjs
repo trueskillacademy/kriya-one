@@ -140,18 +140,55 @@ export function browserLabel(b) {
 export const major = (v) => Number(String(v ?? '').match(/(\d+)\.\d+/)?.[1] ?? 0);
 
 /**
- * The browser for a profile: the first one, unless the profile was last opened by a newer major version (Chromium
- * refuses or resets a profile from a newer version, and with it the logins): then the first that is not older, e.g.
- * Kriya's own Chromium an earlier version installed, over an older system Chrome. None that fits: the first.
- * `versionOf(path)` → "X.Y.Z.W" or ''.
+ * The browser for a profile. A new profile (no `Last Version`): the first found. An existing one stays on the browser
+ * that made it, as long as that one is not older than the profile (Chromium refuses or resets a profile from a newer
+ * version, and with it the logins):
+ *   - `used` = the record of the browser it last ran on (recordBrowserUsed); Kriya's own Chromium matches any of its
+ *     versions (the newest), a system browser its path;
+ *   - no record (a profile from 0.5.2 or earlier, which used the Playwright cache before any system browser): Kriya's own.
+ * Switching an existing profile to another product loses its logins on macOS: Chrome, Chromium/Chrome for Testing,
+ * Edge and Brave each keep the cookie key under their own Keychain item. When that browser is gone: the first that is
+ * not older than the profile, else the first. CHROMIUM_PATH / WEB_BROWSER_CHROME always win.
+ * `versionOf(path)` → "X.Y.Z.W" or '' (unknown counts as fitting).
  */
-export function pickForProfile(found, profileVersion, versionOf) {
+export function pickForProfile(found, profileVersion, versionOf, used = null) {
   if (!found.length) return null;
   const want = major(profileVersion);
-  if (!want) return found[0];
-  const fits = found.find((b) => {
+  if (!want || found[0].kind === 'env') return found[0];
+  const fits = (b) => {
     const v = major(versionOf(b.path));
     return !v || v >= want;
-  });
-  return fits ?? found[0];
+  };
+  const kriyaOwn = () => found.find((b) => b.kind === 'kriya');
+  const same = !used ? kriyaOwn() : used.kind === 'kriya' ? kriyaOwn() : found.find((b) => b.path === used.path);
+  if (same && fits(same)) return same;
+  return found.find(fits) ?? found[0];
+}
+
+const USED = 'browser-used.json';
+
+/** The browser for the profile in `stateDir` (<stateDir>/profile, the tool's): findBrowsers + pickForProfile. */
+export function profileBrowser(stateDir, { env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync, versionOf = () => '' } = {}) {
+  const found = findBrowsers(env, platform, exists, readdir);
+  if (found.length < 2) return found[0] ?? null;
+  const read = (f) => {
+    try { return fs.readFileSync(path.join(stateDir, f), 'utf8').trim(); } catch { return ''; }
+  };
+  let used = null;
+  try { used = JSON.parse(read(USED) || 'null'); } catch {}
+  return pickForProfile(found, read(path.join('profile', 'Last Version')), versionOf, used?.path ? used : null);
+}
+
+/** Remember which browser runs the profile in `stateDir` (profileBrowser keeps it next time). Never throws. */
+export function recordBrowserUsed(stateDir, b) {
+  if (!b?.path) return;
+  try {
+    const f = path.join(stateDir, USED);
+    let prev = null;
+    try { prev = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+    if (prev?.path === b.path && prev?.kind === b.kind) return;
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ path: b.path, kind: b.kind, name: b.name, at: Date.now() }));
+    fs.renameSync(`${f}.${process.pid}.tmp`, f);
+  } catch {}
 }

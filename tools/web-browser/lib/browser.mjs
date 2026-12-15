@@ -14,7 +14,7 @@ import { ensureDisplay, xvfbPath } from './display.mjs';
 import { displayWanted, gpuWanted, identity, siteNeedsDisplay, softwareRenderer } from './engine.mjs';
 import { readSettings } from './settings.mjs';
 import { audioOn } from './sound.mjs';
-import { findBrowsers, major, pickForProfile } from './browserfind.mjs';
+import { findBrowsers, major, profileBrowser, recordBrowserUsed } from './browserfind.mjs';
 import { browserOrInstall, ensureBrowserInstalled, installCommand, runInstaller, verifyBrowser } from './browserinstall.mjs';
 import { SCHEME, connectUrl, jsonRequest, placement } from './sockcdp.mjs';
 
@@ -157,17 +157,17 @@ async function installBrowser() {
   return ensureBrowserInstalled({ stateDir: STATE, find: () => findBrowsers()[0] ?? null, install: ({ log }) => runInstaller({ ...c, log }), verify: (exe) => verifyBrowser(exe), log: (l) => console.error(`web-browser: ${l}`) });
 }
 
-/** The browser to launch: the first found, unless the profile was made by a newer one (pickForProfile); none → install. */
+/** The browser to launch: the first found, unless the profile belongs to another (profileBrowser); none → install. */
 async function pickBrowser() {
-  const found = findBrowsers();
-  if (found.length > 1) {
-    let last = '';
-    try { last = fs.readFileSync(path.join(PROFILE, 'Last Version'), 'utf8').trim(); } catch {}
-    if (last) return pickForProfile(found, last, exeVersion).path;
+  const b = profileBrowser(STATE, { versionOf: exeVersion });
+  if (b) {
+    recordBrowserUsed(STATE, b);
+    return b.path;
   }
-  if (found.length) return found[0].path;
   const r = await browserOrInstall({ find: () => findBrowsers()[0] ?? null, install: installBrowser });
   installNote = r.note;
+  const got = findBrowsers().find((x) => x.path === r.exe);
+  if (got) recordBrowserUsed(STATE, got);
   return r.exe;
 }
 

@@ -150,3 +150,29 @@ test('browser_open with no browser: installs it once and says so; a browser ther
     /could not install its own Chromium: disk full/,
   );
 });
+
+// kriya-native.ps1 shows these lines on a Windows console (OEM code page): typographic quotes, dashes and the
+// ellipsis come out garbled there ("Kriya's own Chromium … into …" → "ΓÇª"), so the script prints plain ASCII only.
+test('bin/ensure-browser.mjs prints plain ASCII (the Windows console of kriya-native.ps1)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const dir = tmp();
+  try {
+    const nm = path.join(dir, 'node_modules', 'playwright-core');
+    fs.mkdirSync(nm, { recursive: true });
+    // a fake installer: progress with an ellipsis, then a failure (no browser appears)
+    fs.writeFileSync(path.join(nm, 'cli.js'), "console.log('Downloading Chromium 156 from https://cdn.example/\\u2026 50%');\nconsole.log('Kriya\\u2019s \\u2014 done 100%');\nconsole.error('Error: nope \\u2026');\nprocess.exit(1);\n");
+    const pbp = path.join(dir, 'pbp');
+    fs.mkdirSync(pbp);
+    const eb = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ensure-browser.mjs');
+    const env = { PATH: path.dirname(process.execPath), HOME: dir, KRIYA_RUNTIME: 'native', PLAYWRIGHT_BROWSERS_PATH: pbp, UPA_NODE_MODULES: path.join(dir, 'node_modules') };
+    const r = spawnSync(process.execPath, [eb, '--state', path.join(dir, 'state')], { env, encoding: 'utf8', timeout: 30_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Browser: none found on this computer/);
+    assert.match(r.stdout, /Browser: not installed/);
+    const bad = [...(r.stdout + r.stderr)].filter((c) => c.charCodeAt(0) > 0x7e);
+    assert.deepEqual(bad, [], r.stdout);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
