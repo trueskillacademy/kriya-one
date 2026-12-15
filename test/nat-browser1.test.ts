@@ -82,7 +82,8 @@ test('install and upgrade run the install-if-missing step (kriya-native.sh, kriy
   assert.match(fn('cmd_install'), /cmd_start\n\s+ensure_browser\n/);
   assert.match(fn('cmd_restart'), /cmd_start\n\s+ensure_browser\n/);
   assert.match(fn('ensure_browser'), /tools\/web-browser\/bin\/ensure-browser\.mjs" --home "\$INSTDIR\/agent" \|\| warn/);
-  const ps = fs.readFileSync(path.join(REPO, 'deploy/one/kriya-native.ps1'), 'utf8');
+  // the checkout has CRLF line ends there (.gitattributes eol=crlf, for Windows PowerShell 5.1)
+  const ps = fs.readFileSync(path.join(REPO, 'deploy/one/kriya-native.ps1'), 'utf8').replace(/\r\n/g, '\n');
   const block = (k: string) => ps.slice(ps.indexOf(`    '${k}' {`), ps.indexOf(`\n    }\n`, ps.indexOf(`    '${k}' {`)));
   assert.match(block('install'), /Install-KriyaBrowser \$root \$nodeBin \$instDir -Background\n[\s\S]*Invoke-KriyaNative\n\s+Install-KriyaBrowser \$root \$nodeBin \$instDir -Background:\$NoWait/);
   assert.match(block('restart'), /\$Command = 'start'; Invoke-KriyaNative\n\s+Install-KriyaBrowser/);
