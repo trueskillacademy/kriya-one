@@ -387,7 +387,7 @@ exit 0
 
   /** What main.mjs does on connecting to a running backend, with the launcher run as main.run('restart') runs it. */
   async function connect(r: Awaited<ReturnType<typeof rig>>) {
-    const inst = { name: 'assistant', dataDir: path.join(r.dir, 'Kriya'), instDir: path.join(r.dir, 'Kriya', 'assistant') };
+    const inst = { name: 't2-upg2', dataDir: path.join(r.dir, 'Kriya'), instDir: path.join(r.dir, 'Kriya', 't2-upg2') };
     const cmd = lib.backendCommand('restart', { platform: 'darwin', appRoot, launcher, inst, port: null, node: { bin: process.execPath, env: {} } });
     assert.deepEqual([cmd[0], cmd[1]], ['/bin/sh', [launcher, '--restart']], 'macOS restarts through the bundle launcher');
     const shown: string[] = [];
@@ -424,8 +424,8 @@ exit 0
       assert.equal(res.restarted, true);
       assert.equal(shown[0], `${lib.UPDATE_STATUS}|`, 'the splash says what is happening');
       assert.match(logged[0], /NAT-UPG2: the running backend is not this app \(build \(none: an older Kriya\) → .*\): restarting it/);
-      assert.match(fs.readFileSync(r.log, 'utf8'), new RegExp(`^print gui/${process.getuid!()}/in\\.getkriya\\.one\\.assistant\\nkickstart -k gui/${process.getuid!()}/in\\.getkriya\\.one\\.assistant\\n`, 'm'));
-      assert.match(out, /Kriya One: restarting in\.getkriya\.one\.assistant \(launchctl kickstart -k\): NAT-UPG2/);
+      assert.match(fs.readFileSync(r.log, 'utf8'), new RegExp(`^print gui/${process.getuid!()}/in\\.getkriya\\.one\\.t2-upg2\\nkickstart -k gui/${process.getuid!()}/in\\.getkriya\\.one\\.t2-upg2\\n`, 'm'));
+      assert.match(out, /Kriya One: restarting in\.getkriya\.one\.t2-upg2 \(launchctl kickstart -k\): NAT-UPG2/);
       const hz = await lib.fetchHealth(r.base);
       assert.equal(hz.build, r.own.build, 'the new build answers /healthz');
       assert.deepEqual(lib.upgradeReasons(hz, r.own), []);
@@ -439,15 +439,15 @@ exit 0
     const own = lib.appIdentity(appRoot);
     const r = await rig('b', { ...A2_HEALTHZ, build: own.build, app: own.appId, appStale: true });
     // a pre-NAT-UPG1 plist: WorkingDirectory = the bundle
-    const plist = path.join(r.la, 'in.getkriya.one.assistant.plist');
+    const plist = path.join(r.la, 'in.getkriya.one.t2-upg2.plist');
     fs.writeFileSync(plist, `<plist><dict><key>WorkingDirectory</key><string>${appRoot}</string><key>ProgramArguments</key><array><string>${appRoot}/server/main.ts</string></array></dict></plist>\n`);
     try {
       const { res, out } = await connect(r);
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.match(res.reasons.join(), /its app folder was replaced or removed since it started/);
       assert.match(out, /updated LaunchAgent plist paths/);
-      assert.ok(fs.readFileSync(plist, 'utf8').includes(`<string>${path.join(r.dir, 'Kriya', 'assistant')}</string>`), 'WorkingDirectory is the instance folder now');
-      assert.match(fs.readFileSync(r.log, 'utf8'), /kickstart -k gui\/\d+\/in\.getkriya\.one\.assistant/);
+      assert.ok(fs.readFileSync(plist, 'utf8').includes(`<string>${path.join(r.dir, 'Kriya', 't2-upg2')}</string>`), 'WorkingDirectory is the instance folder now');
+      assert.match(fs.readFileSync(r.log, 'utf8'), /kickstart -k gui\/\d+\/in\.getkriya\.one\.t2-upg2/);
       assert.equal((await lib.fetchHealth(r.base)).appStale, false);
     } finally {
       r.cleanup();
@@ -458,7 +458,7 @@ exit 0
     assert.equal(pkg.status, 0, pkg.stderr);
     const r = await rig('c', A2_HEALTHZ);
     try {
-      const run = spawnSync('/bin/sh', [launcher], { encoding: 'utf8', env: { ...process.env, KRIYA_NO_OPEN: '1', KRIYA_DIR: path.join(r.dir, 'Kriya'), PATH: `${r.bin}:${process.env.PATH}`, KRIYA_LAUNCH_AGENTS_DIR: r.la, KRIYA_ONE_PORT: String(r.port) } });
+      const run = spawnSync('/bin/sh', [launcher], { encoding: 'utf8', env: { ...process.env, KRIYA_NO_OPEN: '1', KRIYA_DIR: path.join(r.dir, 'Kriya'), PATH: `${r.bin}:${process.env.PATH}`, KRIYA_LAUNCH_AGENTS_DIR: r.la, KRIYA_ONE_NAME: 't2-upg2', KRIYA_ONE_PORT: String(r.port) } });
       assert.equal(run.status, 0, run.stderr);
       assert.ok(!fs.existsSync(r.log) || !fs.readFileSync(r.log, 'utf8').includes('kickstart'));
       assert.equal((await lib.fetchHealth(r.base)).build, undefined, 'still the old backend');
@@ -494,8 +494,12 @@ http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/js
     const oldApp = miniApp(path.join(ROOT, 'lin', 'app', '0.4.19'), 'old-build');
     const newApp = miniApp(path.join(ROOT, 'lin', 'app', '0.4.20'), 'new-build');
     const port = await installerPort();
-    const env = { ...process.env, KRIYA_NO_OPEN: '1', KRIYA_NO_NODE_DOWNLOAD: '1' };
-    const sh = (app: string, ...a: string[]) => spawnSync('sh', [path.join(app, 'deploy', 'one', 'kriya-native.sh'), ...a, '--name', 'assistant', '--port', String(port), '--data', kdir, '--app-root', app, '--no-systemd', '--no-launchd', '--no-open'], { encoding: 'utf8', env, timeout: 60_000 });
+    // KRIYA_LAUNCH_AGENTS_DIR: a test folder. On a Mac, stop/restart boot out the launchd job named by a plist there
+    // (--no-launchd or not): with the real ~/Library/LaunchAgents this test stopped the computer's own Kriya
+    // (in.getkriya.one.assistant). TMUX_TMPDIR: a test folder too, or `stop` ends the real -L kriya-one-assistant.
+    const tmuxDir = fs.mkdtempSync(fs.existsSync('/tmp') ? '/tmp/upg2-' : path.join(ROOT, 'tmux-'));
+    const env = { ...process.env, KRIYA_NO_OPEN: '1', KRIYA_NO_NODE_DOWNLOAD: '1', KRIYA_LAUNCH_AGENTS_DIR: path.join(ROOT, 'lin', 'LaunchAgents'), TMUX_TMPDIR: tmuxDir };
+    const sh = (app: string, ...a: string[]) => spawnSync('sh', [path.join(app, 'deploy', 'one', 'kriya-native.sh'), ...a, '--name', 't2-upg2', '--port', String(port), '--data', kdir, '--app-root', app, '--no-systemd', '--no-launchd', '--no-open'], { encoding: 'utf8', env, timeout: 60_000 });
     try {
       const inst = sh(oldApp, 'install');
       assert.equal(inst.status, 0, inst.stderr + inst.stdout);
@@ -505,7 +509,7 @@ http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/js
       assert.match(rs.stdout + rs.stderr, /NAT-UPG2: kriya-one\.env ran .*0\.4\.19; now .*0\.4\.20/);
       const hz = await lib.fetchHealth(`http://127.0.0.1:${port}/`);
       assert.equal(hz.build, 'new-build');
-      const envText = fs.readFileSync(path.join(kdir, 'assistant', 'kriya-one.env'), 'utf8');
+      const envText = fs.readFileSync(path.join(kdir, 't2-upg2', 'kriya-one.env'), 'utf8');
       assert.match(envText, new RegExp(`^KRIYA_APP_ROOT=${newApp.replace(/[.]/g, '\\.')}$`, 'm'));
       assert.match(envText, new RegExp(`^UPA_NODE_MODULES=${newApp.replace(/[.]/g, '\\.')}/node_modules$`, 'm'));
       // the same folder again: a plain restart, no rewrite
@@ -514,6 +518,7 @@ http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/js
       assert.doesNotMatch(again.stdout + again.stderr, /NAT-UPG2: kriya-one\.env ran/);
     } finally {
       sh(newApp, 'stop');
+      fs.rmSync(tmuxDir, { recursive: true, force: true });
     }
   });
 

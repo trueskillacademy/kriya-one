@@ -841,9 +841,25 @@ stop_tmux_servers() {
   done
 }
 
+# NAT-TESTSAFE1: under node:test (NODE_TEST_CONTEXT, which node --test sets for a test and what it runs), never this
+# computer's own Kriya: not the default name "assistant", and on macOS only with a KRIYA_LAUNCH_AGENTS_DIR of the
+# test's own (a test once booted out the founder's in.getkriya.one.assistant through the real ~/Library/LaunchAgents).
+refuse_real_instance_in_tests() {
+  [ -n "${NODE_TEST_CONTEXT:-}" ] || return 0
+  if [ "$NAME" = assistant ]; then
+    die "refused under node:test: --name assistant is this computer's own Kriya (use a t2-* name)"
+  fi
+  if [ "$OS_NAME" = Darwin ]; then
+    case "${KRIYA_LAUNCH_AGENTS_DIR:-}" in
+      ''|"$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents/") die "refused under node:test: set KRIYA_LAUNCH_AGENTS_DIR to a test folder (not ~/Library/LaunchAgents)" ;;
+    esac
+  fi
+}
+
 cmd_stop() {
   load_native_env || true
-  if [ "$OS_NAME" = Darwin ] && [ -f "$(plist_file)" ] && command -v launchctl >/dev/null 2>&1; then
+  # --no-launchd: this instance runs without launchd, so no launchctl at all (NAT-TESTSAFE1)
+  if [ "$OS_NAME" = Darwin ] && [ "${NO_LAUNCHD:-0}" != 1 ] && [ -f "$(plist_file)" ] && command -v launchctl >/dev/null 2>&1; then
     launchctl bootout "$(launchd_domain)/$(plist_label)" >/dev/null 2>&1 || true
     note "stopped $(plist_label)"
   elif systemd_user_ok && [ -f "$(unit_file)" ]; then
@@ -1461,6 +1477,7 @@ main() {
   INSTDIR="$KDIR/$NAME"
   ENVFILE="$INSTDIR/kriya-one.env"
   case "$CMD" in install|start|open|stop|restart|uninstall|unit|plist|recover|https|funnel|import-services) refuse_old_instance ;; esac
+  case "$CMD" in install|start|restart|stop|uninstall) refuse_real_instance_in_tests ;; esac
 
   case "$CMD" in
     install) cmd_install ;;
