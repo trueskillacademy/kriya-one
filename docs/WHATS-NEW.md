@@ -11,6 +11,16 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.3 (2026-12-15)
+
+> The assistant's web browser just works: Kriya uses the Chrome, Edge, Brave or Chromium you have, and when there is none it installs its own Chromium once, with progress and a Retry.
+
+### Browser & devices
+
+- **If no browser is found, Kriya installs one**: the assistant's web browser uses the Chrome, Edge, Brave or Chromium on your computer; with none, the install and the upgrade download Kriya's own Chromium once, with a progress line.
+- **A clear Setup step for the browser**: Setup and Settings → System say which browser the assistant uses; a failed download shows why and Retry, and never stops the install.
+- **Sign-ins kept**: the assistant's browser profile stays on the browser that made it, so the sites you signed in to stay signed in after the upgrade.
+
 ## 0.5.2 (2026-12-14)
 
 > Kriya One for Intel Macs (macOS 12+), Kriya brings its own tmux, live download progress with clear reasons when a download fails, a worker strip above the message box, and engines that follow the vendor's latest version.

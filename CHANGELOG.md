@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.5.3
+## 0.5.3 (2026-12-15)
 
 ### Install
 
@@ -14,8 +14,9 @@
   Node.js Kriya runs on. A failed download never stops the install: Setup shows "Browser: not installed", why, and
   Retry. The first web page the assistant opens on a computer without a browser installs it too, and says so, instead
   of failing with "no Chromium found". Setup, Settings → System and `/healthz` show which browser is in use.
-  `PLAYWRIGHT_BROWSERS_PATH`, when set, is the only place Kriya's own Chromium is looked for and installed. A browser
-  profile last opened by a newer Chromium stays on it, so its sign-ins are not reset by an older system Chrome.
+  `PLAYWRIGHT_BROWSERS_PATH`, when set, is the only place Kriya's own Chromium is looked for and installed. The browser
+  profile the assistant already has stays on the browser that made it (a profile from 0.5.2 or earlier: Kriya's own
+  Chromium, when it is there), so its sign-ins are kept; only a new profile takes the computer's browser.
 
 ## 0.5.2 (2026-12-14)
 

@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.2](https://img.shields.io/badge/version-0.5.2-informational)](CHANGELOG.md)
+[![Version 0.5.3](https://img.shields.io/badge/version-0.5.3-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,15 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.2
+## What's new in 0.5.3
 
-- **Intel Mac (macOS 12+)**: a Kriya One app for Intel Macs from macOS 12 Monterey; the installer and the in-app Update pick the right app for your Mac by themselves.
-- **Kriya brings its own tmux**: the Mac and Linux apps include tmux, so a Mac without Homebrew runs the assistant as it should; even with no tmux at all, Claude Code no longer quits as it starts.
-- **Apple-chip Macs need macOS 13.5 or newer**, and the installer says so before downloading anything.
-- **Linux polish**: clearer sandbox steps on Ubuntu, a safer sudo command from an AppImage, Settings → Updates explains the `.deb` and AppImage downloads, and `kriya-host stop` stops a Kriya Host started without systemd.
-- **Download progress you can follow**: engines, the GitHub and Firebase tools, voice models and VS Code show MB, %, speed and time left; a failed download says why (offline, a company proxy, disk full) with Try again.
-- **The worker strip**: your workers at work show above the message box with their engine, state and machine; hover or tap for details. The message box grows as you type.
-- **Engines follow the vendor's latest version**: Claude Code, Codex and Antigravity update to the vendor's latest, checked and tested first, and go back to the previous version if the new one doesn't work.
+- **If no browser is found, Kriya installs one**: the assistant's web browser uses the Chrome, Edge, Brave or Chromium on your computer; with none, the install and the upgrade download Kriya's own Chromium once, with a progress line.
+- **A clear Setup step for the browser**: Setup and Settings → System say which browser the assistant uses; a failed download shows why and Retry, and never stops the install.
+- **Sign-ins kept**: the assistant's browser profile stays on the browser that made it, so the sites you signed in to stay signed in after the upgrade.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.2 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.2) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.3 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.3) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
