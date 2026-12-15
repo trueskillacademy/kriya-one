@@ -16,6 +16,7 @@ import { tmpDir } from './harness.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const ROOT = tmpDir('upa-tv1-');
 // Short: a unix socket path has at most 104 bytes on macOS (os.tmpdir() there is long).
+// parallel-safe: mkdtemp, a unique folder each run.
 const TMUXDIR = fs.mkdtempSync(fs.existsSync('/tmp') ? '/tmp/tv1-' : path.join(ROOT, 't'));
 const HOME = path.join(ROOT, 'home');
 fs.mkdirSync(HOME, { recursive: true });
@@ -40,7 +41,18 @@ const findBundled = () => {
 };
 const OLD = process.env.KRIYA_TEST_OLD_TMUX || which('tmux');
 const NEW = process.env.KRIYA_TEST_BUNDLED_TMUX || findBundled();
-const twoTmux = !!OLD && !!NEW && version(OLD) !== '' && version(NEW) !== '' && version(OLD) !== version(NEW);
+// Two versions are not enough: some talk to each other (Ubuntu 24.04's tmux 3.4 and the bundled 3.5a do), and then
+// there is nothing to end. The live tests need a pair that really can't: a NEW client on an OLD server says so.
+const cantTalk = () => {
+  const probe = `kriya-one-tv1probe${process.pid % 100000}`;
+  if (spawnSync(OLD, ['-L', probe, 'new-session', '-d', '-s', 'p', 'sleep 30'], { cwd: ROOT }).status !== 0) return false;
+  try {
+    return /server exited unexpectedly|protocol version mismatch/i.test(spawnSync(NEW, ['-L', probe, 'list-sessions'], { encoding: 'utf8' }).stderr);
+  } finally {
+    spawnSync(OLD, ['-L', probe, 'kill-server']);
+  }
+};
+const twoTmux = !!OLD && !!NEW && version(OLD) !== '' && version(NEW) !== '' && version(OLD) !== version(NEW) && cantTalk();
 
 // An app root whose bundled tmux is NEW (sessionhost.ts resolveTmux: <app>/vendor/tmux/bin/tmux first).
 const APP = path.join(ROOT, 'app');
@@ -165,7 +177,7 @@ describe('NAT-TMUXV1: endForeignServer (no tmux needed)', () => {
   });
 });
 
-describe('NAT-TMUXV1: a server of another tmux version on Kriya\'s socket (real tmux)', { skip: !twoTmux && `needs two tmux versions (system: ${version(OLD) || 'none'}, bundled build: ${version(NEW) || 'none'})` }, () => {
+describe('NAT-TMUXV1: a server of another tmux version on Kriya\'s socket (real tmux)', { skip: !twoTmux && `needs two tmux versions that can't talk to each other (KRIYA_TEST_OLD_TMUX or the system's: ${version(OLD) || 'none'}, bundled build: ${version(NEW) || 'none'})` }, () => {
   test(`the backend starts the master on the bundled tmux: the old server is ended (${version(OLD)} → ${version(NEW)})`, async () => {
     const oldPid = startOld(LABEL);
     const oldPanes = spawnSync(OLD, ['-L', LABEL, 'list-panes', '-a', '-F', '#{pane_pid}'], { encoding: 'utf8' }).stdout.trim().split('\n').map(Number).filter(Boolean);

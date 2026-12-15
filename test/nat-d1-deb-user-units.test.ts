@@ -49,19 +49,20 @@ function stubBin(d: string): { bin: string; log: string } {
 }
 
 test('kriya-native.sh start: a unit an older 0.5.x wrote gets the new lines, is enabled again, its start limit reset', () => {
+  // NAT-TESTSAFE1: a t2-* name (kriya-native.sh refuses "assistant" under node:test); systemctl is a stub here.
   const d = tmpDir('kriya-d1-start-');
   const { bin, log } = stubBin(d);
   const kdir = path.join(d, 'Kriya');
-  const inst = path.join(kdir, 'assistant');
+  const inst = path.join(kdir, 't2-d1');
   fs.mkdirSync(inst, { recursive: true });
-  fs.writeFileSync(path.join(inst, 'kriya-one.env'), `KRIYA_APP_ROOT=${REPO}\nKRIYA_ONE_NAME=assistant\nKRIYA_ONE_PORT=18999\nKRIYA_ONE_BIND=127.0.0.1\n`);
+  fs.writeFileSync(path.join(inst, 'kriya-one.env'), `KRIYA_APP_ROOT=${REPO}\nKRIYA_ONE_NAME=t2-d1\nKRIYA_ONE_PORT=18999\nKRIYA_ONE_BIND=127.0.0.1\n`);
   const xdg = path.join(d, 'xdg');
-  const uf = path.join(xdg, 'systemd', 'user', 'kriya-one-assistant.service');
+  const uf = path.join(xdg, 'systemd', 'user', 'kriya-one-t2-d1.service');
   fs.mkdirSync(path.dirname(uf), { recursive: true });
-  const old = '[Unit]\nDescription=Kriya One Native (assistant)\n\n[Service]\nExecStart=/old/node /old/server/main.ts\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n';
+  const old = '[Unit]\nDescription=Kriya One Native (t2-d1)\n\n[Service]\nExecStart=/old/node /old/server/main.ts\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n';
   fs.writeFileSync(uf, old);
   const env = { ...process.env, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: d, XDG_CONFIG_HOME: xdg, KRIYA_NO_NODE_DOWNLOAD: '1', KRIYA_NODE_BIN: process.execPath };
-  const run = () => spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'start', '--name', 'assistant', '--data', kdir, '--app-root', REPO], { env, encoding: 'utf8' });
+  const run = () => spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'start', '--name', 't2-d1', '--data', kdir, '--app-root', REPO], { env, encoding: 'utf8' });
   const r = run();
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const now = fs.readFileSync(uf, 'utf8');
@@ -70,18 +71,18 @@ test('kriya-native.sh start: a unit an older 0.5.x wrote gets the new lines, is 
   assert.match(now, /^Environment=UPA_PORT=18999$/m);
   const calls = fs.readFileSync(log, 'utf8');
   assert.match(calls, /systemctl --user daemon-reload/);
-  assert.match(calls, /systemctl --user enable kriya-one-assistant\.service/);
-  assert.match(calls, /systemctl --user reset-failed kriya-one-assistant\.service/);
-  assert.match(calls, /systemctl --user start kriya-one-assistant\.service/);
+  assert.match(calls, /systemctl --user enable kriya-one-t2-d1\.service/);
+  assert.match(calls, /systemctl --user reset-failed kriya-one-t2-d1\.service/);
+  assert.match(calls, /systemctl --user start kriya-one-t2-d1\.service/);
   // A current unit is left as it is (no rewrite, no reload) and an enabled one is not enabled again.
   fs.writeFileSync(log, '');
   fs.writeFileSync(uf, `${now}# mine\n`);
-  const r2 = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'start', '--name', 'assistant', '--data', kdir, '--app-root', REPO], { env: { ...env, STUB_ENABLED: '1' }, encoding: 'utf8' });
+  const r2 = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'start', '--name', 't2-d1', '--data', kdir, '--app-root', REPO], { env: { ...env, STUB_ENABLED: '1' }, encoding: 'utf8' });
   assert.equal(r2.status, 0, r2.stderr);
   assert.equal(fs.readFileSync(uf, 'utf8'), `${now}# mine\n`);
   const calls2 = fs.readFileSync(log, 'utf8');
   assert.doesNotMatch(calls2, /daemon-reload|--user enable/);
-  assert.match(calls2, /systemctl --user start kriya-one-assistant\.service/);
+  assert.match(calls2, /systemctl --user start kriya-one-t2-d1\.service/);
 });
 
 test('deb maintainer scripts: every user\'s unit of the package stopped and disabled; others, unit files and data left', () => {

@@ -16,6 +16,7 @@ import { tmpDir } from './harness.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
 const ROOT = tmpDir('upa-tsafe-');
+// parallel-safe: mkdtemp (a unique folder each run), under /tmp for a short tmux socket path (macOS: 104 bytes)
 const TMUXDIR = fs.mkdtempSync(fs.existsSync('/tmp') ? '/tmp/tsafe-' : path.join(ROOT, 't'));
 after(() => fs.rmSync(TMUXDIR, { recursive: true, force: true }));
 const BIN = path.join(ROOT, 'bin');

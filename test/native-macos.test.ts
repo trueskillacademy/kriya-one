@@ -471,6 +471,8 @@ exit 0
       HOME: fakeHome,
       KRIYA_NATIVE_OS: 'Darwin',
       KRIYA_NODE_BIN: process.execPath, // the test's own Node: no Node download mid-test (a Node 22 lane would fetch 24)
+      // NAT-TESTSAFE1: under node:test kriya-native.sh wants a LaunchAgents folder of the test's own (never ~/Library/LaunchAgents).
+      KRIYA_LAUNCH_AGENTS_DIR: path.join(fakeHome, 'LaunchAgents-test'),
       PATH: `${mockBin}:${process.env.PATH || '/usr/bin:/bin'}`,
     };
     const script = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
@@ -482,10 +484,10 @@ exit 0
       assert.equal(pl.status, 0, `plist failed: ${pl.stderr}`);
       assert.ok(pl.stdout.includes('in.getkriya.one.mactest'));
 
-      // install -> writes ~/Library/LaunchAgents/in.getkriya.one.mactest.plist & calls launchctl bootstrap
+      // install -> writes $KRIYA_LAUNCH_AGENTS_DIR/in.getkriya.one.mactest.plist & calls launchctl bootstrap
       const inst = spawnSync('sh', [script, 'install', ...common, '--no-agents'], { encoding: 'utf8', env, timeout: 15_000 });
       assert.equal(inst.status, 0, `install failed:\n${inst.stdout}\n${inst.stderr}`);
-      const plistPath = path.join(fakeHome, 'Library', 'LaunchAgents', 'in.getkriya.one.mactest.plist');
+      const plistPath = path.join(fakeHome, 'LaunchAgents-test', 'in.getkriya.one.mactest.plist');
       assert.ok(fs.existsSync(plistPath), 'LaunchAgent plist created');
       assert.ok(fs.readFileSync(plistPath, 'utf8').includes('<string>in.getkriya.one.mactest</string>'));
 
