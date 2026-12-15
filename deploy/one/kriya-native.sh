@@ -816,7 +816,8 @@ cmd_start() {
 
 # NAT-UPG1: Kriya's own tmux servers (sessions, sign-in) outlive the backend, and with them their working folder: a
 # full stop (Quit Kriya completely, uninstall) ends them, so an upgrade or wipe after it never meets one. Only these
-# two sockets, never another tmux server of the user's. `restart` keeps them (the backend ends a stale one itself).
+# two sockets, never another tmux server of the user's. `restart` keeps them (the backend ends a stale one itself, and
+# one of another tmux version: NAT-TMUXV1, server/tmux.ts reapStaleServers).
 stop_tmux_servers() {
   _tmux=$(command -v tmux 2>/dev/null || true)
   [ -z "${APP_ROOT:-}" ] || [ ! -x "$APP_ROOT/vendor/tmux/bin/tmux" ] || _tmux="$APP_ROOT/vendor/tmux/bin/tmux"
@@ -825,8 +826,17 @@ stop_tmux_servers() {
   done
   [ -n "$_tmux" ] || return 0
   for _sock in "kriya-one-$NAME" "kriya-signin-kriya-one-$NAME"; do
-    if "$_tmux" -L "$_sock" kill-server >/dev/null 2>&1; then
+    if _err=$("$_tmux" -L "$_sock" kill-server 2>&1); then
       note "ended tmux server -L $_sock"
+    else
+      # NAT-TMUXV1: a server started by another tmux (the system's, before the bundled one) can't be reached by this
+      # one ("server exited unexpectedly"): end it with the tmux that started it, else SIGTERM (server/tmuxforeign.ts).
+      case "$_err" in
+        *"exited unexpectedly"*|*"version mismatch"*)
+          if [ -f "${APP_ROOT:-}/server/tmuxforeign.ts" ] && command -v node >/dev/null 2>&1; then
+            (ensure_node_strip_types && node "$APP_ROOT/server/tmuxforeign.ts" end "$_sock" "$_tmux") || warn "the tmux server -L $_sock of another tmux is still running"
+          fi ;;
+      esac
     fi
   done
 }

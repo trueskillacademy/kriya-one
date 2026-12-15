@@ -6,6 +6,7 @@ import { config, paths } from './config.ts';
 import { killTree } from './killtree.ts';
 import * as cli from './engineinstall.ts';
 import { onPath, scrubbedEnv } from './safeenv.ts';
+import { endForeignServer, FOREIGN_SERVER_RE } from './tmuxforeign.ts';
 
 // "Sign in to Claude" from inside the agent (Kriya One, server/one.ts): the agent-side twin of the launchpad's
 // launchpad/server/claudelogin.ts, without `docker exec`. Claude Code's own `claude auth login` (the flow /login runs)
@@ -210,6 +211,19 @@ const loginEnv = (): Record<string, string> => ({
   ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
 });
 
+/**
+ * NAT-TMUXV1: the sign-in socket's server was started by another tmux (the system's, before the bundled one), which the
+ * tmux on our PATH can't talk to (`out`: "server exited unexpectedly"): end it (tmuxforeign.ts). True when ended.
+ */
+export async function endForeignSigninTmux(out: string): Promise<boolean> {
+  if (!FOREIGN_SERVER_RE.test(out)) return false;
+  const env = loginEnv();
+  const ours = onPath('tmux', env.PATH) ?? 'tmux';
+  const r = await endForeignServer(socket(), ours, { env });
+  console.warn(`kriya-one: tmux server -L ${socket()} was started by another tmux (${r.exe ?? (r.pid ? `pid ${r.pid}` : 'unknown')}), which ${ours} can't talk to: ${r.ended ? `${r.why} (NAT-TMUXV1)` : `could not end it: ${r.why}`}`);
+  return r.ended;
+}
+
 function tmux(args: string[], stdin?: string): Promise<{ code: number; out: string }> {
   const c = { file: 'tmux', args: ['-L', socket(), ...args], env: loginEnv() };
   return new Promise((resolve) => {
@@ -280,7 +294,9 @@ export async function start(method: unknown = 'claudeai'): Promise<Login> {
     directProc.kill();
     await tmux(['kill-session', '-t', `=${SESSION}`]);
     const cmd = buildStartCommand(method, bin);
-    const r = await tmux(['new-session', '-d', '-s', SESSION, '-x', '200', '-y', '50', 'bash', '-c', cmd]);
+    const args = ['new-session', '-d', '-s', SESSION, '-x', '200', '-y', '50', 'bash', '-c', cmd];
+    let r = await tmux(args);
+    if (r.code !== 0 && (await endForeignSigninTmux(r.out))) r = await tmux(args);
     if (r.code !== 0) throw new LoginError(plainStartError('Claude', r.out), 500);
   }
   for (let i = 0; i < 20; i++) {

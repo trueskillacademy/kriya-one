@@ -246,7 +246,10 @@ const capture = async (s: string, back = 60) => (await tmux(['capture-pane', '-p
 async function newSession(s: string, cmd: string, w = 200) {
   fs.mkdirSync(paths.master, { recursive: true });
   await tmux(['kill-session', '-t', `=${s}`]);
-  const r = await tmux(['new-session', '-d', '-s', s, '-x', String(w), '-y', '60', 'bash', '-c', cmd]);
+  const args = ['new-session', '-d', '-s', s, '-x', String(w), '-y', '60', 'bash', '-c', cmd];
+  let r = await tmux(args);
+  // NAT-TMUXV1: an old server of another tmux on the sign-in socket: end it, try once more.
+  if (r.code !== 0 && (await claudeLogin.endForeignSigninTmux(r.out))) r = await tmux(args);
   if (r.code !== 0) throw new EngineError(claudeLogin.plainStartError(s === CODEX_SESSION ? LABEL.codex : LABEL.agy, r.out), 500);
 }
 const tail = (screen: string, n = 20) => screen.trimEnd().split('\n').slice(-n).join('\n');

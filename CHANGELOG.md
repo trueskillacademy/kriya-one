@@ -17,6 +17,12 @@
   `PLAYWRIGHT_BROWSERS_PATH`, when set, is the only place Kriya's own Chromium is looked for and installed. The browser
   profile the assistant already has stays on the browser that made it (a profile from 0.5.2 or earlier: Kriya's own
   Chromium, when it is there), so its sign-ins are kept; only a new profile takes the computer's browser.
+- **The assistant starts after an upgrade from a system tmux** (NAT-TMUXV1): an instance that ran on the computer's own
+  tmux (the one-line install, or the 0.5.1 app: Homebrew's tmux 3.8 on a Mac, the distribution's on Linux) kept that
+  tmux server running across the upgrade to the app's bundled tmux 3.5a, on the same socket. The two versions can't
+  talk ("server exited unexpectedly"), so the assistant never started until the computer restarted. Kriya now ends
+  that old server of its own (`-L kriya-one-<name>` and its sign-in socket, never another one) with the tmux that
+  started it, else with SIGTERM: when the server starts the assistant, and on `kriya-native.sh stop` / uninstall.
 
 ## 0.5.2 (2026-12-14)
 

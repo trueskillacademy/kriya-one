@@ -155,7 +155,7 @@ test('browser_open with no browser: installs it once and says so; a browser ther
 // ellipsis come out garbled there ("Kriya's own Chromium … into …" → "ΓÇª"), so the script prints plain ASCII only.
 test('bin/ensure-browser.mjs prints plain ASCII (the Windows console of kriya-native.ps1)', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { fileURLToPath } = await import('node:url');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
   const dir = tmp();
   try {
     const nm = path.join(dir, 'node_modules', 'playwright-core');
@@ -166,7 +166,12 @@ test('bin/ensure-browser.mjs prints plain ASCII (the Windows console of kriya-na
     fs.mkdirSync(pbp);
     const eb = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ensure-browser.mjs');
     const env = { PATH: path.dirname(process.execPath), HOME: dir, KRIYA_RUNTIME: 'native', PLAYWRIGHT_BROWSERS_PATH: pbp, UPA_NODE_MODULES: path.join(dir, 'node_modules') };
-    const r = spawnSync(process.execPath, [eb, '--state', path.join(dir, 'state')], { env, encoding: 'utf8', timeout: 30_000 });
+    // This computer's own browsers (macOS /Applications, the Linux PATH and /usr/bin, /opt, /snap, Windows Program
+    // Files) must not count: the child sees none of the places browserfind.mjs looks for one (a preload hides them).
+    const finder = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'browserfind.mjs');
+    const hide = path.join(dir, 'no-system-browser.mjs');
+    fs.writeFileSync(hide, `import fs from 'node:fs';\nimport { browserCandidates } from ${JSON.stringify(pathToFileURL(finder).href)};\nconst hidden = new Set(browserCandidates(process.env, process.platform, () => true, () => []).filter((c) => c.kind === 'system').map((c) => c.path));\nconst real = fs.existsSync;\nfs.existsSync = (p) => (hidden.has(String(p)) ? false : real(p));\n`);
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(hide).href, eb, '--state', path.join(dir, 'state')], { env, encoding: 'utf8', timeout: 30_000 });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Browser: none found on this computer/);
     assert.match(r.stdout, /Browser: not installed/);

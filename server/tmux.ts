@@ -6,6 +6,7 @@ import { config, paths } from './config.ts';
 import { insideAppDirs, isNative, stableCwd } from './runtime.ts';
 import { inheritable, scrubbedEnv } from './safeenv.ts';
 import { getSessionHost, registerTmuxHostFactory, resolveTmux, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
+import { endForeignServer, FOREIGN_SERVER_RE } from './tmuxforeign.ts';
 
 // All agent sessions live on one tmux server with its own socket: `tmux -L upa attach -t upa-master`.
 // Every tmux client runs with a scrubbed environment (safeenv.ts), so a tmux server this module starts has no platform
@@ -145,6 +146,11 @@ export async function reapStaleServers(sockets = [config.tmuxSocket, `kriya-sign
   const reaped: string[] = [];
   for (const socket of sockets) {
     const r = await tmux(['display-message', '-p', '#{pid}'], 10_000, socket);
+    // NAT-TMUXV1: a server of another tmux (the system's, from before the bundled one) can't be asked: end it.
+    if (r.code !== 0 && (await endForeignTmux(socket, r.stderr))) {
+      reaped.push(socket);
+      continue;
+    }
     const pid = Number(r.stdout.trim());
     if (r.code !== 0 || !Number.isInteger(pid) || pid <= 0) continue;
     const c = await processCwd(pid);
@@ -155,6 +161,17 @@ export async function reapStaleServers(sockets = [config.tmuxSocket, `kriya-sign
     reaped.push(socket);
   }
   return reaped;
+}
+
+/**
+ * NAT-TMUXV1: when our tmux got `stderr` from Kriya's socket because another tmux binary or version runs the server
+ * there (the system's tmux before an upgrade to the bundled one), end that server (tmuxforeign.ts). True when ended.
+ */
+export async function endForeignTmux(socket: string, stderr: string): Promise<boolean> {
+  if (!FOREIGN_SERVER_RE.test(stderr)) return false;
+  const r = await endForeignServer(socket, tmuxBin(), { env: scrubbedEnv() });
+  console.warn(`kriya-one: tmux server -L ${socket} was started by another tmux (${r.exe ?? (r.pid ? `pid ${r.pid}` : 'unknown')}), which ${tmuxBin()} can't talk to: ${r.ended ? `${r.why} (NAT-TMUXV1)` : `could not end it: ${r.why}`}`);
+  return r.ended;
 }
 
 let staleChecked = false;
@@ -239,7 +256,10 @@ async function tmuxNewSession(name: string, cwd: string, env: Record<string, str
   await scrubServerEnv();
   // NAT-UPG1: `cd` there before the command too, so a pane that started elsewhere (a stale server, `-c` ignored) still
   // runs in its folder, and one whose folder can't be entered ends at once instead of starting in the wrong place.
-  const r = await tmux(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'bash', '-lc', paneCommand(f, cwd, cmd)]);
+  const args = ['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'bash', '-lc', paneCommand(f, cwd, cmd)];
+  let r = await tmux(args);
+  // NAT-TMUXV1: an old server of another tmux took the socket after the start-up check: end it, try once more.
+  if (r.code !== 0 && (await endForeignTmux(config.tmuxSocket, r.stderr))) r = await tmux(args);
   if (r.code !== 0) throw new Error(`could not start tmux session ${name}: ${r.stderr.trim()}`);
   // Keep plenty of scrollback for the Terminal view.
   await tmux(['set-option', '-t', `=${name}`, 'history-limit', '20000']);
