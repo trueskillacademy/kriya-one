@@ -14,6 +14,46 @@ import { busy, every, h, live, msg, restartNotice, say } from '../ui.js';
 const PROTOCOL_TEXT = { kriya: 'Kriya (POST /v1/transcribe)', openai: 'OpenAI-compatible (POST /v1/audio/transcriptions)' };
 const KIND_TEXT = { asr: 'Speech-to-text', tts: 'Text-to-speech', llm: 'Language model', embedding: 'Embeddings', image: 'Image generation', vision: 'Vision', video: 'Video', other: 'Other' };
 
+// Common speech languages offered when a service doesn't advertise its own list (NAT-LANG1).
+export const COMMON_LANGUAGES = [
+  ['en', 'English'],
+  ['en-IN', 'Indian English'],
+  ['hi', 'Hindi'],
+  ['kn', 'Kannada'],
+  ['ta', 'Tamil'],
+  ['te', 'Telugu'],
+  ['ml', 'Malayalam'],
+  ['mr', 'Marathi'],
+  ['bn', 'Bengali'],
+  ['gu', 'Gujarati'],
+  ['pa', 'Punjabi'],
+  ['or', 'Odia'],
+  ['as', 'Assamese'],
+  ['ur', 'Urdu'],
+  ['es', 'Spanish'],
+  ['fr', 'French'],
+  ['de', 'German'],
+  ['ja', 'Japanese'],
+  ['zh', 'Chinese'],
+  ['ko', 'Korean'],
+  ['ar', 'Arabic'],
+  ['pt', 'Portuguese'],
+  ['ru', 'Russian'],
+  ['it', 'Italian'],
+];
+const LANG_NAMES = new Map(COMMON_LANGUAGES.map(([c, n]) => [c.toLowerCase(), n]));
+export const languageLabel = (code) => {
+  if (!code) return 'Auto-detect';
+  const name = LANG_NAMES.get(String(code).toLowerCase());
+  return name ? `${name} (${code})` : String(code);
+};
+/** Build <option> elements for a speech service Language picker: Auto-detect + service's supported languages (or common list). */
+export function languageOptions(supported, selected = '') {
+  const codes = Array.isArray(supported) && supported.length ? [...supported] : COMMON_LANGUAGES.map(([c]) => c);
+  if (selected && !codes.includes(selected)) codes.unshift(selected);
+  return [h('option', { value: '', selected: !selected }, 'Auto-detect'), ...codes.map((c) => h('option', { value: c, selected: c === selected }, languageLabel(c)))];
+}
+
 // The few styles these cards and the voice card's server picker (.vpick, .uses) add (kept here so web/one.html stays
 // as it is). web/one/sections.js imports this module on every page load, so they are there in the setup too.
 if (!document.getElementById('one-services-css')) {
@@ -57,7 +97,7 @@ const detail = (s) =>
     s.kind === 'llm' && llmApi(s) ? { both: 'OpenAI + Anthropic APIs (can run Claude Code, Codex and OpenCode)', anthropic: 'Anthropic API (can run Claude Code)', openai: 'OpenAI API only' }[llmApi(s)] : null,
     s.kind === 'asr' ? (s.protocol === 'openai' ? 'OpenAI-compatible API' : 'Kriya protocol') : null,
     s.model ? `model ${s.model}` : null,
-    s.language ? `language ${s.language}` : null,
+    s.language ? `language ${languageLabel(s.language)}` : null,
     s.models?.length > 1 ? `${s.models.length} models` : null,
     s.context ? `${Math.round(s.context / 1024)}k context` : null,
     s.voice ? `voice ${s.voice}` : null,
@@ -126,13 +166,20 @@ export function servicesCard() {
   const $proto = h('select', { name: 'svc-protocol', 'aria-label': 'Protocol' }, h('option', { value: '' }, 'Detect automatically'), Object.entries(PROTOCOL_TEXT).map(([k, t]) => h('option', { value: k }, t)));
   const $model = h('input', { name: 'svc-model', placeholder: 'optional, e.g. whisper-large-v3', 'aria-label': 'Model' });
   const $asrOnly = h('div', { class: 'grid2', 'data-asr-only': '' }, h('label', {}, 'Protocol (speech-to-text)', $proto), h('label', {}, 'Model ', $model));
-  const syncKind = () => ($asrOnly.hidden = !!$kind.value && $kind.value !== 'asr');
+  // Speech services (asr and tts): language picker (Auto-detect + supported languages from probe or common list).
+  const $lang = h('select', { name: 'svc-language', 'aria-label': 'Language' }, ...languageOptions(null, ''));
+  const $speechOnly = h('div', { class: 'grid2', 'data-speech-only': '' }, h('label', {}, 'Language', $lang));
+  const isSpeech = () => !$kind.value || $kind.value === 'asr' || $kind.value === 'tts';
+  const syncKind = () => {
+    $asrOnly.hidden = !!$kind.value && $kind.value !== 'asr';
+    $speechOnly.hidden = !isSpeech();
+  };
   $kind.addEventListener('change', syncKind);
   const $found = h('div', {});
   const $check = h('button', { type: 'button', 'data-act': 'check' }, 'Check');
   const $add = h('button', { type: 'submit', class: 'primary' }, 'Add');
   const asr = () => !$kind.value || $kind.value === 'asr';
-  const body = () => ({ url: $url.value.trim(), ...($kind.value ? { kind: $kind.value } : {}), ...($label.value.trim() ? { label: $label.value.trim() } : {}), ...($token.value ? { token: $token.value } : {}), ...(asr() && $proto.value ? { protocol: $proto.value } : {}), ...(asr() && $model.value.trim() ? { model: $model.value.trim() } : {}) });
+  const body = () => ({ url: $url.value.trim(), ...($kind.value ? { kind: $kind.value } : {}), ...($label.value.trim() ? { label: $label.value.trim() } : {}), ...($token.value ? { token: $token.value } : {}), ...(asr() && $proto.value ? { protocol: $proto.value } : {}), ...(asr() && $model.value.trim() ? { model: $model.value.trim() } : {}), ...(isSpeech() && $lang.value ? { language: $lang.value } : {}) });
   $check.addEventListener('click', () => busy($check, async () => {
     say($m, 'Checking what answers there…');
     $found.replaceChildren();
@@ -143,6 +190,7 @@ export function servicesCard() {
       say($m, p.ok ? `OK: ${KIND_TEXT[p.kind] ?? p.kind}.` : p.reachable ? 'It answers, with a problem.' : 'Not reachable.', p.ok ? 'ok' : 'warn');
       if (p.kind && !$kind.value) $kind.value = p.kind;
       if (p.kind === 'asr' && p.protocol && !$proto.value) $proto.value = p.protocol;
+      if (p.languages?.length) $lang.replaceChildren(...languageOptions(p.languages, $lang.value));
       syncKind();
     } catch (err) {
       say($m, err.message, 'err');
@@ -155,12 +203,15 @@ export function servicesCard() {
       const r = await api('/api/one/services', body());
       $url.value = $label.value = $token.value = $model.value = '';
       $kind.value = $proto.value = '';
+      $lang.replaceChildren(...languageOptions(null, ''));
+      $lang.value = '';
       syncKind();
       $found.replaceChildren();
       return r;
     }, (r) => `Added ${r.service.label} (${KIND_TEXT[r.service.kind]})${r.probe && !r.probe.ok ? `, but it didn’t answer as expected: ${r.probe.error}` : '.'}`)) },
     h('div', { class: 'grid2' }, h('label', {}, 'Address', $url), h('label', {}, 'Kind', $kind), h('label', {}, 'Label ', $label), h('label', {}, 'Token ', $token)),
     $asrOnly,
+    $speechOnly,
     h('div', { class: 'row' }, $check, $add),
     $found,
   );
@@ -187,6 +238,9 @@ export function servicesCard() {
       // A speech-to-text service's protocol, changed in place (Test then checks it).
       const $rowProto = s.kind === 'asr' ? h('select', { name: `protocol-${s.id}`, 'aria-label': `Protocol of ${s.label}`, 'data-act': 'protocol' }, Object.entries(PROTOCOL_TEXT).map(([k, t]) => h('option', { value: k, selected: (s.protocol ?? 'kriya') === k }, t))) : null;
       $rowProto?.addEventListener('change', () => act($rowProto, () => api('/api/one/services', { id: s.id, protocol: $rowProto.value, probe: false }), `${s.label} speaks ${PROTOCOL_TEXT[$rowProto.value]} now: Test checks it.`));
+      // A speech service's language (asr or tts), changed in place.
+      const $rowLang = s.kind === 'asr' || s.kind === 'tts' ? h('select', { name: `language-${s.id}`, 'aria-label': `Language of ${s.label}`, 'data-act': 'language' }, ...languageOptions(s.languages, s.language ?? '')) : null;
+      $rowLang?.addEventListener('change', () => act($rowLang, () => api('/api/one/services', { id: s.id, language: $rowLang.value, probe: false }), `${s.label} language: ${languageLabel($rowLang.value)}.`));
       const $tok = h('input', { type: 'password', autocomplete: 'off', name: `token-${s.id}`, 'aria-label': `Token for ${s.label}`, placeholder: s.hasToken ? 'saved; type to replace' : 'its token, if it needs one' });
       const $save = h('button', { type: 'submit' }, 'Save token');
       const $clear = s.hasToken ? h('button', { type: 'button', class: 'link' }, 'Clear') : null;
@@ -204,6 +258,7 @@ export function servicesCard() {
           s.enabled && s.unused ? h('span', { class: 'small muted', 'data-unused': s.id }, `Not used: ${s.unused}`) : null,
           s.enabled && !s.unused && s.lastCheck && !s.lastCheck.ok ? h('span', { class: 'small bad', 'data-down': s.id }, s.lastCheck.error ?? 'not answering') : null,
           $rowProto ? h('label', { class: 'small row', style: 'gap:6px', 'data-key': `protocol-${s.id}` }, 'Protocol', $rowProto) : null,
+          $rowLang ? h('label', { class: 'small row', style: 'gap:6px', 'data-key': `language-${s.id}` }, 'Language', $rowLang) : null,
           h('form', { class: 'svc-token', 'data-key': `token-${s.id}`, onsubmit: (e) => (e.preventDefault(), act($save, () => api('/api/one/services', { id: s.id, token: $tok.value, probe: false }), 'Token saved.')) }, $tok, $save, $clear),
         ),
         h('div', { class: 'svc-acts' }, $test, $def, $on, $rm),

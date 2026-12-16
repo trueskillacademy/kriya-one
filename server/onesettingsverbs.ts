@@ -190,6 +190,7 @@ const summary = (p: svc.Probe) => ({
   ...(p.voice ? { defaultVoice: p.voice } : {}),
   ...(p.dims ? { dims: p.dims } : {}),
   ...(p.protocol ? { protocol: p.protocol } : {}),
+  ...(p.languages?.length ? { languages: p.languages.slice(0, 50) } : {}),
   ...(p.needsToken ? { needsToken: true } : {}),
   ...(p.error ? { error: p.error } : {}),
   notes: p.notes,
@@ -265,8 +266,8 @@ export async function serviceRemove(a: { id: string; approval_id?: string }) {
   return ask({ kind: 'remove', id: e.id }, `Remove the ${svc.LABELS[e.kind]} service “${e.label}”`, `${e.typed} is removed from Kriya’s services${e.default ? ` (it is the default ${svc.LABELS[e.kind]}; the next one of its kind takes over)` : ''}.`);
 }
 
-/** voice, model, default apply at once; enabled waits for the user's approval (settings_change on services.<id>.enabled). */
-export async function serviceSet(a: { id: string; voice?: string; model?: string; default?: boolean; enabled?: boolean; approval_id?: string }) {
+/** voice, model, language, default apply at once; enabled waits for the user's approval (settings_change on services.<id>.enabled). */
+export async function serviceSet(a: { id: string; voice?: string; model?: string; language?: string; default?: boolean; enabled?: boolean; approval_id?: string }) {
   oneOnly();
   const e = svc.get(a.id);
   if (!e) throw new SettingsError(`no service ${a.id}`, 404);
@@ -278,8 +279,12 @@ export async function serviceSet(a: { id: string; voice?: string; model?: string
     out.voice = await applySetting(`services.${e.id}.voice`, a.voice);
   }
   if (a.model !== undefined) out.model = await applySetting(`services.${e.id}.model`, a.model);
+  if (a.language !== undefined) {
+    if (e.kind !== 'asr' && e.kind !== 'tts') throw new SettingsError(`${e.label} is not a speech service`);
+    out.language = await applySetting(`services.${e.id}.language`, a.language);
+  }
   if (a.default === true) out.default = await applySetting(`services.${e.id}.default`, true);
   if (a.enabled !== undefined) out.enabled = await change({ key: `services.${e.id}.enabled`, value: a.enabled, reason: a.enabled ? 'turn it on' : 'turn it off', ...(a.approval_id ? { approval_id: a.approval_id } : {}) });
-  if (!Object.keys(out).length) throw new SettingsError('give voice, model, default or enabled');
+  if (!Object.keys(out).length) throw new SettingsError('give voice, model, language, default or enabled');
   return { ok: Object.values(out).every((r) => (r as Result).ok), ...out, service: svc.entryView(svc.get(e.id)!) };
 }

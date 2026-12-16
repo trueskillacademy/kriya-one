@@ -6,6 +6,7 @@ import { toggle } from '../../kit/kit.js';
 import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, live, msg, restartNotice, say } from '../ui.js';
+import { languageOptions } from './services.js';
 
 /**
  * next: the setup's "Save and continue" (null in the settings). warm: the setup's own next step when the voice runs in
@@ -197,18 +198,25 @@ function voiceServers() {
     const $url = h('input', { type: 'url', name: `${kind}-url`, autocomplete: 'off', 'data-1p-ignore': 'true', 'data-lpignore': 'true', placeholder: kind === 'asr' ? 'http://10.0.0.20:8150' : 'http://10.0.0.20:8160', 'aria-label': `${title} URL` });
     const $tok = h('input', { type: 'password', name: `${kind}-token`, autocomplete: 'new-password', 'data-1p-ignore': 'true', 'data-lpignore': 'true', placeholder: '(optional)', 'aria-label': `${title} token` });
     const $new = h('div', { class: 'grid2' }, h('label', {}, `${title} URL`, $url), h('label', {}, 'Token ', $tok));
-    // TTS: the voice; ASR: the model/language. A dropdown when the server lists them, else a box.
-    const what = kind === 'tts' ? 'Voice' : 'Language / model';
+    // TTS: the voice; ASR: the model. A dropdown when the server lists them, else a box.
+    const what = kind === 'tts' ? 'Voice' : 'Model';
     const saved = kind === 'tts' ? cur?.voice ?? '' : cur?.model ?? '';
     const $drop = h('select', { name: kind === 'tts' ? 'tts-voice-pick' : 'asr-model-pick', 'aria-label': what });
     const $box = h('input', { name: kind === 'tts' ? 'tts-voice' : 'asr-model', placeholder: '(the server’s default)', value: saved, 'aria-label': what });
     const $note = h('span', { class: 'muted small' });
+    const $lang = h('select', { name: `${kind}-language`, 'aria-label': `${title} language` }, ...languageOptions(cur?.languages, cur?.language ?? ''));
     const syncDisabled = () => {
       $sel.disabled = !enabled;
       $url.disabled = !enabled || $new.hidden;
       $tok.disabled = !enabled || $new.hidden;
       $drop.disabled = !enabled || $drop.hidden;
       $box.disabled = !enabled || $box.hidden;
+      $lang.disabled = !enabled;
+    };
+    const fillLang = (langs, pickVal) => {
+      const keep = pickVal !== undefined ? pickVal : $lang.value || (cur?.language ?? '');
+      $lang.replaceChildren(...languageOptions(langs, keep));
+      syncDisabled();
     };
     const fill = (items, def) => {
       const keep = $drop.value || saved;
@@ -222,13 +230,20 @@ function voiceServers() {
       const id = $sel.value;
       $new.hidden = !!id;
       syncDisabled();
-      if (!id) return fill([], null);
+      if (!id) {
+        fill([], null);
+        fillLang(null, $lang.value);
+        return;
+      }
+      const entry = list(kind).find((s) => s.id === id);
       try {
         const r = kind === 'tts' ? await api(`/api/one/services/${id}/voices`) : await api(`/api/one/services/${id}/models`);
+        fillLang(r.languages?.length ? r.languages : entry?.languages, r.language ?? entry?.language ?? '');
         if (!r.ok) return fill([], null), ($note.textContent = r.error);
         fill(kind === 'tts' ? r.voices : r.models.map((m) => ({ id: m, label: m })), kind === 'tts' ? r.default : null);
       } catch (err) {
         fill([], null);
+        fillLang(entry?.languages, entry?.language ?? '');
         $note.textContent = err.message;
       }
     };
@@ -264,13 +279,14 @@ function voiceServers() {
       }
       return { el: $url, message: `The ${title} URL must be an http:// or https:// address.` };
     };
-    const el = h('div', { class: 'vpick', 'data-pick': kind }, h('label', {}, `${title} server`, $sel), $new, h('label', {}, what, $drop, $box, $note));
+    const el = h('div', { class: 'vpick', 'data-pick': kind }, h('label', {}, `${title} server`, $sel), $new, h('label', {}, what, $drop, $box, $note), h('label', {}, 'Language', $lang));
     const value = () => {
       const v = !$drop.hidden ? $drop.value : $box.value.trim();
-      const extra = kind === 'tts' ? { voice: v } : { model: v };
+      const lang = $lang.value;
+      const extra = kind === 'tts' ? { voice: v, language: lang } : { model: v, language: lang };
       if ($sel.value) return { id: $sel.value, ...extra };
       if (!$url.value.trim()) return undefined;
-      return { url: $url.value.trim(), ...($tok.value ? { token: $tok.value } : {}), ...(v ? extra : {}) };
+      return { url: $url.value.trim(), ...($tok.value ? { token: $tok.value } : {}), ...(v ? (kind === 'tts' ? { voice: v } : { model: v }) : {}), ...(lang ? { language: lang } : {}) };
     };
     return { el, value, refresh, saved: savedNow, syncDisabled, validate };
   };

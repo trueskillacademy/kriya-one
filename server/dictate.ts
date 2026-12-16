@@ -330,7 +330,7 @@ export async function readback(id: string) {
   if (!tts) throw new DictateError('no text-to-speech service is set up', 503);
   let r: Response;
   try {
-    r = await fetch(`${tts.url}/v1/tts`, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(tts) }, body: JSON.stringify({ text: spellOut(d.value.toString('utf8')), format: 'mp3', language: 'en' }), signal: AbortSignal.timeout(tts.timeout_ms ?? 60_000) });
+    r = await fetch(`${tts.url}/v1/tts`, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(tts) }, body: JSON.stringify({ text: spellOut(d.value.toString('utf8')), format: 'mp3', language: tts.language || 'en' }), signal: AbortSignal.timeout(tts.timeout_ms ?? 60_000) });
   } catch {
     throw new DictateError('the speech server is not reachable', 503);
   }

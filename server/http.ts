@@ -817,7 +817,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     res.on('close', () => res.writableFinished || gone.abort());
     const ra = req.socket.remoteAddress ?? '';
     const loopback = !req.headers['x-forwarded-for'] && (ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1');
-    const r = await tts(text.slice(0, 4000), typeof b.voice === 'string' ? b.voice : undefined, { part, format: b.format === 'opus' ? 'opus' : 'mp3', signal: gone.signal, loopback });
+    const r = await tts(text.slice(0, 4000), typeof b.voice === 'string' ? b.voice : undefined, { part, format: b.format === 'opus' ? 'opus' : 'mp3', ...(typeof b.language === 'string' && b.language.trim() ? { language: b.language.trim() } : {}), signal: gone.signal, loopback });
     res.writeHead(200, {
       'content-type': r.type,
       'cache-control': 'no-store',

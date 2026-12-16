@@ -144,7 +144,8 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       const { opts, on, pos } = parse(rest, ['--kind', '--label', '--model', '--voice', '--health-path', '--protocol', '--language'], ['--default', '--token-stdin', '--no-test', '--json']);
       if (pos.length !== 1) throw new Usage('kriya-one services add ADDRESS [--kind KIND] [--label TEXT] [--model M] [--voice V] [--protocol kriya|openai|auto] [--language L] [--default] [--token-stdin] [--no-test]');
       if (opts.protocol !== undefined && !['kriya', 'openai', 'auto'].includes(opts.protocol)) throw new Usage('--protocol: kriya (POST /v1/transcribe), openai (POST /v1/audio/transcriptions) or auto');
-      if ((opts.protocol !== undefined || opts.language !== undefined) && opts.kind && opts.kind !== 'asr') throw new Usage('--protocol and --language go with --kind asr');
+      if (opts.protocol !== undefined && opts.kind && opts.kind !== 'asr') throw new Usage('--protocol can only go with --kind asr');
+      if (opts.language !== undefined && opts.kind && opts.kind !== 'asr' && opts.kind !== 'tts') throw new Usage('--language can only go with --kind asr or --kind tts');
       const token = on.has('token-stdin') ? stdin().trim() : undefined;
       if (on.has('token-stdin') && !token) throw new Usage('--token-stdin: no token on stdin');
       const body = { url: pos[0], ...(opts.kind ? { kind: opts.kind } : {}), ...(opts.label !== undefined ? { label: opts.label } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.voice !== undefined ? { voice: opts.voice } : {}), ...(opts.protocol !== undefined ? { protocol: opts.protocol } : {}), ...(opts.language !== undefined ? { language: opts.language } : {}), ...(opts['health-path'] ? { health_path: opts['health-path'] } : {}), ...(on.has('default') ? { default: true } : {}), ...(token ? { token } : {}), ...(on.has('no-test') ? { probe: false } : {}) };

@@ -9,6 +9,7 @@ import { allowedFile } from './files.ts';
 import { ensureSharedDir } from './shareddirs.ts';
 import { enqueue } from './inbox.ts';
 import { newId, store } from './store.ts';
+import { service } from './services.ts';
 import { pcmToWav, serverTtsOn, speakable, speakWav, wavPcm } from './voice.ts';
 
 // "Make this an audio file" (docs/kriya-one/audio-files.md): a text (or a text file) rendered as speech and saved as
@@ -246,7 +247,8 @@ export function start(a: StartInput, by: Job['by'] = 'agent'): Job {
   const want = a.engine && a.engine !== 'auto' ? a.engine : have.browser ? 'browser' : 'server';
   if (want !== 'browser' && want !== 'server') throw new AudioError('engine is "browser", "server" or "auto"');
   const foreign = foreignScript(text);
-  const language = (a.language ?? foreign?.code ?? 'en').toLowerCase();
+  const svcLang = want === 'server' ? service('tts')?.language : undefined;
+  const language = a.language?.trim() || foreign?.code || svcLang || 'en';
   if (want === 'browser') {
     if (!have.browser) throw new AudioError(have.server ? 'voice in the browser is off here: use engine "server" (the speech server)' : 'there is no voice to render it with: turn on voice in the browser or add a text-to-speech server (Settings → Voice)');
     // The in-browser voices speak English (docs/kriya-one/browser-voice.md, Limits).
