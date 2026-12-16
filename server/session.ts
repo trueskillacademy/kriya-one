@@ -20,6 +20,7 @@ import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, recoverStaleCwd, sendKeys, STALE_CWD_RE } from './tmux.ts';
 import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
+import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, slim, type Resolved } from './toolset.ts';
 import { rateLimits } from './usage.ts';
 
 // One interactive Claude Code session in tmux (`upa-master`, `upa-w-<id>`). The conversation id is fixed on the
@@ -44,6 +45,10 @@ export interface SessionSpec {
   // A worker's notes would land in its state folder, which the deny rules refuse anyway (kept, defence in depth);
   // what it learned goes to the master in its finish report (learnings, LRN1) instead.
   autoMemory?: boolean;
+  // NAT-SHELL1 (0.5.4, toolset.ts): the worker's toolset, worked out for its harness and model. Not full: only those
+  // built-in tools (`--tools`), Kriya's MCP alone with its essentials (no other servers, no skills plugin), and the slim
+  // env (CLAUDE_SLIM_ENV). Pi and Qwen Code read it in their config (osssession.ts). Absent: full, as before.
+  toolset?: Resolved | null;
 }
 
 export interface StatusFile {
@@ -296,11 +301,15 @@ export function sessionJailed(name: string, native = isNative(), guardAvailable 
 /** The claude command line of a session (its settings and MCP config in `dir`). */
 export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
   const restrictSources = Boolean(o.jailed) && o.name !== 'master';
+  // NAT-SHELL1: `--tools Bash[,Read]` (Read only as the image viewer, for a model that sees images); no skills plugin.
+  const tools = spec.toolset ? claudeToolsArg(spec.toolset) : null;
+  const pluginDir = tools !== null ? null : o.pluginDir;
   return [
     config.claudeBin,
     '--model', spec.model,
     '--effort', spec.effort,
     '--permission-mode', 'dontAsk',
+    ...(tools !== null ? ['--tools', tools] : []),
     '--settings', path.join(claudeConfDir(o.dir), 'settings.json'),
     '--mcp-config', path.join(claudeConfDir(o.dir), 'mcp.json'),
     '--strict-mcp-config',
@@ -310,11 +319,23 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
     '--name', spec.label,
     ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
     // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
-    ...(o.pluginDir ? ['--plugin-dir', o.pluginDir] : []),
+    ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
     ...(spec.appendSystemPrompt ? ['--append-system-prompt', spec.appendSystemPrompt] : []),
     ...(o.resume ? ['--resume', o.sessionId] : ['--session-id', o.sessionId]),
   ];
 }
+
+/** NAT-SHELL1: the environment a Claude Code session adds for its toolset (the slim env when not full). */
+export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (slim(spec.toolset) ? { ...CLAUDE_SLIM_ENV } : {});
+
+/** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
+export function claudeAllow(spec: SessionSpec): string[] {
+  if (slim(spec.toolset)) return [...claudeToolNames(spec.toolset!), ...claudeEssentialAllow()];
+  return [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools];
+}
+
+/** The MCP servers besides upa a session's mcp.json gets: none for a slim toolset (`--strict-mcp-config` keeps it so). */
+export const claudeMcpServers = (spec: SessionSpec) => (slim(spec.toolset) ? {} : engineToolServers('claude', spec.mcpServers));
 
 /** Claude Code: harness #1 (harness.ts, docs/HARNESSES.md), and the master's. */
 export class Session {
@@ -411,7 +432,7 @@ export class Session {
     const nodeBin = process.execPath;
     const settings = {
       permissions: {
-        allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
+        allow: claudeAllow(spec),
         deny: [...DENY, ...(spec.deny ?? []), ...(isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
@@ -428,14 +449,14 @@ export class Session {
         PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] }],
       },
     };
-    const { mcpJson, settingsJson } = writeClaudeConf(this.dir, engineToolServers('claude', spec.mcpServers), settings);
+    const { mcpJson, settingsJson } = writeClaudeConf(this.dir, claudeMcpServers(spec), settings);
     return crypto
       .createHash('sha256')
       .update(mcpJson)
       .update(settingsJson)
       // The token is in the session's environment, not the file: a new one (the upgrade's) restarts the session.
       .update(crypto.createHash('sha256').update(this.token).digest('hex'))
-      .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir()]))
+      .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir(), spec.toolset ?? null]))
       .digest('hex')
       .slice(0, 16);
   }
@@ -511,6 +532,7 @@ export class Session {
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
+      ...claudeToolsetEnv(spec),
       ...extra,
     };
     const host = getSessionHost();

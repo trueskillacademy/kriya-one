@@ -29,7 +29,9 @@ const apisText = (apis) => apis.map((a) => (a === 'openai' ? 'OpenAI' : a === 'r
 const opened = new Set();
 const busyIds = new Set();
 const modelTests = {}; // model id → { ok, text }
-const draft = { harness: 'opencode', model: '', name: '', effort: 'medium', temperature: '', reasoning: '', workers: true, msg: null };
+const draft = { harness: 'opencode', model: '', name: '', effort: 'medium', temperature: '', reasoning: '', toolset: 'full', toolsetCustom: '', workers: true, msg: null };
+const customOpen = new Set(); // engine ids currently editing a custom toolset list
+const TOOLSET_UNSUPPORTED = new Set(['codex', 'opencode']);
 
 /**
  * ctx: { $m, chosen: () => the assistant's engine ({id, model, effort, service}), defaults: () => workerDefaults,
@@ -151,7 +153,7 @@ export function ossEngines(ctx) {
           icon('chevron-right'), h('span', {}, e.label), h('span', { class: 'muted small eng-who' }, '· open source'))),
         radio(e, where)),
       h('div', { class: 'eng-meta' },
-        h('span', { class: 'eng-chips' }, chip(st.text, tone, { dot: tone === 'ok' }), e.workers ? chip('Use for workers', 'ok', { icon: 'check', title: 'Workers can be spawned on it' }) : chip('not for workers', 'off'), pick === e.id ? chip('not saved yet', 'warn') : null, isAssistant(e) ? chip('the assistant runs on it', 'info') : null, ...kindsOf(e.id).map((k) => chip(`workers: ${k}`, 'info'))),
+        h('span', { class: 'eng-chips' }, chip(st.text, tone, { dot: tone === 'ok' }), e.workers ? chip('Use for workers', 'ok', { icon: 'check', title: 'Workers can be spawned on it' }) : chip('not for workers', 'off'), e.toolset && e.toolset !== 'full' ? (e.toolsetNote ? chip('shell toolset not supported', 'warn', { title: e.toolsetNote }) : chip(`toolset: ${e.toolset === 'shell' ? 'shell' : 'custom'}`, 'info')) : null, pick === e.id ? chip('not saved yet', 'warn') : null, isAssistant(e) ? chip('the assistant runs on it', 'info') : null, ...kindsOf(e.id).map((k) => chip(`workers: ${k}`, 'info'))),
         h('span', { class: 'eng-pair' }, h('span', {}, `${e.harnessLabel}${e.harnessVersion ? ` ${e.harnessVersion}` : ''}`), h('span', { class: 'x', 'aria-label': 'with' }, '×'), h('span', {}, `${e.modelId} @ ${e.host}`))),
       h('span', { class: 'small eng-quota' }, h('b', {}, 'Usage: '), h('span', { class: 'muted' }, `no quota (your model)${m?.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}`)),
       fix,
@@ -191,6 +193,25 @@ export function ossEngines(ctx) {
       parts.push(h('label', {}, 'Temperature', h('select', { name: `temp-${where}-${e.id}`, onchange: (ev) => save({ temperature: ev.target.value === '' ? null : Number(ev.target.value) }) }, h('option', { value: '' }, 'model default'), [0, 0.2, 0.4, 0.7, 1].map((x) => h('option', { value: String(x), selected: e.temperature === x }, String(x))), typeof e.temperature === 'number' && ![0, 0.2, 0.4, 0.7, 1].includes(e.temperature) ? h('option', { value: String(e.temperature), selected: true }, String(e.temperature)) : null)));
       if (takes(e.harness, 'reasoning')) parts.push(h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: `reason-${where}-${e.id}`, onchange: (ev) => save({ reasoning: ev.target.value || null }) }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: e.reasoning === x }, x)))));
     }
+    const tsMode = Array.isArray(e.toolset) || customOpen.has(e.id) ? 'custom' : e.toolset === 'shell' ? 'shell' : 'full';
+    const tsVal = Array.isArray(e.toolset) ? e.toolset.join(', ') : '';
+    const $custom = tsMode === 'custom'
+      ? h('span', { class: 'row', style: 'margin-top:4px' },
+          h('input', { name: `toolset-custom-${where}-${e.id}`, value: tsVal || 'shell', placeholder: 'shell, image, read, edit, write, search, web', 'aria-label': 'Custom tools list', autocomplete: 'off', onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); customOpen.delete(e.id); save({ toolset: ev.target.value }); } } }),
+          button({ label: 'Save', size: 'sm', attrs: fk(`ts-save-${where}-${e.id}`), onClick: (ev) => { const inp = ev.currentTarget.previousElementSibling; customOpen.delete(e.id); save({ toolset: inp?.value ?? '' }); } }))
+      : null;
+    parts.push(h('label', {}, 'Toolset ', h('span', { class: 'muted' }, '(workers)'),
+      h('select', { name: `toolset-${where}-${e.id}`, 'data-toolset': e.id, onchange: (ev) => {
+        const v = ev.target.value;
+        if (v === 'custom') { customOpen.add(e.id); draw(); return; }
+        customOpen.delete(e.id);
+        save({ toolset: v });
+      } },
+      h('option', { value: 'full', selected: tsMode === 'full' }, 'Full (default)'),
+      h('option', { value: 'shell', selected: tsMode === 'shell' }, 'Shell only'),
+      h('option', { value: 'custom', selected: tsMode === 'custom' }, 'Custom list…')),
+      $custom,
+      e.toolsetNote ? h('span', { class: 'small', style: 'color:var(--ts-warning);display:block;margin-top:4px', 'data-toolset-note': e.id }, e.toolsetNote) : null));
     return h('div', { class: 'grid2 align-start' }, parts);
   }
 
@@ -335,7 +356,7 @@ export function ossEngines(ctx) {
     const state = busyIds.has(m.id) ? chip('testing…', 'info') : r ? chip(r.ok ? 'reachable' : 'unreachable', r.ok ? 'ok' : 'down', { dot: r.ok }) : last ? chip(last.ok ? 'reachable' : 'unreachable', last.ok ? 'ok' : 'down', { dot: last.ok }) : chip('not tested', 'off');
     return h('li', { class: 'model', 'data-model': m.id, 'data-down': String(!!(r ? !r.ok : last && !last.ok)) },
       h('div', { class: 'h-top' }, h('b', {}, m.name), m.style ? chip(API[m.style], 'neutral') : chip('API not known: Test it', 'off'), m.apis?.responses === true ? chip('Responses API', 'neutral', { title: 'Codex can use it' }) : null, m.enabled ? null : chip('turned off', 'off'), h('span', { class: 'sp' }), state),
-      h('span', { class: 'm-url' }, `${m.url} · ${m.modelId || 'no model id'}${m.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}${m.hasKey ? ' · key saved' : ''}`),
+      h('span', { class: 'm-url' }, `${m.url} · ${m.modelId || 'no model id'}${m.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}${m.vision === true ? ' · vision' : m.vision === false ? ' · text only' : ''}${m.hasKey ? ' · key saved' : ''}`),
       r ? resultLine(r.ok, r.text) : last && !last.ok && last.error ? resultLine(false, last.error) : null,
       h('div', { class: 'h-acts' },
         button({ label: 'Test', size: 'sm', icon: 'play', busy: busyIds.has(m.id), attrs: fk(`mtest-${m.id}`), onClick: () => testModel(m) }),
@@ -434,6 +455,14 @@ export function ossEngines(ctx) {
       takes(draft.harness, 'temperature') ? h('div', { class: 'grid2 align-start' },
         h('label', {}, 'Temperature ', h('span', { class: 'muted' }, '(empty: the model’s default)'), h('span', { class: 'range-row' }, h('input', { type: 'range', name: 'c-temp', min: '0', max: '1', step: '0.1', value: draft.temperature === '' ? '0.2' : String(draft.temperature), 'aria-label': 'Temperature', oninput: (ev) => ((draft.temperature = ev.target.value), (ev.target.nextElementSibling.value = ev.target.value)) }), h('output', {}, draft.temperature === '' ? '—' : String(draft.temperature)))),
         takes(draft.harness, 'reasoning') && h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: 'c-reason', onchange: set('reasoning') }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: draft.reasoning === x }, x))))) : null,
+      h('div', { class: 'grid2 align-start' },
+        h('label', {}, 'Toolset ', h('span', { class: 'muted' }, '(workers)'),
+          h('select', { name: 'c-toolset', onchange: set('toolset') },
+            h('option', { value: 'full', selected: draft.toolset === 'full' }, 'Full (default)'),
+            h('option', { value: 'shell', selected: draft.toolset === 'shell' }, 'Shell only'),
+            h('option', { value: 'custom', selected: draft.toolset === 'custom' }, 'Custom list…'))),
+        draft.toolset === 'custom' ? h('label', {}, 'Custom tools', h('input', { name: 'c-toolset-custom', value: draft.toolsetCustom, placeholder: 'shell, image, read, edit, write, search, web', autocomplete: 'off', oninput: (ev) => ((draft.toolsetCustom = ev.target.value), (draft.msg = null)) })) : null),
+      draft.toolset !== 'full' && TOOLSET_UNSUPPORTED.has(draft.harness) ? h('p', { class: 'small', style: 'color:var(--ts-warning)' }, `shell toolset not supported on ${H.label}: it runs with its full tools.`) : null,
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'c-workers', checked: draft.workers, onchange: set('workers') }), 'Use for workers (offer it in the worker engine picker)'),
       H.ready ? null : h('p', { class: 'muted small' }, `${H.label} isn’t installed yet: the engine is created now and shows “harness not installed” with a Download button until it is.`),
       draft.harness !== 'claude' ? h('p', { class: 'muted small' }, `${H.label} engines run workers (the assistant itself runs on Claude Code engines). They get the code graph (gortex) as an MCP server.`) : null,
@@ -442,7 +471,8 @@ export function ossEngines(ctx) {
   }
 
   async function createEngine() {
-    const body = { harness: draft.harness, model: draft.model, name: draft.name.trim(), workers: draft.workers, ...(takes(draft.harness, 'temperature') ? { temperature: draft.temperature === '' ? null : Number(draft.temperature), ...(takes(draft.harness, 'reasoning') ? { reasoning: draft.reasoning || null } : {}) } : { effort: draft.effort }) };
+    const ts = draft.toolset === 'custom' ? draft.toolsetCustom.trim() : draft.toolset;
+    const body = { harness: draft.harness, model: draft.model, name: draft.name.trim(), workers: draft.workers, ...(ts && ts !== 'full' ? { toolset: ts } : {}), ...(takes(draft.harness, 'temperature') ? { temperature: draft.temperature === '' ? null : Number(draft.temperature), ...(takes(draft.harness, 'reasoning') ? { reasoning: draft.reasoning || null } : {}) } : { effort: draft.effort }) };
     try {
       const r = await api('/api/one/oss/engines', body);
       O = { ...O, ...r };

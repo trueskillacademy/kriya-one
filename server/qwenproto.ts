@@ -1,5 +1,6 @@
 import type { CodexEvent, Followed } from './codexproto.ts';
 import { KEY_ENV, mcpServers, type McpSpec } from './piproto.ts';
+import { ESSENTIALS, qwenToolNames, slim, type Resolved } from './toolset.ts';
 
 // Qwen Code's side of the harness layer (EN1, docs/HARNESSES.md): its settings, the argv of one turn and the reading
 // of its stream-json events. Qwen Code (QwenLM/qwen-code, Apache-2.0; npm @qwen-code/qwen-code, LICENSE in the
@@ -21,6 +22,9 @@ import { KEY_ENV, mcpServers, type McpSpec } from './piproto.ts';
 //                       usage statistics off. ${VAR} in it is expanded (not in --mcp-config files: so not that).
 //   QWEN_HOME/QWEN.md   the worker's rules (its global context file; --append-system-prompt takes text, not a file).
 //   OPENAI_API_KEY      the endpoint's key, from KRIYA_ENGINE_KEY (env only).
+//   NAT-SHELL1 (toolset.ts): a non-full toolset is `tools.core` in settings.json (the core-tool allow-list, which
+//                       `argv.coreTools || settings.tools.core` reads; MCP tools aren't core tools) and only upa in
+//                       mcpServers with `includeTools` = its essentials. Settings only, so Kriya Host's Qwen gets it too.
 
 /** The pinned release (bump per Kriya One release; engineinstall.ts installs exactly this). */
 export const QWEN_VERSION = '0.29.4';
@@ -45,6 +49,8 @@ export interface QwenConfig {
   upa?: { url: string; tokenEnv: string } | null;
   tools?: Record<string, McpSpec>;
   temperature?: number | null;
+  /** NAT-SHELL1: the worker's toolset (absent or full: every core tool and MCP server, as before). */
+  toolset?: Resolved | null;
 }
 
 /** QWEN_HOME/settings.json for one worker or test (no key in it). */
@@ -56,7 +62,8 @@ export function qwenSettings(c: QwenConfig): Record<string, unknown> {
     ...(typeof c.temperature === 'number' ? { model: { generationConfig: { samplingParams: { temperature: c.temperature } } } } : {}),
     // An HTTP server is `httpUrl` here (Streamable HTTP, as Kriya's /mcp and Kriya Host's /hw/mcp speak): Qwen Code takes
     // `url` for SSE (its MCP client, from Gemini CLI), and upa would not connect.
-    mcpServers: Object.fromEntries(Object.entries(mcpServers(c, () => ({ trust: true, alwaysLoadTools: true }))).map(([k, v]) => {
+    ...(slim(c.toolset) ? { tools: { core: qwenToolNames(c.toolset!) } } : {}),
+    mcpServers: Object.fromEntries(Object.entries(slim(c.toolset) ? mcpServers({ upa: c.upa }, () => ({ trust: true, alwaysLoadTools: true, includeTools: [...ESSENTIALS] })) : mcpServers(c, () => ({ trust: true, alwaysLoadTools: true }))).map(([k, v]) => {
       const { url, ...rest } = v as Record<string, unknown>;
       return [k, typeof url === 'string' ? { httpUrl: url, ...rest } : v];
     })),

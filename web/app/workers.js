@@ -490,6 +490,7 @@ function headSection(e, w) {
     ['Model', '', `${host ? w.model || 'default model' : modelOf(w)} · effort ${w.effort}`],
     ['Folder', '', host ? `${w.folder} (on the host)${w.extraDirs?.length ? ` · also ${w.extraDirs.join(', ')}` : ''}` : w.folder],
     host ? (w.allow?.length ? ['Also allowed', '', w.allow.join(', ')] : null) : ['Tools', '', (w.tools ?? []).join(', ') || '—'],
+    w.toolsShown ? ['Tools the model got', '', w.toolsShown] : null,
     ['Cost', 'usage', usageOf(w)],
     ['Attach', 'attach-cmd', w.attach ?? ''],
   ].filter(Boolean);

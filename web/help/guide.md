@@ -405,7 +405,8 @@ assistant decides. When one finishes, its result arrives in the chat.
 
 ⋯ → **Workers** (the badge counts the running ones) lists them, newest first. Open one to see:
 
-- its status, the engine and model it runs on, and its cost,
+- its status, the engine and model it runs on, **Tools the model got** (full tools, or a slim toolset such as shell
+  only), and its cost,
 - its **task**, how it should work and how it must check its work (formatted as written: bold, lists, code and
   links, which open in a new tab; a long brief is folded until you click **Show the whole brief**),
 - its **progress** notes and a live view of its session (**Screen**),
@@ -447,7 +448,10 @@ Workers normally run on the assistant's engine. Ask for a worker on your local m
 (see [AI engines & models](#ai-engines-and-models)).
 
 A worker gets only the tools its kind of job needs (Settings → AI engines & models → Signed-in engines → **Workers use
-by default** → **Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a
+by default** → **Tools workers get**). You can also set an engine's **Toolset** (or ask the assistant to start one
+worker with `toolset: "shell"`): **Shell only** gives the model just a shell, one image viewer when the model sees
+images, and Kriya's progress / ask / finish tools (supported on Claude Code, Pi and Qwen Code; Codex, Antigravity and
+OpenCode show "shell toolset not supported" and keep their full tools). When a worker takes a browser screenshot it gets the picture directly and a
 copy in its own folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers. With
 **Web DevTools** on, a worker building a web page checks it in Web DevTools' clean test browser (console, network,
 screenshots); the web browser, which has your logins, is for real sites.
@@ -510,10 +514,12 @@ Advanced only (in Express: Your assistant → Its AI brain, and Sign-ins).
   **Local model** (your own model server; no sign-in), each with its sign-in state and usage. Each row has **Sign
   in**, or **Sign out** once it is signed in (it asks first; if a sign-in is left behind, the engine's box offers
   **Force sign out**). Mark the one the assistant runs on **Default** and press **Use this engine**: Kriya One
-  restarts onto it and the conversation is kept. Open an engine for its model and effort (for the default engine, the
-  assistant's; for the others, what workers get there). Sign-in happens with the engine itself; Kriya never sees your
+  restarts onto it and the conversation is kept. Open an engine for its model, effort and **Worker toolset** (**Full**,
+  **Shell only**, or a **Custom list**; for the default engine, model and effort are the assistant's while Worker toolset
+  applies to its workers). Sign-in happens with the engine itself; Kriya never sees your
   password or token. **Check again** asks every engine again. The **Open source** tab makes engines from a harness
-  (Claude Code, Codex, OpenCode, Pi, Qwen Code) and a model of yours. The **Workers use by default** tab picks an
+  (Claude Code, Codex, OpenCode, Pi, Qwen Code) and a model of yours (each engine also has a **Toolset** setting, and
+  Pi uses your model endpoint's probed context window automatically). The **Workers use by default** tab picks an
   engine, a model and an effort per kind of task (the effort list shows what that engine supports; "Engine default"
   leaves it to the engine), and **Tools workers get**: the tools a worker of each kind gets when the assistant doesn't
   name them (built in: coding gets the web browser and file search, plus the code graph and Web DevTools where they

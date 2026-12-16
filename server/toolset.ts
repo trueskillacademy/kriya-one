@@ -1,0 +1,159 @@
+// NAT-SHELL1 (0.5.4): a worker's toolset, the tools its model is given (docs/HARNESSES.md "Shell-only toolset").
+//   full    what every harness gives today (the default).
+//   shell   only a shell, ONE image-viewing tool when the model sees images (the service's probed `vision`; off for
+//           text-only models), and Kriya's worker essentials (progress / finish / ask_master): nothing else in the
+//           model's tool list. File, web, skill, subagent and MCP tools are reached through the shell or left out.
+//   custom  a list of Kriya's generic tool names (TOOL_NAMES), mapped per harness, plus the essentials.
+// Set per engine (Settings → Assistant → Engines: an open-source engine, or Claude Code's own card) and per worker
+// (`spawn_worker({…, toolset: "shell"})`, `spawn_host_worker` too), stored with the worker, shown on its card.
+// Only harnesses whose CLI takes a tool allow-list honour it (SHELL_SUPPORT); the others run with their full tools
+// and say so plainly ("shell toolset not supported"). Pure: no I/O, so every side (container, hosts) can use it.
+
+export type Toolset = 'full' | 'shell' | string[];
+/** Kriya's generic tool names for a custom list (each harness maps them to its own tools). */
+export const TOOL_NAMES = ['shell', 'image', 'read', 'edit', 'write', 'search', 'web'] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+/** Kriya's worker essentials: the only upa tools a non-full toolset declares to the model. */
+export const ESSENTIALS = ['progress', 'finish', 'ask_master'] as const;
+
+/**
+ * INTEGRATOR HOOK (NAT-SHELL1 × the kriya-tool workstream): when `kriya-tool` lands, set this to the one line that tells
+ * a shell-only worker how to reach Kriya's other tools from its shell (e.g. "Kriya's other tools: run `kriya-tool
+ * --help`."). Empty: the line is left out of the worker rules (shellRulesLine).
+ */
+export const KRIYA_TOOL_HINT = '';
+
+type Harness = 'claude' | 'local' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
+const LABEL: Record<Harness, string> = { claude: 'Claude Code', local: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
+
+/**
+ * Which harnesses honour a toolset (checked against the pinned CLIs, 16 Dec 2026):
+ *   claude/local  `--tools <list>` (Claude Code 2.1.322 and 2.1.348 `claude --help`).
+ *   pi            `--tools <list>` (pi 1.8.0 `pi --help`, docs/cli.md#tool-options) and `defaultTools` in settings.json.
+ *   qwen          `tools.core` in settings.json (Qwen Code 0.29.4: the core-tool allow-list; `--core-tools` too).
+ *   codex         no allow-list (0.166: built-ins are toggled one by one by feature flags): not supported.
+ *   agy           no tool flag or setting (`agy --help` 1.5.x): not supported.
+ *   opencode      V2 (2.4.5) has permission rules but no tool allow-list for `run`: not supported.
+ */
+export const SHELL_SUPPORT: Record<Harness, boolean> = { claude: true, local: true, pi: true, qwen: true, codex: false, agy: false, opencode: false };
+export const NOT_SUPPORTED = 'shell toolset not supported';
+
+export class ToolsetError extends Error {
+  status = 400;
+}
+
+/**
+ * A toolset as given (spawn_worker, the engine settings, a saved record): 'full' | 'shell' | a list (an array, or a
+ * comma/space separated string of TOOL_NAMES). undefined / null / '' → undefined (not set: the engine's, else full).
+ */
+export function parseToolset(v: unknown): Toolset | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (v === 'full' || v === 'shell') return v;
+  const list = Array.isArray(v) ? v.map((x) => String(x).trim().toLowerCase()) : typeof v === 'string' ? v.split(/[\s,]+/).map((x) => x.trim().toLowerCase()) : null;
+  if (!list) throw new ToolsetError('toolset is "full", "shell" or a list of tools');
+  const items = [...new Set(list.filter(Boolean))];
+  if (items.length === 1 && (items[0] === 'full' || items[0] === 'shell')) return items[0] as 'full' | 'shell';
+  const bad = items.filter((x) => !(TOOL_NAMES as readonly string[]).includes(x));
+  if (bad.length) throw new ToolsetError(`toolset: unknown tool ${bad.map((b) => `"${b}"`).join(', ')}: the tools are ${TOOL_NAMES.join(', ')} (or "full", "shell")`);
+  if (!items.length) throw new ToolsetError(`toolset: name at least one of ${TOOL_NAMES.join(', ')} (or "full", "shell")`);
+  return TOOL_NAMES.filter((t) => items.includes(t));
+}
+
+/** A saved toolset read back leniently (a bad one is full, never a throw at start-up). */
+export function savedToolset(v: unknown): Toolset | undefined {
+  try {
+    return parseToolset(v);
+  } catch {
+    return undefined;
+  }
+}
+
+export const toolsetText = (t: Toolset | undefined) => (!t || t === 'full' ? 'full' : t === 'shell' ? 'shell' : t.join(', '));
+
+/** What a worker runs with, worked out once (stored nowhere: from the toolset, the harness and the model's vision). */
+export type Resolved = {
+  /** What was asked for. */
+  asked: 'full' | 'shell' | 'custom';
+  /** What the harness runs with: an unsupported harness falls back to full. */
+  mode: 'full' | 'shell' | 'custom';
+  /** The generic tools given (empty for full: the harness's own set). */
+  tools: ToolName[];
+  vision: boolean;
+  /** "shell toolset not supported on Codex: full tools", when it fell back. */
+  note?: string;
+};
+
+export const FULL: Resolved = { asked: 'full', mode: 'full', tools: [], vision: false };
+
+export function resolveToolset(t: Toolset | undefined, harness: string | undefined, vision: boolean): Resolved {
+  const h = ((harness as Harness) in LABEL ? harness : 'claude') as Harness;
+  if (!t || t === 'full') return { ...FULL, vision };
+  const asked = t === 'shell' ? 'shell' : 'custom';
+  if (!SHELL_SUPPORT[h]) return { asked, mode: 'full', tools: [], vision, note: `${NOT_SUPPORTED} on ${LABEL[h]}: it runs with its full tools` };
+  // The image tool only for a model that sees images; a text-only model gets none (its bytes would be noise).
+  const tools: ToolName[] = t === 'shell' ? ['shell', ...(vision ? (['image'] as ToolName[]) : [])] : t.filter((x): x is ToolName => (TOOL_NAMES as readonly string[]).includes(x) && (x !== 'image' || vision));
+  return { asked, mode: asked, tools, vision };
+}
+
+/** Not full: the model gets only the essentials of Kriya's tools, and none of the worker's other MCP servers. */
+export const slim = (r: Resolved | null | undefined) => !!r && r.mode !== 'full';
+
+// ---------------------------------------------------------------- per harness
+
+/** Claude Code's built-in tool names for the generic ones (Read is the image viewer: it shows image files). */
+const CLAUDE: Record<ToolName, string[]> = { shell: ['Bash'], image: ['Read'], read: ['Read'], edit: ['Edit'], write: ['Write'], search: ['Glob', 'Grep'], web: ['WebFetch', 'WebSearch'] };
+const PI: Record<ToolName, string[]> = { shell: ['bash'], image: ['read'], read: ['read'], edit: ['edit'], write: ['write'], search: ['grep', 'find', 'ls'], web: [] };
+const QWEN: Record<ToolName, string[]> = { shell: ['run_shell_command'], image: ['read_file'], read: ['read_file'], edit: ['edit'], write: ['write_file'], search: ['grep_search', 'glob', 'list_directory'], web: ['web_fetch', 'web_search'] };
+const names = (m: Record<ToolName, string[]>, r: Resolved) => [...new Set(r.tools.flatMap((t) => m[t]))];
+
+export const claudeToolNames = (r: Resolved) => names(CLAUDE, r);
+export const piToolNames = (r: Resolved) => names(PI, r);
+export const qwenToolNames = (r: Resolved) => names(QWEN, r);
+
+/** Claude Code's `--tools` value: "Bash" or "Bash,Read" for shell. null: full (no flag). */
+export const claudeToolsArg = (r: Resolved): string | null => (slim(r) ? claudeToolNames(r).join(',') : null);
+
+/**
+ * The environment of a Claude Code worker on a non-full toolset (each checked in Claude Code 2.1.322 and 2.1.348: the
+ * names are in the binary, and in the docs' environment-variables page):
+ *   CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1        the short system prompt and tool descriptions.
+ *   CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1      no bundled skills or workflows in the model's context.
+ *   CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1 no Explore / Plan subagents.
+ *   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1          no CLAUDE.md auto-discovery (the worker rules come by --append-system-prompt).
+ * Not `--bare`: it reads only ANTHROPIC_API_KEY / apiKeyHelper, so a subscription (OAuth) sign-in would stop working.
+ */
+export const CLAUDE_SLIM_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: '1',
+  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
+  CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: '1',
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+};
+
+/** Claude Code permission rules for the essentials (the upa server lists only those for such a worker anyway). */
+export const claudeEssentialAllow = () => ESSENTIALS.map((e) => `mcp__upa__${e}`);
+
+/** Pi's `--tools` entries (the essentials of upa named, which keeps only them of the MCP tools: docs/cli.md#mcp-tools). */
+export const piToolsArg = (r: Resolved): string | null => (slim(r) ? [...piToolNames(r), ...ESSENTIALS.map((e) => `mcp__upa__${e}`)].join(',') : null);
+
+// ---------------------------------------------------------------- what the card and the rules say
+
+const SHOWN: Record<ToolName, string> = { shell: 'shell', image: 'image viewer', read: 'file reader', edit: 'file editor', write: 'file writer', search: 'file search', web: 'web' };
+
+/** The card's "Tools the model got": e.g. "shell only: Bash, Read (images) + Kriya: progress, finish, ask_master". */
+export function toolsShown(r: Resolved, harness: string | undefined): string {
+  const h = ((harness as Harness) in LABEL ? harness : 'claude') as Harness;
+  if (r.mode === 'full') return r.note ? `full (${r.note})` : `full: ${LABEL[h]}'s own tools and the worker's tools`;
+  const per = h === 'pi' ? PI : h === 'qwen' ? QWEN : CLAUDE;
+  const list = r.tools.map((t) => `${SHOWN[t]} (${per[t].join(', ') || 'none in this harness'})`).join(', ');
+  return `${r.mode === 'shell' ? 'shell only' : 'custom'}: ${list} + Kriya: ${ESSENTIALS.join(', ')}${r.mode === 'shell' && !r.vision ? ' (no image viewer: the model reads text only)' : ''}`;
+}
+
+/** One short line for the worker rules when its toolset is not full (empty for full). */
+export function shellRulesLine(r: Resolved | null | undefined): string {
+  if (!slim(r)) return '';
+  const img = r!.tools.includes('image') ? ' and one tool that views images' : '';
+  const base = r!.mode === 'shell'
+    ? `Toolset: shell only. You have a shell${img} plus Kriya's progress, finish and ask_master; do everything else (read, write, search, fetch) with shell commands.`
+    : `Toolset: ${r!.tools.join(', ')} plus Kriya's progress, finish and ask_master; do the rest with what you have.`;
+  return KRIYA_TOOL_HINT ? `${base} ${KRIYA_TOOL_HINT}` : base;
+}

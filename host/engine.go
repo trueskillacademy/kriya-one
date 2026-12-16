@@ -27,6 +27,7 @@ import (
 
 var (
 	reThread     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	rePiTools    = regexp.MustCompile(`^[A-Za-z0-9_,]{1,256}$`)
 	reEngModel   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/()+\[\]-]{0,79}$`)
 	reHWToken    = regexp.MustCompile(`^[A-Za-z0-9_-]{20,128}$`)
 	reAgyRule    = regexp.MustCompile(`^agy/\.gemini/config/rules/kriya-\d{1,2}\.md$`)
@@ -179,6 +180,10 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	if effort != "" && !engineEffort[effort] {
 		return nil, fmt.Errorf("bad effort %q", effort)
 	}
+	piTools := sArg(a, "tools")
+	if piTools != "" && (eng != "pi" || !rePiTools.MatchString(piTools)) {
+		return nil, errors.New("bad tools list")
+	}
 	token := sArg(a, "token")
 	if !reHWToken.MatchString(token) {
 		return nil, errors.New("bad worker token")
@@ -297,7 +302,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 			// Not the machine user's own ~/.claude or the project's opencode.json: the worker's config and rules only.
 			"OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "HW_TOKEN="+token, "KRIYA_ENGINE_KEY="+ep.Key)
 	case "pi", "qwen":
-		argv, extra, err := headlessTurn(eng, dir, thread, token, ep)
+		argv, extra, err := headlessTurn(eng, dir, thread, token, ep, piTools)
 		if err != nil {
 			return nil, err
 		}

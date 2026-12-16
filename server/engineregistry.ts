@@ -10,6 +10,7 @@ import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { installedOf, listTools } from './tools.ts';
+import { parseToolset, savedToolset, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
 // Kriya One's engine registry (0.4.5, N2b/N2/N2c/N2d/N9): what is installed and signed in INSIDE the container (Claude
@@ -47,8 +48,8 @@ export const KIND_TOOLS: Record<TaskKind, string[]> = {
 /** Tools that reach the user's own accounts and devices: never a default, only by name. */
 export const BY_NAME_ONLY = ['gmail', 'android-device', 'desktop'];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-/** What a worker on an engine runs with when the master names no model or effort (Settings → Engines, an engine opened). */
-export type EngineDefault = { model: string; effort: string };
+/** What a worker on an engine runs with when the master names no model, effort or toolset (Settings → Engines, an engine opened). */
+export type EngineDefault = { model: string; effort: string; toolset?: Toolset };
 export type Quota = { line: string; leftPct: number | null; resetsAt: string | null };
 export type EngineRecord = {
   id: EngineId;
@@ -131,7 +132,9 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
     if (!engines.isEngine(id) || !v || typeof v !== 'object') continue;
     const model = typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) && id !== 'local' ? v.model : '';
     const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : '';
-    if (model || effort) ed[id] = { model, effort };
+    const t = savedToolset(v.toolset);
+    const toolset = t && t !== 'full' ? t : undefined;
+    if (model || effort || toolset) ed[id] = { model, effort, ...(toolset ? { toolset } : {}) };
   }
   const wt: Partial<Record<TaskKind, string[]>> = {};
   for (const k of TASK_KINDS) {
@@ -201,15 +204,30 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
     }
   }
   if (b.engineDefaults !== undefined) {
-    if (!b.engineDefaults || typeof b.engineDefaults !== 'object') throw new RegistryError('engineDefaults is { claude|codex|agy|local: { model, effort } | null }');
+    if (!b.engineDefaults || typeof b.engineDefaults !== 'object') throw new RegistryError('engineDefaults is { claude|codex|agy|local: { model, effort, toolset? } | null }');
     for (const [id, v] of Object.entries(b.engineDefaults as Record<string, unknown>)) {
       if (!engines.isEngine(id)) throw new RegistryError('the engine is claude, codex, agy or local');
-      const model = id === 'local' ? '' : String((v as any)?.model ?? '').trim();
-      const effort = String((v as any)?.effort ?? '').trim();
+      if (v === null) {
+        delete next.engineDefaults[id];
+        continue;
+      }
+      const prev = next.engineDefaults[id];
+      const o = (v ?? {}) as Record<string, unknown>;
+      const model = id === 'local' ? '' : o.model !== undefined ? String(o.model ?? '').trim() : (prev?.model ?? '');
+      const effort = o.effort !== undefined ? String(o.effort ?? '').trim() : (prev?.effort ?? '');
+      let toolset = prev?.toolset;
+      if (o.toolset !== undefined) {
+        try {
+          const parsed = parseToolset(o.toolset);
+          toolset = parsed && parsed !== 'full' ? parsed : undefined;
+        } catch (e) {
+          throw new RegistryError((e as ToolsetError).message);
+        }
+      }
       if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
       if (effort && !EFFORTS.includes(effort)) throw new RegistryError(`effort is one of ${EFFORTS.join(', ')}`);
-      if (v === null || (!model && !effort)) delete next.engineDefaults[id];
-      else next.engineDefaults[id] = { model, effort };
+      if (!model && !effort && !toolset) delete next.engineDefaults[id];
+      else next.engineDefaults[id] = { model, effort, ...(toolset ? { toolset } : {}) };
     }
   }
   // JAIL3 (c): { kind: [tool slugs] | null } (null: back to the built-in list). A slug not installed is kept (it may be
@@ -529,7 +547,12 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
   const defLabel = (e: string) => (engines.isEngine(e) ? engines.LABEL[e] : oss.get(e) ? `${oss.labelOf(oss.get(e)!)} (\`engine: "${e}"\`)` : e);
   const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${defLabel(conf.workerDefaults[k]!.engine)}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}${conf.workerDefaults[k]!.effort ? ` (effort ${conf.workerDefaults[k]!.effort})` : ''}`);
   const ossLines = oss.enabled() ? oss.section() : '';
-  const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][]).filter(([id]) => id !== running.id).map(([id, d]) => `${engines.LABEL[id]} → ${[d.model ? `\`${d.model}\`` : null, d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(', ')}`);
+  const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][])
+    .map(([id, d]) => {
+      const bits = [id !== running.id && d.model ? `\`${d.model}\`` : null, id !== running.id && d.effort ? `effort ${d.effort}` : null, d.toolset ? `toolset ${toolsetText(d.toolset)}` : null].filter(Boolean);
+      return bits.length ? `${engines.LABEL[id]} → ${bits.join(', ')}` : null;
+    })
+    .filter(Boolean);
   const machines = machineEngines();
   const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${machineEngineState(e)}`).join(', ') : 'no engine reported yet'}`);
   const signed = records.filter((r) => r.signedIn === true && r.available).map((r) => r.label);
@@ -604,11 +627,11 @@ registerOneSetting({
 registerOneSetting({
   key: 'engines.engineDefaults',
   category: 'assistant',
-  title: 'The model and effort workers get on each engine when none is named',
-  shape: '{ claude|codex|agy|local: { model, effort: "low"|"medium"|"high"|"xhigh"|"max"|"" } | null } (local: effort only)',
+  title: 'The model, effort and toolset workers get on each engine when none is named',
+  shape: '{ claude|codex|agy|local: { model, effort: "low"|"medium"|"high"|"xhigh"|"max"|"", toolset?: "full"|"shell"|[tools] } | null } (local: effort and toolset only)',
   approval: 'ask',
   get: () => (deps ? conf.engineDefaults : undefined),
-  set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model or effort is given' }),
+  set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model, effort or toolset is given' }),
 });
 registerOneSetting({
   key: 'assistant.autoCompactPct',

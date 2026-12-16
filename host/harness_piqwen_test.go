@@ -138,6 +138,21 @@ func TestEnginePiAndQwenTurns(t *testing.T) {
 	if code != "0" || !strings.Contains(ev, "-na --session-id 019a-uuid-1") {
 		t.Fatalf("exit %q events %s", code, ev)
 	}
+	// NAT-SHELL1: Pi shell-only toolset passes --tools <list> -ns -nc; bad chars rejected.
+	ev, code, _ = turn(t, c, map[string]any{"job": "hwpi1", "engine": "pi", "folder": folder, "prompt": "slim", "token": testToken, "endpoint": ep, "tools": "bash,mcp__upa__progress,mcp__upa__finish,mcp__upa__ask_master"})
+	if code != "0" || !strings.Contains(ev, "-na --tools bash,mcp__upa__progress,mcp__upa__finish,mcp__upa__ask_master -ns -nc") {
+		t.Fatalf("slim pi exit %q events %s", code, ev)
+	}
+	bBad, _ := json.Marshal(map[string]any{"job": "hwpi1", "engine": "pi", "folder": folder, "prompt": "x", "token": testToken, "endpoint": ep, "tools": "bash;rm -rf /"})
+	if _, err := dispatch(c, "engine", bBad); err == nil {
+		t.Fatal("bad tools accepted")
+	}
+	// NAT-SHELL1: Claude slim env vars allowed through opStart envArg.
+	for _, k := range []string{"CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"} {
+		if !reEnvKey.MatchString(k) {
+			t.Errorf("reEnvKey rejected %s", k)
+		}
+	}
 
 	qFiles := []any{map[string]any{"name": "qwen/settings.json", "content": `{"mcpServers":{}}`}, map[string]any{"name": "qwen/QWEN.md", "content": "rules"}}
 	ev, code, _ = turn(t, c, map[string]any{"job": "hwqw1", "engine": "qwen", "folder": folder, "prompt": "hello qwen", "threadId": "5cc25f42-d471", "token": testToken, "files": qFiles, "endpoint": ep})

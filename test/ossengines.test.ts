@@ -165,6 +165,37 @@ test('the runtime a worker gets: the endpoint as each client wants it, the key o
   assert.equal(oss.hostEngine('nope·nothing'), null);
 });
 
+test('NAT-SHELL1: an engine keeps its toolset (full by default), the view says which harnesses honour it, the runtime its vision and context', () => {
+  const id = 'codex·inkling-2-mini';
+  assert.equal(oss.get(id)!.toolset, undefined, 'full by default (nothing stored)');
+  assert.equal(oss.engineView(oss.get(id)!).toolset, 'full');
+  oss.update(id, { toolset: 'shell' });
+  assert.equal(oss.get(id)!.toolset, 'shell');
+  // Codex has no tool allow-list: stored, but the view says plainly that it runs with its full tools.
+  assert.match(oss.engineView(oss.get(id)!).toolsetNote!, /shell toolset not supported on Codex/);
+  assert.equal(files.get('oss-engines.json') && (files.get('oss-engines.json') as any).engines.find((e: any) => e.id === id).toolset, 'shell', 'persisted');
+  oss.update(id, { toolset: 'full' });
+  assert.equal(oss.get(id)!.toolset, undefined, 'full stores nothing');
+  assert.throws(() => oss.update(id, { toolset: ['shell', 'browser'] }), /unknown tool "browser"/);
+  const k = oss.create({ harness: 'claude', model: inkling, toolset: 'shell', name: 'Claude Code · Inkling (shell)' });
+  assert.equal(k.toolset, 'shell');
+  assert.equal(oss.engineView(k).toolsetNote, null, 'Claude Code honours it');
+  assert.equal(oss.engineView(k).toolsetSupported, true);
+  // The same harness × model with only another toolset is a variant (it needed a name above), never a twin.
+  assert.ok(oss.list().some((e) => e.id === k.id));
+  // What its workers get: the service's vision (unknown: no) and context.
+  const r = oss.runtime(k.id);
+  assert.equal(r.vision, false);
+  svc.get(inkling)!.vision = true;
+  assert.equal(oss.runtime(k.id).vision, true);
+  assert.equal(oss.modelView(svc.get(inkling)!).vision, true);
+  assert.equal(oss.hostEngine(k.id)!.endpoint.context, 262144, 'NAT-PI1: the probed context travels to a joined machine');
+  assert.equal(oss.hostEngine(k.id)!.toolset, 'shell');
+  assert.equal(oss.hostEngine(k.id)!.endpoint.vision, true);
+  oss.remove(k.id);
+  delete svc.get(inkling)!.vision;
+});
+
 test("OpenCode's opencode.json (V2 keys, 0.4.12): the endpoint, the model's settings, upa and gortex as MCP servers, no key in it", () => {
   const c = proto.opencodeConfig({ baseUrl: 'http://192.0.2.20:8888/v1', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 262144, temperature: 0.2, instructions: '/s/AGENTS.md', upaUrl: 'http://127.0.0.1:8080/mcp', tools: { 'code-graph': { type: 'stdio', command: 'sh', args: ['/t/run.sh'], env: { HOME: '/g' } }, 'bad name;': { command: 'x' } } }) as any;
   // OpenCode 2 reads V1 keys (provider, npm, options, permission, small_model, autoupdate, mcp.<name>.enabled) by

@@ -6,9 +6,11 @@ import * as canvas from './canvas.ts';
 import { config, paths } from './config.ts';
 import { bus } from './bus.ts';
 import { agyRunEffort } from './agyproto.ts';
+import { engineDefault } from './engineregistry.ts';
 import { enqueue } from './inbox.ts';
 import { atomicWrite, store, type HostWorkerSpec } from './store.ts';
 import { readSecrets } from './tools.ts';
+import { parseToolset, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 import { redactor, redactResult } from './workertranscript.ts';
 
 // Host workers (agent side): Claude Code (or Codex, Antigravity) sessions and task jobs run on machines joined to this
@@ -56,6 +58,8 @@ export interface SpawnHostArgs {
   harness?: 'claude' | 'codex' | 'agy' | 'local';
   // EN1: an engine (harness × model endpoint) by its id, instead of harness + model.
   engine?: string;
+  // NAT-SHELL1 (0.5.4): "full" | "shell" | custom list of generic tool names; overrides the engine's toolset.
+  toolset?: Toolset | string;
   kind?: 'claude' | 'task';
   script?: string;
   timeout_s?: number;
@@ -118,6 +122,7 @@ function approvalText(s: HostWorkerSpec) {
     `Machine: ${on ?? 'master (this host)'}`,
     `Folder: ${s.folder}${s.extra_dirs.length ? ` (also ${s.extra_dirs.join(', ')})` : ''}${isOne() ? ' (copied there and back)' : ''}`,
     s.engine ? `Engine: ${s.engine} (its harness on its model endpoint)` : `Model: ${s.model || (s.harness === 'local' ? 'the local model' : s.harness === 'agy' ? 'Antigravity default' : 'Codex default')} · effort ${s.harness === 'agy' ? agyRunEffort(s.model, s.effort) : s.effort}`,
+    ...(s.toolset && s.toolset !== 'full' ? [`Toolset: ${toolsetText(s.toolset)}`] : []),
   ];
   if (lifted.length) lines.push(`ALSO ALLOWED: ${lifted.join(', ')}`);
   lines.push(...folderAsks(s));
@@ -168,6 +173,14 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
   const folder = path.posix.normalize((a.folder ?? '').trim() || (isOne() ? `/shared/host-jobs/${name}` : ''));
   if (!path.posix.isAbsolute(folder) || folder === '/') throw new HostWorkerError('folder is required: an absolute path on the host, e.g. a project folder under ~/projects');
   const target = (a.target ?? '').trim() || (await defaultTarget());
+  let parsedToolset: Toolset | undefined;
+  try {
+    parsedToolset = parseToolset(a.toolset);
+  } catch (e) {
+    throw new HostWorkerError((e as ToolsetError).message);
+  }
+  // NAT-SHELL1: for built-in harnesses (no open-source engine), inherit the engine card's toolset when not set on the brief.
+  const effToolset = parsedToolset !== undefined ? (parsedToolset === 'full' ? 'full' : parsedToolset) : !a.engine ? engineDefault(a.harness ?? 'claude')?.toolset : undefined;
   const spec: HostWorkerSpec = {
     name,
     task: a.task.trim(),
@@ -181,6 +194,7 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
     allow: [...new Set(a.allow ?? [])],
     ...(target !== 'master' ? { target } : {}),
     ...(a.engine ? { engine: a.engine.trim() } : a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? { harness: a.harness } : {}),
+    ...(effToolset ? { toolset: effToolset } : {}),
     ...askArg(a),
   };
   // Straight to the launchpad: it starts the worker unless the user's settings want an approval for this brief.

@@ -7,6 +7,7 @@ import { GORTEX_TOOLS } from '../onecodetools.ts';
 import { codexFiles, RULES as CODEX_RULES, type CodexHostWorker, type HostTurn } from './codexhost.ts';
 import * as pi from '../piproto.ts';
 import * as qwen from '../qwenproto.ts';
+import { piToolsArg, shellRulesLine, type Resolved } from '../toolset.ts';
 
 // Codex and Antigravity host workers on a machine joined with Kriya Host (Kriya One 0.4.7, N10). The same turns as on
 // the launchpad's own host (codexhost.ts, agyhost.ts): the same files (codexFiles / agyFiles, its MCP server being
@@ -19,7 +20,7 @@ import * as qwen from '../qwenproto.ts';
 export type Engine = 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 
 /** A worker on an engine; EN1: on a model endpoint (Codex, OpenCode) instead of the engine's own account. */
-export type EngineWorker = CodexHostWorker & { endpoint?: Endpoint };
+export type EngineWorker = CodexHostWorker & { endpoint?: Endpoint; toolset?: Resolved | null };
 
 /** Codex on a model endpoint (EN1): config.toml's provider "kriya", its key from KRIYA_ENGINE_KEY (env only). */
 export function codexEndpointToml(e: Endpoint): string {
@@ -54,10 +55,12 @@ export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, 
     if (!e) throw new Error(`${NAME[engine]} runs on a model endpoint: the worker has none`);
     const tools: Record<string, Record<string, unknown>> = gx ? { 'code-graph': { command: gx.command, args: gx.args, ...(Object.keys(gx.env).length ? { env: gx.env } : {}) } } : {};
     const upa = { url: reportUrl, tokenEnv: 'HW_TOKEN' };
-    const rules = agentsMd(CODEX_RULES.replace('a Codex session', `a ${NAME[engine]} session`), PROTOCOL);
-    if (engine === 'qwen') return [{ name: 'qwen/settings.json', content: JSON.stringify(qwen.qwenSettings({ upa, tools }), null, 2) }, { name: 'qwen/QWEN.md', content: rules }];
+    const tsLine = shellRulesLine(w.toolset);
+    const baseRules = CODEX_RULES.replace('a Codex session', `a ${NAME[engine]} session`);
+    const rules = agentsMd(tsLine ? `${baseRules}\n\n${tsLine}` : baseRules, PROTOCOL);
+    if (engine === 'qwen') return [{ name: 'qwen/settings.json', content: JSON.stringify(qwen.qwenSettings({ upa, tools, toolset: w.toolset ?? null }), null, 2) }, { name: 'qwen/QWEN.md', content: rules }];
     const base = e.api === 'anthropic' ? e.url.replace(/\/v1\/?$/, '') : e.url;
-    const f = pi.piFiles({ baseUrl: base, api: e.api, modelId: e.model, upa, tools });
+    const f = pi.piFiles({ baseUrl: base, api: e.api, modelId: e.model, context: e.context, vision: e.vision === true, upa, tools, toolset: w.toolset ?? null });
     return [...Object.entries(f).map(([n, c]) => ({ name: `pi/${n}`, content: JSON.stringify(c, null, 2) })), { name: 'pi/AGENTS.md', content: rules }];
   }
   // Codex: a model endpoint puts the model_providers entry first (top-level keys before the tables).
@@ -124,6 +127,8 @@ export async function runJoinedEngineTurn(engine: Engine, w: EngineWorker, promp
             token: w.token,
             // EN1: the model endpoint (its key goes in the turn's env there, never in a file).
             ...(w.endpoint && engine !== 'agy' ? { endpoint: { url: w.endpoint.url, api: w.endpoint.api, model: w.endpoint.model, key: w.endpoint.key ?? '' } } : {}),
+            // NAT-SHELL1: Pi's `--tools` allow-list on the joined machine (older kriya-host falls back to settings.json defaultTools + mcp.json toolExposure).
+            ...(engine === 'pi' && w.toolset && piToolsArg(w.toolset) ? { tools: piToolsArg(w.toolset) } : {}),
             files,
           },
           60_000,

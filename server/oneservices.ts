@@ -56,6 +56,8 @@ export interface Entry {
   language?: string;
   /** llm: the context window, when the endpoint says. */
   context?: number;
+  /** llm (NAT-SHELL1): the model sees images, when the endpoint (or the user) says; absent: unknown (treated as no). */
+  vision?: boolean;
   /** embedding: the vector size. */
   dims?: number;
 }
@@ -281,8 +283,8 @@ const freeId = (kind: Kind) => {
 
 // ---------------------------------------------------------------- changing
 
-export type Input = { apiStyle?: unknown; id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
-type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
+export type Input = { apiStyle?: unknown; id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown; vision?: unknown };
+type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'vision' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
 
 /**
  * Add a service, or change one (`id`; or the same address and kind). `token` only from the panel: left out keeps the
@@ -341,6 +343,9 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}, newI
   const dims = found.dims ?? (sameAddr ? same.dims : undefined);
   if (api && kind === 'llm') e.api = api;
   if (context) e.context = context;
+  // NAT-SHELL1: what the user said (vision: true/false), else what a probe learnt, else what it had.
+  const vision = raw.vision !== undefined && raw.vision !== null && raw.vision !== '' ? raw.vision === true || raw.vision === 'true' : found.vision ?? same?.vision;
+  if (typeof vision === 'boolean' && kind === 'llm') e.vision = vision;
   if (dims) e.dims = dims;
   if (same) reg.services[reg.services.indexOf(same)] = e;
   else reg.services.push(e);
@@ -566,6 +571,23 @@ function contextIn(body: any, model: string): number | undefined {
   return undefined;
 }
 
+/**
+ * NAT-SHELL1: whether a /v1/models answer says the model sees images: OpenRouter's architecture.input_modalities (and a
+ * bare input_modalities), LiteLLM's supports_vision (also under model_info), a capabilities list naming "vision".
+ * undefined: the endpoint doesn't say (vLLM, llama.cpp): unknown, treated as text-only (no image tool).
+ */
+export function visionIn(body: any, model: string): boolean | undefined {
+  const items = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+  const it = items.find((x: any) => (x?.id ?? x?.name) === model);
+  if (!it || typeof it !== 'object') return undefined;
+  const mods = it.architecture?.input_modalities ?? it.input_modalities ?? it.modalities?.input;
+  if (Array.isArray(mods)) return mods.includes('image');
+  const sv = it.supports_vision ?? it.model_info?.supports_vision ?? it.info?.supports_vision;
+  if (typeof sv === 'boolean') return sv;
+  if (Array.isArray(it.capabilities)) return it.capabilities.includes('vision');
+  return undefined;
+}
+
 /** A silent second of 16 kHz WAV, for an ASR test without a TTS (as one.ts tests the voice servers). */
 export function silence(): Buffer {
   const pcm = Buffer.alloc(32000);
@@ -609,6 +631,8 @@ export type Probe = {
   models?: string[];
   model?: string;
   context?: number;
+  /** llm (NAT-SHELL1): whether the model sees images, when the endpoint says. */
+  vision?: boolean;
   voices?: string[];
   voice?: string;
   dims?: number;
@@ -701,6 +725,8 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     }
     out.model = model;
     out.context = contextIn(modelsA.json, model);
+    const seen = visionIn(modelsA.json, model);
+    if (seen !== undefined) out.vision = seen;
     const ping = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
     // A base typed with /v1 (as the OpenAI APIs want it) is asked at <host>/v1/messages, not /v1/v1/messages.
     const msg = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
@@ -717,13 +743,14 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       responses = ok2(r) && r.json?.object === 'response' ? true : r.status === null ? null : false;
     }
     out.apis = { anthropic: out.api === 'anthropic', openai: ok2(chat), responses };
-    // Ollama says the context in /api/show.
-    if (!out.context) {
+    // Ollama says the context in /api/show (and NAT-SHELL1: whether it sees images, in `capabilities`).
+    if (!out.context || out.vision === undefined) {
       const show = await call(url, typed, '/api/show', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ model }) });
       const info = ok2(show) ? show.json?.model_info ?? {} : {};
       const k = Object.keys(info).find((x) => x.endsWith('.context_length'));
       const n = k ? Number(info[k]) : NaN;
-      if (Number.isInteger(n) && n > 0) out.context = n;
+      if (!out.context && Number.isInteger(n) && n > 0) out.context = n;
+      if (out.vision === undefined && ok2(show) && Array.isArray(show.json?.capabilities)) out.vision = show.json.capabilities.includes('vision');
     }
     out.engineReady = out.api === 'anthropic';
     if (out.api === 'anthropic') out.notes.push(`it speaks Anthropic’s Messages API: it can run Claude Code (workers, or the main agent) on ${model}`);
@@ -805,6 +832,7 @@ export const foundOf = (p: Probe): Found => ({
   ...(p.api ? { api: p.api } : {}),
   ...(p.apis ? { apis: p.apis } : {}),
   ...(p.context ? { context: p.context } : {}),
+  ...(typeof p.vision === 'boolean' ? { vision: p.vision } : {}),
   ...(p.dims ? { dims: p.dims } : {}),
   ...(p.models ? { models: p.models } : {}),
   ...(p.model ? { model: p.model } : {}),
@@ -824,6 +852,7 @@ export async function test(id: string): Promise<Probe> {
     if (f.api) cur.api = f.api;
     if (f.apis) cur.apis = f.apis;
     if (f.context) cur.context = f.context;
+    if (typeof f.vision === 'boolean' && cur.kind === 'llm') cur.vision = f.vision;
     if (f.dims) cur.dims = f.dims;
     if (f.models) cur.models = f.models;
     if (!cur.model && f.model && cur.kind !== 'tts') cur.model = f.model;
@@ -863,6 +892,8 @@ export async function models(id: string) {
     cur.models = ids;
     const ctx = cur.model ? contextIn(a.json, cur.model) : undefined;
     if (ctx) cur.context = ctx;
+    const seen = cur.model ? visionIn(a.json, cur.model) : undefined;
+    if (seen !== undefined && cur.kind === 'llm') cur.vision = seen;
     save();
     changed();
   }

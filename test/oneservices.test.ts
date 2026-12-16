@@ -61,12 +61,12 @@ before(async () => {
   ollama = await fake('ollama', (req, body) => {
     if (req.url === '/v1/models') return { json: { object: 'list', data: [{ id: 'qwen3:1.7b', object: 'model' }, { id: 'gpt-oss:20b', object: 'model' }] } };
     if (req.url === '/v1/messages' && req.method === 'POST') return { json: anthropic(JSON.parse(body).model) };
-    if (req.url === '/api/show' && req.method === 'POST') return { json: { model_info: { 'general.architecture': 'qwen3', 'qwen3.context_length': 40960 } } };
+    if (req.url === '/api/show' && req.method === 'POST') return { json: { model_info: { 'general.architecture': 'qwen3', 'qwen3.context_length': 40960 }, capabilities: ['completion', 'tools', 'vision'] } };
     return null;
   });
   openai = await fake('openai', (req) => {
     if (req.url === '/health') return { json: { ok: true } };
-    if (req.url === '/v1/models') return { json: { data: [{ id: 'Qwen/Qwen3-8B', max_model_len: 16384 }] } };
+    if (req.url === '/v1/models') return { json: { data: [{ id: 'Qwen/Qwen3-8B', max_model_len: 16384, architecture: { input_modalities: ['text'] } }] } };
     if (req.url === '/v1/chat/completions' && req.method === 'POST') return { json: { choices: [{ message: { content: 'p' } }] } };
     return null;
   });
@@ -112,6 +112,8 @@ test('the probe: an Ollama-like llm speaks Anthropic (it can run Claude Code), i
   assert.deepEqual(p.models, ['qwen3:1.7b', 'gpt-oss:20b']);
   assert.equal(p.model, 'qwen3:1.7b');
   assert.equal(p.context, 40960, 'Ollama says the context in /api/show');
+  assert.equal(p.vision, true, 'NAT-SHELL1: and whether it sees images (capabilities: vision)');
+  assert.equal(svc.upsert({ url: ollama.url, kind: 'llm' }, 'user', svc.foundOf(p)).vision, true, 'kept on the entry');
   assert.ok(hits.ollama!.some((h) => h.startsWith('POST /v1/messages Bearer local-no-key')), 'a dummy token when it has none');
 });
 
@@ -121,6 +123,7 @@ test('the probe: an OpenAI-only llm is recorded as openai, refused for the engin
   assert.equal(p.api, 'openai');
   assert.equal(p.engineReady, false);
   assert.equal(p.context, 16384);
+  assert.equal(p.vision, false, 'NAT-SHELL1: input_modalities without image: a text-only model');
   assert.ok(p.notes.some((n) => /Anthropic-compatible endpoint/.test(n) && /LiteLLM/.test(n)), p.notes.join(' | '));
   assert.ok(p.notes.some((n) => /16384 tokens/.test(n)));
   const e = svc.upsert({ url: openai.url, kind: 'llm' }, 'user', svc.foundOf(p));
@@ -418,4 +421,20 @@ test('R7 (b): an edit of a saved entry probes with its health path, or the one t
     ready.server.close();
     ready2.server.close();
   }
+});
+
+test('NAT-SHELL1: visionIn reads the vision a /v1/models answer gives (OpenRouter, LiteLLM, capabilities), else unknown', () => {
+  assert.equal(svc.visionIn({ data: [{ id: 'm', architecture: { input_modalities: ['text', 'image'] } }] }, 'm'), true);
+  assert.equal(svc.visionIn({ data: [{ id: 'm', input_modalities: ['text'] }] }, 'm'), false);
+  assert.equal(svc.visionIn({ data: [{ id: 'm', supports_vision: true }] }, 'm'), true);
+  assert.equal(svc.visionIn({ data: [{ id: 'm', model_info: { supports_vision: false } }] }, 'm'), false);
+  assert.equal(svc.visionIn({ data: [{ id: 'm', capabilities: ['completion', 'vision'] }] }, 'm'), true);
+  assert.equal(svc.visionIn({ data: [{ id: 'other', supports_vision: true }, { id: 'm' }] }, 'm'), undefined, 'the model asked for, not another');
+  assert.equal(svc.visionIn({ data: [{ id: 'm', max_model_len: 4096 }] }, 'm'), undefined, 'nothing said: unknown (no image tool)');
+  // The user (or the assistant) may say it: kept until a probe learns otherwise.
+  boot();
+  const e = svc.upsert({ url: 'http://192.0.2.9:8000/v1', kind: 'llm', model: 'm', vision: true }, 'user');
+  assert.equal(e.vision, true);
+  assert.equal(svc.upsert({ id: e.id, label: 'renamed' }, 'user').vision, true, 'a later edit keeps it');
+  assert.equal(svc.upsert({ id: e.id, vision: false }, 'user').vision, false);
 });
