@@ -21,6 +21,7 @@ import * as oss from './ossengines.ts';
 import * as oneServices from './oneservices.ts';
 import type { SessionSpec } from './session.ts';
 import { PORTS_LINE } from './sessionports.ts';
+import { toolsView } from './progtools.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
@@ -72,7 +73,9 @@ export function workerRules(tools: string[] = [], toolset?: Resolved | null): st
   const devtools = !isSlim && devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
   // NAT-SHELL1: one short paragraph when the worker runs with a non-full toolset (code-graph line only when the repo is indexed).
   const tsLine = shellRulesLine(toolset, { codeGraph: tools.includes('code-graph') });
-  const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  // NAT-TOOLS1: one-line summary of PATH programming tools (Node/npm/npx, Python/uv, git, etc.).
+  const progLine = toolsView().promptLine;
+  const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(progLine ? [progLine] : []), ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 

@@ -950,6 +950,26 @@ export const VERBS: Record<string, Verb> = {
     timeoutMs: 3 * 60_000,
     run: async () => (await import('./browserinstall.ts')).installForTool(),
   },
+  // NAT-TOOLS1: inspect programming tools on PATH (Node, Python, Git, non-bundled) or offer on-demand install
+  // (Python ~40 MB via uv, macOS Git CLT ~1 GB once, Windows MinGit ~35 MB, or official installer link for Swift/Java/compilers).
+  programming_tools: {
+    description: 'Check which programming tools are on PATH (Node.js, Python, Git) or offer an approval-free install when a task first needs Python (~40 MB via uv) or Git (macOS CLT / Windows MinGit), or get official installer links for Swift/Xcode, Java or compilers.',
+    input: {
+      action: z.enum(['status', 'offer']),
+      tool: z.string().min(1).max(40).optional(),
+      reason: z.string().max(200).optional(),
+    },
+    roles: ['master', 'worker'],
+    run: async (a) => {
+      const pt = await import('./progtools.ts');
+      if (a.action === 'status') {
+        const v = pt.toolsView({ refresh: true });
+        return { promptLine: v.promptLine, tools: v.tools, notBundled: v.notBundled, pendingOffer: v.pendingOffer };
+      }
+      if (!a.tool) throw new VerbError('tool is required for action="offer"', 400);
+      return pt.offerTool(a.tool, a.reason);
+    },
+  },
   // The browser secrets vault (vault.ts): tools only (the web-browser tool's browser_list_secrets / browser_fill_secret / browser_check_secret).
   vault_list: {
     description: 'The vault entries this agent may use: names, sites and field labels (never values).',

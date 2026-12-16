@@ -41,6 +41,7 @@ import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
+import { toolsView } from './progtools.ts';
 import { onSetupChanged, setupChanged } from './setupevents.ts';
 
 // The master assistant: one long-lived session in $UPA_HOME/master, on the agent's harness (item 46, harness.ts):
@@ -151,16 +152,11 @@ function toolsSection(setup: Setup | null) {
   const later = all.filter((t) => !toolApplies(t.slug, setup));
   return `## Tools
 
-A tool = an MCP server you call (its verbs describe themselves) + an optional app on the canvas. Each tool's notes (what
-it's for, how its verbs fit together, gotchas) are in reference/tools/<slug>.md: **read them before you first use a
-tool in a session.**
+Each tool is an MCP server + optional canvas app; notes are in reference/tools/<slug>.md (**read before first use in a session**).
 
 ${shown.map(toolLine).join('\n') || '- (none yet)'}
-${later.length ? `\nNot set up yet, so not listed: ${later.map((t) => `${t.slug} (needs ${SETUP_TOOLS[t.slug].how})`).join('; ')}. When the user asks for one, tell
-them that step; it appears here once it is done.\n` : ''}
-New tools (yours, in \`${paths.userTools}/<slug>/\`, then \`reload_tools\`), also from a website flow you record in the
-browser: reference/making-tools.md. Secrets the user gives you go in \`${paths.secrets}\` (KEY=value); never echo them
-in chat or put them in files you show.
+${later.length ? `\nNot set up yet, so not listed: ${later.map((t) => `${t.slug} (needs ${SETUP_TOOLS[t.slug].how})`).join('; ')}. When asked, tell the user that step.\n` : ''}
+New tools (\`${paths.userTools}/<slug>/\`, \`reload_tools\`, or from a recorded browser flow): reference/making-tools.md. Secrets go in \`${paths.secrets}\` (KEY=value); never echo them or put them in shown files.
 
 `;
 }
@@ -363,7 +359,9 @@ only inside your workspace (drafts, workspaces, uploads, public), to Recently de
 screenshot, a note per pin): read reference/canvas.md first; change exactly what the pins name, publish a new version,
 reply with a numbered summary matching the pins.
 
-${toolsSection(setup)}## Workers
+${toolsSection(setup)}${toolsView().promptLine}
+
+## Workers
 
 Delegate heavy or long work (research, coding, building, batch processing) to workers with \`spawn_worker\`:
 \`name\`, \`task\` (what), \`approach\` (how), \`verification\` (what they must check before reporting), \`folder\`

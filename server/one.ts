@@ -1773,6 +1773,8 @@ async function view() {
     nativeSecurity: (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus()),
     // NAT-BROWSER1: the web browser's browser (an installed Chrome / Edge / Brave / Chromium, or Kriya's own), or why none.
     browser: (await import('./browserinstall.ts')).browserView(),
+    // NAT-TOOLS1: programming tools on PATH (bundled Node.js, Python via uv, Git, and non-bundled links).
+    progTools: (await import('./progtools.ts')).toolsView(),
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
@@ -2509,6 +2511,74 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const b = await import('./browserinstall.ts');
       if (b.browserView().state !== 'ready') void b.installBrowser({ force: true }).catch(() => {});
       return ctx.json(res, 200, { ok: true, browser: b.browserView() }), true;
+    }
+    // NAT-TOOLS1: programming tools inventory, on-demand install (Python via uv, Windows MinGit, macOS CLT), and removal.
+    if (p === '/api/one/tools' && method === 'GET') {
+      const pt = await import('./progtools.ts');
+      const refresh = new URL(req.url || p, 'http://localhost').searchParams.get('refresh') === '1';
+      return ctx.json(res, 200, pt.toolsView({ refresh })), true;
+    }
+    if (p === '/api/one/tools/python/install' && method === 'POST') {
+      const pt = await import('./progtools.ts');
+      const { ToolInstallError } = await import('./managedtools.ts');
+      try {
+        const installed = await pt.installPython();
+        return ctx.json(res, 200, { ok: true, installed, tools: pt.toolsView({ refresh: true }) }), true;
+      } catch (e) {
+        if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);
+        throw new OneError((e as Error).message || 'Python install failed', 502);
+      }
+    }
+    if (p === '/api/one/tools/python' && method === 'DELETE') {
+      const pt = await import('./progtools.ts');
+      const { ToolInstallError } = await import('./managedtools.ts');
+      try {
+        pt.removePython();
+        return ctx.json(res, 200, { ok: true, tools: pt.toolsView({ refresh: true }) }), true;
+      } catch (e) {
+        if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);
+        throw new OneError((e as Error).message || 'Could not remove Python', 400);
+      }
+    }
+    if (p === '/api/one/tools/git/install' && method === 'POST') {
+      const pt = await import('./progtools.ts');
+      const { ToolInstallError } = await import('./managedtools.ts');
+      try {
+        if (process.platform === 'darwin') {
+          const r = pt.triggerMacOsCltInstall();
+          return ctx.json(res, 200, { ok: true, ...r, tools: pt.toolsView({ refresh: true }) }), true;
+        }
+        if (process.platform === 'win32') {
+          const installed = await pt.installMinGit();
+          return ctx.json(res, 200, { ok: true, installed, tools: pt.toolsView({ refresh: true }) }), true;
+        }
+        throw new OneError('Install Git using your Linux package manager (e.g. sudo apt install git).', 400);
+      } catch (e) {
+        if (e instanceof OneError) throw e;
+        if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);
+        throw new OneError((e as Error).message || 'Git install failed', 502);
+      }
+    }
+    if (p === '/api/one/tools/git' && method === 'DELETE') {
+      const pt = await import('./progtools.ts');
+      const { ToolInstallError } = await import('./managedtools.ts');
+      try {
+        pt.removeMinGit();
+        return ctx.json(res, 200, { ok: true, tools: pt.toolsView({ refresh: true }) }), true;
+      } catch (e) {
+        if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);
+        throw new OneError((e as Error).message || 'Could not remove Git', 400);
+      }
+    }
+    if (p === '/api/one/tools/git/dismiss' && method === 'POST') {
+      const pt = await import('./progtools.ts');
+      pt.dismissGitOffer();
+      return ctx.json(res, 200, { ok: true, tools: pt.toolsView({ refresh: true }) }), true;
+    }
+    if (p === '/api/one/tools/offer/dismiss' && method === 'POST') {
+      const pt = await import('./progtools.ts');
+      pt.dismissToolOffer();
+      return ctx.json(res, 200, { ok: true, tools: pt.toolsView({ refresh: true }) }), true;
     }
     if (p === '/api/one/guard/check' && method === 'POST') {
       const ng = (await import('./nativeguard.ts')).nativeGuardStatus(true);

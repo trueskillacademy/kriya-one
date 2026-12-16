@@ -23,6 +23,7 @@ import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
+import { progToolsCard } from './cards/progtools.js';
 import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
@@ -84,6 +85,7 @@ export const MAKERS = {
   vscode: vscodeBridgeCard,
   devterm: devTermCard,
   version: systemCard,
+  progtools: progToolsCard,
   shares: sharesCard,
   backup: backupCard,
   logs: logsCard,

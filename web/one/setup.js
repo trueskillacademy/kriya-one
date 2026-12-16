@@ -17,6 +17,7 @@ import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
 import { browserLine, browserStep } from './cards/browser.js';
+import { progToolsSetupLine } from './cards/progtools.js';
 import { sandboxStep } from './cards/sandbox.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
@@ -869,6 +870,8 @@ function renderNativeProviderStep() {
       ...cards,
       // NAT-BROWSER1: which browser the assistant's web browser uses (Chrome, Edge, … or Kriya's own Chromium).
       S.browser?.state === 'ready' ? browserLine(S.browser) : null,
+      // NAT-TOOLS1: programming tools detected on this computer (Node.js, Python, Git).
+      S.progTools ? progToolsSetupLine(S.progTools) : null,
     ),
   );
 }

@@ -42,6 +42,36 @@ export function kriyaCliPrefix(env: NodeJS.ProcessEnv = process.env, platform: N
   return pm.join(kriyaBaseDir(env, platform), 'cli');
 }
 
+/** NAT-TOOLS1: Kriya-owned programming tools root (~/Kriya/tools): npm cache/global prefix, uv Python, Windows MinGit. */
+export function kriyaToolsDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaBaseDir(env, platform), 'tools');
+}
+
+/** NAT-TOOLS1: npm cache directory inside Kriya's folder (never writes to ~/.npm). */
+export function kriyaNpmCacheDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaToolsDir(env, platform), 'npm-cache');
+}
+
+/** NAT-TOOLS1: npm global prefix for assistant/worker global installs inside Kriya's folder (separate from ~/Kriya/cli). */
+export function kriyaNpmPrefixDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaToolsDir(env, platform), 'npm-global');
+}
+
+/** NAT-TOOLS1: where `uv python install` stores standalone CPython inside Kriya's folder. */
+export function kriyaPythonDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaToolsDir(env, platform), 'python');
+}
+
+/** NAT-TOOLS1: where Windows portable MinGit is unpacked inside Kriya's folder. */
+export function kriyaMinGitDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaToolsDir(env, platform), 'mingit');
+}
+
 /** Cross-OS fallback system PATH (never hardcodes POSIX /usr/bin:/bin on Windows). */
 export function defaultSystemPath(
   platform: NodeJS.Platform = process.platform,

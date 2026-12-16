@@ -55,6 +55,13 @@ export function parseChecksums(text: string): Map<string, string> {
   return out;
 }
 
+/** Parse a single-asset `.sha256` sidecar (`<64-hex>  <name>` or bare `<64-hex>`). Returns lowercase hash or null. */
+export function parseSingleSha256(text: string): string | null {
+  const first = String(text ?? '').trim().split(/\r?\n/)[0]?.trim() ?? '';
+  const m = first.match(/^([0-9a-fA-F]{64})(?:\s+\*?\S+)?$/);
+  return m ? m[1]!.toLowerCase() : null;
+}
+
 // ---------------------------------------------------------------- archives (one file out of a .tar.gz or a .zip)
 
 const cstr = (b: Buffer, s: number, n: number) => {
@@ -131,6 +138,79 @@ export function zipEntry(zip: Buffer, want: RegExp, maxBytes = 512 * 1024 * 1024
   return null;
 }
 
+/**
+ * Unpack every regular file of a zip archive into `destDir` in Node (no external unzip binary), rejecting path
+ * traversal (`..`, absolute paths, drive letters) and enforcing total/per-file size caps.
+ */
+export function extractZipToDir(
+  zip: Buffer,
+  destDir: string,
+  opts: { maxFiles?: number; maxTotalBytes?: number; maxFileBytes?: number } = {},
+): string[] {
+  const maxFiles = opts.maxFiles ?? 20_000;
+  const maxTotalBytes = opts.maxTotalBytes ?? 512 * 1024 * 1024;
+  const maxFileBytes = opts.maxFileBytes ?? 256 * 1024 * 1024;
+  let eocd = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 65_535); i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new ToolInstallError('The download isn’t a valid archive', 502);
+  const count = zip.readUInt16LE(eocd + 10);
+  if (count > maxFiles) throw new ToolInstallError('The archive has too many files', 502);
+  let p = zip.readUInt32LE(eocd + 16);
+  const root = path.resolve(destDir);
+  const entries: { rel: string; target: string; data: Buffer }[] = [];
+  let totalBytes = 0;
+
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > zip.length || zip.readUInt32LE(p) !== 0x02014b50) throw new ToolInstallError('The download isn’t a valid archive', 502);
+    const method = zip.readUInt16LE(p + 10);
+    const csize = zip.readUInt32LE(p + 20);
+    const usize = zip.readUInt32LE(p + 24);
+    const nlen = zip.readUInt16LE(p + 28);
+    const elen = zip.readUInt16LE(p + 30);
+    const clen = zip.readUInt16LE(p + 32);
+    const local = zip.readUInt32LE(p + 42);
+    const rawName = zip.toString('utf8', p + 46, p + 46 + nlen).replace(/\\/g, '/');
+    p += 46 + nlen + elen + clen;
+
+    if (!rawName || rawName.endsWith('/')) continue;
+    if (rawName.startsWith('/') || /^[A-Za-z]:/.test(rawName) || rawName.includes('\0')) {
+      throw new ToolInstallError(`The archive contains an invalid path: ${rawName}`, 502);
+    }
+    const segs = rawName.split('/').filter(Boolean);
+    if (segs.some((s) => s === '..')) {
+      throw new ToolInstallError(`The archive path escapes the target folder: ${rawName}`, 502);
+    }
+    const target = path.resolve(root, ...segs);
+    if (target !== root && !target.startsWith(root + path.sep)) {
+      throw new ToolInstallError(`The archive path escapes the target folder: ${rawName}`, 502);
+    }
+    if (usize > maxFileBytes) throw new ToolInstallError('The archive’s file is too large', 502);
+    totalBytes += usize;
+    if (totalBytes > maxTotalBytes) throw new ToolInstallError('The archive’s unpacked size is too large', 502);
+    if (local + 30 > zip.length || zip.readUInt32LE(local) !== 0x04034b50) throw new ToolInstallError('The download isn’t a valid archive', 502);
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const raw = zip.subarray(start, start + csize);
+    const out = method === 0 ? Buffer.from(raw) : method === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: maxFileBytes }) : null;
+    if (!out) throw new ToolInstallError('The archive uses a compression Kriya can’t read', 502);
+    if (out.length !== usize) throw new ToolInstallError('The download is cut short', 502);
+    entries.push({ rel: segs.join('/'), target, data: out });
+  }
+
+  fs.mkdirSync(root, { recursive: true });
+  const written: string[] = [];
+  for (const e of entries) {
+    fs.mkdirSync(path.dirname(e.target), { recursive: true });
+    fs.writeFileSync(e.target, e.data);
+    written.push(e.rel);
+  }
+  return written;
+}
+
 /** Write `data` as `dest` all at once: a temporary file next to it (mode), then renamed over it. */
 export function writeAtomic(dest: string, data: Buffer, mode = 0o755) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -180,26 +260,28 @@ export function managedGhPath(env: NodeJS.ProcessEnv = process.env, platform: No
   return (platform === 'win32' ? path.win32 : path).join(managedGhDir(env, platform), platform === 'win32' ? 'gh.exe' : 'gh');
 }
 
-async function download(
+export async function downloadToolBytes(
   url: string,
+  label: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,
   onBytes?: (loaded: number, total: number | null) => void,
+  maxBytes = MAX_DOWNLOAD,
 ): Promise<Buffer> {
   let r: Response;
   try {
     r = await fetchImpl(url, { redirect: 'follow', headers: { 'user-agent': 'Kriya-One' }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
     const c = classifyDownloadError(e);
-    if (c.reason === 'tls-proxy') throw new ToolInstallError(`GitHub CLI couldn’t be downloaded: ${c.title}. ${c.hint}`, 502);
-    throw new ToolInstallError('GitHub couldn’t be reached from this computer: check its internet connection and try again', 502);
+    if (c.reason === 'tls-proxy') throw new ToolInstallError(`${label} couldn’t be downloaded: ${c.title}. ${c.hint}`, 502);
+    throw new ToolInstallError(`${label} couldn’t be reached from this computer: check its internet connection and try again`, 502);
   }
-  if (!r.ok) throw new ToolInstallError(`GitHub CLI couldn’t be downloaded (HTTP ${r.status})`, 502);
+  if (!r.ok) throw new ToolInstallError(`${label} couldn’t be downloaded (HTTP ${r.status})`, 502);
   const len = Number(r.headers.get('content-length') || 0);
-  if (len > MAX_DOWNLOAD) throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
+  if (len > maxBytes) throw new ToolInstallError(`The ${label} download is larger than expected`, 502);
   if (!r.body || !onBytes) {
     const b = Buffer.from(await r.arrayBuffer());
-    if (b.length > MAX_DOWNLOAD) throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
+    if (b.length > maxBytes) throw new ToolInstallError(`The ${label} download is larger than expected`, 502);
     onBytes?.(b.length, len || b.length);
     return b;
   }
@@ -211,15 +293,24 @@ async function download(
     if (done) break;
     if (value) {
       loaded += value.byteLength;
-      if (loaded > MAX_DOWNLOAD) {
+      if (loaded > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new ToolInstallError('The GitHub CLI download is larger than expected', 502);
+        throw new ToolInstallError(`The ${label} download is larger than expected`, 502);
       }
       chunks.push(value);
       onBytes(loaded, len > 0 ? len : null);
     }
   }
   return Buffer.concat(chunks);
+}
+
+async function download(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  onBytes?: (loaded: number, total: number | null) => void,
+): Promise<Buffer> {
+  return downloadToolBytes(url, 'GitHub CLI', fetchImpl, timeoutMs, onBytes);
 }
 
 export type GhInstallOpts = {
