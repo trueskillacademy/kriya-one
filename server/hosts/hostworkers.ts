@@ -27,6 +27,7 @@ import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE, rawTurn, STEPS_FILE, turnRecorder, type EngineHarness } from '../enginesteps.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
+import { buildToolsEnv, toolsView } from '../progtools.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
 
@@ -377,12 +378,15 @@ export const list = (agent?: string) =>
 
 /** The environment a host worker gets: the basics of a login, nothing from the launchpad's secrets. */
 export function workerEnv(): Record<string, string> {
+  const basePath = [path.join(HOME, '.local', 'bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin'].join(':');
+  // NAT-TOOLS1: expose bundled Node.js (without shadowing a user's newer node), Kriya managed tools, and Kriya npm cache/prefix.
+  const toolsEnv = buildToolsEnv({ env: { ...process.env, HOME, PATH: basePath } });
   const env: Record<string, string> = {
     HOME,
     USER: process.env.USER || os.userInfo().username,
     LOGNAME: process.env.LOGNAME || os.userInfo().username,
     SHELL: process.env.SHELL || '/bin/bash',
-    PATH: [path.join(HOME, '.local', 'bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin'].join(':'),
+    ...toolsEnv,
     LANG: process.env.LANG || 'C.UTF-8',
     TERM: 'xterm-256color',
   };
@@ -1327,6 +1331,7 @@ export function briefText(w: HostWorker) {
   const ports = m
     ? `- A service you start on ${m.label} may not be reachable from the agent. Say on which port it listens and how the master host reaches it (${m.cxIp ?? m.label}:port).`
     : "- A service you start on a new port may not be reachable from the agent until the user allows that port (launchpad → agent settings → Network). Say which port in your report.";
+  const localTools = !m ? `\n- ${toolsView().promptLine}` : '';
   return `# Brief from the master assistant
 
 You are host worker "${w.name}" (${w.id}). The master assistant of the agent "${who}" delegated this work to you${w.approvalId ? ', and the user approved it' : ''}. ${where} The master is waiting for your report.
@@ -1341,7 +1346,7 @@ ${w.approach.trim() || 'Use your judgment.'}
 ${w.verification.trim() || 'Check that the result does what the task asks, and say how you checked.'}
 
 ## Where
-- Working folder: ${w.folder}${w.extraDirs.length ? `\n- Also allowed: ${w.extraDirs.join(', ')}` : ''}${share}
+- Working folder: ${w.folder}${w.extraDirs.length ? `\n- Also allowed: ${w.extraDirs.join(', ')}` : ''}${share}${localTools}
 
 ## Rules on this ${m ? 'machine' : 'host'}
 ${rules.join('\n')}

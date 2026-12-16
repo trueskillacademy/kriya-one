@@ -4,6 +4,7 @@ import { oneHostLink } from './onehostlink.ts';
 import { pairedNames } from './onephones.ts';
 import { entryNames, otpSettings } from './onevault.ts';
 import { cardCount } from './onework.ts';
+import { toolsFingerprint } from './progtools.ts';
 
 // What the master's instructions depend on (N17, docs/PROMPT.md): which parts of the setup exist, so CLAUDE.md /
 // AGENTS.md carry a section or a tool only when it applies. Kriya One only: under a launchpad (multi) the agent can't
@@ -21,6 +22,7 @@ export interface Setup {
   gmail: boolean;
   peers: string[];
   cards: number;
+  tools?: string;
 }
 
 const safe = <T,>(f: () => T, fallback: T): T => {
@@ -48,6 +50,7 @@ export function setup(): Setup | null {
     gmail: gmailEntry || !!(platformSecret('UPA_IMAP_USER') && platformSecret('UPA_IMAP_PASSWORD')),
     peers: [] as string[],
     cards: safe(cardCount, 0),
+    tools: safe(toolsFingerprint, ''),
   };
 }
 
@@ -83,5 +86,6 @@ export function changes(a: Setup | null, b: Setup | null): string[] {
   if (a.gmail !== b.gmail) out.push(`Gmail ${b.gmail ? 'set up' : 'no longer set up'}`);
   list('other agent', a.peers, b.peers, ['added', 'removed']);
   if (!a.cards !== !b.cards) out.push(b.cards ? 'the task board has cards now' : 'the task board is empty now');
+  if (a.tools !== b.tools) out.push('programming tools on PATH changed');
   return out;
 }

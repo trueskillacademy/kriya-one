@@ -495,7 +495,7 @@ test('toolsPromptLine accurately reflects available and missing tools so agents 
     notBundled: [],
   });
   assert.match(macNoPyNoGit, /node 24\.24\.0/);
-  assert.match(macNoPyNoGit, /not installed:.*python3/i);
+  assert.match(macNoPyNoGit, /missing:.*python3/i);
   assert.match(macNoPyNoGit, /~40 MB/);
   assert.match(macNoPyNoGit, /git.*Command Line Tools/i);
   assert.match(macNoPyNoGit, /swift\/xcode, java, compilers/i);
@@ -511,7 +511,7 @@ test('toolsPromptLine accurately reflects available and missing tools so agents 
   });
   assert.match(readyAll, /python3 3\.13\.3.*uv venv/i);
   assert.match(readyAll, /git 2\.43\.0/);
-  assert.doesNotMatch(readyAll, /not installed:/i);
+  assert.doesNotMatch(readyAll, /missing:/i);
 });
 
 test('on-demand offer flow: offers Python (~40 MB) when missing and clears on dismiss', () => {

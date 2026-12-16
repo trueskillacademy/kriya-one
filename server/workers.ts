@@ -20,6 +20,7 @@ import { defaultWorkerTools, engineDefault, guessKind, TASK_KINDS, workerDefault
 import * as oss from './ossengines.ts';
 import type { SessionSpec } from './session.ts';
 import { PORTS_LINE } from './sessionports.ts';
+import { toolsView } from './progtools.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
@@ -66,7 +67,8 @@ export function workerRules(tools: string[] = []): string {
   const notes = tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
   // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
   const devtools = devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
-  const lines = [WORKER_RULES, PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  const progLine = toolsView().promptLine;
+  const lines = [WORKER_RULES, PORTS_LINE, progLine, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 

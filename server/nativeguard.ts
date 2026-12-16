@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, isNativeRuntime, paths } from './config.ts';
 import { KRIYA_BWRAP, kriyaBwrapState, linuxSandboxDiagnosis, sandboxEnableCommand, sysPath, type LinuxSandboxDiagnosis } from './linuxsandbox.ts';
+import { kriyaBinDir, kriyaToolsDir } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 
 // D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes; Phase 2: macOS Seatbelt).
@@ -825,14 +826,22 @@ export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: num
 /** S14: toolchains installed in the user's home, made visible read-only to guarded commands. */
 export const HOME_TOOLCHAINS = ['~/.nvm', '~/.volta', '~/.bun', '~/.deno', '~/.cargo/bin', '~/.rustup', '~/.local/bin', '~/.local/share/pnpm', '~/go/bin', '~/.pyenv', '~/.sdkman', '~/.npm-global'];
 
-/** S14: per-worker writable caches under its own tmp folder (npm, pip, go, yarn, pnpm, XDG). */
+/** S14 + NAT-TOOLS1: per-worker writable caches & npm global prefix under its own tmp folder (inside Kriya's folder). */
 export function cacheEnv(plan: Pick<NativeGuardPlan, 'tmpDir' | 'cacheDir' | 'platform'>): Record<string, string> {
   const pm = plan.platform === 'win32' ? path.win32 : path;
   const c = plan.cacheDir || pm.join(plan.tmpDir, '.cache');
+  const npmCache = pm.join(c, 'npm');
+  const npmPrefix = pm.join(c, 'npm-global');
   return {
     XDG_CACHE_HOME: c,
-    npm_config_cache: pm.join(c, 'npm'),
+    npm_config_cache: npmCache,
+    NPM_CONFIG_CACHE: npmCache,
+    npm_config_prefix: npmPrefix,
+    NPM_CONFIG_PREFIX: npmPrefix,
+    NPM_CONFIG_UPDATE_NOTIFIER: 'false',
     PIP_CACHE_DIR: pm.join(c, 'pip'),
+    UV_CACHE_DIR: pm.join(c, 'uv'),
+    UV_PYTHON_DOWNLOADS: 'never',
     GOCACHE: pm.join(c, 'go-build'),
     GOMODCACHE: pm.join(c, 'go-mod'),
     YARN_CACHE_FOLDER: pm.join(c, 'yarn'),
@@ -1053,6 +1062,17 @@ export function resolveNativeGuardPlan(
   }
 
   // S14: toolchains in the user's home stay usable (read-only) so guarded builds find node/cargo/go/pyenv.
+  // NAT-TOOLS1: Kriya's own managed bin & tools dirs (~/Kriya/bin, ~/Kriya/tools: uv, Python, MinGit, npm-global)
+  // are also mounted read-only so guarded workers can execute them without modifying them.
+  const kriyaToolRoots = [kriyaBinDir(env, platform === 'other' ? process.platform : platform), kriyaToolsDir(env, platform === 'other' ? process.platform : platform)];
+  for (const p of kriyaToolRoots) {
+    if (!p) continue;
+    if ((!win || process.platform === 'win32') && !fs.existsSync(p)) continue;
+    const r = resolveReal(p);
+    if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) continue;
+    addLink(p, r);
+    ro.push(r);
+  }
   if (!win) {
     for (const t of HOME_TOOLCHAINS) {
       const p = expandHome(t, homeDir, platform);

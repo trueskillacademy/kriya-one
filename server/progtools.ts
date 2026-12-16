@@ -907,30 +907,27 @@ export function toolsPromptLine(
     if (t.state === 'ready') {
       const ver = t.version ? ` ${t.version}` : '';
       if (t.id === 'node') {
-        const from = t.source === 'bundled' ? 'bundled with Kriya' : t.sourceLabel.toLowerCase();
-        ready.push(`node${ver} / npm / npx (${from})`);
+        ready.push(`node${ver}/npm/npx${t.source === 'bundled' ? ' (Kriya)' : ''}`);
       } else if (t.id === 'python') {
-        const extra = t.source === 'kriya' ? 'Kriya-managed; use uv venv and uv pip per project' : t.sourceLabel.toLowerCase();
-        ready.push(`python3${ver}${t.source === 'kriya' ? ' / uv' : ''} (${extra})`);
+        ready.push(`python3${ver}${t.source === 'kriya' ? '/uv (uv venv/pip)' : ''}`);
       } else if (t.id === 'git') {
-        const from = t.source === 'kriya' ? 'Kriya portable MinGit' : t.sourceLabel.toLowerCase();
-        ready.push(`git${ver} (${from})`);
+        ready.push(`git${ver}${t.source === 'kriya' ? ' (Kriya MinGit)' : ''}`);
       }
     } else if (t.id === 'python') {
-      missing.push('python3 (offer "This needs Python, install it? ~40 MB" via programming_tools — do not run python3 before installing)');
+      missing.push('python3 (offer ~40 MB via programming_tools; do not run python3)');
     } else if (t.id === 'git') {
       if (view.platform === 'darwin') {
-        missing.push('git (macOS Command Line Tools ~1 GB — offer once via programming_tools, never run /usr/bin/git before installed)');
+        missing.push('git (macOS Command Line Tools ~1 GB; offer once via programming_tools, never run /usr/bin/git)');
       } else if (view.platform === 'win32') {
-        missing.push('git (offer portable MinGit ~35 MB via programming_tools)');
+        missing.push('git (offer MinGit ~35 MB via programming_tools)');
       } else {
-        missing.push('git (not installed — tell the user to install git)');
+        missing.push('git');
       }
     }
   }
-  const parts = [`Programming tools on PATH: ${ready.join(', ') || 'none'}`];
-  if (missing.length) parts.push(`not installed: ${missing.join('; ')}`);
-  parts.push('not bundled: Swift/Xcode, Java, compilers (tell the user plainly and link the official installer)');
+  const parts = [`PATH tools: ${ready.join(', ') || 'none'}`];
+  if (missing.length) parts.push(`missing: ${missing.join('; ')}`);
+  parts.push('not bundled: Swift/Xcode, Java, compilers (link official installer)');
   return parts.join('; ') + '.';
 }
 

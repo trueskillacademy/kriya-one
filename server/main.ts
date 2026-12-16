@@ -22,6 +22,7 @@ import { syncPlugin } from './skills.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
+import { activateProgTools } from './progtools.ts';
 import { onPath } from './safeenv.ts';
 import { activateBundledTmux, getDirectSessionHost, resolveSessionHostKind, sessionHostLine } from './sessionhost.ts';
 import { store } from './store.ts';
@@ -89,6 +90,9 @@ if (!local && !config.password) {
 // whether or not the computer has its own.
 const tmuxFound = activateBundledTmux();
 if (isNative()) console.log(sessionHostLine(resolveSessionHostKind(), tmuxFound));
+// NAT-TOOLS1: expose bundled Node.js (node, npm, npx) without shadowing a user's newer/equal node, plus Kriya-managed
+// tools (~/Kriya/bin: uv/python3, Windows MinGit) and npm cache/prefix inside Kriya's folder.
+if (isNative()) activateProgTools();
 // Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
 // Native mode (D13, KRIYA_RUNTIME=native): zero-dependency desktops (Windows, fresh macOS/Linux) may not have tmux or jq
 // installed; warn rather than refusing to boot the panel/canvas server.
