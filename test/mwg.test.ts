@@ -64,9 +64,11 @@ Scan a project: \`npx -y modern-web-guidance@latest legacy-scan <dir>\`.
 const skillMd = (name: string, description: string) => `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\nDo the thing.\n`;
 
 let PORTS_LINE = '';
+let progtools: typeof import('../server/progtools.ts');
 before(async () => {
   skills = await import('../server/skills.ts');
   PORTS_LINE = (await import('../server/sessionports.ts')).PORTS_LINE;
+  progtools = await import('../server/progtools.ts');
   instructions = await import('../server/instructions.ts');
   workers = await import('../server/workers.ts');
   paths = (await import('../server/config.ts')).paths;
@@ -187,6 +189,6 @@ test('an install from an older image gets the skill on its first start with the 
   assert.ok(!skills.syncPlugin().includes('modern-web-guidance'));
   assert.ok(!skills.skillsSection().includes('modern-web-guidance'));
   assert.equal(skills.webGuidanceLine(), '');
-  assert.equal(workers.workerRules(), `${instructions.WORKER_RULES}\n\n${PORTS_LINE}`, 'the rules and the ports line (JAIL4), no web line');
+  assert.equal(workers.workerRules(), [instructions.WORKER_RULES, PORTS_LINE, progtools.toolsView().promptLine].filter(Boolean).join('\n\n'), 'the rules, ports line (JAIL4) and PATH tools line (NAT-TOOLS1), no web line');
   fs.rmSync(tpl, { recursive: true, force: true });
 });

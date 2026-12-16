@@ -109,7 +109,7 @@ describe('NAT-FV1 pending-chaos explorer (Playwright, a real native server with 
       const pick = <T,>(xs: T[]): T => xs[Math.floor(rand() * xs.length)];
       const log: string[] = [];
       const fail = (msg: string) => assert.fail(`${msg}\n  seed ${seed}, steps:\n    ${log.join('\n    ')}`);
-      const pendingNow = async () => ((await (await fetch(`${srv.base}/api/one/status`)).json()) as { pending: boolean }).pending;
+      const pendingNow = async () => ((await (await fetch(`${srv.base}/api/one/status`, { headers: { connection: 'close' } })).json()) as { pending: boolean }).pending;
 
       async function check(label: string, userNavs: number, navsBefore: number, netBefore: number) {
         // I1: navigations this step beyond the user's own

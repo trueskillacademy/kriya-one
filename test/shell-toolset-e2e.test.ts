@@ -316,6 +316,7 @@ process.stdout.write(lines.join('\\n') + '\\n');
     UPA_PI_BIN: fakePiPath,
     UPA_TOOLS: 'none',
     UPA_ENGINE_INSTALL: '0',
+    KRIYA_NODE_BIN: process.execPath,
     KRIYA_NATIVE_GUARD: 'unguarded',
   };
   delete env.UPA_SESSION_USER;

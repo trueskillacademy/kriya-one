@@ -11,7 +11,7 @@ import { downloads, type DownloadItem } from './downloads.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
-import { isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
+import { isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix, kriyaNpmPrefixDir } from './runtime.ts';
 import { scrubbedEnv, sessionPath } from './safeenv.ts';
 import { isTlsTrustError, tlsTrustText } from './systemca.ts';
 
@@ -126,6 +126,9 @@ const home = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessE
  * user's own global ~/.npm-global or %APPDATA%\npm installations. Container mode keeps ~/.npm-global.
  */
 export const npmPrefix = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
+  // NAT-TOOLS1: activateProgTools() sets NPM_CONFIG_PREFIX to ~/Kriya/tools/npm-global for assistant/worker global
+  // installs; Kriya-managed engine CLIs still belong in ~/Kriya/cli (L18, separate from tools/npm-global).
+  if (isNative(env) && env.NPM_CONFIG_PREFIX === kriyaNpmPrefixDir(env, platform)) return kriyaCliPrefix(env, platform);
   if (env.NPM_CONFIG_PREFIX) return env.NPM_CONFIG_PREFIX;
   if (isNative(env)) return kriyaCliPrefix(env, platform);
   const win = platform === 'win32';
@@ -505,6 +508,7 @@ function runScript(id: CliId, latest?: Latest, totalBytes: number = EST_DOWNLOAD
     PATH: enrichedPath(),
     HOME: home(),
     NPM_CONFIG_PREFIX: npmPrefix(),
+    npm_config_prefix: npmPrefix(),
     DISABLE_AUTOUPDATER: '1',
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     ...(agyTmp ? { AGY_DL_TMP: agyTmp } : {}),
@@ -976,7 +980,7 @@ export async function uninstall(id: CliId): Promise<CliStatus> {
   if (!ON_DEMAND.includes(id)) throw new Error(`${SPECS[id].label} comes with Kriya One: it is not uninstalled here`);
   if (running.has(id)) throw new Error(`${SPECS[id].label} is being installed: wait for it to finish`);
   const pkg = id === 'opencode' ? OPENCODE_NPM : id === 'pi' ? PI_NPM : id === 'qwen' ? QWEN_NPM : id;
-  const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix() };
+  const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), npm_config_prefix: npmPrefix() };
   const cwd = fs.existsSync(home()) ? home() : process.platform === 'win32' ? os.tmpdir() : '/';
   await new Promise<void>((resolve) => {
     const p =

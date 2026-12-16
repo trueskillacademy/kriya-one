@@ -15,6 +15,7 @@ import {
 } from './managedtools.ts';
 import {
   defaultSystemPath,
+  insideAppDirs,
   kriyaBinDir,
   kriyaMinGitDir,
   kriyaNpmCacheDir,
@@ -482,6 +483,10 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
   const kBin = kriyaBinDir(env, platform);
   const npmGlobalBin = path.join(kriyaNpmPrefixDir(env, platform), 'bin');
   const placement = resolveNodePlacement({ ...opts, env, platform });
+  // Only re-inject bundledDir after login profiles when it is an explicit KRIYA_NODE_BIN or inside Kriya's app folder
+  // (never re-inject a developer's shared ~/.local/bin, which may also hold unrelated CLIs like claude).
+  const appRoot = env.KRIYA_APP_ROOT || path.resolve(import.meta.dirname, '..');
+  const dedicatedBundled = Boolean(placement.bundledDir) && (Boolean(env.KRIYA_NODE_BIN?.trim()) || insideAppDirs(placement.bundledDir, appRoot));
   const lines: string[] = [];
   const prepend = (d: string) => {
     if (!d) return;
@@ -491,10 +496,10 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
     if (!d) return;
     lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="\${PATH:+$PATH:}$_kt_d" ;; esac`);
   };
-  if (placement.position === 'before' && placement.bundledDir) prepend(placement.bundledDir);
+  if (dedicatedBundled && placement.position === 'before') prepend(placement.bundledDir);
   prepend(npmGlobalBin);
   prepend(kBin);
-  if (placement.position === 'after' && placement.bundledDir) append(placement.bundledDir);
+  if (dedicatedBundled && placement.position === 'after') append(placement.bundledDir);
   if (lines.length) lines.push('unset _kt_d', '');
   return lines.join('\n');
 }

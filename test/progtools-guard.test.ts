@@ -33,6 +33,8 @@ const ng = await import('../server/nativeguard.ts');
 const { workerRules } = await import('../server/workers.ts');
 const { workerEnv } = await import('../server/hosts/hostworkers.ts');
 const { VERBS } = await import('../server/verbs.ts');
+const { npmPrefix } = await import('../server/engineinstall.ts');
+const { buildToolsEnv } = await import('../server/progtools.ts');
 const pt = await import('../server/progtools.ts');
 
 test('safeenv: scrubbedEnv keeps Kriya npm/uv vars and sessionPath includes Kriya bin & npm-global', () => {
@@ -159,4 +161,14 @@ test('programming_tools MCP verb is available to master & worker for status and 
 
   const swift = (await v.run({ action: 'offer', tool: 'swift' }, { role: 'worker', session: 'w-1' } as never)) as { state: string; installerUrl?: string };
   assert.ok(['ready', 'not-bundled'].includes(swift.state));
+});
+
+test('engineinstall.npmPrefix stays in ~/Kriya/cli even after activateProgTools sets NPM_CONFIG_PREFIX', () => {
+  const baseEnv: NodeJS.ProcessEnv = { HOME: FAKE_HOME, KRIYA_DIR: KDIR, KRIYA_RUNTIME: 'native', PATH: '/usr/bin:/bin' };
+  const toolsEnv = buildToolsEnv({ env: baseEnv, platform: 'linux' });
+  assert.equal(toolsEnv.NPM_CONFIG_PREFIX, path.join(KDIR, 'tools', 'npm-global'));
+  // Engine CLIs must stay in ~/Kriya/cli (L18), separate from assistant/worker tools/npm-global.
+  assert.equal(npmPrefix('linux', { ...baseEnv, ...toolsEnv }), path.join(KDIR, 'cli'));
+  // Explicit custom overrides (e.g. tests or container) are still honored.
+  assert.equal(npmPrefix('linux', { ...baseEnv, NPM_CONFIG_PREFIX: path.join(FAKE_HOME, '.custom-npm') }), path.join(FAKE_HOME, '.custom-npm'));
 });
