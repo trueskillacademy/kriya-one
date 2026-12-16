@@ -29,6 +29,7 @@ import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
+import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from '../toolset.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });
@@ -38,7 +39,7 @@ const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode:
  * EN1: an engine (harness × model endpoint) by its id, for spawn_host_worker's `engine`. Kriya One's engine registry
  * provides it (onehosts.ts setEngineResolver); none here: `engine` is refused.
  */
-export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number };
+export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number; toolset?: Toolset };
 export const services = {
   localLlm: (_agentId: string): { url: string; model?: string; token?: string } | null => null,
   resolveEngine: (_agentId: string, _engineId: string): ResolvedEngine | null => null,
@@ -89,6 +90,8 @@ export type Spec = {
   endpoint?: Endpoint;
   // HS1: folders on the joined machine the brief asks for beyond its guard settings (one approval for them).
   machine_folders?: FolderAsk[];
+  // NAT-SHELL1 (0.5.4): tools the worker's model gets ("shell" | custom list; absent = full).
+  toolset?: Toolset;
   // (network / docker: an older brief's; ignored since 9 Dec 2026: the network and Docker are open.)
   // A task job (joined machines): a fixed script, no AI session; its timeout in seconds.
   kind?: 'task';
@@ -145,6 +148,10 @@ export type HostWorker = {
   noSandbox?: boolean;
   // HS1: the folders its approved brief added to the machine's guard (guard.ts).
   guardFolders?: FolderAsk[];
+  // NAT-SHELL1 (0.5.4): the worker's toolset ("shell" | custom list; absent = full), and the card's "Tools the model got" line.
+  toolset?: Toolset;
+  toolsShown?: string;
+  toolsetNote?: string;
   // A task job: the script (PowerShell on Windows, sh elsewhere) run once in the folder on a joined machine, no AI
   // session; started there (taskStarted) and polled until it exits, then copied back and reported.
   kind?: 'task';
@@ -319,9 +326,19 @@ function statusFile(w: HostWorker): any {
   }
 }
 
+/** NAT-SHELL1: resolve a host worker's toolset for its harness and model vision. */
+export function resolvedToolsetOf(w: HostWorker): Resolved {
+  const h = w.harness ?? 'claude';
+  const vision = w.endpoint ? w.endpoint.vision === true : h === 'local' ? false : true;
+  return resolveToolset(w.toolset, h, vision);
+}
+
 export function view(w: HostWorker, full = true) {
   const st = statusFile(w);
   const agent = registry.load(w.agent);
+  const ts = isTask(w) ? null : resolvedToolsetOf(w);
+  const shown = ts ? (w.toolsShown ?? toolsShown(ts, w.harness ?? 'claude')) : null;
+  const tsNote = ts ? (w.toolsetNote ?? ts.note) : undefined;
   return {
     id: w.id,
     name: w.name,
@@ -332,6 +349,7 @@ export function view(w: HostWorker, full = true) {
     harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.engine ? w.engine.label : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'opencode' ? 'OpenCode' : w.harness === 'pi' ? 'Pi' : w.harness === 'qwen' ? 'Qwen Code' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
     kind: w.kind ?? 'claude',
     ...(isTask(w) && full ? { script: w.script, timeoutS: w.timeoutS } : {}),
+    ...(!isTask(w) ? { toolset: w.toolset ?? 'full', toolsShown: shown, ...(tsNote ? { toolsetNote: tsNote } : {}) } : {}),
     machine: w.machine ?? machines.MASTER,
     machineLabel: machines.find(w.machine ?? machines.MASTER)?.label ?? w.machine ?? machines.MASTER,
     model: w.model,
@@ -582,9 +600,13 @@ export function settingsFor(w: HostWorker) {
     ? [...new Set([path.posix.join(posix(home), '.kriya-host'), ...(base ? [posix(base)] : [])])].map((d) => `${abs(d)}/**`).concat(abs(path.posix.join(posix(home), '.claude', '.credentials.json')))
     : [`${abs(paths.root)}/**`, abs(path.join(home, '.claude', '.credentials.json')), ...(m ? [`${abs(remoteRoot(m))}/**`] : [])];
   for (const p of off) deny.push(`Read(${p})`, `Edit(${p})`, `Write(${p})`);
+  const ts = resolvedToolsetOf(w);
+  const allow = slim(ts)
+    ? [...claudeToolNames(ts), ...claudeEssentialAllow()]
+    : ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'mcp__upa__*', ...(j && codeGraphOf(w) ? ['mcp__code-graph__*'] : [])];
   return {
     permissions: {
-      allow: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'mcp__upa__*', ...(j && codeGraphOf(w) ? ['mcp__code-graph__*'] : [])],
+      allow,
       deny,
       defaultMode: 'dontAsk',
       additionalDirectories: w.extraDirs,
@@ -605,6 +627,7 @@ const mcpConfig = (w: HostWorker, url: string) => {
  * answers for the job's checkout once that is tracked (a clone or worktree of a selected repo only). Null: none.
  */
 function codeGraphOf(w: HostWorker) {
+  if (slim(resolvedToolsetOf(w))) return null;
   const j = joinedOf(w);
   if (!j) return null;
   const jm = hostlink.find(j.id);
@@ -716,20 +739,33 @@ const joinedHostBase = (j: Machine) => {
   return root ? jpath(j).dirname(root) : null;
 };
 
-const sessionEnv = (w: HostWorker, dir: string) => ({ HW_STATE: dir, HW_ID: w.id, HW_LABEL: label(w), CLAUDECODE: '', COLORTERM: 'truecolor', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' });
+export const sessionEnv = (w: HostWorker, dir: string) => ({
+  HW_STATE: dir,
+  HW_ID: w.id,
+  HW_LABEL: label(w),
+  CLAUDECODE: '',
+  COLORTERM: 'truecolor',
+  CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
+  ...(slim(resolvedToolsetOf(w)) ? CLAUDE_SLIM_ENV : {}),
+});
 
 /** Claude Code's flags for this worker (the binary comes first: the host's, the node's, or the joined machine's own). */
-function claudeArgs(w: HostWorker, dir: string, resume: boolean, p: path.PlatformPath = path) {
+export function claudeArgs(w: HostWorker, dir: string, resume: boolean, p: path.PlatformPath = path) {
+  const ts = resolvedToolsetOf(w);
+  const tools = claudeToolsArg(ts);
+  const tsLine = shellRulesLine(ts);
+  const sys = tsLine ? `${SYSTEM} ${tsLine}` : SYSTEM;
   return [
     '--model', w.model,
     '--effort', w.effort,
     '--permission-mode', 'dontAsk',
+    ...(tools !== null ? ['--tools', tools] : []),
     '--settings', p.join(dir, 'settings.json'),
     '--mcp-config', p.join(dir, 'mcp.json'),
     '--strict-mcp-config',
     '--name', label(w),
     ...w.extraDirs.flatMap((d) => ['--add-dir', d]),
-    '--append-system-prompt', SYSTEM,
+    '--append-system-prompt', sys,
     ...(resume ? ['--resume', w.sessionId] : ['--session-id', w.sessionId]),
   ];
 }
@@ -1227,7 +1263,7 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
       }
     }
   }
-  return runJoinedEngineTurn(engine, w, prompt, {
+  return runJoinedEngineTurn(engine, { ...w, toolset: resolvedToolsetOf(w) }, prompt, {
     id: j.id,
     label: j.label,
     folder: w.remoteFolder!,
@@ -1464,6 +1500,13 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   if (eng?.endpoint ? !/^[A-Za-z0-9][A-Za-z0-9 ._:/()+[\]-]{0,79}$/.test(model) : harness === 'local' ? !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(model) : harness === 'agy' ? !!model && !AGY_MODEL_RE.test(model) : !(harness === 'codex' && !model) && !/^[a-z0-9][a-z0-9.\-[\]]{1,60}$/i.test(model)) throw new HostError(`“${model}” isn't a model name`);
   const effort = String(raw.effort ?? '') || eng?.effort || '';
   if (!EFFORTS.includes(effort)) throw new HostError(`effort must be one of ${EFFORTS.join(', ')}`);
+  let parsedToolset: Toolset | undefined;
+  try {
+    parsedToolset = parseToolset(raw.toolset);
+  } catch (e) {
+    throw new HostError((e as ToolsetError).message);
+  }
+  const effToolset = parsedToolset !== undefined ? (parsedToolset === 'full' ? undefined : parsedToolset) : eng?.toolset && eng.toolset !== 'full' ? eng.toolset : undefined;
   const allow = Array.isArray(raw.allow) ? raw.allow.map(String) : [];
   for (const k of allow) if (!(ALLOW_KEYS as readonly string[]).includes(k)) throw new HostError(`allow takes ${ALLOW_KEYS.join(', ')}, not ${k}`);
   const extra = Array.isArray(raw.extra_dirs) ? raw.extra_dirs.map(String) : [];
@@ -1510,6 +1553,7 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     ...(eng ? { engine: { id: eng.id, label: eng.label }, ...(eng.endpoint ? { endpoint: eng.endpoint } : {}) } : {}),
     ...(noSandbox ? { noSandbox } : {}),
     ...(asks.length ? { machine_folders: asks } : {}),
+    ...(effToolset ? { toolset: effToolset } : {}),
     machine,
     ...(joined ?? { hostFolder: hostPath(a, raw.folder), hostExtraDirs: extra.map((d: string) => hostPath(a, d, 'extra folder')) }),
   };
@@ -1717,6 +1761,7 @@ export async function spawn(a: Agent, body: any) {
     ...(spec.endpoint ? { endpoint: spec.endpoint } : {}),
     ...(spec.noSandbox ? { noSandbox: true } : {}),
     ...(spec.machine_folders?.length ? { guardFolders: spec.machine_folders } : {}),
+    ...(spec.toolset ? { toolset: spec.toolset } : {}),
     ...(spec.remoteFolder ? { remoteFolder: spec.remoteFolder, reportUrl: spec.reportUrl } : {}),
     ...(spec.kind === 'task' ? { kind: 'task' as const, script: spec.script, timeoutS: spec.timeout_s } : {}),
     status: 'starting',
@@ -1733,6 +1778,11 @@ export async function spawn(a: Agent, body: any) {
     createdAt: now(),
     finishedAt: null,
   };
+  if (!isTask(w)) {
+    const ts = resolvedToolsetOf(w);
+    w.toolsShown = toolsShown(ts, w.harness ?? 'claude');
+    if (ts.note) w.toolsetNote = ts.note;
+  }
   // Over the user's limit or low on memory (0.4.14): it waits in the queue, behind any that already wait.
   const ahead = isTask(w) ? 0 : state.workers.filter((x) => x.agent === a.id && x.status === 'queued' && !/free memory/.test(x.queuedBecause ?? '')).length;
   const why = waitReason(w) ?? (ahead ? `${ahead} host worker${ahead === 1 ? '' : 's'} of ${a.name} already wait${ahead === 1 ? 's' : ''} to start (Settings → Machines → "Most host workers at once"); it starts after them` : null);
@@ -1757,8 +1807,8 @@ export async function spawn(a: Agent, body: any) {
   audit(w, a, approvalId ? `approved ${approvalId}` : 'no approval (setting off)');
   publish();
   if (!why) void pump(w.id);
-  const notes = [...(why ? [`It waits in the queue, not refused: ${why}. You get a message when it starts; message_host_worker meanwhile goes with its brief.`] : []), ...(w.noSandbox ? [NO_SANDBOX_NOTE] : [])];
-  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(notes.length ? { note: notes.join(' ') } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
+  const notes = [...(why ? [`It waits in the queue, not refused: ${why}. You get a message when it starts; message_host_worker meanwhile goes with its brief.`] : []), ...(w.noSandbox ? [NO_SANDBOX_NOTE] : []), ...(w.toolsetNote ? [w.toolsetNote] : [])];
+  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(w.toolset ? { toolset: w.toolset } : {}), ...(w.toolsShown ? { tools_given: w.toolsShown } : {}), ...(notes.length ? { note: notes.join(' ') } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
 }
 
 /**

@@ -56,7 +56,7 @@ var (
 	reJob    = regexp.MustCompile(`^hw[a-z0-9]{1,16}$`)
 	reTarget = regexp.MustCompile(`^=upa-hw-hw[a-z0-9]{1,16}:?$`)
 	reBuffer = regexp.MustCompile(`^hw-upa-hw-hw[a-z0-9]{1,16}$`)
-	reEnvKey = regexp.MustCompile(`^(HW_ID|HW_LABEL|CLAUDECODE|COLORTERM|CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN)$`)
+	reEnvKey = regexp.MustCompile(`^(HW_ID|HW_LABEL|CLAUDECODE|COLORTERM|CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN|CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT|CLAUDE_CODE_DISABLE_BUNDLED_SKILLS|CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS|CLAUDE_CODE_DISABLE_CLAUDE_MDS)$`)
 	keys     = map[string]bool{"Enter": true, "Escape": true, "Down": true, "Up": true, "Left": true, "Right": true, "Tab": true, "BSpace": true, "C-c": true}
 )
 

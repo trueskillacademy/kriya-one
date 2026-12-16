@@ -17,7 +17,7 @@ import type { CodexEvent, Followed } from '../codexproto.ts';
 export const OPENCODE_VERSION = '2.4.5';
 export const OPENCODE_NPM = '@opencode/cli';
 
-export type Endpoint = { url: string; api: 'openai' | 'anthropic'; model: string; key?: string };
+export type Endpoint = { url: string; api: 'openai' | 'anthropic'; model: string; key?: string; context?: number; vision?: boolean };
 
 export interface OpencodeConfig {
   endpoint: Endpoint;

@@ -161,7 +161,7 @@ func probeHeadless(id, label, now string) EngineInfo {
 }
 
 // headlessTurn: the argv (after the binary) and env of one Pi or Qwen Code turn; dir is the job's state folder.
-func headlessTurn(eng, dir, thread, token string, ep *engineEndpoint) ([]string, []string, error) {
+func headlessTurn(eng, dir, thread, token string, ep *engineEndpoint, piTools string) ([]string, []string, error) {
 	if ep == nil {
 		return nil, nil, fmt.Errorf("%s runs on a model endpoint: the engine names none", harnessPkgs[eng].Label)
 	}
@@ -180,6 +180,9 @@ func headlessTurn(eng, dir, thread, token string, ep *engineEndpoint) ([]string,
 			return nil, nil, err
 		}
 		argv := []string{"--agent-dir", ad, "--mode", "json", "--model", "kriya/" + ep.Model, "-na"}
+		if piTools != "" {
+			argv = append(argv, "--tools", piTools, "-ns", "-nc")
+		}
 		if thread != "" {
 			argv = append(argv, "--session-id", thread)
 		}

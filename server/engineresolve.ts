@@ -31,5 +31,7 @@ export function resolveEngine(id: string): Resolved | null {
   const model = m[3] || s.model || s.models?.[0] || '';
   if (!model) return null;
   const api: Endpoint['api'] = harness === 'claude' ? 'anthropic' : 'openai';
-  return { id, label: `${name} · ${s.label || model}`, harness, endpoint: { url: endpointUrl(s.url, api), api, model, ...(s.token ? { key: s.token } : {}) } };
+  const ctx = (s as { context?: number }).context;
+  const vis = (s as { vision?: boolean }).vision;
+  return { id, label: `${name} · ${s.label || model}`, harness, endpoint: { url: endpointUrl(s.url, api), api, model, ...(s.token ? { key: s.token } : {}), ...(ctx ? { context: ctx } : {}), ...(typeof vis === 'boolean' ? { vision: vis } : {}) } };
 }
