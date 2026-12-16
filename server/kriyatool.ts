@@ -38,6 +38,22 @@ export function addCliToPath(env: NodeJS.ProcessEnv = process.env, dir: string =
   return env[key]!;
 }
 
+/**
+ * POSIX shell snippet for a session's env file (sourced AFTER `bash -lc` runs `/etc/profile`): keeps `bin/kriya-cli`
+ * last on `PATH` even if the login profile reset `PATH` or an older tmux server didn't inherit it, and defaults
+ * `KRIYA_NATIVE_NODE` to Kriya's own Node binary so the shims never fail when `node` isn't on the default PATH.
+ */
+export function cliPathShellSnippet(dir: string = cliBinDir(), nodeBin: string = process.execPath): string {
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  return [
+    `_kriya_cli=${q(dir)}`,
+    'case ":$PATH:" in *":$_kriya_cli:"*) ;; *) export PATH="${PATH:+$PATH:}$_kriya_cli" ;; esac',
+    'unset _kriya_cli',
+    `[ -n "$KRIYA_NATIVE_NODE" ] || export KRIYA_NATIVE_NODE=${q(nodeBin)}`,
+    '',
+  ].join('\n');
+}
+
 const SECRETISH = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH_KEY|ACCESS_KEY|SESSION_KEY)/i;
 
 /**

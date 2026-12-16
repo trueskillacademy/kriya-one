@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './killtree.ts';
+import { addCliToPath } from './kriyatool.ts';
 import { onPath, scrubbedEnv, SYSTEM_PATH } from './safeenv.ts';
 
 // Cross-OS SessionHost abstraction (X1): supports both tmux (when available on POSIX) and a pure-Node
@@ -452,7 +453,9 @@ export class DirectSessionHost implements SessionHost {
     if (this.sessions.has(name)) await this.killSession(name);
     fs.mkdirSync(spec.cwd, { recursive: true });
 
-    const baseEnv = { ...scrubbedEnv(), ...spec.env };
+    const baseEnv: Record<string, string> = { ...scrubbedEnv(), ...spec.env };
+    addCliToPath(baseEnv);
+    if (!baseEnv.KRIYA_NATIVE_NODE) baseEnv.KRIYA_NATIVE_NODE = process.execPath;
     const isWin = process.platform === 'win32';
     const wrapped = spec.wrap ? spec.wrap([spec.file, ...spec.args]) : null;
     let spawnFile = wrapped ? wrapped[0]! : spec.file;

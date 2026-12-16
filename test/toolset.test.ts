@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as kriyaTool from '../server/kriyatool.ts';
 import * as pi from '../server/piproto.ts';
 import * as qwen from '../server/qwenproto.ts';
 import * as session from '../server/session.ts';
@@ -113,7 +114,10 @@ test('the card line and the worker-rules line', () => {
   assert.equal(ts.shellRulesLine(full), '');
   assert.match(ts.shellRulesLine(shellT), /^Toolset: shell only\. You have a shell plus Kriya's progress, finish and ask_master/);
   assert.match(ts.shellRulesLine(shellV), /a shell and one tool that views images/);
-  assert.equal(ts.KRIYA_TOOL_HINT, '', 'the kriya-tool hook is empty until that workstream lands (integrator)');
+  assert.equal(ts.KRIYA_TOOL_HINT, kriyaTool.SHELL_TOOLSET_SNIPPET, 'KRIYA_TOOL_HINT is wired to kriya-tool shell snippet');
+  assert.match(ts.shellRulesLine(shellT), /kriya progress .*kriya ask .*kriya finish .*kriya-tool list/);
+  assert.doesNotMatch(ts.shellRulesLine(shellT), /code-graph/, 'code-graph line omitted outside indexed repos');
+  assert.match(ts.shellRulesLine(shellT, { codeGraph: true }), /code-graph\.search_symbols/, 'code-graph line added in indexed repos');
 });
 
 test('Claude Code session argv / env / allow / mcpServers for shell (vision on/off), custom, and full', () => {

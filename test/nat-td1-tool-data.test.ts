@@ -125,7 +125,7 @@ describe('NAT-TD1 · a Kriya tool can write its tool-data whatever the engine, o
     const want: Record<string, RegExp> = {
       agy: /tools: engineToolServers\('agy', spec\.mcpServers\)/,
       codex: /tools: engineToolServers\('codex', spec\.mcpServers\)/,
-      session: /writeClaudeConf\(this\.dir, engineToolServers\('claude', spec\.mcpServers\), settings\)/,
+      session: /claudeMcpServers\s*=\s*\(spec: SessionSpec\) => \(slim\(spec\.toolset\) \? \{\} : engineToolServers\('claude', spec\.mcpServers\)\)[\s\S]*writeClaudeConf\(this\.dir, claudeMcpServers\(spec\), settings\)/,
       opencode: /tools: engineToolServers\('opencode', spec\.mcpServers\)/,
       osssession: /tools: engineToolServers\('oss', spec\?\.mcpServers\)/,
     };

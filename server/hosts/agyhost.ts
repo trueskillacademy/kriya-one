@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AGY_AUTH_ENV, AgyParser, HOST_NOT_SIGNED_IN, mcpConfig, parseAgyModels, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from '../agyproto.ts';
 import { followTurn } from '../codexproto.ts';
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
+import { cliPathShellSnippet } from '../kriyatool.ts';
 import type { CodexHostIO, CodexHostWorker, HostTurn } from './codexhost.ts';
 import { config } from './config.ts';
 import { shQuote } from './machines.ts';
@@ -108,7 +109,7 @@ export async function runAgyTurn(w: CodexHostWorker, prompt: string | null, io: 
       fs.writeFileSync(file('prompt.jsonl'), promptLine(prompt), { mode: 0o600 });
       fs.mkdirSync(w.folder, { recursive: true });
       const env = { HW_TOKEN: w.token, KRIYA_MCP_URL: `http://127.0.0.1:${config.port}/hw/mcp`, HW_STATE: io.dir, HW_ID: w.id };
-      fs.writeFileSync(file('env'), Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
+      fs.writeFileSync(file('env'), Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + cliPathShellSnippet(), { mode: 0o600 });
       // Its folder (the workspace) and extra folders; lifting delete-outside-folder lifts agy's terminal sandbox.
       const open = w.allow.includes('delete-outside-folder');
       const script = turnScript({ bin: config.hostAgyBin, dir: io.dir, cwd: w.folder, realHome: config.hostAgyHome, conversationId: w.threadId ?? null, model: w.model || undefined, effort: w.effort, install: false, sandbox: !open, addDirs: w.extraDirs });

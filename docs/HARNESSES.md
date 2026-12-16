@@ -362,8 +362,12 @@ worker** with `spawn_worker({…, toolset: "shell"})` or `spawn_host_worker({…
 | **OpenCode** (`opencode`) | Not supported | No CLI tool allow-list for `run`: shows `shell toolset not supported on OpenCode: it runs with its full tools` and falls back to full. |
 
 On a non-full toolset, Kriya's own `upa` MCP server (`server/mcp.ts`, `server/verbs.ts`, and `/hw/mcp` for host
-workers) lists and allows only `progress`, `finish`, and `ask_master`, and the worker's standing rules add one short
-`Toolset: …` line (`shellRulesLine` in `server/toolset.ts`, with the `KRIYA_TOOL_HINT` hook for `kriya-tool`).
+workers) lists and allows only `progress`, `finish`, and `ask_master`, and the worker's standing rules add the
+shell-toolset paragraph (`shellRulesLine` in `server/toolset.ts` + `shellToolsetPrompt` in `server/kriyatool.ts`,
+including the `code-graph` hint only when the repo is indexed). The worker's authorized tools stay on `w.tools` (never
+declared in the model's MCP config) and are reached from its shell via `kriya-tool` (`list` / `help` / `call`) and
+`kriya` (`progress` / `ask` / `finish`) through the same server-side tool broker and approval checks
+([docs/KRIYA-TOOL.md](KRIYA-TOOL.md)).
 
 ## The agent's harness (item 46)
 

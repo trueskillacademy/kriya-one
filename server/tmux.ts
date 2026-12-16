@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, paths } from './config.ts';
+import { cliPathShellSnippet } from './kriyatool.ts';
 import { insideAppDirs, isNative, stableCwd } from './runtime.ts';
 import { inheritable, scrubbedEnv } from './safeenv.ts';
 import { getSessionHost, registerTmuxHostFactory, resolveTmux, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
@@ -248,7 +249,7 @@ async function tmuxNewSession(name: string, cwd: string, env: Record<string, str
   }
   envFile = path.join(run, path.basename(envFile));
   const tmp = `${envFile}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o640 });
+  fs.writeFileSync(tmp, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + cliPathShellSnippet(), { mode: 0o640 });
   fs.chmodSync(tmp, 0o640);
   fs.renameSync(tmp, envFile);
   const f = shQuote(envFile);

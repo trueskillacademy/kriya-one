@@ -27,7 +27,7 @@ import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE, rawTurn, STEPS_FILE, turnRecorder, type EngineHarness } from '../enginesteps.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
-import { endedWithoutReportResult } from '../kriyatool.ts';
+import { cliBinDir, cliPathShellSnippet, endedWithoutReportResult } from '../kriyatool.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
 import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from '../toolset.ts';
@@ -401,7 +401,7 @@ export function workerEnv(): Record<string, string> {
     USER: process.env.USER || os.userInfo().username,
     LOGNAME: process.env.LOGNAME || os.userInfo().username,
     SHELL: process.env.SHELL || '/bin/bash',
-    PATH: [path.join(HOME, '.local', 'bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin'].join(':'),
+    PATH: [path.join(HOME, '.local', 'bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin', cliBinDir()].join(':'),
     LANG: process.env.LANG || 'C.UTF-8',
     TERM: 'xterm-256color',
   };
@@ -721,7 +721,7 @@ async function startSession(w: HostWorker) {
       if (!llm) throw new Error(NO_LLM);
       Object.assign(base, localEnv({ ...llm, model: w.model || llm.model || '' }, localHome(w)));
     }
-    fs.writeFileSync(envFile, Object.entries(base).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
+    fs.writeFileSync(envFile, Object.entries(base).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + cliPathShellSnippet(), { mode: 0o600 });
   }
   const pre = `if [ -f ${shQuote(envFile)} ]; then set -a; . ${shQuote(envFile)}; set +a; rm -f ${shQuote(envFile)}; fi; ${w.harness === 'local' ? seedScript(localHome(w), w.folder) : ''}`;
   const cmd = `${pre}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; the launchpad restarts it before the next turn]'; exec bash -l`;

@@ -117,6 +117,9 @@ test('NAT-SHELL1: workerRules appends shellRulesLine only when slim; upa MCP res
   const shV = ts.resolveToolset('shell', 'claude', true);
   const full = ts.resolveToolset('full', 'claude', true);
   assert.match(workers.workerRules([], shV), /Toolset: shell only\. You have a shell and one tool that views images/);
+  assert.match(workers.workerRules([], shV), /kriya-tool list/);
+  assert.doesNotMatch(workers.workerRules([], shV), /code-graph\.search_symbols/, 'no code-graph hint without code-graph tool');
+  assert.match(workers.workerRules(['code-graph'], shV), /code-graph\.search_symbols/, 'code-graph hint included when worker has code-graph');
   assert.doesNotMatch(workers.workerRules([], full), /Toolset: shell only/);
 
   const shW = workers.spawnWorker({ name: 'mcp-slim', task: 'Check MCP', harness: 'claude', toolset: 'shell', folder: path.join(HOME, 'ws', 'mcp-slim') }) as any;
@@ -136,7 +139,12 @@ test('NAT-SHELL1: workerRules appends shellRulesLine only when slim; upa MCP res
 
   // Calling a non-essential worker verb as a slim worker via MCP is refused (403).
   await assert.rejects(() => verbs.callVerb(nonEssential, {}, slimCaller, 'mcp'), /toolset/i);
-  // Essentials still work.
+  // Essentials still work via MCP.
   const ok = await verbs.callVerb('progress', { text: 'working' }, slimCaller, 'mcp');
   assert.deepEqual(ok, { ok: true });
+  // Hidden cliOnly verbs stay off MCP (404), and work over REST for kriya / kriya-tool even on slim workers.
+  await assert.rejects(() => verbs.callVerb('kriya_tool_servers', {}, slimCaller, 'mcp'), /unknown verb/);
+  await assert.rejects(() => verbs.callVerb('ask_master_wait', { question: 'hi' }, slimCaller, 'mcp'), /unknown verb/);
+  const srv = (await verbs.callVerb('kriya_tool_servers', {}, slimCaller, 'rest')) as { servers: Record<string, unknown> };
+  assert.equal(typeof srv.servers, 'object');
 });

@@ -9,6 +9,8 @@
 // Only harnesses whose CLI takes a tool allow-list honour it (SHELL_SUPPORT); the others run with their full tools
 // and say so plainly ("shell toolset not supported"). Pure: no I/O, so every side (container, hosts) can use it.
 
+import { SHELL_TOOLSET_SNIPPET, shellToolsetPrompt } from './kriyatool.ts';
+
 export type Toolset = 'full' | 'shell' | string[];
 /** Kriya's generic tool names for a custom list (each harness maps them to its own tools). */
 export const TOOL_NAMES = ['shell', 'image', 'read', 'edit', 'write', 'search', 'web'] as const;
@@ -17,11 +19,10 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export const ESSENTIALS = ['progress', 'finish', 'ask_master'] as const;
 
 /**
- * INTEGRATOR HOOK (NAT-SHELL1 × the kriya-tool workstream): when `kriya-tool` lands, set this to the one line that tells
- * a shell-only worker how to reach Kriya's other tools from its shell (e.g. "Kriya's other tools: run `kriya-tool
- * --help`."). Empty: the line is left out of the worker rules (shellRulesLine).
+ * NAT-SHELL1 × kriya-tool: the one-paragraph instruction telling a shell-only worker how to report (`kriya progress|ask|finish`)
+ * and call Kriya's other tools (`kriya-tool list/help/call`) from its shell.
  */
-export const KRIYA_TOOL_HINT = '';
+export const KRIYA_TOOL_HINT = SHELL_TOOLSET_SNIPPET;
 
 type Harness = 'claude' | 'local' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 const LABEL: Record<Harness, string> = { claude: 'Claude Code', local: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
@@ -148,12 +149,13 @@ export function toolsShown(r: Resolved, harness: string | undefined): string {
   return `${r.mode === 'shell' ? 'shell only' : 'custom'}: ${list} + Kriya: ${ESSENTIALS.join(', ')}${r.mode === 'shell' && !r.vision ? ' (no image viewer: the model reads text only)' : ''}`;
 }
 
-/** One short line for the worker rules when its toolset is not full (empty for full). */
-export function shellRulesLine(r: Resolved | null | undefined): string {
+/** One short paragraph for the worker rules when its toolset is not full (empty for full; code-graph line only in indexed repos). */
+export function shellRulesLine(r: Resolved | null | undefined, opts: { codeGraph?: boolean } = {}): string {
   if (!slim(r)) return '';
   const img = r!.tools.includes('image') ? ' and one tool that views images' : '';
   const base = r!.mode === 'shell'
     ? `Toolset: shell only. You have a shell${img} plus Kriya's progress, finish and ask_master; do everything else (read, write, search, fetch) with shell commands.`
     : `Toolset: ${r!.tools.join(', ')} plus Kriya's progress, finish and ask_master; do the rest with what you have.`;
-  return KRIYA_TOOL_HINT ? `${base} ${KRIYA_TOOL_HINT}` : base;
+  const hint = shellToolsetPrompt({ codeGraph: opts.codeGraph });
+  return hint ? `${base}\n\n${hint}` : base;
 }

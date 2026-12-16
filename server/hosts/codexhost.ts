@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configToml, followTurn, HOST_NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript, type TurnRecord } from '../codexproto.ts';
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
+import { cliPathShellSnippet } from '../kriyatool.ts';
 import { config } from './config.ts';
 import { shQuote } from './machines.ts';
 
@@ -140,7 +141,7 @@ export async function runCodexTurn(w: CodexHostWorker, prompt: string | null, io
       fs.writeFileSync(file('prompt.txt'), prompt, { mode: 0o600 });
       fs.mkdirSync(w.folder, { recursive: true });
       const env = { HW_TOKEN: w.token, KRIYA_MCP_URL: `http://127.0.0.1:${config.port}/hw/mcp`, HW_STATE: io.dir, HW_ID: w.id, CODEX_HOME: home };
-      fs.writeFileSync(file('env'), Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
+      fs.writeFileSync(file('env'), Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + cliPathShellSnippet(), { mode: 0o600 });
       const script = turnScript({ bin: config.hostCodexBin, dir: io.dir, cwd: w.folder, authDir: config.hostCodexAuthDir, threadId: w.threadId ?? null, install: false });
       sentAt = Date.now();
       io.save(() => (w.turn = { sentAt }));

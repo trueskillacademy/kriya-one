@@ -70,8 +70,8 @@ export function workerRules(tools: string[] = [], toolset?: Resolved | null): st
   const notes = isSlim ? [] : tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
   // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
   const devtools = !isSlim && devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
-  // NAT-SHELL1: one short line when the worker runs with a non-full toolset (with the kriya-tool hook).
-  const tsLine = shellRulesLine(toolset);
+  // NAT-SHELL1: one short paragraph when the worker runs with a non-full toolset (code-graph line only when the repo is indexed).
+  const tsLine = shellRulesLine(toolset, { codeGraph: tools.includes('code-graph') });
   const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
@@ -427,7 +427,9 @@ export function spawnWorker(a: SpawnArgs) {
   const vision = harness === 'local' ? (llm ? oneServices.get(llm.id)?.vision === true : false) : true;
   const resolvedTs = resolveToolset(savedTs, harness, vision);
   const shown = toolsShown(resolvedTs, harness);
-  const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : slim(resolvedTs) ? [] : toolsFor(a);
+  // NAT-SHELL1: keep w.tools populated on slim toolsets so `kriya-tool` (via kriya_tool_servers + toolbroker) reaches
+  // the worker's authorized tools with the same approvals/guard, while spec(w) still omits them from the model's MCP config.
+  const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
   const cg = codeGraphNote(wanted, folder);
   const w: Worker = {
     id,
@@ -459,6 +461,14 @@ export function spawnWorker(a: SpawnArgs) {
     finishedAt: null,
   };
   fs.mkdirSync(folder, { recursive: true });
+  // NAT-SHELL1: a slim worker doesn't declare code_graph_track on upa MCP, so track an indexed repo here as spawnOn does.
+  if (slim(resolvedTs) && w.tools.includes('code-graph'))
+    indexing.set(
+      id,
+      codeGraphTrack(folder)
+        .then((r) => whenIndexed(r.folder, INDEX_WAIT_MS))
+        .then(() => {}, (err) => console.error(`workers: gortex ${folder}: ${(err as Error).message}`)),
+    );
   w.kind = kindFor(a);
   const notes = learningsFor(w);
   if (notes?.length) w.learnings = notes;
@@ -509,10 +519,11 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   const savedTs = reqToolset && reqToolset !== 'full' ? reqToolset : undefined;
   const resolvedTs = resolveToolset(savedTs, harness, r.vision);
   const shown = toolsShown(resolvedTs, harness);
-  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines (except on a slim toolset): the code graph
-  // is in their tools, and the folder is tracked when it is a git repo (the graph answers for it).
-  let tools = a.untrusted ? untrustedTools(toolsFor(a)) : slim(resolvedTs) ? [] : toolsFor(a);
-  if (!slim(resolvedTs) && e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
+  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their authorized
+  // tools (and tracked when the repo is selected); on a slim toolset, spec(w) still keeps it out of the model's MCP
+  // config so the worker reaches it on demand through `kriya-tool call code-graph.<tool>` at zero prompt-token cost.
+  let tools = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
+  if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
   const cg = codeGraphNote(tools, folder);
   tools = codeGraphOnlyInSelected(tools, folder);
   const w: Worker = {
