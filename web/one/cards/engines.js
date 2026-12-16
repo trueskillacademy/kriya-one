@@ -37,6 +37,8 @@ const opened = new Set();
 
 // Antigravity's model ids carry their own effort (gemini-4-hydrogen-low): the Effort box is the model's then.
 const ownEffort = (m) => (/-(low|medium|high|xhigh|max)$/i.exec(m) ?? /\((low|medium|high|xhigh|max)\)$/i.exec(m))?.[1]?.toLowerCase() ?? null;
+const UNSUPPORTED_TOOLSET = new Set(['codex', 'agy']);
+const toolsetLabel = (t) => (!t || t === 'full' ? 'full' : t === 'shell' ? 'shell' : Array.isArray(t) ? t.join(', ') : String(t));
 
 export function enginesCard() {
   const E = S.engine;
@@ -149,6 +151,31 @@ export function enginesCard() {
     return { $model, $custom, $effort, $note, model: () => $custom?.value.trim() || $model.value };
   };
 
+  /** NAT-SHELL1: worker toolset selector (Full | Shell only | Custom list), shared by mainPanel and workerPanel. */
+  const toolsetControl = (e, cur) => {
+    const initMode = Array.isArray(cur) ? 'custom' : cur === 'shell' ? 'shell' : 'full';
+    const $sel = h('select', { name: `worker-${e.id}-toolset`, 'aria-label': 'Worker toolset', 'data-toolset': e.id },
+      h('option', { value: 'full', selected: initMode === 'full' }, 'Full (default)'),
+      h('option', { value: 'shell', selected: initMode === 'shell' }, 'Shell only'),
+      h('option', { value: 'custom', selected: initMode === 'custom' }, 'Custom list…'));
+    const $custom = h('input', { name: `worker-${e.id}-toolset-custom`, value: Array.isArray(cur) ? cur.join(', ') : '', placeholder: 'shell, image, read, edit, write, search, web', 'aria-label': 'Custom tools list', autocomplete: 'off', style: initMode === 'custom' ? '' : 'display:none' });
+    const $note = h('span', { class: 'small', style: 'color:var(--ts-warning);display:none', 'data-toolset-note': e.id });
+    const sync = () => {
+      $custom.style.display = $sel.value === 'custom' ? '' : 'none';
+      const unsupported = $sel.value !== 'full' && UNSUPPORTED_TOOLSET.has(e.id);
+      $note.style.display = unsupported ? 'block' : 'none';
+      $note.textContent = unsupported ? `shell toolset not supported on ${e.label}: it runs with its full tools` : '';
+    };
+    $sel.addEventListener('change', sync);
+    sync();
+    return {
+      $el: h('label', {}, 'Worker toolset', $sel, $custom, $note),
+      $sel,
+      $custom,
+      value: () => ($sel.value === 'custom' ? $custom.value.trim() : $sel.value),
+    };
+  };
+
   // The assistant's model and effort, and Use this engine / Restart onto it / Save (the Engine card's flow).
   const mainPanel = (k, e) => {
     const c = chosen();
@@ -172,6 +199,22 @@ export function enginesCard() {
         say($m, err.message, 'err');
       }
     };
+    const ts = toolsetControl(e, data?.settings?.engineDefaults?.[e.id]?.toolset);
+    const $tsSave = button({ label: 'Save toolset', size: 'sm', type: 'submit', attrs: { 'data-act': 'worker-toolset-save' } });
+    const saveToolset = (ev) => {
+      ev.preventDefault();
+      busy($tsSave, async () => {
+        try {
+          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: { toolset: ts.value() } } });
+          if (data) data.settings = r.settings;
+          shown = JSON.stringify(data);
+          draw();
+          say($m, `Saved. Workers on ${e.label} get it from their next spawn.`, 'ok');
+        } catch (err) {
+          say($m, err.message, 'err');
+        }
+      });
+    };
     const words = !same ? 'Use this engine' : E.restart ? 'Restart onto it' : 'Save model and effort';
     return {
       $what: h('p', { class: 'eng-mode small', 'data-key': `eng-mode-${k}`, 'data-mode': 'main' }, same ? 'The assistant runs on it: its model and effort. Saving a change restarts Kriya One.' : `The assistant’s engine once you use it: ${label(c.id)} stays until then, and Kriya One restarts onto ${e.label}.`),
@@ -189,21 +232,23 @@ export function enginesCard() {
       $act: typed || !e.available ? null : h('div', { class: 'row', 'data-key': `engine-act-${k}` },
         button({ label: words, variant: 'primary', attrs: { 'data-act': 'engine-use' }, onClick: (ev) => busy(ev.currentTarget, use) }),
         same ? null : button({ label: `Keep ${label(c.id)}`, variant: 'secondary', attrs: { 'data-act': 'engine-keep' }, onClick: () => keep(c.id) })),
+      $toolset: e.available ? h('form', { class: 'eng-worker', 'data-key': `worker-ts-${k}`, onsubmit: saveToolset }, h('div', { class: 'grid2 align-start' }, ts.$el), h('div', { class: 'row' }, $tsSave)) : null,
     };
   };
 
-  // What a worker on this engine gets when the assistant names no model or effort.
+  // What a worker on this engine gets when the assistant names no model, effort or toolset.
   const workerPanel = (k, e) => {
     const cur = data?.settings?.engineDefaults?.[e.id] ?? { model: '', effort: '' };
     const local = e.id === 'local';
     const p = pickers(e, { names: { model: `worker-${e.id}-model`, custom: `worker-${e.id}-model-id`, effort: `worker-${e.id}-effort` }, model: cur.model, effort: cur.effort, blankModel: 'Its default model', blankEffort: 'The usual (medium)', ...(local ? { models: [], custom: false } : {}) });
     if (cur.model && !(e.models ?? []).some((m) => m.id === cur.model) && !p.$custom) p.$model.append(h('option', { value: cur.model, selected: true }, cur.model));
+    const ts = toolsetControl(e, cur.toolset);
     const $save = button({ label: 'Save', variant: 'primary', type: 'submit', attrs: { 'data-act': 'worker-save' } });
     const save = (ev) => {
       ev.preventDefault();
       busy($save, async () => {
         try {
-          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: { model: local ? '' : p.model(), effort: p.$effort.value } } });
+          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: { model: local ? '' : p.model(), effort: p.$effort.value, toolset: ts.value() } } });
           if (data) data.settings = r.settings;
           shown = JSON.stringify(data);
           draw();
@@ -214,9 +259,9 @@ export function enginesCard() {
       });
     };
     return {
-      $what: h('p', { class: 'eng-mode small', 'data-key': `eng-mode-${k}`, 'data-mode': 'worker' }, `What a worker on ${e.label} gets when the assistant names no model or effort. (The assistant itself runs on ${label(chosen().id)}: mark ${e.label} Default to run it here.)`),
+      $what: h('p', { class: 'eng-mode small', 'data-key': `eng-mode-${k}`, 'data-mode': 'worker' }, `What a worker on ${e.label} gets when the assistant names no model, effort or toolset. (The assistant itself runs on ${label(chosen().id)}: mark ${e.label} Default to run it here.)`),
       $fields: e.available ? h('form', { class: 'eng-worker', 'data-key': `worker-form-${k}`, onsubmit: save },
-        h('div', { class: 'grid2 align-start' }, local ? h('p', { class: 'muted small' }, 'Local workers use the model chosen in ', h('a', { href: '#settings/models/local-models' }, 'Models & services → Local models'), '.') : h('label', {}, 'Model', p.$model, p.$custom), h('label', {}, 'Effort', p.$effort, p.$note)),
+        h('div', { class: 'grid2 align-start' }, local ? h('p', { class: 'muted small' }, 'Local workers use the model chosen in ', h('a', { href: '#settings/models/local-models' }, 'Models & services → Local models'), '.') : h('label', {}, 'Model', p.$model, p.$custom), h('label', {}, 'Effort', p.$effort, p.$note), ts.$el),
         h('div', { class: 'row' }, $save)) : null,
     };
   };
@@ -228,7 +273,7 @@ export function enginesCard() {
 
   const panelOf = (e) => {
     const mode = modeOf(e);
-    const sig = JSON.stringify([mode, pick, isTyped(e), e.available, e.id === 'agy' ? null : e.models ?? null, e.services ?? null, E.efforts, chosen(), E.restart, mode === 'worker' ? data?.settings?.engineDefaults?.[e.id] ?? null : null]);
+    const sig = JSON.stringify([mode, pick, isTyped(e), e.available, e.id === 'agy' ? null : e.models ?? null, e.services ?? null, E.efforts, chosen(), E.restart, data?.settings?.engineDefaults?.[e.id] ?? null]);
     const had = panels.get(e.id);
     if (had?.sig === sig) return had;
     const k = ++builds;
@@ -246,9 +291,10 @@ export function enginesCard() {
   // What it runs with: the assistant's model and effort, or what its workers get.
   const inUse = (e) => {
     const c = chosen();
-    if (e.id === c.id) return `Assistant: ${c.model || 'its default model'} · effort ${c.effort || 'medium'}`;
     const d = data?.settings?.engineDefaults?.[e.id];
-    return d ? `Workers: ${[d.model || 'its default model', d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(' · ')}` : null;
+    const tsBit = d?.toolset ? `toolset ${toolsetLabel(d.toolset)}` : null;
+    if (e.id === c.id) return [`Assistant: ${c.model || 'its default model'} · effort ${c.effort || 'medium'}`, tsBit ? `Workers: ${tsBit}` : null].filter(Boolean).join(' · ');
+    return d ? `Workers: ${[d.model || 'its default model', d.effort ? `effort ${d.effort}` : null, tsBit].filter(Boolean).join(' · ')}` : null;
   };
 
   const row = (base) => {
@@ -271,7 +317,7 @@ export function enginesCard() {
         moved ? h('p', { class: 'muted small', 'data-engine-version': e.id }, `Installed: ${e.label} ${r.version}. Kriya One is tested with ${r.pinned}.${e.id === 'agy' ? ' Antigravity updates itself when you use it outside Kriya; Kriya’s own runs never update it.' : ''}`) : null,
         // NAT-AGY3: the sign-in (Sign out, Force sign out) first, above the model pickers and the long usage panel.
         e.available && e.id !== 'local' ? signFold(e) : null,
-        p.$what, p.$service, p.$fields, p.$switch, p.$local, p.$act,
+        p.$what, p.$service, p.$fields, p.$switch, p.$local, p.$act, p.$toolset,
         e.available && e.id === 'agy' ? agy?.el : null,
         e.id === 'local' ? notes : null);
     }

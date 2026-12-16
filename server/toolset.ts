@@ -91,7 +91,7 @@ export function resolveToolset(t: Toolset | undefined, harness: string | undefin
   const asked = t === 'shell' ? 'shell' : 'custom';
   if (!SHELL_SUPPORT[h]) return { asked, mode: 'full', tools: [], vision, note: `${NOT_SUPPORTED} on ${LABEL[h]}: it runs with its full tools` };
   // The image tool only for a model that sees images; a text-only model gets none (its bytes would be noise).
-  const tools: ToolName[] = t === 'shell' ? ['shell', ...(vision ? (['image'] as ToolName[]) : [])] : t.filter((x) => x !== 'image' || vision);
+  const tools: ToolName[] = t === 'shell' ? ['shell', ...(vision ? (['image'] as ToolName[]) : [])] : t.filter((x): x is ToolName => (TOOL_NAMES as readonly string[]).includes(x) && (x !== 'image' || vision));
   return { asked, mode: asked, tools, vision };
 }
 

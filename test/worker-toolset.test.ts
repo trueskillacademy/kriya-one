@@ -39,7 +39,7 @@ const storeObj = {
   write: (n: string, d: unknown) => void files.set(n, JSON.parse(JSON.stringify(d))),
 };
 reg.init({ ...storeObj, models: () => [] });
-svc.init({ ...storeObj, writeServices: () => {}, isOne: () => true });
+svc.init(storeObj);
 oss.init(storeObj);
 
 // Seed a text-only LLM service (DeepSeek-style) and a vision LLM service.
