@@ -1,4 +1,5 @@
 import type { CodexEvent, Followed } from './codexproto.ts';
+import { ESSENTIALS, piToolNames, piToolsArg, slim, type Resolved } from './toolset.ts';
 
 // Pi's side of the harness layer (EN1, docs/HARNESSES.md): the files a worker's Pi gets, the argv of one turn and the
 // reading of its JSON events. Pi (earendil-works/pi, MIT; npm @earendil-works/pi-coding-agent) is not in the Kriya One
@@ -17,6 +18,11 @@ import type { CodexEvent, Followed } from './codexproto.ts';
 //   <dir>/mcp.json     upa (HTTP, Authorization "Bearer ${UPA_TOKEN}") and the worker's tools (gortex's code-graph
 //                      among them), each with exposure "direct": declared to the model as mcp__<server>__<tool>.
 //   PI_OFFLINE=1  no pi.dev version check or model catalog fetch.
+// NAT-SHELL1 (0.5.4, toolset.ts): a non-full toolset adds `--tools bash[,read],mcp__upa__progress,…` (an entry starting
+// mcp__ filters MCP tools too: docs/cli.md#mcp-tools), `-ns` (no skills) and `-nc` (no AGENTS.md / CLAUDE.md); the
+// files carry it as well (settings.json defaultTools; mcp.json only upa, exposure "hidden" with its essentials
+// "direct" in toolExposure: docs/mcp.md#control-tool-exposure), which is all Kriya Host's Pi gets (its argv is Go's).
+// The model's `input` is ["text","image"] when the service's probe says it sees images, else ["text"] (Pi's default).
 // Pi asks no permission (docs/security.md: it doesn't ask before tool calls): the container / the machine's job user
 // is the boundary, as for Codex and OpenCode. It exits 0 even when the model failed: an error is an assistant message
 // with stopReason "error" (and auto_retry_end success false), which the parser reads.
@@ -49,6 +55,10 @@ export interface PiConfig {
   upa?: { url: string; tokenEnv: string } | null;
   /** MCP servers: stdio {command, args, env} or http {url, headers}. */
   tools?: Record<string, McpSpec>;
+  /** NAT-SHELL1: the worker's toolset (absent or full: Pi's defaults and every MCP server, as before). */
+  toolset?: Resolved | null;
+  /** The model sees images (the service's probe): Pi may hand it image files. */
+  vision?: boolean;
 }
 
 /** Pi's ${VAR} for OpenCode-style {env:VAR} values (the worker's tool specs use either). */
@@ -78,8 +88,10 @@ export function piFiles(c: PiConfig): { 'models.json': Record<string, unknown>; 
     id: c.modelId,
     name: c.modelName || c.modelId,
     reasoning: true,
+    // NAT-PI1: the service's probed context (e.g. 1,048,576 for DeepSeek V4.1); 131072 only when it is unknown.
     contextWindow: c.context && c.context > 0 ? c.context : 131072,
     maxTokens: 32768,
+    input: c.vision ? ['text', 'image'] : ['text'],
     ...(typeof c.temperature === 'number' ? { samplingParams: { temperature: c.temperature } } : {}),
   };
   return {
@@ -89,15 +101,17 @@ export function piFiles(c: PiConfig): { 'models.json': Record<string, unknown>; 
       },
     },
     // "direct": the tools are declared to the model (not only reachable from codemode scripts), which small models use best.
-    'mcp.json': { mcpServers: mcpServers(c, () => ({ exposure: 'direct' })) },
-    'settings.json': { defaultProvider: PROVIDER, defaultModel: c.modelId, quietStartup: true },
+    // A slim toolset: upa alone, its essentials direct and the rest hidden (not declared, not reachable from codemode).
+    'mcp.json': { mcpServers: slim(c.toolset) ? mcpServers({ upa: c.upa }, () => ({ exposure: 'hidden', toolExposure: Object.fromEntries(ESSENTIALS.map((e) => [e, 'direct'])) })) : mcpServers(c, () => ({ exposure: 'direct' })) },
+    'settings.json': { defaultProvider: PROVIDER, defaultModel: c.modelId, quietStartup: true, ...(slim(c.toolset) ? { defaultTools: piToolNames(c.toolset!) } : {}) },
   };
 }
 
 /** The argv after the binary for one turn (the prompt comes on stdin). */
-export function runArgs(o: { agentDir: string; modelId: string; sessionId?: string | null; reasoning?: string | null; rules?: string | null }): string[] {
+export function runArgs(o: { agentDir: string; modelId: string; sessionId?: string | null; reasoning?: string | null; rules?: string | null; toolset?: Resolved | null }): string[] {
   const thinking = o.reasoning && (THINKING as readonly string[]).includes(o.reasoning) ? o.reasoning : null;
-  return ['--agent-dir', o.agentDir, '--mode', 'json', '--model', `${PROVIDER}/${o.modelId}`, '-na', ...(o.sessionId ? ['--session-id', o.sessionId] : []), ...(thinking ? ['--thinking', thinking] : []), ...(o.rules ? ['--append-system-prompt', o.rules] : [])];
+  const tools = o.toolset ? piToolsArg(o.toolset) : null;
+  return ['--agent-dir', o.agentDir, '--mode', 'json', '--model', `${PROVIDER}/${o.modelId}`, '-na', ...(tools ? ['--tools', tools, '-ns', '-nc'] : []), ...(o.sessionId ? ['--session-id', o.sessionId] : []), ...(thinking ? ['--thinking', thinking] : []), ...(o.rules ? ['--append-system-prompt', o.rules] : [])];
 }
 
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
