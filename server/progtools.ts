@@ -469,6 +469,36 @@ export function activateProgTools(opts: ToolsEnvOptions & { targetEnv?: NodeJS.P
   return computed;
 }
 
+/**
+ * POSIX shell snippet for tmux env files (sourced AFTER `bash -lc` runs `/etc/profile`): keeps Kriya's managed bin
+ * (`~/Kriya/bin`: uv, python3, python, gh), npm-global bin, and bundled Node.js (respecting NODE_PRECEDENCE_RULE) on
+ * `PATH` so login profiles never strip them for shell-toolset or host workers.
+ */
+export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  if (platform === 'win32') return '';
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const kBin = kriyaBinDir(env, platform);
+  const npmGlobalBin = path.join(kriyaNpmPrefixDir(env, platform), 'bin');
+  const placement = resolveNodePlacement({ ...opts, env, platform });
+  const lines: string[] = [];
+  const prepend = (d: string) => {
+    if (!d) return;
+    lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="$_kt_d\${PATH:+:$PATH}" ;; esac`);
+  };
+  const append = (d: string) => {
+    if (!d) return;
+    lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="\${PATH:+$PATH:}$_kt_d" ;; esac`);
+  };
+  if (placement.position === 'before' && placement.bundledDir) prepend(placement.bundledDir);
+  prepend(npmGlobalBin);
+  prepend(kBin);
+  if (placement.position === 'after' && placement.bundledDir) append(placement.bundledDir);
+  if (lines.length) lines.push('unset _kt_d', '');
+  return lines.join('\n');
+}
+
 // ---------------------------------------------------------------- 2 & 3 & 4. Detection
 
 export interface DetectOptions {

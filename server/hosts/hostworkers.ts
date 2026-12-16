@@ -28,7 +28,7 @@ import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOT
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
 import { cliBinDir, cliPathShellSnippet, endedWithoutReportResult } from '../kriyatool.ts';
-import { buildToolsEnv, toolsView } from '../progtools.ts';
+import { buildToolsEnv, progToolsPathShellSnippet, toolsView } from '../progtools.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
 import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from '../toolset.ts';
@@ -726,7 +726,7 @@ async function startSession(w: HostWorker) {
       if (!llm) throw new Error(NO_LLM);
       Object.assign(base, localEnv({ ...llm, model: w.model || llm.model || '' }, localHome(w)));
     }
-    fs.writeFileSync(envFile, Object.entries(base).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + cliPathShellSnippet(), { mode: 0o600 });
+    fs.writeFileSync(envFile, Object.entries(base).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join('') + progToolsPathShellSnippet() + cliPathShellSnippet(), { mode: 0o600 });
   }
   const pre = `if [ -f ${shQuote(envFile)} ]; then set -a; . ${shQuote(envFile)}; set +a; rm -f ${shQuote(envFile)}; fi; ${w.harness === 'local' ? seedScript(localHome(w), w.folder) : ''}`;
   const cmd = `${pre}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; the launchpad restarts it before the next turn]'; exec bash -l`;

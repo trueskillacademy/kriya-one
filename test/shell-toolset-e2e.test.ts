@@ -204,8 +204,8 @@ process.stdin.on('data', (d) => {
     prompt = '';
     if (!text) continue;
 
-    // Run kriya-tool & kriya directly from the worker's shell (inherited PATH, no manual PATH tweaks).
-    const which = sh('command -v kriya-tool && command -v kriya');
+    // Run kriya-tool & kriya (and verify node/npm from NAT-TOOLS1) directly from the worker's shell (inherited PATH).
+    const which = sh('command -v kriya-tool && command -v kriya && command -v node && command -v npm');
     const list = sh('kriya-tool list');
     const call = sh('kriya-tool call t2-echo.ping --msg hello-from-shell');
     const prog = sh('kriya progress "Shell worker running via kriya CLI"');
@@ -379,8 +379,8 @@ test('NAT-SHELL1 E2E (Claude Code, vision=true): argv/env/mcp/settings slimmed; 
   assert.deepEqual(Object.keys(rep.mcpJson.mcpServers), ['upa'], 't2-echo is NOT declared in mcp.json');
   assert.deepEqual(rep.settingsJson.permissions.allow, ['Bash', 'Read', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
 
-  // 3. Shell CLI commands all succeeded using inherited PATH
-  assert.equal(rep.shell.which.status, 0, `kriya-tool/kriya not on PATH: ${JSON.stringify(rep.shell.which)}`);
+  // 3. Shell CLI commands (kriya-tool, kriya, node, npm) all succeeded using inherited PATH
+  assert.equal(rep.shell.which.status, 0, `kriya-tool/kriya/node/npm not on PATH: ${JSON.stringify(rep.shell.which)}`);
   assert.equal(rep.shell.list.status, 0, `kriya-tool list failed: ${JSON.stringify(rep.shell.list)}`);
   const listLines = rep.shell.list.stdout.split('\n').map((l: string) => l.trim()).filter(Boolean);
   const upaListed = listLines.filter((l: string) => l.startsWith('upa.')).map((l: string) => l.split(/\s+/)[0]).sort();
