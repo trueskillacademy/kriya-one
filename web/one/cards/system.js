@@ -12,7 +12,7 @@
 // failed, rolled back). The app's window relaunches onto the new version by itself.
 import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
-import { modeOf } from '../state.js';
+import { modeOf, S } from '../state.js';
 import { patch } from '../../kit/live.js';
 import { busy, h, live, msg, say } from '../ui.js';
 
@@ -207,7 +207,9 @@ export function systemCard() {
         // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
         v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null,
         // NAT-BROWSER1: the assistant's web browser (/healthz browser): an installed Chrome / Edge / Brave / Chromium, or Kriya's own.
-        v.health?.browser ? [h('dt', {}, 'Web browser'), h('dd', { 'data-key': 'browser', 'data-browser-state': v.health.browser.state }, v.health.browser.state === 'ready' ? v.health.browser.label : v.health.browser.state === 'installing' ? 'Installing Kriya’s own Chromium…' : 'Not installed (see Setup to retry)')] : null),
+        v.health?.browser ? [h('dt', {}, 'Web browser'), h('dd', { 'data-key': 'browser', 'data-browser-state': v.health.browser.state }, v.health.browser.state === 'ready' ? v.health.browser.label : v.health.browser.state === 'installing' ? 'Installing Kriya’s own Chromium…' : 'Not installed (see Setup to retry)')] : null,
+        // NAT-TOOLS1: programming tools summary with link to Settings → System → Programming tools.
+        S?.progTools?.tools ? [h('dt', {}, 'Programming tools'), h('dd', { 'data-key': 'prog-tools-row' }, S.progTools.tools.map((t) => (t.state === 'ready' ? `${t.name}${t.version ? ` ${t.version}` : ''}` : `${t.name} (not installed)`)).join(' · '), ' · ', h('a', { href: '#settings/system/tools' }, 'Manage'))] : null),
       $app ?? $checkRow,
       $app ? null : result(),
       $app ? null : native()
