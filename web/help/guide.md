@@ -431,7 +431,7 @@ assistant decides. When one finishes, its result arrives in the chat.
   With the safety fence on, a worker's commands reach only the servers its own commands started: another worker's
   test server answers "not a server this session's commands started". The test browser still opens the worker's own.
 - its **result**: a summary, how it was checked, links to its **Outputs**, and the **learnings it reported** for later
-  workers,
+  workers (if a worker stops without calling `finish`, Kriya records it as **ended without report** with its last output),
 - **Notes from earlier workers in its brief**: the learnings it was given (see Memory → **Learnings**),
 - **Message …**: send it a note or an answer, and **Stop**.
 
@@ -813,6 +813,8 @@ and the assistant share. Ask it to add, move or comment on cards.
 
 - ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
   (add those in Settings → Safety Shield → **Keys for tools**, Advanced). The assistant can also make new tools for you.
+  Sessions can also call their tools and report progress from the shell with `kriya-tool` (`list`, `help`, `call`) and
+  `kriya` (`progress`, `ask`, `finish`), using the exact same approvals, rate limits and safety fence checks as MCP tools.
 - ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. On Claude Code it is
   Claude Code's own screen. On the other engines (Codex, Antigravity, the open-source ones) each turn starts with the
   engine, model and effort, then every tool call and its result, and ends clearly; the lines are styled by kind, and
