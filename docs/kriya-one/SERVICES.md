@@ -12,8 +12,8 @@ sessions (user `agent`) can't read or plant. One entry per service:
 
 ```
 { id, kind, label, url (as the server calls it), typed (as the user typed it), token?, model?, models?, voice?,
-  default, enabled, health_path, addedBy: 'user' | 'agent', addedAt, lastCheck: { ok, ms, at, error? },
-  api?: 'anthropic' | 'openai' (llm), context? (llm), dims? (embedding) }
+  language?, languages?, default, enabled, health_path, addedBy: 'user' | 'agent', addedAt,
+  lastCheck: { ok, ms, at, error? }, api?: 'anthropic' | 'openai' (llm), context? (llm), dims? (embedding) }
 ```
 
 - Kinds: `asr, tts, llm, embedding, image, vision, video, other`. **One default per kind**: the first of a kind is its
@@ -36,8 +36,8 @@ sessions (user `agent`) can't read or plant. One entry per service:
 |---|---|---|
 | any | `GET /health` (nothing answers: unreachable, said plainly) | reachable, 401/403 → needs a token |
 | llm | `GET /v1/models`; `POST /v1/messages` (1 token); on 404 `POST /v1/chat/completions`; Ollama `POST /api/show` | models, `api`, context (warned under 32k) |
-| tts | `GET /v1/voices`; `POST /v1/tts` "Hello." | voices, the default voice |
-| asr | `GET /v1/models`; `POST /v1/transcribe` with a second of silence; on 404/405 (or `protocol: openai`) `POST /v1/audio/transcriptions` (file, model, response_format=json) with the model given, else a speech-looking one `/v1/models` lists | its models/languages when listed, `protocol` (`kriya` / `openai`), the model it used |
+| tts | `GET /v1/voices`; `POST /v1/tts` "Hello." | voices, the default voice, supported `languages` when listed |
+| asr | `GET /v1/models`; `POST /v1/transcribe` with a second of silence; on 404/405 (or `protocol: openai`) `POST /v1/audio/transcriptions` (file, model, response_format=json) with the model given, else a speech-looking one `/v1/models` lists | its models and supported `languages` when listed, `protocol` (`kriya` / `openai`), the model it used |
 | embedding | `GET /v1/models`; `POST /v1/embeddings {input: ["hello"], model}` | dims |
 | image | `GET /v1/models`, else `/health` | models |
 | none given | the first that answers: `/v1/voices` → tts, `/v1/transcribe` not 404/405 → asr, `/v1/audio/transcriptions` answering a transcript → asr (openai), `/v1/models` with an id containing "embed" → embedding, else llm; else `other` | the kind, `guessed: true` |
@@ -94,10 +94,15 @@ restarts). The master's CLAUDE.md gets a section (`localModelsSection()`) naming
 
 ## The voice picker (item 5)
 
-Settings → Voice & speech → Voice → **Voice servers**: the registry's TTS and ASR services (or a new address), a
-**Voice** dropdown from the TTS's `GET /v1/voices` (`{voices: [{id, name?, gender?}], default?}`) and a
-**Language / model** dropdown from the ASR's `GET /v1/models` when it lists them (else a box, as before). The choice
-is the entry's `voice` / `model`; the default TTS's voice is `config.ttsVoice`.
+Settings → Voice & speech → Voice → **Voice servers** (and Setup → Voice): the registry's TTS and ASR services (or a new
+address), a **Voice** dropdown from the TTS's `GET /v1/voices` (`{voices: [{id, name?, gender?, language?, languages?}],
+languages?, default?}`), a **Model** dropdown from the ASR's `GET /v1/models` when it lists them (else a box), and a
+**Language** picker for each speech service (**Auto-detect** plus the languages the service advertised, or a common list
+when it didn't: English, Indian English, Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, …). The
+same **Language** picker appears when adding or editing an ASR or TTS service in Settings → **Models & services**, and
+the chosen language is shown on the service card and sent in every transcription and synthesis path (voice chat, Point &
+say, dictation, narration/audio-summary). Services with no language set behave as Auto-detect (unchanged). The choice
+is the entry's `voice` / `model` / `language`; the default TTS's voice is `config.ttsVoice`.
 
 ## Routes (the settings page; a change needs the panel token)
 
@@ -134,11 +139,11 @@ its settings `{key, category, title, shape, approval, get, set?}` at import. The
 | `settings_list({category?})` | every registered setting with its value (never a secret; a gone one is left out) |
 | `settings_change({key, value, reason, approval_id?})` | `approval: 'none'` applies at once; `'ask'` creates an approval card (old → new, why) and applies by itself when the user approves; the second call with `approval_id` gives the result. `restart: true` → the agent tells the user and asks before `restart_kriya` |
 | `restart_kriya({reason})` | always an approval; Kriya One restarts itself |
-| `service_add({url, kind?, label?, model?, voice?, make_default?})` | probes, then asks (Kriya will send data there) unless the user typed that address in Settings within the hour; a 401/403 → "add its token in Settings → Models & services" |
+| `service_add({url, kind?, label?, model?, voice?, protocol?, language?, make_default?})` | probes, then asks (Kriya will send data there) unless the user typed that address in Settings within the hour; a 401/403 → "add its token in Settings → Models & services" |
 | `service_list()`, `service_test({id})` | |
 | `service_remove({id})` | asks |
-| `service_set({id, voice?, model?, default?, enabled?})` | voice / model / default at once; enabled asks |
+| `service_set({id, voice?, model?, language?, default?, enabled?})` | voice / model / language / default at once; enabled asks |
 
 What waits for an approval is kept in `.one/pending-changes.json` (the server's own file). Registered by this
-workstream: `services.<id>.voice`, `services.<id>.model`, `services.<id>.default` (none), `services.<id>.enabled`,
-`models.workerDefault`, `engine` (`{id, model?, service?}`), `voice.mode` (ask).
+workstream: `services.<id>.voice`, `services.<id>.model`, `services.<id>.language`, `services.<id>.default` (none),
+`services.<id>.enabled`, `models.workerDefault`, `engine` (`{id, model?, service?}`), `voice.mode` (ask).

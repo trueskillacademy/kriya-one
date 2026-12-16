@@ -148,9 +148,11 @@ Settings → **Voice**. In Express that is one page: **Talk to your assistant** 
   base. If you chose a model before, it stays, and the card says when a better one is available for this computer
   (**Use the recommended model**).
 - **Voice servers**: your own speech-to-text and text-to-speech servers (added in AI engines & models → **Add-on
-  services**, see [AI engines & models](#ai-engines-and-models)), with a voice picker and **Test**. While one of them
-  is down, this browser's voice stands in for it (**When a voice server is down, use this browser's voice**, on by
-  default): the voice overlay and the title bar say so, and your servers are used again as soon as they answer.
+  services**, see [AI engines & models](#ai-engines-and-models)), with a voice picker, a **Language** picker
+  (**Auto-detect** or a language the server supports, such as English, Indian English, Hindi, Kannada, Tamil, …) and
+  **Test**. While one of them is down, this browser's voice stands in for it (**When a voice server is down, use this
+  browser's voice**, on by default): the voice overlay and the title bar say so, and your servers are used again as soon
+  as they answer.
 - **Off**: type only.
 
 **Models** (Advanced; the **Voice models** card) lists the listening model (speech-to-text) and the speaking model of
@@ -524,8 +526,10 @@ Advanced only (in Express: Your assistant → Its AI brain, and Sign-ins).
 - **Your own models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
   Choose what they are used for: workers when you ask, all workers, or the main assistant (the engine).
 - **Add-on services**: the servers Kriya talks to: speech-to-text, text-to-speech, embeddings (for file search) and
-  image generation. Add one by its address and Kriya checks what it is. You can also just tell the assistant: “the TTS
-  runs at 10.0.0.20:8178, set it up”.
+  image generation. Add one by its address and Kriya checks what it is; speech-to-text and text-to-speech services also
+  have a **Language** picker (**Auto-detect** plus the languages the server supports, or a common list) used for voice
+  chat, Point & say and audio narration. You can also just tell the assistant: “the TTS runs at 10.0.0.20:8178, set it
+  up”.
 
 A local model is private and costs nothing per use, but plans and recovers from mistakes less well: give it bounded,
 routine jobs and keep careful work on a large model.
