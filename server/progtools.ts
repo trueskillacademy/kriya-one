@@ -208,8 +208,10 @@ interface InstalledState {
 }
 
 function statePath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-  const pm = platform === 'win32' ? path.win32 : path;
-  return pm.join(kriyaToolsDir(env, platform), 'installed.json');
+  // Always use the host OS's path format when reading/writing state on this machine's filesystem (cross-OS tests).
+  const hostPm = process.platform === 'win32' ? path.win32 : path;
+  const dir = platform === process.platform ? kriyaToolsDir(env, platform) : kriyaToolsDir(env, process.platform);
+  return hostPm.join(dir, 'installed.json');
 }
 
 function readState(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): InstalledState {
