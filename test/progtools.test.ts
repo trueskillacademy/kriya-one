@@ -336,7 +336,7 @@ test('macOS git & python detection NEVER runs /usr/bin/git or /usr/bin/python3 s
       return '2.39.0';
     },
   });
-  assert.deepEqual(executed, [], 'must never execute /usr/bin/git shim on macOS without CLT');
+  assert.equal(executed.length, 0, 'must never execute /usr/bin/git shim on macOS without CLT');
   assert.equal(gitRes.state, 'missing');
   assert.equal(gitRes.installKind, 'macos-clt');
   assert.equal(gitRes.offerOnce, true);
@@ -357,7 +357,7 @@ test('macOS git & python detection NEVER runs /usr/bin/git or /usr/bin/python3 s
     },
   });
   assert.equal(afterDismiss.offerDismissed, true);
-  assert.deepEqual(executed, []);
+  assert.equal(executed.length, 0);
 
   // Same guarantee for macOS /usr/bin/python3 stub!
   const pyRes = pt.detectPython({
@@ -371,7 +371,7 @@ test('macOS git & python detection NEVER runs /usr/bin/git or /usr/bin/python3 s
     },
   });
   assert.equal(pyRes.state, 'missing');
-  assert.deepEqual(executed, [], 'must never execute /usr/bin/python3 shim on macOS without CLT');
+  assert.equal(executed.length, 0, 'must never execute /usr/bin/python3 shim on macOS without CLT');
 
   // With CLT present, /usr/bin/git IS detected as ready (Apple Command Line Tools)
   const withClt = pt.detectGit({

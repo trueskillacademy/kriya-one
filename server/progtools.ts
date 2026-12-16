@@ -1120,7 +1120,7 @@ export async function installPython(o: InstallPythonOpts = {}): Promise<{ versio
       if (env === process.env) activateProgTools({ env: process.env, platform });
       downloads.done('tool:python');
       invalidateToolsCache();
-      setupChanged();
+      setupChanged('progtools:python-installed');
       return { version: pyVer, uvVersion: version, pythonExe, uvBin };
     } catch (e) {
       downloads.fail('tool:python', e);
@@ -1166,7 +1166,7 @@ export function removePython(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.
   );
   if (env === process.env) activateProgTools({ env: process.env, platform });
   invalidateToolsCache();
-  setupChanged();
+  setupChanged('progtools:python-removed');
   return { removed: true };
 }
 
@@ -1258,7 +1258,7 @@ export async function installMinGit(o: InstallMinGitOpts = {}): Promise<{ versio
       if (env === process.env) activateProgTools({ env: process.env, platform });
       downloads.done('tool:git');
       invalidateToolsCache();
-      setupChanged();
+      setupChanged('progtools:git-installed');
       return { version: ver, dir: destDir, gitExe };
     } catch (e) {
       downloads.fail('tool:git', e);
@@ -1297,7 +1297,7 @@ export function removeMinGit(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.
   );
   if (env === process.env) activateProgTools({ env: process.env, platform });
   invalidateToolsCache();
-  setupChanged();
+  setupChanged('progtools:git-removed');
   return { removed: true };
 }
 

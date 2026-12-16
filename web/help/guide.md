@@ -653,13 +653,27 @@ Advanced only.
 
 ### Updates, backup and logs
 
-In Express, **Updates & backup**; in Advanced, **System & diagnostics** (**Version**, **Logs & restart**, **Shared
-folders**, **Backup**).
+In Express, **Updates & backup**; in Advanced, **System & diagnostics** (**Version**, **Programming tools**, **Logs &
+restart**, **Shared folders**, **Backup**).
 
 - **Updates**: the version, **Check for updates** and **Update now**: Kriya One downloads the new version, checks
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
   kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). Running the one-line
   installer again also updates (see [getkriya.in](https://getkriya.in)).
+- **Programming tools** (Advanced: System & diagnostics → **Programming tools**): shows which coding runtimes the
+  assistant and its workers can use inside the safety fence, where each came from, and lets you install or remove
+  Kriya's copies:
+  - **Node.js (`node`, `npm`, `npx`)** is already bundled with Kriya (no download, no admin). If you already have the
+    same or a newer Node.js installed, Kriya keeps yours first; npm's cache and global folder stay inside your Kriya
+    data folder so `~/.npm` is untouched.
+  - **Python (`python3`, `python`, `uv`)** is installed on demand when first needed ("This needs Python, install it?
+    ~40 MB"): Kriya downloads checksum-verified `uv` and the latest standalone Python into your Kriya data folder and
+    uses `uv venv` / `uv pip` per project. Click **Remove** anytime to delete Kriya's copy.
+  - **Git**: on a Mac without Apple's Command Line Tools, Kriya offers it once with a plain ~1 GB explanation and never
+    triggers Apple's installer silently. On Windows, Kriya offers checksum-verified portable MinGit (~35 MB) into your
+    Kriya data folder, removable anytime.
+  - **Not bundled (Swift/Xcode, Java, C/C++ compilers)**: Kriya doesn't install these; the card and the assistant link
+    the official installers.
 - **Backup**: **Download a backup** (your assistant's settings, skills, memory and instructions; never passwords,
   keys or sign-ins), and **Restore from a backup…**.
 - **Logs** and **Restart Kriya** (Advanced: System & diagnostics → **Logs & restart**): the server's recent log
