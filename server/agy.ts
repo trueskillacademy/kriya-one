@@ -17,6 +17,7 @@ import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
+import { slim } from './toolset.ts';
 import type { TranscriptEvent } from './transcript.ts';
 
 // A session on Google's Antigravity CLI (harness.ts, docs/HARNESSES.md), a worker's or the whole agent's. No TUI: each
@@ -275,7 +276,7 @@ export class AgySession {
           // SEC1: the engine's commands go through its shell, the command jail.
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'agy', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: agyBin });
+        const guard = engineGuard({ shellToken: slim(spec.toolset), engine: 'agy', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: agyBin });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

@@ -34,7 +34,7 @@ import { PUBLISH_VERBS } from './publishverbs.ts';
 import * as skills from './skills.ts';
 import { TELEGRAM_VERBS } from './telegram.ts';
 import { store } from './store.ts';
-import { listTools, toolSummary } from './tools.ts';
+import { listTools, mcpServersFor, readSecrets, toolSummary } from './tools.ts';
 import { guardTools } from './toolguard.ts';
 import * as vault from './vault.ts';
 import * as vaultweb from './vaultweb.ts';
@@ -49,6 +49,22 @@ import * as engineRegistry from './engineregistry.ts';
 import * as ossEngines from './ossengines.ts';
 import { timelineText } from './workertimeline.ts';
 import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts';
+import { cliServers } from './kriyatool.ts';
+import { commandEnvPolicy } from './engineguard.ts';
+
+/**
+ * NAT-SHELL1 · the session's MCP servers besides upa, as `kriya-tool` gets them (kriyatool.ts cliServers): built
+ * exactly as the session's own config was (workers.ts spec: the worker's tools and folder, an untrusted worker's
+ * tools told so; the master's: all its tools).
+ */
+function kriyaToolServersFor(c: Caller) {
+  const token = store.state.sessions[c.session]?.token;
+  if (!token) throw new VerbError('no session for this token', 401);
+  const w = c.workerId ? workers.getWorker(c.workerId) : null;
+  let servers = w ? mcpServersFor(token, w.tools, { workerFolder: w.folder }) : mcpServersFor(token, 'all');
+  if (w?.untrusted) servers = Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.type === 'stdio' ? { ...v, env: { ...((v.env as Record<string, string>) ?? {}), UPA_UNTRUSTED: '1' } } : v]));
+  return { servers: cliServers(servers, token, readSecrets(), commandEnvPolicy().passEnv ?? []) };
+}
 
 // The verbs agents (and tool servers, with the agent's token) can call. Exposed as the `upa` MCP server and as
 // POST /api/agent/<verb>. Each verb says which roles may call it.
@@ -69,6 +85,11 @@ export interface Verb {
   enabled?: () => boolean;
   /** Its deadline (ms) when the default (VERB_TIMEOUT_MS) is too short; see verbDeadline. */
   timeoutMs?: number;
+  /**
+   * NAT-SHELL1: only for the shell commands (bin/kriya-cli, over POST /api/agent/<verb>): never listed or callable as an
+   * MCP tool, so it costs no prompt tokens and changes no MCP toolset.
+   */
+  cliOnly?: boolean;
   run: (args: any, caller: Caller, ctx?: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
@@ -1005,6 +1026,25 @@ export const VERBS: Record<string, Verb> = {
     roles: workerOnly,
     run: (a, c) => workers.askMaster(c.workerId!, a.question),
   },
+  ask_master_wait: {
+    description: 'For `kriya ask` (bin/kriya-cli): ask_master, and wait in the shell for the answer (up to timeout_s per call; call again without question to keep waiting). ack: the answer was taken; give_up: stop waiting (an answer then arrives as the next message).',
+    input: {
+      question: z.string().max(8000).optional(),
+      timeout_s: z.number().int().min(1).max(300).optional(),
+      ack: z.boolean().optional(),
+      give_up: z.boolean().optional(),
+    },
+    roles: workerOnly,
+    cliOnly: true,
+    run: (a, c, ctx) => workers.askMasterWait(c.workerId!, a, ctx?.signal),
+  },
+  kriya_tool_servers: {
+    description: 'For `kriya-tool` (bin/kriya-cli): the MCP servers this session was configured with besides upa (its tools; code-graph where indexed), as the CLI may start them.',
+    input: {},
+    roles: everyone,
+    cliOnly: true,
+    run: (_a, c) => kriyaToolServersFor(c),
+  },
   finish: {
     description: 'Report the end of your work to the master, exactly once, after verifying it.',
     input: {
@@ -1051,10 +1091,10 @@ function isSlimWorker(caller?: Caller): boolean {
   return !!w && slimToolset(workers.workerToolset(w));
 }
 
-/** Verbs listed in a role's MCP server (slim workers get only progress / finish / ask_master). */
+/** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
   const onlyEssentials = isSlimWorker(caller);
-  return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
+  return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
 };
 
 /**
@@ -1082,6 +1122,7 @@ const LONG_VERBS: Record<string, number | ((a: any) => number)> = {
   service_test: 5 * 60_000,
   service_add: 5 * 60_000,
   settings_change: 5 * 60_000,
+  ask_master_wait: (a) => ((Number(a?.timeout_s) || 60) + 30) * 1000,
 };
 /** A Claude Code session's MCP tool timeout (MCP_TOOL_TIMEOUT): past the longest verb deadline, a backstop only. */
 export const TOOL_CALL_MS = 20 * 60_000;
@@ -1096,6 +1137,7 @@ export function verbDeadline(name: string, args: unknown): number {
 export async function callVerb(name: string, args: unknown, caller: Caller, via: 'mcp' | 'rest') {
   const v = VERBS[name];
   if (!v) throw new VerbError(`unknown verb ${name}`, 404);
+  if (v.cliOnly && via === 'mcp') throw new VerbError(`unknown verb ${name}`, 404);
   if (!v.roles.includes(caller.role) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
   if (via === 'mcp' && isSlimWorker(caller) && !(ESSENTIALS as readonly string[]).includes(name)) throw new VerbError(`${name} isn't available in this worker's toolset (only ${ESSENTIALS.join(', ')})`, 403);
   try {

@@ -85,6 +85,11 @@ export interface NativeGuardPolicy {
   passEnv?: string[];
   /** S13: env names that are always removed from guarded commands (the user's secrets by name). */
   scrubEnv?: string[];
+  /**
+   * NAT-SHELL1: the shell keeps the session's own UPA_TOKEN (S13 removes it otherwise): only for a session whose
+   * toolset is "shell", whose tools and reports are the `kriya-tool` / `kriya` commands (they need the token).
+   */
+  passSessionToken?: boolean;
   /** S16: the worker folder itself is read-only (the master's folder: CLAUDE.md, memory/); rw subfolders come via rw. */
   cwdReadOnly?: boolean;
   /** S2: an engine plan's own sign-in files/folders, taken off the blocked list for that engine only (role 'engine'). */
@@ -133,6 +138,8 @@ export interface NativeGuardPlan {
   /** S13: env names kept / always removed for guarded commands. */
   passEnv?: string[];
   scrubEnv?: string[];
+  /** NAT-SHELL1: the shell keeps the session's UPA_TOKEN (a "shell" toolset: kriya-tool / kriya need it). */
+  passSessionToken?: boolean;
 }
 
 export interface NativeGuardCommand {
@@ -869,8 +876,10 @@ const SECRETISH_EXEMPT = new Set(['KRIYA_NATIVE_PLAN', 'KRIYA_NATIVE_GUARD', 'SS
  * name, plan.scrubEnv) and anything named like a secret are removed, except the names the user let commands use
  * (plan.passEnv). Kriya's own panel token never passes, whatever is allowed.
  */
-export function scrubGuardedEnv(env: Record<string, string | undefined>, plan: Pick<NativeGuardPlan, 'passEnv' | 'scrubEnv'>): Record<string, string> {
+export function scrubGuardedEnv(env: Record<string, string | undefined>, plan: Pick<NativeGuardPlan, 'passEnv' | 'scrubEnv' | 'passSessionToken'>): Record<string, string> {
   const pass = new Set((plan.passEnv ?? []).filter((n) => !['UPA_TOKEN', 'KRIYA_TOOL_TOKEN', 'KRIYA_ENGINE_KEY'].includes(n)));
+  // NAT-SHELL1: the session's own token, and only that one, for a "shell" toolset's kriya-tool / kriya commands.
+  if (plan.passSessionToken) pass.add('UPA_TOKEN');
   const always = new Set([...GUARD_SCRUB_ALWAYS, ...(plan.scrubEnv ?? [])]);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
@@ -1096,6 +1105,7 @@ export function resolveNativeGuardPlan(
     cacheDir: pm.join(tmpDir, '.cache'),
     passEnv: [...new Set(policy.passEnv ?? [])],
     scrubEnv: [...new Set(policy.scrubEnv ?? [])],
+    ...(policy.passSessionToken && role === 'shell' ? { passSessionToken: true } : {}),
     ...(policy.cwdReadOnly ? { cwdReadOnly: true } : {}),
     ...(platform === 'win32' && process.platform === 'win32' ? { winIsolation: nativeGuardStatus(false, env).winIsolation } : {}),
   };

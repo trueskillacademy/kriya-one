@@ -46,6 +46,8 @@ export interface EngineGuardContext {
   bin?: string;
   /** The master's session: its own folder is read-only to commands (S16). */
   master?: boolean;
+  /** NAT-SHELL1: a "shell" toolset: its commands keep the session's UPA_TOKEN for kriya-tool / kriya. */
+  shellToken?: boolean;
 }
 
 export interface EngineGuard {
@@ -240,7 +242,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
   // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
   const master = ctx.master ?? pm.resolve(ctx.cwd) === pm.resolve(masterDir);
   const shellRw = (t.shellRw ?? [...jailRw({ cwd: ctx.cwd, addDirs: ctx.addDirs }), ...shared]).filter((d) => pm.resolve(d) !== pm.resolve(ctx.cwd));
-  const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy }, env, gp, t.agentHome);
+  const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy, ...(ctx.shellToken ? { passSessionToken: true } : {}) }, env, gp, t.agentHome);
   if (!engineWrapWanted(ctx.engine, platform, env)) return { shellPlan, enginePlan: null };
   // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.
   const allow = engineAllowlist(ctx.engine, t.home ?? homeDir(), env, platform);

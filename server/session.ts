@@ -45,9 +45,10 @@ export interface SessionSpec {
   // A worker's notes would land in its state folder, which the deny rules refuse anyway (kept, defence in depth);
   // what it learned goes to the master in its finish report (learnings, LRN1) instead.
   autoMemory?: boolean;
-  // NAT-SHELL1 (0.5.4, toolset.ts): the worker's toolset, worked out for its harness and model. Not full: only those
-  // built-in tools (`--tools`), Kriya's MCP alone with its essentials (no other servers, no skills plugin), and the slim
-  // env (CLAUDE_SLIM_ENV). Pi and Qwen Code read it in their config (osssession.ts). Absent: full, as before.
+  // NAT-SHELL1 (0.5.4, toolset.ts): the worker's toolset, worked out for its harness and model. Not full (slim): only
+  // those built-in tools (`--tools`), Kriya's MCP alone with its essentials (no other servers, no skills plugin), the
+  // slim env (CLAUDE_SLIM_ENV), and guarded commands keep the session's UPA_TOKEN for `kriya-tool` / `kriya`
+  // (engineguard.ts shellToken). Pi and Qwen Code read it in their config (osssession.ts). Absent: full, as before.
   toolset?: Resolved | null;
 }
 
@@ -497,6 +498,7 @@ export class Session {
     // (NativeGuardUnavailableError, unless KRIYA_NATIVE_GUARD=unguarded), the Claude Code process itself in its own
     // 'engine' sandbox, and every Bash command in a stricter nested 'shell' sandbox (CLAUDE_CODE_SHELL).
     const guard = engineGuard({
+      shellToken: slim(spec.toolset),
       engine: 'claude',
       name: this.name,
       cwd: spec.cwd,

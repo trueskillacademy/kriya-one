@@ -15,6 +15,7 @@ import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
+import { slim } from './toolset.ts';
 import type { TranscriptEvent } from './transcript.ts';
 
 // A worker on OpenCode (EN1, harness.ts, docs/HARNESSES.md), always on an open-source engine (ossengines.ts): its model
@@ -131,7 +132,7 @@ export class OpenCodeSession {
           ...w.env,
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'opencode', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: config.opencodeBin });
+        const guard = engineGuard({ shellToken: slim(spec.toolset), engine: 'opencode', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: config.opencodeBin });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

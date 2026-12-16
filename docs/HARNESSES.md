@@ -13,6 +13,7 @@ its master and, by default, its workers; see [The agent's harness](#the-agents-h
 | `opencode` | OpenCode (anomalyco/opencode, MIT), V2 | one `opencode run --standalone --auto --format json --model kriya/<model>[#effort]` per turn (`--session <id>` after the first), in tmux, its config and XDG folders in the worker's own state folder; always on an open-source engine | EN1 |
 
 Open-source engines (EN1): see [Open-source engines](#open-source-engines-en1).
+Shell-command tools & reporting (`kriya-tool` / `kriya`, NAT-SHELL1): see [docs/KRIYA-TOOL.md](KRIYA-TOOL.md).
 
 ## The interface
 

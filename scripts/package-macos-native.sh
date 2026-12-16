@@ -683,6 +683,8 @@ verify_bundle() {
     "$app_dir/Contents/Resources/kriya/server/nativeguard.ts" \
     "$app_dir/Contents/Resources/kriya/bin/kriya-native-shell.mjs" \
     "$app_dir/Contents/Resources/kriya/bin/guard-shell/bash" \
+    "$app_dir/Contents/Resources/kriya/bin/kriya-cli/kriya" \
+    "$app_dir/Contents/Resources/kriya/bin/kriya-cli/kriya-tool" \
     "$app_dir/Contents/Resources/kriya/scripts/native-start.mjs" \
     "$app_dir/Contents/Resources/kriya/deploy/one/kriya-native.sh" \
     "$app_dir/Contents/Resources/kriya/deploy/one/install-app.sh" \
@@ -846,6 +848,8 @@ main() {
   cp "$REPO/deploy/one/install-app.sh" "$app_root/deploy/one/install-app.sh"
   chmod 0755 \
     "$app_root/bin/kriya-native-shell.mjs" \
+    "$app_root/bin/kriya-cli/kriya" \
+    "$app_root/bin/kriya-cli/kriya-tool" \
     "$app_root/scripts/native-start.mjs" \
     "$app_root/deploy/one/kriya-native.sh" \
     "$app_root/deploy/one/install-app.sh"

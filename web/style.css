@@ -841,7 +841,7 @@ body.booting > * { visibility: hidden; }
 .wk-result-head h4 { margin: 0; }
 .wk-result-head h4::before { content: '$ '; }
 .wk-result.done { border-color: color-mix(in srgb, var(--ts-success) 40%, var(--ts-border)); }
-.wk-result:is(.failed, .blocked) { border-color: color-mix(in srgb, var(--ts-danger) 40%, var(--ts-border)); }
+.wk-result:is(.failed, .blocked, .ended-without-report) { border-color: color-mix(in srgb, var(--ts-danger) 40%, var(--ts-border)); }
 .wk-brief.loading .k-skel { margin-top: 8px; }
 /* The progress notes on a rail: the time (tabular), a dot, the note; the last one of a worker still at it breathes. */
 .wk-timeline {
