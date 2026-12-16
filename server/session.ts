@@ -44,6 +44,9 @@ export interface SessionSpec {
   // A worker's notes would land in its state folder, which the deny rules refuse anyway (kept, defence in depth);
   // what it learned goes to the master in its finish report (learnings, LRN1) instead.
   autoMemory?: boolean;
+  // NAT-SHELL1: the toolset (054-toolset sets it): "shell" = the model's tools are a shell (+ kriya-tool / kriya, whose
+  // guarded commands then keep the session's UPA_TOKEN: engineguard.ts shellToken). Unset: the full toolset.
+  toolset?: 'full' | 'shell';
 }
 
 export interface StatusFile {
@@ -476,6 +479,7 @@ export class Session {
     // (NativeGuardUnavailableError, unless KRIYA_NATIVE_GUARD=unguarded), the Claude Code process itself in its own
     // 'engine' sandbox, and every Bash command in a stricter nested 'shell' sandbox (CLAUDE_CODE_SHELL).
     const guard = engineGuard({
+      shellToken: spec.toolset === 'shell',
       engine: 'claude',
       name: this.name,
       cwd: spec.cwd,

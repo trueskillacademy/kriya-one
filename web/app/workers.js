@@ -396,7 +396,7 @@ const sections = (box, list) =>
 
 function resultSection(r, hostPaths) {
   const text = [`Result: ${r.status}`, r.summary, r.verification ? `Verification: ${r.verification}` : '', r.outputs?.length ? `Outputs:\n${r.outputs.join('\n')}` : ''].filter(Boolean).join('\n\n');
-  return h('div', { class: `section wk-result ${r.status}` },
+  return h('div', { class: `section wk-result ${String(r.status || '').replace(/\s+/g, '-')}` },
     h('div', { class: 'row wk-result-head' }, h('h4', {}, `Result · ${r.status}`), copyButton({ text, label: 'Copy the result', variant: 'icon', attrs: { class: 'copy' } })),
     mdBlock(r.summary),
     h('h4', { style: 'margin-top:10px' }, 'Verification'), r.verification ? mdBlock(r.verification) : h('div', { class: 'pre' }, '—'),

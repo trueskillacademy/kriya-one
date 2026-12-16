@@ -30,6 +30,7 @@ import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, 
 import { wallClock, type WallTimerHandle } from './wallclock.ts';
 import { rateLimits } from './usage.ts';
 import { taskLine } from './taskline.ts';
+import { endedWithoutReportResult } from './kriyatool.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
 // Codex, or Antigravity, or Claude Code on a local model: harness.ts), model, effort, folder, brief (task / approach / verification) and tools. They report back
@@ -600,6 +601,7 @@ async function pump(id: string, resume = false) {
         },
       });
       store.update(() => (w.costUsd = s.status()?.cost?.total_cost_usd ?? w.costUsd));
+      releaseShellAsk(w);
       if (getWorker(id).status === 'stopped') break;
       // WK-START1: post-restart / startup race where the worker session exits immediately with zero output and no events.
       // Do 1 bounded clean automatic retry without stalling or spamming duplicate completions.
@@ -642,6 +644,7 @@ async function pump(id: string, resume = false) {
         // Not delivered: send the same prompt again when the master retries.
         if (!r.sent && isBrief) store.update(() => (w.briefSent = false));
         else if (!r.sent && prompt) store.update(() => w.pending.unshift(prompt!));
+        if (!w.result) store.update(() => (w.result = endedWithoutReportResult(r.text, api ? `API error: ${r.error}` : r.error ?? r.reason)));
         setStatus(w, 'stalled');
         const why = api ? `its turn stopped on an API error (${r.error}) again after ${api.max} automatic "continue" retries` : `the session failed: ${r.error ?? r.reason}`;
         if (!claimed(w, 'stalled', why))
@@ -669,6 +672,7 @@ async function pump(id: string, resume = false) {
         });
         continue;
       }
+      if (!w.result) store.update(() => (w.result = endedWithoutReportResult(r.text, `after ${w.nudges} reminders`)));
       setStatus(w, 'stalled');
       if (!claimed(w, 'stalled', `it stopped without calling finish: ${r.text.slice(0, 300)}`))
         enqueue(`worker "${w.name}" (${w.id}) stalled`, `The worker stopped without calling finish (after ${w.nudges} reminders). Its last message:\n${r.text.slice(0, 3000) || '(none)'}`);
@@ -707,10 +711,59 @@ export function askMaster(id: string, question: string) {
   return { ok: true, note: 'Sent to the master. End your turn now; the answer arrives as your next message.' };
 }
 
+/**
+ * NAT-SHELL1 · `kriya ask` (bin/kriya-cli): a question asked from the worker's shell, which waits for the answer. The
+ * master's next message to the worker is kept here for the shell instead of becoming the worker's next prompt, until
+ * the shell takes it (ack). Not taken by the end of the turn (the command was killed, or gave up): it goes to the
+ * worker's next prompt as an ask_master answer does, so nothing is lost (at worst it is seen twice).
+ */
+const shellAsks = new Map<string, { answers: string[]; delivered: number; at: number }>();
+
+export async function askMasterWait(id: string, a: { question?: string; timeout_s?: number; ack?: boolean; give_up?: boolean }, signal?: AbortSignal) {
+  const w = getWorker(id);
+  if (a.ack || a.give_up) {
+    const s = shellAsks.get(id);
+    shellAsks.delete(id);
+    // Keep anything the shell didn't already receive: all answers on give_up, or extra answers that arrived after delivery.
+    const rest = a.give_up ? s?.answers ?? [] : s ? s.answers.slice(s.delivered) : [];
+    if (rest.length) {
+      store.update(() => w.pending.push(...rest));
+      void pump(id);
+    }
+    return { ok: true };
+  }
+  const q = a.question?.trim();
+  if (q) {
+    askMaster(id, q);
+    shellAsks.set(id, { answers: [], delivered: 0, at: Date.now() });
+  } else if (!shellAsks.has(id)) throw new WorkerError('no question is waiting for an answer: give the question');
+  const end = Date.now() + Math.max(1, Math.min(300, a.timeout_s ?? 60)) * 1000;
+  while (Date.now() < end && !signal?.aborted) {
+    if (getWorker(id).status === 'stopped') break;
+    const s = shellAsks.get(id);
+    if (!s) break;
+    if (s.answers.length) {
+      s.delivered = s.answers.length;
+      return { answered: true, answer: s.answers.join('\n\n'), note: 'Answered. Take it with ack (the CLI does).' };
+    }
+    await sleep(100);
+  }
+  return { answered: false, note: 'No answer yet. Wait again, or end your turn: the answer then arrives as your next message.' };
+}
+
+/** The turn ended: an answer the shell didn't take goes to the next prompt (and none is kept for a shell any more). */
+function releaseShellAsk(w: Worker) {
+  const s = shellAsks.get(w.id);
+  if (!s) return;
+  shellAsks.delete(w.id);
+  if (s.answers.length) store.update(() => w.pending.push(...s.answers));
+}
+
 export function finish(id: string, a: { status: 'done' | 'failed' | 'blocked'; summary: string; verification?: string; outputs?: string[]; learnings?: { text: string; tags?: string[] }[] }) {
   const w = getWorker(id);
   finishedThisTurn.add(id);
   awaitingAnswer.delete(id);
+  shellAsks.delete(id);
   // LRN1: its learnings into the central store, through the guard (learnings.ts); an untrusted worker's are quarantined.
   const reported = (a.learnings ?? []).slice(0, learnings.MAX_PER_REPORT).map((l) => ({ text: String(l.text ?? '').slice(0, learnings.MAX_TEXT), tags: learnings.cleanTags(l.tags) }));
   const kept = a.learnings?.length
@@ -759,6 +812,13 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
   const w = getWorker(idOrName);
   if (w.status === 'stopped') throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
   awaitingAnswer.delete(w.id);
+  // NAT-SHELL1: its shell waits for this (`kriya ask`): it gets it there, now, not as a new prompt.
+  const asked = shellAsks.get(w.id);
+  if (asked) {
+    asked.answers.push(`[${from}] ${text}`);
+    store.update(() => (w.nudges = 0));
+    return { ok: true, delivery: 'now' as Delivery, note: 'It was waiting for an answer in its shell (kriya ask): it has this now, in the same turn.' };
+  }
   // What happens to it (item 93 b): the master is told, not left with a bare queue count.
   const delivery: Delivery = w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
   store.update(() => {

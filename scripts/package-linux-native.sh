@@ -333,7 +333,7 @@ verify_root() {
     kriya-one kriya-one.png resources/app/package.json resources/app/main.mjs resources/app/lib.mjs \
     resources/app/flavor.mjs resources/app/updater.mjs resources/app/preload.cjs resources/app/splash.html resources/app/welcome.html \
     resources/app/icons/icon.png resources/kriya/server/main.ts resources/kriya/server/nativeguard.ts \
-    resources/kriya/bin/kriya-native-shell.mjs resources/kriya/bin/guard-shell/bash resources/kriya/scripts/native-start.mjs \
+    resources/kriya/bin/kriya-native-shell.mjs resources/kriya/bin/guard-shell/bash resources/kriya/bin/kriya-cli/kriya resources/kriya/bin/kriya-cli/kriya-tool resources/kriya/scripts/native-start.mjs \
     resources/kriya/deploy/one/kriya-native.sh resources/kriya/host/install/install.sh resources/kriya/package.json resources/kriya/VERSION \
     resources/kriya/BUILD_ID; do
     [ -e "$root/$_req" ] || die "verification failed: missing $_req"
@@ -341,6 +341,8 @@ verify_root() {
   [ -x "$root/kriya-one" ] || die "verification failed: kriya-one is not executable"
   # NAT-SEC4: engines run it as their shell (SHELL / CLAUDE_CODE_SHELL); not executable = commands outside the guard.
   [ -x "$root/resources/kriya/bin/guard-shell/bash" ] || die "verification failed: bin/guard-shell/bash is not executable"
+  [ -x "$root/resources/kriya/bin/kriya-cli/kriya" ] || die "verification failed: bin/kriya-cli/kriya is not executable"
+  [ -x "$root/resources/kriya/bin/kriya-cli/kriya-tool" ] || die "verification failed: bin/kriya-cli/kriya-tool is not executable"
   [ ! -e "$root/resources/default_app.asar" ] || die "verification failed: Electron default_app.asar must be removed"
   if [ "$BUNDLE_NODE" = 1 ]; then
     [ -x "$root/resources/node/bin/node" ] || die "verification failed: missing resources/node/bin/node"
@@ -430,7 +432,7 @@ main() {
   # hostScripts); without them /host/install.sh answers 500 (as 0.5.0's Mac and Windows bundles did).
   mkdir -p "$app_root/host"
   cp -R "$REPO/host/install" "$app_root/host/install"
-  chmod 0755 "$app_root/bin/kriya-native-shell.mjs" "$app_root/bin/guard-shell/bash" "$app_root/scripts/native-start.mjs" "$app_root/deploy/one/kriya-native.sh"
+  chmod 0755 "$app_root/bin/kriya-native-shell.mjs" "$app_root/bin/guard-shell/bash" "$app_root/bin/kriya-cli/kriya" "$app_root/bin/kriya-cli/kriya-tool" "$app_root/scripts/native-start.mjs" "$app_root/deploy/one/kriya-native.sh"
   [ ! -f "$app_root/bin/upa" ] || chmod 0755 "$app_root/bin/upa"
 
   if [ "$INCLUDE_NM" = 1 ]; then

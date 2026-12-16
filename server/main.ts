@@ -24,6 +24,7 @@ import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 import { activateBundledTmux, getDirectSessionHost, resolveSessionHostKind, sessionHostLine } from './sessionhost.ts';
+import { addCliToPath } from './kriyatool.ts';
 import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
 import * as memlog from './memlog.ts';
@@ -88,6 +89,8 @@ if (!local && !config.password) {
 // NAT-NOTMUX1: the Mac and Linux apps bundle tmux (vendor/tmux): first on this process's PATH, so the sessions run on it
 // whether or not the computer has its own.
 const tmuxFound = activateBundledTmux();
+// NAT-SHELL1: `kriya-tool` and `kriya` (bin/kriya-cli) on the sessions' PATH.
+addCliToPath();
 if (isNative()) console.log(sessionHostLine(resolveSessionHostKind(), tmuxFound));
 // Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
 // Native mode (D13, KRIYA_RUNTIME=native): zero-dependency desktops (Windows, fresh macOS/Linux) may not have tmux or jq

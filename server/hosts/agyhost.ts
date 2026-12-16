@@ -107,7 +107,7 @@ export async function runAgyTurn(w: CodexHostWorker, prompt: string | null, io: 
       for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
       fs.writeFileSync(file('prompt.jsonl'), promptLine(prompt), { mode: 0o600 });
       fs.mkdirSync(w.folder, { recursive: true });
-      const env = { HW_STATE: io.dir, HW_ID: w.id };
+      const env = { HW_TOKEN: w.token, KRIYA_MCP_URL: `http://127.0.0.1:${config.port}/hw/mcp`, HW_STATE: io.dir, HW_ID: w.id };
       fs.writeFileSync(file('env'), Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
       // Its folder (the workspace) and extra folders; lifting delete-outside-folder lifts agy's terminal sandbox.
       const open = w.allow.includes('delete-outside-folder');

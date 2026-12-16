@@ -209,7 +209,7 @@ export const isUntrustedSession = (session: string) => !!workerOf(session)?.untr
 // What an untrusted worker may call: read, and report. Everything else (send, publish, upload, vault,
 // notes, approvals, the canvas) is refused here, whatever its prompt says.
 export const UNTRUSTED_OK = new Set([
-  'progress', 'ask_master', 'finish',
+  'progress', 'ask_master', 'ask_master_wait', 'kriya_tool_servers', 'finish',
   'task_list', 'my_inbox', 'task_get',
   'playbook_find', 'playbook_get', 'playbook_hint',
   'browser_settings', 'untrusted_wrap', 'digest_untrusted', 'url_check', 'guard_tool_event',

@@ -141,7 +141,7 @@ export class CodexSession {
           ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'codex', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: config.codexBin });
+        const guard = engineGuard({ shellToken: spec.toolset === 'shell', engine: 'codex', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: config.codexBin });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

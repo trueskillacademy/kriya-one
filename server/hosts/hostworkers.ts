@@ -27,6 +27,7 @@ import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE, rawTurn, STEPS_FILE, turnRecorder, type EngineHarness } from '../enginesteps.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
+import { endedWithoutReportResult } from '../kriyatool.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
 
@@ -688,23 +689,24 @@ async function startSession(w: HostWorker) {
     ...claudeArgs(w, dir, resume),
   ];
   // Remote: the passed env (LP_HOST_WORKER_ENV) comes from the 0600 file, which is removed once read.
+  // Local: HW_TOKEN + KRIYA_MCP_URL (for `kriya` / `kriya-tool`) + any local llm env go in the same 0600 env file.
   const envFile = path.join(dir, 'env');
-  // Local: its llm env the same way (0600 file, read and removed), and its own Claude Code home seeded.
-  if (w.harness === 'local') writeLocalEnv(w, envFile);
-  const pre = m || w.harness === 'local' ? `if [ -f ${shQuote(envFile)} ]; then set -a; . ${shQuote(envFile)}; set +a; rm -f ${shQuote(envFile)}; fi; ${w.harness === 'local' ? seedScript(localHome(w), w.folder) : ''}` : '';
+  if (!m) {
+    const base: Record<string, string> = { HW_TOKEN: w.token, KRIYA_MCP_URL: `http://127.0.0.1:${config.port}/hw/mcp` };
+    if (w.harness === 'local') {
+      const llm = services.localLlm(w.agent);
+      if (!llm) throw new Error(NO_LLM);
+      Object.assign(base, localEnv({ ...llm, model: w.model || llm.model || '' }, localHome(w)));
+    }
+    fs.writeFileSync(envFile, Object.entries(base).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
+  }
+  const pre = `if [ -f ${shQuote(envFile)} ]; then set -a; . ${shQuote(envFile)}; set +a; rm -f ${shQuote(envFile)}; fi; ${w.harness === 'local' ? seedScript(localHome(w), w.folder) : ''}`;
   const cmd = `${pre}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; the launchpad restarts it before the next turn]'; exec bash -l`;
   const env = sessionEnv(w, dir);
   await ensureServer(w);
   const r = await tmux(w, ['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', w.folder, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), 'bash', '-lc', cmd]);
   if (r.code !== 0) throw new Error(`could not start tmux session ${name}${m ? ` on ${m.id}` : ''}: ${r.stderr.trim()}`);
   await tmux(w, ['set-option', '-t', `=${name}`, 'history-limit', '20000']);
-}
-
-function writeLocalEnv(w: HostWorker, file: string) {
-  const llm = services.localLlm(w.agent);
-  if (!llm) throw new Error(NO_LLM);
-  const env = localEnv({ ...llm, model: w.model || llm.model || '' }, localHome(w));
-  fs.writeFileSync(file, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
 }
 
 /**
@@ -1061,6 +1063,7 @@ async function pump(id: string, resume = false) {
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
       const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt, prompt === NUDGE);
+      releaseShellAsk(w);
       if (find(id)?.status === 'stopped') break;
       // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
       if (w.finishedThisTurn && !w.pending.length) break;
@@ -1092,6 +1095,7 @@ async function pump(id: string, resume = false) {
       if (!r.ok) {
         if (!r.sent && isBrief) update(() => (w.briefSent = false));
         else if (!r.sent && prompt) update(() => w.pending.unshift(prompt!));
+        if (!w.result) update(() => (w.result = endedWithoutReportResult(r.text, api ? `API error: ${r.error}` : r.error ?? r.reason)));
         setStatus(w, 'stalled');
         const why = api ? `turn stopped on an API error (${r.error}) again after ${api.max} automatic "continue" retries.` : `session failed: ${r.error ?? r.reason}. Last words: ${r.text.slice(0, 1500) || '(none)'}`;
         relay(w, 'stalled', `The host worker's ${why}\nUse message_host_worker to retry, or stop_host_worker.`);
@@ -1118,6 +1122,7 @@ async function pump(id: string, resume = false) {
         });
         continue;
       }
+      if (!w.result) update(() => (w.result = endedWithoutReportResult(r.text, `after ${w.nudges} reminders`)));
       setStatus(w, 'stalled');
       relay(w, 'stalled', `The host worker stopped without calling finish (after ${w.nudges} reminders). Its last message:\n${r.text.slice(0, 3000) || '(none)'}\nUse message_host_worker to continue, or stop_host_worker.`);
       break;
@@ -1817,6 +1822,12 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
     w.awaitingAnswer = false;
     w.nudges = 0;
   });
+  // NAT-SHELL1: its shell waits for this (`kriya ask`): it gets it there, in the same turn.
+  const asked = shellAsks.get(w.id);
+  if (asked) {
+    asked.answers.push(line);
+    return { ok: true, delivered: true, delivery: 'now', note: 'It was waiting for an answer in its shell (kriya ask): it has this now, in the same turn.' };
+  }
   if (w.status === 'queued') {
     const queued = update(() => w.pending.push(line));
     return { ok: true, delivery: 'next-turn', queued, note: `It hasn't started yet (it waits in the queue: ${w.queuedBecause ?? 'its turn'}); the message goes in with its brief when it starts.` };
@@ -2233,6 +2244,7 @@ export function callTool(w: HostWorker, name: string, args: any) {
     if (!['done', 'failed', 'blocked'].includes(status)) throw new Error('status is done, failed or blocked');
     const outputs = Array.isArray(args?.outputs) ? args.outputs.map(String).slice(0, 100) : [];
     const result = { status, summary: String(args?.summary ?? '').slice(0, 20_000), verification: String(args?.verification ?? '').slice(0, 20_000), outputs };
+    shellAsks.delete(w.id);
     update(() => {
       w.result = result;
       w.nudges = 0;
@@ -2279,6 +2291,51 @@ function reportFinish(w: HostWorker, status: string, text: string) {
   }
 }
 
+/**
+ * NAT-SHELL1 · `kriya ask` on a host worker (bin/kriya-cli, tools/call ask_master_wait: not in tools/list, so no MCP
+ * client sees it): ask_master, then the master's next message is kept for the shell (deliver) instead of typed in or
+ * queued, until the shell takes it (ack). Not taken by the end of the turn: it goes to the next prompt, as ask_master's
+ * answer would. In memory only: a launchpad restart drops the wait (the answer then arrives as a message).
+ */
+const shellAsks = new Map<string, { answers: string[]; delivered: number }>();
+
+async function askMasterWait(w: HostWorker, a: any) {
+  if (a?.ack || a?.give_up) {
+    const s = shellAsks.get(w.id);
+    shellAsks.delete(w.id);
+    const rest = a.give_up ? s?.answers ?? [] : s ? s.answers.slice(s.delivered) : [];
+    if (rest.length) {
+      update(() => w.pending.push(...rest));
+      void pump(w.id);
+    }
+    return { ok: true };
+  }
+  const q = String(a?.question ?? '').trim();
+  if (q) {
+    callTool(w, 'ask_master', { question: q });
+    shellAsks.set(w.id, { answers: [], delivered: 0 });
+  } else if (!shellAsks.has(w.id)) throw new Error('no question is waiting for an answer: give the question');
+  const end = Date.now() + Math.max(1, Math.min(300, Number(a?.timeout_s) || 60)) * 1000;
+  while (Date.now() < end) {
+    if (find(w.id)?.status === 'stopped') break;
+    const s = shellAsks.get(w.id);
+    if (!s) break;
+    if (s.answers.length) {
+      s.delivered = s.answers.length;
+      return { answered: true, answer: s.answers.join('\n\n') };
+    }
+    await sleep(100);
+  }
+  return { answered: false, note: 'No answer yet. Wait again, or end your turn: the answer then arrives as your next message.' };
+}
+
+function releaseShellAsk(w: HostWorker) {
+  const s = shellAsks.get(w.id);
+  if (!s) return;
+  shellAsks.delete(w.id);
+  if (s.answers.length) update(() => w.pending.push(...s.answers));
+}
+
 async function rpc(w: HostWorker, msg: any) {
   const id = msg?.id;
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result });
@@ -2295,7 +2352,7 @@ async function rpc(w: HostWorker, msg: any) {
     case 'tools/call':
       try {
         const name = String(msg.params?.name ?? '');
-        const r = name === TRACK_TOOL.name ? await codeGraphTrack(w, msg.params?.arguments ?? {}) : callTool(w, name, msg.params?.arguments ?? {});
+        const r = name === TRACK_TOOL.name ? await codeGraphTrack(w, msg.params?.arguments ?? {}) : name === 'ask_master_wait' ? await askMasterWait(w, msg.params?.arguments ?? {}) : callTool(w, name, msg.params?.arguments ?? {});
         return ok({ content: [{ type: 'text', text: JSON.stringify(r, null, 2) }] });
       } catch (e) {
         return ok({ content: [{ type: 'text', text: `Error: ${(e as Error).message}` }], isError: true });

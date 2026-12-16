@@ -181,7 +181,7 @@ export class HeadlessSession {
           ...(this.harness === 'qwen' ? { OPENAI_API_KEY: w.env[pi.KEY_ENV] || 'none' } : {}),
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'oss', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: this.a.bin() });
+        const guard = engineGuard({ shellToken: spec.toolset === 'shell', engine: 'oss', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: this.a.bin() });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

@@ -1,0 +1,3 @@
+#!/bin/sh
+# NAT-SHELL1 · `kriya` (docs/KRIYA-TOOL.md): on every Kriya session's PATH. The session's Node when the guard names it.
+exec "${KRIYA_NATIVE_NODE:-node}" "$(dirname "$0")/main.mjs" kriya "$@"
