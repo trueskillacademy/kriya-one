@@ -9,8 +9,6 @@
 // Only harnesses whose CLI takes a tool allow-list honour it (SHELL_SUPPORT); the others run with their full tools
 // and say so plainly ("shell toolset not supported"). Pure: no I/O, so every side (container, hosts) can use it.
 
-import { SHELL_TOOLSET_SNIPPET, shellToolsetPrompt } from './kriyatool.ts';
-
 export type Toolset = 'full' | 'shell' | string[];
 /** Kriya's generic tool names for a custom list (each harness maps them to its own tools). */
 export const TOOL_NAMES = ['shell', 'image', 'read', 'edit', 'write', 'search', 'web'] as const;
@@ -20,8 +18,18 @@ export const ESSENTIALS = ['progress', 'finish', 'ask_master'] as const;
 
 /**
  * NAT-SHELL1 × kriya-tool: the one-paragraph instruction telling a shell-only worker how to report (`kriya progress|ask|finish`)
- * and call Kriya's other tools (`kriya-tool list/help/call`) from its shell.
+ * and call Kriya's other tools (`kriya-tool list/help/call`) from its shell (re-exported by kriyatool.ts; defined here
+ * so toolset.ts stays pure with zero config/I/O imports).
  */
+export const SHELL_TOOLSET_SNIPPET =
+  'Your tools are shell commands. Report with `kriya progress "<one line>"` at milestones, `kriya ask "<question>"` only when blocked on a decision you can\'t make (it waits for the master\'s answer and prints it), and `kriya finish --status done|blocked|failed --summary "…" --verification "…" [--outputs /abs/a,/abs/b]` exactly once at the end (`--summary-file f` for a long one). Other tools: `kriya-tool list`, then `kriya-tool help <server.tool>` and `kriya-tool call <server.tool> --arg value …` (or `--json \'{…}\'`). Approvals work as for any tool: a tool that needs one says so; ask for it, end your turn, and call it again with the approval_id.';
+
+export const SHELL_TOOLSET_CODE_GRAPH =
+  'This repo is in the code graph (gortex): ask it before reading files one by one, e.g. `kriya-tool call code-graph.search_symbols --query X` or `kriya-tool call code-graph.get_callers --symbol X` (`kriya-tool list --server code-graph` for the rest; `kriya-tool help` shows their arguments).';
+
+/** The shell toolset's paragraph for a worker: with the code-graph line only when it has the code graph. */
+export const shellToolsetPrompt = (o: { codeGraph?: boolean } = {}) => (o.codeGraph ? `${SHELL_TOOLSET_SNIPPET}\n\n${SHELL_TOOLSET_CODE_GRAPH}` : SHELL_TOOLSET_SNIPPET);
+
 export const KRIYA_TOOL_HINT = SHELL_TOOLSET_SNIPPET;
 
 type Harness = 'claude' | 'local' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';

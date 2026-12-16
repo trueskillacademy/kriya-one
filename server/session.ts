@@ -498,7 +498,6 @@ export class Session {
     // (NativeGuardUnavailableError, unless KRIYA_NATIVE_GUARD=unguarded), the Claude Code process itself in its own
     // 'engine' sandbox, and every Bash command in a stricter nested 'shell' sandbox (CLAUDE_CODE_SHELL).
     const guard = engineGuard({
-      shellToken: slim(spec.toolset),
       engine: 'claude',
       name: this.name,
       cwd: spec.cwd,
@@ -506,6 +505,7 @@ export class Session {
       stateDir: this.dir,
       engineDirs: this.configDir ? [this.configDir] : [],
       bin: args[0],
+      shellToken: slim(spec.toolset),
     });
     let nativeEnv: Record<string, string> = guard.env;
     // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.

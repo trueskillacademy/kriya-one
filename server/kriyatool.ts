@@ -91,19 +91,8 @@ export function cliServers(servers: Record<string, Entry>, token: string, secret
 }
 
 // ---------------------------------------------------------------- the prompt for a "shell" toolset
-
-/**
- * The paragraph a worker whose toolset is "shell" gets instead of MCP tool schemas (054-toolset's hook appends it to
- * the worker rules). One line more where the code graph covers the repo.
- */
-export const SHELL_TOOLSET_SNIPPET =
-  'Your tools are shell commands. Report with `kriya progress "<one line>"` at milestones, `kriya ask "<question>"` only when blocked on a decision you can\'t make (it waits for the master\'s answer and prints it), and `kriya finish --status done|blocked|failed --summary "…" --verification "…" [--outputs /abs/a,/abs/b]` exactly once at the end (`--summary-file f` for a long one). Other tools: `kriya-tool list`, then `kriya-tool help <server.tool>` and `kriya-tool call <server.tool> --arg value …` (or `--json \'{…}\'`). Approvals work as for any tool: a tool that needs one says so; ask for it, end your turn, and call it again with the approval_id.';
-
-export const SHELL_TOOLSET_CODE_GRAPH =
-  'This repo is in the code graph (gortex): ask it before reading files one by one, e.g. `kriya-tool call code-graph.search_symbols --query X` or `kriya-tool call code-graph.get_callers --symbol X` (`kriya-tool list --server code-graph` for the rest; `kriya-tool help` shows their arguments).';
-
-/** The shell toolset's paragraph for a worker: with the code-graph line when it has the code graph. */
-export const shellToolsetPrompt = (o: { codeGraph?: boolean } = {}) => (o.codeGraph ? `${SHELL_TOOLSET_SNIPPET}\n\n${SHELL_TOOLSET_CODE_GRAPH}` : SHELL_TOOLSET_SNIPPET);
+// Defined in server/toolset.ts so toolset.ts stays pure (no config.ts / I/O imports); re-exported here for callers.
+export { SHELL_TOOLSET_CODE_GRAPH, SHELL_TOOLSET_SNIPPET, shellToolsetPrompt } from './toolset.ts';
 
 /**
  * NAT-SHELL1 · Safety net: when a worker session ends without calling `finish`, record a result with status
