@@ -52,8 +52,10 @@ export interface Entry {
   apiStyle?: ApiStyle;
   /** asr: Kriya's POST /v1/transcribe (none said: that) or OpenAI's POST /v1/audio/transcriptions (asrclient.ts). */
   protocol?: AsrProtocol;
-  /** asr: the language hint (en, hi, en-IN) when `model` is a model name. */
+  /** asr / tts: the language hint (en, hi, en-IN, …; omitted for auto-detect). */
   language?: string;
+  /** asr / tts: the language codes the service advertised (from /v1/voices or /v1/models). */
+  languages?: string[];
   /** llm: the context window, when the endpoint says. */
   context?: number;
   /** embedding: the vector size. */
@@ -213,7 +215,7 @@ export function servicesJson(voiceServers: boolean): { services: Record<string, 
   const services: Record<string, unknown> = {};
   for (const s of reg.services) {
     if (!s.enabled || ((s.kind === 'asr' || s.kind === 'tts') && !voiceServers)) continue;
-    services[s.id] = { kind: s.kind, label: s.label, url: s.url, health_path: s.health_path, ...(s.kind === 'asr' && s.protocol === 'openai' ? { protocol: 'openai' } : {}), ...(s.kind === 'asr' && s.language ? { language: s.language } : {}), ...(s.token ? { token: s.token } : {}), ...(s.default ? { default: true } : {}), ...(s.model ? { model: s.model } : {}), ...(s.models?.length ? { models: s.model ? [s.model, ...s.models.filter((m) => m !== s.model)] : s.models } : {}), ...(s.voice ? { voice: s.voice } : {}) };
+    services[s.id] = { kind: s.kind, label: s.label, url: s.url, health_path: s.health_path, ...(s.kind === 'asr' && s.protocol === 'openai' ? { protocol: 'openai' } : {}), ...((s.kind === 'asr' || s.kind === 'tts') && s.language ? { language: s.language } : {}), ...(s.token ? { token: s.token } : {}), ...(s.default ? { default: true } : {}), ...(s.model ? { model: s.model } : {}), ...(s.models?.length ? { models: s.model ? [s.model, ...s.models.filter((m) => m !== s.model)] : s.models } : {}), ...(s.voice ? { voice: s.voice } : {}) };
   }
   return { services };
 }
@@ -282,7 +284,7 @@ const freeId = (kind: Kind) => {
 // ---------------------------------------------------------------- changing
 
 export type Input = { apiStyle?: unknown; id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
-type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
+type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'languages' | 'lastCheck'>>;
 
 /**
  * Add a service, or change one (`id`; or the same address and kind). `token` only from the panel: left out keeps the
@@ -320,7 +322,7 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}, newI
     ...(models?.length ? { models } : {}),
     ...(voice && kind === 'tts' ? { voice } : {}),
     ...(protocol && kind === 'asr' ? { protocol } : {}),
-    ...(language && kind === 'asr' ? { language } : {}),
+    ...(language && (kind === 'asr' || kind === 'tts') ? { language } : {}),
     default: raw.default === true ? true : (same?.default ?? !reg.services.some((s) => s.kind === kind && s.default)),
     enabled: raw.enabled === undefined ? same?.enabled ?? true : raw.enabled === true,
     health_path: hp,
@@ -339,9 +341,11 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}, newI
   } else if (same?.apiStyle && kind === 'llm') e.apiStyle = same.apiStyle;
   const context = found.context ?? (sameAddr ? same.context : undefined);
   const dims = found.dims ?? (sameAddr ? same.dims : undefined);
+  const languages = found.languages ?? (sameAddr ? same.languages : undefined);
   if (api && kind === 'llm') e.api = api;
   if (context) e.context = context;
   if (dims) e.dims = dims;
+  if (languages?.length && (kind === 'asr' || kind === 'tts')) e.languages = languages;
   if (same) reg.services[reg.services.indexOf(same)] = e;
   else reg.services.push(e);
   if (e.default) for (const s of reg.services) if (s !== e && s.kind === kind) s.default = false;
@@ -402,6 +406,16 @@ export function setModel(id: string, model: unknown) {
   const m = checkModel(model);
   if (m) e.model = m;
   else delete e.model;
+  save();
+  changed();
+  return e;
+}
+export function setLanguage(id: string, language: unknown) {
+  const e = must(id);
+  if (e.kind !== 'asr' && e.kind !== 'tts') throw new ServiceError(`${e.label} is not a speech service`);
+  const l = checkLanguage(language);
+  if (l) e.language = l;
+  else delete e.language;
   save();
   changed();
   return e;
@@ -495,6 +509,8 @@ function registerFor(e: Entry) {
   const name = () => `${cur()?.label ?? id} (${cur()?.typed ?? ''})`;
   if (e.kind === 'tts')
     registerOneSetting({ key: `${k}.voice`, category: 'models', title: `Voice of ${name()}`, shape: 'a voice id from the server’s GET /v1/voices ("" for its default)', approval: 'none', get: () => (cur() ? cur()!.voice ?? '' : undefined), set: (v) => (cur() ? (setVoice(id, v), {}) : Promise.reject(gone())) });
+  if (e.kind === 'asr' || e.kind === 'tts')
+    registerOneSetting({ key: `${k}.language`, category: 'models', title: `Language of ${name()}`, shape: 'a language code (en, en-IN, hi, kn, …; "" for auto-detect)', approval: 'none', get: () => (cur() ? cur()!.language ?? '' : undefined), set: (v) => (cur() ? (setLanguage(id, v), {}) : Promise.reject(gone())) });
   if (e.kind === 'asr' || e.kind === 'llm' || e.kind === 'embedding')
     registerOneSetting({ key: `${k}.model`, category: 'models', title: `Model of ${name()}`, shape: 'a model id the server lists ("" for its default)', approval: 'none', get: () => (cur() ? cur()!.model ?? '' : undefined), set: (v) => (cur() ? (setModel(id, v), {}) : Promise.reject(gone())) });
   registerOneSetting({ key: `${k}.default`, category: 'models', title: `${name()} is the default ${LABELS[e.kind]}`, shape: 'true (makes it the default of its kind)', approval: 'none', get: () => (cur() ? cur()!.default : undefined), set: (v) => (!cur() ? Promise.reject(gone()) : asBool(v, 'default') ? (setDefault(id), {}) : Promise.reject(new ServiceError('make another service the default instead'))) });
@@ -566,6 +582,46 @@ function contextIn(body: any, model: string): number | undefined {
   return undefined;
 }
 
+/** Language codes a speech server advertised in /v1/voices or /v1/models (top-level `languages`, per-item `language`/`languages`/`locale`, or language-code ids). */
+export function parseLanguages(body: unknown): string[] {
+  const b = body as any;
+  const out: string[] = [];
+  const add = (raw: unknown) => {
+    const code = typeof raw === 'string' ? raw.trim() : typeof (raw as any)?.code === 'string' ? (raw as any).code.trim() : typeof (raw as any)?.id === 'string' ? (raw as any).id.trim() : typeof (raw as any)?.language === 'string' ? (raw as any).language.trim() : typeof (raw as any)?.locale === 'string' ? (raw as any).locale.trim() : '';
+    if (code && ASR_LANGUAGE.test(code) && !out.includes(code)) out.push(code);
+  };
+  const addList = (arr: unknown) => {
+    if (Array.isArray(arr)) for (const x of arr) add(x);
+  };
+  if (b && typeof b === 'object') {
+    addList(b.languages);
+    for (const key of ['voices', 'data', 'models']) {
+      if (!Array.isArray(b[key])) continue;
+      for (const it of b[key]) {
+        if (typeof it === 'string') {
+          if (key !== 'voices') add(it);
+        } else if (it && typeof it === 'object') {
+          add(it.language);
+          add(it.locale);
+          addList(it.languages);
+          if (key !== 'voices') add(it.id ?? it.name ?? it.model);
+        }
+      }
+    }
+  } else if (Array.isArray(b)) {
+    for (const it of b) {
+      if (typeof it === 'string') add(it);
+      else if (it && typeof it === 'object') {
+        add((it as any).language);
+        add((it as any).locale);
+        addList((it as any).languages);
+        add((it as any).id ?? (it as any).name);
+      }
+    }
+  }
+  return out.slice(0, 200);
+}
+
 /** A silent second of 16 kHz WAV, for an ASR test without a TTS (as one.ts tests the voice servers). */
 export function silence(): Buffer {
   const pcm = Buffer.alloc(32000);
@@ -574,10 +630,11 @@ export function silence(): Buffer {
   h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([h, pcm]);
 }
-const transcribe = (base: string, typed: string, token?: string, model?: string) => {
+const transcribe = (base: string, typed: string, token?: string, model?: string, language?: string) => {
   const form = new FormData();
   form.set('file', new Blob([new Uint8Array(silence())], { type: 'audio/wav' }), 'silence.wav');
   if (model) form.set('model', model);
+  if (language) form.set('language', language);
   return call(base, typed, '/v1/transcribe', { method: 'POST', body: form, headers: headersFor(token), ms: AUDIO_MS });
 };
 /** The same second of silence to an OpenAI-compatible server (POST /v1/audio/transcriptions, asrclient.ts's form). */
@@ -614,6 +671,8 @@ export type Probe = {
   dims?: number;
   /** asr: the protocol it answered on. */
   protocol?: AsrProtocol;
+  /** asr / tts: language codes the service advertised. */
+  languages?: string[];
   needsToken?: boolean;
   /** Not reachable because the container's firewall (as it started) closes it: a restart after adding opens it. */
   firewalled?: boolean;
@@ -736,18 +795,24 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     if (denied(voicesA)) out.needsToken = true;
     const vs = ok2(voicesA) && Array.isArray(voicesA.json?.voices) ? (voicesA.json.voices as any[]).map((v) => (typeof v === 'string' ? v : v?.id)).filter((v): v is string => typeof v === 'string' && !!v) : [];
     if (vs.length) out.voices = vs.slice(0, 500);
+    const langs = ok2(voicesA) ? parseLanguages(voicesA.json) : [];
+    if (langs.length) out.languages = langs;
     const dv = typeof voicesA.json?.default === 'string' ? voicesA.json.default : undefined;
     if (dv) out.voice = dv;
-    const say = await call(url, typed, '/v1/tts', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ text: 'Hello.', format: 'wav', language: 'en', ...(dv ? { voice: dv } : {}) }), ms: AUDIO_MS });
+    const ttsLang = language || (langs.length && !langs.includes('en') ? langs[0]! : 'en');
+    const say = await call(url, typed, '/v1/tts', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ text: 'Hello.', format: 'wav', language: ttsLang, ...(dv ? { voice: dv } : {}) }), ms: AUDIO_MS });
     const bytes = Number(say.json?.bytes ?? 0);
     if (denied(say)) out.needsToken = true;
     out.ok = ok2(say) && bytes > 44 && !out.needsToken;
     out.notes.push(ok2(say) ? `it spoke a test line (${bytes} bytes in ${say.ms} ms)` : (fail = failed('POST /v1/tts', say)));
     if (vs.length) out.notes.push(`${vs.length} voice${vs.length === 1 ? '' : 's'}${dv ? `, default ${dv}` : ''}`);
+    if (langs.length) out.notes.push(`${langs.length} language${langs.length === 1 ? '' : 's'} (${langs.slice(0, 8).join(', ')}${langs.length > 8 ? ', …' : ''})`);
   } else if (kind === 'asr') {
     const m = modelsA && ok2(modelsA) ? modelsA : await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
     const ids = ok2(m) ? parseModels(m.json) : null;
     if (ids?.length) out.models = ids;
+    const langs = ok2(m) ? parseLanguages(m.json) : [];
+    if (langs.length) out.languages = langs;
     const model = wanted || pickAsrModel(ids);
     // Kriya's protocol first (unless openai is given); auto: OpenAI's when /v1/transcribe isn't there.
     let a: Answer;
@@ -756,7 +821,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       a = openaiA ??= await transcribeOpenai(url, typed, token, model, language);
       used = 'openai';
     } else {
-      a = asrA ??= await transcribe(url, typed, token, wanted);
+      a = asrA ??= await transcribe(url, typed, token, wanted, language);
       if (!proto && missing(asrA)) {
         openaiA = await transcribeOpenai(url, typed, token, model, language);
         if (!missing(openaiA)) (a = openaiA), (used = 'openai');
@@ -810,13 +875,14 @@ export const foundOf = (p: Probe): Found => ({
   ...(p.model ? { model: p.model } : {}),
   ...(p.voice ? { voice: p.voice } : {}),
   ...(p.protocol ? { protocol: p.protocol } : {}),
+  ...(p.languages?.length ? { languages: p.languages } : {}),
   lastCheck: { ok: p.ok, ms: p.ms, at: now(), ...(p.error ? { error: p.error } : {}) },
 });
 
 /** Test a saved service (its own token): the probe, kept on it. */
 export async function test(id: string): Promise<Probe> {
   const e = must(id);
-  const p = await probe(e.typed, e.kind, e.token, e.kind === 'tts' ? '' : e.model, e.kind === 'asr' ? e.protocol : undefined, e.kind === 'asr' ? e.language : undefined, e.health_path);
+  const p = await probe(e.typed, e.kind, e.token, e.kind === 'tts' ? '' : e.model, e.kind === 'asr' ? e.protocol : undefined, e.kind === 'asr' || e.kind === 'tts' ? e.language : undefined, e.health_path);
   // The entry's own address (as the server calls it) wins over the typed one.
   const cur = get(id);
   if (cur) {
@@ -826,6 +892,7 @@ export async function test(id: string): Promise<Probe> {
     if (f.context) cur.context = f.context;
     if (f.dims) cur.dims = f.dims;
     if (f.models) cur.models = f.models;
+    if (f.languages?.length && (cur.kind === 'asr' || cur.kind === 'tts')) cur.languages = f.languages;
     if (!cur.model && f.model && cur.kind !== 'tts') cur.model = f.model;
     if (cur.kind === 'asr' && !cur.protocol && f.protocol) cur.protocol = f.protocol;
     cur.lastCheck = f.lastCheck;
@@ -847,26 +914,34 @@ export async function voices(id: string) {
     .map((v) => (typeof v === 'string' ? { id: v, label: v } : { id: String(v?.id ?? ''), label: [v?.name ?? v?.id, v?.gender, v?.native ?? v?.language].filter((x) => typeof x === 'string' && x).join(' · ') }))
     .filter((v) => v.id && VOICE_RE.test(v.id))
     .slice(0, 500);
-  return { ok: true, voices: vs, default: typeof a.json.default === 'string' ? a.json.default : null, chosen: e.voice ?? null };
+  const langs = parseLanguages(a.json);
+  const cur = get(id);
+  if (cur && langs.length) {
+    cur.languages = langs;
+    save();
+  }
+  return { ok: true, voices: vs, default: typeof a.json.default === 'string' ? a.json.default : null, chosen: e.voice ?? null, languages: langs.length ? langs : e.languages ?? [], language: e.language ?? null };
 }
 
 /** Fetch models: GET /v1/models (for an ASR, its languages/models when it has the list), kept on the entry. */
 export async function models(id: string) {
   const e = must(id);
   const a = await call(e.url, e.typed, '/v1/models', { headers: headersFor(e.token, { 'anthropic-version': '2023-06-01' }) });
-  if (a.error) return { ok: false, models: e.models ?? [], error: a.error };
-  if (denied(a)) return { ok: false, models: e.models ?? [], error: NEEDS_TOKEN };
+  if (a.error) return { ok: false, models: e.models ?? [], languages: e.languages ?? [], language: e.language ?? null, error: a.error };
+  if (denied(a)) return { ok: false, models: e.models ?? [], languages: e.languages ?? [], language: e.language ?? null, error: NEEDS_TOKEN };
   const ids = ok2(a) ? parseModels(a.json) : null;
-  if (!ids) return { ok: false, models: e.models ?? [], error: a.status === 404 ? 'the endpoint has no /v1/models (type the model name instead)' : `no model list (HTTP ${a.status})` };
+  if (!ids) return { ok: false, models: e.models ?? [], languages: e.languages ?? [], language: e.language ?? null, error: a.status === 404 ? 'the endpoint has no /v1/models (type the model name instead)' : `no model list (HTTP ${a.status})` };
+  const langs = e.kind === 'asr' ? parseLanguages(a.json) : [];
   const cur = get(id);
   if (cur) {
     cur.models = ids;
+    if (langs.length && cur.kind === 'asr') cur.languages = langs;
     const ctx = cur.model ? contextIn(a.json, cur.model) : undefined;
     if (ctx) cur.context = ctx;
     save();
     changed();
   }
-  return { ok: true, models: ids, chosen: e.model ?? null, ...(cur?.context ? { context: cur.context } : {}) };
+  return { ok: true, models: ids, chosen: e.model ?? null, ...(e.kind === 'asr' ? { languages: langs.length ? langs : e.languages ?? [], language: e.language ?? null } : {}), ...(cur?.context ? { context: cur.context } : {}) };
 }
 
 /** An address not saved yet (the first-run Engine step): GET /v1/models there. */

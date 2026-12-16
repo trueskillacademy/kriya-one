@@ -323,11 +323,12 @@ async function granite(audio: Buffer, mime: string, ext: string, timeoutMs = 180
   form.set('file', new Blob([new Uint8Array(audio)], { type: mime }), `speech.${ext}`);
   const asr = service('asr');
   if (!asr) throw new VoiceError(NO_ASR, 503);
-  // The model/language chosen in Settings (Kriya One's registry: services.json `model`): sent as `model`, and as
-  // `language` too when it is a language code ("en", "hi", "en-IN"); a server ignores the form fields it doesn't know.
+  // The language/model chosen in Settings (Kriya One's registry: services.json `language` and `model`): explicit
+  // `language` wins; a language code in `model` ("en", "hi", "en-IN") is also forwarded when `language` is unset.
+  if (asr.language) form.set('language', asr.language);
   if (asr.model) {
     form.set('model', asr.model);
-    if (ASR_LANGUAGE.test(asr.model)) form.set('language', asr.model);
+    if (!form.has('language') && ASR_LANGUAGE.test(asr.model)) form.set('language', asr.model);
   }
   try {
     // Kriya's POST /v1/transcribe, or an OpenAI-compatible server's /v1/audio/transcriptions (asrclient.ts maps it).
@@ -601,15 +602,16 @@ const BUSY = 'Speech server is busy';
 const OFF = 'Speech server is off';
 
 /** One request to Magpie, in a slot, body read before the slot is given back. Raw failures go to the log only. */
-async function magpieOnce(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language = 'en'): Promise<Speech | { retry: boolean; error: VoiceError }> {
+async function magpieOnce(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language?: string): Promise<Speech | { retry: boolean; error: VoiceError }> {
   const svc = service('tts');
   if (!svc) return { retry: false, error: new VoiceError(OFF, 503) };
+  const lang = language || svc.language || 'en';
   await ttsSlot(signal);
   try {
     const r = await fetch(svc.url + '/v1/tts', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...authHeaders(svc) },
-      body: JSON.stringify({ text, format, language, ...(voice || config.ttsVoice ? { voice: voice || config.ttsVoice } : {}) }),
+      body: JSON.stringify({ text, format, language: lang, ...(voice || config.ttsVoice ? { voice: voice || config.ttsVoice } : {}) }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(svc.timeout_ms ?? 60_000)]) : AbortSignal.timeout(svc.timeout_ms ?? 60_000),
     });
     if (r.ok) return { audio: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') ?? 'audio/mpeg' };
@@ -656,7 +658,7 @@ export async function speakWav(text: string, voice: string | undefined, opts: { 
 export const serverTtsOn = () => !!config.nativeVoice || !!service('tts');
 
 /** Magpie's audio for `text`, retried once after 300 ms (outside the slot) on a network error or a 5xx. */
-async function magpieRetry(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language = 'en'): Promise<Speech> {
+async function magpieRetry(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language?: string): Promise<Speech> {
   let r = await magpieOnce(text, format, voice, signal, language);
   if ('retry' in r && r.retry) {
     await new Promise((ok) => setTimeout(ok, 300));
@@ -703,9 +705,10 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function magpie(text: string, format: string, voice: string | undefined, signal?: AbortSignal): Promise<Speech> {
+async function magpie(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language?: string): Promise<Speech> {
   if (signal?.aborted) throw new TtsCancelled();
-  const key = JSON.stringify([voice || config.ttsVoice || '', format, text]);
+  const lang = language || service('tts')?.language || 'en';
+  const key = JSON.stringify([voice || config.ttsVoice || '', lang, format, text]);
   let e = cache.get(key);
   if (e?.done && Date.now() - e.at > TTS_CACHE_MS) (uncache(key, e), (e = undefined));
   if (e) {
@@ -714,7 +717,7 @@ async function magpie(text: string, format: string, voice: string | undefined, s
     if (e.done) return e.p;
   } else {
     const entry: Entry = { p: null!, ctl: new AbortController(), users: 0, done: false, at: 0, bytes: 0 };
-    entry.p = magpieRetry(text, format, voice, entry.ctl.signal).then(
+    entry.p = magpieRetry(text, format, voice, entry.ctl.signal, lang).then(
       (s) => {
         Object.assign(entry, { done: true, at: Date.now() });
         if (cache.get(key) === entry) ((entry.bytes = s.audio.length), (cacheBytes += entry.bytes), trimCache());
@@ -740,7 +743,7 @@ export type TtsResult = { audio: Buffer; type: string; part: number; parts: numb
  * Speak `text`: all of it (part undefined), or one part of ttsParts(text). format 'opus' asks for WebM/Opus,
  * anything else gets Magpie's MP3. `signal` cancels it, waiting or at Magpie (it throws TtsCancelled).
  */
-export async function tts(text: string, voice?: string, opts: { part?: number; format?: string; signal?: AbortSignal; loopback?: boolean } = {}): Promise<TtsResult> {
+export async function tts(text: string, voice?: string, opts: { part?: number; format?: string; language?: string; signal?: AbortSignal; loopback?: boolean } = {}): Promise<TtsResult> {
   const parts = ttsParts(text);
   if (!parts.length) throw new VoiceError('nothing to say', 400);
   const part = opts.part ?? -1;
@@ -784,7 +787,7 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
   let opus = opts.format === 'opus';
   if (opus && !opusStats.use()) opus = false;
   if (opus) {
-    const wav = (await magpie(say, 'wav', voice, opts.signal)).audio;
+    const wav = (await magpie(say, 'wav', voice, opts.signal, opts.language)).audio;
     const ttsMs = Date.now() - t0;
     const t1 = Date.now();
     const audio = await encodeOpus(wav).catch(() => null);
@@ -796,7 +799,7 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
     }
     // No ffmpeg (or it failed): MP3 it is.
   }
-  const r = await magpie(say, 'mp3', voice, opts.signal);
+  const r = await magpie(say, 'mp3', voice, opts.signal, opts.language);
   return { audio: r.audio, type: r.type, part: Math.max(0, part), parts: n, ttsMs: Date.now() - t0, encodeMs: null };
 }
 

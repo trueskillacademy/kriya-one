@@ -93,7 +93,7 @@ export const oneFile = file;
 const myUid = () => process.getuid?.() ?? 0;
 
 type Scrypt = { salt: string; hash: string; N: number };
-type Voice = { url: string; typed: string; token?: string; voice?: string };
+type Voice = { url: string; typed: string; token?: string; voice?: string; language?: string };
 interface OneState {
   version: 1;
   password: { scrypt: Scrypt } | null;
@@ -796,14 +796,15 @@ function setLogo(type: string, body: Buffer) {
 
 // ---------------------------------------------------------------- voice
 
-type ServerIn = { id?: unknown; url?: unknown; token?: unknown; voice?: unknown; model?: unknown; protocol?: unknown };
+type ServerIn = { id?: unknown; url?: unknown; token?: unknown; voice?: unknown; model?: unknown; protocol?: unknown; language?: unknown };
 function checkServer(s: ServerIn | undefined, what: string, old: Voice | null): Voice | null {
   // A service of the registry by its id (the voice card's picker).
   if (s && typeof s.id === 'string' && s.id && (s.url === undefined || s.url === null || s.url === '')) {
     const e = oneServices.get(s.id);
     if (!e) throw new OneError(`no ${what} service ${s.id}`, 404);
     const voice = s.voice === undefined ? e.voice : s.voice === null || s.voice === '' ? undefined : checkLine(s.voice, 'voice', 60, false) ?? undefined;
-    return { url: e.url, typed: e.typed, ...(e.token ? { token: e.token } : {}), ...(voice ? { voice } : {}) };
+    const language = s.language === undefined ? e.language : s.language === null || s.language === '' ? undefined : checkLine(s.language, 'language', 20, false) ?? undefined;
+    return { url: e.url, typed: e.typed, ...(e.token ? { token: e.token } : {}), ...(voice ? { voice } : {}), ...(language ? { language } : {}) };
   }
   if (!s || s.url === undefined || s.url === null || String(s.url).trim() === '') return null;
   const typed = String(s.url).trim();
@@ -818,7 +819,8 @@ function checkServer(s: ServerIn | undefined, what: string, old: Voice | null): 
   const token = s.token === undefined ? (old && old.url === url ? old.token : undefined) : String(s.token).trim() || undefined;
   if (token && (token.length > 4096 || /\s/.test(token))) throw new OneError(`the ${what} token has characters it cannot use`);
   const voice = s.voice === undefined || s.voice === null || s.voice === '' ? undefined : checkLine(s.voice, 'voice', 60, false) ?? undefined;
-  return { url, typed, ...(token ? { token } : {}), ...(voice ? { voice } : {}) };
+  const language = s.language === undefined || s.language === null || s.language === '' ? undefined : checkLine(s.language, 'language', 20, false) ?? undefined;
+  return { url, typed, ...(token ? { token } : {}), ...(voice ? { voice } : {}), ...(language ? { language } : {}) };
 }
 
 const auth = (v: Voice): Record<string, string> => (v.token ? { authorization: `Bearer ${v.token}` } : {});
@@ -887,7 +889,7 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
   if (tts) {
     const t0 = Date.now();
     try {
-      const r = await fetch(tts.url + '/v1/tts', { method: 'POST', headers: { 'content-type': 'application/json', ...auth(tts) }, body: JSON.stringify({ text: TEST_TEXT, format: 'wav', language: 'en', ...(tts.voice ? { voice: tts.voice } : {}) }), signal: AbortSignal.timeout(30_000) });
+      const r = await fetch(tts.url + '/v1/tts', { method: 'POST', headers: { 'content-type': 'application/json', ...auth(tts) }, body: JSON.stringify({ text: TEST_TEXT, format: 'wav', language: tts.language || 'en', ...(tts.voice ? { voice: tts.voice } : {}) }), signal: AbortSignal.timeout(30_000) });
       if (!r.ok) ttsCheck = { ok: false, error: `the server answered ${r.status}: ${(await r.text()).slice(0, 160)}` };
       else {
         wav = Buffer.from(await r.arrayBuffer());
@@ -906,7 +908,8 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
       // The registry's entry for it (by id, or the same address): its protocol (Kriya's or OpenAI's), model, language.
       const e = (typeof b.asr?.id === 'string' && oneServices.get(b.asr.id)) || oneServices.list().find((s) => s.kind === 'asr' && s.url === asr.url) || null;
       const protocol = b.asr?.protocol === 'openai' || b.asr?.protocol === 'kriya' ? b.asr.protocol : e?.protocol;
-      const r = await postTranscribe({ url: asr.url, ...(asr.token ? { token: asr.token } : {}), ...(protocol ? { protocol } : {}), ...(e?.model ? { model: e.model } : {}), ...(e?.language ? { language: e.language } : {}) }, form, { signal: AbortSignal.timeout(60_000) });
+      const language = asr.language ?? e?.language;
+      const r = await postTranscribe({ url: asr.url, ...(asr.token ? { token: asr.token } : {}), ...(protocol ? { protocol } : {}), ...(e?.model ? { model: e.model } : {}), ...(language ? { language } : {}) }, form, { signal: AbortSignal.timeout(60_000) });
       if (!r.ok) asrCheck = { ok: false, error: `the server answered ${r.status}: ${(await r.text()).slice(0, 160)}` };
       else {
         const j = (await r.json().catch(() => ({}))) as { text?: unknown };
@@ -1023,12 +1026,12 @@ async function importVocab(b: { text?: unknown; preview?: unknown }) {
 /** The default asr / tts service of the registry as a voice server (what "use my servers" uses). */
 function voiceOf(kind: 'asr' | 'tts'): Voice | null {
   const e = oneServices.defaultOf(kind);
-  return e ? { url: e.url, typed: e.typed, ...(e.token ? { token: e.token } : {}), ...(e.voice ? { voice: e.voice } : {}) } : null;
+  return e ? { url: e.url, typed: e.typed, ...(e.token ? { token: e.token } : {}), ...(e.voice ? { voice: e.voice } : {}), ...(e.language ? { language: e.language } : {}) } : null;
 }
 
 /**
  * "Use my servers": a service of the registry by id (the picker) or an address (a new entry, or the entry with that
- * address), made the default of its kind, with its voice (TTS) or model (ASR). Nothing given: the defaults there are.
+ * address), made the default of its kind, with its voice (TTS), model (ASR), and language. Nothing given: the defaults there are.
  */
 function useServer(kind: 'asr' | 'tts', b: ServerIn | undefined, what: string): oneServices.Entry | null {
   if (!b || typeof b !== 'object') return null;
@@ -1038,7 +1041,7 @@ function useServer(kind: 'asr' | 'tts', b: ServerIn | undefined, what: string): 
   if (hasUrl && !/^https?:\/\//i.test(String(b.url).trim())) throw new OneError(`the ${what} address is an http:// or https:// URL`);
   try {
     const e = oneServices.upsert(
-      { ...(hasId ? { id: b.id } : {}), ...(hasUrl ? { url: b.url } : {}), kind, default: true, enabled: true, ...(b.token !== undefined ? { token: b.token } : {}), ...(kind === 'tts' && b.voice !== undefined ? { voice: b.voice ?? '' } : {}), ...(kind === 'asr' && b.model !== undefined ? { model: b.model ?? '' } : {}) },
+      { ...(hasId ? { id: b.id } : {}), ...(hasUrl ? { url: b.url } : {}), kind, default: true, enabled: true, ...(b.token !== undefined ? { token: b.token } : {}), ...(kind === 'tts' && b.voice !== undefined ? { voice: b.voice ?? '' } : {}), ...(kind === 'asr' && b.model !== undefined ? { model: b.model ?? '' } : {}), ...(b.language !== undefined ? { language: b.language ?? '' } : {}) },
       'user',
     );
     if (e.kind !== kind) throw new OneError(`${e.label} is not a ${what} service`);
@@ -1202,7 +1205,7 @@ function setVoiceFallback(on: unknown, by = 'the panel') {
 
 const voiceView = (kind: 'asr' | 'tts') => {
   const e = oneServices.defaultOf(kind);
-  return e ? { id: e.id, url: e.typed, hasToken: !!e.token, enabled: e.enabled, ...(e.voice ? { voice: e.voice } : {}), ...(e.model ? { model: e.model } : {}) } : null;
+  return e ? { id: e.id, url: e.typed, hasToken: !!e.token, enabled: e.enabled, ...(e.voice ? { voice: e.voice } : {}), ...(e.model ? { model: e.model } : {}), ...(e.language ? { language: e.language } : {}), ...(e.languages?.length ? { languages: e.languages } : {}) } : null;
 };
 
 // ---------------------------------------------------------------- the engine
