@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as pi from '../server/piproto.ts';
 import * as qwen from '../server/qwenproto.ts';
+import * as session from '../server/session.ts';
 import * as ts from '../server/toolset.ts';
 
 // NAT-SHELL1 + NAT-PI1 (0.5.4): the "shell only" toolset per harness (server/toolset.ts) and what each harness's argv,
@@ -113,4 +114,51 @@ test('the card line and the worker-rules line', () => {
   assert.match(ts.shellRulesLine(shellT), /^Toolset: shell only\. You have a shell plus Kriya's progress, finish and ask_master/);
   assert.match(ts.shellRulesLine(shellV), /a shell and one tool that views images/);
   assert.equal(ts.KRIYA_TOOL_HINT, '', 'the kriya-tool hook is empty until that workstream lands (integrator)');
+});
+
+test('Claude Code session argv / env / allow / mcpServers for shell (vision on/off), custom, and full', () => {
+  const baseSpec: session.SessionSpec = {
+    label: 'worker w1',
+    cwd: '/tmp/w1',
+    model: 'sonnet',
+    effort: 'medium',
+    mcpServers: { 'web-browser': { command: 'sh', args: ['/t/wb'] } },
+    allowTools: [],
+    addDirs: [],
+    autoMemory: false,
+  };
+  const opts = { dir: '/tmp/s1', sessionId: 'sid-1', resume: false, pluginDir: '/tmp/skills' };
+
+  // Full: no --tools, keeps --plugin-dir, no slim env, keeps MCP servers and full allow list.
+  const fullArgs = session.claudeArgs(baseSpec, opts);
+  assert.ok(!fullArgs.includes('--tools'));
+  assert.ok(!fullArgs.includes('--bare'), 'never --bare (drops OAuth)');
+  assert.ok(fullArgs.includes('--strict-mcp-config'));
+  assert.ok(fullArgs.includes('--plugin-dir'));
+  assert.deepEqual(session.claudeToolsetEnv(baseSpec), {});
+  assert.ok(session.claudeAllow(baseSpec).includes('mcp__upa__*'));
+  assert.ok(Object.keys(session.claudeMcpServers(baseSpec)).includes('web-browser'));
+
+  // Shell + vision: --tools Bash,Read, no --plugin-dir, slim env, essentials allow only, no extra MCP servers.
+  const svSpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset('shell', 'claude', true) };
+  const svArgs = session.claudeArgs(svSpec, opts);
+  assert.equal(svArgs[svArgs.indexOf('--tools') + 1], 'Bash,Read');
+  assert.ok(!svArgs.includes('--bare'));
+  assert.ok(svArgs.includes('--strict-mcp-config'));
+  assert.ok(!svArgs.includes('--plugin-dir'), 'skills plugin omitted on slim toolset');
+  assert.deepEqual(session.claudeToolsetEnv(svSpec), ts.CLAUDE_SLIM_ENV);
+  assert.deepEqual(session.claudeAllow(svSpec), ['Bash', 'Read', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.deepEqual(session.claudeMcpServers(svSpec), {});
+
+  // Shell + text-only: --tools Bash (no Read).
+  const stSpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset('shell', 'local', false) };
+  const stArgs = session.claudeArgs(stSpec, opts);
+  assert.equal(stArgs[stArgs.indexOf('--tools') + 1], 'Bash');
+  assert.deepEqual(session.claudeAllow(stSpec), ['Bash', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+
+  // Custom image-only on text-only model: --tools "" (empty allow-list, not omitted).
+  const emptySpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset(['image'], 'claude', false) };
+  const emptyArgs = session.claudeArgs(emptySpec, opts);
+  assert.ok(emptyArgs.includes('--tools'));
+  assert.equal(emptyArgs[emptyArgs.indexOf('--tools') + 1], '');
 });

@@ -15,6 +15,7 @@ import * as piProto from './piproto.ts';
 import * as qwenProto from './qwenproto.ts';
 import { defaultSystemPath } from './runtime.ts';
 import { scrubbedEnv } from './safeenv.ts';
+import { parseToolset, resolveToolset, savedToolset, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 
 // Kriya One EN1: open-source engines = a harness × a model endpoint (Settings → Assistant → Engines → Open source).
 //   Harnesses   Claude Code (installed on first use, as ever), OpenAI's Codex CLI (in the image) and OpenCode (MIT;
@@ -50,6 +51,8 @@ export type OssEngine = {
   /** OpenCode: temperature (absent: the model's default) and reasoning effort (absent: the model's default). */
   temperature?: number;
   reasoning?: string;
+  /** NAT-SHELL1: the tools its workers' model gets (toolset.ts); absent: full. A worker's own `toolset` wins. */
+  toolset?: Toolset;
   /** Offered to workers (the worker engine picker, spawn_worker). Off: "disabled". */
   workers: boolean;
   createdAt: string;
@@ -159,6 +162,12 @@ export function init(s: Store) {
   store = s;
   const saved = s.read<{ engines?: OssEngine[] }>(FILE);
   engines = (Array.isArray(saved?.engines) ? saved!.engines : []).filter((e) => e && typeof e.id === 'string' && OSS_HARNESSES.includes(e.harness) && typeof e.model === 'string');
+  // NAT-SHELL1: a saved toolset read leniently (a bad or "full" one: nothing, i.e. full).
+  for (const e of engines) {
+    const t = savedToolset(e.toolset);
+    if (t && t !== 'full') e.toolset = t;
+    else delete e.toolset;
+  }
   // A model removed in Models & services takes its engines with it.
   if (!svc.removeHooks.includes(onModelRemoved)) svc.removeHooks.push(onModelRemoved);
 }
@@ -219,8 +228,18 @@ export function labelOf(e: Pick<OssEngine, 'name' | 'harness' | 'model'>): strin
   const m = llm(e.model);
   return `${HARNESS[e.harness].label} · ${m ? modelName(m) : e.model}`;
 }
-const settingsKey = (e: Pick<OssEngine, 'effort' | 'temperature' | 'reasoning'>) => JSON.stringify([e.effort ?? null, e.temperature ?? null, e.reasoning ?? null]);
-const knobText = (e: OssEngine) => [!onDemand(e.harness) && e.effort ? `${e.harness === 'codex' ? 'reasoning effort' : 'effort'} ${e.effort}` : null, typeof e.temperature === 'number' ? `temperature ${e.temperature}` : null, e.reasoning ? `reasoning ${e.reasoning}` : null].filter(Boolean).join(' · ');
+const settingsKey = (e: Pick<OssEngine, 'effort' | 'temperature' | 'reasoning' | 'toolset'>) => JSON.stringify([e.effort ?? null, e.temperature ?? null, e.reasoning ?? null, ...(e.toolset ? [e.toolset] : [])]);
+const knobText = (e: OssEngine) => [!onDemand(e.harness) && e.effort ? `${e.harness === 'codex' ? 'reasoning effort' : 'effort'} ${e.effort}` : null, typeof e.temperature === 'number' ? `temperature ${e.temperature}` : null, e.reasoning ? `reasoning ${e.reasoning}` : null, e.toolset ? `toolset ${toolsetText(e.toolset)}` : null].filter(Boolean).join(' · ');
+
+/** NAT-SHELL1: a toolset as an engine stores it (full: nothing). */
+function cleanToolset(v: unknown): Toolset | undefined {
+  try {
+    const t = parseToolset(v);
+    return t === 'full' ? undefined : t;
+  } catch (e) {
+    throw new OssError((e as ToolsetError).message);
+  }
+}
 
 /** The settings an engine of this harness takes, checked (the rest is dropped). */
 function cleanSettings(h: OssHarness, b: Record<string, unknown>): Pick<OssEngine, 'effort' | 'temperature' | 'reasoning'> {
@@ -266,7 +285,7 @@ export function create(b: Record<string, unknown>): OssEngine {
   if (clash) throw new OssError(clash, 409);
   const name = String(b.name ?? '').replace(/\s+/g, ' ').trim();
   if (name && !NAME_RE.test(name)) throw new OssError('the name is up to 60 letters, digits, spaces and . _ : / ( ) + · -');
-  const e: OssEngine = { id: '', harness, model: m.id, name, ...cleanSettings(harness, b), workers: b.workers !== false, createdAt: now() };
+  const e: OssEngine = { id: '', harness, model: m.id, name, ...cleanSettings(harness, b), ...(cleanToolset(b.toolset) ? { toolset: cleanToolset(b.toolset) } : {}), workers: b.workers !== false, createdAt: now() };
   const same = engines.filter((x) => x.harness === e.harness && x.model === e.model);
   const twin = same.find((x) => settingsKey(x) === settingsKey(e));
   if (twin) throw new OssError(`${labelOf(twin)} already exists with the same settings: open it in the list, or change a setting and give the variant a name`, 409);
@@ -281,7 +300,7 @@ export function create(b: Record<string, unknown>): OssEngine {
   return e;
 }
 
-/** POST /api/one/oss/engines/<id>: { name?, effort?, temperature?, reasoning?, workers? } (a partial change). */
+/** POST /api/one/oss/engines/<id>: { name?, effort?, temperature?, reasoning?, toolset?, workers? } (a partial change). */
 export function update(id: string, b: Record<string, unknown>): OssEngine {
   const e = get(id);
   if (!e) throw new OssError(`no engine ${id}`, 404);
@@ -291,6 +310,11 @@ export function update(id: string, b: Record<string, unknown>): OssEngine {
     const s = cleanSettings(e.harness, { effort: e.effort, temperature: e.temperature, reasoning: e.reasoning, ...b });
     delete next.effort, delete next.temperature, delete next.reasoning;
     Object.assign(next, s);
+  }
+  if (b.toolset !== undefined) {
+    const t = cleanToolset(b.toolset);
+    delete next.toolset;
+    if (t) next.toolset = t;
   }
   if (b.name !== undefined) {
     const name = String(b.name ?? '').replace(/\s+/g, ' ').trim();
@@ -366,6 +390,7 @@ export function modelView(m: svc.Entry) {
     declared: m.apiStyle ?? null,
     hasKey: !!m.token,
     context: m.context ?? null,
+    vision: m.vision ?? null,
     enabled: m.enabled,
     lastCheck: m.lastCheck ?? null,
     usedBy: engines.filter((e) => e.model === m.id).map((e) => ({ id: e.id, label: labelOf(e) })),
@@ -374,8 +399,13 @@ export function modelView(m: svc.Entry) {
 export function engineView(e: OssEngine) {
   const m = llm(e.model);
   const cli = cliState(e.harness);
+  // NAT-SHELL1: what its workers' toolset is, and whether this harness honours it (else plainly: full tools).
+  const ts = resolveToolset(e.toolset, e.harness, m?.vision === true);
   return {
     ...e,
+    toolset: e.toolset ?? 'full',
+    toolsetSupported: ts.mode !== 'full' || !e.toolset,
+    toolsetNote: ts.note ?? null,
     label: labelOf(e),
     harnessLabel: HARNESS[e.harness].label,
     harnessVersion: cli?.version ?? null,
@@ -424,12 +454,13 @@ export const view = () => ({
  * `setEngineResolver((_agent, ref) => oss.hostEngine(ref))`. The endpoint as the harness wants it (OpenAI: …/v1;
  * Anthropic: without /v1), the key only here (it travels in the call's env on the machine, never in files or argv).
  */
-export function hostEngine(ref: string): { id: string; label: string; harness: OssHarness; endpoint: { url: string; api: 'openai' | 'anthropic'; model: string; key?: string }; effort?: string; temperature?: number; reasoning?: string } | null {
+export function hostEngine(ref: string): { id: string; label: string; harness: OssHarness; endpoint: { url: string; api: 'openai' | 'anthropic'; model: string; key?: string; context?: number; vision?: boolean }; effort?: string; temperature?: number; reasoning?: string; toolset?: Toolset } | null {
   const e = resolve(ref);
   if (!e || !llm(e.model)) return null;
   const r = runtime(e.id);
   const api: 'openai' | 'anthropic' = e.harness === 'claude' ? 'anthropic' : e.harness === 'codex' ? 'openai' : r.api === 'anthropic' ? 'anthropic' : 'openai';
-  return { id: e.id, label: r.label, harness: e.harness, endpoint: { url: api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api, model: r.modelId, ...(r.key ? { key: r.key } : {}) }, ...(e.effort ? { effort: e.effort } : {}), ...(typeof e.temperature === 'number' ? { temperature: e.temperature } : {}), ...(e.reasoning ? { reasoning: e.reasoning } : {}) };
+  // NAT-PI1 / NAT-SHELL1: the probed context and vision travel with the endpoint (Pi's models.json there), and the toolset.
+  return { id: e.id, label: r.label, harness: e.harness, endpoint: { url: api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api, model: r.modelId, ...(r.key ? { key: r.key } : {}), ...(r.context ? { context: r.context } : {}), vision: r.vision }, ...(e.effort ? { effort: e.effort } : {}), ...(typeof e.temperature === 'number' ? { temperature: e.temperature } : {}), ...(e.reasoning ? { reasoning: e.reasoning } : {}), ...(e.toolset ? { toolset: e.toolset } : {}) };
 }
 
 /** An engine named by id (or by its label, case aside). */
@@ -455,6 +486,8 @@ export function runtime(id: string) {
     /** OpenCode: the OpenAI API when the model speaks it (or nothing is known), else Anthropic's. */
     api: (a && !a.openai && a.anthropic ? 'anthropic' : 'openai') as 'openai' | 'anthropic',
     context: m.context,
+    /** NAT-SHELL1: the model sees images (the service's probe, or the user said); unknown: no. */
+    vision: m.vision === true,
     key: m.token ?? '',
   };
 }
