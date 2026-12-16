@@ -18,11 +18,13 @@ import { localLabel, NO_LLM } from './localproto.ts';
 import { workerHarness, workerService as oneWorkerService } from './onemodels.ts';
 import { defaultWorkerTools, engineDefault, guessKind, TASK_KINDS, workerDefault, type TaskKind } from './engineregistry.ts';
 import * as oss from './ossengines.ts';
+import * as oneServices from './oneservices.ts';
 import type { SessionSpec } from './session.ts';
 import { PORTS_LINE } from './sessionports.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
+import { parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from './toolset.ts';
 import { pageOfLines, readPage, redactor, redactResult } from './workertranscript.ts';
 import { ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE } from './enginesteps.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
@@ -59,15 +61,33 @@ const sessionName = (w: Worker) => `w-${w.id}`;
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 
 /** A worker's standing rules: WORKER_RULES, plus the Modern Web Guidance line while that skill is on (skills.ts). */
-export function workerRules(tools: string[] = []): string {
+export function workerRules(tools: string[] = [], toolset?: Resolved | null): string {
   const web = webGuidanceLine();
+  const isSlim = slim(toolset);
   // N17: a tool's long notes left the instructions for reference/tools/<slug>.md (master.ts); a worker gets the paths
   // of its own tools' notes (written with the master's CLAUDE.md), so it knows them as the master does.
-  const notes = tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
+  const notes = isSlim ? [] : tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
   // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
-  const devtools = devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
-  const lines = [WORKER_RULES, PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  const devtools = !isSlim && devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
+  // NAT-SHELL1: one short line when the worker runs with a non-full toolset (with the kriya-tool hook).
+  const tsLine = shellRulesLine(toolset);
+  const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
+}
+
+/** NAT-SHELL1: resolve a worker's toolset from what was saved on it (used for its session spec, MCP filter and card). */
+export function workerToolset(w: Worker): Resolved {
+  const h = harnessOf(w);
+  const vision = typeof w.vision === 'boolean' ? w.vision : h === 'claude' || h === 'codex' || h === 'agy';
+  return resolveToolset(w.toolset, h, vision);
+}
+
+function parseWorkerToolset(raw: unknown): Toolset | undefined {
+  try {
+    return parseToolset(raw);
+  } catch (e) {
+    throw new WorkerError((e as ToolsetError).message);
+  }
 }
 
 function session(w: Worker) {
@@ -90,6 +110,9 @@ export const knownRedactor = () => redactor([...Object.values(readSecrets()), ..
 export function workerView(w: Worker, redact: (s: string) => string = knownRedactor()) {
   const s = session(w);
   const caps = harnessInfo(w.harness).caps;
+  const ts = workerToolset(w);
+  const shown = w.toolsShown ?? toolsShown(ts, harnessOf(w));
+  const note = w.toolsetNote ?? ts.note;
   return {
     id: w.id,
     name: w.name,
@@ -101,6 +124,9 @@ export function workerView(w: Worker, redact: (s: string) => string = knownRedac
     effort: w.effort,
     folder: w.folder,
     tools: w.tools,
+    toolset: w.toolset ?? 'full',
+    toolsShown: shown,
+    ...(note ? { toolsetNote: note } : {}),
     task: w.task,
     // FG1: the task in one line, redacted (the Fleet map's popover).
     taskLine: taskLine(w.task),
@@ -272,16 +298,19 @@ function setStatus(w: Worker, status: Worker['status']) {
 function spec(w: Worker): SessionSpec {
   // An untrusted worker (guard.ts): no shell, no web fetches, writes only in its folder, its tools told so.
   if (w.untrusted) return untrustedSpec(w, { label: `worker ${w.name}`, cwd: w.folder, model: w.model, effort: w.effort, mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }), allowTools: [], addDirs: [], autoMemory: false, appendSystemPrompt: workerInstructions(harnessOf(w), workerRules(), WORKER_PROTOCOL) });
+  const ts = workerToolset(w);
+  const rules = workerRules(w.tools, ts);
   return {
     label: `worker ${w.name}`,
     cwd: w.folder,
     model: w.model,
     effort: w.effort,
-    mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }),
+    mcpServers: slim(ts) ? {} : mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }),
     allowTools: [],
     addDirs: w.extraDirs,
     autoMemory: false, // DT3
-    appendSystemPrompt: workerInstructions(harnessOf(w), w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${workerRules(w.tools)}\n\n${oss.GORTEX_LINE}` : workerRules(w.tools), WORKER_PROTOCOL),
+    ...(slim(ts) ? { toolset: ts } : {}),
+    appendSystemPrompt: workerInstructions(harnessOf(w), !slim(ts) && w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${rules}\n\n${oss.GORTEX_LINE}` : rules, WORKER_PROTOCOL),
   };
 }
 
@@ -339,6 +368,8 @@ export interface SpawnArgs {
   engine?: string;
   /** Kriya One: the kind of task, for the user's default engine per kind (engineregistry.ts). */
   kind?: TaskKind;
+  /** NAT-SHELL1 (0.5.4): "full" | "shell" | custom list of generic tool names; overrides the engine's default. */
+  toolset?: Toolset | string;
   untrusted?: boolean;
 }
 
@@ -373,7 +404,9 @@ export function spawnWorker(a: SpawnArgs) {
   if (!HARNESSES.includes(harness)) throw new WorkerError(`harness is one of ${HARNESSES.join(', ')}, or an open-source engine's id (${engineChoices()})`);
   // Kriya One 0.4.7: Settings → Engines, an engine opened → the model and effort its workers get when none is named
   // (not the assistant's own engine: its card sets the assistant's model, and its workers keep the usual defaults).
-  const perEngine = harness === config.masterHarness ? null : engineDefault(harness);
+  // NAT-SHELL1: its toolset applies to its workers even when it is the assistant's own engine (e.g. Claude Code).
+  const engDef = engineDefault(harness);
+  const perEngine = harness === config.masterHarness ? null : engDef;
   if (perEngine) a = { ...a, model: a.model || perEngine.model || undefined, effort: a.effort || perEngine.effort || undefined };
   if (harness === 'codex' && codexSignedIn() === false) throw new WorkerError(CODEX_NOT_SIGNED_IN);
   const own = harness === config.masterHarness && harness !== 'claude';
@@ -386,7 +419,14 @@ export function spawnWorker(a: SpawnArgs) {
   const llm = harness === 'local' ? localLlm(llmService) : null;
   const ownModel = own ? config.masterHarnessModel : '';
   if (harness === 'local' && !(model || ownModel || llm?.model)) throw new WorkerError(llm ? `${NO_LLM} (the llm service names no model)` : NO_LLM);
-  const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
+  // NAT-SHELL1: worker's own toolset wins, else the engine's, else full. Vision: built-in Claude/Codex/Agy see images;
+  // local reads the service's probed vision (unknown = no).
+  const reqToolset = a.untrusted ? undefined : (parseWorkerToolset(a.toolset) ?? engDef?.toolset);
+  const savedTs = reqToolset && reqToolset !== 'full' ? reqToolset : undefined;
+  const vision = harness === 'local' ? (llm ? oneServices.get(llm.id)?.vision === true : false) : true;
+  const resolvedTs = resolveToolset(savedTs, harness, vision);
+  const shown = toolsShown(resolvedTs, harness);
+  const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : slim(resolvedTs) ? [] : toolsFor(a);
   const cg = codeGraphNote(wanted, folder);
   const w: Worker = {
     id,
@@ -399,6 +439,10 @@ export function spawnWorker(a: SpawnArgs) {
     model: model || (harness === 'claude' ? config.workerModel : ownModel || (harness === 'local' ? llm!.model : '')),
     effort: a.effort || config.workerEffort,
     tools: codeGraphOnlyInSelected(wanted, folder),
+    ...(savedTs ? { toolset: savedTs } : {}),
+    vision,
+    toolsShown: shown,
+    ...(resolvedTs.note ? { toolsetNote: resolvedTs.note } : {}),
     ...(a.untrusted ? { untrusted: true } : {}),
     ...(harness !== 'claude' ? { harness } : {}),
     ...(llm && llmService ? { llmService: llm.id } : {}),
@@ -422,7 +466,7 @@ export function spawnWorker(a: SpawnArgs) {
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, ...(w.harness ? { harness: w.harness } : {}) });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 /**
@@ -459,10 +503,15 @@ function ossFor(ref: string): oss.OssEngine {
 function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, useDef: { kind: TaskKind } | null) {
   const r = oss.runtime(e.id);
   const harness: HarnessName = e.harness === 'claude' ? 'local' : e.harness;
-  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their tools, and the folder is
-  // tracked when it is a git repo (the graph answers for it).
-  let tools = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
-  if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
+  // NAT-SHELL1: worker's toolset overrides the engine's; vision comes from the model service's probed capabilities.
+  const reqToolset = a.untrusted ? undefined : (parseWorkerToolset(a.toolset) ?? e.toolset);
+  const savedTs = reqToolset && reqToolset !== 'full' ? reqToolset : undefined;
+  const resolvedTs = resolveToolset(savedTs, harness, r.vision);
+  const shown = toolsShown(resolvedTs, harness);
+  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines (except on a slim toolset): the code graph
+  // is in their tools, and the folder is tracked when it is a git repo (the graph answers for it).
+  let tools = a.untrusted ? untrustedTools(toolsFor(a)) : slim(resolvedTs) ? [] : toolsFor(a);
+  if (!slim(resolvedTs) && e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
   const cg = codeGraphNote(tools, folder);
   tools = codeGraphOnlyInSelected(tools, folder);
   const w: Worker = {
@@ -475,6 +524,10 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
     model: r.modelId,
     effort: e.effort || a.effort || config.workerEffort,
     tools,
+    ...(savedTs ? { toolset: savedTs } : {}),
+    vision: r.vision,
+    toolsShown: shown,
+    ...(resolvedTs.note ? { toolsetNote: resolvedTs.note } : {}),
     ...(a.untrusted ? { untrusted: true } : {}),
     harness,
     ...(e.harness === 'claude' ? { llmService: e.model } : {}),
@@ -509,7 +562,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;

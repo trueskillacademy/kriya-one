@@ -42,6 +42,7 @@ import * as vocab from './vocab.ts';
 import * as vscode from './vscode.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
+import { ESSENTIALS, slim as slimToolset } from './toolset.ts';
 import * as deletes from './deletes.ts';
 import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
@@ -389,6 +390,7 @@ export const VERBS: Record<string, Verb> = {
       harness: z.string().max(140).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs), or an open-source engine\'s id (as `engine`). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
       engine: z.string().max(140).optional().describe('Kriya One: an open-source engine (a harness on the user\'s own model endpoint) by its id from list_engines, e.g. "opencode·inkling-2-mini", "pi·inkling-2-mini", "qwen·inkling-2-mini" or "codex·inkling-2-mini"; its harness, model and settings are the engine\'s (model/effort are ignored)'),
       kind: z.enum(['coding', 'research', 'images', 'mechanical']).optional().describe('Kriya One: the kind of task, which picks the user\'s default engine, model and effort when no harness is given (guessed from the task when left out)'),
+      toolset: z.union([z.string(), z.array(z.string())]).optional().describe('Tools the worker\'s model gets: "full" (default), "shell" (only a shell + one image viewer when the model sees images + Kriya\'s progress/finish/ask_master; Claude Code, Pi, Qwen Code; others fall back to full) or a custom list (shell, image, read, edit, write, search, web). Overrides the engine\'s toolset'),
       untrusted: z.boolean().optional().describe('It works on untrusted content (mail, outside pages): it may only read and report (no send/publish/upload, vault, shell)'),
     },
     roles: masterOnly,
@@ -488,6 +490,7 @@ export const VERBS: Record<string, Verb> = {
       network: z.string().optional().describe('Ignored (kept so an older brief still works): a worker always has the machine\'s full network'),
       docker: z.boolean().optional().describe('Ignored (kept so an older brief still works): Docker is always available on a machine that has it, with no approval'), // native-copy: allow (Docker on a joined Kriya Host machine)
       engine: z.string().optional().describe('An engine = harness × model endpoint (Settings → Assistant → Engines), e.g. "pi·inkling-2-mini" (its id in list_engines) or "opencode:inkling" (OpenCode on the llm service inkling): the harness then runs on that model endpoint on the target machine (Claude Code with an Anthropic-compatible endpoint, Codex, OpenCode, Pi or Qwen Code with an OpenAI-compatible one); model comes from the engine. Instead of harness. The harness must be installed there (list_machines: harnessInventory; the user installs a missing one in Settings → Devices → Machines)'),
+      toolset: z.union([z.string(), z.array(z.string())]).optional().describe('Tools the host worker\'s model gets: "full" (default), "shell" (shell + image viewer when the model sees images + progress/finish/ask_master; Claude Code, Pi, Qwen Code; others fall back to full) or a custom list. Overrides the engine\'s toolset'),
       harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code, default), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm, on the master host only; model default its model; for bounded, mechanical jobs). codex and agy run on the master host (its sign-in there) or on a machine joined with Kriya Host (not Windows yet) where that engine is installed and signed in (list_machines: harnesses); otherwise it is refused with why. Codex keeps its sandbox; where it cannot start there (harnesses note) Codex runs without it by itself and its progress/report say so. A message to a working Codex / Antigravity worker waits for its next turn'),
     },
     roles: masterOnly,
@@ -1041,8 +1044,18 @@ export function callerForToken(token: string | undefined): Caller | null {
   return null;
 }
 
-/** Verbs listed in a role's MCP server. */
-export const verbsFor = (role: Caller['role']) => Object.entries(VERBS).filter(([, v]) => v.roles.includes(role) && (v.enabled?.() ?? true));
+/** NAT-SHELL1: whether this caller is a worker running with a non-full toolset (gets only the Kriya essentials on upa MCP). */
+function isSlimWorker(caller?: Caller): boolean {
+  if (!caller || caller.role !== 'worker' || !caller.workerId) return false;
+  const w = store.state.workers.find((x) => x.id === caller.workerId);
+  return !!w && slimToolset(workers.workerToolset(w));
+}
+
+/** Verbs listed in a role's MCP server (slim workers get only progress / finish / ask_master). */
+export const verbsFor = (role: Caller['role'], caller?: Caller) => {
+  const onlyEssentials = isSlimWorker(caller);
+  return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
+};
 
 /**
  * 0.4.14 (responsiveness): every verb has a deadline, so no tool call waits forever (0.4.13 had none: a verb waiting on
@@ -1084,6 +1097,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   const v = VERBS[name];
   if (!v) throw new VerbError(`unknown verb ${name}`, 404);
   if (!v.roles.includes(caller.role) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
+  if (via === 'mcp' && isSlimWorker(caller) && !(ESSENTIALS as readonly string[]).includes(name)) throw new VerbError(`${name} isn't available in this worker's toolset (only ${ESSENTIALS.join(', ')})`, 403);
   try {
     guard.gateVerb(name, caller); // an untrusted worker only reads and reports
   } catch (e) {

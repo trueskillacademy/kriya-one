@@ -136,6 +136,8 @@ export interface HostWorkerSpec {
   // (network / docker: an older approval's; ignored since 9 Dec 2026.)
   network?: string;
   docker?: boolean;
+  // NAT-SHELL1 (0.5.4): the tools the worker's model gets ("full" | "shell" | list of generic tool names).
+  toolset?: 'full' | 'shell' | string[];
 }
 
 export type WorkerStatus = 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';
@@ -181,6 +183,12 @@ export interface Worker {
   learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];
   // MC1: a Meeting Coach session's worker (coach.ts drives it, one turn per transcript push; never pumped here).
   coach?: boolean;
+  // NAT-SHELL1 (0.5.4, toolset.ts): the toolset requested/effective ("shell" or custom list; absent = full),
+  // whether its model saw images at spawn, and the plain-language "Tools the model got" line for its card.
+  toolset?: 'full' | 'shell' | string[];
+  vision?: boolean;
+  toolsShown?: string;
+  toolsetNote?: string;
 }
 
 export interface ReviewModeState {
