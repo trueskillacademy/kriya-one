@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -1007,4 +1008,119 @@ test('on-demand offer flow: offers Python (~40 MB) and portable Git as fallback 
 
   // Removing non-Kriya system Python is refused cleanly
   assert.throws(() => pt.removePython({ env, platform: 'darwin' }), /didn’t install Python/);
+});
+
+test('bundled Python path never depends on uv python find', () => {
+  const bRoot = path.join(ROOT, 'bundled-no-uv-find');
+  const kDir = path.join(ROOT, 'bundled-no-uv-kriya');
+  const marker = path.join(bRoot, 'uv-was-invoked');
+  const pyBinDir = path.join(bRoot, 'python', 'bin');
+  const uvBinDir = path.join(bRoot, 'uv', 'bin');
+  fs.mkdirSync(pyBinDir, { recursive: true });
+  fs.mkdirSync(uvBinDir, { recursive: true });
+  const pyExe = path.join(pyBinDir, 'python3');
+  const uvExe = path.join(uvBinDir, 'uv');
+  fs.writeFileSync(pyExe, '#!/bin/sh\necho "Python 3.13.18"\n', { mode: 0o755 });
+  // Trap uv binary: if bundled Python detection/placement ever calls `uv python find`, fail loudly.
+  fs.writeFileSync(uvExe, `#!/bin/sh\necho "$*" > "${marker}"\nexit 99\n`, { mode: 0o755 });
+
+  const env: NodeJS.ProcessEnv = {
+    HOME: path.join(ROOT, 'bundled-no-uv-home'),
+    KRIYA_DIR: kDir,
+    KRIYA_BUNDLED_TOOLS_DIR: bRoot,
+    PATH: '/nonexistent-clean-bin',
+  };
+  const place = pt.resolvePythonPlacement({ env, platform: 'linux', bundledToolsDir: bRoot });
+  assert.equal(place.effectiveSource, 'bundled');
+  assert.equal(place.effectivePath, pyExe);
+  const det = pt.detectPython({ env, platform: 'linux', bundledToolsDir: bRoot });
+  assert.equal(det.state, 'ready');
+  assert.equal(det.source, 'bundled');
+  assert.equal(det.version, '3.13.18');
+  assert.equal(det.path, pyExe);
+  const built = pt.buildToolsEnv({ env, platform: 'linux', bundledToolsDir: bRoot });
+  assert.ok(built.PATH.includes(pyBinDir), 'bundled python dir exposed on PATH');
+  assert.equal(fs.existsSync(marker), false, 'bundled Python path must NEVER invoke uv python find');
+});
+
+test('real uv binary argv check: uvPythonInstallArgs + uvPythonFindArgs (with UV_PYTHON_INSTALL_DIR, no --install-dir on find)', async (t) => {
+  const pyDir = path.join(ROOT, 'real-uv-py');
+  fs.mkdirSync(pyDir, { recursive: true });
+  const installArgs = pt.uvPythonInstallArgs(pyDir);
+  const findArgs = pt.uvPythonFindArgs();
+  assert.deepEqual(installArgs, ['python', 'install', '--install-dir', pyDir]);
+  assert.deepEqual(findArgs, ['python', 'find', '--managed-python']);
+  assert.equal(findArgs.includes('--install-dir'), false, 'uv python find must never pass --install-dir');
+
+  // Resolve a REAL uv binary (never a mock): KRIYA_TEST_UV_BIN -> repo bundled -> KRIYA_TEST_REAL_UV pinned download -> PATH uv
+  const win = process.platform === 'win32';
+  const uvName = win ? 'uv.exe' : 'uv';
+  let uvBin = '';
+  const pinnedKDir = path.join(ROOT, 'real-uv-pinned-kriya');
+  const pinnedEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: path.join(ROOT, 'real-uv-home'),
+    KRIYA_DIR: pinnedKDir,
+  };
+  if (process.env.KRIYA_TEST_UV_BIN && fs.existsSync(process.env.KRIYA_TEST_UV_BIN)) {
+    uvBin = process.env.KRIYA_TEST_UV_BIN;
+  } else if (process.env.KRIYA_TEST_REAL_UV === '1') {
+    fs.mkdirSync(pinnedEnv.HOME!, { recursive: true });
+    uvBin = await pt.installUv({ env: pinnedEnv, platform: process.platform, arch: process.arch });
+  } else {
+    const repoBundled = path.resolve(import.meta.dirname, '..', 'vendor', 'progtools', 'uv', 'bin', uvName);
+    if (fs.existsSync(repoBundled)) {
+      uvBin = repoBundled;
+    } else {
+      for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+        const c = path.join(dir, uvName);
+        if (fs.existsSync(c)) {
+          uvBin = c;
+          break;
+        }
+      }
+    }
+  }
+  if (!uvBin) {
+    t.skip('no real uv binary found locally (set KRIYA_TEST_UV_BIN or KRIYA_TEST_REAL_UV=1)');
+    return;
+  }
+
+  const probeEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    UV_PYTHON_INSTALL_DIR: pyDir,
+    UV_CACHE_DIR: path.join(ROOT, 'real-uv-cache'),
+    UV_PYTHON_DOWNLOADS: 'never',
+  };
+
+  // 1. Positive argv check: real uv accepts uvPythonInstallArgs(pyDir) with zero CLI argument errors
+  const rInstall = spawnSync(uvBin, installArgs, { env: probeEnv, encoding: 'utf8', timeout: 15_000 });
+  const installOut = `${rInstall.stdout ?? ''}\n${rInstall.stderr ?? ''}`;
+  assert.doesNotMatch(installOut, /unexpected argument/i, `real uv rejected uvPythonInstallArgs: ${installOut}`);
+
+  // 2. Positive argv check: real uv accepts uvPythonFindArgs() with UV_PYTHON_INSTALL_DIR env (zero CLI argument errors)
+  const rFind = spawnSync(uvBin, findArgs, { env: probeEnv, encoding: 'utf8', timeout: 15_000 });
+  const findOut = `${rFind.stdout ?? ''}\n${rFind.stderr ?? ''}`;
+  assert.doesNotMatch(findOut, /unexpected argument/i, `real uv rejected uvPythonFindArgs: ${findOut}`);
+
+  // 3. Negative regression check: passing --install-dir to `uv python find` IS rejected by real uv (the exact Mac 0.5.5 bug)
+  const rBad = spawnSync(uvBin, [...findArgs, '--install-dir', pyDir], { env: probeEnv, encoding: 'utf8', timeout: 15_000 });
+  const badOut = `${rBad.stdout ?? ''}\n${rBad.stderr ?? ''}`;
+  assert.notEqual(rBad.status, 0, 'uv python find --install-dir must fail');
+  assert.match(badOut, /unexpected argument.*--install-dir/i, `expected real uv to reject --install-dir on find, got: ${badOut}`);
+
+  // 4. Full end-to-end check with the exact pinned uv 0.13.15 binary when KRIYA_TEST_REAL_UV=1
+  if (process.env.KRIYA_TEST_REAL_UV === '1') {
+    const verOut = spawnSync(uvBin, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(verOut.status, 0);
+    assert.match(verOut.stdout, new RegExp(`\\b${pt.UV_VERSION.replace(/\./g, '\\.')}\\b`), `expected pinned uv ${pt.UV_VERSION}`);
+
+    const installed = await pt.installPython({ env: pinnedEnv, platform: process.platform, arch: process.arch });
+    assert.equal(installed.uvVersion, pt.UV_VERSION);
+    assert.ok(fs.existsSync(installed.pythonExe), `installed python exists: ${installed.pythonExe}`);
+    assert.ok(installed.pythonExe.startsWith(rt.kriyaPythonDir(pinnedEnv, process.platform)), 'python installed inside UV_PYTHON_INSTALL_DIR');
+    const pyCheck = spawnSync(installed.pythonExe, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(pyCheck.status, 0, pyCheck.stderr);
+    assert.match(pyCheck.stdout + pyCheck.stderr, /^Python 3\./);
+  }
 });

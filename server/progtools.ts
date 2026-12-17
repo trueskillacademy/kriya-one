@@ -1479,6 +1479,16 @@ function writePythonShims(pythonExe: string, env: NodeJS.ProcessEnv, platform: N
   }
 }
 
+/** Exact `uv` argv for installing managed Python into `pyDir` (`--install-dir` is valid on `python install`). */
+export function uvPythonInstallArgs(pyDir: string): string[] {
+  return ['python', 'install', '--install-dir', pyDir];
+}
+
+/** Exact `uv` argv for locating managed Python via `UV_PYTHON_INSTALL_DIR` (`uv 0.13.15` rejects `--install-dir` on `python find`). */
+export function uvPythonFindArgs(): string[] {
+  return ['python', 'find', '--managed-python'];
+}
+
 let inFlightPython: Promise<{ version: string; uvVersion: string; pythonExe: string; uvBin: string }> | null = null;
 
 /** Install uv (checksum-verified) + latest stable standalone CPython into Kriya's folder, expose on PATH. */
@@ -1520,10 +1530,10 @@ export async function installPython(o: InstallPythonOpts = {}): Promise<{ versio
       });
 
       downloads.step('tool:python', 'installing', 'Installing latest stable Python via uv…');
-      await runUv(uvBin, ['python', 'install', '--install-dir', pyDir], uvEnv);
+      await runUv(uvBin, uvPythonInstallArgs(pyDir), uvEnv);
 
-      // `uv python find` reads UV_PYTHON_INSTALL_DIR from uvEnv (it does not accept `--install-dir`).
-      const found = await runUv(uvBin, ['python', 'find', '--managed-python'], uvEnv);
+      // `uv python find` reads UV_PYTHON_INSTALL_DIR from uvEnv (uv 0.13.15 rejects `--install-dir` on `python find`).
+      const found = await runUv(uvBin, uvPythonFindArgs(), uvEnv);
       const pythonExe = found.stdout.trim().split(/\r?\n/)[0]?.trim() ?? '';
       if (!pythonExe || !fs.existsSync(pythonExe)) {
         throw new ToolInstallError('uv finished installing Python, but Kriya couldn’t locate the Python binary', 502);
