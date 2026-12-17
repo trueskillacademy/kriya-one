@@ -68,6 +68,9 @@ export const chatFullscreenOn = () => mode === 'chat' && !reviewOn();
 /** True when canvas full-screen is active (and not overridden by review mode). */
 export const canvasFullscreenOn = () => mode === 'canvas' && !reviewOn();
 
+/** True when either chat or canvas full-screen is active (and not overridden by review mode). */
+export const paneFullscreenOn = () => (mode === 'chat' || mode === 'canvas') && !reviewOn();
+
 /** Set pane full-screen mode, persist for this session, and update the layout. */
 export function setPaneFs(next, { announce = true } = {}) {
   const m = normalizePaneFs(next);

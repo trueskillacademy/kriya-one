@@ -13,8 +13,7 @@ import { initLaunchpad } from '/ui/launchpad.js';
 import { onScreen } from '/ui/onscreen.js';
 import { initPhoneKeys } from '/ui/phonekeys.js';
 import { initReview, pointApi } from '/ui/review.js';
-import { comboLabel } from '/ui/shortcuts-map.js';
-import { getShortcuts, initShortcuts, isMac, noteTalkSend, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
+import { initShortcuts, noteTalkSend, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
 import { setTalkKeys } from '/ui/composermic.js';
 import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
@@ -28,7 +27,7 @@ import { landed, sent } from '/ui/app/cues.js';
 import { toast, toastAction } from '/ui/app/dom.js';
 import { focusSink } from '/ui/app/idle.js';
 import { reveal } from '/ui/app/layout.js';
-import { canvasFullscreenOn, chatFullscreenOn, scrollChatBy, toggleCanvasFs, toggleChatFs } from '/ui/app/pane-fullscreen.js';
+import { canvasFullscreenOn, chatFullscreenOn, paneFullscreenOn, scrollChatBy, toggleCanvasFs, toggleChatFs } from '/ui/app/pane-fullscreen.js';
 import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { openKeyboardShortcuts, settings } from '/ui/app/settings-menu.js';
@@ -88,7 +87,7 @@ function cancelAll() {
 }
 
 // Every clicker action (USB keys, or presses from the clicker bridge, which are no DOM events here) is activity too.
-const pokedClicker = (o) => Object.fromEntries(Object.entries(o).map(([k, f]) => [k, typeof f === 'function' && k !== 'reviewing' && k !== 'chatFullscreen' && k !== 'dictating' && k !== 'toast' ? (...a) => (activityBeat.poke(), f(...a)) : f]));
+const pokedClicker = (o) => Object.fromEntries(Object.entries(o).map(([k, f]) => [k, typeof f === 'function' && k !== 'reviewing' && k !== 'chatFullscreen' && k !== 'paneFullscreen' && k !== 'dictating' && k !== 'toast' ? (...a) => (activityBeat.poke(), f(...a)) : f]));
 
 /** Boot (app.js): in this order (the menu's keys come before the clicker's, the clicker's before the phone's). */
 export function wireControls() {
@@ -105,7 +104,7 @@ export function wireControls() {
   initLaunchpad(viewItems, () => [
     { id: 'chat-fs', icon: chatFullscreenOn() ? 'minimize' : 'maximize', label: 'Chat full screen', on: chatFullscreenOn(), run: () => toggleChatFs() },
     { id: 'canvas-fs', icon: canvasFullscreenOn() ? 'minimize' : 'maximize', label: 'Canvas full screen', on: canvasFullscreenOn(), run: () => toggleCanvasFs() },
-    { id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) },
+    { id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: 'R', run: () => setReviewMode(!reviewOn(), true) },
     { id: 'voice-only', icon: 'audio-lines', label: 'Voice-only mode', on: S.voiceOnly, run: () => setVoiceOnly(!S.voiceOnly) },
   ], () => (S.mode === 'one' ? oneAppControls() : [shortcutsItem()]));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
@@ -151,7 +150,7 @@ export function wireControls() {
   };
   talkHint();
   onShortcuts(talkHint);
-  initClicker(pokedClicker({ talkToAssistant, talkToItem, step, repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), cancel: cancelAll, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, scroll: reviewScroll, chatFullscreen: chatFullscreenOn, chatScroll: scrollChatBy, approve: approveOnScreen, changes: changesOnScreen, playUpdates: () => (S.updates.length ? playUpdates() : toast('No updates waiting')), volume: createMusicVolume({ items: () => S.canvas.items, focus: () => S.canvas.focus, api }), dictate: () => openDictation(), dictating, dictateAction, tab: ORIGIN }));
+  initClicker(pokedClicker({ talkToAssistant, talkToItem, step, repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), cancel: cancelAll, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, scroll: reviewScroll, chatFullscreen: chatFullscreenOn, paneFullscreen: paneFullscreenOn, chatScroll: scrollChatBy, approve: approveOnScreen, changes: changesOnScreen, playUpdates: () => (S.updates.length ? playUpdates() : toast('No updates waiting')), volume: createMusicVolume({ items: () => S.canvas.items, focus: () => S.canvas.focus, api }), dictate: () => openDictation(), dictating, dictateAction, tab: ORIGIN }));
   // The gamepad (web/gamepad.js, item 98): the same functions as the clicker's, plus the chat's and the canvas's scrolling.
   initGamepad({ talkToAssistant, talkToItem, step, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, approve: approveOnScreen, changes: changesOnScreen, frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), dictating, dictateAction, settings: (tab) => settings(tab), poke: () => activityBeat.poke() });
   // The phone's live view in review mode / full screen: ↑ ↓ PgUp PgDn scroll the phone (web/phonekeys.js, item 85).

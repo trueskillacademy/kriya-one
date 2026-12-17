@@ -247,6 +247,8 @@ function onKey(e) {
   // Keys from the TV's clicker bridge come only from the presenter (it holds the device exclusively): no keyboard
   // meaning to keep, whatever has the focus.
   if (!e.fromBridge) {
+    // NAT-CHATFS1: Esc exits chat/canvas full screen first whenever pane full screen is active, even after a clicker key (PageUp/PageDown) was seen.
+    if (k === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && (handlers?.paneFullscreen?.() || handlers?.chatFullscreen?.())) return;
     // Esc silences a spoken reply for anyone; otherwise shared keys keep their usual meaning (Esc closes things, Tab
     // moves the focus) for keyboard users who never touched a clicker.
     if (k === 'Escape' && !seen && isSpeaking()) return void stopSpeaking();

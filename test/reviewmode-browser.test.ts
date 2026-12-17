@@ -247,6 +247,7 @@ describe('review mode in Chromium', { skip }, () => {
     const item = page.locator('.lp-menu [data-toggle="review"]');
     assert.equal(await item.getAttribute('aria-checked'), 'false');
     assert.match((await item.textContent()) ?? '', /Review mode/);
+    assert.equal((await item.locator('kbd').textContent())?.trim(), 'R', '⋯ menu labels the review shortcut as plain R');
     await item.click();
     await until('the menu turns it on', () => reviewing(page));
     await page.click('.review-ctl .rc-exit');

@@ -100,7 +100,7 @@ describe('NAT-CHATFS1: chat & canvas full-screen + clicker remap (browser)', { s
     await panelLive(page);
     assert.equal(await page.evaluate(() => document.body.classList.contains('chat-fs')), true);
 
-    // Escape exits chat full-screen (when no clicker has claimed Escape yet)
+    // Escape exits chat full-screen
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.body.classList.contains('chat-fs')), false);
 
@@ -112,6 +112,25 @@ describe('NAT-CHATFS1: chat & canvas full-screen + clicker remap (browser)', { s
     assert.equal(await page.locator('#canvas-pane').isVisible(), true);
     const afterChat = await page.locator('#chat-pane').boundingBox();
     assert.ok(afterChat && Math.abs(afterChat.width - beforeChat.width) < 4, 'chat size restored');
+  });
+
+  test('PageDown (marking clicker seen) then Esc still exits chat full-screen and canvas full-screen', async () => {
+    await page.click('#btn-chat-fs');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('chat-fs')), true);
+
+    // Pressing PageDown causes web/clicker.js to mark a clicker as seen (which normally claims Escape).
+    await page.keyboard.press('PageDown');
+    assert.equal(await page.evaluate(() => localStorage.getItem('upa.clicker.seen')), '1', 'PageDown marks clicker seen');
+
+    // Escape must still exit chat full-screen first.
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('chat-fs')), false, 'Esc exits chat full-screen after PageDown');
+
+    // Same for canvas full-screen while clicker is seen.
+    await page.click('#btn-canvas-fs');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('canvas-fs')), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('canvas-fs')), false, 'Esc exits canvas full-screen after PageDown');
   });
 
   test('voice phrases switch between chat full-screen, canvas full-screen, and split view', async () => {
