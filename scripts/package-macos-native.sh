@@ -94,6 +94,9 @@ Options:
   --no-tmux           Leave out the bundled tmux (Contents/Resources/kriya/vendor/tmux: NAT-NOTMUX1, built from pinned
                       sources by scripts/build-tmux.sh on this Mac, for its own architecture; MACOSX_DEPLOYMENT_TARGET
                       13.0 for arm64, 12.0 for x64). A bundle packaged on Linux never has it (test builds).
+  --no-progtools      Leave out bundled uv, Python and portable Git (Contents/Resources/kriya/vendor/progtools: NAT-TOOLS2;
+                      also skipped when --no-electron or --no-node-bundle is set for fast offline test builds unless --progtools is passed)
+  --progtools         Force bundling uv, Python and portable Git even when --no-electron or --no-node-bundle is passed
   -h, --help          Show this help
 EOF
 }
@@ -714,6 +717,16 @@ verify_bundle() {
     [ -x "$app_dir/Contents/Resources/kriya/vendor/tmux/bin/tmux" ] || die "verification failed: missing Contents/Resources/kriya/vendor/tmux/bin/tmux"
     "$app_dir/Contents/Resources/kriya/vendor/tmux/bin/tmux" -V >/dev/null 2>&1 || die "verification failed: the bundled tmux does not run"
   fi
+  # NAT-TOOLS2: bundled uv, relocatable CPython, and portable Git (unmodified Git 2.56.1 + licences).
+  if [ "$BUNDLE_PROGTOOLS" = 1 ]; then
+    local _pt="$app_dir/Contents/Resources/kriya/vendor/progtools"
+    for _p in uv/bin/uv python/bin/python3 git/shim/git git/bin/git VERSION licenses/SOURCE.txt licenses/git-LICENSE.txt licenses/python-LICENSE.txt licenses/uv-LICENSE.txt; do
+      [ -e "$_pt/$_p" ] || die "verification failed: missing bundled programming tool file vendor/progtools/$_p"
+    done
+    [ -x "$_pt/uv/bin/uv" ] || die "verification failed: vendor/progtools/uv/bin/uv is not executable"
+    [ -x "$_pt/python/bin/python3" ] || die "verification failed: vendor/progtools/python/bin/python3 is not executable"
+    [ -x "$_pt/git/shim/git" ] || die "verification failed: vendor/progtools/git/shim/git is not executable"
+  fi
   if [ -d "$app_dir/Contents/Resources/kriya/node_modules/onnxruntime-node" ]; then
     die "verification failed: onnxruntime-node must not be bundled in core Kriya One.app (downloaded on demand into ~/Kriya/engine/)"
   fi
@@ -752,6 +765,7 @@ main() {
   MAKE_DMG=1
   PACKAGE_CHECK=1
   BUNDLE_TMUX=1
+  BUNDLE_PROGTOOLS=auto
   HOST_OS="${KRIYA_PACKAGE_OS:-$(uname -s)}"
   FLAVOR="${KRIYA_BUILD_FLAVOR:-release}"
 
@@ -770,6 +784,8 @@ main() {
       --no-dmg) MAKE_DMG=0; shift ;;
       --no-package-check) PACKAGE_CHECK=0; shift ;;
       --no-tmux) BUNDLE_TMUX=0; shift ;;
+      --no-progtools) BUNDLE_PROGTOOLS=0; shift ;;
+      --progtools) BUNDLE_PROGTOOLS=1; shift ;;
       --flavor) [ $# -ge 2 ] || die "--flavor needs release or lab"; FLAVOR="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
@@ -881,8 +897,17 @@ EOF
     [ ! -d "$app_root/node_modules/.bin" ] || find "$app_root/node_modules/.bin" -type l ! -exec test -e {} \; -delete
   fi
 
+  if [ "$BUNDLE_PROGTOOLS" = auto ]; then
+    if [ "$BUNDLE_NODE" = 1 ] && [ "$BUNDLE_ELECTRON" = 1 ]; then BUNDLE_PROGTOOLS=1; else BUNDLE_PROGTOOLS=0; fi
+  fi
+
   if [ "$BUNDLE_NODE" = 1 ]; then
     bundle_node "$contents/Resources/node" "${KRIYA_NODE_CACHE:-$OUT_DIR/.cache}"
+  fi
+
+  # NAT-TOOLS2: bundle pinned, SHA-256-verified uv, relocatable CPython and portable Git into vendor/progtools.
+  if [ "$BUNDLE_PROGTOOLS" = 1 ]; then
+    node "$REPO/scripts/bundle-progtools.mjs" --platform darwin --arch "$ARCH" --out "$app_root/vendor/progtools" --cache "${KRIYA_PROGTOOLS_CACHE:-$OUT_DIR/.cache/progtools}" || die "could not bundle programming tools (uv/Python/Git)"
   fi
 
   # NAT-NOTMUX1: tmux for the sessions (most Macs have none): built here, for this Mac's architecture only.

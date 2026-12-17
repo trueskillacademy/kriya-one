@@ -28,21 +28,18 @@ import {
 } from './runtime.ts';
 import { setupChanged } from './setupevents.ts';
 
-// NAT-TOOLS1 / NAT-TOOLS2 · Programming tools available by default on every native install:
-//   1. Bundled Node.js (Node 24, or 22 on Intel Mac) exposed as node, npm and npx on the PATH of the assistant, its
-//      workers and host workers, inside the guard, with npm's cache and global prefix inside Kriya's folder. Never
-//      shadows a user's own newer or equal Node already on PATH (NODE_PRECEDENCE_RULE).
-//   2. Python installed automatically on first start via uv (Apache-2.0/MIT, single binary): checksum-verified uv +
-//      `uv python install` (latest stable standalone CPython) into ~/Kriya/tools/python; shims for python3/python + uv
-//      in ~/Kriya/bin; live NAT-PROG1 progress, background retry on offline failure, fallback offer, removable in Settings.
-//   3. Git available by default on all OSes without the 1 GB Apple Command Line Tools dialog: prefers any existing real
-//      user Git (Homebrew, Apple CLT via `xcode-select -p`, Linux/Windows system Git — NEVER running macOS /usr/bin/git
-//      stubs when CLT is absent); when absent, auto-installs checksum-verified portable Git (dugite-native on macOS/Linux,
-//      portable MinGit on Windows) into ~/Kriya/tools with GPL-2.0-only notice + source link, removable in Settings.
-//   4. Not bundled (Swift/Xcode, Java, C/C++ compilers): detected safely (never triggering macOS xcrun/java stubs),
-//      reported plainly with official installer links.
-//   5. Awareness: Setup and Settings → System list each tool (name, version, origin, Install/Remove); master and worker
-//      prompts get one concise line (toolsPromptLine) listing what is on PATH, installing, or missing.
+// NAT-TOOLS1 / NAT-TOOLS2 · Programming tools bundled in every native Kriya One installer (Node.js, Python + uv, Git)
+// with presence-decides PATH precedence per tool independently:
+//   - If the user already has a real node, python3 (never macOS /usr/bin stub without CLT), or git on PATH, Kriya does
+//     NOT put its bundled copy of that tool on PATH and leaves their global binaries untouched.
+//   - Only when a tool is NOT found on PATH does Kriya expose its bundled copy from `<appRoot>/vendor/progtools/` (or
+//     the bundled Node dir for Node.js), placed before `/usr/bin` so macOS stubs are never triggered.
+//   - Kriya's OWN server/internal processes always run on Kriya's bundled Node.js by absolute path (`process.execPath` /
+//     `KRIYA_NODE_BIN`), so an older system Node can never break Kriya itself.
+//   - Workers never pip-install into system/global Python (venv required: `uv venv` / `python3 -m venv`) and never
+//     `npm install -g` into the user's global prefix (npm cache/prefix stay inside Kriya's folder).
+//   - On-demand download (`installPython` / `installPortableGit` / `offerTool`) stays only as a fallback when a bundled
+//     copy is missing or corrupt (e.g. a plain source checkout).
 
 const execFileP = promisify(execFile);
 
@@ -98,20 +95,26 @@ export interface ProgToolsView {
   pythonDir: string;
   minGitDir: string;
   portableGitDir: string;
+  bundledToolsDir: string;
   nodeRule: string;
+  pythonRule: string;
   gitRule: string;
   promptLine: string;
   pendingOffer: ToolOffer | null;
   autoInstallErrors?: Partial<Record<'python' | 'git', string>>;
 }
 
-/** Documented Node.js PATH precedence rule (also in docs/TOOLS.md and Settings). */
+/** Documented Node.js PATH precedence rule (presence decides, not version; also in docs/TOOLS.md and Settings). */
 export const NODE_PRECEDENCE_RULE =
-  'If you already have Node.js on PATH with the same or a newer version than Kriya’s bundled Node, Kriya keeps yours first and never shadows it. If you have no Node.js (or only an older version), Kriya puts its bundled Node.js first so node, npm and npx work immediately.';
+  'Presence decides, not version: if you already have Node.js on PATH, Kriya does not put its bundled Node.js on PATH and leaves your global binaries untouched (Kriya’s own server still runs on its bundled Node.js by absolute path). Only when no Node.js is found on PATH does Kriya expose its bundled Node.js. In both cases, npm’s cache and global prefix stay inside Kriya’s folder so workers never write to your global prefix or ~/.npm.';
 
-/** Documented Git PATH precedence rule (also in docs/TOOLS.md and Settings). */
+/** Documented Python PATH precedence rule (presence decides, not version; also in docs/TOOLS.md and Settings). */
+export const PYTHON_PRECEDENCE_RULE =
+  'Presence decides, not version: if you already have a real Python on PATH (never counting macOS’s /usr/bin stub without Command Line Tools or Windows Store aliases), Kriya does not put its bundled Python or uv on PATH and leaves your system Python untouched. Only when no Python is found does Kriya expose its bundled Python and uv. Workers always use a virtual environment in their work folder and never pip-install into system Python.';
+
+/** Documented Git PATH precedence rule (presence decides, not version; also in docs/TOOLS.md and Settings). */
 export const GIT_PRECEDENCE_RULE =
-  'If you already have Git on this computer (Homebrew, Apple Command Line Tools, or system Git), Kriya keeps yours first and never shadows it. If you do not have Git, Kriya installs a checksum-verified portable Git into Kriya’s folder (never triggering macOS’s 1 GB Xcode Command Line Tools dialog).';
+  'Presence decides, not version: if you already have a real Git on PATH (Homebrew, Apple Command Line Tools via xcode-select -p, or system Git — never running macOS’s /usr/bin/git stub without Command Line Tools), Kriya does not put its bundled Git on PATH and leaves yours untouched. Only when no Git is found does Kriya expose its bundled portable Git.';
 
 // ---------------------------------------------------------------- pinned releases (SHA-256 verified)
 
@@ -374,9 +377,22 @@ export interface ToolsEnvOptions {
   platform?: NodeJS.Platform;
   bundledNodeDir?: string;
   bundledNodeVersion?: string;
+  bundledToolsDir?: string;
   findUserNode?: (searchDirs: string[], bundledDir: string) => { path: string; version: string | null } | null;
   exists?: (p: string) => boolean;
   xcodeSelectPath?: () => string | null;
+}
+
+/** Directory containing Kriya's bundled uv, relocatable CPython, and portable Git (`<appRoot>/vendor/progtools`). */
+export function bundledProgToolsDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  appRoot?: string,
+): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  if (env.KRIYA_BUNDLED_TOOLS_DIR?.trim()) return env.KRIYA_BUNDLED_TOOLS_DIR.trim();
+  const root = appRoot || env.KRIYA_APP_ROOT || path.resolve(import.meta.dirname, '..');
+  return pm.join(root, 'vendor', 'progtools');
 }
 
 /** Directory containing Kriya's bundled node/npm/npx (process.execPath's directory or KRIYA_NODE_BIN). */
@@ -408,8 +424,8 @@ export interface NodePlacement {
   bundledVersion: string;
   userPath: string | null;
   userVersion: string | null;
-  /** 'after': keep user's newer/equal node first; 'before': bundled Node wins (no user node or older user node). */
-  position: 'before' | 'after' | 'none';
+  /** 'before': no user Node found on PATH, so expose bundled Node; 'none': user Node exists (or no bundled Node) — do NOT put bundled Node on PATH. */
+  position: 'before' | 'none';
   effectivePath: string | null;
   effectiveVersion: string | null;
   effectiveSource: 'bundled' | 'system' | 'none';
@@ -432,30 +448,189 @@ export function resolveNodePlacement(opts: ToolsEnvOptions & { probeVersion?: (b
     ? opts.findUserNode(searchDirs, bundledDir)
     : defaultFindUserNode(searchDirs, bundledDir, platform, exists, probeVersion);
 
+  // Presence decides, not version: if ANY user Node is on PATH, do not expose Kriya's bundled Node on PATH.
+  if (user) {
+    return {
+      bundledDir,
+      bundledVersion,
+      userPath: user.path,
+      userVersion: user.version,
+      position: 'none',
+      effectivePath: user.path,
+      effectiveVersion: user.version,
+      effectiveSource: 'system',
+    };
+  }
   if (!bundledDir) {
     return {
       bundledDir: '',
       bundledVersion,
-      userPath: user?.path ?? null,
-      userVersion: user?.version ?? null,
+      userPath: null,
+      userVersion: null,
       position: 'none',
-      effectivePath: user?.path ?? null,
-      effectiveVersion: user?.version ?? null,
-      effectiveSource: user ? 'system' : 'none',
+      effectivePath: null,
+      effectiveVersion: null,
+      effectiveSource: 'none',
     };
   }
-
-  const userWins = Boolean(user && user.version && compareSemver(user.version, bundledVersion) >= 0);
   const bundledBin = pm.join(bundledDir, platform === 'win32' ? 'node.exe' : 'node');
   return {
     bundledDir,
     bundledVersion,
-    userPath: user?.path ?? null,
-    userVersion: user?.version ?? null,
-    position: userWins ? 'after' : 'before',
-    effectivePath: userWins ? user!.path : bundledBin,
-    effectiveVersion: userWins ? user!.version : bundledVersion,
-    effectiveSource: userWins ? 'system' : 'bundled',
+    userPath: null,
+    userVersion: null,
+    position: 'before',
+    effectivePath: bundledBin,
+    effectiveVersion: bundledVersion,
+    effectiveSource: 'bundled',
+  };
+}
+
+export interface PythonPlacement {
+  userPath: string | null;
+  userSource: Exclude<ToolSource, 'bundled' | 'kriya' | 'none'> | null;
+  userSourceLabel: string | null;
+  bundledPyDir: string;
+  bundledUvDir: string;
+  bundledExe: string | null;
+  bundledUvExe: string | null;
+  fallbackExe: string | null;
+  /** Directories to expose on PATH ONLY when no user Python is found (empty when user Python is present). */
+  exposeDirs: string[];
+  /** Directories to strip from inherited PATH before deciding presence/placement. */
+  stripDirs: string[];
+  effectivePath: string | null;
+  effectiveSource: ToolSource;
+}
+
+/**
+ * Determine Python PATH precedence by presence (never executing macOS `/usr/bin/python*` stubs without CLT and
+ * skipping WindowsApps Store aliases). If a real user Python is on PATH, Kriya's bundled Python/uv are NOT exposed.
+ */
+export function resolvePythonPlacement(opts: ToolsEnvOptions = {}): PythonPlacement {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const delim = win ? ';' : ':';
+  const exists = opts.exists ?? defaultExists;
+  const xcodeSelect = opts.xcodeSelectPath ?? defaultXcodeSelectPath;
+
+  const kBin = kriyaBinDir(env, platform);
+  const bundledRoot = opts.bundledToolsDir ?? bundledProgToolsDir(env, platform);
+  const bundledPyDir = win ? pm.join(bundledRoot, 'python') : pm.join(bundledRoot, 'python', 'bin');
+  const bundledUvDir = pm.join(bundledRoot, 'uv', 'bin');
+  const bundledPyCand = pm.join(bundledPyDir, win ? 'python.exe' : 'python3');
+  const bundledUvCand = pm.join(bundledUvDir, win ? 'uv.exe' : 'uv');
+  const hasBundledPy = exists(bundledPyCand);
+  const hasBundledUv = exists(bundledUvCand);
+
+  const st = readState(env, platform);
+  const fallbackShim = pm.join(kBin, win ? 'python3.cmd' : 'python3');
+  const hasFallbackPy = Boolean(st.python?.pythonExe && exists(st.python.pythonExe) && exists(fallbackShim));
+
+  const excludeDirs = [kBin, bundledPyDir, bundledUvDir];
+  const excludeKeys = new Set(excludeDirs.filter(Boolean).map((d) => normPathKey(d, platform)));
+  const stripDirs = [bundledPyDir, bundledUvDir];
+
+  const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
+  const rawDirs = rawPath.split(delim).filter(Boolean);
+  const candidates = win ? ['python3.exe', 'python.exe'] : ['python3', 'python'];
+  let cltDirChecked = false;
+  let cltDir: string | null = null;
+  const getCltDir = () => {
+    if (!cltDirChecked) {
+      cltDirChecked = true;
+      cltDir = platform === 'darwin' ? xcodeSelect() : null;
+    }
+    return cltDir;
+  };
+
+  let userPath: string | null = null;
+  let userSource: PythonPlacement['userSource'] = null;
+  let userSourceLabel: string | null = null;
+
+  for (const d of rawDirs) {
+    const clean = d.trim().replace(/^"|"$/g, '');
+    if (!clean || excludeKeys.has(normPathKey(clean, platform))) continue;
+    for (const name of candidates) {
+      const cand = pm.join(clean, name);
+      if (!exists(cand)) continue;
+      if (platform === 'darwin' && (cand === '/usr/bin/python3' || cand === '/usr/bin/python')) {
+        const c = getCltDir();
+        if (!c || !exists(path.posix.join(c, 'usr', 'bin', 'python3'))) continue;
+      }
+      if (win && /\\Microsoft\\WindowsApps\\python3?\.exe$/i.test(cand)) continue;
+      const origin = classifyPosixOrigin(cand, platform);
+      userPath = cand;
+      userSource = origin.source as PythonPlacement['userSource'];
+      userSourceLabel = origin.label;
+      break;
+    }
+    if (userPath) break;
+  }
+
+  if (userPath && userSource) {
+    return {
+      userPath,
+      userSource,
+      userSourceLabel,
+      bundledPyDir,
+      bundledUvDir,
+      bundledExe: hasBundledPy ? bundledPyCand : null,
+      bundledUvExe: hasBundledUv ? bundledUvCand : null,
+      fallbackExe: hasFallbackPy ? fallbackShim : null,
+      exposeDirs: [],
+      stripDirs,
+      effectivePath: userPath,
+      effectiveSource: userSource,
+    };
+  }
+  if (hasBundledPy) {
+    return {
+      userPath: null,
+      userSource: null,
+      userSourceLabel: null,
+      bundledPyDir,
+      bundledUvDir,
+      bundledExe: bundledPyCand,
+      bundledUvExe: hasBundledUv ? bundledUvCand : null,
+      fallbackExe: hasFallbackPy ? fallbackShim : null,
+      exposeDirs: [...(hasBundledUv ? [bundledUvDir] : []), bundledPyDir],
+      stripDirs,
+      effectivePath: bundledPyCand,
+      effectiveSource: 'bundled',
+    };
+  }
+  if (hasFallbackPy) {
+    return {
+      userPath: null,
+      userSource: null,
+      userSourceLabel: null,
+      bundledPyDir,
+      bundledUvDir,
+      bundledExe: null,
+      bundledUvExe: null,
+      fallbackExe: fallbackShim,
+      exposeDirs: [],
+      stripDirs,
+      effectivePath: fallbackShim,
+      effectiveSource: 'kriya',
+    };
+  }
+  return {
+    userPath: null,
+    userSource: null,
+    userSourceLabel: null,
+    bundledPyDir,
+    bundledUvDir,
+    bundledExe: null,
+    bundledUvExe: null,
+    fallbackExe: null,
+    exposeDirs: [],
+    stripDirs,
+    effectivePath: null,
+    effectiveSource: 'none',
   };
 }
 
@@ -463,18 +638,23 @@ export interface GitPlacement {
   userPath: string | null;
   userSource: Exclude<ToolSource, 'bundled' | 'kriya' | 'none'> | null;
   userSourceLabel: string | null;
+  bundledDir: string;
+  bundledExe: string | null;
   kriyaDir: string;
   kriyaExe: string | null;
-  /** 'before': no real user Git (put Kriya portable Git before /usr/bin so macOS stubs are never hit); 'after': keep user Git first; 'none': no Kriya portable Git installed. */
-  kriyaPosition: 'before' | 'after' | 'none';
+  /** Directory to expose before /usr/bin ONLY when no real user Git is present; '' when user Git exists. */
+  exposeDir: string;
+  stripDirs: string[];
+  /** 'before': no real user Git (expose bundled or fallback Git before /usr/bin); 'none': user Git exists (do NOT expose Kriya's Git on PATH) or none installed. */
+  kriyaPosition: 'before' | 'none';
   effectivePath: string | null;
   effectiveSource: ToolSource;
 }
 
 /**
- * Determine Git PATH precedence without ever executing macOS `/usr/bin/git` stubs when CLT is absent.
- * Prefers an existing real user Git (Homebrew / Apple CLT / system) whenever present; otherwise puts Kriya's
- * portable Git shim before system directories so `/usr/bin/git` stubs on macOS are never triggered.
+ * Determine Git PATH precedence by presence without ever executing macOS `/usr/bin/git` stubs when CLT is absent.
+ * If any real user Git (Homebrew / Apple CLT / system) exists, Kriya does NOT put its bundled Git on PATH.
+ * Only when no user Git is found does Kriya expose its bundled portable Git (or fallback copy) before `/usr/bin`.
  */
 export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
   const env = opts.env ?? process.env;
@@ -486,12 +666,21 @@ export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
   const xcodeSelect = opts.xcodeSelectPath ?? defaultXcodeSelectPath;
 
   const kBin = kriyaBinDir(env, platform);
+  const bundledRoot = opts.bundledToolsDir ?? bundledProgToolsDir(env, platform);
+  const bundledGitRoot = pm.join(bundledRoot, 'git');
+  const bundledDir = win ? pm.join(bundledGitRoot, 'cmd') : pm.join(bundledGitRoot, 'shim');
+  const bundledExeCand = pm.join(bundledDir, win ? 'git.exe' : 'git');
+  const bundledRealBin = win ? bundledExeCand : pm.join(bundledGitRoot, 'bin', 'git');
+  const hasBundled = win ? exists(bundledExeCand) : exists(bundledExeCand) && exists(bundledRealBin);
+
   const kriyaDir = kriyaPortableGitShimDir(env, platform);
   const kriyaGitRoot = win ? kriyaMinGitDir(env, platform) : kriyaPortableGitDir(env, platform);
   const kriyaExeCand = pm.join(kriyaDir, win ? 'git.exe' : 'git');
   const kriyaRealBin = win ? kriyaExeCand : pm.join(kriyaGitRoot, 'bin', 'git');
   const hasKriya = win ? exists(kriyaExeCand) : exists(kriyaExeCand) && exists(kriyaRealBin);
-  const excludeDirs = [kBin, kriyaDir, pm.join(kriyaGitRoot, 'bin'), pm.join(kriyaMinGitDir(env, platform), 'cmd')];
+
+  const excludeDirs = [kBin, bundledDir, pm.join(bundledGitRoot, 'bin'), kriyaDir, pm.join(kriyaGitRoot, 'bin'), pm.join(kriyaMinGitDir(env, platform), 'cmd')];
+  const stripDirs = [bundledDir, kriyaDir];
 
   const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
   const rawDirs = rawPath.split(delim).filter(Boolean);
@@ -531,16 +720,37 @@ export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
     }
   }
 
+  // Presence decides: if user Git exists, do NOT put Kriya's bundled or fallback Git on PATH.
   if (userPath && userSource) {
     return {
       userPath,
       userSource,
       userSourceLabel,
+      bundledDir,
+      bundledExe: hasBundled ? bundledExeCand : null,
       kriyaDir,
       kriyaExe: hasKriya ? kriyaExeCand : null,
-      kriyaPosition: hasKriya ? 'after' : 'none',
+      exposeDir: '',
+      stripDirs,
+      kriyaPosition: 'none',
       effectivePath: userPath,
       effectiveSource: userSource,
+    };
+  }
+  if (hasBundled) {
+    return {
+      userPath: null,
+      userSource: null,
+      userSourceLabel: null,
+      bundledDir,
+      bundledExe: bundledExeCand,
+      kriyaDir,
+      kriyaExe: hasKriya ? kriyaExeCand : null,
+      exposeDir: bundledDir,
+      stripDirs,
+      kriyaPosition: 'before',
+      effectivePath: bundledExeCand,
+      effectiveSource: 'bundled',
     };
   }
   if (hasKriya) {
@@ -548,8 +758,12 @@ export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
       userPath: null,
       userSource: null,
       userSourceLabel: null,
+      bundledDir,
+      bundledExe: null,
       kriyaDir,
       kriyaExe: kriyaExeCand,
+      exposeDir: kriyaDir,
+      stripDirs,
       kriyaPosition: 'before',
       effectivePath: kriyaExeCand,
       effectiveSource: 'kriya',
@@ -559,8 +773,12 @@ export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
     userPath: null,
     userSource: null,
     userSourceLabel: null,
+    bundledDir,
+    bundledExe: null,
     kriyaDir,
     kriyaExe: null,
+    exposeDir: '',
+    stripDirs,
     kriyaPosition: 'none',
     effectivePath: null,
     effectiveSource: 'none',
@@ -568,11 +786,11 @@ export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
 }
 
 /**
- * Compute PATH + npm/uv environment variables for Kriya's server, master, workers and local host workers:
- * - Exposes bundled Node.js (node, npm, npx) respecting NODE_PRECEDENCE_RULE (never shadows a user's newer/equal node).
- * - Keeps npm cache and global prefix inside Kriya's own folder (zero writes to ~/.npm or system dirs).
- * - Exposes ~/Kriya/bin (uv, python3, python, gh) and Kriya's portable Git (respecting user Git precedence and
- *   preceding /usr/bin on macOS when Apple CLT is absent).
+ * Compute PATH + npm/uv environment variables for Kriya's assistant, workers and local host workers:
+ * - Presence decides per tool independently (Node.js, Python, Git): if the user already has a real binary on PATH,
+ *   Kriya does NOT put its bundled copy on PATH and leaves theirs untouched; only missing tools expose Kriya's bundled
+ *   copy (preceding /usr/bin on macOS so Apple stubs are never triggered).
+ * - Keeps npm cache and global prefix inside Kriya's own folder (zero writes to ~/.npm or user global prefix).
  */
 export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string> {
   const env = opts.env ?? process.env;
@@ -581,7 +799,8 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
   const pm = win ? path.win32 : path;
   const delim = win ? ';' : ':';
 
-  const placement = resolveNodePlacement(opts);
+  const nodePlacement = resolveNodePlacement(opts);
+  const pyPlacement = resolvePythonPlacement(opts);
   const gitPlacement = resolveGitPlacement(opts);
   const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
   const kBin = kriyaBinDir(env, platform);
@@ -591,17 +810,15 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
   const pythonDir = kriyaPythonDir(env, platform);
   const uvCache = pm.join(kriyaToolsDir(env, platform), 'uv-cache');
 
-  const bundledKey = placement.bundledDir ? normPathKey(placement.bundledDir, platform) : '';
-  const gitKey = gitPlacement.kriyaDir ? normPathKey(gitPlacement.kriyaDir, platform) : '';
+  const stripKeys = new Set(
+    [nodePlacement.bundledDir, ...pyPlacement.stripDirs, ...gitPlacement.stripDirs]
+      .filter(Boolean)
+      .map((d) => normPathKey(d, platform)),
+  );
   const baseWithoutManaged = rawPath
     .split(delim)
     .filter(Boolean)
-    .filter((d) => {
-      const k = normPathKey(d, platform);
-      if (bundledKey && k === bundledKey) return false;
-      if (gitKey && k === gitKey) return false;
-      return true;
-    });
+    .filter((d) => !stripKeys.has(normPathKey(d, platform)));
 
   const ordered: string[] = [];
   const seen = new Set<string>();
@@ -613,14 +830,14 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
     ordered.push(d);
   };
 
-  // Kriya's managed bin (uv, python3, python, gh) and npm-global bin come first for Kriya-installed tools.
+  // Kriya's managed bin (gh, agy, fallback shims) and npm-global bin stay on PATH.
   push(kBin);
   push(npmGlobalBin);
-  if (gitPlacement.kriyaPosition === 'before') push(gitPlacement.kriyaDir);
-  if (placement.position === 'before' && placement.bundledDir) push(placement.bundledDir);
+  // Expose bundled/fallback copies ONLY for tools not already present on the user's system (before /usr/bin for macOS stub safety).
+  for (const d of pyPlacement.exposeDirs) push(d);
+  if (gitPlacement.kriyaPosition === 'before' && gitPlacement.exposeDir) push(gitPlacement.exposeDir);
+  if (nodePlacement.position === 'before' && nodePlacement.bundledDir) push(nodePlacement.bundledDir);
   for (const d of baseWithoutManaged) push(d);
-  if (placement.position === 'after' && placement.bundledDir) push(placement.bundledDir);
-  if (gitPlacement.kriyaPosition === 'after') push(gitPlacement.kriyaDir);
 
   const out: Record<string, string> = {
     PATH: ordered.join(delim),
@@ -652,10 +869,9 @@ export function activateProgTools(opts: ToolsEnvOptions & { targetEnv?: NodeJS.P
 }
 
 /**
- * POSIX shell snippet for tmux env files (sourced AFTER `bash -lc` runs `/etc/profile`): keeps Kriya's managed bin
- * (`~/Kriya/bin`: uv, python3, python, gh), npm-global bin, portable Git shim (respecting user Git precedence), and
- * bundled Node.js (respecting NODE_PRECEDENCE_RULE) on `PATH` so login profiles (such as macOS path_helper) never
- * strip or reorder them ahead of Kriya's managed tools.
+ * POSIX shell snippet for tmux env files (sourced AFTER `bash -lc` runs `/etc/profile`): preserves Kriya's managed bin,
+ * npm-global bin, and ONLY the bundled tools that this computer lacks (presence-decides rule) on `PATH` so login
+ * profiles (such as macOS path_helper) never strip or reorder `/usr/bin` stubs ahead of Kriya's bundled tools.
  */
 export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
   const env = opts.env ?? process.env;
@@ -664,12 +880,13 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const kBin = kriyaBinDir(env, platform);
   const npmGlobalBin = path.join(kriyaNpmPrefixDir(env, platform), 'bin');
-  const placement = resolveNodePlacement({ ...opts, env, platform });
+  const nodePlacement = resolveNodePlacement({ ...opts, env, platform });
+  const pyPlacement = resolvePythonPlacement({ ...opts, env, platform });
   const gitPlacement = resolveGitPlacement({ ...opts, env, platform });
-  // Only re-inject bundledDir after login profiles when it is an explicit KRIYA_NODE_BIN or inside Kriya's app folder
+  // Only re-inject bundledNodeDir after login profiles when it is an explicit KRIYA_NODE_BIN or inside Kriya's app folder
   // (never re-inject a developer's shared ~/.local/bin, which may also hold unrelated CLIs like claude).
   const appRoot = env.KRIYA_APP_ROOT || path.resolve(import.meta.dirname, '..');
-  const dedicatedBundled = Boolean(placement.bundledDir) && (Boolean(env.KRIYA_NODE_BIN?.trim()) || insideAppDirs(placement.bundledDir, appRoot));
+  const dedicatedBundled = Boolean(nodePlacement.bundledDir) && (Boolean(env.KRIYA_NODE_BIN?.trim()) || insideAppDirs(nodePlacement.bundledDir, appRoot));
   const lines: string[] = [];
   const prepend = (d: string) => {
     if (!d) return;
@@ -679,16 +896,11 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
     if (!d) return;
     lines.push(`_kt_d=${q(d)}; case "$PATH:" in "$_kt_d:"*) ;; *) export PATH="$_kt_d\${PATH:+:$PATH}" ;; esac`);
   };
-  const append = (d: string) => {
-    if (!d) return;
-    lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="\${PATH:+$PATH:}$_kt_d" ;; esac`);
-  };
-  if (dedicatedBundled && placement.position === 'before') prepend(placement.bundledDir);
-  if (gitPlacement.kriyaPosition === 'before') forceFront(gitPlacement.kriyaDir);
+  if (dedicatedBundled && nodePlacement.position === 'before') prepend(nodePlacement.bundledDir);
+  if (gitPlacement.kriyaPosition === 'before' && gitPlacement.exposeDir) forceFront(gitPlacement.exposeDir);
+  for (const d of [...pyPlacement.exposeDirs].reverse()) forceFront(d);
   prepend(npmGlobalBin);
   prepend(kBin);
-  if (dedicatedBundled && placement.position === 'after') append(placement.bundledDir);
-  if (gitPlacement.kriyaPosition === 'after') append(gitPlacement.kriyaDir);
   if (lines.length) lines.push('unset _kt_d', '');
   return lines.join('\n');
 }
@@ -704,6 +916,7 @@ export interface DetectOptions {
   probeVersion?: (bin: string, args?: string[]) => string | null;
   bundledNodeDir?: string;
   bundledNodeVersion?: string;
+  bundledToolsDir?: string;
   findUserNode?: (searchDirs: string[], bundledDir: string) => { path: string; version: string | null } | null;
 }
 
@@ -716,7 +929,13 @@ function classifyPosixOrigin(binPath: string, platform: NodeJS.Platform): { sour
       return { source: 'macos-clt', label: 'Apple Command Line Tools' };
     }
   }
-  return { source: 'system', label: 'Installed on this computer' };
+  return { source: 'system', label: 'System' };
+}
+
+function systemSourceLabel(toolName: string, source: ToolSource): string {
+  if (source === 'homebrew') return `Using your system’s ${toolName} (Homebrew)`;
+  if (source === 'macos-clt') return `Using your system’s ${toolName} (Apple Command Line Tools)`;
+  return `Using your system’s ${toolName}`;
 }
 
 export function detectNode(opts: DetectOptions = {}): ProgToolEntry {
@@ -729,7 +948,7 @@ export function detectNode(opts: DetectOptions = {}): ProgToolEntry {
       state: 'ready',
       version: p.effectiveVersion,
       source: 'bundled',
-      sourceLabel: 'Bundled with Kriya',
+      sourceLabel: 'Using Kriya’s bundled Node.js',
       path: p.effectivePath,
       removable: false,
       installKind: 'none',
@@ -737,7 +956,7 @@ export function detectNode(opts: DetectOptions = {}): ProgToolEntry {
   }
   if (p.effectiveSource === 'system') {
     const platform = opts.platform ?? process.platform;
-    const origin = p.effectivePath ? classifyPosixOrigin(p.effectivePath, platform) : { source: 'system' as ToolSource, label: 'Installed on this computer' };
+    const origin = p.effectivePath ? classifyPosixOrigin(p.effectivePath, platform) : { source: 'system' as ToolSource, label: 'System' };
     return {
       id: 'node',
       name: 'Node.js',
@@ -745,7 +964,7 @@ export function detectNode(opts: DetectOptions = {}): ProgToolEntry {
       state: 'ready',
       version: p.effectiveVersion,
       source: origin.source,
-      sourceLabel: origin.label,
+      sourceLabel: systemSourceLabel('Node.js', origin.source),
       path: p.effectivePath,
       removable: false,
       installKind: 'none',
@@ -771,12 +990,7 @@ let gitInstalling = false;
 export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
-  const win = platform === 'win32';
-  const pm = win ? path.win32 : path;
-  const delim = win ? ';' : ':';
-  const exists = opts.exists ?? defaultExists;
   const probeVersion = opts.probeVersion ?? defaultProbeVersion;
-  const xcodeSelect = opts.xcodeSelectPath ?? defaultXcodeSelectPath;
 
   if (pythonInstalling) {
     return {
@@ -786,7 +1000,7 @@ export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
       state: 'installing',
       version: null,
       source: 'kriya',
-      sourceLabel: 'Installing via uv…',
+      sourceLabel: 'Installing fallback Python via uv…',
       path: null,
       removable: false,
       installKind: 'uv-python',
@@ -794,12 +1008,52 @@ export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
     };
   }
 
-  // 1. Check Kriya-managed Python (installed via uv)
-  const st = readState(env, platform);
-  const kBin = kriyaBinDir(env, platform);
-  const shim = pm.join(kBin, win ? 'python3.cmd' : 'python3');
-  if (st.python?.pythonExe && exists(st.python.pythonExe) && exists(shim)) {
-    const ver = st.python.version || probeVersion(st.python.pythonExe, ['--version']);
+  // Presence decides: if user already has a real Python on PATH (never macOS stub / Windows Store alias), use theirs.
+  const pp = resolvePythonPlacement({
+    env,
+    platform,
+    bundledToolsDir: opts.bundledToolsDir,
+    exists: opts.exists,
+    xcodeSelectPath: opts.xcodeSelectPath,
+  });
+
+  if (pp.userPath && pp.userSource) {
+    const ver = probeVersion(pp.userPath, ['--version']);
+    return {
+      id: 'python',
+      name: 'Python',
+      commands: ['python3', 'python'],
+      state: 'ready',
+      version: ver,
+      source: pp.userSource,
+      sourceLabel: systemSourceLabel('Python', pp.userSource),
+      path: pp.userPath,
+      removable: false,
+      installKind: 'uv-python',
+      installSizeLabel: '~40 MB',
+    };
+  }
+
+  if (pp.effectiveSource === 'bundled' && pp.bundledExe) {
+    const ver = probeVersion(pp.bundledExe, ['--version']);
+    return {
+      id: 'python',
+      name: 'Python',
+      commands: pp.bundledUvExe ? ['python3', 'python', 'uv'] : ['python3', 'python'],
+      state: 'ready',
+      version: ver,
+      source: 'bundled',
+      sourceLabel: 'Using Kriya’s bundled Python',
+      path: pp.bundledExe,
+      removable: false,
+      installKind: 'uv-python',
+      installSizeLabel: '~40 MB',
+    };
+  }
+
+  if (pp.effectiveSource === 'kriya' && pp.fallbackExe) {
+    const st = readState(env, platform);
+    const ver = st.python?.version || (st.python?.pythonExe ? probeVersion(st.python.pythonExe, ['--version']) : null);
     return {
       id: 'python',
       name: 'Python',
@@ -807,48 +1061,12 @@ export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
       state: 'ready',
       version: ver,
       source: 'kriya',
-      sourceLabel: `Installed by Kriya (uv ${st.python.uvVersion || UV_VERSION})`,
-      path: shim,
+      sourceLabel: `Installed by Kriya (fallback via uv ${st.python?.uvVersion || UV_VERSION})`,
+      path: pp.fallbackExe,
       removable: true,
       installKind: 'uv-python',
       installSizeLabel: '~40 MB',
     };
-  }
-
-  // 2. Check existing Python on PATH (on macOS, NEVER invoke /usr/bin/python3 stub when CLT is absent!)
-  const cltDir = platform === 'darwin' ? xcodeSelect() : null;
-  const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
-  const dirs = rawPath.split(delim).filter(Boolean);
-  const candidates = win ? ['python3.exe', 'python.exe'] : ['python3', 'python'];
-  for (const d of dirs) {
-    const clean = d.trim().replace(/^"|"$/g, '');
-    if (!clean || normPathKey(clean, platform) === normPathKey(kBin, platform)) continue;
-    for (const name of candidates) {
-      const cand = pm.join(clean, name);
-      if (!exists(cand)) continue;
-      // macOS /usr/bin/python3 is an xcrun stub unless CLT is actually installed!
-      if (platform === 'darwin' && (cand === '/usr/bin/python3' || cand === '/usr/bin/python')) {
-        if (!cltDir || !exists(path.posix.join(cltDir, 'usr', 'bin', 'python3'))) continue;
-      }
-      // Windows Store python3.exe alias in WindowsApps pops up Microsoft Store; skip it.
-      if (win && /\\Microsoft\\WindowsApps\\python3?\.exe$/i.test(cand)) continue;
-      const ver = probeVersion(cand, ['--version']);
-      if (!ver) continue;
-      const origin = classifyPosixOrigin(cand, platform);
-      return {
-        id: 'python',
-        name: 'Python',
-        commands: ['python3', 'python'],
-        state: 'ready',
-        version: ver,
-        source: origin.source,
-        sourceLabel: origin.label,
-        path: cand,
-        removable: false,
-        installKind: 'uv-python',
-        installSizeLabel: '~40 MB',
-      };
-    }
   }
 
   return {
@@ -858,12 +1076,12 @@ export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
     state: 'missing',
     version: null,
     source: 'none',
-    sourceLabel: 'Not installed',
+    sourceLabel: 'Not installed (bundled copy missing)',
     path: null,
     removable: false,
     installKind: 'uv-python',
     installSizeLabel: '~40 MB',
-    installHint: 'Installs automatically on first start via uv (~40 MB, checksum-verified) into Kriya’s folder. Removable anytime.',
+    installHint: 'Fallback when Kriya’s bundled Python is missing: downloads checksum-verified uv and standalone Python (~40 MB) into Kriya’s folder.',
   };
 }
 
@@ -887,7 +1105,7 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
       state: 'installing',
       version: null,
       source: 'kriya',
-      sourceLabel: win ? 'Installing portable MinGit…' : 'Installing portable Git…',
+      sourceLabel: win ? 'Installing fallback MinGit…' : 'Installing fallback portable Git…',
       path: null,
       removable: false,
       installKind: defaultInstallKind,
@@ -895,9 +1113,15 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
     };
   }
 
-  // Prefer any existing real user Git (Homebrew, Apple CLT via xcode-select -p, system Git);
-  // never execute macOS /usr/bin/git stubs when CLT is absent.
-  const gp = resolveGitPlacement({ env, platform, exists: opts.exists, xcodeSelectPath: opts.xcodeSelectPath });
+  // Presence decides: if user already has a real Git on PATH (Homebrew, Apple CLT via xcode-select -p, or system Git),
+  // Kriya does not expose its bundled copy. Never execute macOS /usr/bin/git stubs when CLT is absent.
+  const gp = resolveGitPlacement({
+    env,
+    platform,
+    bundledToolsDir: opts.bundledToolsDir,
+    exists: opts.exists,
+    xcodeSelectPath: opts.xcodeSelectPath,
+  });
 
   if (gp.userPath && gp.userSource) {
     let ver: string | null = null;
@@ -915,14 +1139,31 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
       state: 'ready',
       version: ver,
       source: gp.userSource,
-      sourceLabel: gp.userSourceLabel || 'Installed on this computer',
+      sourceLabel: systemSourceLabel('Git', gp.userSource),
       path: gp.userPath,
       removable: false,
       installKind: defaultInstallKind,
     };
   }
 
-  if (gp.kriyaExe) {
+  if (gp.effectiveSource === 'bundled' && gp.bundledExe) {
+    const ver = probeVersion(gp.bundledExe, ['--version']);
+    return {
+      id: 'git',
+      name: 'Git',
+      commands: ['git'],
+      state: 'ready',
+      version: ver,
+      source: 'bundled',
+      sourceLabel: 'Using Kriya’s bundled Git',
+      path: gp.bundledExe,
+      removable: false,
+      installKind: defaultInstallKind,
+      ...(defaultSizeLabel ? { installSizeLabel: defaultSizeLabel } : {}),
+    };
+  }
+
+  if (gp.effectiveSource === 'kriya' && gp.kriyaExe) {
     const ver = (win ? st.mingit?.version : st.portableGit?.version) || probeVersion(gp.kriyaExe, ['--version']);
     return {
       id: 'git',
@@ -931,7 +1172,7 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
       state: 'ready',
       version: ver,
       source: 'kriya',
-      sourceLabel: win ? 'Installed by Kriya (portable MinGit)' : 'Installed by Kriya (portable Git)',
+      sourceLabel: win ? 'Installed by Kriya (fallback MinGit)' : 'Installed by Kriya (fallback portable Git)',
       path: gp.kriyaExe,
       removable: true,
       installKind: defaultInstallKind,
@@ -946,15 +1187,15 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
     state: 'missing',
     version: null,
     source: 'none',
-    sourceLabel: 'Not installed',
+    sourceLabel: 'Not installed (bundled copy missing)',
     path: null,
     removable: false,
     installKind: defaultInstallKind,
     ...(defaultSizeLabel ? { installSizeLabel: defaultSizeLabel } : {}),
     installHint: win
-      ? `Installs automatically on first start when Git is absent: portable MinGit (${defaultSizeLabel}, checksum-verified) into Kriya’s folder. Removable anytime.`
+      ? `Fallback when Kriya’s bundled Git is missing: downloads checksum-verified portable MinGit (${defaultSizeLabel}) into Kriya’s folder.`
       : pgAsset
-        ? `Installs automatically on first start when Git is absent: portable Git (${pgAsset.sizeLabel}, checksum-verified) into Kriya’s folder without requiring Apple Command Line Tools or admin rights. Removable anytime.`
+        ? `Fallback when Kriya’s bundled Git is missing: downloads checksum-verified portable Git (${pgAsset.sizeLabel}) into Kriya’s folder.`
         : 'Install Git using your package manager (e.g. sudo apt install git) or from git-scm.com.',
   };
 }
@@ -1076,24 +1317,27 @@ export function toolsPromptLine(
     if (t.state === 'ready') {
       const ver = t.version ? ` ${t.version}` : '';
       if (t.id === 'node') {
-        ready.push(`node${ver}/npm/npx${t.source === 'bundled' ? ' (Kriya)' : ''}`);
+        ready.push(`node${ver}/npm/npx${t.source === 'bundled' ? ' (Kriya bundled)' : ''} (install packages locally in work folder; never npm install -g into user prefix)`);
       } else if (t.id === 'python') {
-        ready.push(`python3${ver}${t.source === 'kriya' ? '/uv (uv venv/pip)' : ''}`);
+        if (t.source === 'bundled' || t.source === 'kriya') {
+          ready.push(`python3${ver}/uv (${t.source === 'bundled' ? 'Kriya bundled' : 'Kriya'}; use uv venv + uv pip install in work folder, never pip install globally)`);
+        } else {
+          ready.push(`python3${ver} (system; use python3 -m venv in work folder, never pip install into system Python)`);
+        }
       } else if (t.id === 'git') {
-        ready.push(`git${ver}${t.source === 'kriya' ? (view.platform === 'win32' ? ' (Kriya MinGit)' : ' (Kriya portable)') : ''}`);
+        const tag = t.source === 'bundled' ? ' (Kriya bundled)' : t.source === 'kriya' ? (view.platform === 'win32' ? ' (Kriya MinGit)' : ' (Kriya portable)') : '';
+        ready.push(`git${ver}${tag}`);
       }
     } else if (t.state === 'installing') {
-      if (t.id === 'python') installing.push('python3/uv (installing in background)');
-      else if (t.id === 'git') installing.push('git (installing portable git in background)');
+      if (t.id === 'python') installing.push('python3/uv (installing fallback)');
+      else if (t.id === 'git') installing.push('git (installing fallback)');
     } else if (t.id === 'python') {
-      missing.push('python3 (auto-installs when online; offer ~40 MB via programming_tools as fallback; do not run python3)');
+      missing.push('python3 (bundled copy missing; offer ~40 MB fallback via programming_tools; do not run python3)');
     } else if (t.id === 'git') {
       if (view.platform === 'darwin') {
-        missing.push('git (auto-installs portable git when online; offer via programming_tools as fallback; never run /usr/bin/git)');
-      } else if (view.platform === 'win32') {
-        missing.push('git (auto-installs MinGit when online; offer via programming_tools as fallback)');
+        missing.push('git (bundled copy missing; offer fallback via programming_tools; never run /usr/bin/git)');
       } else {
-        missing.push('git (auto-installs portable git when online; offer via programming_tools as fallback)');
+        missing.push('git (bundled copy missing; offer fallback via programming_tools)');
       }
     }
   }
@@ -1130,13 +1374,6 @@ export function toolsView(opts: DetectOptions & { refresh?: boolean } = {}): Pro
     const match = tools.find((t) => t.id === pendingOffer!.tool);
     if (match?.state === 'ready') pendingOffer = null;
   }
-  const autoErrors: Partial<Record<'python' | 'git', string>> = {};
-  if (st.autoInstall?.pythonError && tools.find((t) => t.id === 'python')?.state === 'missing') {
-    autoErrors.python = st.autoInstall.pythonError;
-  }
-  if (st.autoInstall?.gitError && tools.find((t) => t.id === 'git')?.state === 'missing') {
-    autoErrors.git = st.autoInstall.gitError;
-  }
   const view: ProgToolsView = {
     platform,
     arch,
@@ -1147,11 +1384,12 @@ export function toolsView(opts: DetectOptions & { refresh?: boolean } = {}): Pro
     pythonDir: kriyaPythonDir(env, platform),
     minGitDir: kriyaMinGitDir(env, platform),
     portableGitDir: kriyaPortableGitDir(env, platform),
+    bundledToolsDir: opts.bundledToolsDir ?? bundledProgToolsDir(env, platform),
     nodeRule: NODE_PRECEDENCE_RULE,
+    pythonRule: PYTHON_PRECEDENCE_RULE,
     gitRule: GIT_PRECEDENCE_RULE,
     promptLine: toolsPromptLine({ platform, tools, notBundled }),
     pendingOffer,
-    ...(Object.keys(autoErrors).length ? { autoInstallErrors: autoErrors } : {}),
   };
   if (isDefault) cachedView = { at: Date.now(), view };
   return view;

@@ -1,0 +1,142 @@
+{
+  "uv": {
+    "version": "0.13.15",
+    "releaseBase": "https://github.com/astral-sh/uv/releases/download",
+    "license": "Apache-2.0 OR MIT",
+    "sourceUrl": "https://github.com/astral-sh/uv/releases/tag/0.13.15",
+    "assets": {
+      "darwin-arm64": {
+        "name": "uv-aarch64-apple-darwin.tar.gz",
+        "kind": "tar.gz",
+        "exe": "uv",
+        "sizeBytes": 14977747,
+        "sha256": "fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21"
+      },
+      "darwin-x64": {
+        "name": "uv-x86_64-apple-darwin.tar.gz",
+        "kind": "tar.gz",
+        "exe": "uv",
+        "sizeBytes": 18025455,
+        "sha256": "75e3ab5a3697d6dcc63c1a164d22e1737b7f3d14f81ee0a139eae6727f95def5"
+      },
+      "linux-arm64": {
+        "name": "uv-aarch64-unknown-linux-gnu.tar.gz",
+        "kind": "tar.gz",
+        "exe": "uv",
+        "sizeBytes": 16705348,
+        "sha256": "9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767"
+      },
+      "linux-x64": {
+        "name": "uv-x86_64-unknown-linux-gnu.tar.gz",
+        "kind": "tar.gz",
+        "exe": "uv",
+        "sizeBytes": 17665243,
+        "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+      },
+      "win32-x64": {
+        "name": "uv-x86_64-pc-windows-msvc.zip",
+        "kind": "zip",
+        "exe": "uv.exe",
+        "sizeBytes": 16060919,
+        "sha256": "acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c"
+      },
+      "win32-arm64": {
+        "name": "uv-aarch64-pc-windows-msvc.zip",
+        "kind": "zip",
+        "exe": "uv.exe",
+        "sizeBytes": 16191729,
+        "sha256": "3992b7145b046670430ef0b7797c6df30072f934c944cc3cd0ef67630eef2055"
+      }
+    }
+  },
+  "python": {
+    "version": "3.13.18",
+    "releaseTag": "20261215",
+    "releaseBase": "https://github.com/astral-sh/python-build-standalone/releases/download",
+    "license": "PSF-2.0",
+    "sourceUrl": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261215",
+    "upstreamSourceUrl": "https://github.com/python/cpython/tree/v3.13.18",
+    "assets": {
+      "darwin-arm64": {
+        "name": "cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sizeBytes": 22986874,
+        "sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
+      },
+      "darwin-x64": {
+        "name": "cpython-3.13.18+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+        "sizeBytes": 22515558,
+        "sha256": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
+      },
+      "linux-arm64": {
+        "name": "cpython-3.13.18+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "sizeBytes": 27388148,
+        "sha256": "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d"
+      },
+      "linux-x64": {
+        "name": "cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "sizeBytes": 31647691,
+        "sha256": "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"
+      },
+      "win32-x64": {
+        "name": "cpython-3.13.18+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sizeBytes": 22419587,
+        "sha256": "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932"
+      },
+      "win32-arm64": {
+        "name": "cpython-3.13.18+20261215-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "sizeBytes": 21409127,
+        "sha256": "5c4f730b340221d5513ca9f6490d85e987b7ea295287534bd03a5b4712e0b6db"
+      }
+    }
+  },
+  "git": {
+    "version": "2.56.1",
+    "license": "GPL-2.0-only",
+    "upstreamSourceUrl": "https://github.com/git/git/tree/v2.56.1",
+    "dugite": {
+      "tag": "v2.56.1-1",
+      "build": "43cd244",
+      "releaseBase": "https://github.com/desktop/dugite-native/releases/download",
+      "releaseUrl": "https://github.com/desktop/dugite-native/releases/tag/v2.56.1-1",
+      "assets": {
+        "darwin-arm64": {
+          "name": "dugite-native-v2.56.1-43cd244-macOS-arm64.tar.gz",
+          "sizeBytes": 63505301,
+          "sha256": "50d3cc0c2370304a137f52083912607b458fd05b2e1fed323379a8d264b5582a"
+        },
+        "darwin-x64": {
+          "name": "dugite-native-v2.56.1-43cd244-macOS-x64.tar.gz",
+          "sizeBytes": 67474483,
+          "sha256": "4522e2bdcc52c8f205f5fe561d337a24fa0a16d190ac47eb85fcc09a5fdb9da4"
+        },
+        "linux-arm64": {
+          "name": "dugite-native-v2.56.1-43cd244-ubuntu-arm64.tar.gz",
+          "sizeBytes": 25260990,
+          "sha256": "6b6ee4dd181bc513d4a5b63be9ddfd11c629c870a6bcd4fa5485ab9348f6e8be"
+        },
+        "linux-x64": {
+          "name": "dugite-native-v2.56.1-43cd244-ubuntu-x64.tar.gz",
+          "sizeBytes": 67478414,
+          "sha256": "ec5d29407d0cf0a0cbd00bbd89b79a91a8213c03581893fcc5e3709387c9ca19"
+        }
+      }
+    },
+    "mingit": {
+      "tag": "v2.56.1.windows.1",
+      "releaseBase": "https://github.com/git-for-windows/git/releases/download",
+      "releaseUrl": "https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1",
+      "assets": {
+        "win32-x64": {
+          "name": "MinGit-2.56.1-64-bit.zip",
+          "sizeBytes": 39849768,
+          "sha256": "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd"
+        },
+        "win32-arm64": {
+          "name": "MinGit-2.56.1-arm64.zip",
+          "sizeBytes": 37983254,
+          "sha256": "96571e442e90523a90e5fd8661b4c4e43bc192910f3c6db938816e6955b4cc8c"
+        }
+      }
+    }
+  }
+}

@@ -125,81 +125,134 @@ test('runtime tool paths live inside Kriya base folder across Linux, macOS and W
   assert.equal(rt.kriyaMinGitDir(wEnv, 'win32'), 'C:\\Users\\ana\\Kriya\\tools\\mingit');
 });
 
-test('Node precedence rule: never shadows user newer or equal node; prefers bundled node when user has none or older', () => {
+test('Presence-decides precedence (Node, Python, Git independently): system presence wins regardless of version; bundled exposed only when absent', () => {
   assert.equal(pt.compareSemver('25.1.0', '24.24.0') > 0, true);
   assert.equal(pt.compareSemver('24.24.0', '24.24.0'), 0);
   assert.equal(pt.compareSemver('22.24.0', '24.24.0') < 0, true);
-  assert.equal(pt.compareSemver('18.19.1', '22.24.0') < 0, true);
 
-  const bundledDir = '/opt/kriya/node/bin';
+  const bundledNodeDir = '/opt/kriya/node/bin';
+  const bundledToolsDir = '/opt/kriya/vendor/progtools';
+  const bundledPyDir = `${bundledToolsDir}/python/bin`;
+  const bundledUvDir = `${bundledToolsDir}/uv/bin`;
+  const bundledGitDir = `${bundledToolsDir}/git/shim`;
   const userDir = '/usr/local/bin';
   const baseEnv = { HOME: '/home/ana', KRIYA_DIR: '/home/ana/Kriya', PATH: `${userDir}:/usr/bin:/bin` } as NodeJS.ProcessEnv;
+  const allBundledFiles = new Set([
+    `${bundledPyDir}/python3`,
+    `${bundledUvDir}/uv`,
+    `${bundledGitDir}/git`,
+    `${bundledToolsDir}/git/bin/git`,
+  ]);
 
-  // Case A: no user node -> bundled Node placed before system dirs
-  const noUser = pt.buildToolsEnv({
+  // Case A: fresh laptop (no user node, python, or git) -> ALL THREE bundled copies placed before /usr/bin
+  const freshEnv = pt.buildToolsEnv({
     env: baseEnv,
     platform: 'linux',
-    bundledNodeDir: bundledDir,
+    bundledNodeDir,
     bundledNodeVersion: '24.24.0',
+    bundledToolsDir,
     findUserNode: () => null,
+    exists: (p) => allBundledFiles.has(p),
   });
-  const partsA = noUser.PATH.split(':');
-  assert.ok(partsA.includes(bundledDir), 'bundled node on PATH');
-  assert.ok(partsA.indexOf(bundledDir) < partsA.indexOf('/usr/bin'), 'bundled node before /usr/bin');
-  assert.equal(noUser.NPM_CONFIG_CACHE, '/home/ana/Kriya/tools/npm-cache');
-  assert.equal(noUser.npm_config_cache, '/home/ana/Kriya/tools/npm-cache');
-  assert.equal(noUser.NPM_CONFIG_PREFIX, '/home/ana/Kriya/tools/npm-global');
-  assert.equal(noUser.npm_config_prefix, '/home/ana/Kriya/tools/npm-global');
-  assert.equal(noUser.NPM_CONFIG_UPDATE_NOTIFIER, 'false');
-  assert.ok(partsA.includes('/home/ana/Kriya/tools/npm-global/bin'), 'npm-global bin on PATH');
+  const partsA = freshEnv.PATH.split(':');
+  assert.ok(partsA.includes(bundledNodeDir), 'bundled node on PATH');
+  assert.ok(partsA.includes(bundledPyDir), 'bundled python on PATH');
+  assert.ok(partsA.includes(bundledUvDir), 'bundled uv on PATH');
+  assert.ok(partsA.includes(bundledGitDir), 'bundled git on PATH');
+  assert.ok(partsA.indexOf(bundledNodeDir) < partsA.indexOf('/usr/bin'), 'bundled node before /usr/bin');
+  assert.ok(partsA.indexOf(bundledPyDir) < partsA.indexOf('/usr/bin'), 'bundled python before /usr/bin');
+  assert.ok(partsA.indexOf(bundledGitDir) < partsA.indexOf('/usr/bin'), 'bundled git before /usr/bin');
+  assert.equal(freshEnv.NPM_CONFIG_CACHE, '/home/ana/Kriya/tools/npm-cache');
+  assert.equal(freshEnv.npm_config_cache, '/home/ana/Kriya/tools/npm-cache');
+  assert.equal(freshEnv.NPM_CONFIG_PREFIX, '/home/ana/Kriya/tools/npm-global');
+  assert.equal(freshEnv.npm_config_prefix, '/home/ana/Kriya/tools/npm-global');
+  assert.equal(freshEnv.NPM_CONFIG_UPDATE_NOTIFIER, 'false');
 
-  // Case B: user has newer node (25.2.0 > 24.24.0) -> bundled Node goes AFTER user node dir (never shadows!)
-  const newerUser = pt.buildToolsEnv({
-    env: { ...baseEnv, PATH: `${bundledDir}:${userDir}:/usr/bin:/bin` },
-    platform: 'darwin',
-    bundledNodeDir: bundledDir,
-    bundledNodeVersion: '24.24.0',
-    findUserNode: () => ({ path: `${userDir}/node`, version: '25.2.0' }),
-  });
-  const partsB = newerUser.PATH.split(':');
-  assert.ok(partsB.indexOf(userDir) < partsB.indexOf(bundledDir), `newer user node must come first: ${newerUser.PATH}`);
-
-  // Case C: user has equal node on Intel Mac (22.24.0 == 22.24.0) -> user node wins (not shadowed)
-  const equalUser = pt.buildToolsEnv({
-    env: { ...baseEnv, PATH: `${bundledDir}:${userDir}:/usr/bin:/bin` },
-    platform: 'darwin',
-    bundledNodeDir: bundledDir,
-    bundledNodeVersion: '22.24.0',
-    findUserNode: () => ({ path: `${userDir}/node`, version: '22.24.0' }),
-  });
-  const partsC = equalUser.PATH.split(':');
-  assert.ok(partsC.indexOf(userDir) < partsC.indexOf(bundledDir), 'equal user node not shadowed');
-
-  // Case D: user only has old legacy node (18.19.0 < 24.24.0) -> bundled Node 24 placed BEFORE user's old node
+  // Case B: developer has OLDER user node (18.19.0 < 24.24.0) -> presence decides! Bundled Node NOT on PATH at all!
   const olderUser = pt.buildToolsEnv({
-    env: { ...baseEnv, PATH: `${userDir}:/usr/bin:/bin` },
+    env: { ...baseEnv, PATH: `${bundledNodeDir}:${userDir}:/usr/bin:/bin` },
     platform: 'linux',
-    bundledNodeDir: bundledDir,
+    bundledNodeDir,
+    bundledNodeVersion: '24.24.0',
+    bundledToolsDir,
+    findUserNode: () => ({ path: `${userDir}/node`, version: '18.19.0' }),
+    exists: (p) => allBundledFiles.has(p),
+  });
+  const partsB = olderUser.PATH.split(':');
+  assert.equal(partsB.includes(bundledNodeDir), false, `bundled node must NOT be on PATH when user node exists: ${olderUser.PATH}`);
+  assert.ok(partsB.includes(bundledPyDir), 'python still bundled independently when absent');
+  assert.ok(partsB.includes(bundledGitDir), 'git still bundled independently when absent');
+
+  const nodeDetSys = pt.detectNode({
+    env: baseEnv,
+    platform: 'linux',
+    bundledNodeDir,
     bundledNodeVersion: '24.24.0',
     findUserNode: () => ({ path: `${userDir}/node`, version: '18.19.0' }),
   });
-  const partsD = olderUser.PATH.split(':');
-  assert.ok(partsD.indexOf(bundledDir) < partsD.indexOf(userDir), 'bundled Node 24 precedes legacy Node 18');
+  assert.equal(nodeDetSys.source, 'system');
+  assert.equal(nodeDetSys.version, '18.19.0');
+  assert.match(nodeDetSys.sourceLabel, /Using your system’s Node\.js/);
 
-  // Case E: Windows paths with semicolon delimiter and MinGit cmd dir when present
+  // Case C: user has system python3 & system git, NO node -> ONLY bundled Node is exposed!
+  const mixedEnv = pt.buildToolsEnv({
+    env: { ...baseEnv, PATH: `${bundledPyDir}:${bundledUvDir}:${bundledGitDir}:/usr/bin:/bin` },
+    platform: 'linux',
+    bundledNodeDir,
+    bundledNodeVersion: '24.24.0',
+    bundledToolsDir,
+    findUserNode: () => null,
+    exists: (p) => allBundledFiles.has(p) || p === '/usr/bin/python3' || p === '/usr/bin/git',
+  });
+  const partsC = mixedEnv.PATH.split(':');
+  assert.ok(partsC.includes(bundledNodeDir), 'bundled node exposed when user has none');
+  assert.equal(partsC.includes(bundledPyDir), false, 'bundled python NOT on PATH when system python3 exists');
+  assert.equal(partsC.includes(bundledUvDir), false, 'bundled uv NOT on PATH when system python3 exists');
+  assert.equal(partsC.includes(bundledGitDir), false, 'bundled git NOT on PATH when system git exists');
+
+  const pyDetSys = pt.detectPython({
+    env: baseEnv,
+    platform: 'linux',
+    bundledToolsDir,
+    exists: (p) => allBundledFiles.has(p) || p === '/usr/bin/python3',
+    probeVersion: () => '3.12.3',
+  });
+  assert.equal(pyDetSys.source, 'system');
+  assert.match(pyDetSys.sourceLabel, /Using your system’s Python/);
+
+  const pyDetBundled = pt.detectPython({
+    env: baseEnv,
+    platform: 'linux',
+    bundledToolsDir,
+    exists: (p) => allBundledFiles.has(p),
+    probeVersion: () => '3.13.18',
+  });
+  assert.equal(pyDetBundled.source, 'bundled');
+  assert.equal(pyDetBundled.removable, false);
+  assert.match(pyDetBundled.sourceLabel, /Using Kriya’s bundled Python/);
+  assert.deepEqual(pyDetBundled.commands, ['python3', 'python', 'uv']);
+
+  // Case D: Windows paths with semicolon delimiter and bundled MinGit + bundled Python/uv when user has none
+  const winTools = 'C:\\KriyaApp\\app\\vendor\\progtools';
+  const winBundledFiles = new Set([
+    `${winTools}\\python\\python.exe`,
+    `${winTools}\\uv\\bin\\uv.exe`,
+    `${winTools}\\git\\cmd\\git.exe`,
+  ]);
   const winEnv = pt.buildToolsEnv({
     env: { USERPROFILE: 'C:\\Users\\ana', PATH: 'C:\\Windows\\System32' } as NodeJS.ProcessEnv,
     platform: 'win32',
     bundledNodeDir: 'C:\\KriyaApp\\runtime\\node',
     bundledNodeVersion: '24.24.0',
+    bundledToolsDir: winTools,
     findUserNode: () => null,
-    exists: (p) => p === 'C:\\Users\\ana\\Kriya\\tools\\mingit\\cmd\\git.exe',
+    exists: (p) => winBundledFiles.has(p),
   });
   const partsW = winEnv.PATH.split(';');
   assert.ok(partsW.includes('C:\\KriyaApp\\runtime\\node'));
-  assert.ok(partsW.includes('C:\\Users\\ana\\Kriya\\bin'));
-  assert.ok(partsW.includes('C:\\Users\\ana\\Kriya\\tools\\npm-global'));
-  assert.ok(partsW.includes('C:\\Users\\ana\\Kriya\\tools\\mingit\\cmd'));
+  assert.ok(partsW.includes(`${winTools}\\python`));
+  assert.ok(partsW.includes(`${winTools}\\uv\\bin`));
+  assert.ok(partsW.includes(`${winTools}\\git\\cmd`));
   assert.equal(winEnv.NPM_CONFIG_CACHE, 'C:\\Users\\ana\\Kriya\\tools\\npm-cache');
   assert.equal(winEnv.NPM_CONFIG_PREFIX, 'C:\\Users\\ana\\Kriya\\tools\\npm-global');
 });
@@ -274,8 +327,13 @@ test('installPython: checksum-verified uv + uv python install into Kriya folder,
   assert.equal(uvCalls.some((c) => c.args.includes('python') && c.args.includes('install') && c.args.includes(path.join(kDir, 'tools', 'python'))), true);
   assert.equal(downloads.get('tool:python')?.state, 'done', 'NAT-PROG1 download tracker marked done');
 
-  // Detection reports Kriya-managed Python (removable: true)
-  const detected = pt.detectPython({ env, platform: 'linux', probeVersion: () => '3.13.3' });
+  // Detection reports Kriya-managed fallback Python (removable: true) when no system or bundled Python exists
+  const detected = pt.detectPython({
+    env: { ...env, PATH: '/nonexistent-dir' },
+    platform: 'linux',
+    bundledToolsDir: path.join(ROOT, 'no-bundled-here'),
+    probeVersion: () => '3.13.3',
+  });
   assert.equal(detected.state, 'ready');
   assert.equal(detected.source, 'kriya');
   assert.equal(detected.version, '3.13.3');
@@ -507,31 +565,34 @@ test('portable Git (dugite-native): pinned for macOS & Linux (arm64/x64), checks
   assert.equal(fs.existsSync(destDir), false);
 });
 
-test('Git precedence: prefers Homebrew / Apple CLT / system Git when present; puts Kriya portable Git before /usr/bin on macOS without CLT', () => {
+test('Git precedence: prefers Homebrew / Apple CLT / system Git (omitting bundled Git from PATH); puts bundled Git before /usr/bin on macOS without CLT', () => {
   const kDir = '/Users/ana/Kriya';
-  const shimDir = '/Users/ana/Kriya/tools/git/shim';
+  const bundledToolsDir = '/Applications/Kriya One.app/Contents/Resources/kriya/vendor/progtools';
+  const shimDir = `${bundledToolsDir}/git/shim`;
   const shimExe = `${shimDir}/git`;
-  const realBin = '/Users/ana/Kriya/tools/git/bin/git';
+  const realBin = `${bundledToolsDir}/git/bin/git`;
   const baseEnv = { HOME: '/Users/ana', KRIYA_DIR: kDir, PATH: '/usr/local/bin:/usr/bin:/bin' } as NodeJS.ProcessEnv;
 
-  // Case 1: macOS without CLT (/usr/bin/git is only a stub), Kriya portable Git installed -> shim placed BEFORE /usr/bin
+  // Case 1: macOS without CLT (/usr/bin/git is only a stub), bundled Git present -> shim placed BEFORE /usr/bin
   const macNoCltEnv = pt.buildToolsEnv({
     env: baseEnv,
     platform: 'darwin',
     bundledNodeDir: '/Applications/Kriya One.app/Contents/Resources/node/bin',
     bundledNodeVersion: '24.24.0',
+    bundledToolsDir,
     findUserNode: () => null,
     xcodeSelectPath: () => null,
     exists: (p) => p === '/usr/bin/git' || p === shimExe || p === realBin,
   });
   const macParts = macNoCltEnv.PATH.split(':');
-  assert.ok(macParts.includes(shimDir), `portable git shim on PATH: ${macNoCltEnv.PATH}`);
-  assert.ok(macParts.indexOf(shimDir) < macParts.indexOf('/usr/bin'), `portable git shim must precede /usr/bin stub on macOS: ${macNoCltEnv.PATH}`);
+  assert.ok(macParts.includes(shimDir), `bundled git shim on PATH: ${macNoCltEnv.PATH}`);
+  assert.ok(macParts.indexOf(shimDir) < macParts.indexOf('/usr/bin'), `bundled git shim must precede /usr/bin stub on macOS: ${macNoCltEnv.PATH}`);
 
   const macDet = pt.detectGit({
     env: baseEnv,
     platform: 'darwin',
     arch: 'arm64',
+    bundledToolsDir,
     xcodeSelectPath: () => null,
     exists: (p) => p === '/usr/bin/git' || p === shimExe || p === realBin,
     probeVersion: (bin) => {
@@ -540,26 +601,29 @@ test('Git precedence: prefers Homebrew / Apple CLT / system Git when present; pu
     },
   });
   assert.equal(macDet.state, 'ready');
-  assert.equal(macDet.source, 'kriya');
-  assert.equal(macDet.removable, true);
+  assert.equal(macDet.source, 'bundled');
+  assert.equal(macDet.removable, false);
+  assert.match(macDet.sourceLabel, /Using Kriya’s bundled Git/);
 
-  // Case 2: macOS WITH Homebrew git -> Homebrew git wins even when Kriya portable Git exists (shim placed AFTER user PATH)
+  // Case 2: macOS WITH Homebrew git -> Homebrew git wins AND bundled Git is NOT on PATH at all!
   const macBrewEnv = pt.buildToolsEnv({
     env: { ...baseEnv, PATH: `${shimDir}:/opt/homebrew/bin:/usr/bin:/bin` },
     platform: 'darwin',
     bundledNodeDir: '/Applications/Kriya One.app/Contents/Resources/node/bin',
     bundledNodeVersion: '24.24.0',
+    bundledToolsDir,
     findUserNode: () => null,
     xcodeSelectPath: () => null,
     exists: (p) => p === '/opt/homebrew/bin/git' || p === shimExe || p === realBin,
   });
   const brewParts = macBrewEnv.PATH.split(':');
-  assert.ok(brewParts.indexOf('/opt/homebrew/bin') < brewParts.indexOf(shimDir), `Homebrew git must precede Kriya portable git: ${macBrewEnv.PATH}`);
+  assert.equal(brewParts.includes(shimDir), false, `bundled git must NOT be on PATH when Homebrew git exists: ${macBrewEnv.PATH}`);
 
   const brewDet = pt.detectGit({
     env: baseEnv,
     platform: 'darwin',
     arch: 'arm64',
+    bundledToolsDir,
     xcodeSelectPath: () => null,
     exists: (p) => p === '/opt/homebrew/bin/git' || p === shimExe || p === realBin,
     probeVersion: () => '2.49.0',
@@ -567,18 +631,90 @@ test('Git precedence: prefers Homebrew / Apple CLT / system Git when present; pu
   assert.equal(brewDet.state, 'ready');
   assert.equal(brewDet.source, 'homebrew');
   assert.equal(brewDet.path, '/opt/homebrew/bin/git');
+  assert.match(brewDet.sourceLabel, /Using your system’s Git/);
 
-  // Case 3: Linux WITH system /usr/bin/git -> system git wins over Kriya portable git
+  // Case 3: Linux WITH system /usr/bin/git -> system git wins over bundled git
   const lnxSysDet = pt.detectGit({
     env: { HOME: '/home/ana', KRIYA_DIR: '/home/ana/Kriya', PATH: '/usr/bin:/bin' },
     platform: 'linux',
     arch: 'arm64',
-    exists: (p) => p === '/usr/bin/git' || p === '/home/ana/Kriya/tools/git/shim/git' || p === '/home/ana/Kriya/tools/git/bin/git',
+    bundledToolsDir,
+    exists: (p) => p === '/usr/bin/git' || p === shimExe || p === realBin,
     probeVersion: () => '2.43.0',
   });
   assert.equal(lnxSysDet.state, 'ready');
   assert.equal(lnxSysDet.source, 'system');
   assert.equal(lnxSysDet.path, '/usr/bin/git');
+});
+
+test('bundle-progtools.mjs: pins manifest covers all 6 targets, filters GCM/git-lfs, verifies SHA-256, and writes licences', async () => {
+  // @ts-expect-error: plain ESM packager script
+  const bp = await import('../scripts/bundle-progtools.mjs');
+  const pins = bp.loadPins();
+  for (const key of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64', 'win32-arm64']) {
+    assert.match(pins.uv.assets[key]?.sha256 ?? '', /^[0-9a-f]{64}$/, `uv pin ${key}`);
+    assert.match(pins.python.assets[key]?.sha256 ?? '', /^[0-9a-f]{64}$/, `python pin ${key}`);
+    const gitPin = key.startsWith('win32') ? pins.git.mingit.assets[key]?.sha256 : pins.git.dugite.assets[key]?.sha256;
+    assert.match(gitPin ?? '', /^[0-9a-f]{64}$/, `git pin ${key}`);
+  }
+  // Filter keeps Git unmodified while dropping optional .NET GCM and git-lfs helpers
+  assert.equal(bp.keepDugiteEntry('bin/git'), true);
+  assert.equal(bp.keepDugiteEntry('libexec/git-core/git-remote-http'), true);
+  assert.equal(bp.keepDugiteEntry('libexec/git-core/git-lfs'), false);
+  assert.equal(bp.keepDugiteEntry('libexec/git-core/git-credential-manager'), false);
+  assert.equal(bp.keepDugiteEntry('libexec/git-core/System.Private.CoreLib.dll'), false);
+  assert.equal(bp.keepDugiteEntry('libexec/git-core/libSkiaSharp.dylib'), false);
+
+  // Full end-to-end mocked bundle for darwin-arm64 (cross-OS staging)
+  const uvTar = makeTarGz([
+    { name: 'uv-aarch64-apple-darwin/uv', data: Buffer.from('#!/bin/sh\necho "uv 0.13.15"\n'), mode: '0000755' },
+    { name: 'uv-aarch64-apple-darwin/LICENSE-MIT', data: Buffer.from('MIT License uv\n'), mode: '0000644' },
+  ]);
+  const pyTar = makeTarGz([
+    { name: 'python/bin/python3', data: Buffer.from('#!/bin/sh\necho "Python 3.13.18"\n'), mode: '0000755' },
+    { name: 'python/LICENSE', data: Buffer.from('PSF-2.0 License\n'), mode: '0000644' },
+  ]);
+  const gitTar = makeTarGz([
+    { name: './bin/git', data: Buffer.from('#!/bin/sh\necho "git version 2.56.1"\n'), mode: '0000755' },
+    { name: './libexec/git-core/git-commit', type: '2', linkname: 'git' },
+    { name: './libexec/git-core/git-lfs', data: Buffer.from('skip-me'), mode: '0000755' },
+    { name: './libexec/git-core/System.Private.CoreLib.dll', data: Buffer.from('skip-me'), mode: '0000644' },
+    { name: './etc/gitconfig', data: Buffer.from('[maintenance]\n  strategy = gc\n'), mode: '0000644' },
+    { name: './share/git-core/templates/description', data: Buffer.from('repo\n'), mode: '0000644' },
+  ]);
+  const fakePins = {
+    uv: { version: '0.99.0', releaseBase: 'https://mock.test/uv', license: 'Apache-2.0 OR MIT', sourceUrl: 'https://github.com/astral-sh/uv', assets: { 'darwin-arm64': { name: 'uv.tar.gz', kind: 'tar.gz', exe: 'uv', sha256: mt.sha256(uvTar) } } },
+    python: { version: '3.13.18', releaseTag: '20261215', releaseBase: 'https://mock.test/py', license: 'PSF-2.0', sourceUrl: 'https://github.com/astral-sh/python-build-standalone', upstreamSourceUrl: 'https://github.com/python/cpython', assets: { 'darwin-arm64': { name: 'cpython.tar.gz', sha256: mt.sha256(pyTar) } } },
+    git: { version: '2.56.1', license: 'GPL-2.0-only', upstreamSourceUrl: 'https://github.com/git/git/tree/v2.56.1', dugite: { tag: 'v2.56.1-1', releaseBase: 'https://mock.test/git', releaseUrl: 'https://github.com/desktop/dugite-native', assets: { 'darwin-arm64': { name: 'dugite.tar.gz', sha256: mt.sha256(gitTar) } } }, mingit: { tag: 'v2.56.1.windows.1', releaseBase: 'https://mock.test/mg', releaseUrl: 'https://github.com/git-for-windows/git', assets: {} } },
+  };
+  const mock = fakeFetch({
+    'uv.tar.gz.sha256': `${mt.sha256(uvTar)}  uv.tar.gz\n`,
+    'uv.tar.gz': uvTar,
+    'cpython.tar.gz': pyTar,
+    'dugite.tar.gz.sha256': `${mt.sha256(gitTar)}\n`,
+    'dugite.tar.gz': gitTar,
+  });
+  const outDir = path.join(ROOT, 'bundled-darwin-arm64');
+  await bp.bundleProgTools({ platform: 'darwin', arch: 'arm64', outDir, fetchImpl: mock.fetch, pins: fakePins, log: () => {} });
+  assert.ok(fs.existsSync(path.join(outDir, 'uv', 'bin', 'uv')));
+  assert.ok(fs.existsSync(path.join(outDir, 'python', 'bin', 'python3')));
+  assert.ok(fs.existsSync(path.join(outDir, 'git', 'shim', 'git')));
+  assert.equal(fs.existsSync(path.join(outDir, 'git', 'libexec', 'git-core', 'git-lfs')), false, 'git-lfs omitted');
+  assert.equal(fs.existsSync(path.join(outDir, 'git', 'libexec', 'git-core', 'System.Private.CoreLib.dll')), false, '.NET GCM omitted');
+  assert.match(fs.readFileSync(path.join(outDir, 'licenses', 'git-LICENSE.txt'), 'utf8'), /GPL-2\.0-only/);
+  assert.match(fs.readFileSync(path.join(outDir, 'licenses', 'python-LICENSE.txt'), 'utf8'), /PSF-2\.0/);
+  assert.match(fs.readFileSync(path.join(outDir, 'licenses', 'uv-LICENSE.txt'), 'utf8'), /MIT/);
+  assert.match(fs.readFileSync(path.join(outDir, 'licenses', 'SOURCE.txt'), 'utf8'), /github\.com\/git\/git/);
+
+  // Tampered checksum rejected with nothing written
+  const badOut = path.join(ROOT, 'bundled-bad');
+  const badPins = structuredClone(fakePins);
+  badPins.python.assets['darwin-arm64'].sha256 = '0'.repeat(64);
+  await assert.rejects(
+    bp.bundleProgTools({ platform: 'darwin', arch: 'arm64', outDir: badOut, fetchImpl: mock.fetch, pins: badPins, log: () => {} }),
+    /SHA-256 mismatch/i,
+  );
+  assert.equal(fs.existsSync(badOut), false);
 });
 
 test('auto-install on first start: installs Python and portable Git when absent, skips Git when user Git exists, retries offline failures, respects Remove', async () => {
@@ -645,9 +781,6 @@ test('auto-install on first start: installs Python and portable Git when absent,
   assert.equal(firstAttempt.python, 'failed');
   assert.equal(firstAttempt.git, 'failed');
   assert.match(firstAttempt.errors.python ?? '', /offline/i);
-  const viewAfterFail = pt.toolsView({ env: offEnv, platform: 'linux', arch: 'arm64', exists: () => false });
-  assert.match(viewAfterFail.autoInstallErrors?.python ?? '', /offline/i);
-  assert.match(viewAfterFail.autoInstallErrors?.git ?? '', /offline/i);
   await retriedP;
   pt.stopDefaultProgToolsAutoInstall();
   assert.ok(attempts >= 2, 'background retry ran after offline failure');
@@ -787,15 +920,15 @@ test('toolsPromptLine accurately reflects available, installing, and missing too
   assert.match(macNoPyNoGit, /node 24\.24\.0/);
   assert.match(macNoPyNoGit, /missing:.*python3/i);
   assert.match(macNoPyNoGit, /~40 MB/);
-  assert.match(macNoPyNoGit, /git.*portable git.*never run \/usr\/bin\/git/i);
+  assert.match(macNoPyNoGit, /git.*never run \/usr\/bin\/git/i);
   assert.match(macNoPyNoGit, /swift\/xcode, java, compilers/i);
 
   const installing = pt.toolsPromptLine({
     platform: 'darwin',
     tools: [
-      { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Bundled with Kriya', path: '/app/node/bin/node', removable: false, installKind: 'none' },
-      { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing via uv…', path: null, removable: false, installKind: 'uv-python' },
-      { id: 'git', name: 'Git', commands: ['git'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing portable Git…', path: null, removable: false, installKind: 'portable-git' },
+      { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Using Kriya’s bundled Node.js', path: '/app/node/bin/node', removable: false, installKind: 'none' },
+      { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing fallback Python via uv…', path: null, removable: false, installKind: 'uv-python' },
+      { id: 'git', name: 'Git', commands: ['git'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing fallback portable Git…', path: null, removable: false, installKind: 'portable-git' },
     ],
     notBundled: [],
   });
@@ -804,14 +937,15 @@ test('toolsPromptLine accurately reflects available, installing, and missing too
   const readyAll = pt.toolsPromptLine({
     platform: 'darwin',
     tools: [
-      { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Bundled with Kriya', path: '/app/node/bin/node', removable: false, installKind: 'none' },
-      { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'ready', version: '3.13.3', source: 'kriya', sourceLabel: 'Installed by Kriya (uv)', path: '/k/bin/python3', removable: true, installKind: 'uv-python' },
-      { id: 'git', name: 'Git', commands: ['git'], state: 'ready', version: '2.56.1', source: 'kriya', sourceLabel: 'Installed by Kriya (portable Git)', path: '/k/tools/git/shim/git', removable: true, installKind: 'portable-git' },
+      { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Using Kriya’s bundled Node.js', path: '/app/node/bin/node', removable: false, installKind: 'none' },
+      { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'ready', version: '3.13.18', source: 'bundled', sourceLabel: 'Using Kriya’s bundled Python', path: '/app/vendor/progtools/python/bin/python3', removable: false, installKind: 'uv-python' },
+      { id: 'git', name: 'Git', commands: ['git'], state: 'ready', version: '2.56.1', source: 'bundled', sourceLabel: 'Using Kriya’s bundled Git', path: '/app/vendor/progtools/git/shim/git', removable: false, installKind: 'portable-git' },
     ],
     notBundled: [],
   });
-  assert.match(readyAll, /python3 3\.13\.3.*uv venv/i);
-  assert.match(readyAll, /git 2\.56\.1 \(Kriya portable\)/);
+  assert.match(readyAll, /python3 3\.13\.18\/uv.*uv venv.*never pip install globally/i);
+  assert.match(readyAll, /git 2\.56\.1 \(Kriya bundled\)/);
+  assert.match(readyAll, /never npm install -g/i);
   assert.doesNotMatch(readyAll, /missing:/i);
 });
 

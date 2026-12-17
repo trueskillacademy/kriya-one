@@ -22,7 +22,7 @@ import { syncPlugin } from './skills.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
-import { activateProgTools, startDefaultProgToolsAutoInstall, stopDefaultProgToolsAutoInstall } from './progtools.ts';
+import { activateProgTools } from './progtools.ts';
 import { onPath } from './safeenv.ts';
 import { activateBundledTmux, getDirectSessionHost, resolveSessionHostKind, sessionHostLine } from './sessionhost.ts';
 import { addCliToPath } from './kriyatool.ts';
@@ -175,11 +175,6 @@ server.listen(config.port, config.host, () => {
   // up for the soak window (KRIYA_UPDATE_SOAK_MS, 60 s) and answers it again; listen() alone proves nothing. A failed
   // self-check rolls back and restarts onto the restored build.
   if (isNative()) void confirmUpdateAfterSoak();
-  // NAT-TOOLS2: auto-install Python (uv + standalone CPython) and portable Git (when no user Git is present) in the
-  // background on first start with NAT-PROG1 progress and retry on offline failure, no user prompt required.
-  if (isNative() && (process.env.KRIYA_PROGTOOLS_AUTO === '1' || (process.env.KRIYA_PROGTOOLS_AUTO !== '0' && process.env.UPA_NO_AGENTS !== '1'))) {
-    void startDefaultProgToolsAutoInstall();
-  }
   if (process.env.UPA_NO_AGENTS === '1') {
     // Tests and demos: a canned master that answers the inbox (UPA_STUB_MASTER=1).
     if (process.env.UPA_STUB_MASTER === '1') startStubMaster();
@@ -245,7 +240,6 @@ async function confirmUpdateAfterSoak() {
 
 function cleanupBeforeExit() {
   // Agent sessions keep running in tmux; DirectSessionHost child processes are stopped cleanly.
-  stopDefaultProgToolsAutoInstall();
   logRotator?.stop();
   store.flush();
   jobs.stop();

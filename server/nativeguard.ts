@@ -847,6 +847,7 @@ export function cacheEnv(plan: Pick<NativeGuardPlan, 'tmpDir' | 'cacheDir' | 'pl
     NPM_CONFIG_PREFIX: npmPrefix,
     NPM_CONFIG_UPDATE_NOTIFIER: 'false',
     PIP_CACHE_DIR: pm.join(c, 'pip'),
+    PIP_REQUIRE_VIRTUALENV: '1',
     UV_CACHE_DIR: pm.join(c, 'uv'),
     UV_PYTHON_DOWNLOADS: 'never',
     GOCACHE: pm.join(c, 'go-build'),
@@ -1068,6 +1069,18 @@ export function resolveNativeGuardPlan(
 
   const runtimeRo: string[] = [...(job.runtimeRo ?? [])];
   if (appRoot && fs.existsSync(appRoot)) runtimeRo.push(resolveReal(appRoot));
+  // NAT-TOOLS2: bundled uv/Python/Git directory (when overridden via KRIYA_BUNDLED_TOOLS_DIR or living under
+  // /tmp, e.g. an AppImage mount) goes in runtimeRo so it is mounted read-only AFTER --tmpfs /tmp and $HOME.
+  if (env.KRIYA_BUNDLED_TOOLS_DIR?.trim()) {
+    const bp = env.KRIYA_BUNDLED_TOOLS_DIR.trim();
+    if ((!win || process.platform === 'win32') && fs.existsSync(bp)) {
+      const br = resolveReal(bp);
+      if (!isBlockedPath(bp, blocked) && !isBlockedPath(br, blocked)) {
+        addLink(bp, br);
+        runtimeRo.push(br);
+      }
+    }
+  }
   for (const prog of [...(job.progs ?? []), process.execPath]) {
     for (const root of runtimeRootsOf(prog, env)) {
       if (!within(homeDir, root)) runtimeRo.push(root);
@@ -1077,7 +1090,10 @@ export function resolveNativeGuardPlan(
   // S14: toolchains in the user's home stay usable (read-only) so guarded builds find node/cargo/go/pyenv.
   // NAT-TOOLS1: Kriya's own managed bin & tools dirs (~/Kriya/bin, ~/Kriya/tools: uv, Python, MinGit, npm-global)
   // are also mounted read-only so guarded workers can execute them without modifying them.
-  const kriyaToolRoots = [kriyaBinDir(env, platform === 'other' ? process.platform : platform), kriyaToolsDir(env, platform === 'other' ? process.platform : platform)];
+  const kriyaToolRoots = [
+    kriyaBinDir(env, platform === 'other' ? process.platform : platform),
+    kriyaToolsDir(env, platform === 'other' ? process.platform : platform),
+  ];
   for (const p of kriyaToolRoots) {
     if (!p) continue;
     if ((!win || process.platform === 'win32') && !fs.existsSync(p)) continue;

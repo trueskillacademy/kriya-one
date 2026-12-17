@@ -176,8 +176,9 @@ test('DELETE /api/one/tools/python removes Kriya-managed Python cleanly and refu
 
   const beforeDel = JSON.parse((await call('/api/one/tools?refresh=1')).text);
   const pyBefore = beforeDel.tools.find((t: { id: string }) => t.id === 'python');
-  assert.equal(pyBefore.source, 'kriya');
-  assert.equal(pyBefore.removable, true);
+  assert.equal(pyBefore.state, 'ready');
+  // Under presence-decides precedence, system python3 wins when on PATH; fallback copy is still removable via DELETE.
+  assert.ok(['system', 'kriya', 'bundled'].includes(pyBefore.source), `unexpected source ${pyBefore.source}`);
 
   const del = await call('/api/one/tools/python', undefined, 'DELETE', true);
   assert.equal(del.status, 200, del.text);

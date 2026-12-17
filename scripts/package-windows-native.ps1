@@ -38,6 +38,7 @@ param(
   [string]$OutDir = '',
   [string]$WinGuardBin = '',
   [switch]$SkipNodeDownload,
+  [switch]$SkipProgTools,
   [switch]$SkipElectronDownload,
   [switch]$SkipIscc,
   [ValidateSet('release', 'lab')]
@@ -227,6 +228,20 @@ if (-not $SkipNodeDownload) {
     Copy-Item -LiteralPath (Join-Path $inner 'LICENSE') -Destination (Join-Path $StageNode 'LICENSE') -Force
   }
   Remove-Item -LiteralPath $extractTmp -Recurse -Force
+}
+
+# ---------------------------------------------------------------- 4b. Bundle pinned uv, CPython & portable MinGit (NAT-TOOLS2)
+if (-not $SkipProgTools -and -not $SkipNodeDownload) {
+  $ptOut = Join-Path $StageApp 'vendor\progtools'
+  $ptCache = Join-Path $OutDir '.cache\progtools'
+  Write-Host "+ Bundling uv, relocatable CPython, and portable MinGit into app\vendor\progtools..."
+  & node (Join-Path $RepoRoot 'scripts\bundle-progtools.mjs') --platform win32 --arch x64 --out $ptOut --cache $ptCache
+  if ($LASTEXITCODE -ne 0) { throw "bundle-progtools.mjs failed ($LASTEXITCODE)" }
+  foreach ($req in @('uv\bin\uv.exe', 'python\python.exe', 'python\python3.cmd', 'git\cmd\git.exe', 'VERSION', 'licenses\SOURCE.txt', 'licenses\git-LICENSE.txt', 'licenses\python-LICENSE.txt', 'licenses\uv-LICENSE.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ptOut $req) -PathType Leaf)) {
+      throw "verification failed: missing bundled programming tool file vendor\progtools\$req"
+    }
+  }
 }
 
 # ---------------------------------------------------------------- 5. Kriya One desktop shell (pinned Electron win32-x64)
