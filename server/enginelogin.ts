@@ -226,7 +226,7 @@ function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: n
   return new Promise((resolve) => {
     const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(c.file);
     const execTarget = isWinCmd ? process.env.ComSpec || 'cmd.exe' : c.file;
-    const execArgs = isWinCmd ? ['/d', '/s', '/c', claudeLogin.quoteWinCmd(c.file, c.args)] : c.args;
+    const execArgs = isWinCmd ? ['/d', '/s', '/c', `"${claudeLogin.quoteWinCmd(c.file, c.args)}"`] : c.args;
     const p = execFile(
       execTarget,
       execArgs,

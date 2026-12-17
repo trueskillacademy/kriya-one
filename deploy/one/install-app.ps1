@@ -42,7 +42,8 @@ $HealthTimeout = if ($env:KRIYA_HEALTH_TIMEOUT_S) { [int]$env:KRIYA_HEALTH_TIMEO
 $AppDir = $env:KRIYA_APP_DIR
 if (-not $AppDir -and $RealWindows) {
   $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F6C4B9A-6D3E-4E21-9A2B-13D13A0E0001}_is1'
-  $AppDir = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).InstallLocation
+  $reg = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+  if ($reg -and $reg.PSObject.Properties['InstallLocation']) { $AppDir = $reg.InstallLocation }
 }
 if (-not $AppDir) { $AppDir = Join-Path $Local 'Kriya/One' }
 $AppDir = $AppDir.TrimEnd('\', '/')
@@ -92,7 +93,7 @@ if ((Test-Path -LiteralPath $EnvFile) -and (Select-String -LiteralPath $EnvFile 
 }
 function Prop($o, [string]$n) { if ($o -and $o.PSObject.Properties[$n]) { "$($o.$n)" } else { '' } }
 function Healthz { try { Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 -Uri "http://127.0.0.1:$Port/healthz" } catch { $null } }
-function BuildOf([string]$dir) { $f = Join-Path $dir 'app/BUILD_ID'; if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw).Trim() } else { '' } }
+function BuildOf([string]$dir) { $f = Join-Path $dir 'app/BUILD_ID'; if (Test-Path -LiteralPath $f) { ("$(Get-Content -LiteralPath $f -Raw)").Trim() } else { '' } }
 $ShellExe = Join-Path $AppDir 'shell/KriyaOne.exe'
 function Get-ShellPids {
   if ($RealWindows) { @(Get-Process -Name KriyaOne -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $AppDir 'shell'), [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }) }
@@ -165,7 +166,7 @@ try {
   Step 'check' 'Kriya One: reading the release'
   if ($Version) { $V = $Version; $Base = "$ReleaseBase/v$Version" } else {
     Fetch "$Channel/latest.json" (Join-Path $Tmp 'latest.json')
-    $V = "$((Get-Content -LiteralPath (Join-Path $Tmp 'latest.json') -Raw | ConvertFrom-Json).version)" -replace '^v', ''
+    $V = (Prop (Get-Content -LiteralPath (Join-Path $Tmp 'latest.json') -Raw | ConvertFrom-Json) 'version') -replace '^v', ''
     if ($V -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Die "the release channel has no valid version: $Channel/latest.json" }
     $Base = $Channel
   }

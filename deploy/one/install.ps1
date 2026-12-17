@@ -61,18 +61,21 @@ if (-not $App -and -not $Check -and -not $Uninstall) {
   $manifestUrl = if ($env:KRIYA_UPDATE_MANIFEST_URL) { $env:KRIYA_UPDATE_MANIFEST_URL } elseif ($Version) { "$RepoUrl/releases/download/v$Version/latest.json" } else { "$RepoUrl/releases/latest/download/latest.json" }
   Say "Kriya One: reading the release ($manifestUrl)"
   $m = Invoke-RestMethod -UseBasicParsing -Uri $manifestUrl
-  $asset = $m.assets.'win32-x64'
-  if (-not $m.version -or -not $asset -or -not $asset.url -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { Die 'the release has no download for win32-x64' }
+  $mVer = if ($m -and $m.PSObject.Properties['version']) { "$($m.version)" } else { '' }
+  $asset = if ($m -and $m.PSObject.Properties['assets'] -and $m.assets -and $m.assets.PSObject.Properties['win32-x64']) { $m.assets.'win32-x64' } else { $null }
+  $assetUrl = if ($asset -and $asset.PSObject.Properties['url']) { "$($asset.url)" } else { '' }
+  $assetSha = if ($asset -and $asset.PSObject.Properties['sha256']) { "$($asset.sha256)" } else { '' }
+  if (-not $mVer -or -not $assetUrl -or $assetSha -notmatch '^[0-9a-f]{64}$') { Die 'the release has no download for win32-x64' }
   # HTTPS only; plain http only to this computer (a test channel: scripts/release-channel.mjs, NAT-TEST2), as install.sh.
-  if ($asset.url -notmatch '^https://' -and $asset.url -notmatch '^http://(127\.0\.0\.1|localhost)(:\d+)?/') { Die "refused a download that isn't https: $($asset.url)" }
+  if ($assetUrl -notmatch '^https://' -and $assetUrl -notmatch '^http://(127\.0\.0\.1|localhost)(:\d+)?/') { Die "refused a download that isn't https: $assetUrl" }
   $appBase = Join-Path $Local 'app'
   $tmp = Join-Path $appBase ".download-$PID"
   $null = New-Item -ItemType Directory -Force -Path $tmp
   try {
     $file = Join-Path $tmp 'app.tar.gz'
-    Say "Kriya One $($m.version): downloading"
-    Invoke-WebRequest -UseBasicParsing -Uri $asset.url -OutFile $file
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $asset.sha256) { Die "the download's SHA-256 doesn't match the release: nothing was installed" }
+    Say "Kriya One ${mVer}: downloading"
+    Invoke-WebRequest -UseBasicParsing -Uri $assetUrl -OutFile $file
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $assetSha) { Die "the download's SHA-256 doesn't match the release: nothing was installed" }
     $list = & tar.exe -tzf $file
     if ($LASTEXITCODE -ne 0) { Die 'tar.exe could not read the download (Windows 10 1803 or newer has it)' }
     if ($list | Where-Object { $_ -match '^[\\/]|^[A-Za-z]:|(^|[\\/])\.\.([\\/]|$)' }) { Die 'refused an archive with unsafe paths' }
@@ -80,17 +83,20 @@ if (-not $App -and -not $Check -and -not $Uninstall) {
     if ($LASTEXITCODE -ne 0) { Die 'unpacking the download failed' }
     $main = Get-ChildItem -LiteralPath $tmp -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'server\main.ts') } | Select-Object -First 1
     if (-not $main) { Die 'the download is not a Kriya One app' }
-    $App = Join-Path $appBase $m.version
+    $App = Join-Path $appBase $mVer
     if (Test-Path -LiteralPath $App) { Remove-Item -LiteralPath $App -Recurse -Force }
     Move-Item -LiteralPath $main.FullName -Destination $App
-    Set-Content -LiteralPath (Join-Path $appBase 'current.txt') -Value $m.version -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $appBase 'current.txt') -Value $mVer -Encoding ASCII
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 if (-not $App) {
   $cur = Join-Path $Local 'app\current.txt'
-  if (Test-Path -LiteralPath $cur) { $App = Join-Path $Local ("app\" + (Get-Content -LiteralPath $cur -Raw).Trim()) }
+  if (Test-Path -LiteralPath $cur) {
+    $curVer = ("$(Get-Content -LiteralPath $cur -Raw)").Trim()
+    if ($curVer) { $App = Join-Path $Local "app\$curVer" }
+  }
 }
 $native = if ($App) { Join-Path $App 'deploy\one\kriya-native.ps1' } else { '' }
 if (-not $native -or -not (Test-Path -LiteralPath $native)) { Die "no Kriya One app found (install it first)" }
@@ -100,7 +106,7 @@ $p = @{ Name = $Name; AppRoot = $App }
 if ($Port) { $p.Port = $Port }
 if ($Bind) { $p.Bind = $Bind }
 if ($Data) { $p.Data = $Data }
-if ($Share.Count) { $p.Share = $Share }
+if (@($Share).Count) { $p.Share = $Share }
 if ($Check) { & $native check @p; return }
 if ($Uninstall) { if ($Purge) { $p.Purge = $true }; & $native uninstall @p; return }
 if ($ModelUrl -and $ModelUrl -notmatch '^https?://\S+$') { throw '-ModelUrl: an http(s) address' }

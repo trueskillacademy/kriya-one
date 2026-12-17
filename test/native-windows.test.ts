@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -617,6 +618,304 @@ describe('D13 Phase 3 live Windows E2E (runs on win32 runners)', () => {
       }
     } finally {
       spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+});
+
+// ---------------------------------------------------------------- 6. 0.5.6 Windows Spaces-in-Username & PowerShell 5.1 StrictMode Regression Tests
+
+describe('0.5.6 Windows spaces-in-username quoting & PowerShell 5.1 StrictMode guards', () => {
+  const PS_BIN =
+    process.platform === 'win32'
+      ? path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : [process.env.PWSH, path.join(os.homedir(), '.cache', 'kriya-formal', 'pwsh', 'pwsh'), ...(process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, 'pwsh'))].find(
+          (p) => p && fs.existsSync(p),
+        ) ?? '';
+
+  test('static: kriya-native.ps1, kriya-tray.ps1, install-app.ps1, install.ps1 & cmd.exe .cmd launchers guard spaces and StrictMode nulls', () => {
+    const nativePs = readRepoFile('deploy', 'one', 'kriya-native.ps1');
+    assert.ok(nativePs.includes('function Quote-WinArg('), 'kriya-native.ps1 must define Quote-WinArg');
+    assert.ok(nativePs.includes('function Quote-WinArgs('), 'kriya-native.ps1 must define Quote-WinArgs');
+    assert.ok(nativePs.includes('function Format-WinNativeArg('), 'kriya-native.ps1 must define Format-WinNativeArg');
+    assert.ok(nativePs.includes('$nodeArgs = Quote-WinArgs $nodeArgs'), 'supervise must quote $nodeArgs before Start-Process');
+    assert.ok(nativePs.includes('$supArgs = Quote-WinArgs $supArgs'), 'start must quote $supArgs before Start-Process');
+    assert.ok(nativePs.includes('Start-Process -FilePath $browser -ArgumentList (Quote-WinArgs $argsList)'), 'Open-KriyaAppWindow must quote $argsList');
+    assert.ok(nativePs.includes('Quote-WinArgs @($eb, \'--home\', $agentHome)'), 'Install-KriyaBrowser -Background must quote args');
+    assert.ok(nativePs.includes('$trArg = Format-WinNativeArg $taskCmd'), 'schtasks.exe /TR must escape embedded quotes for PS 5.1');
+
+    const trayPs = readRepoFile('deploy', 'one', 'kriya-tray.ps1');
+    assert.ok(trayPs.includes('function Quote-WinArg('), 'kriya-tray.ps1 must define Quote-WinArg');
+    assert.ok(trayPs.includes('Start-Process -FilePath $psBin -ArgumentList (Quote-WinArgs $argsList)'), 'kriya-tray.ps1 must quote manager args');
+    assert.ok(trayPs.includes("Start-Process -FilePath 'notepad.exe' -ArgumentList (Quote-WinArg $cfg.logFile)"), 'kriya-tray.ps1 must quote notepad log path');
+
+    const installAppPs = readRepoFile('deploy', 'one', 'install-app.ps1');
+    assert.ok(installAppPs.includes("$reg.PSObject.Properties['InstallLocation']"), 'install-app.ps1 must guard InstallLocation null property');
+    assert.ok(installAppPs.includes('("$(Get-Content -LiteralPath $f -Raw)").Trim()'), 'install-app.ps1 BuildOf must guard empty BUILD_ID');
+    assert.ok(installAppPs.includes("(Prop (Get-Content -LiteralPath (Join-Path $Tmp 'latest.json') -Raw | ConvertFrom-Json) 'version')"), 'install-app.ps1 must read latest.json version via Prop');
+
+    const installPs = readRepoFile('deploy', 'one', 'install.ps1');
+    assert.ok(installPs.includes("PSObject.Properties['win32-x64']"), 'install.ps1 must guard missing win32-x64 manifest asset under StrictMode');
+    assert.ok(installPs.includes('("$(Get-Content -LiteralPath $cur -Raw)").Trim()'), 'install.ps1 must guard empty current.txt under StrictMode');
+
+    // cmd.exe /d /s /c with windowsVerbatimArguments requires outer quotes around quoteWinCmd(...) so /s strips only the outer pair.
+    for (const rel of [['server', 'claudelogin.ts'], ['server', 'enginelogin.ts'], ['server', 'engineinstall.ts'], ['server', 'publishfirebase.ts']]) {
+      const src = readRepoFile(...rel);
+      assert.match(src, /'\/d',\s*'\/s',\s*'\/c',\s*`"\$\{[^}]*quoteWinCmd\(/, `${rel.join('/')} must wrap cmd.exe /d /s /c payload in outer quotes`);
+    }
+  });
+
+  test('Quote-WinArg, Quote-WinArgs & Start-Process preserve paths with spaces (Ashok Kumar PC), trailing backslashes & quotes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, () => {
+    const ps1 = path.join(REPO, 'deploy', 'one', 'kriya-native.ps1');
+    const script = [
+      `. '${ps1.replace(/'/g, "''")}'`,
+      `$node = '${process.execPath.replace(/'/g, "''")}'`,
+      `$raw = @(`,
+      `  '-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))',`,
+      `  'C:\\Users\\Ashok Kumar PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',`,
+      `  'C:\\Users\\Ashok Kumar PC\\Kriya\\',`,
+      `  '--user-data-dir=C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\ui-profile',`,
+      `  'C:\\Users\\Ashok Kumar PC\\My Docs:docs:ro',`,
+      `  'plain',`,
+      `  'has "quote" inside'`,
+      `)`,
+      `$quoted = Quote-WinArgs $raw`,
+      `$tmpOut = [IO.Path]::GetTempFileName()`,
+      `try {`,
+      `  $p = Start-Process -FilePath $node -ArgumentList $quoted -Wait -PassThru -RedirectStandardOutput $tmpOut`,
+      `  if ($p.ExitCode -ne 0) { throw "node exited $($p.ExitCode)" }`,
+      `  $got = Get-Content -LiteralPath $tmpOut -Raw`,
+      `  Write-Output "ARGV=$got"`,
+      `  $tr = Get-KriyaTaskCommand 'C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\kriya-autostart.vbs'`,
+      `  Write-Output "TR=$tr"`,
+      `  $legacy = [regex]::Replace($tr, '(\\\\*)\\"', '$1$1\\"')`,
+      `  Write-Output "TR_LEGACY=$legacy"`,
+      `} finally { Remove-Item -LiteralPath $tmpOut -Force -ErrorAction SilentlyContinue }`,
+    ].join('\n');
+    const r = spawnSync(PS_BIN, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', timeout: 45_000 });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const argvLine = r.stdout.split(/\r?\n/).find((l) => l.startsWith('ARGV='));
+    assert.ok(argvLine, r.stdout);
+    const parsed = JSON.parse(argvLine.slice('ARGV='.length));
+    assert.deepEqual(parsed, [
+      'C:\\Users\\Ashok Kumar PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',
+      'C:\\Users\\Ashok Kumar PC\\Kriya\\',
+      '--user-data-dir=C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\ui-profile',
+      'C:\\Users\\Ashok Kumar PC\\My Docs:docs:ro',
+      'plain',
+      'has "quote" inside',
+    ]);
+    const trLine = r.stdout.split(/\r?\n/).find((l) => l.startsWith('TR='))!;
+    assert.ok(trLine.includes('"C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\kriya-autostart.vbs"'), trLine);
+  });
+
+  test('kriya-native.ps1 install + start + supervise + stop succeed when -Data, -AppRoot, and -Share contain spaces (Ashok Kumar PC)', { skip: !PS_BIN && 'no PowerShell here', timeout: 120_000 }, async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-spaces-'));
+    const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
+    const dataDir = path.join(userRoot, 'Kriya');
+    const appRoot = path.join(userRoot, 'AppData', 'Local', 'Kriya', 'One', 'app');
+    const shareDir = path.join(userRoot, 'My Documents');
+    const fakeBin = path.join(tmpRoot, 'fake-bin');
+    const markerFile = path.join(userRoot, 'started-argv.json');
+    const schtasksArgsFile = path.join(userRoot, 'schtasks-args.txt');
+    const port = await freePortPair();
+
+    try {
+      fs.mkdirSync(path.join(appRoot, 'deploy', 'one'), { recursive: true });
+      fs.mkdirSync(path.join(appRoot, 'server'), { recursive: true });
+      fs.mkdirSync(path.join(appRoot, 'scripts'), { recursive: true });
+      fs.mkdirSync(shareDir, { recursive: true });
+      fs.mkdirSync(fakeBin, { recursive: true });
+
+      const ps1Copy = path.join(appRoot, 'deploy', 'one', 'kriya-native.ps1');
+      fs.copyFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), ps1Copy);
+      fs.writeFileSync(path.join(appRoot, 'server', 'main.ts'), '// stub\n');
+      // Minimal native-start.mjs stand-in: records exact process.argv & serves /healthz and /api/one/shutdown
+      fs.writeFileSync(
+        path.join(appRoot, 'scripts', 'native-start.mjs'),
+        `import fs from 'node:fs';
+import http from 'node:http';
+const args = process.argv.slice(2);
+const portIdx = args.indexOf('--port');
+const port = portIdx >= 0 ? Number(args[portIdx + 1]) : ${port};
+fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify(process.argv));
+const srv = http.createServer((req, res) => {
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, runtime: 'native' }));
+    return;
+  }
+  if (req.url === '/api/one/shutdown' && req.method === 'POST') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    srv.close(() => process.exit(0));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, '127.0.0.1');
+setTimeout(() => process.exit(0), 60000).unref();
+`,
+      );
+
+      if (process.platform !== 'win32') {
+        // Fake schtasks.exe that records each argv element on its own line and rejects unexpected tokens (like stray 'Kumar')
+        fs.writeFileSync(
+          path.join(fakeBin, 'schtasks.exe'),
+          `#!/bin/sh
+case "$1" in /Query) exit 1;; /End|/Delete) exit 0;; esac
+: > ${JSON.stringify(schtasksArgsFile)}
+for a in "$@"; do
+  printf '%s\\n' "$a" >> ${JSON.stringify(schtasksArgsFile)}
+  if [ "$a" = "Kumar" ] || [ "$a" = "PC" ]; then
+    echo "ERROR: Invalid argument/option - '$a'." >&2
+    exit 1
+  fi
+done
+exit 0
+`,
+          { mode: 0o755 },
+        );
+      }
+
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HTTP_PROXY: '',
+        HTTPS_PROXY: '',
+        http_proxy: '',
+        https_proxy: '',
+        ALL_PROXY: '',
+        all_proxy: '',
+        NO_PROXY: '127.0.0.1,localhost',
+        USERPROFILE: userRoot,
+        LOCALAPPDATA: path.join(userRoot, 'AppData', 'Local'),
+        APPDATA: path.join(userRoot, 'AppData', 'Roaming'),
+        KRIYA_NODE_BIN: process.execPath,
+        KRIYA_NO_NODE_DOWNLOAD: '1',
+        KRIYA_NO_BROWSER_INSTALL: '1',
+        ...(process.platform !== 'win32' ? { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` } : {}),
+      };
+
+      const runPs = (args: string[]) => {
+        const outFile = path.join(tmpRoot, `ps-out-${Math.random().toString(36).slice(2)}.log`);
+        const fd = fs.openSync(outFile, 'w');
+        try {
+          const r = spawnSync(PS_BIN, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1Copy, ...args], {
+            env,
+            stdio: ['ignore', fd, fd],
+            timeout: 45_000,
+          });
+          fs.closeSync(fd);
+          const out = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : '';
+          return { status: r.status, stdout: out, stderr: '' };
+        } catch (e) {
+          try { fs.closeSync(fd); } catch {}
+          throw e;
+        }
+      };
+
+      const shareSpec = `${shareDir}:My Docs:ro`;
+      const instArgs = ['install', '-NoStart', '-Name', 'assistant', '-Data', dataDir, '-AppRoot', appRoot, '-Port', String(port), '-Share', shareSpec];
+      if (process.platform === 'win32') instArgs.push('-NoAutoStart');
+      const instRes = runPs(instArgs);
+      assert.equal(instRes.status, 0, `install failed:\n${instRes.stdout}\n${instRes.stderr}`);
+
+      if (process.platform !== 'win32') {
+        const schArgs = fs.readFileSync(schtasksArgsFile, 'utf8').trim().split('\n');
+        const trIdx = schArgs.indexOf('/TR');
+        assert.ok(trIdx >= 0 && trIdx + 1 < schArgs.length, `expected /TR in schtasks args: ${JSON.stringify(schArgs)}`);
+        assert.ok(schArgs[trIdx + 1]!.includes('Ashok Kumar PC'), `/TR must preserve spaces intact: ${schArgs[trIdx + 1]}`);
+        const wrapper = path.join(dataDir, 'assistant', 'kriya-autostart.vbs');
+        const vbs = fs.readFileSync(wrapper).subarray(2).toString('utf16le');
+        assert.ok(vbs.includes(`-Data ""${dataDir}""`), vbs);
+        assert.ok(vbs.includes(`-AppRoot ""${appRoot}""`), vbs);
+        assert.ok(vbs.includes(`-Share ""${shareSpec}""`), vbs);
+      }
+
+      // Now run `start` -> spawns supervisor (`Start-Process powershell/pwsh`) -> spawns `node` (`Start-Process node`)
+      const startRes = runPs(['start', '-Name', 'assistant', '-Data', dataDir, '-AppRoot', appRoot, '-Port', String(port)]);
+      assert.equal(startRes.status, 0, `start failed:\n${startRes.stdout}\n${startRes.stderr}`);
+      assert.ok(fs.existsSync(markerFile), 'supervised native-start.mjs must have run and written marker');
+      const startedArgv = JSON.parse(fs.readFileSync(markerFile, 'utf8')) as string[];
+      assert.equal(startedArgv[1], path.join(appRoot, 'scripts', 'native-start.mjs'), 'node must receive intact space-containing script path');
+      const dataIdx = startedArgv.indexOf('--data');
+      assert.equal(startedArgv[dataIdx + 1], dataDir, 'node must receive intact space-containing --data path');
+      const shareIdx = startedArgv.indexOf('--share');
+      assert.equal(startedArgv[shareIdx + 1], shareSpec, 'node must receive intact space-containing --share spec');
+
+      const stopRes = runPs(['stop', '-Name', 'assistant', '-Data', dataDir, '-AppRoot', appRoot, '-Port', String(port)]);
+      assert.equal(stopRes.status, 0, `stop failed:\n${stopRes.stdout}\n${stopRes.stderr}`);
+    } finally {
+      try {
+        spawnSync(PS_BIN, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(appRoot, 'deploy', 'one', 'kriya-native.ps1'), 'stop', '-Name', 'assistant', '-Data', dataDir, '-AppRoot', appRoot, '-Port', String(port)], {
+          stdio: 'ignore',
+          timeout: 15_000,
+        });
+      } catch {}
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  test('install-app.ps1 StrictMode: missing uninstall registry key, empty BUILD_ID & missing latest.json version fail cleanly without null-property crashes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-strict-'));
+    const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
+    const localAppData = path.join(userRoot, 'AppData', 'Local');
+    const defaultAppDir = path.join(localAppData, 'Kriya', 'One');
+    fs.mkdirSync(path.join(defaultAppDir, 'app'), { recursive: true });
+    // 0-byte BUILD_ID triggers ($null).Trim() crash without the BuildOf empty-file guard
+    fs.writeFileSync(path.join(defaultAppDir, 'app', 'BUILD_ID'), '');
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/ch/latest.json') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}'); // missing `version` triggers StrictMode property crash without Prop guard
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    const port = (srv.address() as net.AddressInfo).port;
+
+    try {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HTTP_PROXY: '',
+        HTTPS_PROXY: '',
+        http_proxy: '',
+        https_proxy: '',
+        ALL_PROXY: '',
+        all_proxy: '',
+        NO_PROXY: '127.0.0.1,localhost',
+        USERPROFILE: userRoot,
+        HOME: userRoot,
+        LOCALAPPDATA: localAppData,
+        KRIYA_NATIVE_OS: 'Windows',
+        KRIYA_CHANNEL: `http://127.0.0.1:${port}/ch`,
+        KRIYA_UPDATE_CACHE: path.join(localAppData, 'Kriya', 'updates'),
+      };
+      // Leave KRIYA_APP_DIR unset so Windows PowerShell 5.1 exercises the HKCU uninstall registry key lookup!
+      delete env.KRIYA_APP_DIR;
+
+      const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+        let stdout = '';
+        let stderr = '';
+        const child = spawn(
+          PS_BIN,
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(REPO, 'deploy', 'one', 'install-app.ps1'), '-NoOpen'],
+          { env, stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        child.stdout!.on('data', (d) => (stdout += d));
+        child.stderr!.on('data', (d) => (stderr += d));
+        child.on('close', (status) => resolve({ status, stdout, stderr }));
+      });
+      const combined = `${r.stdout}\n${r.stderr}`;
+      assert.notEqual(r.status, 0);
+      assert.match(combined, /the release channel has no valid version/, `expected clean manifest error, got:\n${combined}`);
+      assert.doesNotMatch(combined, /InstallLocation|cannot be found on this object|null-valued expression/i, `StrictMode null-property crash leaked:\n${combined}`);
+    } finally {
+      srv.close();
       fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });

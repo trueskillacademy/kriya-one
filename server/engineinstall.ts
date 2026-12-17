@@ -357,7 +357,7 @@ function enrichedPath(): string {
 
 function spawnSpec(file: string, args: string[], opts: { env: Record<string, string>; cwd?: string; stdio: ['ignore', 'pipe', 'pipe'] | 'ignore' }) {
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)) {
-    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', quoteWinCmd(file, args)], {
+    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoteWinCmd(file, args)}"`], {
       ...opts,
       windowsHide: true,
       windowsVerbatimArguments: true,

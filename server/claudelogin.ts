@@ -119,7 +119,7 @@ export class DirectLoginProc {
     const isWin = process.platform === 'win32';
     const p =
       isWin && /\.(cmd|bat)$/i.test(file)
-        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', quoteWinCmd(file, args)], {
+        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoteWinCmd(file, args)}"`], {
             env,
             cwd,
             stdio: ['pipe', 'pipe', 'pipe'],

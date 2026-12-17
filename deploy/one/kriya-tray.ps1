@@ -87,11 +87,23 @@ function Get-KriyaTrayConfig {
   }
 }
 
+function Quote-WinArg([string]$arg) {
+  if ($null -eq $arg -or $arg.Length -eq 0) { return '""' }
+  if ($arg -notmatch '[\s"]') { return $arg }
+  $escaped = [regex]::Replace($arg, '(\\*)"', '$1$1\"')
+  $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  return "`"$escaped`""
+}
+
+function Quote-WinArgs([string[]]$items) {
+  @($items | ForEach-Object { Quote-WinArg $_ })
+}
+
 function Invoke-KriyaManager([hashtable]$cfg, [string]$cmd) {
   $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
   $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
   $argsList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $cfg.managerScript, $cmd, '-Name', $cfg.name, '-Port', "$($cfg.port)", '-Bind', $cfg.bind, '-Data', $cfg.dataBase)
-  Start-Process -FilePath $psBin -ArgumentList $argsList -WindowStyle Hidden
+  Start-Process -FilePath $psBin -ArgumentList (Quote-WinArgs $argsList) -WindowStyle Hidden
 }
 
 function Start-KriyaTray {
@@ -129,7 +141,7 @@ function Start-KriyaTray {
   $logsItem = New-Object System.Windows.Forms.ToolStripMenuItem('View Logs')
   $logsItem.Add_Click({
     if (Test-Path -LiteralPath $cfg.logFile -PathType Leaf) {
-      Start-Process -FilePath 'notepad.exe' -ArgumentList $cfg.logFile
+      Start-Process -FilePath 'notepad.exe' -ArgumentList (Quote-WinArg $cfg.logFile)
     } else {
       $notifyIcon.ShowBalloonTip(2500, 'Kriya One', "No log file yet at $($cfg.logFile)", [System.Windows.Forms.ToolTipIcon]::Warning)
     }

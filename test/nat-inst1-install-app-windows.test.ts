@@ -288,6 +288,23 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     }
   });
 
+  test('spaces in user profile (Ashok Kumar PC) & empty 0-byte BUILD_ID install cleanly under StrictMode', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-spaces'), TLS);
+    release(path.join(ROOT, 'rel-spaces'));
+    const m = await pc('Ashok Kumar PC');
+    fs.writeFileSync(path.join(m.app, 'app', 'BUILD_ID'), '');
+    try {
+      const r = await install(m, ch);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.equal(buildAt(m.app), B2);
+      assert.equal(await build(m.port), B2);
+      assert.doesNotMatch(r.err + r.out, /null-valued expression|cannot be found on this object/i);
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
   test('statically: Unblock-File only after the hash check, Setup flags, curl.exe never follows a redirect itself', () => {
     const s = fs.readFileSync(SCRIPT, 'utf8');
     const hash = s.indexOf("Get-FileHash -Algorithm SHA256 -LiteralPath $part");

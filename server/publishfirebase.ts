@@ -435,7 +435,9 @@ function runFirebaseCli(
     // firebase-tools writes firebase-debug.log in process.cwd(); use the server's private 0700 firebaseHome so it
     // never fails from a read-only server cwd (e.g. /opt/upa) and never litters the workspace.
     const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
-    const p = execFile(bin, args, { cwd: opts.firebaseHome, env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20, windowsHide: true, ...(isWinCmd ? { shell: true } : {}) }, (err, stdout, stderr) => {
+    const execTarget = isWinCmd ? process.env.ComSpec || process.env.COMSPEC || 'cmd.exe' : bin;
+    const execArgs = isWinCmd ? ['/d', '/s', '/c', `"${quoteWinCmd(bin, args)}"`] : args;
+    const p = execFile(execTarget, execArgs, { cwd: opts.firebaseHome, env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20, windowsHide: true, ...(isWinCmd ? { windowsVerbatimArguments: true } : {}) }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0;
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
@@ -2027,7 +2029,9 @@ export async function dryRunHostingEmulator(opts: {
     // Its working folder is its own home: the CLI writes firebase-debug.log there first (and dies if it can't); the
     // session user may write only there (dev.6 e2e). `public` is found next to the --config file, not in the cwd.
     const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd.file);
-    child = spawn(cmd.file, cmd.args, { cwd: home, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(isWinCmd ? { shell: true } : {}) });
+    const spawnFile = isWinCmd ? process.env.ComSpec || process.env.COMSPEC || 'cmd.exe' : cmd.file;
+    const spawnArgs = isWinCmd ? ['/d', '/s', '/c', `"${quoteWinCmd(cmd.file, cmd.args)}"`] : cmd.args;
+    child = spawn(spawnFile, spawnArgs, { cwd: home, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(isWinCmd ? { windowsVerbatimArguments: true } : {}) });
     child.stdout?.on('data', (d) => (logs += String(d)));
     child.stderr?.on('data', (d) => (logs += String(d)));
     child.once('error', (e) => (logs += `\n${e.message}`));

@@ -106,8 +106,45 @@ function Get-KriyaLocalDataDir {
   Join-Path (Join-Path (Join-Path (Get-KriyaHomeDir) 'AppData') 'Local') 'Kriya'
 }
 
+function Trim-KriyaPathSep([string]$p) {
+  if (-not $p) { return '' }
+  if ($p -match '^[A-Za-z]:[\\/]+$' -or $p -match '^[\\/]+$') { return $p }
+  $p.TrimEnd('\', '/')
+}
+
+# PowerShell 5.1 (and Start-Process -ArgumentList on all versions) joins -ArgumentList array elements with spaces
+# WITHOUT quoting elements that contain spaces (e.g. C:\Users\Ashok Kumar PC\...). Quote-WinArg follows Win32
+# CommandLineToArgvW rules so paths with spaces, quotes, or trailing backslashes survive Start-Process intact.
+function Quote-WinArg([string]$arg, [switch]$Always) {
+  if ($null -eq $arg -or $arg.Length -eq 0) { return '""' }
+  if (-not $Always -and $arg -notmatch '[\s"]') { return $arg }
+  $escaped = [regex]::Replace($arg, '(\\*)"', '$1$1\"')
+  $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  return "`"$escaped`""
+}
+
+function Quote-WinArgs([string[]]$items) {
+  @($items | ForEach-Object { Quote-WinArg $_ })
+}
+
+# PowerShell 5.1 (and 7.0..7.2, or 7.3+ with PSNativeCommandArgumentPassing=Legacy) wraps native command arguments
+# containing spaces in "..." without escaping embedded quotes, causing schtasks.exe /TR '"wscript" //B "C:\Users\Ashok Kumar PC\..."'
+# to split on spaces inside the path (ERROR: Invalid argument/option - 'Kumar').
+function Format-WinNativeArg([string]$arg) {
+  $legacy = ($PSVersionTable.PSVersion.Major -lt 7) -or ($PSVersionTable.PSVersion.Major -eq 7 -and $PSVersionTable.PSVersion.Minor -lt 3)
+  if (-not $legacy) {
+    $v = Get-Variable -Name PSNativeCommandArgumentPassing -ErrorAction SilentlyContinue
+    if ($v -and $v.Value -eq 'Legacy') { $legacy = $true }
+  }
+  if ($legacy) {
+    $escaped = [regex]::Replace($arg, '(\\*)"', '$1$1\"')
+    return [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  }
+  $arg
+}
+
 function Resolve-KriyaAppRoot([string]$explicit) {
-  if ($explicit) { return [IO.Path]::GetFullPath($explicit) }
+  if ($explicit) { return (Trim-KriyaPathSep ([IO.Path]::GetFullPath($explicit))) }
   $here = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } else { (Get-Location).Path }
   $cands = @(
     [IO.Path]::GetFullPath((Join-Path $here '..\..')),
@@ -116,7 +153,7 @@ function Resolve-KriyaAppRoot([string]$explicit) {
   foreach ($c in $cands) {
     # Run from <app>.prev (an update cut off between its two renames left only the backup): the app root is <app>.
     if ($c -and $c.EndsWith('.prev') -and (Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $c.Substring(0, $c.Length - 5) 'server\main.ts') -PathType Leaf)) { $c = $c.Substring(0, $c.Length - 5) }
-    if ($c -and ((Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path "$c.prev" 'server\main.ts') -PathType Leaf))) { return $c }
+    if ($c -and ((Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path "$c.prev" 'server\main.ts') -PathType Leaf))) { return (Trim-KriyaPathSep $c) }
   }
   ''
 }
@@ -303,7 +340,8 @@ function Install-KriyaBrowser([string]$root, [string]$nodeBin, [string]$instDir,
   if ($Background) {
     $log = Join-Path $instDir 'logs\browser-install.log'
     try {
-      Start-Process -FilePath $nodeBin -ArgumentList @("`"$eb`"", '--home', "`"$agentHome`"") -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" | Out-Null
+      $hide = if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { @{ WindowStyle = 'Hidden' } } else { @{} }
+      Start-Process -FilePath $nodeBin -ArgumentList (Quote-WinArgs @($eb, '--home', $agentHome)) @hide -RedirectStandardOutput $log -RedirectStandardError "$log.err" | Out-Null
       Note "Browser: checked in the background (log: $log)"
     } catch { Warn "the browser check did not start (Setup can retry): $($_.Exception.Message)" }
     return
@@ -374,7 +412,7 @@ function Get-KriyaNativeStartupVbs([string]$cmdLine) {
 }
 
 function Resolve-EffectiveShares([string[]]$cliShares, [hashtable]$saved) {
-  if ($cliShares -and $cliShares.Count -gt 0) { return $cliShares }
+  if (@($cliShares).Count -gt 0) { return $cliShares }
   if ($saved -and $saved.ContainsKey('KRIYA_ONE_SHARES') -and $saved['KRIYA_ONE_SHARES']) {
     return @($saved['KRIYA_ONE_SHARES'].Split('|') | Where-Object { $_ -and $_.Trim() })
   }
@@ -450,13 +488,13 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
   $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
   $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
   # L3 & L12: route logon auto-start through the lightweight supervisor loop so pidfiles are always written and exit 75 restarts cleanly.
-  $runCmd = "`"$psBin`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$selfScript`" supervise -Name $instName -Port $portN -Bind $bindAddr -Data `"$dataBase`" -AppRoot `"$root`""
+  $runCmd = "$(Quote-WinArg $psBin -Always) -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $(Quote-WinArg $selfScript -Always) supervise -Name $instName -Port $portN -Bind $bindAddr -Data $(Quote-WinArg $dataBase -Always) -AppRoot $(Quote-WinArg $root -Always)"
   if ($Unguarded) { $runCmd += ' -Unguarded' }
   if ($NoAgents) { $runCmd += ' -NoAgents' }
-  if ($Memory) { $runCmd += " -Memory $Memory" }
+  if ($Memory) { $runCmd += " -Memory $(Quote-WinArg $Memory)" }
   if ($TasksMax -gt 0) { $runCmd += " -TasksMax $TasksMax" }
   foreach ($s in $effectiveShares) {
-    if ($s) { $runCmd += " -Share `"$s`"" }
+    if ($s) { $runCmd += " -Share $(Quote-WinArg $s -Always)" }
   }
 
   # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED), through the short launcher (see above).
@@ -471,7 +509,8 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
       $wrapperDir = Split-Path -Parent $wrapperPath
       if (-not (Test-Path -LiteralPath $wrapperDir)) { $null = New-Item -ItemType Directory -Force -Path $wrapperDir }
       [IO.File]::WriteAllText($wrapperPath, (Get-KriyaNativeStartupVbs $runCmd), (Get-KriyaVbsEncoding))
-      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $taskCmd 2>&1
+      $trArg = Format-WinNativeArg $taskCmd
+      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $trArg 2>&1
       if ($LASTEXITCODE -eq 0) { $schtasksOk = $true } else { $schtasksErr = ($out | Out-String).Trim() }
     } catch {
       $schtasksErr = $_.Exception.Message
@@ -618,7 +657,7 @@ function Wait-KriyaHealthz([string]$bindAddr, [int]$portN, [int]$maxTries = 30) 
   for ($i = 0; $i -lt $maxTries; $i++) {
     try {
       $resp = Invoke-RestMethod -UseBasicParsing -Uri $url -TimeoutSec 2 -ErrorAction Stop
-      if ($resp -and $resp.ok -eq $true) { return $resp }
+      if ($resp -and $resp.PSObject.Properties['ok'] -and $resp.ok -eq $true) { return $resp }
     } catch {}
     Start-Sleep -Milliseconds 400
   }
@@ -678,7 +717,7 @@ function Open-KriyaAppWindow([string]$url, [string]$instDir) {
         '--no-default-browser-check',
         '--new-window'
       )
-      Start-Process -FilePath $browser -ArgumentList $argsList
+      Start-Process -FilePath $browser -ArgumentList (Quote-WinArgs $argsList)
       return
     }
   }
@@ -828,7 +867,7 @@ function Invoke-KriyaNative {
   if ($Name -cnotmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die "invalid -Name '$Name' (a-z, 0-9, -, up to 31 chars)" }
   if ($Port -lt 1024 -or $Port -gt 65000) { Die "invalid -Port '$Port' (must be 1024..65000)" }
 
-  $dataBase = if ($Data) { [IO.Path]::GetFullPath($Data) } else { Join-Path (Get-KriyaHomeDir) 'Kriya' }
+  $dataBase = Trim-KriyaPathSep $(if ($Data) { [IO.Path]::GetFullPath($Data) } else { Join-Path (Get-KriyaHomeDir) 'Kriya' })
   $instDir = Join-Path $dataBase $Name
   $envFile = Join-Path $instDir 'kriya-one.env'
   $oldEnv = Read-NativeEnvFile $envFile
@@ -896,6 +935,7 @@ function Invoke-KriyaNative {
       if ($Memory) { $nodeArgs += @('--memory', $Memory) }
       if ($TasksMax -gt 0) { $nodeArgs += @('--tasks-max', "$TasksMax") }
       foreach ($s in $effectiveShares) { $nodeArgs += @('--share', $s) }
+      $nodeArgs = Quote-WinArgs $nodeArgs
 
       $backoffSec = 2
       try {
@@ -973,6 +1013,7 @@ function Invoke-KriyaNative {
       if ($Memory) { $supArgs += @('-Memory', $Memory) }
       if ($TasksMax -gt 0) { $supArgs += @('-TasksMax', "$TasksMax") }
       foreach ($s in $effectiveShares) { $supArgs += @('-Share', $s) }
+      $supArgs = Quote-WinArgs $supArgs
 
       if (-not (Test-Path -LiteralPath $instDir)) { $null = New-Item -ItemType Directory -Force -Path $instDir }
       $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $instDir @hide -PassThru
