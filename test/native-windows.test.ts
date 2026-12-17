@@ -710,7 +710,7 @@ describe('0.5.6 Windows spaces-in-username quoting & PowerShell 5.1 StrictMode g
   });
 
   test('kriya-native.ps1 install + start + supervise + stop succeed when -Data, -AppRoot, and -Share contain spaces (Ashok Kumar PC)', { skip: !PS_BIN && 'no PowerShell here', timeout: 120_000 }, async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-spaces-'));
+    const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-spaces-')));
     const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
     const dataDir = path.join(userRoot, 'Kriya');
     const appRoot = path.join(userRoot, 'AppData', 'Local', 'Kriya', 'One', 'app');
@@ -838,11 +838,12 @@ exit 0
       assert.equal(startRes.status, 0, `start failed:\n${startRes.stdout}\n${startRes.stderr}`);
       assert.ok(fs.existsSync(markerFile), 'supervised native-start.mjs must have run and written marker');
       const startedArgv = JSON.parse(fs.readFileSync(markerFile, 'utf8')) as string[];
-      assert.equal(startedArgv[1], path.join(appRoot, 'scripts', 'native-start.mjs'), 'node must receive intact space-containing script path');
+      const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+      assert.equal(norm(startedArgv[1]!), norm(path.join(appRoot, 'scripts', 'native-start.mjs')), 'node must receive intact space-containing script path');
       const dataIdx = startedArgv.indexOf('--data');
-      assert.equal(startedArgv[dataIdx + 1], dataDir, 'node must receive intact space-containing --data path');
+      assert.equal(norm(startedArgv[dataIdx + 1]!), norm(dataDir), 'node must receive intact space-containing --data path');
       const shareIdx = startedArgv.indexOf('--share');
-      assert.equal(startedArgv[shareIdx + 1], shareSpec, 'node must receive intact space-containing --share spec');
+      assert.equal(norm(startedArgv[shareIdx + 1]!), norm(shareSpec), 'node must receive intact space-containing --share spec');
 
       const stopRes = runPs(['stop', '-Name', 'assistant', '-Data', dataDir, '-AppRoot', appRoot, '-Port', String(port)]);
       assert.equal(stopRes.status, 0, `stop failed:\n${stopRes.stdout}\n${stopRes.stderr}`);
@@ -858,7 +859,7 @@ exit 0
   });
 
   test('install-app.ps1 StrictMode: missing uninstall registry key, empty BUILD_ID & missing latest.json version fail cleanly without null-property crashes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-strict-'));
+    const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-strict-')));
     const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
     const localAppData = path.join(userRoot, 'AppData', 'Local');
     const defaultAppDir = path.join(localAppData, 'Kriya', 'One');
