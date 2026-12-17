@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Install
+
+- **Node.js, Python and Git available by default on every native install** (NAT-TOOLS2): a user who asks the assistant
+  to run a script or process a file (such as cropping a PDF) no longer has to open Settings → Programming tools first.
+  Bundled Node.js/npm/npx stays included in the installer (zero extra installer size); on first start, Kriya
+  automatically downloads and SHA-256-verifies Python (`uv` 0.13.15 + standalone CPython, ~40–43 MB) and, whenever no
+  system/Homebrew/Apple CLT Git is present, a portable Git (`desktop/dugite-native` 2.56.1 on macOS ~61–64 MB and Linux
+  ~24–64 MB; Git for Windows MinGit 2.56.1 on Windows ~36–38 MB — no 1 GB Apple Command Line Tools download needed on
+  macOS) in the background with live progress (`NAT-PROG1`). Offline first starts retry automatically in the background
+  with the Settings / `programming_tools` offer as fallback; Kriya-managed copies stay removable in Settings.
+  Installer size change: **0 MB**.
+
 ## 0.5.3 (2026-12-15)
 
 ### Install

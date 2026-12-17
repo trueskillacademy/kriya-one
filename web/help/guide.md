@@ -670,18 +670,21 @@ restart**, **Shared folders**, **Backup**).
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
   kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). Running the one-line
   installer again also updates (see [getkriya.in](https://getkriya.in)).
-- **Programming tools** (Advanced: System & diagnostics → **Programming tools**): shows which coding runtimes the
-  assistant and its workers can use inside the safety fence, where each came from, and lets you install or remove
+- **Programming tools** (Advanced: System & diagnostics → **Programming tools**): Node.js, Python and Git are all
+  available by default on every install so your assistant and its workers can run scripts and install packages inside
+  the safety fence without extra setup. This card shows where each tool came from and lets you remove or reinstall
   Kriya's copies:
-  - **Node.js (`node`, `npm`, `npx`)** is already bundled with Kriya (no download, no admin). If you already have the
-    same or a newer Node.js installed, Kriya keeps yours first; npm's cache and global folder stay inside your Kriya
-    data folder so `~/.npm` is untouched.
-  - **Python (`python3`, `python`, `uv`)** is installed on demand when first needed ("This needs Python, install it?
-    ~40 MB"): Kriya downloads checksum-verified `uv` and the latest standalone Python into your Kriya data folder and
-    uses `uv venv` / `uv pip` per project. Click **Remove** anytime to delete Kriya's copy.
-  - **Git**: on a Mac without Apple's Command Line Tools, Kriya offers it once with a plain ~1 GB explanation and never
-    triggers Apple's installer silently. On Windows, Kriya offers checksum-verified portable MinGit (~35 MB) into your
-    Kriya data folder, removable anytime.
+  - **Node.js (`node`, `npm`, `npx`)** is bundled with Kriya (no download, no admin). If you already have the same or a
+    newer Node.js installed, Kriya keeps yours first; npm's cache and global folder stay inside your Kriya data folder
+    so `~/.npm` is untouched.
+  - **Python (`python3`, `python`, `uv`)** is installed automatically in the background on first start (~40 MB, live
+    progress in the top bar): Kriya downloads checksum-verified `uv` and the latest standalone Python into your Kriya
+    data folder so workers can use `uv venv` and `uv pip install` per project. If you are offline on first start, Kriya
+    retries in the background (or you can click **Install** here). Click **Remove** anytime to delete Kriya's copy.
+  - **Git** is available by default on macOS, Windows and Linux: if you already have Git (Homebrew, Apple Command Line
+    Tools or system Git), Kriya keeps yours first. Otherwise Kriya automatically installs a checksum-verified portable
+    Git in the background on first start (~24–64 MB on macOS/Linux, ~36–38 MB MinGit on Windows) — no 1 GB Apple Command
+    Line Tools download or admin rights required. Click **Remove** anytime to delete Kriya's copy.
   - **Not bundled (Swift/Xcode, Java, C/C++ compilers)**: Kriya doesn't install these; the card and the assistant link
     the official installers.
 - **Backup**: **Download a backup** (your assistant's settings, skills, memory and instructions; never passwords,
