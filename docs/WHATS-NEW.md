@@ -11,6 +11,15 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.6 (2026-12-17)
+
+> Fixes Windows installs and startup when your Windows username contains spaces (such as `C:\Users\First Last`), and fixes fresh-PC PowerShell 5.1 one-line installs.
+
+### Install
+
+- **Windows usernames with spaces work cleanly**: fixed Windows PowerShell 5.1 argument quoting in the native launcher, logon Scheduled Task registration, system tray helper, and Windows `.cmd` CLI wrappers so folders with spaces in your Windows profile path start and run reliably.
+- **Fresh-PC Windows one-line installer fix**: guarded missing uninstall registry entries, empty build files, and manifest reads under PowerShell 5.1 strict mode so fresh Windows installs no longer fail before downloading Setup.
+
 ## 0.5.5 (2026-12-17)
 
 > Node.js, Python and Git bundled in every installer (using yours when already installed), slim "Shell + image + web" worker toolsets with `kriya-tool`, full-screen Chat and Canvas with clicker scrolling, and a speech language picker.

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.5.6 (2026-12-17)
+
+Windows hotfix for user profiles with spaces in their username and fresh-PC PowerShell 5.1 installs.
+
+### Install
+
+- **Windows usernames with spaces (`C:\Users\First Last\...`) work reliably across every launcher**: fixed Windows
+  PowerShell 5.1 unquoted `Start-Process -ArgumentList` splitting in `deploy/one/kriya-native.ps1` (`supervise`, `start`,
+  `open`, background browser check) and `deploy/one/kriya-tray.ps1`, added Win32 `Quote-WinArg` / `Quote-WinArgs` quoting
+  (handling spaces, quotes, and trailing backslashes) plus `Format-WinNativeArg` for `schtasks.exe /Create /TR` so logon
+  tasks no longer fail with `ERROR: Invalid argument/option` on spaces in the user profile path. Also fixed `cmd.exe /d /s /c`
+  outer quoting when spawning `.cmd`/`.bat` CLI shims (`claude.cmd`, `codex.cmd`, `npm.cmd`, `firebase.cmd`) inside
+  space-containing user directories.
+- **Fresh Windows PC `install-app.ps1` StrictMode fix**: synced the PowerShell 5.1 `Set-StrictMode` null-property guards
+  into `deploy/one/install-app.ps1` (and `deploy/one/install.ps1`) so missing uninstall registry keys (`InstallLocation`),
+  empty `BUILD_ID` / `current.txt` files, and incomplete `latest.json` manifests never crash fresh installs.
+
 ## 0.5.5 (2026-12-17)
 
 Combined 0.5.4 + 0.5.5 release.

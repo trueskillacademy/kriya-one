@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.5](https://img.shields.io/badge/version-0.5.5-informational)](CHANGELOG.md)
+[![Version 0.5.6](https://img.shields.io/badge/version-0.5.6-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,14 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.5
+## What's new in 0.5.6
 
-- **Node.js, Python and Git bundled in every installer**: macOS, Windows and Linux installers now include checksum-verified Node.js, Python (with `uv`) and portable Git, so coding tasks work out of the box with zero first-start downloads and no 1 GB Apple Command Line Tools prompt.
-- **Your tools stay untouched (presence decides)**: if your computer already has a real `node`, `python3` or `git`, Kriya uses yours and never puts its bundled copy on `PATH`; workers keep packages inside project virtual environments and Kriya's own cache so system Python and `~/.npm` stay clean.
-- **Programming tools card**: Settings → System → **Programming tools** and Setup show which runtime is active and link official installers for non-bundled toolchains (Swift/Xcode, Java, C/C++ compilers).
-- **Worker toolset presets (Full, Shell + image + web, Custom…)**: pick a slim shell-first toolset per engine or per worker on Claude Code, Pi and Qwen Code (including joined machines) with automatic model vision detection; applies to workers only while the assistant keeps all its tools.
-- **`kriya-tool` shell helper**: slim-toolset workers can call Kriya's relayed tools and report progress or finish straight from the shell, backed by scoped per-worker tokens.
-- **Pi context and vision probing**: Pi open-source engines automatically read the model endpoint's context window and vision support.
-- **Soft shell-first steering for Codex, Antigravity and OpenCode**: opt-in per-engine tick-box and per-worker option for engines without hard tool restriction, shown separately on the worker card.
+- **Windows usernames with spaces work cleanly**: fixed Windows PowerShell 5.1 argument quoting in the native launcher, logon Scheduled Task registration, system tray helper, and Windows `.cmd` CLI wrappers so folders with spaces in your Windows profile path start and run reliably.
+- **Fresh-PC Windows one-line installer fix**: guarded missing uninstall registry entries, empty build files, and manifest reads under PowerShell 5.1 strict mode so fresh Windows installs no longer fail before downloading Setup.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.5 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.5) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.6 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.6) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
