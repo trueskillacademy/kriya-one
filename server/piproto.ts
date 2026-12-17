@@ -18,8 +18,9 @@ import { ESSENTIALS, piToolNames, piToolsArg, slim, type Resolved } from './tool
 //   <dir>/mcp.json     upa (HTTP, Authorization "Bearer ${UPA_TOKEN}") and the worker's tools (gortex's code-graph
 //                      among them), each with exposure "direct": declared to the model as mcp__<server>__<tool>.
 //   PI_OFFLINE=1  no pi.dev version check or model catalog fetch.
-// NAT-SHELL1 (0.5.4, toolset.ts): a non-full toolset adds `--tools bash[,read],mcp__upa__progress,…` (an entry starting
-// mcp__ filters MCP tools too: docs/cli.md#mcp-tools), `-ns` (no skills) and `-nc` (no AGENTS.md / CLAUDE.md); the
+// NAT-SHELL1 (0.5.4/0.5.5, toolset.ts): a non-full toolset adds `--tools bash[,read],mcp__upa__progress,…` (an entry
+// starting mcp__ filters MCP tools too: docs/cli.md#mcp-tools; Pi 1.8.0 has no built-in web search/fetch tool, so the
+// `shell-web` preset gives bash + read when vision is on), `-ns` (no skills) and `-nc` (no AGENTS.md / CLAUDE.md); the
 // files carry it as well (settings.json defaultTools; mcp.json only upa, exposure "hidden" with its essentials
 // "direct" in toolExposure: docs/mcp.md#control-tool-exposure), which is all Kriya Host's Pi gets (its argv is Go's).
 // The model's `input` is ["text","image"] when the service's probe says it sees images, else ["text"] (Pi's default).

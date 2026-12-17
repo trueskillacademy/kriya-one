@@ -63,23 +63,23 @@ after(async () => {
 });
 
 test('NAT-SHELL1: spawnWorker stores toolset, computes toolsShown for the card, and inherits per-engine default', () => {
-  // Explicit shell on built-in Claude (vision=true → Bash + Read).
+  // Explicit legacy "shell" on built-in Claude (vision=true → Bash + Read + WebSearch + WebFetch) migrates to "shell-web".
   const r1 = workers.spawnWorker({ name: 'sh-claude', task: 'Run a build', harness: 'claude', toolset: 'shell', folder: path.join(HOME, 'ws', 'sh-claude') }) as any;
-  assert.equal(r1.toolset, 'shell');
+  assert.equal(r1.toolset, 'shell-web');
   const v1 = workers.workerView(workers.getWorker(r1.worker_id)) as any;
-  assert.equal(v1.toolset, 'shell');
-  assert.equal(v1.toolsShown, 'shell only: shell (Bash), image viewer (Read) + Kriya: progress, finish, ask_master');
+  assert.equal(v1.toolset, 'shell-web');
+  assert.equal(v1.toolsShown, 'shell + image + web: shell (Bash), image viewer (Read), web (WebSearch, WebFetch) + Kriya: progress, finish, ask_master');
   assert.equal(v1.toolsetNote, undefined);
 
   // Per-engine default on Claude Code (even when Claude Code is the master's own engine!).
-  reg.setSettings({ engineDefaults: { claude: { toolset: 'shell' } } });
+  reg.setSettings({ engineDefaults: { claude: { toolset: 'shell-web' } } });
   const r2 = workers.spawnWorker({ name: 'sh-def', task: 'Run tests', harness: 'claude', folder: path.join(HOME, 'ws', 'sh-def') }) as any;
-  assert.equal(r2.toolset, 'shell');
+  assert.equal(r2.toolset, 'shell-web');
   const v2 = workers.workerView(workers.getWorker(r2.worker_id)) as any;
-  assert.equal(v2.toolset, 'shell');
-  assert.match(v2.toolsShown, /^shell only: shell \(Bash\), image viewer \(Read\)/);
+  assert.equal(v2.toolset, 'shell-web');
+  assert.match(v2.toolsShown, /^shell \+ image \+ web: shell \(Bash\), image viewer \(Read\), web \(WebSearch, WebFetch\)/);
 
-  // Explicit toolset: 'full' overrides the engine's 'shell' default.
+  // Explicit toolset: 'full' overrides the engine's 'shell-web' default.
   const r3 = workers.spawnWorker({ name: 'full-ov', task: 'Normal work', harness: 'claude', toolset: 'full', folder: path.join(HOME, 'ws', 'full-ov') }) as any;
   assert.equal(r3.toolset, undefined);
   const v3 = workers.workerView(workers.getWorker(r3.worker_id)) as any;
@@ -88,7 +88,7 @@ test('NAT-SHELL1: spawnWorker stores toolset, computes toolsShown for the card, 
   reg.setSettings({ engineDefaults: { claude: null } });
 
   // Unsupported harness (Codex): falls back to full and surfaces "shell toolset not supported" on view + return.
-  const r4 = workers.spawnWorker({ name: 'sh-codex', task: 'Refactor module', harness: 'codex', toolset: 'shell', folder: path.join(HOME, 'ws', 'sh-codex') }) as any;
+  const r4 = workers.spawnWorker({ name: 'sh-codex', task: 'Refactor module', harness: 'codex', toolset: 'shell-web', folder: path.join(HOME, 'ws', 'sh-codex') }) as any;
   assert.match(r4.toolset_note, /shell toolset not supported on Codex/);
   const v4 = workers.workerView(workers.getWorker(r4.worker_id)) as any;
   assert.match(v4.toolsShown, /^full \(shell toolset not supported on Codex/);
@@ -99,28 +99,29 @@ test('NAT-SHELL1: spawnWorker stores toolset, computes toolsShown for the card, 
 });
 
 test('NAT-SHELL1: OSS engine toolset & model vision (text-only vs vision) flow to worker and card', () => {
-  const eText = oss.create({ harness: 'claude', model: textLlm.id, toolset: 'shell', name: 'Claude · Text (shell)' });
-  const eVis = oss.create({ harness: 'claude', model: visionLlm.id, toolset: 'shell', name: 'Claude · Vision (shell)' });
+  const eText = oss.create({ harness: 'claude', model: textLlm.id, toolset: 'shell-web', name: 'Claude · Text (shell-web)' });
+  const eVis = oss.create({ harness: 'claude', model: visionLlm.id, toolset: 'shell', name: 'Claude · Vision (shell legacy)' });
 
   const rt = workers.spawnWorker({ name: 'oss-text', task: 'Count lines', engine: eText.id, folder: path.join(HOME, 'ws', 'oss-text') }) as any;
   const vt = workers.workerView(workers.getWorker(rt.worker_id)) as any;
-  assert.equal(vt.toolset, 'shell');
-  assert.match(vt.toolsShown, /^shell only: shell \(Bash\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
+  assert.equal(vt.toolset, 'shell-web');
+  assert.match(vt.toolsShown, /^shell \+ image \+ web: shell \(Bash\), web \(WebSearch, WebFetch\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
   assert.equal(vt.tools.includes('code-graph'), false, 'slim toolset does not auto-attach code-graph');
 
   const rv = workers.spawnWorker({ name: 'oss-vis', task: 'Inspect chart', engine: eVis.id, folder: path.join(HOME, 'ws', 'oss-vis') }) as any;
   const vv = workers.workerView(workers.getWorker(rv.worker_id)) as any;
-  assert.equal(vv.toolsShown, 'shell only: shell (Bash), image viewer (Read) + Kriya: progress, finish, ask_master');
+  assert.equal(vv.toolset, 'shell-web');
+  assert.equal(vv.toolsShown, 'shell + image + web: shell (Bash), image viewer (Read), web (WebSearch, WebFetch) + Kriya: progress, finish, ask_master');
 });
 
 test('NAT-SHELL1: workerRules appends shellRulesLine only when slim; upa MCP restricts slim workers to essentials', async () => {
-  const shV = ts.resolveToolset('shell', 'claude', true);
+  const shV = ts.resolveToolset('shell-web', 'claude', true);
   const full = ts.resolveToolset('full', 'claude', true);
-  assert.match(workers.workerRules([], shV), /Toolset: shell only\. You have a shell and one tool that views images/);
+  assert.match(workers.workerRules([], shV), /Toolset: shell \+ image \+ web\. You have a shell, one tool that views images, and web search\/fetch/);
   assert.match(workers.workerRules([], shV), /kriya-tool list/);
   assert.doesNotMatch(workers.workerRules([], shV), /code-graph\.search_symbols/, 'no code-graph hint without code-graph tool');
   assert.match(workers.workerRules(['code-graph'], shV), /code-graph\.search_symbols/, 'code-graph hint included when worker has code-graph');
-  assert.doesNotMatch(workers.workerRules([], full), /Toolset: shell only/);
+  assert.doesNotMatch(workers.workerRules([], full), /Toolset: shell/);
 
   const shW = workers.spawnWorker({ name: 'mcp-slim', task: 'Check MCP', harness: 'claude', toolset: 'shell', folder: path.join(HOME, 'ws', 'mcp-slim') }) as any;
   const fullW = workers.spawnWorker({ name: 'mcp-full', task: 'Check MCP full', harness: 'claude', folder: path.join(HOME, 'ws', 'mcp-full') }) as any;

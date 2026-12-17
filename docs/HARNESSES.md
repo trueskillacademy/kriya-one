@@ -336,30 +336,33 @@ with the service tokens and reaches only the harness's environment (`KRIYA_ENGIN
   writes that `contextWindow` into Pi's `models.json` instead of the `131072` fallback (both inside Kriya One and on
   machines joined with Kriya Host).
 
-## Shell-only toolset
+## Worker toolset
 
-A worker's **toolset** (`server/toolset.ts`, NAT-SHELL1) controls which tools its model is declared:
+A worker's **toolset** (`server/toolset.ts`, NAT-SHELL1) controls which tools its model is declared (applies to workers
+only; the assistant keeps all its tools):
 
 - `full` (default): what every harness gives today.
-- `shell`: only a shell tool, **one image-viewing tool when the model sees images** (from the service's probed
-  capabilities — `architecture.input_modalities`, `supports_vision`, or Ollama `/api/show` `capabilities`; unknown or
-  text-only models get no image viewer), and Kriya's worker essentials (`progress`, `finish`, `ask_master`). File, web,
-  skill, subagent and other MCP tools are reached through the shell or left out.
-- Custom list: any subset of Kriya's generic tool names (`shell`, `image`, `read`, `edit`, `write`, `search`, `web`),
+- `shell-web` (**Shell + image + web**; legacy `"shell"` resolves here): a shell tool, **one image-viewing tool when
+  the model sees images** (from the service's probed capabilities — `architecture.input_modalities`, `supports_vision`,
+  or Ollama `/api/show` `capabilities`; unknown or text-only models get no image viewer), **web search + fetch** where
+  the harness provides them, and Kriya's worker essentials (`progress`, `finish`, `ask_master`). File, skill, subagent
+  and other MCP tools are reached through the shell or left out.
+- Custom…: any subset of Kriya's generic tool names (`shell`, `image`, `read`, `edit`, `write`, `search`, `web`),
   mapped to each harness's own tool names, plus the essentials.
 
 Set it **per engine** in **Settings → Assistant → Engines** (signed-in engines and open-source engines) and **per
-worker** with `spawn_worker({…, toolset: "shell"})` or `spawn_host_worker({…, toolset: "shell"})` (a worker's own
-`toolset` overrides the engine's). It is stored on the worker and shown on its card as **Tools the model got**.
+worker** with `spawn_worker({…, toolset: "shell-web"})` or `spawn_host_worker({…, toolset: "shell-web"})` (legacy
+`toolset: "shell"` is accepted and resolves to `"shell-web"`; a worker's own `toolset` overrides the engine's). It is
+stored on the worker and shown on its card as **Tools the model got**.
 
-| Harness | Support | How Kriya applies a non-full toolset |
+| Harness | Support | How Kriya applies `shell-web` (Shell + image + web) |
 |---|---|---|
-| **Claude Code** (`claude`, `local`) | Supported | `--tools "Bash,Read"` (`Read` only when vision is on; else `"Bash"`), `--strict-mcp-config` with only `upa` (no other MCP servers, no `--plugin-dir`), slim `permissions.allow`, and env `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1`, `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. Never `--bare` (which drops OAuth sign-in). |
-| **Pi** (`pi`) | Supported | `--tools bash[,read],mcp__upa__progress,mcp__upa__finish,mcp__upa__ask_master` with `-ns -nc` (keep `-na`), `settings.json` `defaultTools`, `mcp.json` with only `upa` (`exposure: "hidden"`, `toolExposure` direct for the three essentials), and `models.json` `input: ["text", "image"]` only when vision is on. |
-| **Qwen Code** (`qwen`) | Supported | `settings.json` `tools.core: ["run_shell_command"[, "read_file"]]` and only `upa` in `mcpServers` with `includeTools: ["progress", "finish", "ask_master"]`. |
-| **Codex** (`codex`) | Not supported | No CLI tool allow-list: shows `shell toolset not supported on Codex: it runs with its full tools` and falls back to full. |
-| **Antigravity** (`agy`) | Not supported | No CLI tool allow-list: shows `shell toolset not supported on Antigravity: it runs with its full tools` and falls back to full. |
-| **OpenCode** (`opencode`) | Not supported | No CLI tool allow-list for `run`: shows `shell toolset not supported on OpenCode: it runs with its full tools` and falls back to full. |
+| **Claude Code** (`claude`, `local`) | Supported | `--tools "Bash,Read,WebSearch,WebFetch"` (`Read` only when vision is on; else `"Bash,WebSearch,WebFetch"`), `--strict-mcp-config` with only `upa` (no other MCP servers, no `--plugin-dir`), slim `permissions.allow`, and env `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1`, `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. Never `--bare` (which drops OAuth sign-in). |
+| **Pi** (`pi`) | Supported (no built-in web tool) | `--tools bash[,read],mcp__upa__progress,mcp__upa__finish,mcp__upa__ask_master` with `-ns -nc` (keep `-na`), `settings.json` `defaultTools`, `mcp.json` with only `upa` (`exposure: "hidden"`, `toolExposure` direct for the three essentials), and `models.json` `input: ["text", "image"]` only when vision is on. Pi 1.8.0 has no built-in web search/fetch tool; workers use shell commands for web and the card/UI states this plainly. |
+| **Qwen Code** (`qwen`) | Supported | `settings.json` `tools.core: ["run_shell_command"[, "read_file"], "web_search", "web_fetch"]` and only `upa` in `mcpServers` with `includeTools: ["progress", "finish", "ask_master"]`. |
+| **Codex** (`codex`) | Not supported (opt-in soft steering) | No CLI tool allow-list: shows `shell toolset not supported on Codex: it runs with its full tools` and falls back to full. Optional NAT-SHELL2 soft steering tick-box prefers shell + reading images + web via system instruction. |
+| **Antigravity** (`agy`) | Not supported (opt-in soft steering) | No CLI tool allow-list: shows `shell toolset not supported on Antigravity: it runs with its full tools` and falls back to full. Optional NAT-SHELL2 soft steering tick-box prefers shell + reading images + web via system instruction. |
+| **OpenCode** (`opencode`) | Not supported (opt-in soft steering) | No CLI tool allow-list for `run`: shows `shell toolset not supported on OpenCode: it runs with its full tools` and falls back to full. Optional NAT-SHELL2 soft steering tick-box prefers shell + reading images + web via system instruction. |
 
 On a non-full toolset, Kriya's own `upa` MCP server (`server/mcp.ts`, `server/verbs.ts`, and `/hw/mcp` for host
 workers) lists and allows only `progress`, `finish`, and `ask_master`, and the worker's standing rules add the

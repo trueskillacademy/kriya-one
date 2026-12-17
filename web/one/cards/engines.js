@@ -38,7 +38,12 @@ const opened = new Set();
 // Antigravity's model ids carry their own effort (gemini-4-hydrogen-low): the Effort box is the model's then.
 const ownEffort = (m) => (/-(low|medium|high|xhigh|max)$/i.exec(m) ?? /\((low|medium|high|xhigh|max)\)$/i.exec(m))?.[1]?.toLowerCase() ?? null;
 const UNSUPPORTED_TOOLSET = new Set(['codex', 'agy']);
-const toolsetLabel = (t) => (!t || t === 'full' ? 'full' : t === 'shell' ? 'shell' : Array.isArray(t) ? t.join(', ') : String(t));
+const isToolsetPreset = (t) => t === 'shell-web' || t === 'shell';
+const toolsetLabel = (t) => (!t || t === 'full' ? 'full' : isToolsetPreset(t) ? 'shell + image + web' : Array.isArray(t) ? t.join(', ') : String(t));
+const customToolset = (s) => {
+  const items = String(s ?? '').trim().split(/[\s,]+/).filter(Boolean);
+  return items.length ? items : '';
+};
 
 export function enginesCard() {
   const E = S.engine;
@@ -151,18 +156,19 @@ export function enginesCard() {
     return { $model, $custom, $effort, $note, model: () => $custom?.value.trim() || $model.value };
   };
 
-  /** NAT-SHELL1/2: worker toolset selector (Full | Shell only | Custom list) + soft shell-first tick-box for unsupported engines. */
+  /** NAT-SHELL1/2: worker toolset selector (Full | Shell + image + web | Custom…) + soft steering tick-box for unsupported engines. */
   const toolsetControl = (e, cur, curSoft) => {
-    const initMode = Array.isArray(cur) ? 'custom' : cur === 'shell' ? 'shell' : 'full';
+    const initMode = Array.isArray(cur) ? 'custom' : isToolsetPreset(cur) ? 'shell-web' : 'full';
     const canSoft = UNSUPPORTED_TOOLSET.has(e.id);
     const $sel = h('select', { name: `worker-${e.id}-toolset`, 'aria-label': 'Worker toolset', 'data-toolset': e.id },
       h('option', { value: 'full', selected: initMode === 'full' }, 'Full (default)'),
-      h('option', { value: 'shell', selected: initMode === 'shell' }, 'Shell only'),
-      h('option', { value: 'custom', selected: initMode === 'custom' }, 'Custom list…'));
+      h('option', { value: 'shell-web', selected: initMode === 'shell-web' }, 'Shell + image + web'),
+      h('option', { value: 'custom', selected: initMode === 'custom' }, 'Custom…'));
     const $custom = h('input', { name: `worker-${e.id}-toolset-custom`, value: Array.isArray(cur) ? cur.join(', ') : '', placeholder: 'shell, image, read, edit, write, search, web', 'aria-label': 'Custom tools list', autocomplete: 'off', style: initMode === 'custom' ? '' : 'display:none' });
+    const $scope = h('span', { class: 'muted small', style: 'display:block;margin-top:4px', 'data-toolset-scope': e.id }, 'Applies to workers only; the assistant keeps all its tools.');
     const $note = h('span', { class: 'small', style: 'color:var(--ts-warning);display:none', 'data-toolset-note': e.id });
-    const $soft = canSoft ? h('input', { type: 'checkbox', name: `worker-${e.id}-shell-soft`, 'data-shell-soft': e.id, checked: !!curSoft }) : null;
-    const $softRow = $soft ? h('label', { class: 'row small', style: 'gap:6px;margin-top:6px;font-weight:400' }, $soft, 'Prefer shell + read-image only (soft steering via system instruction)') : null;
+    const $soft = canSoft ? h('input', { type: 'checkbox', name: `worker-${e.id}-shell-soft`, 'data-shell-soft': e.id, checked: !!curSoft, style: 'width:auto;margin-top:2px;flex:none' }) : null;
+    const $softRow = $soft ? h('label', { class: 'small', style: 'display:flex;align-items:flex-start;gap:8px;margin-top:6px;font-weight:400' }, $soft, h('span', {}, 'Prefer shell + reading images + web (soft steering via system instruction)')) : null;
     const sync = () => {
       $custom.style.display = $sel.value === 'custom' ? '' : 'none';
       const unsupported = $sel.value !== 'full' && canSoft;
@@ -172,11 +178,11 @@ export function enginesCard() {
     $sel.addEventListener('change', sync);
     sync();
     return {
-      $el: h('div', {}, h('label', {}, 'Worker toolset', $sel, $custom, $note), $softRow),
+      $el: h('div', {}, h('label', {}, 'Worker toolset', $sel, $custom), $scope, $note, $softRow),
       $sel,
       $custom,
       $soft,
-      value: () => ($sel.value === 'custom' ? $custom.value.trim() : $sel.value),
+      value: () => ($sel.value === 'custom' ? customToolset($custom.value) : $sel.value),
       soft: () => !!$soft?.checked,
     };
   };

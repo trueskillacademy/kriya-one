@@ -87,22 +87,22 @@ test('NAT-PI1 + NAT-SHELL1: Pi and Qwen host worker files honour probed context,
   assert.deepEqual(mcp.upa.toolExposure, { progress: 'direct', finish: 'direct', ask_master: 'direct' });
   const settings = JSON.parse(fPi.find((x) => x.name === 'pi/settings.json')!.content);
   assert.deepEqual(settings.defaultTools, ['bash']);
-  assert.match(fPi.find((x) => x.name === 'pi/AGENTS.md')!.content, /Toolset: shell only\. You have a shell plus Kriya's progress, finish and ask_master/);
+  assert.match(fPi.find((x) => x.name === 'pi/AGENTS.md')!.content, /Toolset: shell \+ image \+ web\. You have a shell \(Pi has no built-in web tool; use the shell for web\) plus Kriya's progress, finish and ask_master/);
 
   // Vision on: input includes image, defaultTools includes read.
-  const shellVis = ts.resolveToolset('shell', 'pi', true);
+  const shellVis = ts.resolveToolset('shell-web', 'pi', true);
   const fPiV = engineFiles('pi', { ...W, endpoint: { ...ep, vision: true }, toolset: shellVis }, 'http://k/hw/mcp', '/g/gortex');
   assert.deepEqual(JSON.parse(fPiV.find((x) => x.name === 'pi/models.json')!.content).providers.kriya.models[0].input, ['text', 'image']);
   assert.deepEqual(JSON.parse(fPiV.find((x) => x.name === 'pi/settings.json')!.content).defaultTools, ['bash', 'read']);
 
-  // Qwen Code on shell: tools.core + includeTools + no code-graph + rules line.
-  const shellQ = ts.resolveToolset('shell', 'qwen', false);
+  // Qwen Code on shell-web: tools.core + includeTools + no code-graph + rules line.
+  const shellQ = ts.resolveToolset('shell-web', 'qwen', false);
   const fQ = engineFiles('qwen', { ...W, endpoint: ep, toolset: shellQ }, 'http://k/hw/mcp', '/g/gortex');
   const qs = JSON.parse(fQ.find((x) => x.name === 'qwen/settings.json')!.content);
-  assert.deepEqual(qs.tools, { core: ['run_shell_command'] });
+  assert.deepEqual(qs.tools, { core: ['run_shell_command', 'web_search', 'web_fetch'] });
   assert.deepEqual(Object.keys(qs.mcpServers), ['upa']);
   assert.deepEqual(qs.mcpServers.upa.includeTools, ['progress', 'finish', 'ask_master']);
-  assert.match(fQ.find((x) => x.name === 'qwen/QWEN.md')!.content, /Toolset: shell only/);
+  assert.match(fQ.find((x) => x.name === 'qwen/QWEN.md')!.content, /Toolset: shell \+ image \+ web/);
 });
 
 test('NAT-SHELL1: Claude host worker argv, slim env, settings allow, and view (toolsShown)', async () => {
@@ -142,21 +142,21 @@ test('NAT-SHELL1: Claude host worker argv, slim env, settings allow, and view (t
   assert.equal((hw.sessionEnv(base, '/tmp/state') as any).CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT, undefined);
   assert.match((hw.view(base) as any).toolsShown, /^full: Claude Code's own tools/);
 
-  // Shell on Anthropic Claude (vision=true): --tools Bash,Read, slim env, slim allow, rules line in system prompt.
+  // Shell-web (and legacy "shell") on Anthropic Claude (vision=true): --tools Bash,Read,WebSearch,WebFetch, slim env, slim allow, rules line in system prompt.
   const shClaude = { ...base, toolset: 'shell' as const };
   const shArgs = hw.claudeArgs(shClaude, '/tmp/state', false);
-  assert.equal(shArgs[shArgs.indexOf('--tools') + 1], 'Bash,Read');
+  assert.equal(shArgs[shArgs.indexOf('--tools') + 1], 'Bash,Read,WebSearch,WebFetch');
   assert.ok(!shArgs.includes('--bare'));
-  assert.match(shArgs[shArgs.indexOf('--append-system-prompt') + 1]!, /Toolset: shell only/);
+  assert.match(shArgs[shArgs.indexOf('--append-system-prompt') + 1]!, /Toolset: shell \+ image \+ web/);
   const shEnv = hw.sessionEnv(shClaude, '/tmp/state') as Record<string, string>;
   for (const [k, v] of Object.entries(ts.CLAUDE_SLIM_ENV)) assert.equal(shEnv[k], v, k);
-  assert.deepEqual(hw.settingsFor(shClaude).permissions.allow, ['Bash', 'Read', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
-  assert.equal((hw.view(shClaude) as any).toolsShown, 'shell only: shell (Bash), image viewer (Read) + Kriya: progress, finish, ask_master');
+  assert.deepEqual(hw.settingsFor(shClaude).permissions.allow, ['Bash', 'Read', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.equal((hw.view(shClaude) as any).toolsShown, 'shell + image + web: shell (Bash), image viewer (Read), web (WebSearch, WebFetch) + Kriya: progress, finish, ask_master');
 
-  // Shell on text-only endpoint Claude (vision=false): --tools Bash (no Read).
-  const shText = { ...base, toolset: 'shell' as const, endpoint: { url: 'http://192.0.2.20:8888', api: 'anthropic' as const, model: 'deepseek-v4.1', vision: false } };
+  // Shell-web on text-only endpoint Claude (vision=false): --tools Bash,WebSearch,WebFetch (no Read).
+  const shText = { ...base, toolset: 'shell-web' as const, endpoint: { url: 'http://192.0.2.20:8888', api: 'anthropic' as const, model: 'deepseek-v4.1', vision: false } };
   const shTextArgs = hw.claudeArgs(shText, '/tmp/state', false);
-  assert.equal(shTextArgs[shTextArgs.indexOf('--tools') + 1], 'Bash');
-  assert.deepEqual(hw.settingsFor(shText).permissions.allow, ['Bash', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
-  assert.match((hw.view(shText) as any).toolsShown, /^shell only: shell \(Bash\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
+  assert.equal(shTextArgs[shTextArgs.indexOf('--tools') + 1], 'Bash,WebSearch,WebFetch');
+  assert.deepEqual(hw.settingsFor(shText).permissions.allow, ['Bash', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.match((hw.view(shText) as any).toolsShown, /^shell \+ image \+ web: shell \(Bash\), web \(WebSearch, WebFetch\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
 });

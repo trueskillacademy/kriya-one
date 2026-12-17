@@ -2,7 +2,7 @@
 
 `kriya-tool` and `kriya` (`bin/kriya-cli/`) expose a Kriya One session's MCP tools and worker→master reporting channel as plain shell commands. They ship with Kriya One as cross-platform Node shims (Linux, macOS, Windows; no FUSE) and are added last on `PATH` for the master session, every worker, and local host workers.
 
-They exist primarily for **shell-only workers** (`toolset: "shell"`, NAT-SHELL1): instead of loading dozens of MCP tool schemas (~6–12k prompt tokens for code-graph alone) into the model's context up front, the model gets a shell plus a short prompt snippet (`shellToolsetPrompt`) and discovers or calls tools on demand.
+They exist primarily for **slim-toolset workers** (`toolset: "shell-web"`, legacy alias `"shell"`, NAT-SHELL1): instead of loading dozens of MCP tool schemas (~6–12k prompt tokens for code-graph alone) into the model's context up front, the model gets a shell (+ image reading for vision models + web search/fetch where supported) plus a short prompt snippet (`shellToolsetPrompt`) and discovers or calls Kriya tools on demand.
 
 ---
 
@@ -65,7 +65,7 @@ The CLI does **not** duplicate approval logic, role filtering, or guard checks. 
 
 - At server startup, `server/main.ts` calls `addCliToPath()` (`server/kriyatool.ts`), appending `bin/kriya-cli` **last** on `PATH` (preserving Windows `Path` casing and `;` delimiter) so user binaries are never shadowed.
 - The POSIX shims (`kriya`, `kriya-tool`) invoke `${KRIYA_NATIVE_NODE:-node} main.mjs …`; the Windows shims (`kriya.cmd`, `kriya-tool.cmd`) invoke `%KRIYA_NATIVE_NODE%` when set, else `node`.
-- **S13 token policy (`server/nativeguard.ts`, `server/engineguard.ts`)**: Ordinary guarded shells still scrub `UPA_TOKEN`. Only sessions with `spec.toolset === 'shell'` pass `shellToken: true` → `passSessionToken: true` on the `shell` guard plan, keeping **only** `UPA_TOKEN` while continuing to scrub `KRIYA_TOOL_TOKEN`, `KRIYA_ENGINE_KEY`, and all user secrets.
+- **S13 token policy (`server/nativeguard.ts`, `server/engineguard.ts`)**: Ordinary guarded shells still scrub `UPA_TOKEN`. Only sessions with a non-full (`slim(spec.toolset)`) toolset pass `shellToken: true` → `passSessionToken: true` on the `shell` guard plan, keeping **only** `UPA_TOKEN` while continuing to scrub `KRIYA_TOOL_TOKEN`, `KRIYA_ENGINE_KEY`, and all user secrets.
 - **Local host workers**: `codexhost.ts`, `agyhost.ts`, and `hostworkers.ts` (`startSession`) write `HW_TOKEN` and `KRIYA_MCP_URL` into the session's `0600` env file (read and removed at start). Remote machines joined via `kriya-host` do not bundle Node or `bin/kriya-cli` yet; they continue to use `/hw/mcp` directly unless `kriya-cli` is installed there.
 
 ---

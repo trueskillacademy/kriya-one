@@ -147,23 +147,23 @@ test('0.4.7: the model and effort per engine, validated and saved; a Local model
   assert.deepEqual(reg.settings().engineDefaults, {});
 });
 
-test('NAT-SHELL1: engineDefaults persists per-engine toolset (full | shell | custom) across restarts', () => {
+test('NAT-SHELL1: engineDefaults persists per-engine toolset (full | shell-web | custom) and migrates legacy "shell" across restarts', () => {
   assert.throws(() => reg.setSettings({ engineDefaults: { claude: { toolset: ['shell', 'bogus'] } } }), /unknown tool "bogus"/);
-  reg.setSettings({ engineDefaults: { claude: { toolset: 'shell' }, codex: { model: 'gpt-6.1-sol', effort: 'high', toolset: 'shell' }, local: { toolset: ['shell', 'edit'] } } });
-  assert.equal(reg.engineDefault('claude')?.toolset, 'shell');
+  reg.setSettings({ engineDefaults: { claude: { toolset: 'shell-web' }, codex: { model: 'gpt-6.1-sol', effort: 'high', toolset: 'shell' }, local: { toolset: ['shell', 'edit'] } } });
+  assert.equal(reg.engineDefault('claude')?.toolset, 'shell-web');
   assert.deepEqual(reg.engineDefault('local')?.toolset, ['shell', 'edit']);
-  assert.equal(reg.engineDefault('codex')?.toolset, 'shell');
+  assert.equal(reg.engineDefault('codex')?.toolset, 'shell-web', 'legacy "shell" migrates to "shell-web"');
   // Partial update of model/effort keeps toolset; partial update of toolset keeps model/effort.
   reg.setSettings({ engineDefaults: { codex: { model: 'gpt-6-luna' } } });
-  assert.equal(reg.engineDefault('codex')?.toolset, 'shell');
+  assert.equal(reg.engineDefault('codex')?.toolset, 'shell-web');
   assert.equal(reg.engineDefault('codex')?.model, 'gpt-6-luna');
   // Setting toolset back to 'full' clears it (and removes empty entry).
   reg.setSettings({ engineDefaults: { claude: { toolset: 'full' } } });
   assert.equal(reg.engineDefault('claude'), null);
-  // Persisted and reloaded after restart (bad value on disk dropped leniently).
-  files.set('engines.json', { ...(files.get('engines.json') as object), engineDefaults: { ...reg.settings().engineDefaults, agy: { model: '', effort: '', toolset: 'nonsense' } } });
+  // Persisted and reloaded after restart (legacy "shell" on disk migrates to "shell-web"; bad value dropped leniently).
+  files.set('engines.json', { ...(files.get('engines.json') as object), engineDefaults: { ...reg.settings().engineDefaults, codex: { model: 'gpt-6-luna', effort: 'high', toolset: 'shell' }, agy: { model: '', effort: '', toolset: 'nonsense' } } });
   reg.init({ read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n, d) => void files.set(n, d), models: () => [] });
-  assert.equal(reg.engineDefault('codex')?.toolset, 'shell');
+  assert.equal(reg.engineDefault('codex')?.toolset, 'shell-web');
   assert.deepEqual(reg.engineDefault('local')?.toolset, ['shell', 'edit']);
   assert.equal(reg.engineDefault('agy'), null);
   reg.setSettings({ engineDefaults: { codex: null, local: null } });

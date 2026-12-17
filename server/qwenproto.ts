@@ -23,8 +23,9 @@ import { ESSENTIALS, qwenToolNames, slim, type Resolved } from './toolset.ts';
 //   QWEN_HOME/QWEN.md   the worker's rules (its global context file; --append-system-prompt takes text, not a file).
 //   OPENAI_API_KEY      the endpoint's key, from KRIYA_ENGINE_KEY (env only).
 //   NAT-SHELL1 (toolset.ts): a non-full toolset is `tools.core` in settings.json (the core-tool allow-list, which
-//                       `argv.coreTools || settings.tools.core` reads; MCP tools aren't core tools) and only upa in
-//                       mcpServers with `includeTools` = its essentials. Settings only, so Kriya Host's Qwen gets it too.
+//                       `argv.coreTools || settings.tools.core` reads; `shell-web` allows `run_shell_command`,
+//                       `read_file` with vision, `web_search`, `web_fetch`; MCP tools aren't core tools) and only upa
+//                       in mcpServers with `includeTools` = its essentials. Settings only, so Kriya Host's Qwen gets it too.
 
 /** The pinned release (bump per Kriya One release; engineinstall.ts installs exactly this). */
 export const QWEN_VERSION = '0.29.4';
@@ -131,6 +132,8 @@ export function toolOf(tool: string, input: any): { name: string; summary: strin
       return { name: 'TodoWrite', summary: 'Planning steps' };
     case 'web_fetch':
       return { name: 'WebFetch', summary: `Fetch ${short(a.url ?? '', 100)}` };
+    case 'web_search':
+      return { name: 'WebSearch', summary: `Search ${short(a.query ?? '', 100)}` };
     case 'tool_search':
       return { name: 'ToolSearch', summary: `find tool: ${short(a.query, 60)}` };
     case 'tool_call':

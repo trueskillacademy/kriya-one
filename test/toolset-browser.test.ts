@@ -67,12 +67,29 @@ before(async () => {
   browser = await chromium.launch({ executablePath: CHROME });
   fs.mkdirSync(FOLDER, { recursive: true });
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
+  fs.mkdirSync(path.join(HOME, '.one'), { recursive: true });
   const at = new Date(Date.now() - 10 * 60_000).toISOString();
+  fs.writeFileSync(path.join(HOME, '.one', 'registry.json'), JSON.stringify({
+    version: 1,
+    services: [{
+      id: 't2-llm', kind: 'llm', label: 'T2 Local LLM', url: 'http://192.0.2.99:8000/v1', typed: 'http://192.0.2.99:8000/v1',
+      health_path: '/health', addedBy: 'user', addedAt: at, model: 't2-model', api: 'openai',
+      apis: { openai: true, anthropic: false, responses: false }, context: 131_072, vision: true, enabled: true, default: true,
+      lastCheck: { at, ok: true, ms: 5 },
+    }],
+  }));
+  fs.writeFileSync(path.join(HOME, '.one', 'oss-engines.json'), JSON.stringify({
+    version: 1,
+    engines: [
+      { id: 'pi·t2-llm', harness: 'pi', model: 't2-llm', name: '', toolset: 'shell', workers: true, createdAt: at },
+      { id: 'opencode·t2-llm', harness: 'opencode', model: 't2-llm', name: '', workers: true, createdAt: at },
+    ],
+  }));
   const mk = (id: string, name: string, extra: object) => ({ id, name, task: 'Run checks', approach: '', verification: '', folder: FOLDER, model: 'sonnet', effort: 'medium', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'ok', verification: 'ok', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0.01, createdAt: at, finishedAt: at, ...extra });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({
     sessions: {},
     workers: [
-      mk(WID_SHELL, 'shell-job', { toolset: 'shell', vision: true, toolsShown: 'shell only: shell (Bash), image viewer (Read) + Kriya: progress, finish, ask_master' }),
+      mk(WID_SHELL, 'shell-job', { toolset: 'shell-web', vision: true, toolsShown: 'shell + image + web: shell (Bash), image viewer (Read), web (WebSearch, WebFetch) + Kriya: progress, finish, ask_master' }),
       mk(WID_FULL, 'full-job', {}),
     ],
   }));
@@ -115,12 +132,12 @@ test('NAT-SHELL1 UI: worker card shows "Tools the model got"; Engines card saves
   const p = await signedIn();
   await p.waitForSelector('#messages', { state: 'attached' });
 
-  // 1. Worker card: shell worker shows exact "Tools the model got" line.
+  // 1. Worker card: shell-web worker shows exact "Tools the model got" line.
   await p.evaluate(([wid, mod]) => import(mod).then((m) => m.openWorker(wid)), [WID_SHELL, '/ui/app/workers.js']);
   await p.waitForSelector(`.wk-detail[data-id="${WID_SHELL}"] .wk-head .kv-row`);
   const shellRow = p.locator(`.wk-detail[data-id="${WID_SHELL}"] .wk-head .kv-row`, { hasText: 'Tools the model got' });
-  assert.equal(await shellRow.count(), 1, 'shell worker card has "Tools the model got" row');
-  assert.match(await shellRow.innerText(), /shell only: shell \(Bash\), image viewer \(Read\) \+ Kriya: progress, finish, ask_master/);
+  assert.equal(await shellRow.count(), 1, 'shell-web worker card has "Tools the model got" row');
+  assert.match(await shellRow.innerText(), /shell \+ image \+ web: shell \(Bash\), image viewer \(Read\), web \(WebSearch, WebFetch\) \+ Kriya: progress, finish, ask_master/);
 
   // Full worker also displays "Tools the model got".
   await p.evaluate(([wid, mod]) => import(mod).then((m) => m.openWorker(wid)), [WID_FULL, '/ui/app/workers.js']);
@@ -129,26 +146,46 @@ test('NAT-SHELL1 UI: worker card shows "Tools the model got"; Engines card saves
   assert.equal(await fullRow.count(), 1, 'full worker card has "Tools the model got" row');
   assert.match(await fullRow.innerText(), /full: Claude Code's own tools/);
 
-  // 2. Settings → Assistant → Engines (Advanced mode): set Claude Code worker toolset to "shell" and verify persistence.
+  // 2. Settings → Assistant → Engines (Advanced mode): verify 3 dropdown options, worker-only scope note, and persistence.
   await p.goto(`${BASE}/setup#settings/engines`);
   await p.waitForSelector('[data-engine-row="claude"]');
   await p.locator('[data-engine-row="claude"] [data-act="engine-open"]').click();
   await p.waitForSelector('select[data-toolset="claude"]');
-  await p.selectOption('select[data-toolset="claude"]', 'shell');
+  const opts = await p.locator('select[data-toolset="claude"] option').allInnerTexts();
+  assert.deepEqual(opts, ['Full (default)', 'Shell + image + web', 'Custom…']);
+  assert.equal(await p.locator('[data-toolset-scope="claude"]').innerText(), 'Applies to workers only; the assistant keeps all its tools.');
+  await p.selectOption('select[data-toolset="claude"]', 'shell-web');
   await p.locator('[data-engine-row="claude"] [data-act="worker-toolset-save"]').click();
-  await p.waitForFunction(() => document.querySelector('[data-engine-sum="claude"]')?.textContent?.includes('toolset shell'));
+  await p.waitForFunction(() => document.querySelector('[data-engine-sum="claude"]')?.textContent?.includes('toolset shell + image + web'));
 
   // Reload and verify persisted.
   await p.reload();
   await p.waitForSelector('[data-engine-row="claude"]');
-  assert.match(await p.locator('[data-engine-sum="claude"]').innerText(), /toolset shell/);
+  assert.match(await p.locator('[data-engine-sum="claude"]').innerText(), /toolset shell \+ image \+ web/);
 
-  // Codex: choosing "shell" shows "shell toolset not supported on Codex".
+  // Codex: choosing "shell-web" shows "shell toolset not supported on Codex", the worker-only scope note, and soft tick-box.
   await p.locator('[data-engine-row="codex"] [data-act="engine-open"]').click();
   await p.waitForSelector('select[data-toolset="codex"]');
-  await p.selectOption('select[data-toolset="codex"]', 'shell');
+  assert.equal(await p.locator('[data-toolset-scope="codex"]').innerText(), 'Applies to workers only; the assistant keeps all its tools.');
+  await p.selectOption('select[data-toolset="codex"]', 'shell-web');
   const note = await p.locator('[data-toolset-note="codex"]').innerText();
   assert.match(note, /shell toolset not supported on Codex/);
+  const softLabel = await p.locator('[data-engine-row="codex"] label:has([data-shell-soft="codex"])').innerText();
+  assert.match(softLabel, /shell \+ reading images \+ web/);
+
+  // 3. Open-source engines card: Pi (migrated from legacy "shell") shows preset selected, worker-only scope note, and no-web-tool UI note; OpenCode shows scope note + soft tick-box.
+  await p.waitForSelector('[data-engine-row="pi·t2-llm"]');
+  await p.locator('[data-engine-row="pi·t2-llm"] .eng-toggle').click();
+  await p.waitForSelector('select[data-toolset="pi·t2-llm"]');
+  assert.equal(await p.locator('select[data-toolset="pi·t2-llm"]').inputValue(), 'shell-web', 'legacy "shell" on Pi OSS engine migrates to shell-web');
+  assert.deepEqual(await p.locator('select[data-toolset="pi·t2-llm"] option').allInnerTexts(), ['Full (default)', 'Shell + image + web', 'Custom…']);
+  assert.equal(await p.locator('[data-toolset-scope="pi·t2-llm"]').innerText(), 'Applies to workers only; the assistant keeps all its tools.');
+  assert.match(await p.locator('[data-toolset-web-note="pi·t2-llm"]').innerText(), /Pi has no built-in web tool/);
+
+  await p.locator('[data-engine-row="opencode·t2-llm"] .eng-toggle').click();
+  await p.waitForSelector('select[data-toolset="opencode·t2-llm"]');
+  assert.equal(await p.locator('[data-toolset-scope="opencode·t2-llm"]').innerText(), 'Applies to workers only; the assistant keeps all its tools.');
+  assert.match(await p.locator('[data-engine-row="opencode·t2-llm"] label:has([data-shell-soft="opencode·t2-llm"])').innerText(), /shell \+ reading images \+ web/);
 
   assert.deepEqual(errors, []);
 });

@@ -491,7 +491,7 @@ function headSection(e, w) {
     ['Folder', '', host ? `${w.folder} (on the host)${w.extraDirs?.length ? ` · also ${w.extraDirs.join(', ')}` : ''}` : w.folder],
     host ? (w.allow?.length ? ['Also allowed', '', w.allow.join(', ')] : null) : ['Tools', '', (w.tools ?? []).join(', ') || '—'],
     w.toolsShown ? ['Tools the model got', '', w.toolsShown] : null,
-    w.shellSoft ? ['Shell preference', '', 'shell-first (soft) — system-instruction steering; full tools remain available'] : null,
+    w.shellSoft ? ['Shell preference', '', 'shell + reading images + web (soft) — system-instruction steering; full tools remain available'] : null,
     ['Cost', 'usage', usageOf(w)],
     ['Attach', 'attach-cmd', w.attach ?? ''],
   ].filter(Boolean);

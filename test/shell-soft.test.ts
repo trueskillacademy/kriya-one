@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { tmpDir } from './harness.ts';
 
-// NAT-SHELL2 (0.5.5): opt-in soft "shell + read-image only" system-instruction steering for engines
+// NAT-SHELL2 (0.5.5): opt-in soft "shell + reading images + web" system-instruction steering for engines
 // that cannot hard-restrict tools (Codex, Antigravity, OpenCode).
 // Tests:
 //   - per-engine persistence (built-in Codex/Antigravity via engineregistry, open-source OpenCode/Codex via ossengines)
@@ -63,6 +63,7 @@ describe('NAT-SHELL2: pure toolset resolution & rules line', () => {
   });
 
   test('resolveToolset + shellRulesLine inject soft steering ONLY when ticked on unsupported harnesses; tools stay full', () => {
+    assert.match(ts.SOFT_SHELL_INSTRUCTION, /shell \+ reading images \+ web/, 'soft steering text matches preset');
     for (const h of ['codex', 'agy', 'opencode']) {
       const on = ts.resolveToolset(undefined, h, true, { shellSoft: true });
       assert.equal(on.mode, 'full', `${h} stays full (soft steering, not hard restriction)`);
@@ -82,12 +83,12 @@ describe('NAT-SHELL2: pure toolset resolution & rules line', () => {
       assert.equal(rFull.shellSoft, undefined, h);
       assert.equal(ts.shellRulesLine(rFull), '', `${h} full gets no soft line`);
 
-      const rShell = ts.resolveToolset('shell', h, true, { shellSoft: true });
-      assert.equal(rShell.mode, 'shell', h);
+      const rShell = ts.resolveToolset('shell-web', h, true, { shellSoft: true });
+      assert.equal(rShell.mode, 'shell-web', h);
       assert.equal(rShell.shellSoft, undefined, h);
       assert.equal(ts.slim(rShell), true, h);
       assert.doesNotMatch(ts.shellRulesLine(rShell), /Shell-first preference \(soft\)/);
-      assert.match(ts.shellRulesLine(rShell), /^Toolset: shell only\./);
+      assert.match(ts.shellRulesLine(rShell), /^Toolset: shell \+ image \+ web\./);
     }
   });
 });

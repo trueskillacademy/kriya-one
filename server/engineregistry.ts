@@ -633,7 +633,7 @@ registerOneSetting({
   key: 'engines.engineDefaults',
   category: 'assistant',
   title: 'The model, effort and toolset workers get on each engine when none is named',
-  shape: '{ claude|codex|agy|local: { model, effort: "low"|"medium"|"high"|"xhigh"|"max"|"", toolset?: "full"|"shell"|[tools] } | null } (local: effort and toolset only)',
+  shape: '{ claude|codex|agy|local: { model, effort: "low"|"medium"|"high"|"xhigh"|"max"|"", toolset?: "full"|"shell-web"|"shell"|[tools] } | null } (local: effort and toolset only)',
   approval: 'ask',
   get: () => (deps ? conf.engineDefaults : undefined),
   set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model, effort or toolset is given' }),

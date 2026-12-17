@@ -165,20 +165,26 @@ test('the runtime a worker gets: the endpoint as each client wants it, the key o
   assert.equal(oss.hostEngine('nope·nothing'), null);
 });
 
-test('NAT-SHELL1: an engine keeps its toolset (full by default), the view says which harnesses honour it, the runtime its vision and context', () => {
+test('NAT-SHELL1: an engine keeps its toolset (full by default), migrates legacy "shell" to "shell-web", the view says which harnesses honour it, the runtime its vision and context', () => {
   const id = 'codex·inkling-2-mini';
   assert.equal(oss.get(id)!.toolset, undefined, 'full by default (nothing stored)');
   assert.equal(oss.engineView(oss.get(id)!).toolset, 'full');
   oss.update(id, { toolset: 'shell' });
-  assert.equal(oss.get(id)!.toolset, 'shell');
+  assert.equal(oss.get(id)!.toolset, 'shell-web', 'legacy "shell" migrates to "shell-web"');
   // Codex has no tool allow-list: stored, but the view says plainly that it runs with its full tools.
   assert.match(oss.engineView(oss.get(id)!).toolsetNote!, /shell toolset not supported on Codex/);
-  assert.equal(files.get('oss-engines.json') && (files.get('oss-engines.json') as any).engines.find((e: any) => e.id === id).toolset, 'shell', 'persisted');
+  assert.equal(files.get('oss-engines.json') && (files.get('oss-engines.json') as any).engines.find((e: any) => e.id === id).toolset, 'shell-web', 'persisted as shell-web');
+  // Legacy "shell" already written on disk migrates cleanly on reload.
+  const raw = JSON.parse(JSON.stringify(files.get('oss-engines.json')));
+  raw.engines.find((e: any) => e.id === id).toolset = 'shell';
+  files.set('oss-engines.json', raw);
+  oss.init(store);
+  assert.equal(oss.get(id)!.toolset, 'shell-web', 'on-disk legacy "shell" migrates to "shell-web" on init');
   oss.update(id, { toolset: 'full' });
   assert.equal(oss.get(id)!.toolset, undefined, 'full stores nothing');
   assert.throws(() => oss.update(id, { toolset: ['shell', 'browser'] }), /unknown tool "browser"/);
-  const k = oss.create({ harness: 'claude', model: inkling, toolset: 'shell', name: 'Claude Code · Inkling (shell)' });
-  assert.equal(k.toolset, 'shell');
+  const k = oss.create({ harness: 'claude', model: inkling, toolset: 'shell-web', name: 'Claude Code · Inkling (shell-web)' });
+  assert.equal(k.toolset, 'shell-web');
   assert.equal(oss.engineView(k).toolsetNote, null, 'Claude Code honours it');
   assert.equal(oss.engineView(k).toolsetSupported, true);
   // The same harness × model with only another toolset is a variant (it needed a name above), never a twin.
@@ -190,7 +196,7 @@ test('NAT-SHELL1: an engine keeps its toolset (full by default), the view says w
   assert.equal(oss.runtime(k.id).vision, true);
   assert.equal(oss.modelView(svc.get(inkling)!).vision, true);
   assert.equal(oss.hostEngine(k.id)!.endpoint.context, 262144, 'NAT-PI1: the probed context travels to a joined machine');
-  assert.equal(oss.hostEngine(k.id)!.toolset, 'shell');
+  assert.equal(oss.hostEngine(k.id)!.toolset, 'shell-web');
   assert.equal(oss.hostEngine(k.id)!.endpoint.vision, true);
   oss.remove(k.id);
   delete svc.get(inkling)!.vision;

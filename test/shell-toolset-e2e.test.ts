@@ -348,7 +348,7 @@ test('NAT-SHELL1 E2E (Claude Code, vision=true): argv/env/mcp/settings slimmed; 
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const id = r.body.worker_id as string;
-  assert.equal(r.body.toolset, 'shell');
+  assert.equal(r.body.toolset, 'shell-web');
 
   const reportFile = path.join(HOME, 'state', 'sessions', `w-${id}`, 'fake-shell-report.json');
   await until('Claude shell worker finishes and delivers inbox report', () => {
@@ -358,10 +358,10 @@ test('NAT-SHELL1 E2E (Claude Code, vision=true): argv/env/mcp/settings slimmed; 
   });
 
   const rep = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
-  // 1. argv & env: only Bash,Read (vision=true), strict MCP, no --bare, no --plugin-dir, slim env
+  // 1. argv & env: only Bash,Read,WebSearch,WebFetch (vision=true), strict MCP, no --bare, no --plugin-dir, slim env
   const toolsIdx = rep.argv.indexOf('--tools');
   assert.ok(toolsIdx >= 0, 'argv must include --tools');
-  assert.equal(rep.argv[toolsIdx + 1], 'Bash,Read');
+  assert.equal(rep.argv[toolsIdx + 1], 'Bash,Read,WebSearch,WebFetch');
   assert.ok(rep.argv.includes('--strict-mcp-config'));
   assert.ok(!rep.argv.includes('--bare'), 'never --bare');
   assert.ok(!rep.argv.includes('--plugin-dir'), 'no skills plugin on slim toolset');
@@ -376,9 +376,9 @@ test('NAT-SHELL1 E2E (Claude Code, vision=true): argv/env/mcp/settings slimmed; 
   assert.match(rep.appendSystemPrompt, /kriya-tool list/);
   assert.doesNotMatch(rep.appendSystemPrompt, /code-graph\.search_symbols/);
 
-  // 2. Model's MCP config and permissions: ONLY upa + Bash/Read + the 3 essentials
+  // 2. Model's MCP config and permissions: ONLY upa + Bash/Read/WebSearch/WebFetch + the 3 essentials
   assert.deepEqual(Object.keys(rep.mcpJson.mcpServers), ['upa'], 't2-echo is NOT declared in mcp.json');
-  assert.deepEqual(rep.settingsJson.permissions.allow, ['Bash', 'Read', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.deepEqual(rep.settingsJson.permissions.allow, ['Bash', 'Read', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
 
   // 3. Shell CLI commands (kriya-tool, kriya, node, npm) all succeeded using inherited PATH
   assert.equal(rep.shell.which.status, 0, `kriya-tool/kriya/node/npm not on PATH: ${JSON.stringify(rep.shell.which)}`);
@@ -397,8 +397,8 @@ test('NAT-SHELL1 E2E (Claude Code, vision=true): argv/env/mcp/settings slimmed; 
   // 4. Server worker state reflects progress, result, and card toolsShown
   const w = (await agent('get_worker', { worker_id: id })).body;
   assert.equal(w.status, 'done');
-  assert.equal(w.toolset, 'shell');
-  assert.equal(w.toolsShown, 'shell only: shell (Bash), image viewer (Read) + Kriya: progress, finish, ask_master');
+  assert.equal(w.toolset, 'shell-web');
+  assert.equal(w.toolsShown, 'shell + image + web: shell (Bash), image viewer (Read), web (WebSearch, WebFetch) + Kriya: progress, finish, ask_master');
   assert.ok(w.progress.some((p: any) => p.text === 'Shell worker running via kriya CLI'));
   assert.equal(w.result.status, 'done');
   assert.equal(w.result.summary, 'Shell e2e completed');
@@ -415,7 +415,7 @@ test('NAT-SHELL1 + NAT-PI1 E2E (Pi, vision=false): --tools bash (no read), conte
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const id = r.body.worker_id as string;
-  assert.equal(r.body.toolset, 'shell');
+  assert.equal(r.body.toolset, 'shell-web');
 
   const reportFile = path.join(HOME, 'state', 'sessions', `w-${id}`, 'fake-pi-report.json');
   await until('Pi shell worker finishes and delivers inbox report', () => {
@@ -446,7 +446,7 @@ test('NAT-SHELL1 + NAT-PI1 E2E (Pi, vision=false): --tools bash (no read), conte
 
   const w = (await agent('get_worker', { worker_id: id })).body;
   assert.equal(w.status, 'done');
-  assert.match(w.toolsShown, /^shell only: shell \(bash\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
+  assert.match(w.toolsShown, /^shell \+ image \+ web: shell \(bash\), web \(none in this harness\) \+ Kriya: progress, finish, ask_master \(no image viewer/);
   assert.ok(w.progress.some((p: any) => p.text === 'Pi text-only shell progress'));
   assert.equal(w.result.summary, 'Pi shell e2e completed');
 });
