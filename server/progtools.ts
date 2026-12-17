@@ -1313,16 +1313,20 @@ export function toolsPromptLine(
   const ready: string[] = [];
   const installing: string[] = [];
   const missing: string[] = [];
+  let hasNode = false;
+  let hasPy = false;
   for (const t of view.tools) {
     if (t.state === 'ready') {
       const ver = t.version ? ` ${t.version}` : '';
       if (t.id === 'node') {
-        ready.push(`node${ver}/npm/npx${t.source === 'bundled' ? ' (Kriya bundled)' : ''} (install packages locally in work folder; never npm install -g into user prefix)`);
+        hasNode = true;
+        ready.push(`node${ver}/npm/npx${t.source === 'bundled' ? ' (bundled)' : ''}`);
       } else if (t.id === 'python') {
+        hasPy = true;
         if (t.source === 'bundled' || t.source === 'kriya') {
-          ready.push(`python3${ver}/uv (${t.source === 'bundled' ? 'Kriya bundled' : 'Kriya'}; use uv venv + uv pip install in work folder, never pip install globally)`);
+          ready.push(`python3${ver}/uv (${t.source === 'bundled' ? 'bundled' : 'Kriya'}; uv venv)`);
         } else {
-          ready.push(`python3${ver} (system; use python3 -m venv in work folder, never pip install into system Python)`);
+          ready.push(`python3${ver} (system; venv)`);
         }
       } else if (t.id === 'git') {
         const tag = t.source === 'bundled' ? ' (Kriya bundled)' : t.source === 'kriya' ? (view.platform === 'win32' ? ' (Kriya MinGit)' : ' (Kriya portable)') : '';
@@ -1332,19 +1336,23 @@ export function toolsPromptLine(
       if (t.id === 'python') installing.push('python3/uv (installing fallback)');
       else if (t.id === 'git') installing.push('git (installing fallback)');
     } else if (t.id === 'python') {
-      missing.push('python3 (bundled copy missing; offer ~40 MB fallback via programming_tools; do not run python3)');
+      missing.push('python3 (~40 MB; do not run)');
     } else if (t.id === 'git') {
       if (view.platform === 'darwin') {
-        missing.push('git (bundled copy missing; offer fallback via programming_tools; never run /usr/bin/git)');
+        missing.push('git (never run /usr/bin/git)');
       } else {
-        missing.push('git (bundled copy missing; offer fallback via programming_tools)');
+        missing.push('git');
       }
     }
   }
   const parts = [`PATH tools: ${ready.join(', ') || 'none'}`];
+  if (hasNode || hasPy) {
+    const rules = [hasNode ? 'never npm install -g' : '', hasPy ? 'never pip install globally' : ''].filter(Boolean).join(', ');
+    parts.push(`local/venv only (${rules})`);
+  }
   if (installing.length) parts.push(`installing: ${installing.join('; ')}`);
-  if (missing.length) parts.push(`missing: ${missing.join('; ')}`);
-  parts.push('not bundled: Swift/Xcode, Java, compilers (link official installer)');
+  if (missing.length) parts.push(`missing: ${missing.join('; ')} (offer via programming_tools)`);
+  parts.push('not bundled: Swift/Xcode, Java, compilers (link installer)');
   return parts.join('; ') + '.';
 }
 

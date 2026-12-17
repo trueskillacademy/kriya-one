@@ -948,6 +948,9 @@ test('toolsPromptLine accurately reflects available, installing, and missing too
   assert.match(readyAll, /git 2\.56\.1 \(Kriya bundled\)/);
   assert.match(readyAll, /never npm install -g/i);
   assert.doesNotMatch(readyAll, /missing:/i);
+  // Keep prompt line concise so CLAUDE.md stays within the 22,000-character fresh prompt budget (test/promptsize.test.ts).
+  assert.ok(readyAll.length <= 265, `readyAll promptLine too long (${readyAll.length} chars): ${readyAll}`);
+  assert.ok(macNoPyNoGit.length <= 265, `macNoPyNoGit promptLine too long (${macNoPyNoGit.length} chars): ${macNoPyNoGit}`);
 });
 
 test('on-demand offer flow: offers Python (~40 MB) and portable Git as fallback and clears on dismiss', () => {
