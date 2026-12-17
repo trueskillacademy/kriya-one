@@ -65,15 +65,45 @@ test('safeenv: scrubbedEnv keeps Kriya npm/uv vars and sessionPath includes Kriy
   const sp = sessionPath(env, 'linux').split(':');
   assert.ok(sp.includes(path.join(KDIR, 'bin')), `sessionPath includes ~/Kriya/bin: ${sp.join(':')}`);
   assert.ok(sp.includes(path.join(KDIR, 'tools', 'npm-global', 'bin')), `sessionPath includes npm-global/bin: ${sp.join(':')}`);
+
+  // When portable Git shim exists AND no system git is on PATH, sessionPath includes ~/Kriya/tools/git/shim
+  const gitShim = path.join(KDIR, 'tools', 'git', 'shim', 'git');
+  fs.mkdirSync(path.dirname(gitShim), { recursive: true });
+  fs.writeFileSync(gitShim, '#!/bin/sh\necho git\n', { mode: 0o755 });
+  const spGit = sessionPath({ ...env, PATH: '/nonexistent-dir' }, 'linux').split(':');
+  assert.ok(spGit.includes(path.join(KDIR, 'tools', 'git', 'shim')), `sessionPath includes portable git shim dir when no system git: ${spGit.join(':')}`);
+
+  // progToolsPathShellSnippet forces bundled Git ahead of /usr/bin on macOS without CLT, and omits it completely when Homebrew Git exists
+  const macNoCltSnippet = pt.progToolsPathShellSnippet({
+    env: { HOME: '/Users/ana', KRIYA_DIR: '/Users/ana/Kriya', PATH: '/usr/bin:/bin' },
+    platform: 'darwin',
+    bundledToolsDir: '/App/vendor/progtools',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/usr/bin/git' || p === '/App/vendor/progtools/git/shim/git' || p === '/App/vendor/progtools/git/bin/git',
+  });
+  assert.match(macNoCltSnippet, /\/App\/vendor\/progtools\/git\/shim.*export PATH="\$_kt_d/);
+
+  const macBrewSnippet = pt.progToolsPathShellSnippet({
+    env: { HOME: '/Users/ana', KRIYA_DIR: '/Users/ana/Kriya', PATH: '/opt/homebrew/bin:/usr/bin:/bin' },
+    platform: 'darwin',
+    bundledToolsDir: '/App/vendor/progtools',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/opt/homebrew/bin/git' || p === '/App/vendor/progtools/git/shim/git' || p === '/App/vendor/progtools/git/bin/git',
+  });
+  assert.doesNotMatch(macBrewSnippet, /\/App\/vendor\/progtools\/git\/shim/, 'must NOT inject bundled git when Homebrew git exists');
 });
 
 test('nativeguard: mounts Kriya bin & tools read-only and isolates npm cache/prefix + uv cache inside Kriya folder', () => {
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: FAKE_HOME, KRIYA_DIR: KDIR, KRIYA_RUNTIME: 'native' };
+  const bundledDir = path.join(ROOT, 'bundled-progtools');
+  fs.mkdirSync(bundledDir, { recursive: true });
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: FAKE_HOME, KRIYA_DIR: KDIR, KRIYA_BUNDLED_TOOLS_DIR: bundledDir, KRIYA_RUNTIME: 'native' };
   const plan = ng.resolveNativeGuardPlan({ id: 't2-tools-w1', cwd: WORK }, { role: 'shell' }, env, 'linux', AGENT);
   const realKBin = fs.realpathSync(path.join(KDIR, 'bin'));
   const realKTools = fs.realpathSync(path.join(KDIR, 'tools'));
+  const realBundled = fs.realpathSync(bundledDir);
   assert.ok(plan.ro.includes(realKBin), `Kriya bin mounted RO in guard plan: ${plan.ro.join(', ')}`);
   assert.ok(plan.ro.includes(realKTools), `Kriya tools mounted RO in guard plan: ${plan.ro.join(', ')}`);
+  assert.ok(plan.runtimeRo.includes(realBundled), `KRIYA_BUNDLED_TOOLS_DIR mounted in runtimeRo: ${plan.runtimeRo.join(', ')}`);
 
   const ce = ng.cacheEnv(plan);
   assert.ok(ce.npm_config_cache.startsWith(plan.tmpDir), `npm_config_cache inside worker tmp: ${ce.npm_config_cache}`);
@@ -83,10 +113,20 @@ test('nativeguard: mounts Kriya bin & tools read-only and isolates npm cache/pre
   assert.equal(ce.NPM_CONFIG_UPDATE_NOTIFIER, 'false');
   assert.ok(ce.UV_CACHE_DIR.startsWith(plan.tmpDir), `UV_CACHE_DIR inside worker tmp: ${ce.UV_CACHE_DIR}`);
   assert.equal(ce.UV_PYTHON_DOWNLOADS, 'never');
+  assert.equal(ce.PIP_REQUIRE_VIRTUALENV, '1');
 
-  // Verify Linux bwrap args bind Kriya bin & tools RO and pass npm/uv cache env vars
+  // guardedEnv always provides UV_PYTHON_INSTALL_DIR pointing at Kriya's managed Python dir even if not inherited
+  const gEnv = ng.guardedEnv({ HOME: FAKE_HOME, KRIYA_DIR: KDIR, PATH: '/usr/bin:/bin' }, plan);
+  assert.equal(gEnv.UV_PYTHON_INSTALL_DIR, path.join(KDIR, 'tools', 'python'));
+  assert.equal(gEnv.UV_PYTHON_DOWNLOADS, 'never');
+  assert.equal(gEnv.PIP_REQUIRE_VIRTUALENV, '1');
+
+  // Verify Linux bwrap args bind Kriya bin & tools RO, bind KRIYA_BUNDLED_TOOLS_DIR AFTER --tmpfs /tmp, and pass npm/uv cache env vars
   const bwArgs = ng.bwrapArgs(plan, ['/bin/sh', '-c', 'true']);
   assert.ok(bwArgs.includes('--ro-bind-try') && bwArgs.includes(realKTools), 'bwrapArgs mounts Kriya tools RO');
+  const tmpfsIdx = bwArgs.indexOf('/tmp');
+  const bundledIdx = bwArgs.indexOf(realBundled);
+  assert.ok(tmpfsIdx >= 0 && bundledIdx > tmpfsIdx, 'bwrapArgs binds KRIYA_BUNDLED_TOOLS_DIR RO after --tmpfs /tmp (needed for AppImage/tmp mounts)');
   assert.ok(bwArgs.includes('NPM_CONFIG_PREFIX') && bwArgs.includes('UV_CACHE_DIR'), 'bwrapArgs sets npm prefix & uv cache env');
 
   // Verify macOS Seatbelt profile allows read-only access to Kriya bin & tools (no write)
@@ -142,7 +182,9 @@ test('host workers workerEnv includes Kriya tools PATH and npm cache/prefix insi
   const env = workerEnv();
   assert.ok(env.NPM_CONFIG_CACHE?.includes(path.join('Kriya', 'tools', 'npm-cache')) || env.NPM_CONFIG_CACHE === path.join(KDIR, 'tools', 'npm-cache'), `NPM_CONFIG_CACHE=${env.NPM_CONFIG_CACHE}`);
   assert.ok(env.NPM_CONFIG_PREFIX?.includes(path.join('Kriya', 'tools', 'npm-global')) || env.NPM_CONFIG_PREFIX === path.join(KDIR, 'tools', 'npm-global'), `NPM_CONFIG_PREFIX=${env.NPM_CONFIG_PREFIX}`);
-  assert.ok(env.PATH.includes(path.dirname(process.execPath)), 'bundled node dir on host worker PATH');
+  // Under presence-decides precedence, either user's node is already on PATH (bundled dir omitted) or bundled node dir is added.
+  const hasNodeOnPath = env.PATH.split(path.delimiter).some((d) => fs.existsSync(path.join(d, process.platform === 'win32' ? 'node.exe' : 'node')));
+  assert.equal(hasNodeOnPath, true, `node must be reachable on host worker PATH: ${env.PATH}`);
 });
 
 test('workerRules includes the one-line programming tools summary', () => {

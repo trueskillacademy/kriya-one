@@ -211,6 +211,155 @@ export function extractZipToDir(
   return written;
 }
 
+/**
+ * Unpack a gzipped tar archive into `destDir` in Node (no external tar binary), preserving executable modes and
+ * intra-tree symlinks/hardlinks while rejecting path traversal (`..`, absolute paths, drive letters, escaping symlinks)
+ * and enforcing file count and size caps.
+ */
+export function extractTarGzToDir(
+  gz: Buffer,
+  destDir: string,
+  opts: { maxFiles?: number; maxTotalBytes?: number; maxFileBytes?: number } = {},
+): string[] {
+  const maxFiles = opts.maxFiles ?? 20_000;
+  const maxTotalBytes = opts.maxTotalBytes ?? 512 * 1024 * 1024;
+  const maxFileBytes = opts.maxFileBytes ?? 256 * 1024 * 1024;
+  const t = zlib.gunzipSync(gz, { maxOutputLength: maxTotalBytes + 32 * 1024 * 1024 });
+  const root = path.resolve(destDir);
+
+  const normalizeRel = (raw: string): string[] | null => {
+    const cleaned = raw.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+    if (!cleaned || cleaned === '.') return null;
+    if (cleaned.startsWith('/') || /^[A-Za-z]:/.test(cleaned) || cleaned.includes('\0')) {
+      throw new ToolInstallError(`The archive contains an invalid path: ${raw}`, 502);
+    }
+    const segs = cleaned.split('/').filter(Boolean);
+    if (segs.some((s) => s === '..')) {
+      throw new ToolInstallError(`The archive path escapes the target folder: ${raw}`, 502);
+    }
+    const target = path.resolve(root, ...segs);
+    if (target !== root && !target.startsWith(root + path.sep)) {
+      throw new ToolInstallError(`The archive path escapes the target folder: ${raw}`, 502);
+    }
+    return segs;
+  };
+
+  type DirEntry = { kind: 'dir'; rel: string; target: string };
+  type FileEntry = { kind: 'file'; rel: string; target: string; mode: number; data: Buffer };
+  type SymlinkEntry = { kind: 'symlink'; rel: string; target: string; linkTarget: string };
+  type HardlinkEntry = { kind: 'hardlink'; rel: string; target: string; linkPath: string };
+  const dirs: DirEntry[] = [];
+  const files: FileEntry[] = [];
+  const symlinks: SymlinkEntry[] = [];
+  const hardlinks: HardlinkEntry[] = [];
+
+  let off = 0;
+  let longName: string | null = null;
+  let longLink: string | null = null;
+  let totalBytes = 0;
+  let count = 0;
+
+  while (off + 512 <= t.length) {
+    const h = t.subarray(off, off + 512);
+    if (h.every((x) => x === 0)) break;
+    const size = parseInt(cstr(h, 124, 12).trim() || '0', 8);
+    if (!Number.isFinite(size) || size < 0) throw new ToolInstallError('The download isn’t a valid archive', 502);
+    const mode = parseInt(cstr(h, 100, 8).trim() || '644', 8) & 0o777;
+    const type = String.fromCharCode(h[156] || 48);
+    const prefix = cstr(h, 345, 155);
+    const rawName = longName ?? (prefix ? `${prefix}/${cstr(h, 0, 100)}` : cstr(h, 0, 100));
+    const rawLink = longLink ?? cstr(h, 157, 100);
+    longName = null;
+    longLink = null;
+
+    const dataAt = off + 512;
+    if (dataAt + size > t.length) throw new ToolInstallError('The download is cut short', 502);
+    const data = t.subarray(dataAt, dataAt + size);
+    off = dataAt + Math.ceil(size / 512) * 512;
+
+    if (type === 'L') {
+      longName = cstr(data, 0, data.length);
+      continue;
+    }
+    if (type === 'K') {
+      longLink = cstr(data, 0, data.length);
+      continue;
+    }
+    if (type === 'x') {
+      const text = data.toString('utf8');
+      const pm = text.match(/^\d+ path=(.*)$/m);
+      if (pm) longName = pm[1]!;
+      const lm = text.match(/^\d+ linkpath=(.*)$/m);
+      if (lm) longLink = lm[1]!;
+      continue;
+    }
+    if (type === 'g') continue;
+
+    const segs = normalizeRel(rawName);
+    if (!segs) continue;
+    if (++count > maxFiles) throw new ToolInstallError('The archive has too many files', 502);
+    const rel = segs.join('/');
+    const target = path.resolve(root, ...segs);
+
+    if (type === '5') {
+      dirs.push({ kind: 'dir', rel, target });
+      continue;
+    }
+    if (type === '0' || type === '\0' || type === '7') {
+      if (size > maxFileBytes) throw new ToolInstallError('The archive’s file is too large', 502);
+      totalBytes += size;
+      if (totalBytes > maxTotalBytes) throw new ToolInstallError('The archive’s unpacked size is too large', 502);
+      files.push({ kind: 'file', rel, target, mode: mode & 0o111 ? 0o755 : 0o644, data: Buffer.from(data) });
+      continue;
+    }
+    if (type === '2') {
+      const linkTarget = rawLink.replace(/\\/g, '/');
+      if (!linkTarget || linkTarget.startsWith('/') || /^[A-Za-z]:/.test(linkTarget) || linkTarget.includes('\0')) {
+        throw new ToolInstallError(`The archive contains an unsafe symlink: ${rawName} -> ${rawLink}`, 502);
+      }
+      const resolved = path.resolve(path.dirname(target), linkTarget);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        throw new ToolInstallError(`The archive symlink escapes the target folder: ${rawName} -> ${rawLink}`, 502);
+      }
+      symlinks.push({ kind: 'symlink', rel, target, linkTarget });
+      continue;
+    }
+    if (type === '1') {
+      const linkSegs = normalizeRel(rawLink);
+      if (!linkSegs) throw new ToolInstallError(`The archive contains an invalid hardlink: ${rawName} -> ${rawLink}`, 502);
+      hardlinks.push({ kind: 'hardlink', rel, target, linkPath: path.resolve(root, ...linkSegs) });
+      continue;
+    }
+  }
+
+  fs.mkdirSync(root, { recursive: true });
+  const written: string[] = [];
+  for (const d of dirs) fs.mkdirSync(d.target, { recursive: true });
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f.target), { recursive: true });
+    fs.writeFileSync(f.target, f.data, { mode: f.mode });
+    if (process.platform !== 'win32') fs.chmodSync(f.target, f.mode);
+    written.push(f.rel);
+  }
+  for (const hl of hardlinks) {
+    fs.mkdirSync(path.dirname(hl.target), { recursive: true });
+    if (!fs.existsSync(hl.linkPath)) throw new ToolInstallError(`The archive hardlink target is missing: ${hl.rel}`, 502);
+    try {
+      fs.linkSync(hl.linkPath, hl.target);
+    } catch {
+      fs.copyFileSync(hl.linkPath, hl.target);
+    }
+    written.push(hl.rel);
+  }
+  for (const sl of symlinks) {
+    fs.mkdirSync(path.dirname(sl.target), { recursive: true });
+    fs.rmSync(sl.target, { force: true });
+    fs.symlinkSync(sl.linkTarget, sl.target);
+    written.push(sl.rel);
+  }
+  return written;
+}
+
 /** Write `data` as `dest` all at once: a temporary file next to it (mode), then renamed over it. */
 export function writeAtomic(dest: string, data: Buffer, mode = 0o755) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });

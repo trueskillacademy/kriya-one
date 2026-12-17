@@ -208,8 +208,8 @@ export function systemCard() {
         v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null,
         // NAT-BROWSER1: the assistant's web browser (/healthz browser): an installed Chrome / Edge / Brave / Chromium, or Kriya's own.
         v.health?.browser ? [h('dt', {}, 'Web browser'), h('dd', { 'data-key': 'browser', 'data-browser-state': v.health.browser.state }, v.health.browser.state === 'ready' ? v.health.browser.label : v.health.browser.state === 'installing' ? 'Installing Kriya’s own Chromium…' : 'Not installed (see Setup to retry)')] : null,
-        // NAT-TOOLS1: programming tools summary with link to Settings → System → Programming tools.
-        S?.progTools?.tools ? [h('dt', {}, 'Programming tools'), h('dd', { 'data-key': 'prog-tools-row' }, S.progTools.tools.map((t) => (t.state === 'ready' ? `${t.name}${t.version ? ` ${t.version}` : ''}` : `${t.name} (not installed)`)).join(' · '), ' · ', h('a', { href: '#settings/system/tools' }, 'Manage'))] : null),
+        // NAT-TOOLS1 / NAT-TOOLS2: programming tools summary with link to Settings → System → Programming tools.
+        S?.progTools?.tools ? [h('dt', {}, 'Programming tools'), h('dd', { 'data-key': 'prog-tools-row' }, S.progTools.tools.map((t) => (t.state === 'ready' ? `${t.name}${t.version ? ` ${t.version}` : ''}` : t.state === 'installing' ? `${t.name} (installing…)` : `${t.name} (not installed)`)).join(' · '), ' · ', h('a', { href: '#settings/system/tools' }, 'Manage'))] : null),
       $app ?? $checkRow,
       $app ? null : result(),
       $app ? null : native()

@@ -671,18 +671,19 @@ restart**, **Shared folders**, **Backup**).
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
   kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). Running the one-line
   installer again also updates (see [getkriya.in](https://getkriya.in)).
-- **Programming tools** (Advanced: System & diagnostics → **Programming tools**): shows which coding runtimes the
-  assistant and its workers can use inside the safety fence, where each came from, and lets you install or remove
-  Kriya's copies:
-  - **Node.js (`node`, `npm`, `npx`)** is already bundled with Kriya (no download, no admin). If you already have the
-    same or a newer Node.js installed, Kriya keeps yours first; npm's cache and global folder stay inside your Kriya
-    data folder so `~/.npm` is untouched.
-  - **Python (`python3`, `python`, `uv`)** is installed on demand when first needed ("This needs Python, install it?
-    ~40 MB"): Kriya downloads checksum-verified `uv` and the latest standalone Python into your Kriya data folder and
-    uses `uv venv` / `uv pip` per project. Click **Remove** anytime to delete Kriya's copy.
-  - **Git**: on a Mac without Apple's Command Line Tools, Kriya offers it once with a plain ~1 GB explanation and never
-    triggers Apple's installer silently. On Windows, Kriya offers checksum-verified portable MinGit (~35 MB) into your
-    Kriya data folder, removable anytime.
+- **Programming tools** (Advanced: System & diagnostics → **Programming tools**): Node.js, Python (with `uv`) and Git
+  are all bundled inside every Kriya One installer so your assistant and its workers work out of the box with zero
+  first-start downloads. For each tool independently, **presence decides**: if you already have a real `node`, `python3`
+  (never macOS's `/usr/bin` stub without Command Line Tools), or `git` on your `PATH`, Kriya uses yours and never puts
+  its bundled copy on `PATH`. Only when a tool is missing does Kriya expose its bundled copy:
+  - **Node.js (`node`, `npm`, `npx`)**: uses your system's Node.js if already on `PATH`, or Kriya's bundled Node.js
+    otherwise (Kriya's own server always runs on its bundled Node.js by absolute path). npm's cache and global folder
+    stay inside your Kriya data folder so `~/.npm` and your global prefix are untouched.
+  - **Python (`python3`, `python`, `uv`)**: uses your system's Python if already on `PATH`, or Kriya's bundled
+    standalone CPython + `uv` otherwise. Workers always install Python packages into a project virtual environment
+    (`uv venv` / `python3 -m venv`) inside their work folder and never pip-install into your system Python.
+  - **Git (`git`)**: uses your system's Git (Homebrew, Apple Command Line Tools or system Git) if already installed, or
+    Kriya's bundled portable Git otherwise — no 1 GB Apple Command Line Tools download or admin rights required.
   - **Not bundled (Swift/Xcode, Java, C/C++ compilers)**: Kriya doesn't install these; the card and the assistant link
     the official installers.
 - **Backup**: **Download a backup** (your assistant's settings, skills, memory and instructions; never passwords,

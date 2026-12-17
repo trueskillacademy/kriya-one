@@ -952,10 +952,11 @@ export const VERBS: Record<string, Verb> = {
     timeoutMs: 3 * 60_000,
     run: async () => (await import('./browserinstall.ts')).installForTool(),
   },
-  // NAT-TOOLS1: inspect programming tools on PATH (Node, Python, Git, non-bundled) or offer on-demand install
-  // (Python ~40 MB via uv, macOS Git CLT ~1 GB once, Windows MinGit ~35 MB, or official installer link for Swift/Java/compilers).
+  // NAT-TOOLS1 / NAT-TOOLS2: inspect programming tools on PATH (Node, Python, Git — bundled in every native installer
+  // with presence-decides precedence so existing system tools stay untouched), offer fallback download only if a bundled
+  // copy is missing/corrupt, or get official installer links for Swift/Java/compilers.
   programming_tools: {
-    description: 'Check which programming tools are on PATH (Node.js, Python, Git) or offer an approval-free install when a task first needs Python (~40 MB via uv) or Git (macOS CLT / Windows MinGit), or get official installer links for Swift/Xcode, Java or compilers.',
+    description: 'Check which programming tools are on PATH (Node.js, Python, Git — bundled in every native installer, using your system tool if already on PATH and Kriya’s bundled copy only when missing), offer an approval-free fallback install if a bundled copy is missing, or get official installer links for Swift/Xcode, Java or compilers.',
     input: {
       action: z.enum(['status', 'offer']),
       tool: z.string().min(1).max(40).optional(),

@@ -72,6 +72,18 @@ export function kriyaMinGitDir(env: NodeJS.ProcessEnv = process.env, platform: N
   return pm.join(kriyaToolsDir(env, platform), 'mingit');
 }
 
+/** NAT-TOOLS2: where Kriya-managed portable Git (dugite-native) is unpacked on macOS/Linux. */
+export function kriyaPortableGitDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaToolsDir(env, platform), 'git');
+}
+
+/** NAT-TOOLS2: directory holding the relocatable git entry point (separate from ~/Kriya/bin so user Git precedence works). */
+export function kriyaPortableGitShimDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return platform === 'win32' ? pm.join(kriyaMinGitDir(env, platform), 'cmd') : pm.join(kriyaPortableGitDir(env, platform), 'shim');
+}
+
 /** Cross-OS fallback system PATH (never hardcodes POSIX /usr/bin:/bin on Windows). */
 export function defaultSystemPath(
   platform: NodeJS.Platform = process.platform,

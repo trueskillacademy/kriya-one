@@ -70,6 +70,8 @@ before(async () => {
     ...process.env,
     HOME: path.join(ROOT, 'home'),
     KRIYA_DIR: KDIR,
+    KRIYA_LAUNCH_AGENTS_DIR: path.join(ROOT, 'launch-agents'),
+    TMUX_TMPDIR: path.join(ROOT, 'tmux'),
     KRIYA_MODE: 'one',
     KRIYA_RUNTIME: 'native',
     UPA_HOME: HOME,
@@ -81,11 +83,15 @@ before(async () => {
     UPA_NO_INSTANCE_LOCK: '1',
     KRIYA_ONE_CLI: '0',
     KRIYA_UV_RELEASE_URL: mockUrl,
+    KRIYA_GIT_RELEASE_URL: mockUrl,
+    KRIYA_MINGIT_RELEASE_URL: mockUrl,
   };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'UPA_SESSION_USER']) {
     delete env[k];
   }
   fs.mkdirSync(env.HOME!, { recursive: true });
+  fs.mkdirSync(env.KRIYA_LAUNCH_AGENTS_DIR!, { recursive: true });
+  fs.mkdirSync(env.TMUX_TMPDIR!, { recursive: true });
 
   server = spawn(process.execPath, [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
@@ -170,14 +176,38 @@ test('DELETE /api/one/tools/python removes Kriya-managed Python cleanly and refu
 
   const beforeDel = JSON.parse((await call('/api/one/tools?refresh=1')).text);
   const pyBefore = beforeDel.tools.find((t: { id: string }) => t.id === 'python');
-  assert.equal(pyBefore.source, 'kriya');
-  assert.equal(pyBefore.removable, true);
+  assert.equal(pyBefore.state, 'ready');
+  // Under presence-decides precedence, system python3 wins when on PATH; fallback copy is still removable via DELETE.
+  assert.ok(['system', 'kriya', 'bundled'].includes(pyBefore.source), `unexpected source ${pyBefore.source}`);
 
   const del = await call('/api/one/tools/python', undefined, 'DELETE', true);
   assert.equal(del.status, 200, del.text);
   assert.equal(fs.existsSync(path.join(KDIR, 'tools', 'python')), false);
   assert.equal(fs.existsSync(shim), false);
   assert.equal(fs.existsSync(uvBin), false);
+});
+
+test('POST /api/one/tools/git/install enforces panel auth, fails closed on checksum mismatch, and DELETE removes Kriya portable Git', async () => {
+  const noPanel = await call('/api/one/tools/git/install', {}, 'POST', false);
+  assert.equal(noPanel.status, 403, 'requires x-upa-panel');
+
+  const bad = await call('/api/one/tools/git/install', {}, 'POST', true);
+  assert.equal(bad.status, 502, `expected checksum mismatch 502, got ${bad.status}: ${bad.text}`);
+  assert.match(bad.text, /checksum/i);
+
+  const notManaged = await call('/api/one/tools/git', undefined, 'DELETE', true);
+  assert.equal(notManaged.status, 400);
+
+  // Seed Kriya portable Git in temp KRIYA_DIR and verify DELETE removes it cleanly
+  const gitDir = path.join(KDIR, 'tools', 'git');
+  fs.mkdirSync(path.join(gitDir, 'shim'), { recursive: true });
+  fs.mkdirSync(path.join(gitDir, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(gitDir, 'bin', 'git'), '#!/bin/sh\necho "git version 2.56.1"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(gitDir, 'shim', 'git'), '#!/bin/sh\necho "git version 2.56.1"\n', { mode: 0o755 });
+
+  const del = await call('/api/one/tools/git', undefined, 'DELETE', true);
+  assert.equal(del.status, 200, del.text);
+  assert.equal(fs.existsSync(gitDir), false);
 });
 
 test('POST /api/one/tools/git/dismiss and /offer/dismiss persist dismissal', async () => {

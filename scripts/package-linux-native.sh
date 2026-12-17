@@ -356,6 +356,16 @@ verify_root() {
     [ -d "$root/resources/kriya/vendor/tmux/share/terminfo" ] || die "verification failed: missing the bundled terminfo"
     "$root/resources/kriya/vendor/tmux/bin/tmux" -V >/dev/null 2>&1 || die "verification failed: the bundled tmux does not run"
   fi
+  # NAT-TOOLS2: bundled uv, relocatable CPython, and portable Git (unmodified Git 2.56.1 + licences).
+  if [ "$BUNDLE_PROGTOOLS" = 1 ]; then
+    local _pt="$root/resources/kriya/vendor/progtools"
+    for _p in uv/bin/uv python/bin/python3 git/shim/git git/bin/git VERSION licenses/SOURCE.txt licenses/git-LICENSE.txt licenses/python-LICENSE.txt licenses/uv-LICENSE.txt; do
+      [ -e "$_pt/$_p" ] || die "verification failed: missing bundled programming tool file vendor/progtools/$_p"
+    done
+    [ -x "$_pt/uv/bin/uv" ] || die "verification failed: vendor/progtools/uv/bin/uv is not executable"
+    [ -x "$_pt/python/bin/python3" ] || die "verification failed: vendor/progtools/python/bin/python3 is not executable"
+    [ -x "$_pt/git/shim/git" ] || die "verification failed: vendor/progtools/git/shim/git is not executable"
+  fi
   if find "$root" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.so*' \) 2>/dev/null | grep -q .; then
     die "verification failed: a native voice binary must not be bundled"
   fi
@@ -367,7 +377,7 @@ main() {
   case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
   NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
   ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}"
-  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1 PACKAGE_CHECK=1 BUNDLE_TMUX=1
+  BUNDLE_NODE=1 INCLUDE_NM=1 MAKE_APPIMAGE=1 MAKE_DEB=1 PACKAGE_CHECK=1 BUNDLE_TMUX=1 BUNDLE_PROGTOOLS=auto
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
@@ -382,6 +392,8 @@ main() {
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-package-check) PACKAGE_CHECK=0; shift ;;
       --no-tmux) BUNDLE_TMUX=0; shift ;;
+      --no-progtools) BUNDLE_PROGTOOLS=0; shift ;;
+      --progtools) BUNDLE_PROGTOOLS=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
     esac
@@ -456,7 +468,15 @@ EOF
     [ ! -d "$app_root/node_modules/.bin" ] || find "$app_root/node_modules/.bin" -type l ! -exec test -e {} \; -delete
   fi
 
+  if [ "$BUNDLE_PROGTOOLS" = auto ]; then
+    if [ "$BUNDLE_NODE" = 1 ]; then BUNDLE_PROGTOOLS=1; else BUNDLE_PROGTOOLS=0; fi
+  fi
+
   [ "$BUNDLE_NODE" = 0 ] || bundle_node "$root/resources/node" "$cache"
+  # NAT-TOOLS2: bundle pinned, SHA-256-verified uv, relocatable CPython and portable Git into vendor/progtools.
+  if [ "$BUNDLE_PROGTOOLS" = 1 ]; then
+    node "$REPO/scripts/bundle-progtools.mjs" --platform linux --arch "$ARCH" --out "$app_root/vendor/progtools" --cache "$cache/progtools" || die "could not bundle programming tools (uv/Python/Git)"
+  fi
   # NAT-NOTMUX1: tmux for the sessions (server/sessionhost.ts prefers it to a system tmux; first on the service PATH).
   if [ "$BUNDLE_TMUX" = 1 ]; then
     if [ -z "${KRIYA_TMUX_BUILD_IMAGE+set}" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then

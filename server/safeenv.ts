@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { kriyaBinDir, kriyaMinGitDir, kriyaNpmPrefixDir } from './runtime.ts';
+import { kriyaBinDir, kriyaMinGitDir, kriyaNpmPrefixDir, kriyaPortableGitShimDir } from './runtime.ts';
 
 // What the server's children may inherit from its environment. The server itself holds the platform secrets (read
 // from UPA_SECRETS_FILE, or env in tests/dev); the Claude sessions (tmux), the tools' MCP servers they start and the
@@ -22,7 +22,7 @@ const ALLOW = new Set([
   'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'PATHEXT', 'WINDIR', 'ProgramData',
   // browsers, node and package managers in the image
   'PLAYWRIGHT_BROWSERS_PATH', 'CHROMIUM_PATH', 'NPM_CONFIG_PREFIX', 'npm_config_prefix', 'NPM_CONFIG_CACHE', 'npm_config_cache', 'NPM_CONFIG_UPDATE_NOTIFIER',
-  'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR', 'UV_PYTHON_DOWNLOADS',
+  'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR', 'UV_PYTHON_DOWNLOADS', 'PIP_REQUIRE_VIRTUALENV',
   'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', // NAT-TLS1
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
   // where Claude Code keeps its login and settings (tests point it at a temp folder)
@@ -104,16 +104,20 @@ export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: Node
   if (env.KRIYA_RUNTIME !== 'native') return base.join(delim) || (win ? '' : SYSTEM_PATH);
   const h = (win ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
   const nodeDir = platform === process.platform ? pm.dirname(process.execPath) : '';
+  const hasNodeInBase = base.some((d) => fs.existsSync(pm.join(d, win ? 'node.exe' : 'node')));
   const kBin = kriyaBinDir(env, platform);
   const kNpmBin = win ? kriyaNpmPrefixDir(env, platform) : pm.join(kriyaNpmPrefixDir(env, platform), 'bin');
   const kMinGitCmd = win ? pm.join(kriyaMinGitDir(env, platform), 'cmd') : '';
   const hasMinGit = win && Boolean(kMinGitCmd) && fs.existsSync(pm.join(kMinGitCmd, 'git.exe'));
+  const kPortableGitShim = !win ? kriyaPortableGitShimDir(env, platform) : '';
+  const hasPortableGit = !win && Boolean(kPortableGitShim) && fs.existsSync(pm.join(kPortableGitShim, 'git'));
+  const hasGitInBase = base.some((d) => !(platform === 'darwin' && d === '/usr/bin') && fs.existsSync(pm.join(d, win ? 'git.exe' : 'git')));
   const extra = win
     ? [
         kBin,
         kNpmBin,
-        ...(hasMinGit ? [kMinGitCmd] : []),
-        nodeDir,
+        ...(!hasGitInBase && hasMinGit ? [kMinGitCmd] : []),
+        ...(!hasNodeInBase && nodeDir ? [nodeDir] : []),
         pm.join(h, '.local', 'bin'),
         pm.join(h, '.npm-global'),
         pm.join(h, '.claude', 'local'),
@@ -122,7 +126,8 @@ export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: Node
     : [
         kBin,
         kNpmBin,
-        nodeDir,
+        ...(!hasGitInBase && hasPortableGit ? [kPortableGitShim] : []),
+        ...(!hasNodeInBase && nodeDir ? [nodeDir] : []),
         pm.join(h, '.local', 'bin'),
         pm.join(h, '.npm-global', 'bin'),
         pm.join(h, '.claude', 'local'),

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Install
+
+- **Node.js, Python (+ uv) and Git bundled in every native installer** (NAT-TOOLS2): macOS (`.dmg`, arm64 & x64),
+  Windows (`.exe`), and Linux (AppImage & `.deb`) installers now bundle pinned, SHA-256-verified `uv` 0.13.15,
+  relocatable CPython 3.13.18 (`python-build-standalone`, PSF-2.0), and portable Git 2.56.1 (`desktop/dugite-native` on
+  macOS/Linux without the 1 GB Apple Command Line Tools download, Git for Windows MinGit on Windows, GPL-2.0-only
+  separate unmodified executable with licence & source notices) in `vendor/progtools` — zero first-start download.
+- **Presence-decides `PATH` precedence (per tool independently)**: if your computer already has a real `node`,
+  `python3` (never counting macOS `/usr/bin` stubs without CLT or Windows Store aliases), or `git` on `PATH`, Kriya
+  does not put its bundled copy on `PATH` and leaves your global binaries untouched (Kriya's own server still runs on
+  its bundled Node.js by absolute path). Only missing tools expose Kriya's bundled copy. Guarded workers set
+  `PIP_REQUIRE_VIRTUALENV=1` and keep npm cache/prefix inside Kriya's folder so workers always install into a work
+  folder venv / local `node_modules` and never touch system Python or the user's npm global prefix.
+- **Installer size increase (`vendor/progtools`, compressed)**: macOS arm64 +49 MB, macOS x64 +54 MB (passes macOS 12
+  Mach-O check), Linux arm64 +61 MB gzip (~48 MB xz/zstd), Linux x64 +67 MB gzip (~53 MB xz/zstd), Windows x64 +76 MB
+  gzip (~60 MB LZMA2); first-start download: **0 MB**.
+
 ## 0.5.3 (2026-12-15)
 
 ### Install
