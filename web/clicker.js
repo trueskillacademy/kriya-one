@@ -28,6 +28,7 @@
 import { ACTION_IDS, boundKeys, cancelHintText, createGestures, layered, loadBindings, matchKey, matchMouse, resetBindings, saveBindings, SHARED_KEYS } from './clicker-map.js';
 import { exitKeyCapture, keyCaptured } from './keycapture.js';
 import { onScreen, panelShown } from './onscreen.js';
+import { chatClickerScrollDir } from './panefs.js';
 import { isSpeaking, notePress, stopListening, stopSpeaking, voice } from './voice.js';
 import { panelFetch, trusted } from './panelauth.js';
 import { CANVAS_ACTIONS, canvasFrameOf, canvasKeys, cleanKeyMsg, createRate, focusedCanvasFrame } from './canvaskeys.js';
@@ -189,6 +190,24 @@ function onKey(e) {
   // A panel the launchpad keeps mounted but hidden (another agent is on screen) ignores every key: item 54.
   if (!panelShown()) return;
   if (capture) return capture(e);
+  // NAT-CHATFS1: while chat full-screen is ON, remap clicker LEFT/RIGHT to scroll chat UP/DOWN
+  // (leaving UP/DOWN mapped to their usual action).
+  const chatDir = chatClickerScrollDir(e, {
+    chatFullscreen: !!handlers?.chatFullscreen?.(),
+    voiceIdle: voice.state === 'idle',
+    typing: typingField(),
+    capturing: false,
+    dictating: !!handlers?.dictating?.(),
+  });
+  if (chatDir !== 0 && !(!e.fromBridge && !e.fromCanvas && keyCaptured(e.target))) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'keydown') {
+      if (e.fromBridge) markSeen(false);
+      handlers.chatScroll?.(chatDir, { instant: !!e.repeat });
+    }
+    return;
+  }
   if (e.type === 'keyup') {
     const m = matchKey(active(), e);
     if (m) released(m.id);
@@ -449,6 +468,20 @@ function bridgeReviewScroll(d) {
   return true;
 }
 
+function bridgeChatScroll(d) {
+  const dir = chatClickerScrollDir(
+    { key: d.key, code: d.code, ctrlKey: !!d.ctrl, altKey: !!d.alt, metaKey: !!d.meta, fromBridge: true },
+    { chatFullscreen: !!handlers?.chatFullscreen?.(), voiceIdle: voice.state === 'idle', typing: false, capturing: !!capture, dictating: !!handlers?.dictating?.() },
+  );
+  if (!dir || !handlers?.chatScroll) return false;
+  if (d.type === 'action-up' || (d.type === 'action' && d.phase === 'up')) return true;
+  if (d.type === 'action' || d.down) {
+    markSeen(false);
+    handlers.chatScroll(dir, { instant: !!d.repeat });
+  }
+  return true;
+}
+
 /** One message from the bridge. Exported for the tests. */
 export function fromBridge(d, source = 'tv') {
   if (!d || typeof d.type !== 'string') return;
@@ -465,6 +498,7 @@ export function fromBridge(d, source = 'tv') {
   // (releases still pass so a gesture started beforehand finishes cleanly, and an active take can still be stopped).
   const isRelease = (d.type === 'key' && !d.down) || d.type === 'action-up' || (d.type === 'action' && d.phase === 'up') || (d.type === 'button' && !d.down);
   if (!capture && !isRelease && voice.state === 'idle' && keyCaptured()) return;
+  if (!capture && ['action', 'action-up', 'key', 'button'].includes(d.type) && bridgeChatScroll(d)) return;
   if (!capture && ['action', 'action-up', 'key', 'button'].includes(d.type) && bridgeReviewScroll(d)) return;
   if (d.type === 'key' && typeof d.key === 'string') {
     const e = { type: d.down ? 'keydown' : 'keyup', key: d.key, code: typeof d.code === 'string' ? d.code : '', repeat: !!d.repeat, shiftKey: !!d.shift, ctrlKey: !!d.ctrl, altKey: !!d.alt, metaKey: !!d.meta, canUp: true, fromBridge: true, preventDefault: noop, stopPropagation: noop };

@@ -79,6 +79,7 @@ import '/ui/app/master-status.js';
 import '/ui/app/read-aloud.js';
 import '/ui/app/chat.js';
 import { startReviewMode } from '/ui/app/review-mode.js';
+import { startPaneFs } from '/ui/app/pane-fullscreen.js';
 import { wireVoice } from '/ui/app/voice-ui.js';
 import { wireWake } from '/ui/app/wake.js';
 import { wireVoiceOnly } from '/ui/app/voice-only.js';
@@ -98,5 +99,6 @@ wireUpdates(); // auto-play follows the voice and the window's focus
 hydrateIcons();
 applyTv();
 startReviewMode(); // its keys; review mode right away when this browser was in it
+startPaneFs(); // NAT-CHATFS1: chat / canvas full-screen toggles (per session)
 wireVoiceOnly(); // voice-only mode: again when this browser was left in it
 boot(); // the state, then the live stream

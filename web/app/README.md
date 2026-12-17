@@ -14,7 +14,7 @@ import of a file that isn't there). Any of them may import the shared modules of
 app.js            the entry: load order, then the boot wiring
 boot              the state, the live stream
 chat · controls · worker-strip
-settings-menu · workers
+settings-menu · workers · pane-fullscreen
 fleetmap
 master-status · review-mode · voice-ui · voice-only · tools · memory · terminal · deletes · lifecycle · publish
 canvas
@@ -54,6 +54,7 @@ api · dom · state · worker-strip-model
 | [memory.js](memory.js) | the Memory view | api, canvas, dom, state |
 | [master-status.js](master-status.js) | the top bar's status chips (full and compact), the thinking strip, Compact / Clear / Interrupt / Restart | api, canvas, dom, layout, render, state, status-dot |
 | [review-mode.js](review-mode.js) | review mode: on / off, full screen, its keys, its controls and approval bar, `reviewScroll` | api, approvals, canvas, dom, render, state, status-dot, talk, updates |
+| [pane-fullscreen.js](pane-fullscreen.js) | NAT-CHATFS1: chat full-screen and canvas full-screen toggles (per session), Esc exit, voice phrases, and chat scroll for clicker ←/→ | dom, review-mode, state |
 | [voice-ui.js](voice-ui.js) | the speaker button, desk pause, the listening pill, hands-free, the voice chip and check | api, canvas, dom, state, status-dot, talk, updates |
 | [voice-only.js](voice-only.js) | voice-only mode: one big button (start, send, cancel, Repeat, back to the full panel), `setVoiceOnly`; the bar's switch on a phone | dom, state, talk, wake |
 | [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, fleetmap, render, state, terminal |

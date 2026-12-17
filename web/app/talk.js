@@ -1,6 +1,7 @@
 // Talk: a voice take for the assistant (the Talk button, F8, the clicker) or about the canvas item on screen (its
 // approval, when one waits). What is said goes out like a typed message, with the composer's staged files.
 import { isDictatePhrase, openDictation } from '/ui/dictate.js';
+import { paneFsFromVoice } from '/ui/panefs.js';
 import { parseDecision, speak, startListening, stopListening, voice } from '/ui/voice.js';
 import { approvalFromChat } from '/ui/voiceapprove.js';
 import { voiceStatusNow } from '/ui/voicestatus.js';
@@ -27,6 +28,9 @@ export function talkToAssistant() {
       deliver: async (text, take) => {
         // "Secure dictation": the dialog opens; the phrase goes nowhere (web/dictate.js).
         if (isDictatePhrase(text)) return (void openDictation(), 'Secure dictation');
+        // NAT-CHATFS1: "full screen chat", "full screen canvas", "exit full screen", etc. (web/panefs.js).
+        const fsRes = paneFsFromVoice(text);
+        if (fsRes) return fsRes;
         S.voiceTurn = true;
         // "Approve", "yes, go ahead", "request changes: …" with an approval waiting decide it (web/voiceapprove.js).
         const decided = await approvalFromChat(text);

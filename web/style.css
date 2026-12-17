@@ -1294,7 +1294,36 @@ body.tv.tv-chat .layout > .chat {
   min-height: 40px; width: 42px; padding: 0; display: grid; place-items: center; color: var(--ts-text-muted);
 }
 .tab-act:hover:not(:disabled) { background: var(--ts-primary-tint); color: var(--ts-text); }
+.tab-act.on { color: var(--ts-link); background: var(--ts-primary-tint); }
 .tab-act .icon { width: 18px; height: 18px; }
+
+/* ---------- NAT-CHATFS1: Chat full-screen (body.chat-fs) & Canvas full-screen (body.canvas-fs) ---------- */
+/* Separate from Review mode: both yield when body.review is active. Light + dark follow --ts-* tokens. */
+.chat-bar .fs-btn { width: 28px; padding: 0; display: grid; place-items: center; }
+.chat-bar .fs-btn.on { color: var(--ts-link); background: var(--ts-primary-tint); }
+
+body.chat-fs:not(.review) .top,
+body.chat-fs:not(.review) .layout > .canvas,
+body.chat-fs:not(.review) .splitter,
+body.chat-fs:not(.review) .tv-line,
+body.chat-fs:not(.review) #worker-strip { display: none !important; }
+body.chat-fs:not(.review) .layout { position: relative; }
+body.chat-fs:not(.review) .layout > .chat {
+  position: absolute; inset: 0; width: 100%; max-width: none; min-width: 0;
+  visibility: visible; pointer-events: auto;
+}
+body.chat-fs:not(.review) .messages { padding: 20px clamp(16px, 5vw, 72px) 28px; }
+body.chat-fs:not(.review) .msg { max-width: min(92%, 920px); }
+body.chat-fs:not(.review) .composer { padding-left: clamp(12px, 5vw, 72px); padding-right: clamp(12px, 5vw, 72px); }
+
+body.canvas-fs:not(.review) .top,
+body.canvas-fs:not(.review) .layout > .chat,
+body.canvas-fs:not(.review) .splitter,
+body.canvas-fs:not(.review) .tv-line { display: none !important; }
+body.canvas-fs:not(.review) .layout { position: relative; }
+body.canvas-fs:not(.review) .layout > .canvas {
+  position: absolute; inset: 0; visibility: visible; pointer-events: auto;
+}
 .review-dock { display: none; }
 body.review .top, body.review .layout > .chat, body.review .splitter, body.review .canvas > .tabs, body.review .tv-line { display: none !important; }
 body.review .layout { position: relative; }
