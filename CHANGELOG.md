@@ -2,22 +2,60 @@
 
 ## Unreleased
 
+## 0.5.5 (2026-12-17)
+
+Combined 0.5.4 + 0.5.5 release.
+
 ### Install
 
-- **Node.js, Python (+ uv) and Git bundled in every native installer** (NAT-TOOLS2): macOS (`.dmg`, arm64 & x64),
+- **Node.js, Python (+ uv) and Git bundled in every native installer** (NAT-TOOLS1, NAT-TOOLS2): macOS (`.dmg`, arm64 & x64),
   Windows (`.exe`), and Linux (AppImage & `.deb`) installers now bundle pinned, SHA-256-verified `uv` 0.13.15,
   relocatable CPython 3.13.18 (`python-build-standalone`, PSF-2.0), and portable Git 2.56.1 (`desktop/dugite-native` on
   macOS/Linux without the 1 GB Apple Command Line Tools download, Git for Windows MinGit on Windows, GPL-2.0-only
   separate unmodified executable with licence & source notices) in `vendor/progtools` — zero first-start download.
-- **Presence-decides `PATH` precedence (per tool independently)**: if your computer already has a real `node`,
-  `python3` (never counting macOS `/usr/bin` stubs without CLT or Windows Store aliases), or `git` on `PATH`, Kriya
-  does not put its bundled copy on `PATH` and leaves your global binaries untouched (Kriya's own server still runs on
-  its bundled Node.js by absolute path). Only missing tools expose Kriya's bundled copy. Guarded workers set
-  `PIP_REQUIRE_VIRTUALENV=1` and keep npm cache/prefix inside Kriya's folder so workers always install into a work
-  folder venv / local `node_modules` and never touch system Python or the user's npm global prefix.
-- **Installer size increase (`vendor/progtools`, compressed)**: macOS arm64 +49 MB, macOS x64 +54 MB (passes macOS 12
-  Mach-O check), Linux arm64 +61 MB gzip (~48 MB xz/zstd), Linux x64 +67 MB gzip (~53 MB xz/zstd), Windows x64 +76 MB
-  gzip (~60 MB LZMA2); first-start download: **0 MB**.
+- **Presence-decides `PATH` precedence (per tool independently)** (NAT-TOOLS2): if your computer already has a real `node`,
+  `python3` (never counting macOS `/usr/bin` stubs without CLT or Windows Store `WindowsApps` aliases), or `git` on `PATH`,
+  Kriya does not put its bundled copy on `PATH` and leaves your global binaries untouched (Kriya's own server still runs on
+  its bundled Node.js by absolute path). Only missing tools expose Kriya's bundled copy. Guarded workers mount
+  `vendor/progtools` read-only, set `PIP_REQUIRE_VIRTUALENV=1` and `UV_PYTHON_DOWNLOADS=never`, and keep npm/uv cache and
+  prefix inside Kriya's folder so workers always install into a work-folder venv / local `node_modules` and never touch
+  system Python or `~/.npm`.
+- **Programming tools UI, verb & fallback fix** (NAT-TOOLS1, NAT-TOOLS2): Settings → System → **Programming tools** and
+  Setup show where each runtime came from; the `programming_tools` verb reports status, links official installers for
+  non-bundled toolchains (Swift/Xcode, Java, C/C++ compilers), and keeps on-demand fallback install only if a bundled copy
+  is missing (with the `uv 0.13.15` `uv python find` fix using `UV_PYTHON_INSTALL_DIR` instead of `--install-dir`).
+
+### Workers & engines
+
+- **Worker toolset presets: Full, Shell + image + web, Custom…** (NAT-SHELL1): per-engine **Worker toolset** control in
+  Settings → AI engines & models (built-in and open-source engines) and per-worker `toolset` override (`shell-web`, legacy
+  `"shell"` alias preserved), with a plain note that it applies to workers only while the assistant keeps all its tools.
+  Supported on Claude Code (`Bash`, `Read` when vision-capable, `WebSearch`, `WebFetch`), Pi (`bash`, `read` when
+  vision-capable; Pi has no built-in web tool), and Qwen Code (`run_shell_command`, `read_file` when vision-capable,
+  `web_search`, `web_fetch`), including joined-machine host workers via Kriya Host. Model vision is probed automatically;
+  worker cards show **Tools the model got**.
+- **`kriya-tool` and `kriya` shell CLI** (NAT-SHELL1): cross-platform shell helpers so slim-toolset workers can call
+  Kriya's relayed tools and report progress/ask/finish from the shell, backed by per-worker scoped guard tokens and an
+  ended-without-report safety net.
+- **Pi probed context window and vision** (NAT-PI1): Pi open-source engines probe the model endpoint's context window and
+  vision capability automatically.
+- **Soft shell-first steering for Codex, Antigravity and OpenCode** (NAT-SHELL2): opt-in **Prefer shell + read-image + web
+  only (soft steering via system instruction)** tick-box per engine and `shell_soft` per-worker override for engines that
+  cannot hard-restrict tools, keeping full tools intact and shown as a separate **Shell preference** row on worker cards.
+
+### Voice
+
+- **Speech service language picker** (NAT-LANG1): choose a language per ASR (speech-to-text) and TTS (text-to-speech)
+  service in Settings → Models & services and Setup/Settings → Voice, forwarded server-side to speech endpoints.
+
+### Browser & devices
+
+- **Chat & Canvas full-screen toggles with clicker scroll remap** (NAT-CHATFS1): independent **Chat full-screen** and
+  **Canvas full-screen** toggles reachable via header/tab buttons, the `⋯` menu, `Esc`, and voice phrases (`"full screen
+  chat"`, `"full screen canvas"`, `"exit full screen"`), remembered per browser tab session and coexisting cleanly with
+  Review mode. While Chat full-screen is on, presentation clicker **Left / Right** scrolls chat up and down while **Up /
+  Down** keep their normal action. `Esc` exits pane full-screen before the clicker claims it, and the `⋯` menu labels
+  Review mode's shortcut as `R`.
 
 ## 0.5.3 (2026-12-15)
 

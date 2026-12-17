@@ -11,6 +11,32 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.5 (2026-12-17)
+
+> Node.js, Python and Git bundled in every installer (using yours when already installed), slim "Shell + image + web" worker toolsets with `kriya-tool`, full-screen Chat and Canvas with clicker scrolling, and a speech language picker.
+
+### Install
+
+- **Node.js, Python and Git bundled in every installer**: macOS, Windows and Linux installers now include checksum-verified Node.js, Python (with `uv`) and portable Git, so coding tasks work out of the box with zero first-start downloads and no 1 GB Apple Command Line Tools prompt.
+- **Your tools stay untouched (presence decides)**: if your computer already has a real `node`, `python3` or `git`, Kriya uses yours and never puts its bundled copy on `PATH`; workers keep packages inside project virtual environments and Kriya's own cache so system Python and `~/.npm` stay clean.
+- **Programming tools card**: Settings → System → **Programming tools** and Setup show which runtime is active and link official installers for non-bundled toolchains (Swift/Xcode, Java, C/C++ compilers).
+
+### Workers & engines
+
+- **Worker toolset presets (Full, Shell + image + web, Custom…)**: pick a slim shell-first toolset per engine or per worker on Claude Code, Pi and Qwen Code (including joined machines) with automatic model vision detection; applies to workers only while the assistant keeps all its tools.
+- **`kriya-tool` shell helper**: slim-toolset workers can call Kriya's relayed tools and report progress or finish straight from the shell, backed by scoped per-worker tokens.
+- **Pi context and vision probing**: Pi open-source engines automatically read the model endpoint's context window and vision support.
+- **Soft shell-first steering for Codex, Antigravity and OpenCode**: opt-in per-engine tick-box and per-worker option for engines without hard tool restriction, shown separately on the worker card.
+
+### Voice
+
+- **Speech service language picker**: pick a language per speech-to-text and text-to-speech service in Models & services and Setup/Settings → Voice.
+
+### Browser & devices
+
+- **Chat and Canvas full-screen toggles**: expand Chat or Canvas to fill the screen from the toolbar, `⋯` menu, `Esc` or voice phrases, remembered for the browser tab and separate from Review mode (whose shortcut is labelled `R`).
+- **Presentation clicker scrolling in full-screen chat**: Left and Right scroll long replies up and down while full-screen chat is on, leaving Up and Down for their usual action.
+
 ## 0.5.3 (2026-12-15)
 
 > The assistant's web browser just works: Kriya uses the Chrome, Edge, Brave or Chromium you have, and when there is none it installs its own Chromium once, with progress and a Retry.

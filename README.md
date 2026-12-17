@@ -28,15 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.3
+## What's new in 0.5.5
 
-- **If no browser is found, Kriya installs one**: the assistant's web browser uses the Chrome, Edge, Brave or Chromium on your computer; with none, the install and the upgrade download Kriya's own Chromium once, with a progress line.
-- **A clear Setup step for the browser**: Setup and Settings → System say which browser the assistant uses; a failed download shows why and Retry, and never stops the install.
-- **Sign-ins kept**: the assistant's browser profile stays on the browser that made it, so the sites you signed in to stay signed in after the upgrade.
+- **Node.js, Python and Git bundled in every installer**: macOS, Windows and Linux installers now include checksum-verified Node.js, Python (with `uv`) and portable Git, so coding tasks work out of the box with zero first-start downloads and no 1 GB Apple Command Line Tools prompt.
+- **Your tools stay untouched (presence decides)**: if your computer already has a real `node`, `python3` or `git`, Kriya uses yours and never puts its bundled copy on `PATH`; workers keep packages inside project virtual environments and Kriya's own cache so system Python and `~/.npm` stay clean.
+- **Programming tools card**: Settings → System → **Programming tools** and Setup show which runtime is active and link official installers for non-bundled toolchains (Swift/Xcode, Java, C/C++ compilers).
+- **Worker toolset presets (Full, Shell + image + web, Custom…)**: pick a slim shell-first toolset per engine or per worker on Claude Code, Pi and Qwen Code (including joined machines) with automatic model vision detection; applies to workers only while the assistant keeps all its tools.
+- **`kriya-tool` shell helper**: slim-toolset workers can call Kriya's relayed tools and report progress or finish straight from the shell, backed by scoped per-worker tokens.
+- **Pi context and vision probing**: Pi open-source engines automatically read the model endpoint's context window and vision support.
+- **Soft shell-first steering for Codex, Antigravity and OpenCode**: opt-in per-engine tick-box and per-worker option for engines without hard tool restriction, shown separately on the worker card.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.3 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.3) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.5 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.5) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
