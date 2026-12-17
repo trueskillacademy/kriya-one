@@ -147,6 +147,17 @@ test('code_graph_track: a selected repo is tracked (in the background) and liste
   assert.ok(calls().includes(`track ${fs.realpathSync(repo)}`), 'no --wait: nobody waits for the index');
   await assert.rejects(ct.addRepo(path.join(ROOT, 'work')), /not a git repo/);
   await assert.rejects(ct.track(path.join(ROOT, 'work')), /not one of the repos/);
+  // GIT_CEILING_DIRECTORIES stops gitInfo() from climbing past a ceiling directory.
+  const nested = path.join(repo, 'sub');
+  fs.mkdirSync(nested, { recursive: true });
+  const prevCeiling = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = repo;
+  try {
+    assert.equal(ct.gitInfo(nested), null);
+  } finally {
+    if (prevCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+    else process.env.GIT_CEILING_DIRECTORIES = prevCeiling;
+  }
   await assert.rejects(ct.track(path.join(ROOT, 'nope')), /doesn't exist/);
   await assert.rejects(ct.track('relative/path'), /absolute path/);
   const v = await ct.cardView();

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import type http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -259,13 +260,32 @@ export function gitInfo(folder: string): { top: string; main: string; common: st
   } catch {
     return null;
   }
+  const ceilings = new Set(
+    splitPathList(process.env.GIT_CEILING_DIRECTORIES)
+      .map((p) => {
+        try {
+          return fs.realpathSync(p);
+        } catch {
+          return path.resolve(p);
+        }
+      }),
+  );
+  // Stray empty `.git/` dirs in system-wide ambient roots (`/`, `/tmp`, `/var/tmp`, `~`) are not git repos unless they have HEAD.
+  const ambient = new Set<string>([path.parse(d).root]);
+  for (const r of [os.tmpdir(), os.homedir(), '/tmp', '/private/tmp', '/var/tmp']) {
+    try {
+      ambient.add(fs.realpathSync(r));
+    } catch {
+      if (r) ambient.add(path.resolve(r));
+    }
+  }
   for (let i = 0; i < 64; i++) {
     const g = path.join(d, '.git');
     let s: fs.Stats | null = null;
     try {
       s = fs.statSync(g);
     } catch {}
-    if (s?.isDirectory()) return { top: d, main: d, common: g };
+    if (s?.isDirectory() && (!ambient.has(d) || fs.existsSync(path.join(g, 'HEAD')))) return { top: d, main: d, common: g };
     if (s?.isFile()) {
       const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(g, 'utf8'));
       if (!m) return null;
@@ -277,7 +297,7 @@ export function gitInfo(folder: string): { top: string; main: string; common: st
       return { top: d, main: path.basename(common) === '.git' ? path.dirname(common) : d, common };
     }
     const up = path.dirname(d);
-    if (up === d) return null;
+    if (up === d || ceilings.has(up)) return null;
     d = up;
   }
   return null;
