@@ -60,6 +60,9 @@ export interface SpawnHostArgs {
   engine?: string;
   // NAT-SHELL1 (0.5.4): "full" | "shell" | custom list of generic tool names; overrides the engine's toolset.
   toolset?: Toolset | string;
+  // NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode).
+  shell_soft?: boolean;
+  shellSoft?: boolean;
   kind?: 'claude' | 'task';
   script?: string;
   timeout_s?: number;
@@ -181,6 +184,7 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
   }
   // NAT-SHELL1: for built-in harnesses (no open-source engine), inherit the engine card's toolset when not set on the brief.
   const effToolset = parsedToolset !== undefined ? (parsedToolset === 'full' ? 'full' : parsedToolset) : !a.engine ? engineDefault(a.harness ?? 'claude')?.toolset : undefined;
+  const effSoft = typeof a.shell_soft === 'boolean' ? a.shell_soft : typeof a.shellSoft === 'boolean' ? a.shellSoft : !a.engine ? engineDefault(a.harness ?? 'claude')?.shellSoft : undefined;
   const spec: HostWorkerSpec = {
     name,
     task: a.task.trim(),
@@ -195,6 +199,7 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
     ...(target !== 'master' ? { target } : {}),
     ...(a.engine ? { engine: a.engine.trim() } : a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? { harness: a.harness } : {}),
     ...(effToolset ? { toolset: effToolset } : {}),
+    ...(typeof effSoft === 'boolean' ? { shellSoft: effSoft } : {}),
     ...askArg(a),
   };
   // Straight to the launchpad: it starts the worker unless the user's settings want an approval for this brief.

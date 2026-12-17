@@ -31,7 +31,7 @@ import { cliBinDir, cliPathShellSnippet, endedWithoutReportResult } from '../kri
 import { buildToolsEnv, progToolsPathShellSnippet, toolsView } from '../progtools.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
-import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from '../toolset.ts';
+import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, parseToolset, resolveToolset, shellRulesLine, slim, softShellSupported, ToolsetError, toolsShown, type Resolved, type Toolset } from '../toolset.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });
@@ -41,7 +41,7 @@ const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode:
  * EN1: an engine (harness × model endpoint) by its id, for spawn_host_worker's `engine`. Kriya One's engine registry
  * provides it (onehosts.ts setEngineResolver); none here: `engine` is refused.
  */
-export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number; toolset?: Toolset };
+export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number; toolset?: Toolset; shellSoft?: boolean };
 export const services = {
   localLlm: (_agentId: string): { url: string; model?: string; token?: string } | null => null,
   resolveEngine: (_agentId: string, _engineId: string): ResolvedEngine | null => null,
@@ -94,6 +94,8 @@ export type Spec = {
   machine_folders?: FolderAsk[];
   // NAT-SHELL1 (0.5.4): tools the worker's model gets ("shell" | custom list; absent = full).
   toolset?: Toolset;
+  // NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode).
+  shellSoft?: boolean;
   // (network / docker: an older brief's; ignored since 9 Dec 2026: the network and Docker are open.)
   // A task job (joined machines): a fixed script, no AI session; its timeout in seconds.
   kind?: 'task';
@@ -154,6 +156,8 @@ export type HostWorker = {
   toolset?: Toolset;
   toolsShown?: string;
   toolsetNote?: string;
+  // NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode).
+  shellSoft?: boolean;
   // A task job: the script (PowerShell on Windows, sh elsewhere) run once in the folder on a joined machine, no AI
   // session; started there (taskStarted) and polled until it exits, then copied back and reported.
   kind?: 'task';
@@ -328,11 +332,11 @@ function statusFile(w: HostWorker): any {
   }
 }
 
-/** NAT-SHELL1: resolve a host worker's toolset for its harness and model vision. */
+/** NAT-SHELL1/2: resolve a host worker's toolset for its harness and model vision. */
 export function resolvedToolsetOf(w: HostWorker): Resolved {
   const h = w.harness ?? 'claude';
   const vision = w.endpoint ? w.endpoint.vision === true : h === 'local' ? false : true;
-  return resolveToolset(w.toolset, h, vision);
+  return resolveToolset(w.toolset, h, vision, { shellSoft: !!w.shellSoft });
 }
 
 export function view(w: HostWorker, full = true) {
@@ -351,7 +355,7 @@ export function view(w: HostWorker, full = true) {
     harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.engine ? w.engine.label : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'opencode' ? 'OpenCode' : w.harness === 'pi' ? 'Pi' : w.harness === 'qwen' ? 'Qwen Code' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
     kind: w.kind ?? 'claude',
     ...(isTask(w) && full ? { script: w.script, timeoutS: w.timeoutS } : {}),
-    ...(!isTask(w) ? { toolset: w.toolset ?? 'full', toolsShown: shown, ...(tsNote ? { toolsetNote: tsNote } : {}) } : {}),
+    ...(!isTask(w) ? { toolset: w.toolset ?? 'full', toolsShown: shown, ...(tsNote ? { toolsetNote: tsNote } : {}), ...(ts?.shellSoft ? { shellSoft: true } : {}) } : {}),
     machine: w.machine ?? machines.MASTER,
     machineLabel: machines.find(w.machine ?? machines.MASTER)?.label ?? w.machine ?? machines.MASTER,
     model: w.model,
@@ -1304,7 +1308,7 @@ const stepsRecorder = (w: HostWorker) => (sentAt: number, prompt: string | null)
 const codexTurn = (w: HostWorker, prompt: string | null) => {
   const j = joinedOf(w);
   if (j) return joinedEngineTurn(w, j, 'codex', prompt);
-  return runCodexTurn(w, prompt, {
+  return runCodexTurn({ ...w, toolset: resolvedToolsetOf(w) }, prompt, {
     dir: stateDir(w),
     tmuxName: tmuxName(w),
     tmux: (args) => tmux(w, args),
@@ -1328,7 +1332,7 @@ const opencodeTurn = async (w: HostWorker, prompt: string | null): Promise<TurnR
 const agyTurn = (w: HostWorker, prompt: string | null) => {
   const j = joinedOf(w);
   if (j) return joinedEngineTurn(w, j, 'agy', prompt);
-  return runAgyTurn(w, prompt, {
+  return runAgyTurn({ ...w, toolset: resolvedToolsetOf(w) }, prompt, {
     dir: stateDir(w),
     tmuxName: tmuxName(w),
     tmux: (args) => tmux(w, args),
@@ -1518,6 +1522,8 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     throw new HostError((e as ToolsetError).message);
   }
   const effToolset = parsedToolset !== undefined ? (parsedToolset === 'full' ? undefined : parsedToolset) : eng?.toolset && eng.toolset !== 'full' ? eng.toolset : undefined;
+  const reqSoft = typeof raw.shell_soft === 'boolean' ? raw.shell_soft : typeof raw.shellSoft === 'boolean' ? raw.shellSoft : !!eng?.shellSoft;
+  const effSoft = reqSoft && softShellSupported(harness ?? 'claude') ? true : undefined;
   const allow = Array.isArray(raw.allow) ? raw.allow.map(String) : [];
   for (const k of allow) if (!(ALLOW_KEYS as readonly string[]).includes(k)) throw new HostError(`allow takes ${ALLOW_KEYS.join(', ')}, not ${k}`);
   const extra = Array.isArray(raw.extra_dirs) ? raw.extra_dirs.map(String) : [];
@@ -1565,6 +1571,7 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     ...(noSandbox ? { noSandbox } : {}),
     ...(asks.length ? { machine_folders: asks } : {}),
     ...(effToolset ? { toolset: effToolset } : {}),
+    ...(effSoft ? { shellSoft: true } : {}),
     machine,
     ...(joined ?? { hostFolder: hostPath(a, raw.folder), hostExtraDirs: extra.map((d: string) => hostPath(a, d, 'extra folder')) }),
   };
@@ -1773,6 +1780,7 @@ export async function spawn(a: Agent, body: any) {
     ...(spec.noSandbox ? { noSandbox: true } : {}),
     ...(spec.machine_folders?.length ? { guardFolders: spec.machine_folders } : {}),
     ...(spec.toolset ? { toolset: spec.toolset } : {}),
+    ...(spec.shellSoft ? { shellSoft: true } : {}),
     ...(spec.remoteFolder ? { remoteFolder: spec.remoteFolder, reportUrl: spec.reportUrl } : {}),
     ...(spec.kind === 'task' ? { kind: 'task' as const, script: spec.script, timeoutS: spec.timeout_s } : {}),
     status: 'starting',
@@ -1819,7 +1827,7 @@ export async function spawn(a: Agent, body: any) {
   publish();
   if (!why) void pump(w.id);
   const notes = [...(why ? [`It waits in the queue, not refused: ${why}. You get a message when it starts; message_host_worker meanwhile goes with its brief.`] : []), ...(w.noSandbox ? [NO_SANDBOX_NOTE] : []), ...(w.toolsetNote ? [w.toolsetNote] : [])];
-  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(w.toolset ? { toolset: w.toolset } : {}), ...(w.toolsShown ? { tools_given: w.toolsShown } : {}), ...(notes.length ? { note: notes.join(' ') } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
+  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(w.toolset ? { toolset: w.toolset } : {}), ...(w.shellSoft ? { shell_soft: true } : {}), ...(w.toolsShown ? { tools_given: w.toolsShown } : {}), ...(notes.length ? { note: notes.join(' ') } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
 }
 
 /**

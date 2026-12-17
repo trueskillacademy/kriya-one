@@ -25,7 +25,7 @@ import { toolsView } from './progtools.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
-import { parseToolset, resolveToolset, shellRulesLine, slim, ToolsetError, toolsShown, type Resolved, type Toolset } from './toolset.ts';
+import { parseToolset, resolveToolset, shellRulesLine, slim, softShellSupported, ToolsetError, toolsShown, type Resolved, type Toolset } from './toolset.ts';
 import { pageOfLines, readPage, redactor, redactResult } from './workertranscript.ts';
 import { ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE } from './enginesteps.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
@@ -83,7 +83,7 @@ export function workerRules(tools: string[] = [], toolset?: Resolved | null): st
 export function workerToolset(w: Worker): Resolved {
   const h = harnessOf(w);
   const vision = typeof w.vision === 'boolean' ? w.vision : h === 'claude' || h === 'codex' || h === 'agy';
-  return resolveToolset(w.toolset, h, vision);
+  return resolveToolset(w.toolset, h, vision, { shellSoft: !!w.shellSoft });
 }
 
 function parseWorkerToolset(raw: unknown): Toolset | undefined {
@@ -131,6 +131,7 @@ export function workerView(w: Worker, redact: (s: string) => string = knownRedac
     toolset: w.toolset ?? 'full',
     toolsShown: shown,
     ...(note ? { toolsetNote: note } : {}),
+    ...(ts.shellSoft ? { shellSoft: true } : {}),
     task: w.task,
     // FG1: the task in one line, redacted (the Fleet map's popover).
     taskLine: taskLine(w.task),
@@ -374,6 +375,9 @@ export interface SpawnArgs {
   kind?: TaskKind;
   /** NAT-SHELL1 (0.5.4): "full" | "shell" | custom list of generic tool names; overrides the engine's default. */
   toolset?: Toolset | string;
+  /** NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode). */
+  shell_soft?: boolean;
+  shellSoft?: boolean;
   untrusted?: boolean;
 }
 
@@ -427,8 +431,10 @@ export function spawnWorker(a: SpawnArgs) {
   // local reads the service's probed vision (unknown = no).
   const reqToolset = a.untrusted ? undefined : (parseWorkerToolset(a.toolset) ?? engDef?.toolset);
   const savedTs = reqToolset && reqToolset !== 'full' ? reqToolset : undefined;
+  const reqSoft = a.untrusted ? false : typeof a.shell_soft === 'boolean' ? a.shell_soft : typeof a.shellSoft === 'boolean' ? a.shellSoft : !!engDef?.shellSoft;
+  const savedSoft = reqSoft && softShellSupported(harness) ? true : undefined;
   const vision = harness === 'local' ? (llm ? oneServices.get(llm.id)?.vision === true : false) : true;
-  const resolvedTs = resolveToolset(savedTs, harness, vision);
+  const resolvedTs = resolveToolset(savedTs, harness, vision, { shellSoft: !!savedSoft });
   const shown = toolsShown(resolvedTs, harness);
   // NAT-SHELL1: keep w.tools populated on slim toolsets so `kriya-tool` (via kriya_tool_servers + toolbroker) reaches
   // the worker's authorized tools with the same approvals/guard, while spec(w) still omits them from the model's MCP config.
@@ -449,6 +455,7 @@ export function spawnWorker(a: SpawnArgs) {
     vision,
     toolsShown: shown,
     ...(resolvedTs.note ? { toolsetNote: resolvedTs.note } : {}),
+    ...(savedSoft ? { shellSoft: true } : {}),
     ...(a.untrusted ? { untrusted: true } : {}),
     ...(harness !== 'claude' ? { harness } : {}),
     ...(llm && llmService ? { llmService: llm.id } : {}),
@@ -480,7 +487,7 @@ export function spawnWorker(a: SpawnArgs) {
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, ...(w.harness ? { harness: w.harness } : {}) });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 /**
@@ -520,7 +527,9 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   // NAT-SHELL1: worker's toolset overrides the engine's; vision comes from the model service's probed capabilities.
   const reqToolset = a.untrusted ? undefined : (parseWorkerToolset(a.toolset) ?? e.toolset);
   const savedTs = reqToolset && reqToolset !== 'full' ? reqToolset : undefined;
-  const resolvedTs = resolveToolset(savedTs, harness, r.vision);
+  const reqSoft = a.untrusted ? false : typeof a.shell_soft === 'boolean' ? a.shell_soft : typeof a.shellSoft === 'boolean' ? a.shellSoft : !!e.shellSoft;
+  const savedSoft = reqSoft && softShellSupported(harness) ? true : undefined;
+  const resolvedTs = resolveToolset(savedTs, harness, r.vision, { shellSoft: !!savedSoft });
   const shown = toolsShown(resolvedTs, harness);
   // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their authorized
   // tools (and tracked when the repo is selected); on a slim toolset, spec(w) still keeps it out of the model's MCP
@@ -543,6 +552,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
     vision: r.vision,
     toolsShown: shown,
     ...(resolvedTs.note ? { toolsetNote: resolvedTs.note } : {}),
+    ...(savedSoft ? { shellSoft: true } : {}),
     ...(a.untrusted ? { untrusted: true } : {}),
     harness,
     ...(e.harness === 'claude' ? { llmService: e.model } : {}),
@@ -577,7 +587,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;

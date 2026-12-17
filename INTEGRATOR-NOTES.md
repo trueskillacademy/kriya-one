@@ -1,12 +1,14 @@
-# Integrator Notes — NAT-CHATFS1 (`ws/055-chatfs`)
+# Integrator Notes — NAT-CHATFS1 & NAT-SHELL2 (`ws/055-chatfs`)
 
 - **Branch**: `ws/055-chatfs` (branched off `ws/054-shell` at `e50c92c`, so all 0.5.4 shell/toolset/kriya-tool/lang/tools work is included).
 - **Worktree**: `/home/abhishek/working_projects/myprojects/kriya-one-worktrees/055-chatfs`
-- **Status**: Committed locally on `ws/055-chatfs` (DCO signed-off). No push, tag, build, or publish performed.
+- **Status**: Committed locally on `ws/055-chatfs` as two separate DCO signed-off commits (NAT-CHATFS1 first, NAT-SHELL2 second). No push, tag, build, or publish performed.
 
-## What Changed
+---
 
-Implements **NAT-CHATFS1**: two independent "fill the whole screen" pane toggles in the panel UI, designed for hands-free voice + presentation clicker use:
+## Feature 1: NAT-CHATFS1 (Chat & Canvas Full-Screen + Clicker Scroll Remap)
+
+Implements two independent "fill the whole screen" pane toggles in the panel UI, designed for hands-free voice + presentation clicker use:
 
 1. **Canvas full-screen toggle (`body.canvas-fs`)**
    - Expands `#canvas-pane` to fill the entire viewport (hiding header `.top`, `#chat-pane`, `.splitter`, `.tv-line`) while keeping `.canvas > nav.tabs` visible for tab switching and toggling back to the `chat | canvas` split.
@@ -66,7 +68,59 @@ Implements **NAT-CHATFS1**: two independent "fill the whole screen" pane toggles
 
 ## Verification Run
 
-- `node --test test/panefs.test.ts test/clicker-map.test.ts test/voiceapprove.test.ts` — **69/69 passed**.
-- `CHROMIUM_PATH=... node --test test/panefs-browser.test.ts` — **5/5 passed** (headless Chromium, light + dark).
-- `node --test test/reviewmode.test.ts` — **2/2 passed**.
-- `npm run lint` — **clean** (`tsc --noEmit`, `lint-js`, `lint-kit`, `lint-imports`, `lint-native-copy`, `lint-pending-calls`, `release-no-test-hooks`, `release-identity`, `release-notes`).
+- **NAT-CHATFS1**:
+  - `node --test test/panefs.test.ts test/clicker-map.test.ts test/voiceapprove.test.ts` — **69/69 passed**.
+  - `CHROMIUM_PATH=... node --test test/panefs-browser.test.ts` — **5/5 passed** (headless Chromium, light + dark).
+  - `node --test test/reviewmode.test.ts` — **2/2 passed**.
+- **NAT-SHELL2**:
+  - `node --test test/shell-soft.test.ts test/toolset.test.ts test/worker-toolset.test.ts test/ossengines.test.ts` — **29/29 passed**.
+  - `CHROMIUM_PATH=... node --test test/toolset-browser.test.ts` — **1/1 passed**.
+- **Lint & typecheck**:
+  - `npm run lint` — **clean** (`tsc --noEmit`, `lint-js`, `lint-kit`, `lint-imports`, `lint-native-copy`, `lint-pending-calls`, `release-no-test-hooks`, `release-identity`, `release-notes`).
+
+---
+
+## Feature 2: NAT-SHELL2 (Soft "Shell + Read-Image Only" Conditioning for Unsupported Engines)
+
+Adds an opt-in **soft steering** fallback for engines that cannot hard-restrict tools via CLI flags (**Codex**, **Antigravity**, **OpenCode**), sitting right alongside NAT-SHELL1's hard "Worker toolset" control without modifying hard-restricted engines (Claude Code, Local/Claude, Pi, Qwen Code).
+
+### What Changed (NAT-SHELL2)
+
+1. **Opt-in tick-box per engine & per worker**:
+   - **Settings → Assistant → Engines** (`web/one/cards/engines.js` for Codex & Antigravity; `web/one/cards/ossengines.js` for OpenCode & Codex): renders a tick-box `"Prefer shell + read-image only (soft steering via system instruction)"` right inside the "Worker toolset" control when `!SHELL_SUPPORT[harness]`. Not shown for Claude Code / Local / Pi / Qwen.
+   - Persisted per engine in `engineDefaults[id].shellSoft` (`server/engineregistry.ts`) and `OssEngine.shellSoft` (`server/ossengines.ts`).
+   - Per-worker override via `spawn_worker({ ..., shell_soft: true|false })` and `spawn_host_worker({ ..., shell_soft: true|false })` (`server/verbs.ts`, `server/workers.ts`, `server/hostworkers.ts`, `server/hosts/hostworkers.ts`). Inherits the engine's `shellSoft` when omitted; explicit `false` overrides an engine default.
+2. **Soft system-instruction injection (no tool removal)**:
+   - `server/toolset.ts`: `SOFT_SHELL_INSTRUCTION` (`"Shell-first preference (soft): Prefer to work with only a shell and (for vision models) reading images; reach any other capability (read, write, search, fetch) through the shell; avoid using other built-in tools."`), `softShellSupported(harness)`, `resolveToolset(..., { shellSoft })`, and `shellRulesLine(r)` returns `SOFT_SHELL_INSTRUCTION` when `!slim(r) && r.shellSoft`.
+   - `slim(r)` stays `false` and `mode` stays `'full'` — tools stay present and hard-restricted engines (Claude/Pi/Qwen) are completely untouched.
+   - Flows automatically into local workers (`codex.ts`, `agy.ts`, `opencode.ts` via `workerRules`) and host workers (`server/hosts/enginehost.ts`, `codexhost.ts`, `agyhost.ts`).
+3. **Worker card distinction (`web/app/workers.js`)**:
+   - Keeps NAT-SHELL1's `"Tools the model got"` (`toolsShown`) showing the actual full tools, and adds a distinct `"Shell preference"` row (`"shell-first (soft) — system-instruction steering; full tools remain available"`) when `w.shellSoft` is true.
+
+### Files Added / Modified (NAT-SHELL2)
+
+- **Added**:
+  - `test/shell-soft.test.ts` — unit & integration tests covering `softShellSupported`, `resolveToolset`, `shellRulesLine`, built-in & open-source engine persistence, per-worker inheritance/override, local & host worker system-instruction injection, and non-interference with hard-restricted engines.
+- **Modified**:
+  - `server/toolset.ts` — `SOFT_SHELL_INSTRUCTION`, `SOFT_SHELL_BADGE`, `softShellSupported`, `Resolved.shellSoft`, `resolveToolset(..., { shellSoft })`, `shellRulesLine`.
+  - `server/store.ts` — `shellSoft?: boolean` on `HostWorkerSpec` and `Worker`.
+  - `server/engineregistry.ts` — `EngineDefault.shellSoft` load/save (only for unsupported harnesses).
+  - `server/ossengines.ts` — `OssEngine.shellSoft` load/create/update/view/hostEngine (only for unsupported harnesses).
+  - `server/workers.ts` — `shell_soft`/`shellSoft` inheritance/override in `spawnWorker` & `spawnOn`, `workerToolset`, `workerView`.
+  - `server/verbs.ts` — `shell_soft` optional boolean on `spawn_worker` & `spawn_host_worker`.
+  - `server/hostworkers.ts` & `server/hosts/hostworkers.ts` — `shellSoft` forwarding, inheritance, persistence, and view.
+  - `server/hosts/codexhost.ts`, `server/hosts/agyhost.ts`, `server/hosts/enginehost.ts` — inject `shellRulesLine(w.toolset)` into Codex `AGENTS.md`, Antigravity `.gemini/GEMINI.md`, and OpenCode `AGENTS.md`.
+  - `web/one/cards/engines.js`, `web/one/cards/ossengines.js` — soft shell-first tick-box inside Worker toolset control + `shell-first (soft)` summary/chip.
+  - `web/app/workers.js` — `"Shell preference: shell-first (soft) …"` row on worker card.
+
+### Expected Merge Conflicts (NAT-SHELL2)
+
+- `server/toolset.ts`, `server/workers.ts`, `server/engineregistry.ts`, `server/ossengines.ts`, `web/one/cards/engines.js`, `web/one/cards/ossengines.js`, `web/app/workers.js`: localized additive hunks next to NAT-SHELL1's `toolset` lines; merge cleanly.
+
+### How to Try NAT-SHELL2
+
+1. Open **Settings → Assistant → Engines**, expand **Codex** or **Antigravity** (or an **OpenCode** open-source engine).
+2. Under **Worker toolset**, tick **"Prefer shell + read-image only (soft steering via system instruction)"** and save.
+3. Spawn a worker on that engine (or pass `shell_soft: true` / `shell_soft: false` on `spawn_worker`).
+4. Inspect the worker card in **Workers**: `"Tools the model got"` still reports full tools, and `"Shell preference"` displays `shell-first (soft)`. The worker's `AGENTS.md` / `GEMINI.md` contains the soft shell-first instruction.
+

@@ -43,9 +43,11 @@ export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, 
     if (!w.endpoint) throw new Error('OpenCode runs on a model endpoint: the worker has none');
     const open = w.allow.includes('delete-outside-folder');
     const cfg = opencodeConfig({ endpoint: w.endpoint, upaUrl: reportUrl, open, gortex: gx ? (typeof gortex === 'string' ? { bin: gortex, tools: GORTEX_TOOLS } : { command: [gx.command, ...gx.args], environment: gx.env }) : null });
+    const tsLine = shellRulesLine(w.toolset);
+    const baseRules = CODEX_RULES.replace('a Codex session', 'an OpenCode session');
     return [
       { name: 'opencode/opencode.json', content: JSON.stringify(cfg, null, 2) },
-      { name: 'opencode/AGENTS.md', content: agentsMd(CODEX_RULES.replace('a Codex session', 'an OpenCode session'), PROTOCOL) },
+      { name: 'opencode/AGENTS.md', content: agentsMd(tsLine ? `${baseRules}\n\n${tsLine}` : baseRules, PROTOCOL) },
     ];
   }
   // Pi and Qwen Code (EN1, piproto.ts / qwenproto.ts): the same config as in Kriya One, with upa at Kriya's address as

@@ -138,6 +138,8 @@ export interface HostWorkerSpec {
   docker?: boolean;
   // NAT-SHELL1 (0.5.4): the tools the worker's model gets ("full" | "shell" | list of generic tool names).
   toolset?: 'full' | 'shell' | string[];
+  // NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode).
+  shellSoft?: boolean;
 }
 
 export type WorkerStatus = 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';
@@ -189,6 +191,8 @@ export interface Worker {
   vision?: boolean;
   toolsShown?: string;
   toolsetNote?: string;
+  // NAT-SHELL2 (0.5.5): opt-in soft shell-first steering via system instruction (Codex, Antigravity, OpenCode).
+  shellSoft?: boolean;
 }
 
 export interface ReviewModeState {

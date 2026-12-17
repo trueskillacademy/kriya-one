@@ -47,6 +47,18 @@ const LABEL: Record<Harness, string> = { claude: 'Claude Code', local: 'Claude C
 export const SHELL_SUPPORT: Record<Harness, boolean> = { claude: true, local: true, pi: true, qwen: true, codex: false, agy: false, opencode: false };
 export const NOT_SUPPORTED = 'shell toolset not supported';
 
+/** NAT-SHELL2: soft steering for engines that cannot hard-restrict tools (Codex, Antigravity, OpenCode). */
+const SHELL_CAPABILITIES = 'read, write, search, fetch';
+export const SOFT_SHELL_INSTRUCTION =
+  `Shell-first preference (soft): Prefer to work with only a shell and (for vision models) reading images; reach any other capability (${SHELL_CAPABILITIES}) through the shell; avoid using other built-in tools.`;
+export const SOFT_SHELL_BADGE = 'shell-first (soft)';
+
+/** True when a harness cannot hard-restrict tools and therefore offers NAT-SHELL2's opt-in soft steering. */
+export function softShellSupported(harness: string | undefined): boolean {
+  const h = ((harness as Harness) in LABEL ? harness : 'claude') as Harness;
+  return !SHELL_SUPPORT[h];
+}
+
 export class ToolsetError extends Error {
   status = 400;
 }
@@ -90,15 +102,18 @@ export type Resolved = {
   vision: boolean;
   /** "shell toolset not supported on Codex: full tools", when it fell back. */
   note?: string;
+  /** NAT-SHELL2: opt-in soft system-instruction steering on unsupported harnesses (tools stay present). */
+  shellSoft?: boolean;
 };
 
 export const FULL: Resolved = { asked: 'full', mode: 'full', tools: [], vision: false };
 
-export function resolveToolset(t: Toolset | undefined, harness: string | undefined, vision: boolean): Resolved {
+export function resolveToolset(t: Toolset | undefined, harness: string | undefined, vision: boolean, opts: { shellSoft?: boolean } = {}): Resolved {
   const h = ((harness as Harness) in LABEL ? harness : 'claude') as Harness;
-  if (!t || t === 'full') return { ...FULL, vision };
+  const soft = !SHELL_SUPPORT[h] && opts.shellSoft === true ? { shellSoft: true as const } : {};
+  if (!t || t === 'full') return { ...FULL, vision, ...soft };
   const asked = t === 'shell' ? 'shell' : 'custom';
-  if (!SHELL_SUPPORT[h]) return { asked, mode: 'full', tools: [], vision, note: `${NOT_SUPPORTED} on ${LABEL[h]}: it runs with its full tools` };
+  if (!SHELL_SUPPORT[h]) return { asked, mode: 'full', tools: [], vision, note: `${NOT_SUPPORTED} on ${LABEL[h]}: it runs with its full tools`, ...soft };
   // The image tool only for a model that sees images; a text-only model gets none (its bytes would be noise).
   const tools: ToolName[] = t === 'shell' ? ['shell', ...(vision ? (['image'] as ToolName[]) : [])] : t.filter((x): x is ToolName => (TOOL_NAMES as readonly string[]).includes(x) && (x !== 'image' || vision));
   return { asked, mode: asked, tools, vision };
@@ -157,12 +172,12 @@ export function toolsShown(r: Resolved, harness: string | undefined): string {
   return `${r.mode === 'shell' ? 'shell only' : 'custom'}: ${list} + Kriya: ${ESSENTIALS.join(', ')}${r.mode === 'shell' && !r.vision ? ' (no image viewer: the model reads text only)' : ''}`;
 }
 
-/** One short paragraph for the worker rules when its toolset is not full (empty for full; code-graph line only in indexed repos). */
+/** One short paragraph for the worker rules when its toolset is not full, or soft shell-first steering (NAT-SHELL2). */
 export function shellRulesLine(r: Resolved | null | undefined, opts: { codeGraph?: boolean } = {}): string {
-  if (!slim(r)) return '';
+  if (!slim(r)) return r?.shellSoft ? SOFT_SHELL_INSTRUCTION : '';
   const img = r!.tools.includes('image') ? ' and one tool that views images' : '';
   const base = r!.mode === 'shell'
-    ? `Toolset: shell only. You have a shell${img} plus Kriya's progress, finish and ask_master; do everything else (read, write, search, fetch) with shell commands.`
+    ? `Toolset: shell only. You have a shell${img} plus Kriya's progress, finish and ask_master; do everything else (${SHELL_CAPABILITIES}) with shell commands.`
     : `Toolset: ${r!.tools.join(', ')} plus Kriya's progress, finish and ask_master; do the rest with what you have.`;
   const hint = shellToolsetPrompt({ codeGraph: opts.codeGraph });
   return hint ? `${base}\n\n${hint}` : base;

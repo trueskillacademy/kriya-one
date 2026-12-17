@@ -6,6 +6,7 @@ import { followTurn } from '../codexproto.ts';
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
 import { cliPathShellSnippet } from '../kriyatool.ts';
 import { progToolsPathShellSnippet } from '../progtools.ts';
+import { shellRulesLine, type Resolved } from '../toolset.ts';
 import type { CodexHostIO, CodexHostWorker, HostTurn } from './codexhost.ts';
 import { config } from './config.ts';
 import { shQuote } from './machines.ts';
@@ -64,8 +65,10 @@ export const hostAgyModels = () => probe?.models ?? [];
  * The files of the session's ~/.gemini (relative to it): config/mcp_config.json (the upa server at `upaUrl` with the
  * worker's token) and the rule files. Here, or sent to a machine joined with Kriya Host (enginehost.ts).
  */
-export function agyFiles(w: Pick<CodexHostWorker, 'token'>, upaUrl: string) {
-  return [{ name: 'config/mcp_config.json', content: mcpConfig({ upaUrl, token: w.token }) }, ...ruleFiles(workerInstructions('agy', RULES, PROTOCOL)).map((r) => ({ name: r.file, content: r.content }))];
+export function agyFiles(w: Pick<CodexHostWorker, 'token'> & { toolset?: Resolved | null }, upaUrl: string) {
+  const tsLine = shellRulesLine(w.toolset);
+  const rules = tsLine ? `${RULES}\n\n${tsLine}` : RULES;
+  return [{ name: 'config/mcp_config.json', content: mcpConfig({ upaUrl, token: w.token }) }, ...ruleFiles(workerInstructions('agy', rules, PROTOCOL)).map((r) => ({ name: r.file, content: r.content }))];
 }
 
 function writeConfig(w: CodexHostWorker, dir: string) {

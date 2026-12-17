@@ -5,6 +5,7 @@ import { configToml, followTurn, HOST_NOT_SIGNED_IN, renderEvents, turnOutcome, 
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
 import { cliPathShellSnippet } from '../kriyatool.ts';
 import { progToolsPathShellSnippet } from '../progtools.ts';
+import { shellRulesLine, type Resolved } from '../toolset.ts';
 import { config } from './config.ts';
 import { shQuote } from './machines.ts';
 
@@ -34,6 +35,7 @@ export type CodexHostWorker = {
   // Codex's sandbox can't start where it runs (bubblewrap without unprivileged user namespaces): it runs without it
   // (danger-full-access), and says so (NO_SANDBOX_NOTE). Set at the spawn, only when needed.
   noSandbox?: boolean;
+  toolset?: Resolved | null;
 };
 
 /** What the worker's progress and its finish report say when Codex runs without its sandbox. */
@@ -95,12 +97,14 @@ export function hostCodexSignedIn(dir = config.hostCodexAuthDir) {
  * can't start: noSandbox) and AGENTS.md.
  * Here, or sent to a machine joined with Kriya Host (enginehost.ts).
  */
-export function codexFiles(w: Pick<CodexHostWorker, 'model' | 'effort' | 'allow' | 'extraDirs' | 'noSandbox'>, upaUrl: string) {
+export function codexFiles(w: Pick<CodexHostWorker, 'model' | 'effort' | 'allow' | 'extraDirs' | 'noSandbox'> & { toolset?: Resolved | null }, upaUrl: string) {
   const open = w.allow.includes('delete-outside-folder') || !!w.noSandbox;
   const toml = configToml({ model: w.model || undefined, effort: w.effort, sandbox: open ? 'danger-full-access' : 'workspace-write', writableRoots: w.extraDirs, upaUrl, tokenEnv: 'HW_TOKEN' });
+  const tsLine = shellRulesLine(w.toolset);
+  const rules = tsLine ? `${RULES}\n\n${tsLine}` : RULES;
   return [
     { name: 'config.toml', content: toml },
-    { name: 'AGENTS.md', content: workerInstructions('codex', RULES, PROTOCOL) },
+    { name: 'AGENTS.md', content: workerInstructions('codex', rules, PROTOCOL) },
   ];
 }
 

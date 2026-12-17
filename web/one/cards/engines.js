@@ -151,28 +151,33 @@ export function enginesCard() {
     return { $model, $custom, $effort, $note, model: () => $custom?.value.trim() || $model.value };
   };
 
-  /** NAT-SHELL1: worker toolset selector (Full | Shell only | Custom list), shared by mainPanel and workerPanel. */
-  const toolsetControl = (e, cur) => {
+  /** NAT-SHELL1/2: worker toolset selector (Full | Shell only | Custom list) + soft shell-first tick-box for unsupported engines. */
+  const toolsetControl = (e, cur, curSoft) => {
     const initMode = Array.isArray(cur) ? 'custom' : cur === 'shell' ? 'shell' : 'full';
+    const canSoft = UNSUPPORTED_TOOLSET.has(e.id);
     const $sel = h('select', { name: `worker-${e.id}-toolset`, 'aria-label': 'Worker toolset', 'data-toolset': e.id },
       h('option', { value: 'full', selected: initMode === 'full' }, 'Full (default)'),
       h('option', { value: 'shell', selected: initMode === 'shell' }, 'Shell only'),
       h('option', { value: 'custom', selected: initMode === 'custom' }, 'Custom list…'));
     const $custom = h('input', { name: `worker-${e.id}-toolset-custom`, value: Array.isArray(cur) ? cur.join(', ') : '', placeholder: 'shell, image, read, edit, write, search, web', 'aria-label': 'Custom tools list', autocomplete: 'off', style: initMode === 'custom' ? '' : 'display:none' });
     const $note = h('span', { class: 'small', style: 'color:var(--ts-warning);display:none', 'data-toolset-note': e.id });
+    const $soft = canSoft ? h('input', { type: 'checkbox', name: `worker-${e.id}-shell-soft`, 'data-shell-soft': e.id, checked: !!curSoft }) : null;
+    const $softRow = $soft ? h('label', { class: 'row small', style: 'gap:6px;margin-top:6px;font-weight:400' }, $soft, 'Prefer shell + read-image only (soft steering via system instruction)') : null;
     const sync = () => {
       $custom.style.display = $sel.value === 'custom' ? '' : 'none';
-      const unsupported = $sel.value !== 'full' && UNSUPPORTED_TOOLSET.has(e.id);
+      const unsupported = $sel.value !== 'full' && canSoft;
       $note.style.display = unsupported ? 'block' : 'none';
       $note.textContent = unsupported ? `shell toolset not supported on ${e.label}: it runs with its full tools` : '';
     };
     $sel.addEventListener('change', sync);
     sync();
     return {
-      $el: h('label', {}, 'Worker toolset', $sel, $custom, $note),
+      $el: h('div', {}, h('label', {}, 'Worker toolset', $sel, $custom, $note), $softRow),
       $sel,
       $custom,
+      $soft,
       value: () => ($sel.value === 'custom' ? $custom.value.trim() : $sel.value),
+      soft: () => !!$soft?.checked,
     };
   };
 
@@ -199,13 +204,15 @@ export function enginesCard() {
         say($m, err.message, 'err');
       }
     };
-    const ts = toolsetControl(e, data?.settings?.engineDefaults?.[e.id]?.toolset);
+    const curDef = data?.settings?.engineDefaults?.[e.id];
+    const ts = toolsetControl(e, curDef?.toolset, curDef?.shellSoft);
     const $tsSave = button({ label: 'Save toolset', size: 'sm', type: 'submit', attrs: { 'data-act': 'worker-toolset-save' } });
     const saveToolset = (ev) => {
       ev.preventDefault();
       busy($tsSave, async () => {
         try {
-          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: { toolset: ts.value() } } });
+          const patch = { toolset: ts.value(), ...(UNSUPPORTED_TOOLSET.has(e.id) ? { shellSoft: ts.soft() } : {}) };
+          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: patch } });
           if (data) data.settings = r.settings;
           shown = JSON.stringify(data);
           draw();
@@ -242,13 +249,14 @@ export function enginesCard() {
     const local = e.id === 'local';
     const p = pickers(e, { names: { model: `worker-${e.id}-model`, custom: `worker-${e.id}-model-id`, effort: `worker-${e.id}-effort` }, model: cur.model, effort: cur.effort, blankModel: 'Its default model', blankEffort: 'The usual (medium)', ...(local ? { models: [], custom: false } : {}) });
     if (cur.model && !(e.models ?? []).some((m) => m.id === cur.model) && !p.$custom) p.$model.append(h('option', { value: cur.model, selected: true }, cur.model));
-    const ts = toolsetControl(e, cur.toolset);
+    const ts = toolsetControl(e, cur.toolset, cur.shellSoft);
     const $save = button({ label: 'Save', variant: 'primary', type: 'submit', attrs: { 'data-act': 'worker-save' } });
     const save = (ev) => {
       ev.preventDefault();
       busy($save, async () => {
         try {
-          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: { model: local ? '' : p.model(), effort: p.$effort.value, toolset: ts.value() } } });
+          const patch = { model: local ? '' : p.model(), effort: p.$effort.value, toolset: ts.value(), ...(UNSUPPORTED_TOOLSET.has(e.id) ? { shellSoft: ts.soft() } : {}) };
+          const r = await api('/api/one/engines/settings', { engineDefaults: { [e.id]: patch } });
           if (data) data.settings = r.settings;
           shown = JSON.stringify(data);
           draw();
@@ -292,7 +300,7 @@ export function enginesCard() {
   const inUse = (e) => {
     const c = chosen();
     const d = data?.settings?.engineDefaults?.[e.id];
-    const tsBit = d?.toolset ? `toolset ${toolsetLabel(d.toolset)}` : null;
+    const tsBit = [d?.toolset ? `toolset ${toolsetLabel(d.toolset)}` : null, d?.shellSoft ? 'shell-first (soft)' : null].filter(Boolean).join(' · ') || null;
     if (e.id === c.id) return [`Assistant: ${c.model || 'its default model'} · effort ${c.effort || 'medium'}`, tsBit ? `Workers: ${tsBit}` : null].filter(Boolean).join(' · ');
     return d ? `Workers: ${[d.model || 'its default model', d.effort ? `effort ${d.effort}` : null, tsBit].filter(Boolean).join(' · ')}` : null;
   };

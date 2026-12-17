@@ -153,7 +153,7 @@ export function ossEngines(ctx) {
           icon('chevron-right'), h('span', {}, e.label), h('span', { class: 'muted small eng-who' }, '· open source'))),
         radio(e, where)),
       h('div', { class: 'eng-meta' },
-        h('span', { class: 'eng-chips' }, chip(st.text, tone, { dot: tone === 'ok' }), e.workers ? chip('Use for workers', 'ok', { icon: 'check', title: 'Workers can be spawned on it' }) : chip('not for workers', 'off'), e.toolset && e.toolset !== 'full' ? (e.toolsetNote ? chip('shell toolset not supported', 'warn', { title: e.toolsetNote }) : chip(`toolset: ${e.toolset === 'shell' ? 'shell' : 'custom'}`, 'info')) : null, pick === e.id ? chip('not saved yet', 'warn') : null, isAssistant(e) ? chip('the assistant runs on it', 'info') : null, ...kindsOf(e.id).map((k) => chip(`workers: ${k}`, 'info'))),
+        h('span', { class: 'eng-chips' }, chip(st.text, tone, { dot: tone === 'ok' }), e.workers ? chip('Use for workers', 'ok', { icon: 'check', title: 'Workers can be spawned on it' }) : chip('not for workers', 'off'), e.toolset && e.toolset !== 'full' ? (e.toolsetNote ? chip('shell toolset not supported', 'warn', { title: e.toolsetNote }) : chip(`toolset: ${e.toolset === 'shell' ? 'shell' : 'custom'}`, 'info')) : null, e.shellSoft ? chip('shell-first (soft)', 'info', { title: 'Soft system-instruction steering: prefers shell + read-image; full tools remain available' }) : null, pick === e.id ? chip('not saved yet', 'warn') : null, isAssistant(e) ? chip('the assistant runs on it', 'info') : null, ...kindsOf(e.id).map((k) => chip(`workers: ${k}`, 'info'))),
         h('span', { class: 'eng-pair' }, h('span', {}, `${e.harnessLabel}${e.harnessVersion ? ` ${e.harnessVersion}` : ''}`), h('span', { class: 'x', 'aria-label': 'with' }, '×'), h('span', {}, `${e.modelId} @ ${e.host}`))),
       h('span', { class: 'small eng-quota' }, h('b', {}, 'Usage: '), h('span', { class: 'muted' }, `no quota (your model)${m?.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}`)),
       fix,
@@ -200,18 +200,25 @@ export function ossEngines(ctx) {
           h('input', { name: `toolset-custom-${where}-${e.id}`, value: tsVal || 'shell', placeholder: 'shell, image, read, edit, write, search, web', 'aria-label': 'Custom tools list', autocomplete: 'off', onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); customOpen.delete(e.id); save({ toolset: ev.target.value }); } } }),
           button({ label: 'Save', size: 'sm', attrs: fk(`ts-save-${where}-${e.id}`), onClick: (ev) => { const inp = ev.currentTarget.previousElementSibling; customOpen.delete(e.id); save({ toolset: inp?.value ?? '' }); } }))
       : null;
-    parts.push(h('label', {}, 'Toolset ', h('span', { class: 'muted' }, '(workers)'),
-      h('select', { name: `toolset-${where}-${e.id}`, 'data-toolset': e.id, onchange: (ev) => {
-        const v = ev.target.value;
-        if (v === 'custom') { customOpen.add(e.id); draw(); return; }
-        customOpen.delete(e.id);
-        save({ toolset: v });
-      } },
-      h('option', { value: 'full', selected: tsMode === 'full' }, 'Full (default)'),
-      h('option', { value: 'shell', selected: tsMode === 'shell' }, 'Shell only'),
-      h('option', { value: 'custom', selected: tsMode === 'custom' }, 'Custom list…')),
-      $custom,
-      e.toolsetNote ? h('span', { class: 'small', style: 'color:var(--ts-warning);display:block;margin-top:4px', 'data-toolset-note': e.id }, e.toolsetNote) : null));
+    const $softRow = e.softShellSupported
+      ? h('label', { class: 'row small', style: 'gap:6px;margin-top:6px;font-weight:400' },
+          h('input', { type: 'checkbox', name: `shell-soft-${where}-${e.id}`, 'data-shell-soft': e.id, checked: !!e.shellSoft, onchange: (ev) => save({ shellSoft: ev.target.checked }) }),
+          'Prefer shell + read-image only (soft steering via system instruction)')
+      : null;
+    parts.push(h('div', {},
+      h('label', {}, 'Toolset ', h('span', { class: 'muted' }, '(workers)'),
+        h('select', { name: `toolset-${where}-${e.id}`, 'data-toolset': e.id, onchange: (ev) => {
+          const v = ev.target.value;
+          if (v === 'custom') { customOpen.add(e.id); draw(); return; }
+          customOpen.delete(e.id);
+          save({ toolset: v });
+        } },
+        h('option', { value: 'full', selected: tsMode === 'full' }, 'Full (default)'),
+        h('option', { value: 'shell', selected: tsMode === 'shell' }, 'Shell only'),
+        h('option', { value: 'custom', selected: tsMode === 'custom' }, 'Custom list…')),
+        $custom,
+        e.toolsetNote ? h('span', { class: 'small', style: 'color:var(--ts-warning);display:block;margin-top:4px', 'data-toolset-note': e.id }, e.toolsetNote) : null),
+      $softRow));
     return h('div', { class: 'grid2 align-start' }, parts);
   }
 

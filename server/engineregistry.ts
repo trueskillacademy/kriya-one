@@ -10,7 +10,7 @@ import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { installedOf, listTools } from './tools.ts';
-import { parseToolset, savedToolset, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
+import { parseToolset, savedToolset, softShellSupported, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
 // Kriya One's engine registry (0.4.5, N2b/N2/N2c/N2d/N9): what is installed and signed in INSIDE the container (Claude
@@ -49,7 +49,7 @@ export const KIND_TOOLS: Record<TaskKind, string[]> = {
 export const BY_NAME_ONLY = ['gmail', 'android-device', 'desktop'];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** What a worker on an engine runs with when the master names no model, effort or toolset (Settings → Engines, an engine opened). */
-export type EngineDefault = { model: string; effort: string; toolset?: Toolset };
+export type EngineDefault = { model: string; effort: string; toolset?: Toolset; shellSoft?: boolean };
 export type Quota = { line: string; leftPct: number | null; resetsAt: string | null };
 export type EngineRecord = {
   id: EngineId;
@@ -134,7 +134,8 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
     const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : '';
     const t = savedToolset(v.toolset);
     const toolset = t && t !== 'full' ? t : undefined;
-    if (model || effort || toolset) ed[id] = { model, effort, ...(toolset ? { toolset } : {}) };
+    const shellSoft = v.shellSoft === true && softShellSupported(id) ? true : undefined;
+    if (model || effort || toolset || shellSoft) ed[id] = { model, effort, ...(toolset ? { toolset } : {}), ...(shellSoft ? { shellSoft: true } : {}) };
   }
   const wt: Partial<Record<TaskKind, string[]>> = {};
   for (const k of TASK_KINDS) {
@@ -224,10 +225,14 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
           throw new RegistryError((e as ToolsetError).message);
         }
       }
+      let shellSoft = prev?.shellSoft;
+      if (o.shellSoft !== undefined) {
+        shellSoft = o.shellSoft === true && softShellSupported(id) ? true : undefined;
+      }
       if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
       if (effort && !EFFORTS.includes(effort)) throw new RegistryError(`effort is one of ${EFFORTS.join(', ')}`);
-      if (!model && !effort && !toolset) delete next.engineDefaults[id];
-      else next.engineDefaults[id] = { model, effort, ...(toolset ? { toolset } : {}) };
+      if (!model && !effort && !toolset && !shellSoft) delete next.engineDefaults[id];
+      else next.engineDefaults[id] = { model, effort, ...(toolset ? { toolset } : {}), ...(shellSoft ? { shellSoft: true } : {}) };
     }
   }
   // JAIL3 (c): { kind: [tool slugs] | null } (null: back to the built-in list). A slug not installed is kept (it may be
