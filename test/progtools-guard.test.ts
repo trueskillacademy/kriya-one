@@ -65,6 +65,30 @@ test('safeenv: scrubbedEnv keeps Kriya npm/uv vars and sessionPath includes Kriy
   const sp = sessionPath(env, 'linux').split(':');
   assert.ok(sp.includes(path.join(KDIR, 'bin')), `sessionPath includes ~/Kriya/bin: ${sp.join(':')}`);
   assert.ok(sp.includes(path.join(KDIR, 'tools', 'npm-global', 'bin')), `sessionPath includes npm-global/bin: ${sp.join(':')}`);
+
+  // When portable Git shim exists, sessionPath includes ~/Kriya/tools/git/shim
+  const gitShim = path.join(KDIR, 'tools', 'git', 'shim', 'git');
+  fs.mkdirSync(path.dirname(gitShim), { recursive: true });
+  fs.writeFileSync(gitShim, '#!/bin/sh\necho git\n', { mode: 0o755 });
+  const spGit = sessionPath(env, 'linux').split(':');
+  assert.ok(spGit.includes(path.join(KDIR, 'tools', 'git', 'shim')), `sessionPath includes portable git shim dir: ${spGit.join(':')}`);
+
+  // progToolsPathShellSnippet forces portable Git ahead of /usr/bin on macOS without CLT, and appends after user Git when present
+  const macNoCltSnippet = pt.progToolsPathShellSnippet({
+    env: { HOME: '/Users/ana', KRIYA_DIR: '/Users/ana/Kriya', PATH: '/usr/bin:/bin' },
+    platform: 'darwin',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/usr/bin/git' || p === '/Users/ana/Kriya/tools/git/shim/git' || p === '/Users/ana/Kriya/tools/git/bin/git',
+  });
+  assert.match(macNoCltSnippet, /\/Users\/ana\/Kriya\/tools\/git\/shim.*export PATH="\$_kt_d/);
+
+  const macBrewSnippet = pt.progToolsPathShellSnippet({
+    env: { HOME: '/Users/ana', KRIYA_DIR: '/Users/ana/Kriya', PATH: '/opt/homebrew/bin:/usr/bin:/bin' },
+    platform: 'darwin',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/opt/homebrew/bin/git' || p === '/Users/ana/Kriya/tools/git/shim/git' || p === '/Users/ana/Kriya/tools/git/bin/git',
+  });
+  assert.match(macBrewSnippet, /\/Users\/ana\/Kriya\/tools\/git\/shim.*\$PATH:\}\$_kt_d/);
 });
 
 test('nativeguard: mounts Kriya bin & tools read-only and isolates npm cache/prefix + uv cache inside Kriya folder', () => {
@@ -83,6 +107,11 @@ test('nativeguard: mounts Kriya bin & tools read-only and isolates npm cache/pre
   assert.equal(ce.NPM_CONFIG_UPDATE_NOTIFIER, 'false');
   assert.ok(ce.UV_CACHE_DIR.startsWith(plan.tmpDir), `UV_CACHE_DIR inside worker tmp: ${ce.UV_CACHE_DIR}`);
   assert.equal(ce.UV_PYTHON_DOWNLOADS, 'never');
+
+  // guardedEnv always provides UV_PYTHON_INSTALL_DIR pointing at Kriya's managed Python dir even if not inherited
+  const gEnv = ng.guardedEnv({ HOME: FAKE_HOME, KRIYA_DIR: KDIR, PATH: '/usr/bin:/bin' }, plan);
+  assert.equal(gEnv.UV_PYTHON_INSTALL_DIR, path.join(KDIR, 'tools', 'python'));
+  assert.equal(gEnv.UV_PYTHON_DOWNLOADS, 'never');
 
   // Verify Linux bwrap args bind Kriya bin & tools RO and pass npm/uv cache env vars
   const bwArgs = ng.bwrapArgs(plan, ['/bin/sh', '-c', 'true']);

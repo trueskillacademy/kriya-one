@@ -952,10 +952,11 @@ export const VERBS: Record<string, Verb> = {
     timeoutMs: 3 * 60_000,
     run: async () => (await import('./browserinstall.ts')).installForTool(),
   },
-  // NAT-TOOLS1: inspect programming tools on PATH (Node, Python, Git, non-bundled) or offer on-demand install
-  // (Python ~40 MB via uv, macOS Git CLT ~1 GB once, Windows MinGit ~35 MB, or official installer link for Swift/Java/compilers).
+  // NAT-TOOLS1 / NAT-TOOLS2: inspect programming tools on PATH (Node, Python, Git, non-bundled) or offer fallback
+  // install when offline or removed (Python ~40 MB via uv, portable Git on macOS/Linux/Windows, or official installer
+  // link for Swift/Java/compilers).
   programming_tools: {
-    description: 'Check which programming tools are on PATH (Node.js, Python, Git) or offer an approval-free install when a task first needs Python (~40 MB via uv) or Git (macOS CLT / Windows MinGit), or get official installer links for Swift/Xcode, Java or compilers.',
+    description: 'Check which programming tools are on PATH (Node.js, Python, Git — installed by default on native installs) or offer an approval-free install as fallback when Python or portable Git is missing (e.g. offline first start), or get official installer links for Swift/Xcode, Java or compilers.',
     input: {
       action: z.enum(['status', 'offer']),
       tool: z.string().min(1).max(40).optional(),

@@ -25,15 +25,16 @@ const { downloads } = await import('../server/downloads.ts');
 
 // ---------------------------------------------------------------- test archive helpers
 
-function tarHeader(name: string, size: number, type = '0'): Buffer {
+function tarHeader(name: string, size: number, type = '0', linkname = '', mode = '0000755'): Buffer {
   const h = Buffer.alloc(512);
   h.write(name.slice(0, 100), 0);
-  h.write('0000755\0', 100);
+  h.write(`${mode}\0`, 100);
   h.write('0000000\0', 108);
   h.write('0000000\0', 116);
   h.write(size.toString(8).padStart(11, '0') + '\0', 124);
   h.write('00000000000\0', 136);
   h.write(type, 156);
+  if (linkname) h.write(linkname.slice(0, 100), 157);
   h.write('ustar\0', 257);
   h.write('00', 263);
   h.write('        ', 148);
@@ -43,9 +44,13 @@ function tarHeader(name: string, size: number, type = '0'): Buffer {
   return h;
 }
 const pad512 = (b: Buffer) => Buffer.concat([b, Buffer.alloc((512 - (b.length % 512)) % 512)]);
-function makeTarGz(files: { name: string; data: Buffer }[]): Buffer {
+function makeTarGz(files: { name: string; data?: Buffer; type?: string; linkname?: string; mode?: string }[]): Buffer {
   const parts: Buffer[] = [];
-  for (const f of files) parts.push(tarHeader(f.name, f.data.length), pad512(f.data));
+  for (const f of files) {
+    const data = f.data ?? Buffer.alloc(0);
+    parts.push(tarHeader(f.name, data.length, f.type ?? '0', f.linkname ?? '', f.mode ?? '0000755'));
+    if (data.length) parts.push(pad512(data));
+  }
   parts.push(Buffer.alloc(1024));
   return zlib.gzipSync(Buffer.concat(parts));
 }
@@ -236,7 +241,7 @@ test('installPython: checksum-verified uv + uv python install into Kriya folder,
   });
 
   const pyBin = path.join(kDir, 'tools', 'python', 'cpython-3.13.3-linux-aarch64-gnu', 'bin', 'python3');
-  const uvCalls: string[][] = [];
+  const uvCalls: { args: string[]; installDir?: string }[] = [];
   const res = await pt.installPython({
     platform: 'linux',
     arch: 'arm64',
@@ -244,14 +249,16 @@ test('installPython: checksum-verified uv + uv python install into Kriya folder,
     fetchImpl: rel.fetch,
     uvVersion: '0.99.0',
     uvPins: { [asset.name]: hash },
-    runUv: async (uvPath, args) => {
-      uvCalls.push([uvPath, ...args]);
+    runUv: async (uvPath, args, uvEnv) => {
+      uvCalls.push({ args: [uvPath, ...args], installDir: uvEnv.UV_PYTHON_INSTALL_DIR });
       if (args[0] === 'python' && args[1] === 'install') {
         fs.mkdirSync(path.dirname(pyBin), { recursive: true });
         fs.writeFileSync(pyBin, '#!/bin/sh\necho "Python 3.13.3"\n', { mode: 0o755 });
         return { stdout: 'Installed Python 3.13.3\n', stderr: '' };
       }
       if (args[0] === 'python' && args[1] === 'find') {
+        assert.equal(args.includes('--install-dir'), false, 'uv python find rejects --install-dir and reads UV_PYTHON_INSTALL_DIR');
+        assert.equal(uvEnv.UV_PYTHON_INSTALL_DIR, path.join(kDir, 'tools', 'python'));
         return { stdout: `${pyBin}\n`, stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -264,7 +271,7 @@ test('installPython: checksum-verified uv + uv python install into Kriya folder,
   assert.ok(fs.existsSync(path.join(kDir, 'bin', 'uv')), 'uv written to Kriya bin');
   assert.ok(fs.existsSync(path.join(kDir, 'bin', 'python3')), 'python3 shim in Kriya bin');
   assert.ok(fs.existsSync(path.join(kDir, 'bin', 'python')), 'python shim in Kriya bin');
-  assert.equal(uvCalls.some((c) => c.includes('python') && c.includes('install') && c.includes(path.join(kDir, 'tools', 'python'))), true);
+  assert.equal(uvCalls.some((c) => c.args.includes('python') && c.args.includes('install') && c.args.includes(path.join(kDir, 'tools', 'python'))), true);
   assert.equal(downloads.get('tool:python')?.state, 'done', 'NAT-PROG1 download tracker marked done');
 
   // Detection reports Kriya-managed Python (removable: true)
@@ -338,26 +345,10 @@ test('macOS git & python detection NEVER runs /usr/bin/git or /usr/bin/python3 s
   });
   assert.equal(executed.length, 0, 'must never execute /usr/bin/git shim on macOS without CLT');
   assert.equal(gitRes.state, 'missing');
-  assert.equal(gitRes.installKind, 'macos-clt');
-  assert.equal(gitRes.offerOnce, true);
-  assert.equal(gitRes.offerDismissed, false);
-  assert.match(gitRes.installHint ?? '', /Command Line Tools/i);
-  assert.match(gitRes.installHint ?? '', /1 GB/i);
-
-  // Dismissing the one-time offer persists it
-  pt.dismissGitOffer({ env, platform: 'darwin' });
-  const afterDismiss = pt.detectGit({
-    platform: 'darwin',
-    env,
-    exists: (p) => p === '/usr/bin/git',
-    xcodeSelectPath: () => null,
-    probeVersion: (bin) => {
-      executed.push(bin);
-      return '2.39.0';
-    },
-  });
-  assert.equal(afterDismiss.offerDismissed, true);
-  assert.equal(executed.length, 0);
+  assert.equal(gitRes.installKind, 'portable-git');
+  assert.match(gitRes.installSizeLabel ?? '', /MB/);
+  assert.match(gitRes.installHint ?? '', /portable Git/i);
+  assert.doesNotMatch(gitRes.installHint ?? '', /1 GB/);
 
   // Same guarantee for macOS /usr/bin/python3 stub!
   const pyRes = pt.detectPython({
@@ -384,6 +375,305 @@ test('macOS git & python detection NEVER runs /usr/bin/git or /usr/bin/python3 s
   assert.equal(withClt.state, 'ready');
   assert.equal(withClt.source, 'macos-clt');
   assert.equal(withClt.version, '2.39.5');
+});
+
+test('portable Git (dugite-native): pinned for macOS & Linux (arm64/x64), checksum-verified, symlink-safe, removable', async () => {
+  downloads.clear();
+  const names = (['darwin', 'linux'] as const).flatMap((p) =>
+    ['arm64', 'x64'].map((a) => {
+      const asset = pt.portableGitAsset(p, a);
+      assert.ok(asset, `portableGitAsset(${p}, ${a})`);
+      assert.match(pt.DUGITE_SHA256[asset.name] ?? '', /^[0-9a-f]{64}$/, `pinned sha256 for ${asset.name}`);
+      return asset.name;
+    }),
+  );
+  assert.equal(names.length, 4);
+  assert.equal(pt.portableGitAsset('win32', 'x64'), null);
+  assert.equal(pt.portableGitAsset('linux', 'ia32'), null);
+
+  const kDir = path.join(ROOT, 'pg-kriya');
+  const destDir = path.join(kDir, 'tools', 'git');
+  const env = { HOME: path.join(ROOT, 'pg-home'), KRIYA_DIR: kDir, PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv;
+  const asset = pt.portableGitAsset('linux', 'arm64', '2.99.0', 'abc1234')!;
+  const archive = makeTarGz([
+    { name: './bin/git', data: Buffer.from('#!/bin/sh\necho "git version 2.99.0"\n'), mode: '0000755' },
+    { name: './libexec/git-core/git', data: Buffer.from('#!/bin/sh\necho ok\n'), mode: '0000755' },
+    { name: './libexec/git-core/git-commit', type: '2', linkname: 'git' },
+    { name: './share/git-core/templates/description', data: Buffer.from('Unnamed repo\n'), mode: '0000644' },
+    { name: './etc/gitconfig', data: Buffer.from('[maintenance]\n  strategy = gc\n'), mode: '0000644' },
+    { name: './ssl/cacert.pem', data: Buffer.from('# ca\n'), mode: '0000644' },
+  ]);
+  const hash = mt.sha256(archive);
+
+  const installed = await pt.installPortableGit({
+    platform: 'linux',
+    arch: 'arm64',
+    env,
+    destDir,
+    version: '2.99.0',
+    build: 'abc1234',
+    pins: { [asset.name]: hash },
+    fetchImpl: fakeFetch({ [`${asset.name}.sha256`]: `${hash}\n`, [asset.name]: archive }).fetch,
+    probeVersion: () => '2.99.0',
+  });
+  assert.equal(installed.version, '2.99.0');
+  assert.equal(installed.gitExe, path.join(destDir, 'shim', 'git'));
+  assert.ok(fs.existsSync(path.join(destDir, 'bin', 'git')), 'bin/git unpacked');
+  assert.equal(fs.lstatSync(path.join(destDir, 'libexec', 'git-core', 'git-commit')).isSymbolicLink(), true, 'intra-tree symlink preserved');
+  const shimBody = fs.readFileSync(path.join(destDir, 'shim', 'git'), 'utf8');
+  assert.match(shimBody, /GIT_EXEC_PATH/);
+  assert.match(shimBody, /GIT_TEMPLATE_DIR/);
+  assert.match(shimBody, /GIT_SSL_CAINFO/);
+  const sourceTxt = fs.readFileSync(path.join(destDir, 'SOURCE.txt'), 'utf8');
+  assert.match(sourceTxt, /GPL-2\.0-only/);
+  assert.match(sourceTxt, /github\.com\/git\/git/);
+  assert.match(sourceTxt, /dugite-native/);
+  assert.equal(downloads.get('tool:git')?.state, 'done');
+
+  // Checksum mismatch (tampered archive) refused with nothing written
+  const tampered = Buffer.from(archive);
+  tampered[tampered.length - 12] ^= 0xff;
+  const badDest = path.join(ROOT, 'pg-bad', 'git');
+  await assert.rejects(
+    pt.installPortableGit({
+      platform: 'linux',
+      arch: 'arm64',
+      env,
+      destDir: badDest,
+      version: '2.99.0',
+      build: 'abc1234',
+      pins: { [asset.name]: hash },
+      fetchImpl: fakeFetch({ [`${asset.name}.sha256`]: `${hash}\n`, [asset.name]: tampered }).fetch,
+    }),
+    /checksum/i,
+  );
+  assert.equal(fs.existsSync(badDest), false);
+
+  // Sidecar checksum mismatch refused with nothing written
+  await assert.rejects(
+    pt.installPortableGit({
+      platform: 'linux',
+      arch: 'arm64',
+      env,
+      destDir: badDest,
+      version: '2.99.0',
+      build: 'abc1234',
+      pins: { [asset.name]: hash },
+      fetchImpl: fakeFetch({ [`${asset.name}.sha256`]: `${'f'.repeat(64)}\n`, [asset.name]: archive }).fetch,
+    }),
+    /checksum/i,
+  );
+  assert.equal(fs.existsSync(badDest), false);
+
+  // Tar-slip & escaping symlink rejected before writing outside destDir
+  const evilTar = makeTarGz([{ name: '../escape.txt', data: Buffer.from('nope') }]);
+  const evilHash = mt.sha256(evilTar);
+  await assert.rejects(
+    pt.installPortableGit({
+      platform: 'linux',
+      arch: 'arm64',
+      env,
+      destDir: path.join(ROOT, 'pg-evil', 'git'),
+      version: '2.99.0',
+      build: 'abc1234',
+      pins: { [asset.name]: evilHash },
+      fetchImpl: fakeFetch({ [`${asset.name}.sha256`]: `${evilHash}\n`, [asset.name]: evilTar }).fetch,
+    }),
+    /escapes|invalid/i,
+  );
+  assert.equal(fs.existsSync(path.join(ROOT, 'pg-evil', 'escape.txt')), false);
+
+  const evilLinkTar = makeTarGz([
+    { name: './bin/git', data: Buffer.from('ok') },
+    { name: './libexec/evil', type: '2', linkname: '../../../etc/passwd' },
+  ]);
+  const evilLinkHash = mt.sha256(evilLinkTar);
+  await assert.rejects(
+    pt.installPortableGit({
+      platform: 'linux',
+      arch: 'arm64',
+      env,
+      destDir: path.join(ROOT, 'pg-evillink', 'git'),
+      version: '2.99.0',
+      build: 'abc1234',
+      pins: { [asset.name]: evilLinkHash },
+      fetchImpl: fakeFetch({ [`${asset.name}.sha256`]: `${evilLinkHash}\n`, [asset.name]: evilLinkTar }).fetch,
+    }),
+    /symlink|escapes/i,
+  );
+
+  // Removable cleanly
+  pt.removePortableGit({ env, platform: 'linux', destDir });
+  assert.equal(fs.existsSync(destDir), false);
+});
+
+test('Git precedence: prefers Homebrew / Apple CLT / system Git when present; puts Kriya portable Git before /usr/bin on macOS without CLT', () => {
+  const kDir = '/Users/ana/Kriya';
+  const shimDir = '/Users/ana/Kriya/tools/git/shim';
+  const shimExe = `${shimDir}/git`;
+  const realBin = '/Users/ana/Kriya/tools/git/bin/git';
+  const baseEnv = { HOME: '/Users/ana', KRIYA_DIR: kDir, PATH: '/usr/local/bin:/usr/bin:/bin' } as NodeJS.ProcessEnv;
+
+  // Case 1: macOS without CLT (/usr/bin/git is only a stub), Kriya portable Git installed -> shim placed BEFORE /usr/bin
+  const macNoCltEnv = pt.buildToolsEnv({
+    env: baseEnv,
+    platform: 'darwin',
+    bundledNodeDir: '/Applications/Kriya One.app/Contents/Resources/node/bin',
+    bundledNodeVersion: '24.24.0',
+    findUserNode: () => null,
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/usr/bin/git' || p === shimExe || p === realBin,
+  });
+  const macParts = macNoCltEnv.PATH.split(':');
+  assert.ok(macParts.includes(shimDir), `portable git shim on PATH: ${macNoCltEnv.PATH}`);
+  assert.ok(macParts.indexOf(shimDir) < macParts.indexOf('/usr/bin'), `portable git shim must precede /usr/bin stub on macOS: ${macNoCltEnv.PATH}`);
+
+  const macDet = pt.detectGit({
+    env: baseEnv,
+    platform: 'darwin',
+    arch: 'arm64',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/usr/bin/git' || p === shimExe || p === realBin,
+    probeVersion: (bin) => {
+      assert.notEqual(bin, '/usr/bin/git', 'must NEVER execute /usr/bin/git stub');
+      return '2.56.1';
+    },
+  });
+  assert.equal(macDet.state, 'ready');
+  assert.equal(macDet.source, 'kriya');
+  assert.equal(macDet.removable, true);
+
+  // Case 2: macOS WITH Homebrew git -> Homebrew git wins even when Kriya portable Git exists (shim placed AFTER user PATH)
+  const macBrewEnv = pt.buildToolsEnv({
+    env: { ...baseEnv, PATH: `${shimDir}:/opt/homebrew/bin:/usr/bin:/bin` },
+    platform: 'darwin',
+    bundledNodeDir: '/Applications/Kriya One.app/Contents/Resources/node/bin',
+    bundledNodeVersion: '24.24.0',
+    findUserNode: () => null,
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/opt/homebrew/bin/git' || p === shimExe || p === realBin,
+  });
+  const brewParts = macBrewEnv.PATH.split(':');
+  assert.ok(brewParts.indexOf('/opt/homebrew/bin') < brewParts.indexOf(shimDir), `Homebrew git must precede Kriya portable git: ${macBrewEnv.PATH}`);
+
+  const brewDet = pt.detectGit({
+    env: baseEnv,
+    platform: 'darwin',
+    arch: 'arm64',
+    xcodeSelectPath: () => null,
+    exists: (p) => p === '/opt/homebrew/bin/git' || p === shimExe || p === realBin,
+    probeVersion: () => '2.49.0',
+  });
+  assert.equal(brewDet.state, 'ready');
+  assert.equal(brewDet.source, 'homebrew');
+  assert.equal(brewDet.path, '/opt/homebrew/bin/git');
+
+  // Case 3: Linux WITH system /usr/bin/git -> system git wins over Kriya portable git
+  const lnxSysDet = pt.detectGit({
+    env: { HOME: '/home/ana', KRIYA_DIR: '/home/ana/Kriya', PATH: '/usr/bin:/bin' },
+    platform: 'linux',
+    arch: 'arm64',
+    exists: (p) => p === '/usr/bin/git' || p === '/home/ana/Kriya/tools/git/shim/git' || p === '/home/ana/Kriya/tools/git/bin/git',
+    probeVersion: () => '2.43.0',
+  });
+  assert.equal(lnxSysDet.state, 'ready');
+  assert.equal(lnxSysDet.source, 'system');
+  assert.equal(lnxSysDet.path, '/usr/bin/git');
+});
+
+test('auto-install on first start: installs Python and portable Git when absent, skips Git when user Git exists, retries offline failures, respects Remove', async () => {
+  const kDir = path.join(ROOT, 'auto-kriya');
+  const env = { HOME: path.join(ROOT, 'auto-home'), KRIYA_DIR: kDir, PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv;
+  fs.mkdirSync(env.HOME!, { recursive: true });
+
+  // 1. Fresh first start with no Python and no user Git -> installs both
+  let pyRuns = 0;
+  let gitRuns = 0;
+  const res1 = await pt.ensureDefaultProgTools({
+    env,
+    platform: 'darwin',
+    arch: 'arm64',
+    exists: (p) => p === '/usr/bin/git', // macOS stub only, no CLT
+    xcodeSelectPath: () => null,
+    installPythonImpl: async () => { pyRuns++; },
+    installGitImpl: async () => { gitRuns++; },
+    log: () => {},
+  });
+  assert.equal(res1.python, 'installed');
+  assert.equal(res1.git, 'installed');
+  assert.equal(pyRuns, 1);
+  assert.equal(gitRuns, 1);
+
+  // 2. When real user Git is present (e.g. Homebrew) -> skips portable Git download!
+  let gitRuns2 = 0;
+  const res2 = await pt.ensureDefaultProgTools({
+    env,
+    platform: 'darwin',
+    arch: 'arm64',
+    exists: (p) => p === '/opt/homebrew/bin/git',
+    xcodeSelectPath: () => null,
+    installPythonImpl: async () => {},
+    installGitImpl: async () => { gitRuns2++; },
+    log: () => {},
+  });
+  assert.equal(res2.git, 'already');
+  assert.equal(gitRuns2, 0, 'must not download portable Git when user Git is already present');
+
+  // 3. Offline failure records errors and background retry succeeds when network returns
+  const kOff = path.join(ROOT, 'auto-offline');
+  const offEnv = { HOME: path.join(ROOT, 'auto-offline-home'), KRIYA_DIR: kOff, PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv;
+  fs.mkdirSync(offEnv.HOME!, { recursive: true });
+  let attempts = 0;
+  let retriedDone: () => void;
+  const retriedP = new Promise<void>((r) => { retriedDone = r; });
+  const firstAttempt = await pt.startDefaultProgToolsAutoInstall({
+    env: offEnv,
+    platform: 'linux',
+    arch: 'arm64',
+    exists: () => false,
+    retryDelaysMs: [20, 50],
+    installPythonImpl: async () => {
+      attempts++;
+      if (attempts === 1) throw new Error('offline: network unreachable');
+      retriedDone();
+    },
+    installGitImpl: async () => {
+      if (attempts === 1) throw new Error('offline: network unreachable');
+    },
+    log: () => {},
+  });
+  assert.equal(firstAttempt.python, 'failed');
+  assert.equal(firstAttempt.git, 'failed');
+  assert.match(firstAttempt.errors.python ?? '', /offline/i);
+  const viewAfterFail = pt.toolsView({ env: offEnv, platform: 'linux', arch: 'arm64', exists: () => false });
+  assert.match(viewAfterFail.autoInstallErrors?.python ?? '', /offline/i);
+  assert.match(viewAfterFail.autoInstallErrors?.git ?? '', /offline/i);
+  await retriedP;
+  pt.stopDefaultProgToolsAutoInstall();
+  assert.ok(attempts >= 2, 'background retry ran after offline failure');
+
+  // 4. User removal in Settings prevents auto-install from re-downloading on next restart
+  const kRm = path.join(ROOT, 'auto-removed');
+  const rmEnv = { HOME: path.join(ROOT, 'auto-rm-home'), KRIYA_DIR: kRm, PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv;
+  fs.mkdirSync(path.join(kRm, 'tools', 'python'), { recursive: true });
+  fs.mkdirSync(path.join(kRm, 'tools', 'git'), { recursive: true });
+  pt.removePython({ env: rmEnv, platform: 'linux' });
+  pt.removePortableGit({ env: rmEnv, platform: 'linux' });
+  let pyReinstall = 0;
+  let gitReinstall = 0;
+  const resRm = await pt.ensureDefaultProgTools({
+    env: rmEnv,
+    platform: 'linux',
+    arch: 'arm64',
+    exists: () => false,
+    installPythonImpl: async () => { pyReinstall++; },
+    installGitImpl: async () => { gitReinstall++; },
+    log: () => {},
+  });
+  assert.equal(resRm.python, 'skipped-removed');
+  assert.equal(resRm.git, 'skipped-removed');
+  assert.equal(pyReinstall, 0);
+  assert.equal(gitReinstall, 0);
 });
 
 test('Windows portable MinGit: checksum-verified zip unpacked into Kriya folder, zip-slip blocked, removable', async () => {
@@ -484,37 +774,48 @@ test('notBundled tools provide plain messages and official installer URLs; macOS
   }
 });
 
-test('toolsPromptLine accurately reflects available and missing tools so agents never blindly call python3 or macOS git', () => {
+test('toolsPromptLine accurately reflects available, installing, and missing tools so agents never blindly call python3 or macOS git', () => {
   const macNoPyNoGit = pt.toolsPromptLine({
     platform: 'darwin',
     tools: [
       { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Bundled with Kriya', path: '/app/node/bin/node', removable: false, installKind: 'none' },
       { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'missing', version: null, source: 'none', sourceLabel: 'Not installed', path: null, removable: false, installKind: 'uv-python', installSizeLabel: '~40 MB' },
-      { id: 'git', name: 'Git', commands: ['git'], state: 'missing', version: null, source: 'none', sourceLabel: 'Not installed', path: null, removable: false, installKind: 'macos-clt', installSizeLabel: '~1 GB', offerOnce: true },
+      { id: 'git', name: 'Git', commands: ['git'], state: 'missing', version: null, source: 'none', sourceLabel: 'Not installed', path: null, removable: false, installKind: 'portable-git', installSizeLabel: '~61 MB' },
     ],
     notBundled: [],
   });
   assert.match(macNoPyNoGit, /node 24\.24\.0/);
   assert.match(macNoPyNoGit, /missing:.*python3/i);
   assert.match(macNoPyNoGit, /~40 MB/);
-  assert.match(macNoPyNoGit, /git.*Command Line Tools/i);
+  assert.match(macNoPyNoGit, /git.*portable git.*never run \/usr\/bin\/git/i);
   assert.match(macNoPyNoGit, /swift\/xcode, java, compilers/i);
 
+  const installing = pt.toolsPromptLine({
+    platform: 'darwin',
+    tools: [
+      { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Bundled with Kriya', path: '/app/node/bin/node', removable: false, installKind: 'none' },
+      { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing via uv…', path: null, removable: false, installKind: 'uv-python' },
+      { id: 'git', name: 'Git', commands: ['git'], state: 'installing', version: null, source: 'kriya', sourceLabel: 'Installing portable Git…', path: null, removable: false, installKind: 'portable-git' },
+    ],
+    notBundled: [],
+  });
+  assert.match(installing, /installing:.*python3\/uv.*git/i);
+
   const readyAll = pt.toolsPromptLine({
-    platform: 'linux',
+    platform: 'darwin',
     tools: [
       { id: 'node', name: 'Node.js', commands: ['node', 'npm', 'npx'], state: 'ready', version: '24.24.0', source: 'bundled', sourceLabel: 'Bundled with Kriya', path: '/app/node/bin/node', removable: false, installKind: 'none' },
       { id: 'python', name: 'Python', commands: ['python3', 'python', 'uv'], state: 'ready', version: '3.13.3', source: 'kriya', sourceLabel: 'Installed by Kriya (uv)', path: '/k/bin/python3', removable: true, installKind: 'uv-python' },
-      { id: 'git', name: 'Git', commands: ['git'], state: 'ready', version: '2.43.0', source: 'system', sourceLabel: 'Installed on this computer', path: '/usr/bin/git', removable: false, installKind: 'manual' },
+      { id: 'git', name: 'Git', commands: ['git'], state: 'ready', version: '2.56.1', source: 'kriya', sourceLabel: 'Installed by Kriya (portable Git)', path: '/k/tools/git/shim/git', removable: true, installKind: 'portable-git' },
     ],
     notBundled: [],
   });
   assert.match(readyAll, /python3 3\.13\.3.*uv venv/i);
-  assert.match(readyAll, /git 2\.43\.0/);
+  assert.match(readyAll, /git 2\.56\.1 \(Kriya portable\)/);
   assert.doesNotMatch(readyAll, /missing:/i);
 });
 
-test('on-demand offer flow: offers Python (~40 MB) when missing and clears on dismiss', () => {
+test('on-demand offer flow: offers Python (~40 MB) and portable Git as fallback and clears on dismiss', () => {
   const kDir = path.join(ROOT, 'offer-kriya');
   const env = { HOME: path.join(ROOT, 'offer-home'), KRIYA_DIR: kDir, PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv;
   const offered = pt.offerTool('python', 'Run data script', {
@@ -529,36 +830,38 @@ test('on-demand offer flow: offers Python (~40 MB) when missing and clears on di
   pt.dismissToolOffer({ env, platform: 'darwin' });
   assert.equal(pt.readPendingOffer({ env, platform: 'darwin' }), null);
 
-  // macOS Git CLT offer once + explicit triggerMacOsCltInstall
+  // macOS Git offer proposes portable Git (NOT 1 GB Xcode CLT)
   const gitOffer = pt.offerTool('git', 'Clone repo', {
     env,
     platform: 'darwin',
+    arch: 'arm64',
     exists: (p) => p === '/usr/bin/git',
     xcodeSelectPath: () => null,
   });
   assert.equal(gitOffer.state, 'offered');
-  assert.match(gitOffer.message, /Command Line Tools.*~1 GB/i);
+  assert.match(gitOffer.message, /portable Git/i);
+  assert.doesNotMatch(gitOffer.message, /1 GB/i);
+  assert.equal(pt.readPendingOffer({ env, platform: 'darwin' })?.installKind, 'portable-git');
 
-  const cltCalls: [string, string[]][] = [];
-  const cltRes = pt.triggerMacOsCltInstall({
+  // Linux Git offer also proposes portable Git when system git is absent
+  const linuxGitOffer = pt.offerTool('git', 'Clone repo', {
     env,
-    platform: 'darwin',
-    spawnImpl: ((cmd: string, args: string[]) => {
-      cltCalls.push([cmd, args]);
-      return { status: 0, stdout: '', stderr: '' };
-    }) as unknown as typeof import('node:child_process').spawnSync,
+    platform: 'linux',
+    arch: 'arm64',
+    exists: () => false,
   });
-  assert.equal(cltRes.started, true);
-  assert.deepEqual(cltCalls, [['/usr/bin/xcode-select', ['--install']]]);
+  assert.equal(linuxGitOffer.state, 'offered');
+  assert.match(linuxGitOffer.message, /portable Git.*~24 MB/i);
 
   // Windows Git offer proposes portable MinGit
   const winGitOffer = pt.offerTool('git', 'Clone repo', {
     env: { USERPROFILE: path.join(ROOT, 'win-offer'), KRIYA_DIR: path.join(ROOT, 'win-offer-k'), PATH: 'C:\\Windows\\System32' } as NodeJS.ProcessEnv,
     platform: 'win32',
+    arch: 'x64',
     exists: () => false,
   });
   assert.equal(winGitOffer.state, 'offered');
-  assert.match(winGitOffer.message, /MinGit.*~35 MB/i);
+  assert.match(winGitOffer.message, /MinGit.*~38 MB/i);
 
   // Not-bundled tools return plain explanation + official installer link
   for (const name of ['swift', 'java', 'gcc']) {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, isNativeRuntime, paths } from './config.ts';
 import { KRIYA_BWRAP, kriyaBwrapState, linuxSandboxDiagnosis, sandboxEnableCommand, sysPath, type LinuxSandboxDiagnosis } from './linuxsandbox.ts';
-import { kriyaBinDir, kriyaToolsDir } from './runtime.ts';
+import { kriyaBinDir, kriyaPythonDir, kriyaToolsDir } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 
 // D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes; Phase 2: macOS Seatbelt).
@@ -920,6 +920,10 @@ export function guardedEnv(env: Record<string, string | undefined>, plan: Native
   const base: Record<string, string> = role === 'shell' ? scrubGuardedEnv(env, plan) : Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
   // An engine keeps the cache/config dirs its harness chose (e.g. OpenCode's XDG dirs); a shell always gets its own.
   const merged = role === 'engine' ? { ...cacheEnv(plan), ...base } : { ...base, ...cacheEnv(plan) };
+  // NAT-TOOLS2: ensure guarded workers always see Kriya's managed Python install dir even if not inherited.
+  if (!merged.UV_PYTHON_INSTALL_DIR) {
+    merged.UV_PYTHON_INSTALL_DIR = kriyaPythonDir(env as NodeJS.ProcessEnv, plan.platform === 'other' ? process.platform : plan.platform);
+  }
   // An AppContainer shell can't reach the loopback proxy (its internetClient capability already keeps it off the LAN).
   const proxy = plan.platform === 'win32' && role === 'shell' ? {} : proxyEnv(proxyUrl);
   return { ...merged, ...proxy, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, ...(plan.platform === 'win32' ? { TEMP: plan.tmpDir } : {}) };

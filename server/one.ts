@@ -2544,15 +2544,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const pt = await import('./progtools.ts');
       const { ToolInstallError } = await import('./managedtools.ts');
       try {
-        if (process.platform === 'darwin') {
-          const r = pt.triggerMacOsCltInstall();
-          return ctx.json(res, 200, { ok: true, ...r, tools: pt.toolsView({ refresh: true }) }), true;
-        }
-        if (process.platform === 'win32') {
-          const installed = await pt.installMinGit();
-          return ctx.json(res, 200, { ok: true, installed, tools: pt.toolsView({ refresh: true }) }), true;
-        }
-        throw new OneError('Install Git using your Linux package manager (e.g. sudo apt install git).', 400);
+        const installed = await pt.installPortableGit();
+        return ctx.json(res, 200, { ok: true, installed, tools: pt.toolsView({ refresh: true }) }), true;
       } catch (e) {
         if (e instanceof OneError) throw e;
         if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);
@@ -2563,7 +2556,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const pt = await import('./progtools.ts');
       const { ToolInstallError } = await import('./managedtools.ts');
       try {
-        pt.removeMinGit();
+        pt.removePortableGit();
         return ctx.json(res, 200, { ok: true, tools: pt.toolsView({ refresh: true }) }), true;
       } catch (e) {
         if (e instanceof ToolInstallError) throw new OneError(e.message, e.status);

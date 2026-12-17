@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { downloads } from './downloads.ts';
 import {
   downloadToolBytes,
+  extractTarGzToDir,
   extractZipToDir,
   parseSingleSha256,
   sha256,
@@ -20,25 +21,28 @@ import {
   kriyaMinGitDir,
   kriyaNpmCacheDir,
   kriyaNpmPrefixDir,
+  kriyaPortableGitDir,
+  kriyaPortableGitShimDir,
   kriyaPythonDir,
   kriyaToolsDir,
 } from './runtime.ts';
 import { setupChanged } from './setupevents.ts';
 
-// NAT-TOOLS1 · Programming tools for non-developer laptops:
+// NAT-TOOLS1 / NAT-TOOLS2 · Programming tools available by default on every native install:
 //   1. Bundled Node.js (Node 24, or 22 on Intel Mac) exposed as node, npm and npx on the PATH of the assistant, its
 //      workers and host workers, inside the guard, with npm's cache and global prefix inside Kriya's folder. Never
 //      shadows a user's own newer or equal Node already on PATH (NODE_PRECEDENCE_RULE).
-//   2. Python on demand via uv (MIT, single binary): checksum-verified uv + `uv python install` (latest stable
-//      standalone CPython) into ~/Kriya/tools/python; shims for python3/python + uv in ~/Kriya/bin; NAT-PROG1 progress;
-//      removable from Settings.
-//   3. Git: on macOS detects whether Apple Command Line Tools are installed using `xcode-select -p` (NEVER running the
-//      /usr/bin/git xcrun shim, which pops up Apple's modal dialog), and offers it once with a clear ~1 GB explanation;
-//      on Windows offers checksum-verified portable MinGit unpacked into ~/Kriya/tools/mingit (removable).
+//   2. Python installed automatically on first start via uv (Apache-2.0/MIT, single binary): checksum-verified uv +
+//      `uv python install` (latest stable standalone CPython) into ~/Kriya/tools/python; shims for python3/python + uv
+//      in ~/Kriya/bin; live NAT-PROG1 progress, background retry on offline failure, fallback offer, removable in Settings.
+//   3. Git available by default on all OSes without the 1 GB Apple Command Line Tools dialog: prefers any existing real
+//      user Git (Homebrew, Apple CLT via `xcode-select -p`, Linux/Windows system Git — NEVER running macOS /usr/bin/git
+//      stubs when CLT is absent); when absent, auto-installs checksum-verified portable Git (dugite-native on macOS/Linux,
+//      portable MinGit on Windows) into ~/Kriya/tools with GPL-2.0-only notice + source link, removable in Settings.
 //   4. Not bundled (Swift/Xcode, Java, C/C++ compilers): detected safely (never triggering macOS xcrun/java stubs),
 //      reported plainly with official installer links.
 //   5. Awareness: Setup and Settings → System list each tool (name, version, origin, Install/Remove); master and worker
-//      prompts get one concise line (toolsPromptLine) listing what is on PATH and what is not.
+//      prompts get one concise line (toolsPromptLine) listing what is on PATH, installing, or missing.
 
 const execFileP = promisify(execFile);
 
@@ -56,7 +60,7 @@ export interface ProgToolEntry {
   sourceLabel: string;
   path: string | null;
   removable: boolean;
-  installKind: 'none' | 'uv-python' | 'mingit' | 'macos-clt' | 'manual';
+  installKind: 'none' | 'uv-python' | 'portable-git' | 'mingit' | 'macos-clt' | 'manual';
   installSizeLabel?: string;
   installHint?: string;
   offerOnce?: boolean;
@@ -80,7 +84,7 @@ export interface ToolOffer {
   message: string;
   sizeLabel: string;
   reason?: string;
-  installKind: 'uv-python' | 'mingit' | 'macos-clt' | 'manual';
+  installKind: 'uv-python' | 'portable-git' | 'mingit' | 'macos-clt' | 'manual';
   createdAt: string;
 }
 
@@ -93,14 +97,21 @@ export interface ProgToolsView {
   npmPrefixDir: string;
   pythonDir: string;
   minGitDir: string;
+  portableGitDir: string;
   nodeRule: string;
+  gitRule: string;
   promptLine: string;
   pendingOffer: ToolOffer | null;
+  autoInstallErrors?: Partial<Record<'python' | 'git', string>>;
 }
 
 /** Documented Node.js PATH precedence rule (also in docs/TOOLS.md and Settings). */
 export const NODE_PRECEDENCE_RULE =
   'If you already have Node.js on PATH with the same or a newer version than Kriya’s bundled Node, Kriya keeps yours first and never shadows it. If you have no Node.js (or only an older version), Kriya puts its bundled Node.js first so node, npm and npx work immediately.';
+
+/** Documented Git PATH precedence rule (also in docs/TOOLS.md and Settings). */
+export const GIT_PRECEDENCE_RULE =
+  'If you already have Git on this computer (Homebrew, Apple Command Line Tools, or system Git), Kriya keeps yours first and never shadows it. If you do not have Git, Kriya installs a checksum-verified portable Git into Kriya’s folder (never triggering macOS’s 1 GB Xcode Command Line Tools dialog).';
 
 // ---------------------------------------------------------------- pinned releases (SHA-256 verified)
 
@@ -159,11 +170,53 @@ export function minGitAsset(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
   version = MINGIT_VERSION,
-): { name: string; tag: string } | null {
+): { name: string; tag: string; sizeBytes: number; sizeLabel: string } | null {
   if (platform !== 'win32') return null;
   const tag = version === MINGIT_VERSION ? MINGIT_TAG : `v${version}.windows.1`;
-  if (arch === 'x64') return { name: `MinGit-${version}-64-bit.zip`, tag };
-  if (arch === 'arm64') return { name: `MinGit-${version}-arm64.zip`, tag };
+  if (arch === 'x64') return { name: `MinGit-${version}-64-bit.zip`, tag, sizeBytes: 39_849_768, sizeLabel: '~38 MB' };
+  if (arch === 'arm64') return { name: `MinGit-${version}-arm64.zip`, tag, sizeBytes: 37_983_254, sizeLabel: '~36 MB' };
+  return null;
+}
+
+export const DUGITE_VERSION = '2.56.1';
+export const DUGITE_TAG = 'v2.56.1-1';
+export const DUGITE_BUILD = '43cd244';
+/** SHA-256 of official desktop/dugite-native portable Git tarballs for DUGITE_TAG (macOS & Linux). */
+export const DUGITE_SHA256: Record<string, string> = {
+  'dugite-native-v2.56.1-43cd244-macOS-arm64.tar.gz': '50d3cc0c2370304a137f52083912607b458fd05b2e1fed323379a8d264b5582a',
+  'dugite-native-v2.56.1-43cd244-macOS-x64.tar.gz': '4522e2bdcc52c8f205f5fe561d337a24fa0a16d190ac47eb85fcc09a5fdb9da4',
+  'dugite-native-v2.56.1-43cd244-ubuntu-arm64.tar.gz': '6b6ee4dd181bc513d4a5b63be9ddfd11c629c870a6bcd4fa5485ab9348f6e8be',
+  'dugite-native-v2.56.1-43cd244-ubuntu-x64.tar.gz': 'ec5d29407d0cf0a0cbd00bbd89b79a91a8213c03581893fcc5e3709387c9ca19',
+};
+
+const portableGitReleasesBase = (env: NodeJS.ProcessEnv = process.env) =>
+  (env.KRIYA_GIT_RELEASE_URL || 'https://github.com/desktop/dugite-native/releases/download').replace(/\/+$/, '');
+
+export interface PortableGitAsset {
+  name: string;
+  tag: string;
+  sizeBytes: number;
+  sizeLabel: string;
+}
+
+/** Official desktop/dugite-native portable Git archive for macOS/Linux (x64/arm64), or null when unsupported. */
+export function portableGitAsset(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  version = DUGITE_VERSION,
+  build = DUGITE_BUILD,
+): PortableGitAsset | null {
+  const tag = version === DUGITE_VERSION ? DUGITE_TAG : `v${version}-1`;
+  if (platform === 'darwin') {
+    if (arch === 'arm64') return { name: `dugite-native-v${version}-${build}-macOS-arm64.tar.gz`, tag, sizeBytes: 63_505_301, sizeLabel: '~61 MB' };
+    if (arch === 'x64') return { name: `dugite-native-v${version}-${build}-macOS-x64.tar.gz`, tag, sizeBytes: 67_474_483, sizeLabel: '~64 MB' };
+    return null;
+  }
+  if (platform === 'linux') {
+    if (arch === 'arm64') return { name: `dugite-native-v${version}-${build}-ubuntu-arm64.tar.gz`, tag, sizeBytes: 25_260_990, sizeLabel: '~24 MB' };
+    if (arch === 'x64') return { name: `dugite-native-v${version}-${build}-ubuntu-x64.tar.gz`, tag, sizeBytes: 67_478_414, sizeLabel: '~64 MB' };
+    return null;
+  }
   return null;
 }
 
@@ -202,6 +255,20 @@ interface InstalledState {
     dir: string;
     gitExe: string;
     installedAt: string;
+  };
+  portableGit?: {
+    version: string;
+    tag: string;
+    dir: string;
+    gitExe: string;
+    installedAt: string;
+  };
+  pythonRemovedByUserAt?: string;
+  gitRemovedByUserAt?: string;
+  autoInstall?: {
+    pythonError?: string;
+    gitError?: string;
+    updatedAt?: string;
   };
   gitCltOfferedAt?: string;
   gitCltDismissedAt?: string;
@@ -309,6 +376,7 @@ export interface ToolsEnvOptions {
   bundledNodeVersion?: string;
   findUserNode?: (searchDirs: string[], bundledDir: string) => { path: string; version: string | null } | null;
   exists?: (p: string) => boolean;
+  xcodeSelectPath?: () => string | null;
 }
 
 /** Directory containing Kriya's bundled node/npm/npx (process.execPath's directory or KRIYA_NODE_BIN). */
@@ -391,11 +459,120 @@ export function resolveNodePlacement(opts: ToolsEnvOptions & { probeVersion?: (b
   };
 }
 
+export interface GitPlacement {
+  userPath: string | null;
+  userSource: Exclude<ToolSource, 'bundled' | 'kriya' | 'none'> | null;
+  userSourceLabel: string | null;
+  kriyaDir: string;
+  kriyaExe: string | null;
+  /** 'before': no real user Git (put Kriya portable Git before /usr/bin so macOS stubs are never hit); 'after': keep user Git first; 'none': no Kriya portable Git installed. */
+  kriyaPosition: 'before' | 'after' | 'none';
+  effectivePath: string | null;
+  effectiveSource: ToolSource;
+}
+
+/**
+ * Determine Git PATH precedence without ever executing macOS `/usr/bin/git` stubs when CLT is absent.
+ * Prefers an existing real user Git (Homebrew / Apple CLT / system) whenever present; otherwise puts Kriya's
+ * portable Git shim before system directories so `/usr/bin/git` stubs on macOS are never triggered.
+ */
+export function resolveGitPlacement(opts: ToolsEnvOptions = {}): GitPlacement {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const delim = win ? ';' : ':';
+  const exists = opts.exists ?? defaultExists;
+  const xcodeSelect = opts.xcodeSelectPath ?? defaultXcodeSelectPath;
+
+  const kBin = kriyaBinDir(env, platform);
+  const kriyaDir = kriyaPortableGitShimDir(env, platform);
+  const kriyaGitRoot = win ? kriyaMinGitDir(env, platform) : kriyaPortableGitDir(env, platform);
+  const kriyaExeCand = pm.join(kriyaDir, win ? 'git.exe' : 'git');
+  const kriyaRealBin = win ? kriyaExeCand : pm.join(kriyaGitRoot, 'bin', 'git');
+  const hasKriya = win ? exists(kriyaExeCand) : exists(kriyaExeCand) && exists(kriyaRealBin);
+  const excludeDirs = [kBin, kriyaDir, pm.join(kriyaGitRoot, 'bin'), pm.join(kriyaMinGitDir(env, platform), 'cmd')];
+
+  const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
+  const rawDirs = rawPath.split(delim).filter(Boolean);
+
+  let userPath: string | null = null;
+  let userSource: GitPlacement['userSource'] = null;
+  let userSourceLabel: string | null = null;
+
+  if (platform === 'darwin') {
+    const dirs = [...new Set(['/opt/homebrew/bin', '/usr/local/bin', ...rawDirs])].filter((d) => normPathKey(d, 'darwin') !== '/usr/bin');
+    const nonClt = findBinInDirs(['git'], dirs, 'darwin', exists, excludeDirs);
+    if (nonClt) {
+      const origin = classifyPosixOrigin(nonClt, 'darwin');
+      userPath = nonClt;
+      userSource = origin.source as GitPlacement['userSource'];
+      userSourceLabel = origin.label;
+    } else {
+      const cltDir = xcodeSelect();
+      const cltGit = cltDir ? path.posix.join(cltDir, 'usr', 'bin', 'git') : null;
+      if (cltDir && cltGit && exists(cltGit)) {
+        userPath = '/usr/bin/git';
+        userSource = 'macos-clt';
+        userSourceLabel = 'Apple Command Line Tools';
+      }
+    }
+  } else {
+    const dirs = [...rawDirs];
+    if (win) {
+      const pf = env.ProgramFiles || 'C:\\Program Files';
+      dirs.push(pm.join(pf, 'Git', 'cmd'));
+    }
+    const found = findBinInDirs(win ? ['git.exe'] : ['git'], dirs, platform, exists, excludeDirs);
+    if (found) {
+      userPath = found;
+      userSource = 'system';
+      userSourceLabel = 'Installed on this computer';
+    }
+  }
+
+  if (userPath && userSource) {
+    return {
+      userPath,
+      userSource,
+      userSourceLabel,
+      kriyaDir,
+      kriyaExe: hasKriya ? kriyaExeCand : null,
+      kriyaPosition: hasKriya ? 'after' : 'none',
+      effectivePath: userPath,
+      effectiveSource: userSource,
+    };
+  }
+  if (hasKriya) {
+    return {
+      userPath: null,
+      userSource: null,
+      userSourceLabel: null,
+      kriyaDir,
+      kriyaExe: kriyaExeCand,
+      kriyaPosition: 'before',
+      effectivePath: kriyaExeCand,
+      effectiveSource: 'kriya',
+    };
+  }
+  return {
+    userPath: null,
+    userSource: null,
+    userSourceLabel: null,
+    kriyaDir,
+    kriyaExe: null,
+    kriyaPosition: 'none',
+    effectivePath: null,
+    effectiveSource: 'none',
+  };
+}
+
 /**
  * Compute PATH + npm/uv environment variables for Kriya's server, master, workers and local host workers:
  * - Exposes bundled Node.js (node, npm, npx) respecting NODE_PRECEDENCE_RULE (never shadows a user's newer/equal node).
  * - Keeps npm cache and global prefix inside Kriya's own folder (zero writes to ~/.npm or system dirs).
- * - Exposes ~/Kriya/bin (uv, python3, python, gh) and Windows portable MinGit when installed.
+ * - Exposes ~/Kriya/bin (uv, python3, python, gh) and Kriya's portable Git (respecting user Git precedence and
+ *   preceding /usr/bin on macOS when Apple CLT is absent).
  */
 export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string> {
   const env = opts.env ?? process.env;
@@ -403,9 +580,9 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
   const win = platform === 'win32';
   const pm = win ? path.win32 : path;
   const delim = win ? ';' : ':';
-  const exists = opts.exists ?? defaultExists;
 
   const placement = resolveNodePlacement(opts);
+  const gitPlacement = resolveGitPlacement(opts);
   const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
   const kBin = kriyaBinDir(env, platform);
   const npmCache = kriyaNpmCacheDir(env, platform);
@@ -413,15 +590,18 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
   const npmGlobalBin = win ? npmPrefix : pm.join(npmPrefix, 'bin');
   const pythonDir = kriyaPythonDir(env, platform);
   const uvCache = pm.join(kriyaToolsDir(env, platform), 'uv-cache');
-  const minGitCmd = pm.join(kriyaMinGitDir(env, platform), 'cmd');
-  const minGitExe = pm.join(minGitCmd, 'git.exe');
-  const hasMinGit = win && exists(minGitExe);
 
   const bundledKey = placement.bundledDir ? normPathKey(placement.bundledDir, platform) : '';
-  const baseWithoutBundled = rawPath
+  const gitKey = gitPlacement.kriyaDir ? normPathKey(gitPlacement.kriyaDir, platform) : '';
+  const baseWithoutManaged = rawPath
     .split(delim)
     .filter(Boolean)
-    .filter((d) => !bundledKey || normPathKey(d, platform) !== bundledKey);
+    .filter((d) => {
+      const k = normPathKey(d, platform);
+      if (bundledKey && k === bundledKey) return false;
+      if (gitKey && k === gitKey) return false;
+      return true;
+    });
 
   const ordered: string[] = [];
   const seen = new Set<string>();
@@ -436,10 +616,11 @@ export function buildToolsEnv(opts: ToolsEnvOptions = {}): Record<string, string
   // Kriya's managed bin (uv, python3, python, gh) and npm-global bin come first for Kriya-installed tools.
   push(kBin);
   push(npmGlobalBin);
+  if (gitPlacement.kriyaPosition === 'before') push(gitPlacement.kriyaDir);
   if (placement.position === 'before' && placement.bundledDir) push(placement.bundledDir);
-  for (const d of baseWithoutBundled) push(d);
+  for (const d of baseWithoutManaged) push(d);
   if (placement.position === 'after' && placement.bundledDir) push(placement.bundledDir);
-  if (hasMinGit) push(minGitCmd);
+  if (gitPlacement.kriyaPosition === 'after') push(gitPlacement.kriyaDir);
 
   const out: Record<string, string> = {
     PATH: ordered.join(delim),
@@ -472,8 +653,9 @@ export function activateProgTools(opts: ToolsEnvOptions & { targetEnv?: NodeJS.P
 
 /**
  * POSIX shell snippet for tmux env files (sourced AFTER `bash -lc` runs `/etc/profile`): keeps Kriya's managed bin
- * (`~/Kriya/bin`: uv, python3, python, gh), npm-global bin, and bundled Node.js (respecting NODE_PRECEDENCE_RULE) on
- * `PATH` so login profiles never strip them for shell-toolset or host workers.
+ * (`~/Kriya/bin`: uv, python3, python, gh), npm-global bin, portable Git shim (respecting user Git precedence), and
+ * bundled Node.js (respecting NODE_PRECEDENCE_RULE) on `PATH` so login profiles (such as macOS path_helper) never
+ * strip or reorder them ahead of Kriya's managed tools.
  */
 export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
   const env = opts.env ?? process.env;
@@ -483,6 +665,7 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
   const kBin = kriyaBinDir(env, platform);
   const npmGlobalBin = path.join(kriyaNpmPrefixDir(env, platform), 'bin');
   const placement = resolveNodePlacement({ ...opts, env, platform });
+  const gitPlacement = resolveGitPlacement({ ...opts, env, platform });
   // Only re-inject bundledDir after login profiles when it is an explicit KRIYA_NODE_BIN or inside Kriya's app folder
   // (never re-inject a developer's shared ~/.local/bin, which may also hold unrelated CLIs like claude).
   const appRoot = env.KRIYA_APP_ROOT || path.resolve(import.meta.dirname, '..');
@@ -492,14 +675,20 @@ export function progToolsPathShellSnippet(opts: ToolsEnvOptions = {}): string {
     if (!d) return;
     lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="$_kt_d\${PATH:+:$PATH}" ;; esac`);
   };
+  const forceFront = (d: string) => {
+    if (!d) return;
+    lines.push(`_kt_d=${q(d)}; case "$PATH:" in "$_kt_d:"*) ;; *) export PATH="$_kt_d\${PATH:+:$PATH}" ;; esac`);
+  };
   const append = (d: string) => {
     if (!d) return;
     lines.push(`_kt_d=${q(d)}; case ":$PATH:" in *":$_kt_d:"*) ;; *) export PATH="\${PATH:+$PATH:}$_kt_d" ;; esac`);
   };
   if (dedicatedBundled && placement.position === 'before') prepend(placement.bundledDir);
+  if (gitPlacement.kriyaPosition === 'before') forceFront(gitPlacement.kriyaDir);
   prepend(npmGlobalBin);
   prepend(kBin);
   if (dedicatedBundled && placement.position === 'after') append(placement.bundledDir);
+  if (gitPlacement.kriyaPosition === 'after') append(gitPlacement.kriyaDir);
   if (lines.length) lines.push('unset _kt_d', '');
   return lines.join('\n');
 }
@@ -674,20 +863,21 @@ export function detectPython(opts: DetectOptions = {}): ProgToolEntry {
     removable: false,
     installKind: 'uv-python',
     installSizeLabel: '~40 MB',
-    installHint: 'Downloads uv and the latest standalone Python (~40 MB, checksum-verified) into Kriya’s folder. Removable anytime.',
+    installHint: 'Installs automatically on first start via uv (~40 MB, checksum-verified) into Kriya’s folder. Removable anytime.',
   };
 }
 
 export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
   const win = platform === 'win32';
-  const pm = win ? path.win32 : path;
-  const delim = win ? ';' : ':';
-  const exists = opts.exists ?? defaultExists;
   const probeVersion = opts.probeVersion ?? defaultProbeVersion;
-  const xcodeSelect = opts.xcodeSelectPath ?? defaultXcodeSelectPath;
   const st = readState(env, platform);
+  const mgAsset = win ? minGitAsset(platform, arch) : null;
+  const pgAsset = !win ? portableGitAsset(platform, arch) : null;
+  const defaultInstallKind: ProgToolEntry['installKind'] = win ? 'mingit' : pgAsset ? 'portable-git' : 'manual';
+  const defaultSizeLabel = win ? mgAsset?.sizeLabel ?? '~38 MB' : pgAsset?.sizeLabel;
 
   if (gitInstalling) {
     return {
@@ -697,116 +887,55 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
       state: 'installing',
       version: null,
       source: 'kriya',
-      sourceLabel: win ? 'Installing portable MinGit…' : 'Installing…',
+      sourceLabel: win ? 'Installing portable MinGit…' : 'Installing portable Git…',
       path: null,
       removable: false,
-      installKind: win ? 'mingit' : platform === 'darwin' ? 'macos-clt' : 'manual',
+      installKind: defaultInstallKind,
+      ...(defaultSizeLabel ? { installSizeLabel: defaultSizeLabel } : {}),
     };
   }
 
-  // 1. Windows Kriya-managed portable MinGit
-  if (win) {
-    const mgExe = pm.join(kriyaMinGitDir(env, platform), 'cmd', 'git.exe');
-    if (exists(mgExe)) {
-      const ver = st.mingit?.version || probeVersion(mgExe, ['--version']);
-      return {
-        id: 'git',
-        name: 'Git',
-        commands: ['git'],
-        state: 'ready',
-        version: ver,
-        source: 'kriya',
-        sourceLabel: 'Installed by Kriya (portable MinGit)',
-        path: mgExe,
-        removable: true,
-        installKind: 'mingit',
-        installSizeLabel: '~35 MB',
-      };
-    }
-  }
+  // Prefer any existing real user Git (Homebrew, Apple CLT via xcode-select -p, system Git);
+  // never execute macOS /usr/bin/git stubs when CLT is absent.
+  const gp = resolveGitPlacement({ env, platform, exists: opts.exists, xcodeSelectPath: opts.xcodeSelectPath });
 
-  // 2. macOS: check non-shim paths first, then check `xcode-select -p` (NEVER execute /usr/bin/git shim without CLT!)
-  if (platform === 'darwin') {
-    const rawPath = env.PATH || defaultSystemPath(platform, env);
-    const dirs = [...new Set(['/opt/homebrew/bin', '/usr/local/bin', ...rawPath.split(delim).filter(Boolean)])];
-    for (const d of dirs) {
-      if (d === '/usr/bin') continue;
-      const cand = path.posix.join(d, 'git');
-      if (exists(cand)) {
-        const ver = probeVersion(cand, ['--version']);
-        if (ver) {
-          const origin = classifyPosixOrigin(cand, 'darwin');
-          return {
-            id: 'git',
-            name: 'Git',
-            commands: ['git'],
-            state: 'ready',
-            version: ver,
-            source: origin.source,
-            sourceLabel: origin.label,
-            path: cand,
-            removable: false,
-            installKind: 'macos-clt',
-          };
-        }
-      }
+  if (gp.userPath && gp.userSource) {
+    let ver: string | null = null;
+    if (gp.userSource === 'macos-clt') {
+      const cltDir = (opts.xcodeSelectPath ?? defaultXcodeSelectPath)();
+      const cltGit = cltDir ? path.posix.join(cltDir, 'usr', 'bin', 'git') : null;
+      ver = cleanVersion(probeVersion('/usr/bin/git', ['--version']) || (cltGit ? probeVersion(cltGit, ['--version']) : null));
+    } else {
+      ver = probeVersion(gp.userPath, ['--version']);
     }
-    const cltDir = xcodeSelect();
-    const cltGit = cltDir ? path.posix.join(cltDir, 'usr', 'bin', 'git') : null;
-    if (cltDir && cltGit && exists(cltGit)) {
-      const ver = cleanVersion(probeVersion('/usr/bin/git', ['--version']) || probeVersion(cltGit, ['--version']));
-      return {
-        id: 'git',
-        name: 'Git',
-        commands: ['git'],
-        state: 'ready',
-        version: ver,
-        source: 'macos-clt',
-        sourceLabel: 'Apple Command Line Tools',
-        path: '/usr/bin/git',
-        removable: false,
-        installKind: 'macos-clt',
-      };
-    }
-    return {
-      id: 'git',
-      name: 'Git',
-      commands: ['git'],
-      state: 'missing',
-      version: null,
-      source: 'none',
-      sourceLabel: 'Not installed',
-      path: null,
-      removable: false,
-      installKind: 'macos-clt',
-      installSizeLabel: '~1 GB',
-      installHint: 'Git on macOS comes from Apple’s Command Line Tools (~1 GB). Clicking Install opens Apple’s installer window for you to confirm — Kriya never triggers it silently.',
-      offerOnce: true,
-      offerDismissed: Boolean(st.gitCltDismissedAt),
-    };
-  }
-
-  // 3. Linux or Windows system Git
-  const rawPath = env.PATH || (win ? env.Path : '') || defaultSystemPath(platform, env);
-  const dirs = rawPath.split(delim).filter(Boolean);
-  if (win) {
-    const pf = env.ProgramFiles || 'C:\\Program Files';
-    dirs.push(pm.join(pf, 'Git', 'cmd'));
-  }
-  const found = findBinInDirs(win ? ['git.exe'] : ['git'], dirs, platform, exists, [pm.join(kriyaMinGitDir(env, platform), 'cmd')]);
-  if (found) {
-    const ver = probeVersion(found, ['--version']);
     return {
       id: 'git',
       name: 'Git',
       commands: ['git'],
       state: 'ready',
       version: ver,
-      source: 'system',
-      sourceLabel: 'Installed on this computer',
-      path: found,
+      source: gp.userSource,
+      sourceLabel: gp.userSourceLabel || 'Installed on this computer',
+      path: gp.userPath,
       removable: false,
-      installKind: win ? 'mingit' : 'manual',
+      installKind: defaultInstallKind,
+    };
+  }
+
+  if (gp.kriyaExe) {
+    const ver = (win ? st.mingit?.version : st.portableGit?.version) || probeVersion(gp.kriyaExe, ['--version']);
+    return {
+      id: 'git',
+      name: 'Git',
+      commands: ['git'],
+      state: 'ready',
+      version: ver,
+      source: 'kriya',
+      sourceLabel: win ? 'Installed by Kriya (portable MinGit)' : 'Installed by Kriya (portable Git)',
+      path: gp.kriyaExe,
+      removable: true,
+      installKind: defaultInstallKind,
+      ...(defaultSizeLabel ? { installSizeLabel: defaultSizeLabel } : {}),
     };
   }
 
@@ -820,11 +949,13 @@ export function detectGit(opts: DetectOptions = {}): ProgToolEntry {
     sourceLabel: 'Not installed',
     path: null,
     removable: false,
-    installKind: win ? 'mingit' : 'manual',
-    installSizeLabel: win ? '~35 MB' : undefined,
+    installKind: defaultInstallKind,
+    ...(defaultSizeLabel ? { installSizeLabel: defaultSizeLabel } : {}),
     installHint: win
-      ? 'Downloads portable MinGit (~35 MB, checksum-verified) into Kriya’s folder. Removable anytime.'
-      : 'Install Git using your Linux package manager (e.g. sudo apt install git) or from git-scm.com.',
+      ? `Installs automatically on first start when Git is absent: portable MinGit (${defaultSizeLabel}, checksum-verified) into Kriya’s folder. Removable anytime.`
+      : pgAsset
+        ? `Installs automatically on first start when Git is absent: portable Git (${pgAsset.sizeLabel}, checksum-verified) into Kriya’s folder without requiring Apple Command Line Tools or admin rights. Removable anytime.`
+        : 'Install Git using your package manager (e.g. sudo apt install git) or from git-scm.com.',
   };
 }
 
@@ -939,6 +1070,7 @@ export function toolsPromptLine(
   view: Pick<ProgToolsView, 'platform' | 'tools' | 'notBundled'>,
 ): string {
   const ready: string[] = [];
+  const installing: string[] = [];
   const missing: string[] = [];
   for (const t of view.tools) {
     if (t.state === 'ready') {
@@ -948,21 +1080,25 @@ export function toolsPromptLine(
       } else if (t.id === 'python') {
         ready.push(`python3${ver}${t.source === 'kriya' ? '/uv (uv venv/pip)' : ''}`);
       } else if (t.id === 'git') {
-        ready.push(`git${ver}${t.source === 'kriya' ? ' (Kriya MinGit)' : ''}`);
+        ready.push(`git${ver}${t.source === 'kriya' ? (view.platform === 'win32' ? ' (Kriya MinGit)' : ' (Kriya portable)') : ''}`);
       }
+    } else if (t.state === 'installing') {
+      if (t.id === 'python') installing.push('python3/uv (installing in background)');
+      else if (t.id === 'git') installing.push('git (installing portable git in background)');
     } else if (t.id === 'python') {
-      missing.push('python3 (offer ~40 MB via programming_tools; do not run python3)');
+      missing.push('python3 (auto-installs when online; offer ~40 MB via programming_tools as fallback; do not run python3)');
     } else if (t.id === 'git') {
       if (view.platform === 'darwin') {
-        missing.push('git (macOS Command Line Tools ~1 GB; offer once via programming_tools, never run /usr/bin/git)');
+        missing.push('git (auto-installs portable git when online; offer via programming_tools as fallback; never run /usr/bin/git)');
       } else if (view.platform === 'win32') {
-        missing.push('git (offer MinGit ~35 MB via programming_tools)');
+        missing.push('git (auto-installs MinGit when online; offer via programming_tools as fallback)');
       } else {
-        missing.push('git');
+        missing.push('git (auto-installs portable git when online; offer via programming_tools as fallback)');
       }
     }
   }
   const parts = [`PATH tools: ${ready.join(', ') || 'none'}`];
+  if (installing.length) parts.push(`installing: ${installing.join('; ')}`);
   if (missing.length) parts.push(`missing: ${missing.join('; ')}`);
   parts.push('not bundled: Swift/Xcode, Java, compilers (link official installer)');
   return parts.join('; ') + '.';
@@ -994,6 +1130,13 @@ export function toolsView(opts: DetectOptions & { refresh?: boolean } = {}): Pro
     const match = tools.find((t) => t.id === pendingOffer!.tool);
     if (match?.state === 'ready') pendingOffer = null;
   }
+  const autoErrors: Partial<Record<'python' | 'git', string>> = {};
+  if (st.autoInstall?.pythonError && tools.find((t) => t.id === 'python')?.state === 'missing') {
+    autoErrors.python = st.autoInstall.pythonError;
+  }
+  if (st.autoInstall?.gitError && tools.find((t) => t.id === 'git')?.state === 'missing') {
+    autoErrors.git = st.autoInstall.gitError;
+  }
   const view: ProgToolsView = {
     platform,
     arch,
@@ -1003,9 +1146,12 @@ export function toolsView(opts: DetectOptions & { refresh?: boolean } = {}): Pro
     npmPrefixDir: kriyaNpmPrefixDir(env, platform),
     pythonDir: kriyaPythonDir(env, platform),
     minGitDir: kriyaMinGitDir(env, platform),
+    portableGitDir: kriyaPortableGitDir(env, platform),
     nodeRule: NODE_PRECEDENCE_RULE,
+    gitRule: GIT_PRECEDENCE_RULE,
     promptLine: toolsPromptLine({ platform, tools, notBundled }),
     pendingOffer,
+    ...(Object.keys(autoErrors).length ? { autoInstallErrors: autoErrors } : {}),
   };
   if (isDefault) cachedView = { at: Date.now(), view };
   return view;
@@ -1138,7 +1284,8 @@ export async function installPython(o: InstallPythonOpts = {}): Promise<{ versio
       downloads.step('tool:python', 'installing', 'Installing latest stable Python via uv…');
       await runUv(uvBin, ['python', 'install', '--install-dir', pyDir], uvEnv);
 
-      const found = await runUv(uvBin, ['python', 'find', '--managed-python', '--install-dir', pyDir], uvEnv);
+      // `uv python find` reads UV_PYTHON_INSTALL_DIR from uvEnv (it does not accept `--install-dir`).
+      const found = await runUv(uvBin, ['python', 'find', '--managed-python'], uvEnv);
       const pythonExe = found.stdout.trim().split(/\r?\n/)[0]?.trim() ?? '';
       if (!pythonExe || !fs.existsSync(pythonExe)) {
         throw new ToolInstallError('uv finished installing Python, but Kriya couldn’t locate the Python binary', 502);
@@ -1149,6 +1296,8 @@ export async function installPython(o: InstallPythonOpts = {}): Promise<{ versio
       updateState(
         (s) => {
           s.python = { version: pyVer, uvVersion: version, pythonExe, uvBin, installedAt: new Date().toISOString() };
+          delete s.pythonRemovedByUserAt;
+          if (s.autoInstall) delete s.autoInstall.pythonError;
           if (s.pendingOffer?.tool === 'python') s.pendingOffer = null;
         },
         env,
@@ -1197,6 +1346,8 @@ export function removePython(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.
   updateState(
     (s) => {
       delete s.python;
+      s.pythonRemovedByUserAt = new Date().toISOString();
+      if (s.autoInstall) delete s.autoInstall.pythonError;
     },
     env,
     platform,
@@ -1207,7 +1358,61 @@ export function removePython(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.
   return { removed: true };
 }
 
-// ---------------------------------------------------------------- 3. Git (Windows MinGit & macOS CLT)
+// ---------------------------------------------------------------- 3. Git (portable dugite-native on macOS/Linux & MinGit on Windows)
+
+function portableGitSourceNotice(kind: 'dugite-native' | 'mingit', version: string, tag: string, url: string, sha: string): string {
+  const releaseUrl =
+    kind === 'mingit'
+      ? `https://github.com/git-for-windows/git/releases/tag/${tag}`
+      : `https://github.com/desktop/dugite-native/releases/tag/${tag}`;
+  return [
+    `Kriya One portable Git (${kind} ${tag}, Git ${version})`,
+    '',
+    'Kriya One does not link to Git: it downloads and runs this unmodified prebuilt binary',
+    'as a separate executable in user space when no system/Homebrew/Apple CLT Git is present.',
+    '',
+    `Downloaded from: ${url}`,
+    `SHA-256:         ${sha}`,
+    '',
+    'Licences:',
+    '  - Git: GNU General Public License, version 2 only (GPL-2.0-only)',
+    '    Full text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt',
+    `    Source:    https://github.com/git/git/tree/v${version}`,
+    `  - Build / packaging (${kind}): ${releaseUrl}`,
+    ...(kind === 'dugite-native'
+      ? [
+          '  - Bundled helpers (where included): Git LFS (MIT, https://github.com/git-lfs/git-lfs),',
+          '    Git Credential Manager (MIT, https://github.com/git-ecosystem/git-credential-manager)',
+        ]
+      : ['  - Git for Windows build & MSYS2 runtime notices are included in this directory (LICENSE.txt / etc/).']),
+    '',
+  ].join('\n');
+}
+
+function writePortableGitShim(gitDir: string, shimPath: string) {
+  const q = gitDir.replace(/'/g, `'\\''`);
+  const body = [
+    '#!/bin/sh',
+    '# Kriya-managed portable Git shim (NAT-TOOLS2 · dugite-native)',
+    `_g='${q}'`,
+    'export GIT_EXEC_PATH="${GIT_EXEC_PATH:-$_g/libexec/git-core}"',
+    'export GIT_TEMPLATE_DIR="${GIT_TEMPLATE_DIR:-$_g/share/git-core/templates}"',
+    'if [ -z "${GIT_CONFIG_SYSTEM:-}" ] && [ -f "$_g/etc/gitconfig" ]; then',
+    '  export GIT_CONFIG_SYSTEM="$_g/etc/gitconfig"',
+    'fi',
+    'if [ -z "${GIT_SSL_CAINFO:-}" ]; then',
+    '  if [ -n "${NODE_EXTRA_CA_CERTS:-}" ] && [ -f "$NODE_EXTRA_CA_CERTS" ]; then',
+    '    export GIT_SSL_CAINFO="$NODE_EXTRA_CA_CERTS"',
+    '  elif [ -f "$_g/ssl/cacert.pem" ]; then',
+    '    export GIT_SSL_CAINFO="$_g/ssl/cacert.pem"',
+    '  fi',
+    'fi',
+    'unset _g',
+    `exec '${q}/bin/git' "$@"`,
+    '',
+  ].join('\n');
+  writeAtomic(shimPath, Buffer.from(body, 'utf8'), 0o755);
+}
 
 export interface InstallMinGitOpts {
   platform?: NodeJS.Platform;
@@ -1252,14 +1457,14 @@ export async function installMinGit(o: InstallMinGitOpts = {}): Promise<{ versio
     downloads.start('tool:git', {
       kind: 'tool',
       name: 'Git (portable MinGit)',
-      bytesTotal: 35 * 1024 * 1024,
+      bytesTotal: asset.sizeBytes,
       step: `Downloading ${asset.name}…`,
       retryTarget: '/api/one/tools/git/install',
     });
 
     try {
       const archive = await downloadToolBytes(url, 'MinGit', fetchImpl, timeoutMs, (loaded, total) => {
-        downloads.progress('tool:git', loaded, total ?? 35 * 1024 * 1024, `Downloading ${asset.name}…`);
+        downloads.progress('tool:git', loaded, total ?? asset.sizeBytes, `Downloading ${asset.name}…`);
       });
       downloads.step('tool:git', 'installing', 'Verifying SHA-256 and unpacking MinGit…');
       if (sha256(archive) !== pinned) {
@@ -1270,6 +1475,7 @@ export async function installMinGit(o: InstallMinGitOpts = {}): Promise<{ versio
       fs.rmSync(staging, { recursive: true, force: true });
       try {
         extractZipToDir(archive, staging);
+        fs.writeFileSync(path.join(staging, 'SOURCE.txt'), portableGitSourceNotice('mingit', version, asset.tag, url, pinned), 'utf8');
         fs.rmSync(destDir, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(destDir), { recursive: true });
         fs.renameSync(staging, destDir);
@@ -1287,6 +1493,8 @@ export async function installMinGit(o: InstallMinGitOpts = {}): Promise<{ versio
       updateState(
         (s) => {
           s.mingit = { version: ver, dir: destDir, gitExe, installedAt: new Date().toISOString() };
+          delete s.gitRemovedByUserAt;
+          if (s.autoInstall) delete s.autoInstall.gitError;
           if (s.pendingOffer?.tool === 'git') s.pendingOffer = null;
         },
         env,
@@ -1328,6 +1536,162 @@ export function removeMinGit(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.
   updateState(
     (s) => {
       delete s.mingit;
+      s.gitRemovedByUserAt = new Date().toISOString();
+      if (s.autoInstall) delete s.autoInstall.gitError;
+    },
+    env,
+    platform,
+  );
+  if (env === process.env) activateProgTools({ env: process.env, platform });
+  invalidateToolsCache();
+  setupChanged('progtools:git-removed');
+  return { removed: true };
+}
+
+export interface InstallPortableGitOpts {
+  platform?: NodeJS.Platform;
+  arch?: string;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  version?: string;
+  build?: string;
+  pins?: Record<string, string>;
+  timeoutMs?: number;
+  destDir?: string;
+  probeVersion?: (bin: string, args?: string[]) => string | null;
+}
+
+let inFlightPortableGit: Promise<{ version: string; dir: string; gitExe: string }> | null = null;
+
+/**
+ * Cross-OS portable Git installer:
+ * - Windows: checksum-verified portable MinGit (`installMinGit`).
+ * - macOS & Linux (x64 / arm64): checksum-verified `desktop/dugite-native` tarball (verified against both compiled
+ *   `DUGITE_SHA256` pin and `.sha256` sidecar), unpacked in Node into `~/Kriya/tools/git` with a relocatable shim in
+ *   `~/Kriya/tools/git/shim/git` and GPL-2.0-only notice + source links in `SOURCE.txt`.
+ */
+export async function installPortableGit(o: InstallPortableGitOpts = {}): Promise<{ version: string; dir: string; gitExe: string }> {
+  const platform = o.platform ?? process.platform;
+  if (platform === 'win32') return installMinGit(o);
+
+  const isDefaultRun = !o.env && !o.fetchImpl && !o.destDir;
+  if (isDefaultRun && inFlightPortableGit) return inFlightPortableGit;
+
+  const task = (async () => {
+    const arch = o.arch ?? process.arch;
+    const env = o.env ?? process.env;
+    const version = o.version ?? DUGITE_VERSION;
+    const build = o.build ?? DUGITE_BUILD;
+    const pins = o.pins ?? DUGITE_SHA256;
+    const fetchImpl = o.fetchImpl ?? fetch;
+    const timeoutMs = o.timeoutMs ?? 5 * 60_000;
+    const probeVersion = o.probeVersion ?? defaultProbeVersion;
+
+    const asset = portableGitAsset(platform, arch, version, build);
+    if (!asset) {
+      throw new ToolInstallError(`Kriya can’t install portable Git for this computer (${platform} ${arch}): install Git from git-scm.com`, 501);
+    }
+    const pinned = pins[asset.name]?.toLowerCase();
+    if (!pinned) throw new ToolInstallError(`No checksum is pinned for ${asset.name}: Kriya won’t install it`, 501);
+
+    const destDir = o.destDir ?? kriyaPortableGitDir(env, platform);
+    const base = `${portableGitReleasesBase(env)}/${asset.tag}`;
+    const url = `${base}/${asset.name}`;
+    gitInstalling = true;
+    invalidateToolsCache();
+    downloads.start('tool:git', {
+      kind: 'tool',
+      name: 'Git (portable)',
+      bytesTotal: asset.sizeBytes,
+      step: `Checking checksum for Git ${version}…`,
+      retryTarget: '/api/one/tools/git/install',
+    });
+
+    try {
+      const sidecarBuf = await downloadToolBytes(`${url}.sha256`, 'Git', fetchImpl, timeoutMs);
+      const sidecarHash = parseSingleSha256(sidecarBuf.toString('utf8'));
+      if (!sidecarHash || sidecarHash !== pinned) {
+        throw new ToolInstallError('Portable Git’s published checksum doesn’t match the one Kriya expects: nothing was installed', 502);
+      }
+
+      downloads.step('tool:git', 'downloading', `Downloading ${asset.name}…`);
+      const archive = await downloadToolBytes(url, 'Git', fetchImpl, timeoutMs, (loaded, total) => {
+        downloads.progress('tool:git', loaded, total ?? asset.sizeBytes, `Downloading ${asset.name}…`);
+      });
+
+      downloads.step('tool:git', 'installing', 'Verifying SHA-256 and unpacking portable Git…');
+      if (sha256(archive) !== pinned) {
+        throw new ToolInstallError('The portable Git download didn’t match its checksum: nothing was installed', 502);
+      }
+
+      const staging = `${destDir}.staging.${process.pid}`;
+      fs.rmSync(staging, { recursive: true, force: true });
+      try {
+        extractTarGzToDir(archive, staging);
+        if (!fs.existsSync(path.join(staging, 'bin', 'git'))) {
+          throw new ToolInstallError('The portable Git archive has no bin/git in it', 502);
+        }
+        writePortableGitShim(destDir, path.join(staging, 'shim', 'git'));
+        fs.writeFileSync(path.join(staging, 'SOURCE.txt'), portableGitSourceNotice('dugite-native', version, asset.tag, url, pinned), 'utf8');
+        fs.rmSync(destDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(destDir), { recursive: true });
+        fs.renameSync(staging, destDir);
+      } catch (err) {
+        fs.rmSync(staging, { recursive: true, force: true });
+        throw err;
+      }
+
+      const gitExe = path.join(destDir, 'shim', 'git');
+      const ver = probeVersion(gitExe, ['--version']) || version;
+      updateState(
+        (s) => {
+          s.portableGit = { version: ver, tag: asset.tag, dir: destDir, gitExe, installedAt: new Date().toISOString() };
+          delete s.gitRemovedByUserAt;
+          if (s.autoInstall) delete s.autoInstall.gitError;
+          if (s.pendingOffer?.tool === 'git') s.pendingOffer = null;
+        },
+        env,
+        platform,
+      );
+      if (env === process.env) activateProgTools({ env: process.env, platform });
+      downloads.done('tool:git');
+      invalidateToolsCache();
+      setupChanged('progtools:git-installed');
+      return { version: ver, dir: destDir, gitExe };
+    } catch (e) {
+      downloads.fail('tool:git', e);
+      throw e;
+    } finally {
+      gitInstalling = false;
+      invalidateToolsCache();
+    }
+  })();
+
+  if (isDefaultRun) {
+    inFlightPortableGit = task.finally(() => {
+      inFlightPortableGit = null;
+    });
+    return inFlightPortableGit;
+  }
+  return task;
+}
+
+/** Remove Kriya-managed portable Git (MinGit on Windows, dugite-native on macOS/Linux). Never touches system Git. */
+export function removePortableGit(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; destDir?: string } = {}): { removed: boolean } {
+  const platform = opts.platform ?? process.platform;
+  if (platform === 'win32') return removeMinGit(opts);
+  const env = opts.env ?? process.env;
+  const destDir = opts.destDir ?? kriyaPortableGitDir(env, platform);
+  const st = readState(env, platform);
+  if (!st.portableGit && !fs.existsSync(destDir)) {
+    throw new ToolInstallError('Kriya didn’t install Git on this computer, so it can’t remove it from here.', 400);
+  }
+  fs.rmSync(destDir, { recursive: true, force: true });
+  updateState(
+    (s) => {
+      delete s.portableGit;
+      s.gitRemovedByUserAt = new Date().toISOString();
+      if (s.autoInstall) delete s.autoInstall.gitError;
     },
     env,
     platform,
@@ -1461,26 +1825,19 @@ export function offerTool(
     if (g.state === 'ready') {
       return { state: 'ready', tool: 'git', version: g.version, message: `Git ${g.version ?? ''} is already installed (${g.sourceLabel}).`, settingsPath };
     }
-    if (platform === 'darwin') {
-      if (g.offerDismissed) {
-        return {
-          state: 'already-offered',
-          tool: 'git',
-          message: 'Git on macOS needs Apple’s Command Line Tools (~1 GB). You can install it anytime from Settings → System → Programming tools or by running `xcode-select --install`.',
-          settingsPath,
-          installEndpoint: '/api/one/tools/git/install',
-        };
-      }
-      const message = 'This needs Git. On macOS, Git comes from Apple’s Command Line Tools (~1 GB) and opens Apple’s installer window for you to confirm. Install it from Settings → System → Programming tools?';
+    const arch = opts.arch ?? process.arch;
+    if (platform === 'win32') {
+      const mg = minGitAsset(platform, arch);
+      const sizeLabel = mg?.sizeLabel ?? '~38 MB';
+      const message = `This needs Git, install portable MinGit? ${sizeLabel} — checksum-verified into Kriya’s folder (removable anytime in Settings → System → Programming tools).`;
       updateState(
         (s) => {
-          s.gitCltOfferedAt = new Date().toISOString();
           s.pendingOffer = {
             tool: 'git',
             message,
-            sizeLabel: '~1 GB',
+            sizeLabel,
             ...(reason ? { reason: reason.slice(0, 200) } : {}),
-            installKind: 'macos-clt',
+            installKind: 'mingit',
             createdAt: new Date().toISOString(),
           };
         },
@@ -1490,16 +1847,17 @@ export function offerTool(
       invalidateToolsCache();
       return { state: 'offered', tool: 'git', message, settingsPath, installEndpoint: '/api/one/tools/git/install' };
     }
-    if (platform === 'win32') {
-      const message = 'This needs Git, install portable MinGit? ~35 MB — checksum-verified into Kriya’s folder (removable anytime in Settings → System → Programming tools).';
+    const pg = portableGitAsset(platform, arch);
+    if (pg) {
+      const message = `This needs Git, install portable Git? ${pg.sizeLabel} — checksum-verified into Kriya’s folder without requiring Apple Command Line Tools or admin rights (removable anytime in Settings → System → Programming tools).`;
       updateState(
         (s) => {
           s.pendingOffer = {
             tool: 'git',
             message,
-            sizeLabel: '~35 MB',
+            sizeLabel: pg.sizeLabel,
             ...(reason ? { reason: reason.slice(0, 200) } : {}),
-            installKind: 'mingit',
+            installKind: 'portable-git',
             createdAt: new Date().toISOString(),
           };
         },
@@ -1512,9 +1870,9 @@ export function offerTool(
     return {
       state: 'manual',
       tool: 'git',
-      message: 'Git is not installed on this computer. Install it via your package manager (e.g. `sudo apt install git`) or from https://git-scm.com/downloads/linux.',
+      message: 'Git is not installed on this computer. Install it via your package manager (e.g. `sudo apt install git`) or from https://git-scm.com/downloads.',
       settingsPath,
-      installerUrl: 'https://git-scm.com/downloads/linux',
+      installerUrl: 'https://git-scm.com/downloads',
     };
   }
 
@@ -1566,4 +1924,187 @@ export function offerTool(
     message: `Kriya does not bundle "${requested}". Install it from its official website and Kriya will pick it up on PATH.`,
     settingsPath,
   };
+}
+
+// ---------------------------------------------------------------- 5. Automatic first-start install (with background retry)
+
+export interface AutoInstallOpts {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  exists?: (p: string) => boolean;
+  xcodeSelectPath?: () => string | null;
+  installPythonImpl?: () => Promise<unknown>;
+  installGitImpl?: () => Promise<unknown>;
+  retryDelaysMs?: number[];
+  log?: (line: string) => void;
+}
+
+export interface AutoInstallOutcome {
+  python: 'already' | 'installed' | 'skipped-removed' | 'unsupported' | 'failed';
+  git: 'already' | 'installed' | 'skipped-removed' | 'unsupported' | 'failed';
+  errors: Partial<Record<'python' | 'git', string>>;
+}
+
+function hasKriyaPythonInstalled(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  exists: (p: string) => boolean,
+): boolean {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const st = readState(env, platform);
+  const kBin = kriyaBinDir(env, platform);
+  const shim = pm.join(kBin, win ? 'python3.cmd' : 'python3');
+  const uvBin = pm.join(kBin, win ? 'uv.exe' : 'uv');
+  return Boolean(st.python?.pythonExe && exists(st.python.pythonExe) && exists(shim) && exists(uvBin));
+}
+
+/**
+ * Ensure Python (uv + standalone CPython) and portable Git (when no user Git is present) are installed automatically
+ * on first start, using the pinned + SHA-256 verified installers with NAT-PROG1 progress and zero user prompt.
+ * Respects user removals in Settings (`pythonRemovedByUserAt` / `gitRemovedByUserAt`) and never throws on offline failure.
+ */
+export async function ensureDefaultProgTools(opts: AutoInstallOpts = {}): Promise<AutoInstallOutcome> {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const exists = opts.exists ?? defaultExists;
+  const log = opts.log ?? ((l: string) => console.log(`[progtools] ${l}`));
+
+  // Ensure Kriya's bin & tools directories exist early so nativeguard always mounts them read-only for workers.
+  if (platform === process.platform) {
+    try {
+      fs.mkdirSync(kriyaBinDir(env, platform), { recursive: true });
+      fs.mkdirSync(kriyaToolsDir(env, platform), { recursive: true });
+    } catch {}
+  }
+
+  const outcome: AutoInstallOutcome = { python: 'already', git: 'already', errors: {} };
+  const st = readState(env, platform);
+
+  // 1. Python (uv + standalone CPython): always auto-install Kriya's managed copy unless already present or removed by user.
+  if (hasKriyaPythonInstalled(env, platform, exists)) {
+    outcome.python = 'already';
+  } else if (st.pythonRemovedByUserAt) {
+    outcome.python = 'skipped-removed';
+  } else if (!uvAsset(platform, arch)) {
+    outcome.python = 'unsupported';
+  } else {
+    try {
+      log(`auto-installing Python (uv ${UV_VERSION} + standalone CPython)…`);
+      if (opts.installPythonImpl) {
+        await opts.installPythonImpl();
+      } else {
+        await installPython({ env, platform, arch });
+      }
+      outcome.python = 'installed';
+      log('Python ready');
+    } catch (e) {
+      const msg = (e as Error)?.message || 'Python install failed';
+      outcome.python = 'failed';
+      outcome.errors.python = msg;
+      updateState(
+        (s) => {
+          s.autoInstall = { ...(s.autoInstall ?? {}), pythonError: msg, updatedAt: new Date().toISOString() };
+        },
+        env,
+        platform,
+      );
+      invalidateToolsCache();
+      log(`Python auto-install deferred (${msg}); will retry later`);
+    }
+  }
+
+  // 2. Git: prefer any existing real user Git (Homebrew / Apple CLT / system); otherwise auto-install portable Git.
+  const gp = resolveGitPlacement({ env, platform, exists, xcodeSelectPath: opts.xcodeSelectPath });
+  const stAfterPy = readState(env, platform);
+  const canInstallGit = platform === 'win32' ? Boolean(minGitAsset(platform, arch)) : Boolean(portableGitAsset(platform, arch));
+  if (gp.userPath || gp.kriyaExe) {
+    outcome.git = 'already';
+  } else if (stAfterPy.gitRemovedByUserAt) {
+    outcome.git = 'skipped-removed';
+  } else if (!canInstallGit) {
+    outcome.git = 'unsupported';
+  } else {
+    try {
+      log(`auto-installing portable Git (${platform === 'win32' ? `MinGit ${MINGIT_VERSION}` : `dugite-native ${DUGITE_VERSION}`})…`);
+      if (opts.installGitImpl) {
+        await opts.installGitImpl();
+      } else {
+        await installPortableGit({ env, platform, arch });
+      }
+      outcome.git = 'installed';
+      log('Git ready');
+    } catch (e) {
+      const msg = (e as Error)?.message || 'Git install failed';
+      outcome.git = 'failed';
+      outcome.errors.git = msg;
+      updateState(
+        (s) => {
+          s.autoInstall = { ...(s.autoInstall ?? {}), gitError: msg, updatedAt: new Date().toISOString() };
+        },
+        env,
+        platform,
+      );
+      invalidateToolsCache();
+      log(`Git auto-install deferred (${msg}); will retry later`);
+    }
+  }
+
+  return outcome;
+}
+
+const DEFAULT_RETRY_DELAYS_MS = [2 * 60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
+
+let autoInstallTimer: NodeJS.Timeout | null = null;
+let autoInstallRunning: Promise<AutoInstallOutcome> | null = null;
+let autoInstallStopped = false;
+
+/** Stop any scheduled background auto-install retry timer (on shutdown or in tests). */
+export function stopDefaultProgToolsAutoInstall() {
+  autoInstallStopped = true;
+  if (autoInstallTimer) {
+    clearTimeout(autoInstallTimer);
+    autoInstallTimer = null;
+  }
+}
+
+/**
+ * Launch background auto-install of Python and portable Git on first start (non-blocking, idempotent).
+ * If either fails (e.g. offline), retries in the background with exponential backoff (`.unref()`'d timers).
+ */
+export function startDefaultProgToolsAutoInstall(opts: AutoInstallOpts = {}): Promise<AutoInstallOutcome> {
+  if (autoInstallRunning && !opts.env && !opts.installPythonImpl && !opts.installGitImpl) {
+    return autoInstallRunning;
+  }
+  autoInstallStopped = false;
+  if (autoInstallTimer) {
+    clearTimeout(autoInstallTimer);
+    autoInstallTimer = null;
+  }
+  const delays = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+
+  const runAttempt = (attempt: number): Promise<AutoInstallOutcome> => {
+    const p = ensureDefaultProgTools(opts).then((res) => {
+      if (!autoInstallStopped && (res.python === 'failed' || res.git === 'failed') && attempt < delays.length) {
+        const delay = delays[attempt]!;
+        autoInstallTimer = setTimeout(() => {
+          autoInstallTimer = null;
+          if (!autoInstallStopped) void runAttempt(attempt + 1);
+        }, delay);
+        autoInstallTimer.unref?.();
+      }
+      return res;
+    });
+    if (!opts.env && !opts.installPythonImpl && !opts.installGitImpl) {
+      autoInstallRunning = p.finally(() => {
+        autoInstallRunning = null;
+      });
+      return autoInstallRunning;
+    }
+    return p;
+  };
+
+  return runAttempt(0);
 }

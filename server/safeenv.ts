@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { kriyaBinDir, kriyaMinGitDir, kriyaNpmPrefixDir } from './runtime.ts';
+import { kriyaBinDir, kriyaMinGitDir, kriyaNpmPrefixDir, kriyaPortableGitShimDir } from './runtime.ts';
 
 // What the server's children may inherit from its environment. The server itself holds the platform secrets (read
 // from UPA_SECRETS_FILE, or env in tests/dev); the Claude sessions (tmux), the tools' MCP servers they start and the
@@ -108,6 +108,8 @@ export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: Node
   const kNpmBin = win ? kriyaNpmPrefixDir(env, platform) : pm.join(kriyaNpmPrefixDir(env, platform), 'bin');
   const kMinGitCmd = win ? pm.join(kriyaMinGitDir(env, platform), 'cmd') : '';
   const hasMinGit = win && Boolean(kMinGitCmd) && fs.existsSync(pm.join(kMinGitCmd, 'git.exe'));
+  const kPortableGitShim = !win ? kriyaPortableGitShimDir(env, platform) : '';
+  const hasPortableGit = !win && Boolean(kPortableGitShim) && fs.existsSync(pm.join(kPortableGitShim, 'git'));
   const extra = win
     ? [
         kBin,
@@ -122,6 +124,7 @@ export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: Node
     : [
         kBin,
         kNpmBin,
+        ...(hasPortableGit ? [kPortableGitShim] : []),
         nodeDir,
         pm.join(h, '.local', 'bin'),
         pm.join(h, '.npm-global', 'bin'),
