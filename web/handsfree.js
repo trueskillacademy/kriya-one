@@ -16,6 +16,7 @@ const HYSTERESIS_DB = 4;
 
 /** Clamp a pause-before-sending value (seconds) to [0.8, 3.0], rounded to 0.1 s. */
 export function clampPauseSec(v) {
+  if (v === null || v === undefined || v === '') return PAUSE_SEC_DEFAULT;
   const n = Number(v);
   if (!Number.isFinite(n)) return PAUSE_SEC_DEFAULT;
   const clamped = Math.min(PAUSE_SEC_MAX, Math.max(PAUSE_SEC_MIN, n));

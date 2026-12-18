@@ -183,6 +183,8 @@ describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
     assert.equal(PAUSE_SEC_DEFAULT, 1.2);
     assert.equal(CALIBRATE_MS_DEFAULT, 1500);
     assert.equal(clampPauseSec(undefined), 1.2);
+    assert.equal(clampPauseSec(null), 1.2);
+    assert.equal(clampPauseSec(''), 1.2);
     assert.equal(clampPauseSec('bad'), 1.2);
     assert.equal(clampPauseSec(0.2), 0.8);
     assert.equal(clampPauseSec(5.5), 3.0);

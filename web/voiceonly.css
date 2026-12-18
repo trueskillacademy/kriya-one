@@ -127,7 +127,7 @@ html.voice-only-on .toast { z-index: 1060; }
   background: var(--ts-surface-sunken);
   border: 1px solid var(--ts-border);
 }
-.vom-mode {
+.voice-only button.vom-mode {
   min-block-size: 38px;
   padding: 0 18px;
   border: 0;
@@ -140,10 +140,15 @@ html.voice-only-on .toast { z-index: 1060; }
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
-.vom-mode.on,
-.vom-mode[aria-selected="true"] {
+.voice-only button.vom-mode:hover:not(.on) {
+  background: var(--ts-surface);
+  color: var(--ts-text);
+  border: 0;
+}
+.voice-only button.vom-mode:is(.on, [aria-selected="true"], .on:hover, [aria-selected="true"]:hover) {
   background: var(--ts-primary);
   color: #fff;
+  border: 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 .vom-mode:focus-visible { outline: 2px solid var(--ts-focus, var(--ts-link)); outline-offset: 2px; }
