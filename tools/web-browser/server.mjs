@@ -23,6 +23,7 @@ import { normUrl } from './lib/act.mjs';
 import { movedPhrase, scrollOnce } from './lib/scroll.mjs';
 import { queue, recordUserScroll, scrollGate, stepBusy, waitForStep } from './lib/watchscroll.mjs';
 import { audioStreams } from './lib/audiostream.mjs';
+import { captureTab } from './lib/tabaudio.mjs';
 import { Downloads, logged } from './lib/downloads.mjs';
 import { groundingState, setChoice } from './lib/ground.mjs';
 import { readSettings } from './lib/settings.mjs';
@@ -297,6 +298,15 @@ const audio = audioStreams(STATE, {
     const c = S.cdp;
     c.send('Page.stopScreencast').then(() => c.send('Page.startScreencast', castParams(name))).catch(() => {});
   },
+  tabCapture: (name, callbacks) => captureTab(name, {
+    ...callbacks,
+    getPage: async (s) => {
+      if (!(await running())) return null;
+      if (s !== 'main' && !getSession(s)) return null;
+      return sessionPage(s);
+    },
+    connect: (url) => CDP.connect(url),
+  }),
 });
 
 // ---------------------------------------------------------------- the clicker's scroll (lib/scroll.mjs)

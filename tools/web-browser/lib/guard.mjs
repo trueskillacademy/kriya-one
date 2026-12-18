@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CDP, STATE, http, sessions } from './browser.mjs';
 import { ensureSink, sinkLabel, sinkScript } from './audio.mjs';
+import { audioTrackerScript } from './tabaudio.mjs';
 import { readSettings } from './settings.mjs';
 import { audioOn } from './sound.mjs';
 import { APPLIED, rulesKey, setOverrides } from './permissions.mjs';
@@ -43,6 +44,14 @@ async function setup(p) {
     if (t.type === 'page' || t.type === 'iframe') {
       await b.send('Emulation.setUserAgentOverride', override, 5000, sid);
       await b.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 5000, sid).catch(() => {});
+      if (t.type === 'page') {
+        // Passive audio tracker (zero overhead while sound is off) so tab-level CDP capture can tap AudioContexts
+        // and media elements created before browser_audio({on:true}) is called.
+        const tracker = audioTrackerScript();
+        await b.send('Page.enable', {}, 5000, sid).catch(() => {});
+        await b.send('Page.addScriptToEvaluateOnNewDocument', { source: tracker, runImmediately: true }, 5000, sid).catch(() => {});
+        await b.send('Runtime.evaluate', { expression: tracker }, 5000, sid).catch(() => {});
+      }
       if (audio && t.type === 'page') await routeAudio(t.targetId).catch(() => {});
       // A tab that was there before the guard (the first tab, restored ones) took its identity at load: on a fresh
       // browser (GUARD_FRESH, from ensureBrowser's launch) load it again; later (the guard restarted) leave it be.

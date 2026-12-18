@@ -104,8 +104,15 @@ export function sinkScript(label) {
     const setM = M.setSinkId;
     const route = (el) => find().then((s) => { if (s && el.sinkId !== s) setM.call(el, s).catch(() => {}); });
     M.play = new Proxy(M.play, { apply(t, self, a) { route(self); return Reflect.apply(t, self, a); } });
-    // Media that starts without play() (the autoplay attribute, a player's controls): its "play" event, seen on the way down.
+    // Media that starts without play() (the autoplay attribute, a player's controls) or was already playing:
     window.addEventListener('play', (e) => { if (e.target instanceof HTMLMediaElement) route(e.target); }, true);
+    window.addEventListener('playing', (e) => { if (e.target instanceof HTMLMediaElement) route(e.target); }, true);
+    const walk = (root) => {
+      if (!root || !root.querySelectorAll) return;
+      for (const el of root.querySelectorAll('audio, video')) route(el);
+      for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
+    };
+    if (document.readyState !== 'loading') walk(document);
   }
 })();`;
 }

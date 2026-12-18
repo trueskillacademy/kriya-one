@@ -3,6 +3,8 @@
 // packets go out in batches of BATCH (40 ms), each numbered, so a viewer that fell behind (more than BACKLOG bytes
 // unsent: ~2.5 s at 96 kb/s) skips batches instead of piling up delay, and its player sees which ones it missed.
 // onListeners(session, n) tells server.mjs when a session's listener count changes (it eases the screencast then).
+import fs from 'node:fs';
+import path from 'node:path';
 import { capture, ensurePulse, ensureSink } from './audio.mjs';
 import { AUDIO, HEAD, PING, STATE, pack, packAudio } from '../app/audio-wire.js';
 
@@ -10,7 +12,7 @@ export const BATCH = 2;
 export const BACKLOG = 32 * 1024;
 const json = (o) => new TextEncoder().encode(JSON.stringify(o));
 
-export function audioStreams(state, { onListeners } = {}) {
+export function audioStreams(state, { onListeners, tabCapture } = {}) {
   const audios = new Map(); // session -> { listeners: Set<res>, cap, head, pending: [Buffer], seq }
   const write = (res, m) => { if (!res.writableEnded) res.write(m); };
   const changed = (name, A) => onListeners?.(name, A.listeners.size);
@@ -22,10 +24,9 @@ export function audioStreams(state, { onListeners } = {}) {
     changed(name, A);
     if (A.head) write(res, pack(HEAD, A.head));
     if (A.cap) return;
-    if (!(await ensurePulse(state)) || !(await ensureSink(state, name))) return write(res, pack(STATE, json({ error: 'no audio output (PulseAudio is not installed or did not start)' })));
+    const hasPulse = (await ensurePulse(state)) && (await ensureSink(state, name));
     if (A.cap || !A.listeners.size) return;
-    A.seq = 0; A.pending = [];
-    A.cap = capture(state, name, {
+    const callbacks = {
       onHead: (h) => { A.head = h; for (const r of A.listeners) write(r, pack(HEAD, h)); },
       onPackets: (p) => {
         A.pending.push(...p);
@@ -40,7 +41,30 @@ export function audioStreams(state, { onListeners } = {}) {
         A.head = null;
         for (const r of A.listeners) write(r, pack(STATE, json({ error: `the audio encoder stopped${err ? `: ${err}` : ` (${code})`}` })));
       },
-    });
+    };
+    if (hasPulse) {
+      A.seq = 0; A.pending = [];
+      A.cap = capture(state, name, callbacks);
+      return;
+    }
+    // If state/run exists but isn't accessible (e.g. wrong owner / EACCES), report it clearly.
+    const runDir = path.join(state, 'run');
+    if (fs.existsSync(runDir)) {
+      try { fs.accessSync(runDir, fs.constants.R_OK | fs.constants.W_OK); } catch (e) {
+        return write(res, pack(STATE, json({ error: `no audio output (PulseAudio is not installed; ${e.code || e.message} on state/run)` })));
+      }
+    }
+    // Fallback for native hosts without PulseAudio/ffmpeg: CDP tab-level audio capture.
+    if (tabCapture) {
+      A.seq = 0; A.pending = [];
+      const cap = await tabCapture(name, callbacks);
+      if (cap) {
+        if (A.cap || !A.listeners.size) { cap.stop(); return; }
+        A.cap = cap;
+        return;
+      }
+    }
+    return write(res, pack(STATE, json({ error: 'no audio output (PulseAudio is not installed or did not start)' })));
   }
 
   function unlisten(name, res) {
