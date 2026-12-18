@@ -444,6 +444,17 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 NAME="${KRIYA_ONE_NAME:-assistant}"
+# NAT-TESTSAFE3: under node:test (NODE_TEST_CONTEXT), never this computer's own Kriya, as kriya-native.sh
+# (NAT-TESTSAFE1): not the default name "assistant", and on macOS only with a KRIYA_LAUNCH_AGENTS_DIR of the test's
+# own. A test once rewrote the founder's real in.getkriya.one.assistant.plist to a temp bundle from here.
+if [ -n "${NODE_TEST_CONTEXT:-}" ]; then
+  [ "$NAME" != assistant ] || { printf 'Kriya One: refused under node:test: KRIYA_ONE_NAME=assistant is this computer'\''s own Kriya (use a t2-* name)\n' >&2; exit 1; }
+  if [ "${KRIYA_NATIVE_OS:-$(uname -s)}" = Darwin ]; then
+    case "${KRIYA_LAUNCH_AGENTS_DIR:-}" in
+      ''|"$HOME/Library/LaunchAgents"|"$HOME/Library/LaunchAgents/") printf 'Kriya One: refused under node:test: set KRIYA_LAUNCH_AGENTS_DIR to a test folder (not ~/Library/LaunchAgents)\n' >&2; exit 1 ;;
+    esac
+  fi
+fi
 PORT="${KRIYA_ONE_PORT:-8810}"
 BIND="${KRIYA_ONE_BIND:-127.0.0.1}"
 INSTDIR="$KDIR/$NAME"

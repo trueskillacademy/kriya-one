@@ -877,6 +877,9 @@ exit 0
         NODE_OPTIONS: '',
         KRIYA_NO_OPEN: '1',
         KRIYA_DIR: path.join(tmp, 'kriya-data'),
+        // NAT-TESTSAFE3: never the computer's own "assistant" or its ~/Library/LaunchAgents
+        KRIYA_ONE_NAME: 't2-node22',
+        KRIYA_LAUNCH_AGENTS_DIR: path.join(tmp, 'LaunchAgents'),
         PATH: `${binLauncher}:${process.env.PATH || '/usr/bin:/bin'}`,
       },
       timeout: 10_000,
@@ -1191,7 +1194,10 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
       const baseEnv = {
         ...process.env,
         KRIYA_DIR: kdir,
-        KRIYA_ONE_NAME: 'assistant',
+        // NAT-TESTSAFE3: a t2-* name and a LaunchAgents folder of its own (with "assistant" and none, this test rewrote
+        // the founder's real ~/Library/LaunchAgents/in.getkriya.one.assistant.plist; the launcher now refuses that)
+        KRIYA_ONE_NAME: 't2-winapp1',
+        KRIYA_LAUNCH_AGENTS_DIR: path.join(tmp, 'LaunchAgents'),
         KRIYA_ONE_PORT: String(port),
         KRIYA_ONE_BIND: '127.0.0.1',
         KRIYA_MACOS_APP_DIR: appsDir,
@@ -1218,7 +1224,7 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
       assert.ok(fs.existsSync(chromeLog), 'Chrome must be launched in --app= mode');
       const args1 = fs.readFileSync(chromeLog, 'utf8').trim().split('\n');
       assert.ok(args1.includes(`--app=http://127.0.0.1:${port}/`), `missing --app arg: ${args1}`);
-      assert.ok(args1.includes(`--user-data-dir=${path.join(kdir, 'assistant', 'ui-profile')}`), `missing ui-profile arg: ${args1}`);
+      assert.ok(args1.includes(`--user-data-dir=${path.join(kdir, 't2-winapp1', 'ui-profile')}`), `missing ui-profile arg: ${args1}`);
       assert.ok(args1.includes('--no-first-run'));
       assert.ok(args1.includes('--no-default-browser-check'));
       assert.equal(fs.existsSync(openLog), false, 'open fallback must not run when Chrome --app= launched');
