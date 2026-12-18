@@ -283,7 +283,7 @@ The canvas is untrusted content (docs/PROMPT-INJECTION.md). Its own script can p
 
 | Allowed | Refused |
 |---|---|
-| talk, answer, cancel, repeat, prev, next, page-up/down, scroll-up/down, volume-up/down, point, pin, undo, reviewmode | approve, changes, review (send the review), automation-a/b/c, play-updates, dictate-secret |
+| talk, answer, cancel, repeat, prev, next, page-up/down, scroll-up/down, volume-up/down, point, pin, undo, reviewmode, chat-fullscreen, canvas-fullscreen | approve, changes, review (send the review), automation-a/b/c, play-updates, dictate-secret |
 
 - **Talk and answer** only start listening: nothing goes out until you speak. A press during a take sends what you said, which is how the clicker always sends.
 - **Answer while point mode has pins** would send the review, so it is refused from a canvas page.
