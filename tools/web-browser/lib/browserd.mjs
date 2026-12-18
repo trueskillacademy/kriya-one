@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { chromiumSandbox, launchArgs } from './engine.mjs';
-import { ISOLATED_RUN, frame, framer, jsonRequest, userUid } from './sockcdp.mjs';
+import { ISOLATED_RUN, ensureSocketDir, frame, framer, jsonRequest, removeSocketDir, unixSocketPath, userUid } from './sockcdp.mjs';
 
 const REFUSED_SCHEMES = new Set(['file:', 'chrome:', 'chrome-untrusted:', 'devtools:', 'view-source:', 'chrome-extension:', 'chrome-search:']);
 
@@ -127,7 +127,11 @@ function main() {
     try { process.umask(strict ? 0o007 : 0o077); } catch {}
     try { fs.chmodSync(profile, 0o700); } catch {}
   }
-  const sock = useTcp ? path.join(run, 'browserd.endpoint.json') : path.join(run, 'browserd.sock');
+  // NAT-BRSOCK1: a short socket path when <run>/browserd.sock is past the sun_path limit (a long home folder on a Mac).
+  const sock = useTcp ? path.join(run, 'browserd.endpoint.json') : unixSocketPath(run);
+  if (!useTcp) {
+    try { ensureSocketDir(sock); } catch (e) { die(e.message); }
+  }
   const token = useTcp ? crypto.randomBytes(32).toString('hex') : null;
   const transfer = path.join(run, 'transfer');
   const incoming = path.join(transfer, 'incoming');
@@ -182,7 +186,8 @@ async function start() {
   const broker = new Broker(S, (m) => toChrome.write(frame(m)));
   fromChrome.on('data', framer((f) => broker.fromChrome(f)));
   const server = net.createServer((c) => broker.client(c));
-  const quit = (code) => { try { server.close(); } catch {} fs.rmSync(sock, { force: true }); fs.rmSync(path.join(run, 'browserd.json'), { force: true }); process.exit(code); };
+  // NAT-TESTSAFE2: a Chromium still there when the broker quits (a headless Chrome that ignored SIGTERM) is killed, not left.
+  const quit = (code) => { if (chrome.exitCode === null && chrome.signalCode === null) { try { chrome.kill('SIGKILL'); } catch {} } try { server.close(); } catch {} fs.rmSync(sock, { force: true }); removeSocketDir(sock); fs.rmSync(path.join(run, 'browserd.json'), { force: true }); process.exit(code); };
   chrome.on('exit', (code, sig) => { console.error(`browserd: Chromium exited (${code ?? sig})`); quit(0); });
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { try { chrome.kill('SIGTERM'); } catch {} setTimeout(() => quit(0), 3000).unref(); });
   // Up when it answers on the pipe.

@@ -37,7 +37,14 @@ tools.loadTools();
 
 const SOCK = path.join(STATE, 'browserd', 'browserd.sock');
 const INFO = path.join(STATE, 'browserd', 'browserd.json');
-const info = () => JSON.parse(fs.readFileSync(INFO, 'utf8'));
+// NAT-TESTSAFE2: every broker this file saw (and its Chromium) is killed at the end, not only the last one: on a Mac
+// headless Chromes that ignored SIGTERM outlived the run.
+const seen = new Map<number, { pid: number; chromePid: number }>();
+const info = () => {
+  const i = JSON.parse(fs.readFileSync(INFO, 'utf8'));
+  if (Number.isInteger(i.pid) && i.pid > 0) seen.set(i.pid, { pid: i.pid, chromePid: i.chromePid });
+  return i;
+};
 const running = () => jsonRequest(SOCK, '/json/version', 1500).then(() => true, () => false);
 const alive = (pid: number) => {
   try {
@@ -64,9 +71,19 @@ function asBuild(build: string | null, what: string) {
 after(async () => {
   if (await running()) asBuild(null, 'await b.stopBrowser()');
   try {
-    const i = info();
-    for (const p of [i.pid, i.chromePid]) if (alive(p)) process.kill(p, 'SIGKILL');
+    info();
   } catch {}
+  for (const { pid, chromePid } of seen.values()) {
+    // The broker is started detached (its own process group, Chromium and its helpers in it): the group first.
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {}
+    for (const p of [pid, chromePid]) {
+      try {
+        if (Number.isInteger(p) && p > 0 && alive(p)) process.kill(p, 'SIGKILL');
+      } catch {}
+    }
+  }
 });
 
 test('UPG4: browser tool daemons of an older build are stopped or replaced; this build\'s are left alone', { skip: !chrome && 'no Chromium' }, async (t) => {

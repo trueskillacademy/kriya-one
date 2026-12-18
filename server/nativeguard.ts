@@ -1348,6 +1348,34 @@ export const SEATBELT_KEYCHAIN_SERVICES = ['com.apple.SecurityServer', 'com.appl
 export const SEATBELT_DENIED_EXEC = ['/usr/bin/security'];
 
 /**
+ * NAT-SEATBELT1: the user's git config files (relative to home). Without a read of them a guarded `git` exits 128
+ * ("unable to access '~/.gitconfig': Operation not permitted"). Only these exact files are allowed, read-only, as
+ * literals: never their folders (~/.config/git/credentials stays denied), never a write.
+ */
+export const SEATBELT_GIT_CONFIG_FILES: readonly string[] = ['.gitconfig', '.config/git/config'];
+
+/** NAT-SEATBELT1: the exact git config files a guarded worker may read (plus a symlink's target file, unless blocked). */
+function seatbeltGitConfigLiterals(homeDir: string, blocked: string[]): string[] {
+  const out: string[] = [];
+  for (const rel of SEATBELT_GIT_CONFIG_FILES) {
+    const p = path.join(homeDir, rel);
+    if (isBlockedPath(p, blocked)) continue;
+    out.push(p);
+    let real = '';
+    try {
+      real = fs.realpathSync(p);
+    } catch {}
+    // A dotfiles-repo symlink: allow the target FILE only (never its folder), and never into a blocked secret path.
+    if (real && real !== p && !isBlockedPath(real, blocked)) {
+      try {
+        if (fs.statSync(real).isFile()) out.push(real);
+      } catch {}
+    }
+  }
+  return [...new Set(out.flatMap(darwinCanonicalVariants))];
+}
+
+/**
  * Generate a macOS Seatbelt SBPL `(version 1)` profile enforcing:
  *   - `(deny default)` + explicit `(deny file-write*)`
  *   - read-only access on system directories and approved RO shares
@@ -1428,6 +1456,9 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   for (const p of rwAllowed) {
     lines.push(`(allow file-read* file-write* (subpath ${sbplQuote(p)}))`);
   }
+  // NAT-SEATBELT1: read-only, exact files: the user's git config (before the blocked denies, which still win).
+  const gitConfig = seatbeltGitConfigLiterals(homeDir, blocked);
+  if (gitConfig.length) lines.push(`(allow file-read* ${gitConfig.map((p) => `(literal ${sbplQuote(p)})`).join(' ')})`);
   // In SBPL, the last matching rule wins: deny all key files & Kriya secrets after general allow rules.
   for (const p of blocked) {
     lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);

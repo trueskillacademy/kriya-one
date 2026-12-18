@@ -165,8 +165,19 @@ function readJson<T>(file: string): { data: T; mtimeMs: number } | null {
 }
 
 /** Where Claude Code keeps the transcript for a session started in `cwd` (under CLAUDE_CONFIG_DIR, default ~/.claude). */
+// NAT-SESSRP1: Claude Code names the folder after its cwd as getcwd() gives it: the REAL path. With a data folder
+// reached through a symlink (macOS /tmp → /private/tmp, a Kriya folder moved to another disk) path.resolve missed the
+// transcript, so Kriya started Claude with --session-id instead of --resume ("Session ID … is already in use").
 export function transcriptPath(cwd: string, sessionId: string, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) {
-  return path.join(configDir, 'projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+  const file = (dir: string) => path.join(configDir, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+  const resolved = path.resolve(cwd);
+  let real = resolved;
+  try {
+    real = fs.realpathSync(resolved);
+  } catch {}
+  // A transcript filed under the symlinked spelling (by an older build's guess) is still found.
+  if (real !== resolved && !fileExists(file(real)) && fileExists(file(resolved))) return file(resolved);
+  return file(real);
 }
 
 const execFileP = promisify(execFile);

@@ -61,7 +61,9 @@ process.on('SIGTERM', () => process.exit(0));
   );
 }
 
-const launcherEnv = (home: string) => ({ ...process.env, HOME: home, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, NO_SYSTEMD: '1', KRIYA_NODE_BIN: process.execPath });
+// NAT-TESTSAFE2: a KRIYA_LAUNCH_AGENTS_DIR of its own (in the test's home), so on a Mac the NAT-TESTSAFE1 guard lets it run
+// and nothing can reach ~/Library/LaunchAgents.
+const launcherEnv = (home: string) => ({ ...process.env, HOME: home, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, NO_SYSTEMD: '1', KRIYA_NODE_BIN: process.execPath, KRIYA_LAUNCH_AGENTS_DIR: path.join(home, 'LaunchAgents') });
 
 describe('NAT-FV1 Layer 4: updater fault injection on the real OS', () => {
   const servers: NativeServer[] = [];
