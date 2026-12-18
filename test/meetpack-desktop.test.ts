@@ -138,6 +138,24 @@ describe('NAT-MEETPACK1 the coach window’s logic (web/coach/coachlib.js)', () 
     assert.equal(l.take('s', { now: true }).now, true);
   });
 
+  test('a question to Kriya comes before its answer on screen (0.5.7 integration fix: the answer was above it)', () => {
+    // The list is newest first. The question arrives first, nudges may come in between, then the answer.
+    let list: any[] = [{ kind: 'technique', text: 'old' }];
+    list = cl.addMasterAsked(list, { text: 'What discount?', at: '01:00' });
+    list = [{ kind: 'reflect', text: 'in between' }, ...list];
+    list = cl.addMasterAnswer(list, { text: 'Up to 10%.', at: '01:30' });
+    assert.deepEqual(list.map((n: any) => n.kind), ['asked', 'answer', 'reflect', 'technique'], 'the pair is on top, question first');
+    assert.equal(list[0].text, 'What discount?');
+    assert.equal(list[1].text, 'Up to 10%.');
+    // An answer with no open question on screen (e.g. the window reloaded) is simply shown on top.
+    const lone = cl.addMasterAnswer([{ kind: 'reflect', text: 'x' }], { text: 'Hi', at: '00:10' });
+    assert.deepEqual(lone.map((n: any) => n.kind), ['answer', 'reflect']);
+    // A second round: the earlier pair (already answered) stays where it is, in its order.
+    let two = cl.addMasterAsked(list, { text: 'Second?', at: '02:00' });
+    two = cl.addMasterAnswer(two, { text: 'Yes.', at: '02:10' });
+    assert.deepEqual(two.map((n: any) => n.text), ['Second?', 'Yes.', 'What discount?', 'Up to 10%.', 'in between', 'old']);
+  });
+
   test('silence is not transcribed; intervals are the protocol’s', () => {
     assert.equal(cl.isSilent(0.001), true);
     assert.equal(cl.isSilent(0.2), false);

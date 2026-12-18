@@ -74,3 +74,18 @@ export const INTERVALS = [60, 120, 300];
 export const DEFAULT_INTERVAL = 120;
 /** How long each recorded piece is before it goes to speech-to-text (a whole file each: MediaRecorder restarted). */
 export const PIECE_MS = 12_000;
+
+/** The live list is newest first. A question to Kriya goes on top and stays open until its answer comes. */
+export function addMasterAsked(list, { text, at }) {
+  return [{ kind: 'asked', text, at, open: true }, ...list];
+}
+
+/** The answer is shown right under its question, the pair moved to the top (nudges may have come in between), so
+ * the question always reads first. An answer with no open question on screen goes on top by itself. */
+export function addMasterAnswer(list, { text, at }) {
+  const answer = { kind: 'answer', text, at };
+  const i = list.findIndex((n) => n.kind === 'asked' && n.open);
+  if (i < 0) return [answer, ...list];
+  const asked = { ...list[i], open: false };
+  return [asked, answer, ...list.slice(0, i), ...list.slice(i + 1)];
+}

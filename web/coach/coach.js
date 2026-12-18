@@ -8,7 +8,7 @@
 import { button, chip, copyButton, disclosure, field, segmented, toast, toggle } from '../kit/kit.js';
 import { h } from '../kit/dom.js';
 import { panelFetch, panelQuery } from '../panelauth.js';
-import { DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, PIECE_MS, deidentify, restore, tagMap } from './coachlib.js';
+import { addMasterAnswer, addMasterAsked, DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, PIECE_MS, deidentify, restore, tagMap } from './coachlib.js';
 
 const $root = document.getElementById('coach');
 const desk = window.kriyaDesktop ?? null;
@@ -98,10 +98,10 @@ function onMessage(m) {
       speakTop(m.items);
       return paintLive();
     case 'master.asked':
-      S.nudges.unshift({ kind: 'asked', text: restore(m.question, S.map), at: elapsed() });
+      S.nudges = addMasterAsked(S.nudges, { text: restore(m.question, S.map), at: elapsed() }).slice(0, 30);
       return paintLive();
     case 'master.answer':
-      S.nudges.unshift({ kind: 'answer', text: restore(m.text, S.map), at: elapsed() });
+      S.nudges = addMasterAnswer(S.nudges, { text: restore(m.text, S.map), at: elapsed() }).slice(0, 30); // question first
       return paintLive();
     case 'note.draft':
       S.note = restore(m.text, S.map);

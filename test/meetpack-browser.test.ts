@@ -205,6 +205,9 @@ describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
       assert.match((await p.textContent('[data-coach-live]'))!, /Offer 10% if Acme signs for two years/);
       assert.match((await p.textContent('[data-coach-asked]'))!, /Asked Kriya: What discount may I offer Acme\?/);
       assert.match((await p.textContent('[data-coach-answer]'))!, /Kriya answered: Up to 10%/);
+      // The question comes first, then its answer (0.5.7: the answer used to be shown above it).
+      const order = await p.$$eval('[data-coach-asked], [data-coach-answer]', (els) => els.map((e) => (e.hasAttribute('data-coach-asked') ? 'asked' : 'answer')));
+      assert.deepEqual(order, ['asked', 'answer']);
       // Something heard, then Suggest now: the push carries the tags, never the names.
       await p.click('[data-coach-live] details summary');
       await p.waitForSelector('[data-coach-heard] li', { timeout: 30_000 }).catch(async (e) => {
