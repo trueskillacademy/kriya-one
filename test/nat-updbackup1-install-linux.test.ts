@@ -294,3 +294,19 @@ test('NAT-RB2 systemd: the automatic rollback after a new version that never ans
   assert.equal(memory(m), 'likes short answers\n');
   assert.match(r.out, /The previous version \(0\.5\.6\) is back; your data is as it was before the update/);
 });
+
+test('NAT-RB2 systemd: an update over an instance whose unit runs another app than kriya-one.env names labels the light backup with the app that runs (version AND folder)', async () => {
+  // the state an unfixed rollback left (Desk gate): kriya-one.env names app/0.5.6, the unit (and /healthz) run 0.5.7
+  const m = await machine();
+  const env = systemdMode(m);
+  appTree(path.join(m.kdir, 'app', '0.5.7'), '0.5.7');
+  fs.writeFileSync(unitOf(m), `ConditionPathExists=${path.join(m.kdir, 'app', '0.5.7')}/server/main.ts\n`);
+  fs.writeFileSync(m.fakeVersion, '0.5.7');
+  release('0.5.8');
+  const r = await install(m, [], env);
+  assert.equal(r.status, 0, r.out + r.log);
+  const b = manifest(m, backups(m)[0]!);
+  assert.equal(b.fromVersion, '0.5.7');
+  assert.equal(b.fromApp, path.join(m.kdir, 'app', '0.5.7'), 'the app that ran (and wrote the data), not the one kriya-one.env named');
+  assert.equal(fs.readFileSync(m.fakeVersion, 'utf8').trim(), '0.5.8');
+});

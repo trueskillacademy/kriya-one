@@ -274,11 +274,11 @@ point_current() {
 }
 # native_of APP: its kriya-native.sh, or the extensionless copy when *.sh is blocked (NAT-SHALT1).
 native_of() { if [ -f "$1/deploy/one/kriya-native.sh" ]; then printf '%s' "$1/deploy/one/kriya-native.sh"; else printf '%s' "$1/deploy/one/kriya-native"; fi; }
-# NAT-RB2: the older app $1 again, its light backup (kriya-one.env naming $1) back. Its restart (0.5.6's too) only starts the unit / plist, maybe still running the newer app: then install from $1.
-native_back() { _f="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kriya-one-$NAME.service" _r='s#^ConditionPathExists=\(.*\)/server/main\.ts$#\1#p'
+# NAT-RB2: the app the unit / plist runs. native_back: the older app $1 again, its light backup (kriya-one.env naming $1) back. Its restart (0.5.6's too) only starts the unit / plist, maybe still running the newer app: then install from $1.
+supervisor_app() { _f="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kriya-one-$NAME.service" _r='s#^ConditionPathExists=\(.*\)/server/main\.ts$#\1#p'
   [ "$PLATFORM" = linux ] || _f="${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/in.getkriya.one.$NAME.plist" _r='s#^ *<string>\(.*\)/server/main\.ts</string>$#\1#p'
-  _ran=$([ ! -f "$_f" ] || sed -n "$_r" "$_f" | head -n 1)
-  if [ -n "$_ran" ] && [ "$(real_dir "$_ran")" != "$(real_dir "$1")" ]; then sh "$(native_of "$1")" install --name "$NAME" --data "$KDIR" --app-root "$1" --no-open; else sh "$(native_of "$1")" restart --name "$NAME" --data "$KDIR" --app-root "$1"; fi; }
+  [ ! -f "$_f" ] || sed -n "$_r" "$_f" | head -n 1; }
+native_back() { _ran=$(supervisor_app); if [ -n "$_ran" ] && [ "$(real_dir "$_ran")" != "$(real_dir "$1")" ]; then sh "$(native_of "$1")" install --name "$NAME" --data "$KDIR" --app-root "$1" --no-open; else sh "$(native_of "$1")" restart --name "$NAME" --data "$KDIR" --app-root "$1"; fi; }
 # restore_light ID: the light backup back into the instance (Kriya stopped first by the caller).
 restore_light() {
   _nb=$(node_bin) || return 1
@@ -321,8 +321,8 @@ if [ "$ACTION" = rollback ]; then
 fi
 
 if [ "$ACTION" = install ] && [ -n "${REL:-}" ] && [ -f "$ENVF" ] && [ -n "$OLD_APP" ] && [ "$(real_dir "$OLD_APP")" != "$(real_dir "$APP")" ]; then
-  # Gap (a), 18 Dec: KRIYA_APP_ROOT may be app/current itself. Its real folder, read before current moves, is the old app.
-  OLD_REAL=$(real_dir "$OLD_APP")
+  # Gap (a), 18 Dec: KRIYA_APP_ROOT may be app/current itself. Its real folder, read before current moves, is the old app. NAT-RB2: or the one the unit / plist runs (after an unfixed rollback), so the backup's version and app agree.
+  _ran=$(supervisor_app); [ -n "$_ran" ] && [ -f "$_ran/server/main.ts" ] || _ran=$OLD_APP; OLD_REAL=$(real_dir "$_ran")
   OLD_VER=$(field version "$(healthz)"); [ -n "$OLD_VER" ] || OLD_VER=$(app_version "$OLD_REAL")
   [ -z "$RUNNING" ] || { wait_turn; WAITED=1; }
   light_backup "$OLD_VER" "$REL" "$OLD_REAL"
