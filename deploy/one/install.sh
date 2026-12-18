@@ -274,27 +274,11 @@ point_current() {
 }
 # native_of APP: its kriya-native.sh, or the extensionless copy when *.sh is blocked (NAT-SHALT1).
 native_of() { if [ -f "$1/deploy/one/kriya-native.sh" ]; then printf '%s' "$1/deploy/one/kriya-native.sh"; else printf '%s' "$1/deploy/one/kriya-native"; fi; }
-# NAT-RB2: start the older app APP again after its light backup is back. kriya-one.env (in that backup) names APP
-# already, so APP's own `kriya-native.sh restart` (0.5.6's predates NAT-RB2) would only start the systemd unit / the
-# launchd plist, which still runs the newer app: when it runs another app folder, `install` writes it again from APP.
-supervisor_app() {
-  _p="${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/in.getkriya.one.$NAME.plist"
-  _u="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kriya-one-$NAME.service"
-  if [ "$PLATFORM" = darwin ]; then
-    [ ! -f "$_p" ] || sed -n 's#^ *<string>\(.*\)/server/main\.ts</string>$#\1#p' "$_p" | head -n 1 |
-      sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
-  else
-    [ ! -f "$_u" ] || sed -n 's#^ConditionPathExists=\(.*\)/server/main\.ts$#\1#p' "$_u" | head -n 1 | sed 's/%%/%/g'
-  fi
-}
-native_back() {
-  _ran=$(supervisor_app)
-  if [ -n "$_ran" ] && [ "$(real_dir "$_ran")" != "$(real_dir "$1")" ]; then
-    sh "$(native_of "$1")" install --name "$NAME" --data "$KDIR" --app-root "$1" --no-open
-  else
-    sh "$(native_of "$1")" restart --name "$NAME" --data "$KDIR" --app-root "$1"
-  fi
-}
+# NAT-RB2: the older app $1 again, its light backup (kriya-one.env naming $1) back. Its restart (0.5.6's too) only starts the unit / plist, maybe still running the newer app: then install from $1.
+native_back() { _f="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kriya-one-$NAME.service" _r='s#^ConditionPathExists=\(.*\)/server/main\.ts$#\1#p'
+  [ "$PLATFORM" = linux ] || _f="${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/in.getkriya.one.$NAME.plist" _r='s#^ *<string>\(.*\)/server/main\.ts</string>$#\1#p'
+  _ran=$([ ! -f "$_f" ] || sed -n "$_r" "$_f" | head -n 1)
+  if [ -n "$_ran" ] && [ "$(real_dir "$_ran")" != "$(real_dir "$1")" ]; then sh "$(native_of "$1")" install --name "$NAME" --data "$KDIR" --app-root "$1" --no-open; else sh "$(native_of "$1")" restart --name "$NAME" --data "$KDIR" --app-root "$1"; fi; }
 # restore_light ID: the light backup back into the instance (Kriya stopped first by the caller).
 restore_light() {
   _nb=$(node_bin) || return 1
