@@ -857,10 +857,10 @@ Any wireless presenter works. The default buttons:
 | ▲ / ▼ | previous / next canvas tab (in Review mode: scroll; also images and PDFs) |
 | hold ▲ | say the last spoken reply again, or stop speaking |
 | hold ▼ | cancel: the recording, then the speech, then the current turn (a Norwii through Kriya Host: Review mode on / off) |
-| Volume − twice | Chat full screen on / off (Esc still exits) |
-| Volume + twice | Canvas full screen on / off (Esc still exits) |
 
-Other presenters: Settings menu (sliders) → **Clicker…** → **Learn a button**, press it, and pick what it does.
+Other presenters: Settings menu (sliders) → **Clicker…** → **Learn a button**, press it, and pick what it does. The
+same way, any button (or its double press or hold) can turn **Chat full screen** or **Canvas full screen** on and off:
+they have no button by default (Esc still exits).
 **Clicker playground…** shows what each press would do without doing it. If key presses don't reach the page, Kriya
 Host can read the presenter directly (`kriya-host clicker on`).
 

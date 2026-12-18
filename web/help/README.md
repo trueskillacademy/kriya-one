@@ -26,5 +26,5 @@ The highlight: `GET /api/help` says whether this user (the staff uid, else `owne
 - New or changed screens: `node scripts/help-screenshots.mjs` starts this checkout's server with made-up demo data
   (no real data or secrets) and writes `img/*.webp` again. `--extra DIR` also saves the Help panel itself (light, dark,
   phone, the highlight before and after) for a review. `--v057 --extra DIR` takes only the screens new in 0.5.7 (hands-free,
-  voice-only tabs, Dictation in any app and its pill, the Meeting Coach, Settings → Updates → Roll back, the clicker's
-  full-screen actions), light and dark.
+  voice-only tabs, Dictation in any app and its pill, the Meeting Coach, Settings → Updates → Roll back), light and
+  dark.

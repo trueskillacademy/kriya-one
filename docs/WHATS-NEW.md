@@ -24,7 +24,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Browser & devices
 
 - **Live view sound from any page**: the assistant's browser streams the page's sound on every install, including music players like YouTube Music; sound is still off until you turn it on.
-- **Clicker: full-screen chat and canvas**: two new clicker actions (Volume − twice and Volume + twice by default).
+- **Clicker: full-screen chat and canvas**: two new clicker actions; put them on any button with Learn a button.
 - **Long folder paths on a Mac**: the assistant's browser starts even when the Kriya folder's path is long.
 
 ### Install

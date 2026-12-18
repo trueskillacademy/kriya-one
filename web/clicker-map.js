@@ -9,8 +9,8 @@
 export const DOUBLE_MS = 280;
 export const LONG_MS = 550;
 export const MAP_KEY = 'upa.clicker.map';
-/** The saved map's version: 1 before layers, 2 before the volume buttons, 3 before chat/canvas full-screen, 4 now (migrate). */
-export const MAP_VERSION = 4;
+/** The saved map's version: 1 before layers, 2 before the volume buttons, 3 now (migrate). */
+export const MAP_VERSION = 3;
 
 /** What a button can do, in the order the learn screen lists them. */
 export const ACTIONS = [
@@ -64,8 +64,6 @@ export const DEFAULT_BINDINGS = [
   { input: key('b'), gesture: 'press', action: 'cancel' },
   { input: key('F8'), gesture: 'press', action: 'talk', global: true },
   ...VOLUME_DEFAULTS(),
-  // NAT-CHATFS2: double press of the volume buttons toggles chat / canvas full screen (unused on the Norwii).
-  ...PANEFULLSCREEN_DEFAULTS(),
   // Review mode: a single ▲ ▼ still scrolls a page (app.js reviewScroll); twice quickly or held, half a page.
   ...REVIEW_DEFAULTS(),
 ];
@@ -77,14 +75,6 @@ function VOLUME_DEFAULTS() {
     { input: key('AudioVolumeDown'), gesture: 'press', action: 'volume-down' },
     { input: key('AudioVolumeUp'), gesture: 'press', action: 'page-up', layer: 'review' },
     { input: key('AudioVolumeDown'), gesture: 'press', action: 'page-down', layer: 'review' },
-  ];
-}
-
-/** NAT-CHATFS2: unused Norwii double-press defaults for chat / canvas full-screen toggles (Esc still exits). */
-function PANEFULLSCREEN_DEFAULTS() {
-  return [
-    { input: key('AudioVolumeDown'), gesture: 'double', action: 'chat-fullscreen' },
-    { input: key('AudioVolumeUp'), gesture: 'double', action: 'canvas-fullscreen' },
   ];
 }
 
@@ -144,8 +134,9 @@ export function loadBindings(storage) {
 
 /**
  * A map saved before layers existed (v 1) gets the review-mode defaults; one saved before the volume buttons (v 1, 2)
- * gets theirs, in each layer where that button isn't used yet; one saved before chat/canvas full-screen (v 1–3) gets
- * those defaults where the double press isn't used yet. A map saved since keeps what it says.
+ * gets theirs, in each layer where that button isn't used yet. A map saved since keeps what it says. (Chat and canvas
+ * full screen, NAT-CHATFS2, have no default button: a double press on the volume buttons would delay every volume step
+ * and turn two quick steps into a full-screen toggle. They are learned on a button like any other action.)
  */
 export function migrate(list, v) {
   if (!list || !(v < MAP_VERSION)) return list;
@@ -154,7 +145,6 @@ export function migrate(list, v) {
   const sameLayer = (b, d) => (b.layer === 'review') === (d.layer === 'review');
   if (v < 2) add(REVIEW_DEFAULTS(), (b, d) => b.layer === 'review' && inputId(b.input) === inputId(d.input) && b.gesture === d.gesture);
   if (v < 3) add(VOLUME_DEFAULTS(), (b, d) => sameLayer(b, d) && inputId(b.input) === inputId(d.input));
-  if (v < 4) add(PANEFULLSCREEN_DEFAULTS(), (b, d) => b.layer !== 'review' && inputId(b.input) === inputId(d.input) && b.gesture === d.gesture);
   return out;
 }
 

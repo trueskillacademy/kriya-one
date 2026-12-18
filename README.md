@@ -34,7 +34,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **Dictation in any app**: in the Kriya One app, press Ctrl+Shift+Space (⌘⇧Space on a Mac), speak, and press it again (or just stop talking, if you turn that on): your words are typed where the cursor is, in any app, and your clipboard comes back. Off until you turn it on in Settings → Voice.
 - **The Meeting Coach is built in**: open it from the tray menu or Settings → Meeting Coach. No pairing and no separate app; it uses Kriya's own speech-to-text, hides the names you list, and can ask Kriya a question, shown with its answer.
 - **Live view sound from any page**: the assistant's browser streams the page's sound on every install, including music players like YouTube Music; sound is still off until you turn it on.
-- **Clicker: full-screen chat and canvas**: two new clicker actions (Volume − twice and Volume + twice by default).
+- **Clicker: full-screen chat and canvas**: two new clicker actions; put them on any button with Learn a button.
 - **Long folder paths on a Mac**: the assistant's browser starts even when the Kriya folder's path is long.
 - **Roll back to the previous version**: Kriya backs up your memory, skills, settings, automations and chats before every update; Settings → Updates → Roll back puts back the previous version with that data, and a new version that doesn't start is rolled back by itself.
 

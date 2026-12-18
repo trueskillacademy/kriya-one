@@ -32,9 +32,9 @@ version from Settings, browser sound from any page, and macOS fixes.
   on every native install (no PulseAudio needed), including streaming players (YouTube Music), sound inside web
   components and media that started before sound was turned on. Sound stays off by default and the admin setting
   still applies.
-- **Clicker: full-screen chat and canvas** (NAT-CHATFS2): two new clicker actions, by default Volume − twice (chat full
-  screen) and Volume + twice (canvas full screen); a clicker grabbed by Kriya Host can use them too. Saved clicker maps
-  carry over.
+- **Clicker: full-screen chat and canvas** (NAT-CHATFS2): two new clicker actions, Chat full screen and Canvas full
+  screen, to put on any button with Settings → Clicker… → Learn a button (they have no button by default, so the
+  volume buttons still change the volume at once); a clicker grabbed by Kriya Host can use them too.
 - **Long folder paths on macOS** (NAT-BRSOCK1): the assistant's browser starts even when the Kriya folder's path is
   long (its socket moves to a short private folder under /tmp).
 

@@ -655,16 +655,6 @@ async function v057() {
     await save(p, `v057-handsfree-listening-${theme}.webp`);
     await p.locator('[data-vom-mode=tap]').click().catch(() => {});
     await p.evaluate(() => (localStorage.setItem('upa.voiceOnly', '0'), localStorage.removeItem('upa.voiceOnlyMode')));
-    // ⋯ → Keyboard shortcuts: the clicker's full-screen actions (Clicker only).
-    await p.goto(`${BASE}/`);
-    await p.waitForSelector('#btn-more');
-    await p.waitForTimeout(900);
-    await p.click('#btn-more');
-    await p.locator('.lp-menu [data-app="shortcuts"]').click();
-    await p.locator('dialog.ks-dialog').waitFor();
-    await p.locator('dialog.ks-dialog tr.ks-sep').scrollIntoViewIfNeeded().catch(() => {});
-    await save(p, `v057-shortcuts-clicker-fullscreen-${theme}.webp`);
-    await p.keyboard.press('Escape');
     // Settings → Meeting Coach (Open the Meeting Coach; the older Mac app folded), and the coach window itself.
     await settings('#settings/coach/coach', '[data-act=open-coach]', `v057-settings-meeting-coach-${theme}.webp`);
     const cp = await ctx.newPage();
