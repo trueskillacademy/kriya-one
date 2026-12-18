@@ -13,6 +13,7 @@
 //   {"connect": "browser"} or {"connect": "page", "targetId": "<id>"}
 //     → {"ok": true} (or {"error"}), then CDP messages as on a DevTools WebSocket of that target.
 // A target's "webSocketDebuggerUrl" is kriya-browser:browser or kriya-browser:page/<id>; connectUrl() opens one.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -30,6 +31,47 @@ export function userUid(name = BROWSER_USER, passwd = '/etc/passwd') {
     }
   } catch {}
   return null;
+}
+
+// NAT-BRSOCK1: a Unix socket path is limited by sun_path (104 bytes on macOS and the BSDs, 108 on Linux, the closing
+// NUL included), so `<state>/browserd/browserd.sock` fails to bind when the Kriya folder path is long. Then the socket
+// goes to a short folder of its own under /tmp (the same root for the broker and every client, whatever their TMPDIR),
+// named after a hash of the uid and the run folder: 0700, this user's, never a symlink (checked on both sides).
+export const SHORT_SOCKET_ROOT = '/tmp';
+const SHORT_SOCKET_PREFIX = 'kriya-bd-';
+export function unixSocketMax(platform = process.platform) {
+  return platform === 'linux' || platform === 'android' ? 107 : 103;
+}
+/** The broker's Unix socket for this run folder: `<run>/browserd.sock`, or a short one when that is too long. */
+export function unixSocketPath(run, platform = process.platform, uid = typeof process.getuid === 'function' ? process.getuid() : null) {
+  const direct = path.join(run, 'browserd.sock');
+  if (Buffer.byteLength(direct) <= unixSocketMax(platform)) return direct;
+  const h = crypto.createHash('sha256').update(`${uid ?? ''}\0${path.resolve(run)}`).digest('hex').slice(0, 20);
+  return path.join(SHORT_SOCKET_ROOT, `${SHORT_SOCKET_PREFIX}${h}`, 'browserd.sock');
+}
+const isShortSocket = (sock) => path.dirname(path.dirname(sock)) === SHORT_SOCKET_ROOT && path.basename(path.dirname(sock)).startsWith(SHORT_SOCKET_PREFIX);
+function checkPrivateDir(dir) {
+  const st = fs.lstatSync(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!st.isDirectory() || st.isSymbolicLink() || (uid != null && st.uid !== uid) || (st.mode & 0o077) !== 0) {
+    throw Object.assign(new Error(`the browser socket folder ${dir} is not private to this user`), { code: 'EACCES' });
+  }
+}
+/** Broker side: make the short socket folder (0700) or check the one that is there; throws when it is not ours. */
+export function ensureSocketDir(sock) {
+  if (!isShortSocket(sock)) return;
+  const dir = path.dirname(sock);
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+  checkPrivateDir(dir);
+}
+/** Broker side, on exit: remove the short socket folder (only when empty). */
+export function removeSocketDir(sock) {
+  if (!isShortSocket(sock)) return;
+  try { fs.rmdirSync(path.dirname(sock)); } catch {}
 }
 
 /** How the browser runs for this state folder: { isolated, uid, run, transport, socket, endpointFile?, reason }.
@@ -55,7 +97,7 @@ export function placement(state, env = process.env, platform = process.platform)
   }
   if (env.KRIYA_RUNTIME === 'native') {
     const run = env.WEB_BROWSER_RUN || path.join(state, 'browserd');
-    return { isolated: false, uid: null, run, transport: 'unix', socket: path.join(run, 'browserd.sock'), reason: 'native runtime: Chromium runs as this user' };
+    return { isolated: false, uid: null, run, transport: 'unix', socket: unixSocketPath(run, platform), reason: 'native runtime: Chromium runs as this user' };
   }
   const uid = env.WEB_BROWSER_USER_UID != null ? Number(env.WEB_BROWSER_USER_UID) : userUid(env.WEB_BROWSER_USER || BROWSER_USER);
   let owner = null;
@@ -67,7 +109,7 @@ export function placement(state, env = process.env, platform = process.platform)
     : uid == null ? `no ${BROWSER_USER} user here: Chromium runs as this user`
       : env.WEB_BROWSER_ISOLATE === '0' ? 'isolation off (WEB_BROWSER_ISOLATE=0)'
         : owner == null ? 'no profile yet' : `the profile still belongs to uid ${owner} (not moved to ${BROWSER_USER}: this data folder may not keep file owners)`;
-  return { isolated, uid, run, transport: 'unix', socket: path.join(run, 'browserd.sock'), reason };
+  return { isolated, uid, run, transport: 'unix', socket: unixSocketPath(run, platform), reason };
 }
 
 /** Resolve a socket path, `.endpoint.json` file, or `{ host, port, token }` descriptor into a net.connect target + optional auth token. */
@@ -80,6 +122,15 @@ export function resolveEndpoint(socket) {
     const raw = JSON.parse(fs.readFileSync(s, 'utf8'));
     if (!raw || typeof raw.port !== 'number' || !raw.token) throw Object.assign(new Error('browser not running'), { code: 'ENOENT' });
     return { connectOpts: { host: raw.host || '127.0.0.1', port: raw.port }, token: String(raw.token) };
+  }
+  // NAT-BRSOCK1: a short socket under /tmp is used only when its folder is this user's own (no planted fake broker).
+  if (isShortSocket(s)) {
+    try {
+      checkPrivateDir(path.dirname(s));
+    } catch (e) {
+      if (e.code === 'ENOENT') throw Object.assign(new Error('browser not running'), { code: 'ENOENT' });
+      throw e;
+    }
   }
   return { connectOpts: s, token: null };
 }
