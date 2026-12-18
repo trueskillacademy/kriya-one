@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rmTree } from './test-rmtree.mjs';
 import { changedPaths, select } from './test-select.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -292,7 +293,7 @@ function runFile(j, i) {
       const ms = Date.now() - start;
       group('SIGKILL');
       const leaked = await sweep(token, dir, !timedOut);
-      if (process.env.KRIYA_TEST_KEEP !== '1') fs.rmSync(dir, { recursive: true, force: true });
+      if (process.env.KRIYA_TEST_KEEP !== '1') rmTree(dir);
       const r = { ...j, run: i, ms, code, signal, timedOut, leaked, out, ...counts(out) };
       r.ok = code === 0 && !timedOut && !(leaked.length && process.env.KRIYA_TEST_LEAKS === 'fail');
       resolve(r);
@@ -312,7 +313,7 @@ const stop = (sig) => {
     }
     sweep(token, dir);
   }
-  fs.rmSync(RUN, { recursive: true, force: true });
+  rmTree(RUN);
   process.exit(sig === 'SIGINT' ? 130 : 143);
 };
 process.once('SIGINT', stop);
@@ -438,7 +439,7 @@ await new Promise((done) => {
   };
   next();
 });
-fs.rmSync(RUN, { recursive: true, force: true });
+rmTree(RUN);
 
 // ---------------------------------------------------------------- the report
 

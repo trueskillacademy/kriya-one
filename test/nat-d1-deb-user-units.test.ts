@@ -61,7 +61,9 @@ test('kriya-native.sh start: a unit an older 0.5.x wrote gets the new lines, is 
   fs.mkdirSync(path.dirname(uf), { recursive: true });
   const old = '[Unit]\nDescription=Kriya One Native (t2-d1)\n\n[Service]\nExecStart=/old/node /old/server/main.ts\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n';
   fs.writeFileSync(uf, old);
-  const env = { ...process.env, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: d, XDG_CONFIG_HOME: xdg, KRIYA_NO_NODE_DOWNLOAD: '1', KRIYA_NODE_BIN: process.execPath };
+  // NAT-TESTSAFE2: the Linux path of kriya-native.sh wherever this runs (it is the systemd unit under test, with a stub
+  // systemctl), and a KRIYA_LAUNCH_AGENTS_DIR of its own so a Mac `npm test` is never refused nor near ~/Library/LaunchAgents.
+  const env = { ...process.env, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: d, XDG_CONFIG_HOME: xdg, KRIYA_NO_NODE_DOWNLOAD: '1', KRIYA_NODE_BIN: process.execPath, KRIYA_NATIVE_OS: 'Linux', KRIYA_LAUNCH_AGENTS_DIR: path.join(d, 'LaunchAgents') };
   const run = () => spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'start', '--name', 't2-d1', '--data', kdir, '--app-root', REPO], { env, encoding: 'utf8' });
   const r = run();
   assert.equal(r.status, 0, r.stderr + r.stdout);

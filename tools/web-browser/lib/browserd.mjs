@@ -186,7 +186,8 @@ async function start() {
   const broker = new Broker(S, (m) => toChrome.write(frame(m)));
   fromChrome.on('data', framer((f) => broker.fromChrome(f)));
   const server = net.createServer((c) => broker.client(c));
-  const quit = (code) => { try { server.close(); } catch {} fs.rmSync(sock, { force: true }); removeSocketDir(sock); fs.rmSync(path.join(run, 'browserd.json'), { force: true }); process.exit(code); };
+  // NAT-TESTSAFE2: a Chromium still there when the broker quits (a headless Chrome that ignored SIGTERM) is killed, not left.
+  const quit = (code) => { if (chrome.exitCode === null && chrome.signalCode === null) { try { chrome.kill('SIGKILL'); } catch {} } try { server.close(); } catch {} fs.rmSync(sock, { force: true }); removeSocketDir(sock); fs.rmSync(path.join(run, 'browserd.json'), { force: true }); process.exit(code); };
   chrome.on('exit', (code, sig) => { console.error(`browserd: Chromium exited (${code ?? sig})`); quit(0); });
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { try { chrome.kill('SIGTERM'); } catch {} setTimeout(() => quit(0), 3000).unref(); });
   // Up when it answers on the pipe.
