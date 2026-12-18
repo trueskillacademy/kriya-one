@@ -21,7 +21,13 @@ if (typeof ipcRenderer.sendSync === 'function') {
   }
 }
 
-if (info.role === 'welcome' && isWelcome) {
+// NAT-DICTATE1: the dictation pill (desktop/dictation.mjs) gets its own few calls, nothing else.
+const isPill = isHttp && /^\/ui\/dictatepill\.html$/.test(location.pathname) && (() => { try { return ipcRenderer.sendSync('kriya:dictation-role') === true; } catch { return false; } })();
+const dictation = Object.freeze({ get: () => ipcRenderer.invoke('kriya:dictation-get'), set: (p) => ipcRenderer.invoke('kriya:dictation-set', { enabled: p?.enabled, hotkey: p?.hotkey }), openAccessibility: () => ipcRenderer.invoke('kriya:dictation-accessibility') });
+
+if (isPill) {
+  contextBridge.exposeInMainWorld('kriyaPill', Object.freeze({ onCommand: (f) => void ipcRenderer.on('kriya:dictation-cmd', (_e, m) => f(m)), done: (m) => ipcRenderer.invoke('kriya:dictation-done', { text: m?.text, error: m?.error }), cancel: () => ipcRenderer.invoke('kriya:dictation-cancel') }));
+} else if (info.role === 'welcome' && isWelcome) {
   contextBridge.exposeInMainWorld(
     'kriyaDesktop',
     Object.freeze({
@@ -48,6 +54,7 @@ if (info.role === 'welcome' && isWelcome) {
       quitApp: () => ipcRenderer.invoke('kriya:quit'),
       restartBackend: () => ipcRenderer.invoke('kriya:restart-backend'),
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
+      dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
         status: () => ipcRenderer.invoke('kriya:update-status'),
@@ -67,6 +74,7 @@ if (info.role === 'welcome' && isWelcome) {
       openExternal: (url) => ipcRenderer.invoke('kriya:open-external', String(url)),
       quitApp: () => ipcRenderer.invoke('kriya:quit'),
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
+      dictation,
     }),
   );
 }

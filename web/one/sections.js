@@ -27,6 +27,7 @@ import { progToolsCard } from './cards/progtools.js';
 import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
+import { dictationCard } from './cards/dictation.js';
 import { automationsCard, boardCard } from './cards/work.js';
 import { workersCard } from './cards/workers.js';
 import { glanceCard } from './cards/glance.js';
@@ -57,6 +58,7 @@ export const MAKERS = {
   voicemap: voiceMapCard,
   voicemodels: voiceModelsCard,
   vocab: vocabCard,
+  dictation: () => dictationCard(),
   computersmap: computersMapCard,
   machines: machinesCard,
   https: httpsCard,

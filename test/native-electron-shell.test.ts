@@ -252,7 +252,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
+    assert.deepEqual(Object.keys(api).sort(), ['dictation', 'isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -298,7 +298,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
+    assert.deepEqual(Object.keys(api).sort(), ['dictation', 'isElectron', 'mode', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
     assert.equal(api.mode, 'remote');
     assert.equal(api.serverName, 'DGX Spark');
     assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');

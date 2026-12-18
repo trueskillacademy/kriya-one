@@ -1,0 +1,51 @@
+/* NAT-DICTATE1: the small always-on-top "listening" pill of dictation in any app (web/dictatepill.js). */
+:root {
+  --pill-bg: rgba(255, 255, 255, 0.96);
+  --pill-fg: #14161c;
+  --pill-muted: #5b6272;
+  --pill-line: rgba(20, 22, 28, 0.12);
+  --pill-rec: #d92d20;
+  --pill-accent: #3b5bdb;
+  --pill-err: #b42318;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pill-bg: rgba(22, 24, 30, 0.96);
+    --pill-fg: #eef0f5;
+    --pill-muted: #a3aab8;
+    --pill-line: rgba(255, 255, 255, 0.14);
+    --pill-rec: #ff5a4e;
+    --pill-accent: #8da2fb;
+    --pill-err: #ff8a80;
+  }
+}
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { display: grid; place-items: center; font: 13px/1.25 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--pill-fg); user-select: none; }
+.pill {
+  box-sizing: border-box; width: calc(100% - 8px); height: calc(100% - 8px);
+  display: flex; align-items: center; gap: 10px; padding: 0 8px 0 16px;
+  background: var(--pill-bg); border: 1px solid var(--pill-line); border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  -webkit-app-region: drag;
+}
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pill-rec); flex: none; }
+.pill[data-state='listening'] .dot { animation: pulse 1.2s ease-in-out infinite; }
+.pill[data-state='transcribing'] .dot { background: transparent; border: 2px solid var(--pill-accent); border-right-color: transparent; width: 12px; height: 12px; box-sizing: border-box; animation: spin 0.8s linear infinite; }
+.pill[data-state='error'] .dot { background: var(--pill-err); }
+.pill[data-state='info'] .dot { background: var(--pill-muted); }
+.bars { display: flex; align-items: center; gap: 2px; height: 22px; flex: none; }
+.bars i { display: block; width: 3px; height: 4px; border-radius: 2px; background: var(--pill-rec); transition: height 80ms linear; }
+.pill:not([data-state='listening']) .bars { display: none; }
+.words { display: grid; min-width: 0; flex: 1; }
+.words b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.words small { color: var(--pill-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill[data-state='error'] .words b { color: var(--pill-err); }
+.x {
+  -webkit-app-region: no-drag; flex: none; width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: transparent; color: var(--pill-muted); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.x:hover, .x:focus-visible { background: var(--pill-line); color: var(--pill-fg); }
+@keyframes pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }

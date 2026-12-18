@@ -27,6 +27,7 @@ export const CARDS = {
   voicesimple: { title: 'Voice', words: 'voice talk speak listen on off hands-free language test sample' },
   voice: { title: 'Voice', words: 'speech microphone mic talk listen speak tts asr speech-to-text text-to-speech whisper moonshine parakeet fluid automatic recommended hands-free vad stop when i stop talking servers native background browser',
     also: [{ key: 'mic-level', title: 'Minimum mic level to start listening', words: 'background noise threshold level meter calibrate hands-free vad trigger sensitivity' }] },
+  dictation: { title: 'Dictation in any app', words: 'dictation dictate type paste any app keyboard shortcut hotkey global speech to text whisper accessibility' },
   voicemap: { title: 'How voice runs here', words: 'voice engine onnx runtime audio.cpp ep acceleration gpu cpu rss memory idle sleep install uninstall unload backend' },
   voicemodels: { title: 'Voice models', words: 'speech-to-text model text-to-speech model listening speaking asr tts voice language' },
   vocab: { title: 'Words to get right', words: 'vocabulary words recognise recognition names sounds like misheard spelling' },
@@ -135,6 +136,7 @@ export const SECTIONS = [
       { key: 'how', title: 'How voice runs here', cards: ['voicemap'], only: 'advanced', near: 'voice/basics' },
       { key: 'models', title: 'Models', cards: ['voicemodels'], only: 'advanced', near: 'voice/basics' },
       { key: 'vocab', title: 'Words to get right', cards: ['vocab'], only: 'advanced', near: 'voice/basics' },
+      { key: 'dictation', title: 'Dictation in any app', cards: ['dictation'] },
     ] },
   { id: 'computers', icon: 'monitor', name: 'Your computers', summary: 'The computers Kriya works on, and the helpers running on them.',
     subs: [
