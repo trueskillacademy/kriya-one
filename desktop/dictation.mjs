@@ -133,19 +133,19 @@ export async function restoreClipboard(clipboard, s, ClipboardItem) {
   else clipboard.clear();
 }
 
-/** <instance>/dictation.json: { enabled, hotkey }. Off by default. */
+/** <instance>/dictation.json: { enabled, hotkey, stopOnSilence }. Off by default; stopOnSilence too (press again). */
 export function readSettings(file) {
   try {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
     const hk = normalizeHotkey(j.hotkey);
-    return { enabled: j.enabled === true, hotkey: hk.ok ? hk.accel : DEFAULT_HOTKEY };
+    return { enabled: j.enabled === true, hotkey: hk.ok ? hk.accel : DEFAULT_HOTKEY, stopOnSilence: j.stopOnSilence === true };
   } catch {
-    return { enabled: false, hotkey: DEFAULT_HOTKEY };
+    return { enabled: false, hotkey: DEFAULT_HOTKEY, stopOnSilence: false };
   }
 }
 export function writeSettings(file, s) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ enabled: !!s.enabled, hotkey: s.hotkey }, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(file, `${JSON.stringify({ enabled: !!s.enabled, hotkey: s.hotkey, stopOnSilence: !!s.stopOnSilence }, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** Is a program on the PATH (xdotool, wtype)? */
@@ -179,7 +179,7 @@ export function beforeReady(app, platform = process.platform, env = process.env)
  */
 export function createDictation(deps) {
   const d = { setTimeout, log: () => {}, notify: () => {}, accessibility: () => 'n/a', askAccessibility: () => {}, ...deps };
-  let settings = d.file ? readSettings(d.file) : { enabled: false, hotkey: DEFAULT_HOTKEY };
+  let settings = d.file ? readSettings(d.file) : { enabled: false, hotkey: DEFAULT_HOTKEY, stopOnSilence: false };
   let registered = null; // the accelerator held now
   let lastError = '';
   let state = 'idle'; // idle | listening | transcribing
@@ -217,6 +217,7 @@ export function createDictation(deps) {
     return {
       enabled: settings.enabled,
       hotkey: settings.hotkey,
+      stopOnSilence: !!settings.stopOnSilence,
       defaultHotkey: DEFAULT_HOTKEY,
       registered: !!registered,
       error: lastError,
@@ -226,7 +227,7 @@ export function createDictation(deps) {
       accessibility: d.accessibility(),
     };
   }
-  /** Settings → Voice → Dictation saved: { enabled?, hotkey? }. */
+  /** Settings → Voice → Dictation saved: { enabled?, hotkey?, stopOnSilence? }. */
   function set(patch = {}) {
     const next = { ...settings };
     if (patch.hotkey !== undefined) {
@@ -235,6 +236,7 @@ export function createDictation(deps) {
       next.hotkey = hk.accel;
     }
     if (patch.enabled !== undefined) next.enabled = !!patch.enabled;
+    if (patch.stopOnSilence !== undefined) next.stopOnSilence = !!patch.stopOnSilence;
     const prev = settings;
     settings = next;
     const st = apply();
@@ -253,11 +255,16 @@ export function createDictation(deps) {
       state = 'listening';
       holdEsc(true);
       d.pill.show();
-      d.pill.send({ cmd: 'start', hotkey: settings.hotkey });
+      d.pill.send({ cmd: 'start', hotkey: settings.hotkey, stopOnSilence: !!settings.stopOnSilence });
     } else if (state === 'listening') {
       state = 'transcribing';
       d.pill.send({ cmd: 'stop' });
     }
+    return state;
+  }
+  /** The pill heard the user stop talking ("Stop when I stop talking" on): the same as pressing the shortcut again. */
+  function silence() {
+    if (state === 'listening' && settings.stopOnSilence) toggle();
     return state;
   }
   function cancel() {
@@ -313,7 +320,7 @@ export function createDictation(deps) {
     d.log(`dictation: pasted ${text.length} characters with ${how.cmd}; clipboard ${ours ? `restored (${saved.formats.join(', ') || 'empty'}, ${saved.text.length} characters)` : 'changed meanwhile: left as it is'}`);
     return { ok: true, pasted: true };
   }
-  return { apply, set, status, toggle, cancel, finished, paste, state: () => state, dispose: () => (cancel(), unregister()) };
+  return { apply, set, status, toggle, silence, cancel, finished, paste, state: () => state, dispose: () => (cancel(), unregister()) };
 }
 
 /**
@@ -387,9 +394,10 @@ export function installDictation(e, o) {
   const fromPill = (ev) => !!pill && !pill.isDestroyed() && ev.sender === pill.webContents;
   e.ipcMain.on('kriya:dictation-role', (ev) => (ev.returnValue = fromPill(ev)));
   e.ipcMain.handle('kriya:dictation-done', (ev, msg) => (fromPill(ev) ? ctl.finished(msg) : { ok: false }));
+  e.ipcMain.handle('kriya:dictation-silence', (ev) => (fromPill(ev) ? { ok: true, state: ctl.silence() } : { ok: false }));
   e.ipcMain.handle('kriya:dictation-cancel', (ev) => (fromPill(ev) ? (ctl.cancel(), { ok: true }) : { ok: false }));
   e.ipcMain.handle('kriya:dictation-get', (ev) => (o.allowed(ev) ? ctl.status() : { ok: false }));
-  e.ipcMain.handle('kriya:dictation-set', (ev, patch) => (o.allowed(ev) ? ctl.set(patch && typeof patch === 'object' ? { enabled: patch.enabled, hotkey: patch.hotkey } : {}) : { ok: false }));
+  e.ipcMain.handle('kriya:dictation-set', (ev, patch) => (o.allowed(ev) ? ctl.set(patch && typeof patch === 'object' ? { enabled: patch.enabled, hotkey: patch.hotkey, stopOnSilence: patch.stopOnSilence } : {}) : { ok: false }));
   e.ipcMain.handle('kriya:dictation-accessibility', (ev) => {
     if (!o.allowed(ev) || !mac) return { ok: false };
     e.systemPreferences.isTrustedAccessibilityClient(true);

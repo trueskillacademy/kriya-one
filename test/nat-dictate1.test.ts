@@ -156,7 +156,7 @@ describe('NAT-DICTATE1 registration and unregistration', () => {
     gs.press('CommandOrControl+Shift+Space');
     assert.equal(ctl.state(), 'listening');
     assert.equal(pill.shown, 1);
-    assert.deepEqual(pill.sent.at(-1), { cmd: 'start', hotkey: 'CommandOrControl+Shift+Space' });
+    assert.deepEqual(pill.sent.at(-1), { cmd: 'start', hotkey: 'CommandOrControl+Shift+Space', stopOnSilence: false });
     assert.ok(gs.held.has('Escape'), 'Esc is grabbed only while listening');
     gs.press('CommandOrControl+Shift+Space');
     assert.equal(ctl.state(), 'transcribing');
@@ -172,12 +172,13 @@ describe('NAT-DICTATE1 registration and unregistration', () => {
     const file = path.join(tmp, 'd', 'dictation.json');
     const { ctl } = controller({ file });
     ctl.set({ enabled: true, hotkey: 'Alt+Shift+D' });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { enabled: true, hotkey: 'Alt+Shift+D' });
-    assert.deepEqual(dict.readSettings(file), { enabled: true, hotkey: 'Alt+Shift+D' });
+    // stopOnSilence: the 0.5.7 "Stop when I stop talking" option (test/nat-dictate2-silence.test.ts), off by default.
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { enabled: true, hotkey: 'Alt+Shift+D', stopOnSilence: false });
+    assert.deepEqual(dict.readSettings(file), { enabled: true, hotkey: 'Alt+Shift+D', stopOnSilence: false });
     fs.writeFileSync(file, '{oops');
-    assert.deepEqual(dict.readSettings(file), { enabled: false, hotkey: dict.DEFAULT_HOTKEY });
+    assert.deepEqual(dict.readSettings(file), { enabled: false, hotkey: dict.DEFAULT_HOTKEY, stopOnSilence: false });
     fs.writeFileSync(file, JSON.stringify({ enabled: true, hotkey: 'F8' }));
-    assert.deepEqual(dict.readSettings(file), { enabled: true, hotkey: dict.DEFAULT_HOTKEY });
+    assert.deepEqual(dict.readSettings(file), { enabled: true, hotkey: dict.DEFAULT_HOTKEY, stopOnSilence: false });
   });
 });
 
@@ -366,7 +367,7 @@ describe('NAT-DICTATE1 Electron wiring (installDictation with fakes)', () => {
       { ci: w.opts.webPreferences.contextIsolation, ni: w.opts.webPreferences.nodeIntegration, sb: w.opts.webPreferences.sandbox, ws: w.opts.webPreferences.webSecurity },
       { ci: true, ni: false, sb: true, ws: true },
     );
-    assert.deepEqual(w.webContents.sent.at(-1), ['kriya:dictation-cmd', { cmd: 'start', hotkey: 'CommandOrControl+Shift+Space' }]);
+    assert.deepEqual(w.webContents.sent.at(-1), ['kriya:dictation-cmd', { cmd: 'start', hotkey: 'CommandOrControl+Shift+Space', stopOnSilence: false }]);
     const other = { sender: {} };
     assert.deepEqual(await handlers.get('kriya:dictation-done')(other, { text: 'x' }), { ok: false });
     const rv: any = {};
@@ -400,10 +401,10 @@ describe('NAT-DICTATE1 preload, settings card, packaging', () => {
     vm.runInNewContext(src, { require: (m: string) => (m === 'electron' ? electron : assert.fail(m)), location: new URL(href), process: { platform: 'linux' } });
     return { exposed, invoked };
   };
-  test('the pill gets only its own three calls; the panels get dictation get/set/openAccessibility', async () => {
+  test('the pill gets only its own four calls (silence: 0.5.7 stop when I stop talking); the panels get dictation get/set/openAccessibility', async () => {
     const p = runPreload('http://127.0.0.1:8810/ui/dictatepill.html', 'local', true);
     assert.deepEqual(Object.keys(p.exposed), ['kriyaPill']);
-    assert.deepEqual(Object.keys(p.exposed.kriyaPill).sort(), ['cancel', 'done', 'onCommand']);
+    assert.deepEqual(Object.keys(p.exposed.kriyaPill).sort(), ['cancel', 'done', 'onCommand', 'silence']);
     // Same page, but the app does not know it as its pill: the ordinary local panel bridge (no kriyaPill).
     assert.ok(!runPreload('http://127.0.0.1:8810/ui/dictatepill.html', 'local', false).exposed.kriyaPill);
     // Another page claiming to be the pill gets nothing pill-like.

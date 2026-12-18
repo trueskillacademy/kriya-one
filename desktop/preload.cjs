@@ -24,10 +24,10 @@ if (typeof ipcRenderer.sendSync === 'function') {
 
 // NAT-DICTATE1: the dictation pill (desktop/dictation.mjs) gets its own few calls, nothing else.
 const isPill = isHttp && /^\/ui\/dictatepill\.html$/.test(location.pathname) && (() => { try { return ipcRenderer.sendSync('kriya:dictation-role') === true; } catch { return false; } })();
-const dictation = Object.freeze({ get: () => ipcRenderer.invoke('kriya:dictation-get'), set: (p) => ipcRenderer.invoke('kriya:dictation-set', { enabled: p?.enabled, hotkey: p?.hotkey }), openAccessibility: () => ipcRenderer.invoke('kriya:dictation-accessibility') });
+const dictation = Object.freeze({ get: () => ipcRenderer.invoke('kriya:dictation-get'), set: (p) => ipcRenderer.invoke('kriya:dictation-set', { enabled: p?.enabled, hotkey: p?.hotkey, stopOnSilence: p?.stopOnSilence }), openAccessibility: () => ipcRenderer.invoke('kriya:dictation-accessibility') });
 
 if (isPill) {
-  contextBridge.exposeInMainWorld('kriyaPill', Object.freeze({ onCommand: (f) => void ipcRenderer.on('kriya:dictation-cmd', (_e, m) => f(m)), done: (m) => ipcRenderer.invoke('kriya:dictation-done', { text: m?.text, error: m?.error }), cancel: () => ipcRenderer.invoke('kriya:dictation-cancel') }));
+  contextBridge.exposeInMainWorld('kriyaPill', Object.freeze({ onCommand: (f) => void ipcRenderer.on('kriya:dictation-cmd', (_e, m) => f(m)), done: (m) => ipcRenderer.invoke('kriya:dictation-done', { text: m?.text, error: m?.error }), cancel: () => ipcRenderer.invoke('kriya:dictation-cancel'), silence: () => ipcRenderer.invoke('kriya:dictation-silence') }));
 } else if (info.role === 'welcome' && isWelcome) {
   contextBridge.exposeInMainWorld(
     'kriyaDesktop',

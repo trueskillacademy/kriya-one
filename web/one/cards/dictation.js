@@ -12,7 +12,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
   const $card = h('section', { class: 'card', id: 'dictation-card', 'data-dictation': '' });
   const head = [
     h('h2', {}, 'Dictation in any app'),
-    h('p', { class: 'small' }, 'Press a shortcut anywhere on this computer, speak, and press it again: what you said is typed where your cursor is, in any app. It hears you with the speech-to-text chosen under Voice; nothing goes to the assistant.'),
+    h('p', { class: 'small' }, 'Press a shortcut anywhere on this computer, speak, and press it again (or just stop talking, if you turn that on below): what you said is typed where your cursor is, in any app. It hears you with the speech-to-text chosen under Voice; nothing goes to the assistant.'),
   ];
   if (!bridge) {
     $card.append(...head, h('p', { class: 'muted small', 'data-dictation-off': '' }, 'Dictation needs the Kriya One app on a Mac, Windows or Linux computer: open Kriya there and turn it on in this same place.'));
@@ -45,6 +45,14 @@ export function dictationCard({ bridge = appBridge() } = {}) {
     name: 'dictation-enabled',
     onChange: (on) => save({ enabled: on }, (r) => (on ? `On: press ${label(r.hotkey)} in any app to start, and again to paste.` : 'Off.')),
   });
+  // 0.5.7: stop by itself after a pause (NAT-HANDSFREE1's detector; the pause is Voice → "Pause before sending").
+  // Pressing the shortcut again always works too.
+  const $silence = toggle({
+    label: 'Stop when I stop talking',
+    checked: false,
+    name: 'dictation-stop-on-silence',
+    onChange: (on) => save({ stopOnSilence: on }, () => (on ? 'It stops by itself when you pause (or press the shortcut again).' : 'Press the shortcut again to finish.')),
+  });
   const onKey = (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -69,6 +77,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
   function draw() {
     if (!st) return;
     $sw.checked = !!st.enabled;
+    $silence.checked = !!st.stopOnSilence;
     $key.textContent = recording ? 'Press the new shortcut…' : label(st.hotkey);
     $change.textContent = recording ? 'Cancel' : 'Change…';
     $reset.hidden = st.hotkey === st.defaultHotkey;
@@ -78,7 +87,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
       : !st.registered
         ? st.error || 'The shortcut could not be set: choose another.'
         : st.paste === 'auto'
-          ? `On. Press ${label(st.hotkey)} in any app, speak, press it again: the text is pasted there. Esc cancels.`
+          ? `On. Press ${label(st.hotkey)} in any app, speak, ${st.stopOnSilence ? 'then pause (or press it again)' : 'press it again'}: the text is pasted there. Esc cancels.`
           : st.paste === 'needs-accessibility'
             ? `On. The text is copied for you to paste with ${keys} until Kriya One is allowed in Accessibility (below).`
             : `On. This desktop doesn’t let apps type for you: the text is copied and you press ${keys}.`;
@@ -96,6 +105,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
     $sw,
     h('div', { class: 'row', style: 'align-items:center;gap:8px;margin-top:10px' }, h('span', { class: 'small' }, 'Shortcut'), $key, $change, $reset),
     h('p', { class: 'muted small' }, 'Not F8 or Tab: those are the clicker’s talk keys.'),
+    $silence,
     $status,
     $access,
     $m,
