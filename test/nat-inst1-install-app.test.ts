@@ -205,6 +205,8 @@ function install(m: Awaited<ReturnType<typeof mac>>, ch: { base: string }, args:
         PATH: `${m.bin}:${process.env.PATH}`,
         HOME: m.home,
         KRIYA_NATIVE_OS: 'Darwin',
+        // the release here is the Apple-chip app: an x86_64 runner (the Desk gate) would ask for the Intel one
+        KRIYA_NATIVE_ARCH: 'arm64',
         KRIYA_APPLICATIONS: m.apps,
         KRIYA_CHANNEL: `${ch.base}/ch`,
         CURL_CA_BUNDLE: TLS.certFile,

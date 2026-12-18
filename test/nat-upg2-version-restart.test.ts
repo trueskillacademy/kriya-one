@@ -201,9 +201,15 @@ describe('NAT-UPG2 shell: a backend running from a deleted or replaced bundle (m
     const nodeDir = path.join(bundle, 'Contents', 'Resources', 'node', 'bin');
     fakeApp(appRoot);
     fs.mkdirSync(nodeDir, { recursive: true });
-    fs.copyFileSync('/bin/sleep', path.join(nodeDir, 'node'));
-    fs.chmodSync(path.join(nodeDir, 'node'), 0o755);
-    const p = spawn(path.join(nodeDir, 'node'), ['300'], { cwd: appRoot, stdio: 'ignore' });
+    // The bundle's "node": this Node itself (one program everywhere; /bin/sleep is a uutils multicall binary on
+    // Ubuntu 26.04, which runs nothing when called "node"). A hard link when on the same disk, else a copy.
+    try {
+      fs.linkSync(process.execPath, path.join(nodeDir, 'node'));
+    } catch {
+      fs.copyFileSync(process.execPath, path.join(nodeDir, 'node'));
+      fs.chmodSync(path.join(nodeDir, 'node'), 0o755);
+    }
+    const p = spawn(path.join(nodeDir, 'node'), ['-e', 'setTimeout(() => {}, 300_000)'], { cwd: appRoot, stdio: 'ignore' });
     kids.add(p);
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(lib.inspectBackendProcess({ pid: p.pid, appRoot, platform: 'linux' }).stale, false, 'before the upgrade');
