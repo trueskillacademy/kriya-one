@@ -6,7 +6,7 @@ import { aboutView } from './about.ts';
 import * as memlog from './memlog.ts';
 import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
-import { brandRoute, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
+import { brandRoute, renderCoach, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
 import * as help from './help.ts';
 import * as one from './one.ts';
@@ -586,6 +586,12 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // UI
   if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }));
   // The kit's gallery (web/kit/README.md): signed in only, like the panel.
+  // NAT-MEETPACK1: the Meeting Coach's window (the tray's "Meeting Coach", Settings → Meeting Coach → Open): a panel page
+  // (its panel token opens the coach WebSocket as "This computer", coach.ts), the owner's own panel only.
+  if (p === '/coach' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
+    const page = panelAuth.panelPage(req, renderCoach());
+    return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
+  }
   if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP + panelAuth.frameAncestors() }).end(renderKit());
   if (p.startsWith('/ui/')) {
     const f = inside(paths.web, p.slice(4));

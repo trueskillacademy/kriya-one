@@ -1,5 +1,7 @@
-// Kriya One → Settings → Meeting Coach (MC1, MC2; server/coach.ts): the Mac app that listens to a meeting (any kind)
-// and gets short nudges from a coach worker here. This card: Pair a Mac (a 6-digit code, single use, 10 minutes, and the
+// Kriya One → Settings → Meeting Coach (MC1, MC2; server/coach.ts): a window that listens to a meeting (any kind)
+// and gets short nudges from a coach worker here. NAT-MEETPACK1: it ships inside Kriya (/coach, web/coach/): Open
+// shows it (the desktop app's own window, or a pop-up in a browser), no pairing. The older Mac app still pairs, under
+// "Older Mac app". This card: Open, Pair a Mac (a 6-digit code, single use, 10 minutes, and the
 // address to type), the paired Macs (last seen, Revoke), the recent sessions (open one: the de-identified transcript,
 // the nudges, the note draft) and how long sessions are kept. The second card: the context packs (MC2: a read-only list;
 // they are made in the chat).
@@ -14,11 +16,18 @@ const address = () => location.origin;
 
 let V = null; // the last GET /api/one/coach
 
+/** NAT-MEETPACK1: the coach's window: the desktop app's own (tray-sized, on top), else a pop-up of this Kriya's /coach. */
+export function openCoach() {
+  if (window.kriyaDesktop?.openCoach) return void window.kriyaDesktop.openCoach();
+  window.open('/coach', 'kriya-meeting-coach', 'popup,width=420,height=760');
+}
+
 export function coachCard() {
   const $card = h('div', { class: 'card', id: 'coach', 'data-coach': '' }, h('h2', {}, 'Meeting Coach'), h('p', { class: 'muted small' }, 'Loading…'));
   const $m = msg();
   let shown = '';
   let open = null; // the session opened below the list: {id, data}
+  let olderOpen = false; // NAT-MEETPACK1: "Older Mac app" opened by the user (kept across redraws)
 
   const refresh = async (force = false) => {
     const v = await api('/api/one/coach');
@@ -132,16 +141,21 @@ export function coachCard() {
   function draw() {
     const v = V;
     if (document.activeElement !== $ret) $ret.value = String(v.retentionDays);
+    const older = h('details', { class: 'coach-older', 'data-coach-older': '', open: olderOpen || !!v.code || v.devices.length > 0, ontoggle: (e) => (olderOpen = e.currentTarget.open) },
+      h('summary', {}, `Older Mac app${v.devices.length ? ` (${plural(v.devices.length, 'Mac')} paired)` : ' (optional)'}`),
+      h('p', { class: 'muted small' }, 'Not needed any more: the Meeting Coach is part of Kriya. A Mac that still runs the separate app keeps working; pair it here.'),
+      v.code ? codeBox(v.code) : h('div', { class: 'row' }, h('button', { type: 'button', 'data-act': 'pair', onclick: pairNow }, 'Pair a Mac')),
+      h('h3', {}, 'Paired Macs'),
+      v.devices.length ? h('ul', { class: 'list' }, v.devices.map(deviceRow)) : h('p', { class: 'muted small' }, 'No Mac paired.'));
     $card.replaceChildren(
       h('h2', {}, 'Meeting Coach'),
-      h('p', { class: 'muted small' }, 'A coach beside you in any meeting (a sales pitch, a client meeting, an interview, a negotiation, a therapy session): the Meeting Coach app on a Mac sends the new, de-identified transcript every 1, 2 or 5 minutes, or at once when you press Suggest now, and a coach worker here answers with up to three short nudges: what to ask or say, and which talking point or technique to use.'),
-      v.code ? codeBox(v.code) : h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', 'data-act': 'pair', onclick: pairNow }, 'Pair a Mac')),
-      h('h3', {}, 'Paired Macs'),
-      v.devices.length ? h('ul', { class: 'list' }, v.devices.map(deviceRow)) : h('p', { class: 'muted small' }, 'No Mac paired yet.'),
+      h('p', { class: 'muted small' }, 'A coach beside you in any meeting (a sales pitch, a client meeting, an interview, a negotiation, a therapy session). Its window listens with Kriya’s speech-to-text and, every 1, 2 or 5 minutes or at once when you press Suggest now, a coach worker here answers with up to three short nudges: what to ask or say, and which talking point or technique to use. Nothing to pair or set up: pick a context pack and start. In the desktop app it is also in the tray menu.'),
+      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', 'data-act': 'open-coach', onclick: openCoach }, 'Open the Meeting Coach'), v.local?.live ? h('span', { class: 'pill ok' }, 'in a session') : null),
+      older,
       h('h3', {}, 'Sessions'),
       v.sessions.length ? h('ul', { class: 'list' }, v.sessions.slice(0, 10).map((s) => [sessionRow(s), open?.id === s.id ? h('li', { class: 'coach-open' }, sessionView(open.data)) : null])) : h('p', { class: 'muted small' }, 'No sessions yet. They also show in the Workers list while they run, as “Meeting Coach”.'),
       h('label', { class: 'row small', style: 'gap:8px;align-items:center', 'data-setting': 'coach-retention' }, 'Keep sessions for', $ret, 'days, then delete them.'),
-      h('p', { class: 'muted small' }, 'Kept on this Kriya One: only the de-identified transcript, the nudges and the note draft. Never audio. Names arrive as tags ([Person A], [Client]); the Mac puts the real names back on its own screen only.'),
+      h('p', { class: 'muted small' }, 'Kept on this Kriya One: only the transcript (names you list in the window as hidden arrive as tags such as [Person A], put back on its own screen only), the nudges and the note draft. Never audio.'),
       $m,
     );
   }
@@ -219,8 +233,8 @@ export function coachPacksCard() {
   function draw() {
     $card.replaceChildren(
       h('h2', {}, 'Context packs'),
-      h('p', { class: 'muted small' }, 'What the coach knows about a meeting: its type, your role and company, who you are meeting, your goals, talking points and techniques, and what to avoid. The Mac picks a pack when a session starts.'),
-      h('p', { class: 'small', 'data-coach-packs-hint': '' }, 'Packs are made in the chat: ask the assistant to make or change a pack (for example: “I’m meeting a client tomorrow, here is my company… make a context pack”). It drafts it with you and saves it when you say so; then press refresh in the Mac app.'),
+      h('p', { class: 'muted small' }, 'What the coach knows about a meeting: its type, your role and company, who you are meeting, your goals, talking points and techniques, and what to avoid. You pick a pack in the Meeting Coach window when a session starts.'),
+      h('p', { class: 'small', 'data-coach-packs-hint': '' }, 'Packs are made in the chat: ask the assistant to make or change a pack (for example: “I’m meeting a client tomorrow, here is my company… make a context pack”). It drafts it with you and saves it when you say so; then press refresh in the Meeting Coach window.'),
       packs.length ? h('ul', { class: 'list coach-packs' }, packs.map(packRow)) : h('p', { class: 'muted small' }, 'No context packs yet.'),
       $m,
     );

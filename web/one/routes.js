@@ -42,7 +42,7 @@ export const CARDS = {
   phone: { title: 'Kriya phone app', words: 'android kriya app pair qr code mobile notifications bridge agent mode phone' },
   desktop: { title: 'Kriya on this computer', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', express: { title: 'Add Kriya to your computer', words: 'install app computer window' } },
   'this-device': { title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space' },
-  coach: { title: 'Meeting Coach', words: 'meeting coach therapist therapy session nudges mac macbook pair pairing code sessions note retention transcript de-identified revoke' },
+  coach: { title: 'Meeting Coach', words: 'meeting coach open window tray therapist therapy session nudges suggest now mac macbook pair pairing code sessions note retention transcript de-identified revoke' },
   'coach-packs': { title: 'Meeting briefs', words: 'context pack packs meeting briefs techniques documents pdf markdown socratic questioning reflective listening grounding coach' },
   github: { title: 'GitHub', words: 'github git push gh pull request repository repositories repo sign in login device code link account token oauth app accounts developer' },
   firebase: { title: 'Firebase / Google Cloud', words: 'firebase google cloud gcp hosting firestore sign in login code link account service account publish accounts websites apps',
@@ -185,10 +185,10 @@ export const SECTIONS = [
       { key: 'vscode', title: 'VS Code', cards: ['vscode'], only: 'advanced', near: 'files/filesearch' },
       { key: 'devterm', title: 'Terminal', cards: ['devterm'], only: 'advanced', near: 'files/filesearch' },
     ] },
-  { id: 'coach', icon: 'message-circle', name: 'Meeting Coach', summary: 'In-the-moment nudges from the Meeting Coach app on a Mac.',
-    // Q4: in Express once a Mac is paired (or the coach is in use); always in Advanced.
+  { id: 'coach', icon: 'message-circle', name: 'Meeting Coach', summary: 'In-the-moment nudges in any meeting: open it from the tray, no pairing.',
+    // Q4: in Express once the coach is in use (a pack, a paired Mac, a session); always in Advanced.
     subs: [
-      { key: 'coach', title: 'Your Macs & meeting briefs', cards: ['coach', 'coach-packs'], when: (ctx, mode) => mode === 'advanced' || !!ctx.coach, near: 'glance/glance' },
+      { key: 'coach', title: 'Meeting Coach & meeting briefs', cards: ['coach', 'coach-packs'], when: (ctx, mode) => mode === 'advanced' || !!ctx.coach, near: 'glance/glance' },
     ] },
   { id: 'updates', icon: 'download', name: 'Updates & backup', summary: 'Is Kriya up to date? And a backup of your assistant.',
     subs: [

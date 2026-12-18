@@ -94,7 +94,9 @@ describe('Settings → Meeting Coach', { skip }, () => {
       await p.press('input[type=password]', 'Enter');
       await p.waitForURL((u) => !u.pathname.startsWith('/login'));
       await p.goto(`${BASE}/setup#settings/coach/coach`);
-      await p.waitForSelector('#coach [data-act=pair]');
+      // NAT-MEETPACK1: the coach is built in (Open the Meeting Coach); pairing the older Mac app is under "Older Mac app".
+      await p.waitForSelector('#coach [data-act=open-coach]');
+      await p.click('#coach [data-coach-older] summary');
       await p.click('#coach [data-act=pair]');
       await p.waitForSelector('#coach .coach-code');
       const code = (await p.textContent('#coach .coach-code'))!.replace(/\D/g, '');

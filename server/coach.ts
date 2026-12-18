@@ -418,6 +418,8 @@ async function startSession(c: Conn, m: any) {
       kick(s);
       return true;
     } catch (e) {
+      // Stopped while starting: the engine's start ends with its kill; the stop has ended the session already.
+      if (s.state === 'stopping' || s.state === 'stopped') return false;
       send(s, { type: 'error', sessionId: id, message: `The coach could not start: ${(e as Error).message}` });
       await finishSession(s, 'failed', null);
       return false;
@@ -622,7 +624,10 @@ async function stopSession(s: Live, by: 'mac' | 'idle' | 'paused-too-long' | 're
   const wasStarted = s.state !== 'starting';
   s.state = 'stopping';
   setWorker(s.rec.workerId, (w) => (w.status = 'working'));
-  await s.running?.catch(() => {});
+  // A turn in progress ends first. Still starting: the queue only waits for the start (kick() then sees 'stopping'
+  // and runs no turn), so don't wait for it (NAT-MEETPACK1: Stop while Claude Code is still loading ended only after
+  // the 5-minute start timeout).
+  if (wasStarted) await s.running?.catch(() => {});
   let text: string | null = null;
   if (note && wasStarted && (await s.started)) {
     try {

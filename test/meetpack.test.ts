@@ -40,10 +40,22 @@ type Fake = { brief: string; prompts: string[] };
 const engines: Fake[] = [];
 const DEFAULT = JSON.stringify({ items: [{ kind: 'ask', text: 'What matters most to you here?', priority: 1 }] });
 let script: (prompt: string, n: number) => string = () => DEFAULT;
+/** A start that only ends when the engine is stopped (Claude Code still loading when the user presses Stop). */
+let slowStart = false;
 coach.setEngineFactory(() => {
   const f: Fake = { brief: '', prompts: [] };
   engines.push(f);
-  return { start: async (b) => void (f.brief = b), turn: async (p) => (f.prompts.push(p), script(p, f.prompts.length)), stop: async () => {} };
+  let release: (e?: Error) => void = () => {};
+  const started = new Promise<void>((resolve, reject) => (release = (e) => (e ? reject(e) : resolve())));
+  started.catch(() => {}); // a fast start never waits for it
+  return {
+    start: async (b) => {
+      f.brief = b;
+      if (slowStart) await started;
+    },
+    turn: async (p) => (f.prompts.push(p), script(p, f.prompts.length)),
+    stop: async () => release(new Error('the session was killed')),
+  };
 });
 const asked: { workerId: string; question: string }[] = [];
 coach.init(io, { displayName: () => 'Kriya One · Test', claudeSignedIn: () => true, localModels: () => [], askMaster: (workerId, question) => void asked.push({ workerId, question }) });
@@ -73,6 +85,7 @@ before(async () => {
   BASE = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 });
 afterEach(async () => {
+  slowStart = false;
   await coach._reset();
   script = () => DEFAULT;
   asked.length = 0;
@@ -108,6 +121,7 @@ function client(headers: Record<string, string> = {}) {
   };
 }
 const panel = () => client({ 'x-test-panel': '1' });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const START = (id: string, extra: Record<string, unknown> = {}) => ({ type: 'session.start', sessionId: id, title: 'Client call', ...extra });
 const PUSH = (id: string, seq: number, text: string, extra: Record<string, unknown> = {}) => ({ type: 'transcript.push', sessionId: id, seq, lines: [{ t: seq * 10, speaker: 'them', text }], ...extra });
 
@@ -250,5 +264,25 @@ test('ask_master: one question open at a time, at most 3 a session', async () =>
     await c.next('nudges', (m) => m.master === true);
   }
   assert.equal(asked.length, 3, 'three questions a session at most');
+  c.close();
+});
+
+test('Stop while the coach is still starting (a push queued meanwhile) ends at once, once', async () => {
+  slowStart = true;
+  const c = panel();
+  await c.open;
+  c.send(START('mp-9'));
+  await sleep(50);
+  c.send(PUSH('mp-9', 1, 'Hello, shall we start?'));
+  await c.next('push.ack');
+  const t0 = Date.now();
+  c.send({ type: 'session.stop', sessionId: 'mp-9' });
+  await c.next('status', (m) => m.state === 'stopped', 3000);
+  assert.ok(Date.now() - t0 < 2000, 'not left waiting for the start');
+  await sleep(200);
+  assert.equal(c.got.filter((m) => m.type === 'status' && m.state === 'stopped').length, 1, 'stopped once (the killed start is no second end)');
+  assert.equal(c.got.some((m) => m.type === 'error'), false, JSON.stringify(c.got));
+  const rec = JSON.parse(fs.readFileSync(path.join(OWN, 'coach', 'sessions', 'mp-9.json'), 'utf8'));
+  assert.equal(rec.endedBy, 'mac');
   c.close();
 });

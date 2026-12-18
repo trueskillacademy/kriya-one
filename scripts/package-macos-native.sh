@@ -679,6 +679,7 @@ verify_bundle() {
     "$app_dir/Contents/Resources/app/lib.mjs" \
     "$app_dir/Contents/Resources/app/flavor.mjs" \
     "$app_dir/Contents/Resources/app/updater.mjs" \
+    "$app_dir/Contents/Resources/app/coachwin.mjs" \
     "$app_dir/Contents/Resources/app/preload.cjs" \
     "$app_dir/Contents/Resources/app/splash.html" \
     "$app_dir/Contents/Resources/app/icons/trayTemplate.png" \
@@ -825,7 +826,7 @@ main() {
   [ "$BUNDLE_ELECTRON" = 1 ] || write_shell_stub "$contents/MacOS/KriyaOne"
 
   # The desktop shell (Electron loads Resources/app): plain files, no build step; version stamped from VERSION.
-  for _f in main.mjs lib.mjs flavor.mjs updater.mjs preload.cjs splash.html welcome.html; do
+  for _f in main.mjs lib.mjs flavor.mjs updater.mjs preload.cjs splash.html welcome.html coachwin.mjs; do
     cp "$REPO/desktop/$_f" "$shell_root/$_f"
   done
   cp -R "$REPO/desktop/icons" "$shell_root/icons"

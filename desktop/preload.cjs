@@ -1,7 +1,8 @@
 // Kriya One desktop shell preload (sandboxed: contextIsolation true, nodeIntegration false, sandbox true).
 // Exposes a tiny, frozen window.kriyaDesktop ONLY to the active Kriya origin or the bundled welcome.html picker:
 //   - welcome.html: safe mode-picker setup IPCs only (getShellConfig, pickModeLocal, testServer, connectRemote, removeServer, openExternal)
-//   - local loopback panel: full local desktop IPCs (pickFolder, openExternal, quitApp, restartBackend, switchMode, update)
+//   - local loopback panel: full local desktop IPCs (pickFolder, openExternal, quitApp, restartBackend, switchMode, update,
+//     openCoach / coachOnTop: NAT-MEETPACK1's Meeting Coach window)
 //   - active configured remote server: safe thin-client IPCs only (openExternal, quitApp, switchMode; NEVER pickFolder or restartBackend)
 //   - splash.html, canvas frames, or any other origin: nothing exposed.
 'use strict';
@@ -48,6 +49,9 @@ if (info.role === 'welcome' && isWelcome) {
       quitApp: () => ipcRenderer.invoke('kriya:quit'),
       restartBackend: () => ipcRenderer.invoke('kriya:restart-backend'),
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
+      // NAT-MEETPACK1: the Meeting Coach's window (and its "keep on top" pin)
+      openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
+      coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
         status: () => ipcRenderer.invoke('kriya:update-status'),
@@ -67,6 +71,8 @@ if (info.role === 'welcome' && isWelcome) {
       openExternal: (url) => ipcRenderer.invoke('kriya:open-external', String(url)),
       quitApp: () => ipcRenderer.invoke('kriya:quit'),
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
+      openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
+      coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
     }),
   );
 }

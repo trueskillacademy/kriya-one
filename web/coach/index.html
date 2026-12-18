@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="{{themeColorLight}}">
+<meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="{{themeColorDark}}">
+<link rel="icon" href="{{favicon}}">
+{{fontsLink}}
+<link rel="stylesheet" href="{{tokensHref}}">
+<link rel="stylesheet" href="{{kitHref}}">
+<link rel="stylesheet" href="{{accentHref}}">
+<!-- NAT-MEETPACK1: the Meeting Coach's own window inside Kriya (/coach, server/http.ts; the tray's "Meeting Coach"). -->
+<meta name="color-scheme" content="light dark">
+{{savedTheme}}
+<script src="/ui/kit/theme.js"></script>
+<link rel="stylesheet" href="/ui/coach/coach.css">
+</head>
+<body class="coach-page">
+<main id="coach" class="coach-root" aria-live="polite"><p class="coach-muted">Loading the Meeting Coach…</p></main>
+<script type="module" src="/ui/coach/coach.js"></script>
+</body>
+</html>

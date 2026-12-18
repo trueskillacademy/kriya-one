@@ -528,6 +528,8 @@ export function buildTrayTemplate({ mode = 'local', serverName = '', handlers = 
     return [
       { label: `Connected: ${serverName || 'Remote server'}`, enabled: false },
       { label: 'Open Kriya', click: handlers.open },
+      // NAT-MEETPACK1: the Meeting Coach ships inside Kriya (desktop/coachwin.mjs): no pairing.
+      { label: 'Meeting Coach', click: handlers.coach },
       { label: 'Switch server / mode…', click: handlers.switchMode },
       { type: 'separator' },
       { label: 'Quit Kriya', click: handlers.quitRemote },
@@ -542,6 +544,7 @@ export function buildTrayTemplate({ mode = 'local', serverName = '', handlers = 
   }
   return [
     { label: 'Open Kriya', click: handlers.open },
+    { label: 'Meeting Coach', click: handlers.coach },
     { label: 'Settings', click: handlers.settings },
     { label: 'Restart Kriya', click: handlers.restart },
     { label: 'Switch server / mode…', click: handlers.switchMode },
