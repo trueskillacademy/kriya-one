@@ -1,6 +1,6 @@
-# Meeting Coach (MC1, MC2): the Kriya One side
+# Meeting Coach (MC1, MC2, NAT-MEETPACK1): the Kriya One side
 
-A Mac menu-bar app listens to a meeting of any kind (a sales pitch, a client meeting, an interview, a negotiation, a
+The Meeting Coach's window inside Kriya (0.5.7, below), or the older Mac menu-bar app, listens to a meeting of any kind (a sales pitch, a client meeting, an interview, a negotiation, a
 therapy session, a team meeting), transcribes and de-identifies it, and every 1, 2 or 5 minutes (or at once, when the
 user presses **Suggest now**) sends the new lines to Kriya One. A long-running coach worker here answers with 0–3 short
 nudges: **what to ask or say** and **which talking point or technique to use**, grounded in a **context pack**: one
@@ -10,7 +10,48 @@ validation, the engine), `server/coachpacks.ts` (context packs), `server/coachve
 `templates/skills/meeting-coach-pack/SKILL.md` (the assistant's flow), `web/one/cards/coach.js` (Settings → Meeting
 Coach).
 
-## Pairing
+## The Meeting Coach inside Kriya (NAT-MEETPACK1, 0.5.7): no Mac app, no pairing
+
+The coach ships with Kriya. Its window is a page of the panel, **`/coach`** (`web/coach/`): the desktop app's tray
+menu has **Meeting Coach** (local and remote mode; it works while the main window is hidden or minimized,
+`desktop/coachwin.mjs`: one narrow window at the right edge, kept on top, a pin to unpin it), Settings → Meeting
+Coach has **Open the Meeting Coach** (in a browser: a pop-up of `/coach`). Nothing to set up: the page is signed in
+already (the panel's cookie), knows its Kriya (its own origin), and uses Kriya's own services:
+
+- **Speech-to-text**: the window records the microphone in 12-second pieces (whole files; a piece whose loudest moment
+  is under the room floor is not sent) and posts each to `POST /api/voice/transcribe`, i.e. Kriya's default ASR
+  (Settings → Voice: the built-in voice or a speech server). **Mic + call sound** (an online call) also takes the
+  computer's sound (`getDisplayMedia` audio; in the desktop app loopback audio, for the coach window only): then the
+  microphone is "Me" and the computer's sound "Them"; with the microphone only, every line is "Them" (it hears the room).
+- **Voice**: optionally the top nudge is read aloud with `POST /api/voice/tts` (headphones).
+- **Names to hide**: names the user lists are sent as `[Person A]`, `[Person B]`… and shown as names on this screen
+  only (the transcript, the nudges, the note).
+- The only per-meeting choice is the **context pack** (made in the chat, below) and, optionally, a title and the push
+  interval (1, 2 or 5 minutes; Suggest now any time).
+
+**The WebSocket of the window** is `/api/coach/ws?panel=<the panel token>` with the panel's cookie (http.ts checks
+both, as for the voice session): with no coach token it is the built-in device **"This computer"** (`deviceId`
+`"mlocal"`): answered at once `{"type":"auth.ok","deviceId":"mlocal","local":true}` (no `auth` message needed), never
+stored, never listed under Paired Macs, never revocable. A request with a coach token is always that paired Mac (a
+wrong one is refused 401 even from the panel). Without the panel's cookie and token: the Mac rules below. Everything
+else (one live session per device, the protocol, the auto-stop, the note) is the same as for a Mac.
+
+**The coach asks the master** (`ask_master`): when it needs a fact its pack doesn't give (a price, a date, what was
+agreed), the coach worker may add `"ask_master": "<question>"` next to `"items"` in its JSON (≤ 500 characters; one
+open at a time, at most 3 a session, `coach.ts ASKS_MAX`). Kriya sends it to the master as any worker's question
+(`workers.ts askMaster`: "worker "Meeting Coach · …" asks …, answer with message_worker"). Additive messages:
+
+| Message | Direction | What |
+|---|---|---|
+| `{"type":"master.asked","sessionId","question"}` | Kriya → window | the coach asked the master this |
+| `{"type":"master.answer","sessionId","text"}` | Kriya → window | the master's answer (its `message_worker` to the coach's worker, taken by coach.ts within a second: a coach worker is never pumped) |
+| `nudges` + `"master": true` | Kriya → window | the coach's turn on the answer (the answer goes first in the prompt of the next turn; alone, a turn of its own) |
+
+The bundled skill **meeting-coach-pack** tells the master to answer such a question at once, briefly, from what it
+knows, and never with secrets. The older **Mac app** keeps working (Settings → Meeting Coach → Older Mac app → Pair a
+Mac); it is no longer needed.
+
+## Pairing (the older Mac app)
 
 Settings → Meeting Coach → **Pair a Mac** shows a 6-digit code (single use, 10 minutes; a new one replaces it) and
 the address this page is open at. The Mac:
