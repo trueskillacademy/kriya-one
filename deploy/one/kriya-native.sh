@@ -940,16 +940,43 @@ stop_self_restarted() {
 # is installed again from this one first (kriya-one.env, the systemd unit or the plist, as install.sh's upgrade does),
 # so the restart never brings the old build back.
 real_dir() { (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+# NAT-RB2: the app folder the systemd unit (the launchd plist on macOS) runs, from its server/main.ts line; nothing
+# when this instance has none (the PID mode starts from --app-root itself).
+supervisor_app_root() {
+  if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
+    sed -n 's#^ *<string>\(.*\)/server/main\.ts</string>$#\1#p' "$(plist_file)" | head -n 1 |
+      sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
+  elif systemd_user_ok && [ -f "$(unit_file)" ]; then
+    # ConditionPathExists= takes the path literally (only % is doubled: scripts/native-start.mjs systemdPath)
+    sed -n 's#^ConditionPathExists=\(.*\)/server/main\.ts$#\1#p' "$(unit_file)" | head -n 1 | sed 's/%%/%/g'
+  fi
+}
 cmd_restart() {
-  _saved=""
+  _saved="" _ran=""
   if [ -f "$ENVFILE" ]; then
     _saved=$(env_unquote "$(sed -n 's/^KRIYA_APP_ROOT=//p' "$ENVFILE" | head -n 1)")
   fi
+  [ -z "$APP_ROOT_SET" ] || _ran=$(supervisor_app_root)
   cmd_stop --keep-sessions
   if [ -n "$APP_ROOT_SET" ] && [ -n "$_saved" ] && [ "$(real_dir "$_saved")" != "$(real_dir "$APP_ROOT")" ]; then
     note "NAT-UPG2: kriya-one.env ran $_saved; now $APP_ROOT: installing the instance from it"
     NO_OPEN=1
     cmd_install
+  elif [ -n "$_ran" ] && [ "$(real_dir "$_ran")" != "$(real_dir "$APP_ROOT")" ]; then
+    # NAT-RB2: a rollback puts kriya-one.env back (with the light backup) before it restarts from the older app, so
+    # kriya-one.env already names it while the unit / plist still runs the newer one: write it again from this app.
+    load_native_env || true
+    ensure_node
+    ensure_node_strip_types
+    if [ "$OS_NAME" = Darwin ]; then
+      note "NAT-RB2: the launchd plist ran $_ran; now $APP_ROOT: writing it again"
+      write_launchd_plist
+    else
+      note "NAT-RB2: the systemd unit ran $_ran; now $APP_ROOT: writing it again"
+      write_systemd_unit
+    fi
+    cmd_start
+    ensure_browser
   else
     cmd_start
     ensure_browser

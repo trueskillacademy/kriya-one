@@ -31,10 +31,19 @@ cmd=$1; app="" name="" data=""
 while [ $# -gt 0 ]; do case "$1" in --app-root) app=$2 ;; --name) name=$2 ;; --data) data=$2 ;; esac; shift; done
 case "$cmd" in
   install|restart)
+    env="$data/$name/kriya-one.env"
+    # STUB_UNIT: the systemd mode as 0.5.6's kriya-native.sh has it (NAT-RB2): install, or a restart from another app
+    # folder than kriya-one.env names, writes the unit; a restart otherwise starts the unit, whatever --app-root says.
+    if [ -n "\${STUB_UNIT:-}" ]; then
+      envapp=$(sed -n 's/^KRIYA_APP_ROOT=//p' "$env")
+      if [ "$cmd" = install ] || [ "$(cd -P "$envapp" 2>/dev/null && pwd)" != "$(cd -P "$app" && pwd)" ]; then
+        mkdir -p "$(dirname "$STUB_UNIT")"; printf 'ConditionPathExists=%s/server/main.ts\\n' "$app" >"$STUB_UNIT"
+      fi
+      app=$(sed -n 's#^ConditionPathExists=\\(.*\\)/server/main\\.ts$#\\1#p' "$STUB_UNIT")
+    fi
     # a data migration by this version (it runs at its first start, before it answers)
     [ ! -f "$app/MIGRATE" ] || { echo "MIGRATED by $(cat "$app/MIGRATE")" >"$data/$name/agent/master/memory/prefs.md"; echo '{"v":2}' >"$data/$name/agent/state/automations.v2.json"; }
     [ -f "$app/BROKEN" ] && { echo stopped >"$FAKE_VERSION"; exit 0; }
-    env="$data/$name/kriya-one.env"
     case "$(sed -n 's/^KRIYA_APP_ROOT=//p' "$env")" in */current) ;; *) grep -v '^KRIYA_APP_ROOT=' "$env" >"$env.t"; echo "KRIYA_APP_ROOT=$app" >>"$env.t"; mv "$env.t" "$env" ;; esac
     sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$app/package.json" >"$FAKE_VERSION" ;;
   stop) echo stopped >"$FAKE_VERSION" ;;
@@ -243,4 +252,45 @@ test('an upgrade of a stopped instance takes the light backup too; KRIYA_UPDATE_
   assert.equal(r2.status, 0, r2.out);
   assert.deepEqual(backups(m2), []);
   assert.match(r2.out, /without the light backup/);
+});
+
+// NAT-RB2 (Desk x86 gate, 0.5.7 RC): under systemd --user the light backup puts kriya-one.env (naming the older app)
+// back before the restart, so 0.5.6's kriya-native.sh `restart` only started the unit, which still ran 0.5.7.
+// install.sh now sees the unit run another app folder and has the older app's kriya-native.sh `install` it again.
+const unitOf = (m: M) => path.join(m.home, '.config', 'systemd', 'user', 'kriya-one-t2-057-upd.service');
+const unitApp = (m: M) => fs.readFileSync(unitOf(m), 'utf8').match(/^ConditionPathExists=(.*)\/server\/main\.ts$/m)?.[1];
+function systemdMode(m: M) {
+  fs.mkdirSync(path.dirname(unitOf(m)), { recursive: true });
+  fs.writeFileSync(unitOf(m), `ConditionPathExists=${path.join(m.kdir, 'app', '0.5.6')}/server/main.ts\n`);
+  return { STUB_UNIT: unitOf(m) };
+}
+
+test('NAT-RB2 systemd: install.sh --rollback brings back 0.5.6 itself (the unit runs app/0.5.6 again), with the data', async () => {
+  release('0.5.7', { migrate: true });
+  const m = await machine();
+  const env = systemdMode(m);
+  const up = await install(m, [], env);
+  assert.equal(up.status, 0, up.out);
+  assert.equal(unitApp(m), path.join(m.kdir, 'app', '0.5.7'));
+  assert.equal(fs.readFileSync(m.fakeVersion, 'utf8').trim(), '0.5.7');
+  fs.writeFileSync(m.log, '');
+  const r = await install(m, ['--rollback'], env);
+  assert.equal(r.status, 0, r.out + r.log);
+  assert.equal(unitApp(m), path.join(m.kdir, 'app', '0.5.6'), r.log);
+  assert.equal(fs.readFileSync(m.fakeVersion, 'utf8').trim(), '0.5.6', r.log);
+  assert.equal(memory(m), 'likes short answers\n');
+  assert.match(r.log.trim().split('\n').at(-1)!, new RegExp(`^kriya-native install --name t2-057-upd --data ${m.kdir} --app-root ${path.join(m.kdir, 'app', '0.5.6')} --no-open$`));
+  assert.match(r.out, /Rolled back: Kriya One 0\.5\.6 is running again/);
+});
+
+test('NAT-RB2 systemd: the automatic rollback after a new version that never answers runs 0.5.6 again too', async () => {
+  release('0.5.7', { broken: true, migrate: true });
+  const m = await machine();
+  const env = systemdMode(m);
+  const r = await install(m, [], env);
+  assert.notEqual(r.status, 0);
+  assert.equal(unitApp(m), path.join(m.kdir, 'app', '0.5.6'), r.log);
+  assert.equal(fs.readFileSync(m.fakeVersion, 'utf8').trim(), '0.5.6', r.log);
+  assert.equal(memory(m), 'likes short answers\n');
+  assert.match(r.out, /The previous version \(0\.5\.6\) is back; your data is as it was before the update/);
 });
