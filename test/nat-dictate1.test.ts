@@ -193,6 +193,46 @@ describe('NAT-DICTATE1 paste: clipboard saved and restored', () => {
     assert.deepEqual(ran, [['xdotool', 'key', '--clearmodifiers', 'ctrl+v']]);
     assert.deepEqual(clipboard.state, { text: 'mine', html: '<b>mine</b>', image: img });
   });
+  test('Electron 44+ async clipboard (read/write with ClipboardItem, as probed on 44.9.3): HTML + text come back, X11 raw types are not written', async () => {
+    class FakeItem {
+      data: Record<string, Blob>;
+      constructor(data: Record<string, Blob>) {
+        this.data = data;
+      }
+      get types() {
+        return Object.keys(this.data);
+      }
+      async getType(t: string) {
+        return this.data[t];
+      }
+    }
+    let items: FakeItem[] = [new FakeItem({ 'text/html': new Blob(['<i>mine</i>'], { type: 'text/html' }), 'text/plain': new Blob(['mine']), 'electron application/osclipboard;format="TARGETS"': new Blob([new Uint8Array([29, 1])]) })];
+    const writes: any[] = [];
+    const clipboard = {
+      read: async () => items,
+      readText: async () => ((await items[0]?.getType('text/plain'))?.text() ?? ''),
+      writeText: async (t: string) => void (items = [new FakeItem({ 'text/plain': new Blob([t]) })]),
+      write: async (list: FakeItem[]) => void (writes.push(list), (items = list)),
+      clear: async () => void (items = []),
+      has: async (t: string) => !!items[0]?.types.includes(t),
+    };
+    const { ctl } = controller({ clipboard, ClipboardItem: FakeItem });
+    assert.deepEqual(await ctl.paste('dictated'), { ok: true, pasted: true });
+    assert.equal(writes.length, 1);
+    assert.deepEqual(items[0].types.sort(), ['text/html', 'text/plain']);
+    assert.equal(await (await items[0].getType('text/html')).text(), '<i>mine</i>');
+    assert.equal(await clipboard.readText(), 'mine');
+    // An empty clipboard is cleared again; a write it refuses still puts the text back.
+    items = [];
+    await ctl.paste('x');
+    assert.deepEqual(items, []);
+    items = [new FakeItem({ 'text/plain': new Blob(['mine']) })];
+    clipboard.write = async () => {
+      throw new Error('ClipboardItem type not supported');
+    };
+    await ctl.paste('y');
+    assert.equal(await clipboard.readText(), 'mine');
+  });
   test('an empty clipboard stays empty after the paste', async () => {
     const clipboard = fakeClipboard();
     const { ctl } = controller({ clipboard });

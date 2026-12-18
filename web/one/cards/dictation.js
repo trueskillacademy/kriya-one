@@ -12,7 +12,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
   const $card = h('section', { class: 'card', id: 'dictation-card', 'data-dictation': '' });
   const head = [
     h('h2', {}, 'Dictation in any app'),
-    h('p', { class: 'small' }, 'Press a shortcut anywhere on this computer, speak, and press it again: what you said is typed where your cursor is, in any app. It uses the voice set up above (nothing goes to the assistant).'),
+    h('p', { class: 'small' }, 'Press a shortcut anywhere on this computer, speak, and press it again: what you said is typed where your cursor is, in any app. It hears you with the speech-to-text chosen under Voice; nothing goes to the assistant.'),
   ];
   if (!bridge) {
     $card.append(...head, h('p', { class: 'muted small', 'data-dictation-off': '' }, 'Dictation needs the Kriya One app on a Mac, Windows or Linux computer: open Kriya there and turn it on in this same place.'));
@@ -40,7 +40,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
   const $status = h('p', { class: 'small', 'data-dictation-status': '' });
   const $access = h('div', { 'data-dictation-access': '' });
   const $sw = toggle({
-    label: 'Dictation in any app',
+    label: 'Turn on dictation',
     checked: false,
     name: 'dictation-enabled',
     onChange: (on) => save({ enabled: on }, (r) => (on ? `On: press ${label(r.hotkey)} in any app to start, and again to paste.` : 'Off.')),

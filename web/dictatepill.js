@@ -60,7 +60,7 @@ async function stopRec() {
 async function start(hotkey) {
   const take = ++R.take;
   const keys = hotkeyLabel(hotkey, navigator.userAgent.includes('Mac') ? 'darwin' : 'linux');
-  show('listening', 'Listening…', `${keys} to finish · Esc to cancel`);
+  show('listening', 'Listening…', `${keys}: done · Esc: cancel`);
   try {
     await startRec();
   } catch (e) {
@@ -98,6 +98,6 @@ bridge?.onCommand((m) => {
 $('x').addEventListener('click', () => (void cancel(), bridge?.cancel()));
 // Screenshots and tests (no app around it): ?demo=listening|transcribing|error
 const demo = new URLSearchParams(location.search).get('demo');
-if (demo === 'listening') show('listening', 'Listening…', 'Ctrl+Shift+Space to finish · Esc to cancel');
+if (demo === 'listening') show('listening', 'Listening…', 'Ctrl+Shift+Space: done · Esc: cancel');
 else if (demo === 'transcribing') show('transcribing', 'Writing it down…');
 else if (demo === 'error') show('error', 'Speech-to-text failed', 'the speech server did not answer');

@@ -17,7 +17,7 @@ import path from 'node:path';
 
 export const DEFAULT_HOTKEY = 'CommandOrControl+Shift+Space';
 export const RESTORE_MS = 600;
-export const PILL = { width: 320, height: 64 };
+export const PILL = { width: 340, height: 64 };
 // The clicker's and the panel's talk keys (web/shortcuts-map.js: Tab, F8), and keys a global grab would break.
 const RESERVED = new Set(['F8', 'Tab', 'Escape', 'Enter', 'Backspace', 'Delete', 'Space']);
 const MODS = ['CommandOrControl', 'Command', 'Control', 'Ctrl', 'Alt', 'Option', 'AltGr', 'Shift', 'Super', 'Meta'];
@@ -65,16 +65,45 @@ export function copiedNotice(platform, why = '') {
   return `Copied: press ${keys}.`;
 }
 
-/** Everything on the clipboard that Electron can put back. */
-export function saveClipboard(clipboard) {
-  const formats = (() => {
+// Electron's main-process clipboard comes in two shapes: the classic one (readText / readHTML / readRTF / readImage /
+// availableFormats, write({ text, html, rtf, image }), all synchronous) and, from Electron 44, a web-style async one
+// (readText / writeText / read() → ClipboardItem[] / write([ClipboardItem]) / has / clear, all promises; its
+// ClipboardItem is electron.ClipboardItem). Both are handled; the raw "electron application/osclipboard;format=…"
+// types of the async one are X11 internals (TARGETS…) and are not put back.
+const RAW_TYPE = /^electron application\/osclipboard/i;
+const asyncClipboard = (cb) => typeof cb.availableFormats !== 'function' && typeof cb.read === 'function';
+
+/** Everything on the clipboard that can be put back: { formats, text, … } (classic) or { formats, text, parts }. */
+export async function saveClipboard(clipboard) {
+  if (asyncClipboard(clipboard)) {
+    const parts = [];
     try {
-      return clipboard.availableFormats() ?? [];
+      for (const item of (await clipboard.read()) ?? []) {
+        for (const type of item.types ?? []) {
+          if (RAW_TYPE.test(type) || parts.some((p) => p.type === type)) continue;
+          const blob = await item.getType(type);
+          parts.push({ type, bytes: new Uint8Array(await blob.arrayBuffer()) });
+        }
+      }
     } catch {
-      return [];
+      /* unreadable: the text below is kept at least */
     }
-  })();
-  const s = { formats, text: clipboard.readText() };
+    let text = '';
+    try {
+      text = String((await clipboard.readText()) ?? '');
+    } catch {
+      /* none */
+    }
+    if (text && !parts.some((p) => p.type === 'text/plain')) parts.unshift({ type: 'text/plain', bytes: new TextEncoder().encode(text) });
+    return { formats: parts.map((p) => p.type), text, parts };
+  }
+  let formats = [];
+  try {
+    formats = clipboard.availableFormats() ?? [];
+  } catch {
+    /* none */
+  }
+  const s = { formats, text: String(clipboard.readText() ?? '') };
   if (formats.some((f) => /html/i.test(f))) s.html = clipboard.readHTML();
   if (formats.some((f) => /rtf/i.test(f))) s.rtf = clipboard.readRTF();
   if (formats.some((f) => /^image\//i.test(f))) {
@@ -84,8 +113,17 @@ export function saveClipboard(clipboard) {
   return s;
 }
 
-/** Put a saved clipboard back (empty stays empty). */
-export function restoreClipboard(clipboard, s) {
+/** Put a saved clipboard back (empty stays empty). ClipboardItem: electron.ClipboardItem for the async clipboard. */
+export async function restoreClipboard(clipboard, s, ClipboardItem) {
+  if (s.parts) {
+    if (!s.parts.length) return void (await clipboard.clear());
+    try {
+      await clipboard.write([new ClipboardItem(Object.fromEntries(s.parts.map((p) => [p.type, new Blob([p.bytes], { type: p.type })])))]);
+    } catch {
+      await clipboard.writeText(s.text); // a type it would not take: the text at least
+    }
+    return;
+  }
   const data = {};
   if (s.text) data.text = s.text;
   if (s.html) data.html = s.html;
@@ -238,6 +276,7 @@ export function createDictation(deps) {
     if (msg.error || !text) {
       d.pill.send({ cmd: 'show', kind: msg.error ? 'error' : 'info', text: msg.error ? String(msg.error) : 'Nothing heard.' });
       d.setTimeout(() => state === 'idle' && d.pill.hide(), 2500);
+      d.log(`dictation: ${msg.error ? `take failed: ${String(msg.error).slice(0, 200)}` : 'nothing heard'}`); // never the words
       return { ok: false };
     }
     d.pill.hide();
@@ -252,13 +291,13 @@ export function createDictation(deps) {
       why = 'accessibility';
     }
     if (why) {
-      d.clipboard.writeText(text);
+      await d.clipboard.writeText(text);
       d.notify(copiedNotice(d.platform, why));
       d.log(`dictation: copied ${text.length} characters (${why})`);
       return { ok: true, pasted: false, why };
     }
-    const saved = saveClipboard(d.clipboard);
-    d.clipboard.writeText(text);
+    const saved = await saveClipboard(d.clipboard);
+    await d.clipboard.writeText(text);
     try {
       await d.run(how.cmd, how.args);
     } catch (e) {
@@ -269,8 +308,9 @@ export function createDictation(deps) {
     }
     await new Promise((r) => d.setTimeout(r, RESTORE_MS));
     // Put the user's clipboard back unless something else was copied meanwhile.
-    if (d.clipboard.readText() === text) restoreClipboard(d.clipboard, saved);
-    d.log(`dictation: pasted ${text.length} characters with ${how.cmd}`);
+    const ours = String((await d.clipboard.readText()) ?? '') === text;
+    if (ours) await restoreClipboard(d.clipboard, saved, d.ClipboardItem ?? (saved.parts ? (await import('electron')).ClipboardItem : null));
+    d.log(`dictation: pasted ${text.length} characters with ${how.cmd}; clipboard ${ours ? `restored (${saved.formats.join(', ') || 'empty'}, ${saved.text.length} characters)` : 'changed meanwhile: left as it is'}`);
     return { ok: true, pasted: true };
   }
   return { apply, set, status, toggle, cancel, finished, paste, state: () => state, dispose: () => (cancel(), unregister()) };
