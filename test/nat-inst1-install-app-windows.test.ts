@@ -58,20 +58,27 @@ if ($Action -eq 'start') { $b = (Get-Content (Join-Path $AppRoot 'BUILD_ID') -Ra
 const SHELL_EXE = (build: string) => `#!/bin/sh\nprintf '%s start build ${build}\\n' "$$" >> "$FAKE_SHELL_LOG"\ntrap 'printf "%s stopped\\n" "$$" >> "$FAKE_SHELL_LOG"; exit 0' TERM\nwhile :; do sleep 0.2; done\n`;
 
 /** An installed Kriya One ({app}: app\, shell\, runtime\, bin\) of that build. */
-function appTree(dir: string, build: string) {
+function appTree(dir: string, build: string, backup = false) {
   for (const d of ['app/server', 'app/deploy/one', 'shell', 'runtime/node', 'bin']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   fs.writeFileSync(path.join(dir, 'app', 'server', 'main.ts'), '');
   fs.writeFileSync(path.join(dir, 'app', 'BUILD_ID'), `${build}\r\n`);
   fs.writeFileSync(path.join(dir, 'app', 'package.json'), JSON.stringify({ version: build.split('+')[0] }));
   fs.writeFileSync(path.join(dir, 'app', 'deploy', 'one', 'kriya-native.ps1'), NATIVE_PS1);
   fs.writeFileSync(path.join(dir, 'shell', 'KriyaOne.exe'), SHELL_EXE(build), { mode: 0o755 });
+  fs.rmSync(path.join(dir, 'runtime', 'node', 'node.exe'), { force: true }); // never write through a symlink made below
   fs.writeFileSync(path.join(dir, 'runtime', 'node', 'node.exe'), 'MZ');
+  if (backup) {
+    // NAT-UPDBACKUP1: the real light backup CLI, run by this machine's Node.js standing in for runtime\node\node.exe
+    fs.copyFileSync(path.join(REPO, 'server', 'updatebackup.mjs'), path.join(dir, 'app', 'server', 'updatebackup.mjs'));
+    fs.rmSync(path.join(dir, 'runtime', 'node', 'node.exe'));
+    fs.symlinkSync(NODE, path.join(dir, 'runtime', 'node', 'node.exe'));
+  }
   return dir;
 }
 
 /** KriyaOne-Setup-<v>-x64-unsigned.exe (fake): kriya-one-native.iss's steps, with the new app as its payload. */
-function setupExe(file: string, build: string) {
-  const src = appTree(path.join(ROOT, `payload-${build.split('+')[0]}`), build);
+function setupExe(file: string, build: string, backup = false) {
+  const src = appTree(path.join(ROOT, `payload-${build.split('+')[0]}${backup ? '-b' : ''}`), build, backup);
   const tgz = spawnSync('tar', ['-czf', '-', '-C', src, 'app', 'shell'], { maxBuffer: 64 << 20 }).stdout;
   const head = `#!/bin/sh
 printf 'setup %s\\n' "$*" >> "$FAKE_CALLS"
@@ -79,6 +86,7 @@ printf 'setup %s\\n' "$*" >> "$FAKE_CALLS"
 n=$(awk '/^__PAYLOAD__$/ { print NR + 1; exit }' "$0")
 tail -n +"$n" "$0" | tar -xzf - -C "$KRIYA_APP_DIR" || exit 2
 b=$(tr -d '\\r\\n' < "$KRIYA_APP_DIR/app/BUILD_ID")
+[ ! -f "$FAKE_DIR/BROKEN" ] || [ ! -d "$FAKE_PREFS_DIR" ] || echo 'MIGRATED by 0.5.0' > "$FAKE_PREFS_DIR/prefs.md"
 [ -f "$FAKE_DIR/BROKEN" ] || nohup "$FAKE_NODE" "$FAKE_BACKEND" "$FAKE_PORT" "\${b%%+*}" "$b" "$FAKE_MASTER" "$FAKE_DIR/backend.pid" >/dev/null 2>&1 &
 exit 0
 __PAYLOAD__
@@ -86,10 +94,10 @@ __PAYLOAD__
   fs.writeFileSync(file, Buffer.concat([Buffer.from(head), tgz]), { mode: 0o755 });
 }
 
-function release(dir: string, { tamper = false } = {}) {
+function release(dir: string, { tamper = false, backup = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const exe = 'KriyaOne-Setup-0.5.0-x64-unsigned.exe';
-  setupExe(path.join(dir, exe), B2);
+  setupExe(path.join(dir, exe), B2, backup);
   const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, exe))).digest('hex');
   if (tamper) fs.appendFileSync(path.join(dir, exe), 'x');
   fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify({ version: '0.5.0', assets: {} }));
@@ -97,11 +105,16 @@ function release(dir: string, { tamper = false } = {}) {
   return { exe, sha };
 }
 
-async function pc(name: string, { broken = false, installed = B1 } = {}) {
+async function pc(name: string, { broken = false, installed = B1, backup = false } = {}) {
   const dir = path.join(ROOT, `pc-${name}`);
-  const app = appTree(path.join(dir, 'Local', 'Kriya', 'One'), installed);
+  const app = appTree(path.join(dir, 'Local', 'Kriya', 'One'), installed, backup);
   const inst = path.join(dir, 'Kriya', 'assistant');
   fs.mkdirSync(inst, { recursive: true });
+  const prefsDir = path.join(inst, 'agent', 'master', 'memory');
+  if (backup) {
+    fs.mkdirSync(prefsDir, { recursive: true });
+    fs.writeFileSync(path.join(prefsDir, 'prefs.md'), 'likes short answers\n');
+  }
   const port = await freePort(2);
   fs.writeFileSync(path.join(inst, 'kriya-one.env'), `KRIYA_ONE_PORT=${port}\r\n`);
   const f = (n: string) => path.join(dir, n);
@@ -110,7 +123,7 @@ async function pc(name: string, { broken = false, installed = B1 } = {}) {
   fs.writeFileSync(f('calls.log'), '');
   fs.writeFileSync(f('shell.log'), '');
   if (broken) fs.writeFileSync(f('BROKEN'), '');
-  const env = { FAKE_DIR: dir, FAKE_CALLS: f('calls.log'), FAKE_NODE: NODE, FAKE_BACKEND: f('backend.mjs'), FAKE_PORT: String(port), FAKE_MASTER: f('master'), FAKE_SHELL_LOG: f('shell.log'), KRIYA_APP_DIR: app };
+  const env = { FAKE_DIR: dir, FAKE_CALLS: f('calls.log'), FAKE_NODE: NODE, FAKE_BACKEND: f('backend.mjs'), FAKE_PORT: String(port), FAKE_MASTER: f('master'), FAKE_SHELL_LOG: f('shell.log'), FAKE_PREFS_DIR: prefsDir, KRIYA_APP_DIR: app };
   const be = spawn(NODE, [f('backend.mjs'), String(port), installed.split('+')[0], installed, f('master'), f('backend.pid')], { stdio: 'ignore', detached: true });
   kids.add(be);
   const sh = spawn(path.join(app, 'shell', 'KriyaOne.exe'), [], { stdio: 'ignore', detached: true, env: { ...process.env, ...env } });
@@ -130,12 +143,12 @@ async function build(port: number) {
   }
 }
 
-function install(m: Awaited<ReturnType<typeof pc>>, ch: { base: string }, env: Record<string, string> = {}) {
+function install(m: Awaited<ReturnType<typeof pc>>, ch: { base: string }, env: Record<string, string> = {}, extra: string[] = []) {
   const copy = path.join(m.dir, 'install-app.ps1');
   fs.copyFileSync(SCRIPT, copy);
   const progress = m.f('progress.jsonl');
   return new Promise<{ code: number; out: string; err: string; progress: any[] }>((resolve) => {
-    const c = spawn(PWSH!, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', copy, '-Progress', progress], {
+    const c = spawn(PWSH!, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', copy, '-Progress', progress, ...extra], {
       env: {
         PATH: process.env.PATH,
         HOME: m.dir,
@@ -299,6 +312,64 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
       assert.equal(buildAt(m.app), B2);
       assert.equal(await build(m.port), B2);
       assert.doesNotMatch(r.err + r.out, /null-valued expression|cannot be found on this object/i);
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
+  // NAT-UPDBACKUP1: a light backup before Setup; after a good update {app}.previous is kept; -Rollback puts the previous
+  // app AND that backup back; a version that does not come up has its data put back too.
+  test('NAT-UPDBACKUP1: light backup before Setup; -Rollback restores the previous app and the data together', { timeout: 120_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-lb'), TLS);
+    release(path.join(ROOT, 'rel-lb'), { backup: true });
+    const m = await pc('lb', { backup: true });
+    const prefs = path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md');
+    try {
+      const r = await install(m, ch);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.equal(buildAt(m.app), B2);
+      const ids = fs.readdirSync(path.join(m.inst, 'update-backups'));
+      assert.equal(ids.length, 1);
+      const b = JSON.parse(fs.readFileSync(path.join(m.inst, 'update-backups', ids[0]!, 'manifest.json'), 'utf8'));
+      assert.deepEqual([b.fromVersion, b.toVersion, b.fromApp], ['0.4.19', '0.5.0', `${m.app}.previous`]);
+      assert.ok(r.progress.findIndex((p) => /light backup/.test(p.text)) < r.progress.findIndex((p) => p.phase === 'install'));
+      assert.equal(buildAt(`${m.app}.previous`), B1, 'the previous app is kept');
+      assert.ok(!fs.existsSync(`${m.app}.rollback`));
+      assert.match(r.progress.at(-1).text, /A light backup of your data from before the update is in/);
+      for (const p of running(m.app)) pids.add(p);
+      fs.writeFileSync(prefs, 'MIGRATED by 0.5.0\n');
+      fs.rmSync(m.f('progress.jsonl'), { force: true });
+      const rb = await install(m, ch, {}, ['-Rollback']);
+      assert.equal(rb.code, 0, rb.err + rb.out);
+      assert.equal(buildAt(m.app), B1, 'the previous app is back');
+      assert.equal(fs.readFileSync(prefs, 'utf8'), 'likes short answers\n', 'and the data with it');
+      assert.equal(await build(m.port), B1);
+      assert.ok(!fs.existsSync(`${m.app}.previous`));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(m.inst, 'update', 'last.json'), 'utf8').replace(/^\uFEFF/, '')).status, 'rolled_back');
+      assert.match(rb.progress.at(-1).text, /Rolled back: Kriya One 0\.4\.19 is back/);
+      for (const p of running(m.app)) pids.add(p);
+      const again = await install(m, ch, {}, ['-Rollback']);
+      assert.notEqual(again.code, 0);
+      assert.match(again.err + again.out, /no previous version of Kriya One is kept/);
+    } finally {
+      ch.close();
+    }
+  });
+
+  test('NAT-UPDBACKUP1: a new version that does not come up: the app AND the data it migrated are put back', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-lb-broken'), TLS);
+    release(path.join(ROOT, 'rel-lb-broken'), { backup: true });
+    const m = await pc('lb-broken', { broken: true, backup: true });
+    try {
+      const r = await install(m, ch, { KRIYA_HEALTH_TIMEOUT_S: '4' });
+      assert.notEqual(r.code, 0);
+      assert.match(r.err + r.out, /The previous version \(0\.4\.19\) is back; your data is as it was before the update \(light backup \d{8}T\d{6}Z-0\.4\.19\)\./);
+      assert.equal(fs.readFileSync(path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md'), 'utf8'), 'likes short answers\n');
+      assert.equal(buildAt(m.app), B1);
+      assert.equal(await build(m.port), B1);
+      assert.ok(!fs.existsSync(`${m.app}.previous`), 'nothing kept for a rollback that already happened');
+      await new Promise((res) => setTimeout(res, 500));
       for (const p of running(m.app)) pids.add(p);
     } finally {
       ch.close();
