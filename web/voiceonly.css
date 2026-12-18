@@ -127,27 +127,30 @@ html.voice-only-on .toast { z-index: 1060; }
   background: var(--ts-surface-sunken);
   border: 1px solid var(--ts-border);
 }
-.voice-only button.vom-mode {
+.voice-only .vom-modes button.vom-mode {
   min-block-size: 38px;
   padding: 0 18px;
   border: 0;
   border-radius: var(--ts-radius-full, 999px);
   background: transparent;
-  color: var(--ts-text-muted);
+  color: var(--ts-text);
   font: inherit;
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
-.voice-only button.vom-mode:hover:not(.on) {
+.voice-only .vom-modes button.vom-mode:hover:not(.on):not([aria-selected="true"]):not(:disabled) {
   background: var(--ts-surface);
   color: var(--ts-text);
   border: 0;
 }
-.voice-only button.vom-mode:is(.on, [aria-selected="true"], .on:hover, [aria-selected="true"]:hover) {
+.voice-only .vom-modes button.vom-mode:is(.on, [aria-selected="true"]),
+.voice-only .vom-modes button.vom-mode:is(.on, [aria-selected="true"]):hover:not(:disabled),
+.voice-only .vom-modes button.vom-mode:is(.on, [aria-selected="true"]):active:not(:disabled) {
   background: var(--ts-primary);
-  color: #fff;
+  color: var(--ts-text-on-brand, #fff);
+  font-weight: 600;
   border: 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }

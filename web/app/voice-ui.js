@@ -154,7 +154,7 @@ export function setHandsFreeEnabled(on) {
   const want = !!on;
   setHandsFreeAutoSend(want);
   void setHandsFree(want, talkToAssistant, { calibrate: true });
-  toast(want ? 'Hands-free on: calibrating background noise…' : 'Hands-free off', 2200);
+  if (!want) toast('Hands-free off', 2200);
 }
 export function toggleHandsFree() {
   setHandsFreeEnabled(!handsFree());
