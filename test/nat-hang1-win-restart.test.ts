@@ -174,6 +174,9 @@ describe('NAT-HANG1 kriya-native.ps1 restart for real (pwsh): the frozen tree go
     const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', ps1, 'restart', '-NoWait', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO, '-Port', String(port)], {
       encoding: 'utf8',
       env: { ...process.env, KRIYA_NO_NODE_DOWNLOAD: '1', KRIYA_NODE_BIN: fakeNode },
+      // The fake node also answers the script's other node calls (run from here): their new-server.txt lands in the
+      // test's folder, never the checkout.
+      cwd: tmpRoot,
       timeout: 90_000,
     });
     const out = `${r.stdout}${r.stderr}`;

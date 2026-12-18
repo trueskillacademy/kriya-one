@@ -277,7 +277,8 @@ describe('NAT-WIN2 kriya-native.ps1: logged, -NoWait / -NoStart, no stale pid, n
   test('start: a stale pid (reused by another program) is not "already running"; a live supervisor is "already starting"; -NoWait returns', () => {
     assert.match(ps, /\$kinds = @\('node', 'powershell', 'pwsh', 'kriya-win-guard'\)\n\s*if \(\$proc\.ProcessName -in \$kinds\) \{ return \$proc \}/);
     assert.match(ps, /function Test-KriyaSupervisorProcess\(\$proc\)/);
-    assert.match(ps, /\$cl -like '\*kriya-native\.ps1\*' -and \$cl -like '\* supervise \*'/);
+    // 0.5.7 NAT-SHALT1: the supervisor also runs as an extensionless kriya-native (a .ps1 blocked by policy).
+    assert.match(ps, /\(\$cl -like '\*kriya-native\*' -or \(\$selfLeaf -and \$cl -like "\*\$selfLeaf\*"\)\) -and \$cl -like '\* supervise \*'/);
     const start = block('start', 'stop');
     const already = start.indexOf('is already running');
     const starting = start.indexOf('Test-KriyaSupervisorProcess $startingSup');

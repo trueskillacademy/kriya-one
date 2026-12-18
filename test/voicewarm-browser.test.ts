@@ -133,13 +133,13 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-test('setup, Voice: "Stop when I stop talking" is off; Save and continue downloads and warms the models with a progress bar, then the last step', { skip, timeout: 600_000 }, async () => {
+test('setup, Voice: "Hands-free: send automatically when I stop talking" is off; Save and continue downloads and warms the models with a progress bar, then the last step', { skip, timeout: 600_000 }, async () => {
   await page.goto(`${BASE}/setup`);
   await page.waitForSelector('.card h2'); // the page has drawn (and saved its step) before ours goes in
   await page.evaluate(() => sessionStorage.setItem('kriya-one-step', '3'));
   await page.reload();
   await page.waitForSelector('input[name="voice-mode"][value="browser"]:checked', { state: 'attached' }).catch(async (e) => { console.error((await page.textContent('body'))?.slice(0, 800)); throw e; });
-  const autoStop = page.locator('label.choice', { hasText: 'Stop when I stop talking' }).locator('input[type=checkbox]');
+  const autoStop = page.locator('label.choice', { hasText: 'Hands-free: send automatically when I stop talking' }).locator('input[type=checkbox]');
   assert.equal(await autoStop.isChecked(), false, 'off for a new install (U2)');
   const t0 = Date.now();
   await page.click('button[type=submit]:has-text("Save and continue")');
