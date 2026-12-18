@@ -41,6 +41,21 @@ async function comeBack($m) {
   say($m, 'Kriya has not come back yet. Check that the computer it runs on is on, then load this page again.', 'err');
 }
 
+/** NAT-UPDBACKUP1: after "Roll back": wait until Kriya answers as that version (it first lets a reply finish), then reload. */
+async function comeBackAs($m, version) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 600_000) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const hz = await (await fetch('/healthz', { cache: 'no-store' })).json();
+      if (hz?.version === version) return location.reload();
+    } catch {
+      // restarting
+    }
+  }
+  say($m, `Kriya has not come back as ${version} yet. Its log of the rollback: logs/rollback.log in its folder.`, 'err');
+}
+
 /** NAT-LNX3 F3: how Kriya One updates on Linux (no in-place update there). */
 const PACKAGE_HOW_START = 'On Linux, Kriya One updates with its package: install the new .deb, or download the new AppImage, from ';
 const PACKAGE_HOW_END = '. Your chats, settings and files stay.';
@@ -160,6 +175,26 @@ export function systemCard() {
     }
   }) }, 'Go back to the previous version');
 
+  // NAT-UPDBACKUP1: every native install (Linux too, the Mac and Windows apps): back to the version before the last
+  // update, its app AND the light backup of the data taken just before it (server/nativeupdater.ts rollback-previous).
+  const $rollbackPrev = h('button', { type: 'button', name: 'rollback-previous', onclick: () => busy($rollbackPrev, async () => {
+    const prev = up?.previous;
+    if (!prev) return;
+    const ok = await confirm({
+      title: `Roll back to Kriya One ${prev.version}?`,
+      message: `Kriya goes back to ${prev.version}, and your memory, skills, settings, automations, approvals and chats go back to how they were just before the update (${when(prev.at)}). What changed since is set aside in the backup folder, not deleted. Canvases, workspaces and files are not touched. Kriya restarts when no reply is running.`,
+      ok: 'Roll back',
+    });
+    if (!ok) return;
+    try {
+      const r = await api('/api/one/update/rollback-previous', {});
+      say($m, `Rolling back to ${r.version ?? prev.version}: Kriya restarts when no reply is running. This page comes back by itself.`, 'ok');
+      await comeBackAs($m, r.version ?? prev.version);
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Roll back');
+
   function result() {
     // Kriya Native: the updater's last check (server/nativeupdater.ts); a source checkout: the version check's.
     const c = native() ? up?.lastCheck : v.last;
@@ -217,7 +252,11 @@ export function systemCard() {
         : packaged()
           ? h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'package' }, PACKAGE_HOW_START, h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, 'the download page'), PACKAGE_HOW_END)
           : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
-      !$app && native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
+      up?.previous
+        ? h('div', { class: 'row', 'data-key': 'rollback-previous-row', 'data-previous': up.previous.version },
+          Object.assign($rollbackPrev, { textContent: `Roll back to ${up.previous.version}` }),
+          h('span', { class: 'muted small' }, `With your data as it was before the update (${when(up.previous.at)}).`))
+        : !$app && native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
     ]);
   }
   // At first, and when the page asks for a repaint: the version again, drawn only if something changed.
@@ -225,7 +264,7 @@ export function systemCard() {
     try {
       const r = await api('/api/one/version');
       r.health = await fetch('/healthz', { cache: 'no-store' }).then((x) => x.json(), () => null);
-      const u = r.selfUpdateSupported ? await api('/api/one/update/status').catch(() => null) : null;
+      const u = r.selfUpdateSupported || r.runtime === 'native' ? await api('/api/one/update/status').catch(() => null) : null;
       if (JSON.stringify([r, u]) === shown) return;
       v = r;
       up = u;
