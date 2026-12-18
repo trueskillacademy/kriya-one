@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import {
+  CALIBRATE_MS_DEFAULT,
+  HandsFreeDetector,
+  PAUSE_SEC_DEFAULT,
+  PAUSE_SEC_MAX,
+  PAUSE_SEC_MIN,
+  clampPauseSec,
+  migrateHandsFreeSetting,
+} from '../web/handsfree.js';
+
+// NAT-HANDSFREE1: local silence-based hands-free detection (reusing VadGate + dbfs + calibrateMicDb from
+// web/browservoicelib.js), background-noise auto-calibration, TTS mute guard, and legacy VAD settings migration.
+
+const SR = 16000;
+const FRAME = 512; // 32 ms at 16 kHz
+
+/** Deterministic pseudo-noise frame at peak amplitude `amp`. */
+function noiseFrame(amp: number, seed = 1): Float32Array {
+  const out = new Float32Array(FRAME);
+  let x = (seed * 1103515245 + 12345) >>> 0;
+  for (let i = 0; i < FRAME; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    out[i] = ((x / 0xffffffff) * 2 - 1) * amp;
+  }
+  return out;
+}
+
+/** Deterministic speech-like sine+harmonic frame at amplitude `amp`. */
+function speechFrame(amp: number, idx = 0): Float32Array {
+  const out = new Float32Array(FRAME);
+  for (let i = 0; i < FRAME; i++) {
+    const t = (idx * FRAME + i) / SR;
+    out[i] = amp * (0.7 * Math.sin(2 * Math.PI * 220 * t) + 0.3 * Math.sin(2 * Math.PI * 660 * t));
+  }
+  return out;
+}
+
+function feedMs(det: any, ms: number, makeFrame: (i: number) => Float32Array) {
+  const n = Math.ceil(ms / 32);
+  for (let i = 0; i < n; i++) det.feed(makeFrame(i), SR);
+}
+
+describe('NAT-HANDSFREE1: HandsFreeDetector with synthetic audio streams', () => {
+  test('calibrates background noise for ~1.5 s then enters listening; noise alone produces zero sends', () => {
+    const events: string[] = [];
+    let calibrated: any = null;
+    const det = new HandsFreeDetector({
+      pauseSec: 1.0,
+      calibrateMs: 1500,
+      onCalibrated: (info: any) => {
+        calibrated = info;
+        events.push('calibrated');
+      },
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+    });
+
+    assert.equal(det.state, 'calibrating');
+    // Feed 1.6 s of steady fan/AC room noise (~ -48 dBFS)
+    feedMs(det, 1600, (i) => noiseFrame(0.005, i + 1));
+    assert.equal(det.state, 'listening');
+    assert.ok(calibrated, 'onCalibrated fired');
+    assert.ok(calibrated.thresholdDb > calibrated.noiseFloorDb, `threshold ${calibrated.thresholdDb} > floor ${calibrated.noiseFloorDb}`);
+    assert.deepEqual(events, ['calibrated']);
+
+    // Feed 5 more seconds of background noise: no start, no send
+    feedMs(det, 5000, (i) => noiseFrame(0.005, i + 200));
+    assert.deepEqual(events, ['calibrated']);
+  });
+
+  test('speech then silence produces exactly one start and one send (and no repeat sends)', () => {
+    const events: string[] = [];
+    const det = new HandsFreeDetector({
+      pauseSec: 1.0,
+      calibrateMs: 1200,
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+    });
+
+    // Calibrate on quiet room noise
+    feedMs(det, 1300, (i) => noiseFrame(0.004, i + 1));
+    assert.equal(det.state, 'listening');
+
+    // Speak for 0.8 s
+    feedMs(det, 800, (i) => speechFrame(0.18, i));
+    assert.deepEqual(events, ['start']);
+
+    // Silence for 0.5 s: still below pauseSec (1.0 s), no send yet
+    feedMs(det, 500, (i) => noiseFrame(0.004, i + 50));
+    assert.deepEqual(events, ['start']);
+
+    // Silence for another 0.7 s (total 1.2 s > 1.0 s): exactly one send
+    feedMs(det, 700, (i) => noiseFrame(0.004, i + 100));
+    assert.deepEqual(events, ['start', 'end']);
+
+    // Continued silence for 3 s: must not send again
+    feedMs(det, 3000, (i) => noiseFrame(0.004, i + 200));
+    assert.deepEqual(events, ['start', 'end']);
+  });
+
+  test('pause length in seconds controls silence wait (0.8 s vs 2.0 s)', () => {
+    const events: string[] = [];
+    const det = new HandsFreeDetector({
+      pauseSec: 2.0,
+      calibrateMs: 1000,
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+    });
+
+    feedMs(det, 1100, (i) => noiseFrame(0.003, i + 1));
+    feedMs(det, 600, (i) => speechFrame(0.2, i));
+    assert.deepEqual(events, ['start']);
+
+    // 1.2 s of silence is not enough for pauseSec = 2.0 s
+    feedMs(det, 1200, (i) => noiseFrame(0.003, i + 50));
+    assert.deepEqual(events, ['start']);
+
+    // Another 1.0 s of silence (total 2.2 s) triggers send
+    feedMs(det, 1000, (i) => noiseFrame(0.003, i + 150));
+    assert.deepEqual(events, ['start', 'end']);
+  });
+
+  test('TTS playing mutes detection: loud playback produces zero starts and zero sends', () => {
+    const events: string[] = [];
+    const det = new HandsFreeDetector({
+      pauseSec: 0.8,
+      calibrateMs: 1000,
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+    });
+
+    feedMs(det, 1100, (i) => noiseFrame(0.003, i + 1));
+    assert.equal(det.state, 'listening');
+
+    // Kriya's own TTS starts playing
+    det.setTtsPlaying(true);
+    feedMs(det, 1000, (i) => speechFrame(0.3, i));
+    feedMs(det, 1200, (i) => noiseFrame(0.003, i + 100));
+    assert.deepEqual(events, [], 'no start or send while TTS is playing');
+
+    // TTS stops; after brief echo guard (~300 ms), user speech works again
+    det.setTtsPlaying(false);
+    feedMs(det, 350, (i) => noiseFrame(0.003, i + 200));
+    feedMs(det, 700, (i) => speechFrame(0.2, i));
+    feedMs(det, 1000, (i) => noiseFrame(0.003, i + 300));
+    assert.deepEqual(events, ['start', 'end']);
+  });
+
+  test('recalibrate() re-measures room noise and raises threshold for a noisier room', () => {
+    let lastInfo: any = null;
+    const events: string[] = [];
+    const det = new HandsFreeDetector({
+      pauseSec: 0.8,
+      calibrateMs: 1000,
+      onCalibrated: (info: any) => (lastInfo = info),
+      onStart: () => events.push('start'),
+      onEnd: () => events.push('end'),
+    });
+
+    // Quiet room first
+    feedMs(det, 1100, (i) => noiseFrame(0.002, i + 1));
+    const quietThreshold = lastInfo.thresholdDb;
+
+    // Fan turns on (louder background noise) -> re-calibrate
+    det.recalibrate();
+    assert.equal(det.state, 'calibrating');
+    feedMs(det, 1100, (i) => noiseFrame(0.02, i + 50));
+    assert.equal(det.state, 'listening');
+    assert.ok(lastInfo.thresholdDb > quietThreshold, `louder room threshold ${lastInfo.thresholdDb} > quiet ${quietThreshold}`);
+
+    // Fan noise does not trigger send after recalibration
+    feedMs(det, 2000, (i) => noiseFrame(0.02, i + 200));
+    assert.deepEqual(events, []);
+  });
+});
+
+describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
+  test('clampPauseSec enforces 0.8–3.0 s range and defaults to 1.2 s', () => {
+    assert.equal(PAUSE_SEC_MIN, 0.8);
+    assert.equal(PAUSE_SEC_MAX, 3.0);
+    assert.equal(PAUSE_SEC_DEFAULT, 1.2);
+    assert.equal(CALIBRATE_MS_DEFAULT, 1500);
+    assert.equal(clampPauseSec(undefined), 1.2);
+    assert.equal(clampPauseSec('bad'), 1.2);
+    assert.equal(clampPauseSec(0.2), 0.8);
+    assert.equal(clampPauseSec(5.5), 3.0);
+    assert.equal(clampPauseSec(1.6), 1.6);
+  });
+
+  test('migrateHandsFreeSetting maps legacy VAD / handsFree settings to the new hands-free toggle', () => {
+    // Explicit new key always wins
+    assert.equal(migrateHandsFreeSetting({ savedNew: '1', savedLegacy: '0', serverStatus: { browser: { autoStop: false } } }), true);
+    assert.equal(migrateHandsFreeSetting({ savedNew: '0', savedLegacy: '1', serverStatus: { browser: { autoStop: true } } }), false);
+    // Legacy browser localStorage upa.handsFree maps directly
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: '1', serverStatus: null }), true);
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: '0', serverStatus: { browser: { autoStop: true } } }), false);
+    // Legacy server/browser/native autoStop or handsFree maps when no localStorage choice exists
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { browser: { autoStop: true } } }), true);
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { native: { autoStop: true } } }), true);
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { browser: { handsFree: true } } }), true);
+    assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { engine: 'servers' } }), false);
+  });
+});

@@ -190,7 +190,7 @@ export function browserPanel({ S, h, flat = false }) {
       tts: [cards('tts', TTS_MODELS, 'tts'), voices.length > 1 ? h('label', { 'data-key': 'bv-voice' }, 'Voice', $voice) : null],
       device: [h('label', { 'data-key': 'bv-device' }, 'Where the models run', $device)],
       listen: [
-        check('autoStop', 'Stop when I stop talking', 'a pause of about a second sends what you said (the VAD), no second press'),
+        check('autoStop', 'Hands-free: send automatically when I stop talking', 'a short pause sends what you said automatically, no second press'),
         check('handsFree', 'Listen for my voice', 'hands-free: no button at all, talk any time (each browser can turn it off in the voice menu)'),
         micBox.el,
       ],
@@ -606,7 +606,7 @@ export function nativePanel({ S, h, api, group = null }) {
       h('details', { class: 'auto-care', 'data-auto-care': '', 'data-adv': '', 'data-key': 'nv-auto-care' }, h('summary', {}, h('b', {}, 'Automatic care'), h('span', { class: 'muted small' }, ' · speech engine, acceleration and sleep: Kriya picks them for this computer')), h('div', { class: 'auto-care-body' }, ...kids));
     const $engineGrid = h('div', { class: 'grid2', 'data-key': 'nv-engine-grid' }, h('label', {}, 'Engine backend', $backend), h('label', {}, 'Acceleration', $ep));
     const $modelsGrid = h('div', { class: 'grid2', 'data-key': 'nv-models-grid' }, h('label', {}, 'Speech-to-text model', $asr), h('label', {}, 'Speech (TTS) model', $tts));
-    const $autoStop = check('autoStop', 'Stop when I stop talking', 'light mic VAD ends a take automatically after a pause');
+    const $autoStop = check('autoStop', 'Hands-free: send automatically when I stop talking', 'ends a take automatically after you pause');
     const $handsFree = check('handsFree', 'Listen for my voice', 'hands-free wake without pressing the mic button');
     patch(
       $root,

@@ -8,10 +8,12 @@
 
 import * as browser from './browservoice.js';
 import { playListening } from './cue.js';
+import { CALIBRATE_MS_DEFAULT, DEFAULT_THRESHOLD_DB, HandsFreeDetector } from './handsfree.js';
 import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
 import { tagVoice, voiceProblem } from './voiceerror.js';
+import { handsFreeAutoSend, handsFreePauseSec, onVoicePrefs } from './voiceprefs.js';
 import { asrLoadingText, asrReady, heavyAsrNow, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from './voicestatus.js';
 
 // progress: 0…1 while the final recording uploads, else null. warn: '2 minutes left' near the end of a long take.
@@ -70,12 +72,14 @@ export const micAvailable = () => window.isSecureContext && !!navigator.mediaDev
 
 let httpsUrl = null;
 let statusAsked = null;
+let lastStatus = null; // last /api/voice/status payload (for hands-free migration)
 let servers = null; // {asr: {label, machine}, tts: …}: the voice servers, named when one fails (0.4.9 R10b)
 let voiceEngine = 'servers'; // 'native' | 'browser' | 'servers' (from /api/voice/status)
 /** The voice servers and their machines, as the last /api/voice/status said (web/voicefailed.js names them too). */
 export const voiceServers = () => servers;
 export const currentVoiceEngine = () => voiceEngine;
 function applyStatus(j) {
+  lastStatus = j;
   browser.configure(j);
   servers = j?.servers && typeof j.servers === 'object' ? j.servers : null;
   if (typeof j?.engine === 'string' && j.engine) voiceEngine = j.engine;
@@ -469,9 +473,17 @@ export async function startListening(target, hint) {
     // Hands-free: what was said just before the VAD started the take (the listener's last half second) comes first.
     if (rec.preroll?.rate === rec.rate) for (const c of rec.preroll.chunks) capture(c);
     rec.preroll = null;
-    // In this browser, the VAD ends the take after a pause (Settings → Voice: "Stop when I stop talking").
-    if (browser.vadEnabled() && browser.vadCfg()?.autoStop === true) {
-      rec.vad = browser.createVad({ onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause') });
+    // NAT-HANDSFREE1: local silence-based auto-send works for ALL voice modes (browser, native, servers).
+    // Detection runs locally on the mic stream; only the finished utterance goes to the ASR server / engine.
+    if (listen.on || handsFreeAutoSend(lastStatus)) {
+      const thresh = listen.thresholdDb ?? micMinDb() ?? DEFAULT_THRESHOLD_DB;
+      rec.vad = new HandsFreeDetector({
+        pauseSec: handsFreePauseSec(),
+        initialThresholdDb: thresh,
+        skipCalibration: true,
+        onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause'),
+      });
+      rec.vad.setTtsPlaying(speaking);
     }
     rec.an = rec.ctx.createAnalyser();
     rec.an.fftSize = 512;
@@ -656,19 +668,43 @@ function fallbackNotice() {
   rec.hideT = setTimeout(() => voice.state === 'idle' && set({ target: null, live: '', status: '', hint: '' }), 5000);
 }
 
-// ---- hands-free listening (voice in this browser) ----
-// The mic stays open and the VAD listens while nothing else is going on; when you start talking, a take starts by
-// itself (with the half second before it, so the first word isn't cut), and the pause after you finish sends it. Never
-// while a reply is spoken (it would hear itself), nor during a take, nor on a panel that isn't on screen.
-const listen = { on: false, start: null, src: null, node: null, vad: null, ring: [], ringN: 0 };
+// ---- hands-free listening (NAT-HANDSFREE1: ALL voice modes — browser, native, servers) ----
+// The mic stays open and our local HandsFreeDetector calibrates background noise for ~1.5 s, then listens while
+// nothing else is going on. When you start talking, a take starts by itself (with the half second before it, so the
+// first word isn't cut), and the silence pause sends ONLY the finished utterance. Detection is muted while Kriya's
+// own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
+const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0 };
+const hfListeners = new Set();
+const emitHf = () => {
+  const snap = handsFreeState();
+  hfListeners.forEach((f) => f(snap));
+};
+export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb });
+export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(f));
 const PREROLL_S = 0.6;
 export const handsFree = () => listen.on;
+
+/** Re-calibrate room background noise for 1–2 s, then resume listening. */
+export function recalibrateHandsFree() {
+  if (!listen.on || !listen.vad) return false;
+  listen.phase = 'calibrating';
+  listen.vad.recalibrate();
+  emitHf();
+  return true;
+}
+
 /** Turn hands-free listening on (start: what a take is, e.g. talking to the assistant) or off. */
-export async function setHandsFree(on, start) {
-  if (!on || !browser.vadEnabled() || !micAvailable()) return void stopHandsFree();
+export async function setHandsFree(on, start, { calibrate = true } = {}) {
+  if (!on || !micAvailable()) return void stopHandsFree();
   listen.start = start;
-  if (listen.on) return;
+  if (listen.on) {
+    if (calibrate && listen.vad) recalibrateHandsFree();
+    return;
+  }
   listen.on = true;
+  const doCalibrate = calibrate || listen.thresholdDb === null;
+  listen.phase = doCalibrate ? 'calibrating' : 'listening';
+  emitHf();
   try {
     if (!rec.stream || !rec.stream.active) rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     if (!rec.ctx || rec.ctx.state === 'closed') {
@@ -678,16 +714,25 @@ export async function setHandsFree(on, start) {
     await rec.ctx.resume();
     if (!listen.on) return;
     const rate = rec.ctx.sampleRate;
-    // Settings → Voice & speech → "Minimum mic level to start listening" (this browser's, off by default): low
-    // background noise the VAD takes for speech doesn't start a take. A change there applies here at once.
-    listen.vad = browser.createVad({
-      minDb: micMinDb(),
+    listen.vad = new HandsFreeDetector({
+      pauseSec: handsFreePauseSec(),
+      calibrateMs: CALIBRATE_MS_DEFAULT,
+      initialThresholdDb: listen.thresholdDb ?? micMinDb() ?? DEFAULT_THRESHOLD_DB,
+      skipCalibration: !doCalibrate,
+      onCalibrated: (info) => {
+        if (!listen.on) return;
+        listen.thresholdDb = info.thresholdDb;
+        listen.noiseFloorDb = info.noiseFloorDb;
+        listen.phase = 'listening';
+        emitHf();
+      },
       onStart: () => {
         if (!listen.on || voice.state !== 'idle' || speaking || !panelShown()) return;
         rec.preroll = { rate, chunks: listen.ring.slice() };
         listen.start?.();
       },
     });
+    listen.vad.setTtsPlaying(speaking);
     listen.src = rec.ctx.createMediaStreamSource(rec.stream);
     listen.node = new AudioWorkletNode(rec.ctx, 'rec');
     listen.node.port.onmessage = (e) => {
@@ -696,10 +741,10 @@ export async function setHandsFree(on, start) {
       listen.ringN += c.length;
       while (listen.ringN - listen.ring[0].length > PREROLL_S * rate) listen.ringN -= listen.ring.shift().length;
       if (voice.state !== 'idle' || speaking) {
-        if (listen.vad.speaking) listen.vad.reset();
+        if (listen.vad?.speaking) listen.vad.reset();
         return;
       }
-      listen.vad.feed(c, rate);
+      listen.vad?.feed(c, rate);
     };
     listen.src.connect(listen.node);
   } catch (e) {
@@ -707,9 +752,21 @@ export async function setHandsFree(on, start) {
     flash('Hands-free needs the microphone', e.message || e.name, 5000);
   }
 }
-onMicMinDb((db) => listen.vad?.setMinDb(db));
+onMicMinDb((db) => {
+  if (db !== null) listen.thresholdDb = db;
+  listen.vad?.setMinDb(db);
+  rec.vad?.setMinDb(db);
+});
+onVoicePrefs((k, v) => {
+  if (k === 'handsFreePauseSec') {
+    listen.vad?.setPauseSec(v);
+    rec.vad?.setPauseSec(v);
+  }
+});
 function stopHandsFree() {
+  const was = listen.on || listen.phase !== 'off';
   listen.on = false;
+  listen.phase = 'off';
   listen.vad?.close();
   try {
     listen.src?.disconnect();
@@ -718,6 +775,7 @@ function stopHandsFree() {
     /* gone */
   }
   Object.assign(listen, { src: null, node: null, vad: null, ring: [], ringN: 0 });
+  if (was) emitHf();
 }
 
 /** Whether this panel holds the mic (recording, or kept warm after a take). */
@@ -757,6 +815,8 @@ export const onSpeaking = (f) => (speakingListeners.add(f), () => speakingListen
 function setSpeaking(on) {
   if (speaking === on) return;
   speaking = on;
+  listen.vad?.setTtsPlaying(on);
+  rec.vad?.setTtsPlaying(on);
   speakingListeners.forEach((f) => f(on));
 }
 

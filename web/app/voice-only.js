@@ -6,12 +6,12 @@
 // it opens again when the panel was left in it (web/voiceprefs.js). The screen stays awake while it is open and for 5
 // minutes after the last thing that happened (web/app/wake.js).
 import { icon } from '/ui/icons.js';
-import { isSpeaking, onSpeaking, onVoice, repeatSpoken, stopSpeaking, voice } from '/ui/voice.js';
+import { handsFree, handsFreeState, isSpeaking, onHandsFree, onSpeaking, onVoice, recalibrateHandsFree, repeatSpoken, setHandsFree, stopSpeaking, voice } from '/ui/voice.js';
 import { buttonLabel, cancellable, lastExchange, phaseHint, phaseLine, phaseOf, swipeCancels, tapAction } from '/ui/voiceonlylib.js';
-import { saveVoiceOnly, voiceOnlySaved } from '/ui/voiceprefs.js';
+import { handsFreeAutoSend, saveVoiceOnly, setVoiceOnlyMode, voiceOnlyMode, voiceOnlySaved } from '/ui/voiceprefs.js';
 import { h, toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
-import { voiceActions } from '/ui/app/talk.js';
+import { talkToAssistant, voiceActions } from '/ui/app/talk.js';
 import { VOICE_ONLY_LINGER_MS, wake } from '/ui/app/wake.js';
 
 const FAILED = /^(Not sent|Heard nothing|Too short)/;
@@ -21,18 +21,51 @@ let $root = null;
 let els = null;
 let tick = null;
 let opener = null; // the control that opened it: the focus goes back there
-let shown = { phase: '', line: '', hint: '', said: '', heard: '', label: '' };
+let shown = { phase: '', line: '', hint: '', said: '', heard: '', label: '', mode: '', cal: false };
+let vomMode = voiceOnlyMode(); // 'tap' | 'hands-free'
+
+function applyVomMode(next, { startSession = true } = {}) {
+  vomMode = setVoiceOnlyMode(next);
+  syncModeTabs();
+  if (!S.voiceOnly) return;
+  if (vomMode === 'hands-free') {
+    // Independent of any other setting: choosing Hands-free shows the calibration pop-up then starts listening.
+    if (startSession) void setHandsFree(true, talkToAssistant, { calibrate: true });
+  } else {
+    // Tap to talk: stop hands-free unless the user turned on global hands-free outside voice-only mode.
+    if (!handsFreeAutoSend() && handsFree()) void setHandsFree(false);
+  }
+  render();
+}
+
+function syncModeTabs() {
+  if (!els?.modes) return;
+  for (const b of els.modes.querySelectorAll('[data-vom-mode]')) {
+    const on = b.dataset.vomMode === vomMode;
+    b.setAttribute('aria-selected', String(on));
+    b.classList.toggle('on', on);
+    b.tabIndex = on ? 0 : -1;
+  }
+  if (els.recal) els.recal.hidden = vomMode !== 'hands-free';
+}
 
 function build() {
   const big = h('button', { type: 'button', class: 'vom-big', 'data-phase': 'ready', onclick: tapped },
     h('span', { class: 'vom-ring', 'aria-hidden': 'true' }), h('span', { class: 'vom-glyph', 'aria-hidden': 'true' }, icon('mic')));
   const cancel = h('button', { type: 'button', class: 'vom-cancel', 'aria-label': 'Cancel', title: 'Cancel (or swipe down or sideways)', hidden: true, onclick: cancelled }, icon('x'), h('span', {}, 'Cancel'));
   const repeat = h('button', { type: 'button', class: 'vom-repeat ghost', onclick: () => (wake.poke(VOICE_ONLY_LINGER_MS), isSpeaking() ? stopSpeaking() : repeatSpoken() || toast('Nothing to repeat yet', 1800)) }, icon('rotate-ccw'), h('span', {}, 'Repeat'));
+  const recal = h('button', { type: 'button', class: 'vom-recal ghost', 'data-vom-recalibrate': '', hidden: vomMode !== 'hands-free', onclick: () => (wake.poke(VOICE_ONLY_LINGER_MS), recalibrateHandsFree() || void setHandsFree(true, talkToAssistant, { calibrate: true })) }, icon('refresh-cw'), h('span', {}, 'Re-calibrate'));
   const exit = h('button', { type: 'button', class: 'vom-exit', 'aria-label': 'Back to the full panel', onclick: () => setVoiceOnly(false) }, icon('panel-top'), h('span', {}, 'Full panel'));
+  const modes = h('div', { class: 'vom-modes', role: 'tablist', 'aria-label': 'Voice mode' },
+    h('button', { type: 'button', role: 'tab', class: 'vom-mode', 'data-vom-mode': 'hands-free', 'aria-selected': String(vomMode === 'hands-free'), onclick: () => applyVomMode('hands-free') }, 'Hands-free'),
+    h('button', { type: 'button', role: 'tab', class: 'vom-mode', 'data-vom-mode': 'tap', 'aria-selected': String(vomMode === 'tap'), onclick: () => applyVomMode('tap') }, 'Tap to talk'),
+  );
   els = {
     big,
     cancel,
     repeat,
+    recal,
+    modes,
     name: h('span', { class: 'vom-name' }),
     line: h('div', { class: 'vom-line', 'aria-hidden': 'true' }),
     hint: h('div', { class: 'vom-hint', 'aria-hidden': 'true' }),
@@ -42,9 +75,11 @@ function build() {
   };
   $root = h('section', { id: 'voice-only', class: 'voice-only', role: 'region', 'aria-label': 'Voice-only mode', hidden: true },
     h('div', { class: 'vom-top' }, h('span', { class: 'vom-who' }, icon('audio-lines'), els.name), exit),
+    modes,
     h('div', { class: 'vom-centre' }, big, els.line, els.hint, els.live, cancel),
     h('div', { class: 'vom-exchange', tabindex: '0', 'aria-label': 'The last exchange' }, els.heard, els.said),
-    h('div', { class: 'vom-actions' }, repeat));
+    h('div', { class: 'vom-actions' }, repeat, recal));
+  syncModeTabs();
   swipes($root.querySelector('.vom-centre'));
   document.body.append($root);
 }
@@ -56,11 +91,14 @@ function phaseNow() {
 function render() {
   if (!$root || $root.hidden) return;
   const phase = phaseNow();
+  const calibrating = vomMode === 'hands-free' && handsFreeState().phase === 'calibrating';
   const secs = phase === 'listening' ? (performance.now() - voice.startedAt) / 1000 : 0;
   // The recorder's own words while it has them ("Sent to the assistant", "Cancelled, nothing sent"), else the phase's.
-  const hint = phase !== 'listening' && voice.status && !/^Sending|^Finishing|^Transcribing|^Finalizing/.test(voice.status) ? voice.status : phaseHint(phase);
+  const hint = phase !== 'listening' && !calibrating && voice.status && !/^Sending|^Finishing|^Transcribing|^Finalizing/.test(voice.status)
+    ? voice.status
+    : phaseHint(phase, { mode: vomMode, calibrating });
   const { said, heard } = lastExchange(S.chat);
-  const now = { phase, line: phaseLine(phase, secs), hint, said, heard, label: buttonLabel(phase), name: S.brand?.name || 'Assistant' };
+  const now = { phase, line: phaseLine(phase, secs, { calibrating }), hint, said, heard, label: buttonLabel(phase), name: S.brand?.name || 'Assistant', mode: vomMode, cal: calibrating };
   if (now.phase !== shown.phase) {
     els.big.dataset.phase = phase;
     $root.dataset.phase = phase;
@@ -146,7 +184,10 @@ export function setVoiceOnly(on, { save = true } = {}) {
   syncToggle();
   if (on) {
     opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-    shown = { phase: '', line: '', hint: '', said: '', heard: '', label: '' };
+    shown = { phase: '', line: '', hint: '', said: '', heard: '', label: '', mode: '', cal: false };
+    vomMode = voiceOnlyMode();
+    syncModeTabs();
+    if (vomMode === 'hands-free') void setHandsFree(true, talkToAssistant, { calibrate: true });
     render();
     tick = setInterval(render, 250);
     wake.poke(VOICE_ONLY_LINGER_MS);
@@ -154,6 +195,7 @@ export function setVoiceOnly(on, { save = true } = {}) {
   } else {
     clearInterval(tick);
     tick = null;
+    if (!handsFreeAutoSend() && handsFree()) void setHandsFree(false);
     const back = opener && opener.isConnected && !opener.closest('[inert]') ? opener : document.getElementById('btn-voice-only')?.checkVisibility?.() ? document.getElementById('btn-voice-only') : document.getElementById('btn-mic');
     back?.focus({ preventScroll: true });
   }
@@ -174,6 +216,7 @@ if ($btn) {
 export function wireVoiceOnly() {
   onVoice(() => S.voiceOnly && render());
   onSpeaking(() => S.voiceOnly && render());
+  onHandsFree(() => S.voiceOnly && render());
   if (voiceOnlySaved()) setVoiceOnly(true, { save: false });
   syncToggle();
 }
