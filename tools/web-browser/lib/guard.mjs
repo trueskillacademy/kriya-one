@@ -46,11 +46,12 @@ async function setup(p) {
       await b.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 5000, sid).catch(() => {});
       if (t.type === 'page') {
         // Passive audio tracker (zero overhead while sound is off) so tab-level CDP capture can tap AudioContexts
-        // and media elements created before browser_audio({on:true}) is called.
+        // and media elements created before browser_audio({on:true}) is called. Sent without waiting for the answers:
+        // one session's commands run in order, so it is in place before the tab resumes, and a pop-up isn't held
+        // for the round trips (or, by an evaluate in a tab that waits for the debugger, until its timeout).
         const tracker = audioTrackerScript();
-        await b.send('Page.enable', {}, 5000, sid).catch(() => {});
-        await b.send('Page.addScriptToEvaluateOnNewDocument', { source: tracker, runImmediately: true }, 5000, sid).catch(() => {});
-        await b.send('Runtime.evaluate', { expression: tracker }, 5000, sid).catch(() => {});
+        b.send('Page.addScriptToEvaluateOnNewDocument', { source: tracker, runImmediately: !waitingForDebugger }, 5000, sid).catch(() => {});
+        if (!waitingForDebugger) b.send('Runtime.evaluate', { expression: tracker }, 5000, sid).catch(() => {});
       }
       if (audio && t.type === 'page') await routeAudio(t.targetId).catch(() => {});
       // A tab that was there before the guard (the first tab, restored ones) took its identity at load: on a fresh
