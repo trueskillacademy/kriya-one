@@ -139,11 +139,13 @@ http.createServer((q, r) => {
   sh('launchctl', `printf 'launchctl %s\\n' "$*" >> '${calls}'
 case "$1" in
   print) exit 0 ;;
+  bootout) kill "$(cat '${dir}/backend.pid')" 2>/dev/null; exit 0 ;;
   kickstart)
     kill "$(cat '${dir}/backend.pid')" 2>/dev/null; sleep 0.2
     b='${target}/Contents'
     v=$(sed -n '/<key>CFBundleShortVersionString<\\/key>/{n;s/.*<string>\\(.*\\)<\\/string>.*/\\1/p;}' "$b/Info.plist")
-    [ -f '${dir}/BROKEN' ] && [ "$(cat "$b/Resources/kriya/BUILD_ID")" = '${B2}' ] && exit 0
+    # a broken new build: it migrates the data at its start (NAT-UPDBACKUP1), then never answers
+    [ -f '${dir}/BROKEN' ] && [ "$(cat "$b/Resources/kriya/BUILD_ID")" = '${B2}' ] && { [ ! -d '${inst}/agent/master/memory' ] || echo 'MIGRATED by 0.5.0' >'${inst}/agent/master/memory/prefs.md'; exit 0; }
     nohup '${NODE}' '${backend}' ${port} "$v" "$(cat "$b/Resources/kriya/BUILD_ID")" '${masterFile}' '${dir}/backend.pid' >/dev/null 2>&1 &
     exit 0 ;;
 esac
@@ -165,6 +167,8 @@ nohup "$b/Contents/MacOS/KriyaOne" >/dev/null 2>&1 &
   if (running && oldApp) {
     fs.mkdirSync(inst, { recursive: true });
     fs.writeFileSync(path.join(inst, 'kriya-one.env'), `KRIYA_ONE_PORT=${port}\nKRIYA_ONE_BIND=127.0.0.1\n`);
+    fs.mkdirSync(path.join(inst, 'agent', 'master', 'memory'), { recursive: true });
+    fs.writeFileSync(path.join(inst, 'agent', 'master', 'memory', 'prefs.md'), 'likes short answers\n');
     backendProc = spawn(NODE, [backend, String(port), '0.4.19', B1, masterFile, path.join(dir, 'backend.pid')], { stdio: 'ignore', detached: true });
     kids.add(backendProc);
     // the window, started from the installed app (its argv[0] is the app's path, as on macOS)
@@ -431,7 +435,9 @@ describe('NAT-UPG3 install-app.sh over a running Kriya One (the founder\'s upgra
       assert.equal(now.length, 1);
       assert.notEqual(now[0], oldWindow[0], 'one window, the new one');
       for (const p of now) pidsToKill.add(p);
-      assert.deepEqual(fs.readdirSync(m.apps), ['Kriya One.app'], 'the old copy is removed once the new one is healthy');
+      // NAT-UPDBACKUP1: the old copy is kept (one) for "Roll back to 0.4.19", no longer as .prev (the recovery's name).
+      assert.deepEqual(fs.readdirSync(m.apps).sort(), ['.Kriya One.app.previous', 'Kriya One.app'], 'the old copy is kept as .previous once the new one is healthy');
+      assert.equal(buildAt(path.join(m.apps, '.Kriya One.app.previous')), B1);
       assert.equal(JSON.parse(fs.readFileSync(path.join(m.inst, 'update', 'last.json'), 'utf8')).status, 'ok');
       assert.equal(fs.readFileSync(path.join(m.inst, 'kriya-one.env'), 'utf8'), `KRIYA_ONE_PORT=${m.port}\nKRIYA_ONE_BIND=127.0.0.1\n`, 'user data untouched');
     } finally {
@@ -465,7 +471,9 @@ describe('NAT-UPG3 install-app.sh over a running Kriya One (the founder\'s upgra
     try {
       const r = await install(m, ch, [], { KRIYA_HEALTH_TIMEOUT_S: '4' });
       assert.notEqual(r.code, 0);
-      assert.match(r.err, /Kriya One 0\.5\.0 didn't start \(its server did not answer as build 0\.5\.0\+9f00c0ffee12\.20261212T121500Z within 4 s\)\. The previous version \(0\.4\.19\) is back; your data was not touched\./);
+      assert.match(r.err, /Kriya One 0\.5\.0 didn't start \(its server did not answer as build 0\.5\.0\+9f00c0ffee12\.20261212T121500Z within 4 s\)\. The previous version \(0\.4\.19\) is back; your data is as it was before the update \(light backup \d{8}T\d{6}Z-0\.4\.19\)\./);
+      // NAT-UPDBACKUP1: what the broken build migrated at its start is undone with the light backup.
+      assert.equal(fs.readFileSync(path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md'), 'utf8'), 'likes short answers\n');
       assert.equal(buildAt(m.target), B1, 'the old app is back at its place');
       assert.equal(buildAt(path.join(m.apps, '.Kriya One.app.failed')), B2, 'the failed one is kept aside for a look');
       assert.equal((await hz(m.port)).build, B1, 'the old server answers again');
@@ -499,6 +507,46 @@ describe('NAT-UPG3 install-app.sh over a running Kriya One (the founder\'s upgra
       assert.equal(buildAt(m.target), B1);
       assert.equal((await hz(m.port)).build, B1);
       for (const p of shellPids(m.target)) pidsToKill.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
+  // NAT-UPDBACKUP1: before the swap, a light backup of the instance; after a good update the old app is kept, and
+  // --rollback (Settings → Updates → Roll back to <previous>) puts the old app AND that backup back together.
+  test('NAT-UPDBACKUP1: light backup before the swap; --rollback restores the previous app and the data together', { timeout: 120_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-rb'), TLS);
+    release(path.join(ROOT, 'rel-rb'), NEW);
+    const m = await mac('rb', { oldApp: OLD, running: true });
+    try {
+      const r = await install(m, ch, [], PART1 ? {} : { KRIYA_RELAUNCH_WAIT_S: '2' });
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.ok(r.progress.findIndex((p) => p.phase === 'backup') < r.progress.findIndex((p) => p.phase === 'install'), 'the backup comes before the swap');
+      const ids = fs.readdirSync(path.join(m.inst, 'update-backups'));
+      assert.equal(ids.length, 1);
+      const b = JSON.parse(fs.readFileSync(path.join(m.inst, 'update-backups', ids[0]!, 'manifest.json'), 'utf8'));
+      assert.deepEqual([b.fromVersion, b.toVersion, b.fromApp], ['0.4.19', '0.5.0', path.join(m.apps, '.Kriya One.app.previous')]);
+      assert.ok(b.files.some((f: any) => f.path === 'agent/master/memory/prefs.md'));
+      assert.equal((await hz(m.port)).build, B2);
+      // the newer version changed the data
+      fs.writeFileSync(path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md'), 'MIGRATED by 0.5.0\n');
+      for (const p of shellPids(m.target)) pidsToKill.add(p);
+      fs.rmSync(path.join(m.dir, 'progress.jsonl'), { force: true });
+      const rb = await install(m, ch, ['--rollback']);
+      assert.equal(rb.code, 0, rb.err + rb.out);
+      assert.equal(buildAt(m.target), B1, 'the previous app is back');
+      assert.ok(!fs.existsSync(path.join(m.apps, '.Kriya One.app.previous')));
+      assert.equal(fs.readFileSync(path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md'), 'utf8'), 'likes short answers\n', 'and the data with it');
+      assert.equal((await hz(m.port)).build, B1, 'its server runs again');
+      assert.match(fs.readFileSync(m.calls, 'utf8'), /^launchctl bootout gui\/\d+\/in\.getkriya\.one\.assistant$/m, 'stopped before the data was put back');
+      const last = JSON.parse(fs.readFileSync(path.join(m.inst, 'update', 'last.json'), 'utf8'));
+      assert.equal(last.status, 'rolled_back');
+      assert.match(rb.progress.at(-1).text, /Rolled back: Kriya One 0\.4\.19 is back/);
+      for (const p of shellPids(m.target)) pidsToKill.add(p);
+      // nothing more to roll back to
+      const again = await install(m, ch, ['--rollback']);
+      assert.notEqual(again.code, 0);
+      assert.match(again.err, /no previous version of Kriya One is kept/);
     } finally {
       ch.close();
     }
