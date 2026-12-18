@@ -22,6 +22,7 @@ import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSub
 import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
 import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, slim, type Resolved } from './toolset.ts';
 import { rateLimits } from './usage.ts';
+import { claudeTranscriptPath } from './claudetranscript.ts';
 
 // One interactive Claude Code session in tmux (`upa-master`, `upa-w-<id>`). The conversation id is fixed on the
 // first start (--session-id) and resumed after that (--resume), so it survives restarts of Claude and the server.
@@ -169,15 +170,7 @@ function readJson<T>(file: string): { data: T; mtimeMs: number } | null {
 // reached through a symlink (macOS /tmp → /private/tmp, a Kriya folder moved to another disk) path.resolve missed the
 // transcript, so Kriya started Claude with --session-id instead of --resume ("Session ID … is already in use").
 export function transcriptPath(cwd: string, sessionId: string, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) {
-  const file = (dir: string) => path.join(configDir, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
-  const resolved = path.resolve(cwd);
-  let real = resolved;
-  try {
-    real = fs.realpathSync(resolved);
-  } catch {}
-  // A transcript filed under the symlinked spelling (by an older build's guess) is still found.
-  if (real !== resolved && !fileExists(file(real)) && fileExists(file(resolved))) return file(resolved);
-  return file(real);
+  return claudeTranscriptPath(configDir, cwd, sessionId); // NAT-SESSRP1: the realpath of cwd, as Claude Code names it
 }
 
 const execFileP = promisify(execFile);

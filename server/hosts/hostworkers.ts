@@ -27,6 +27,7 @@ import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE, rawTurn, STEPS_FILE, turnRecorder, type EngineHarness } from '../enginesteps.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
+import { claudeTranscriptPath, remoteTranscriptTest } from '../claudetranscript.ts';
 import { cliBinDir, cliPathShellSnippet, endedWithoutReportResult } from '../kriyatool.ts';
 import { buildToolsEnv, progToolsPathShellSnippet, toolsView } from '../progtools.ts';
 import type { Endpoint } from './opencodehost.ts';
@@ -581,7 +582,8 @@ async function ensureServer(w: HostWorker) {
 /** A local worker's own Claude Code home (no login in it), in its state folder. */
 const localHome = (w: HostWorker) => path.join(stateDir(w), 'claude-local');
 
-const transcriptPath = (home: string, cwd: string, sid: string, claudeHome = path.join(home, '.claude')) => path.join(claudeHome, 'projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sid}.jsonl`);
+// NAT-SESSRP1: the realpath of the folder, as Claude Code names it (server/claudetranscript.ts).
+const transcriptPath = (home: string, cwd: string, sid: string, claudeHome = path.join(home, '.claude')) => claudeTranscriptPath(claudeHome, cwd, sid);
 
 /** Permission rules: upa's worker set, plus the host's guard rails unless the approval lifts them. */
 export function settingsFor(w: HostWorker) {
@@ -672,7 +674,7 @@ async function prepareRemote(w: HostWorker, m: Machine, reportUrl: string) {
     'rm -f "$d/stop.json" "$d/env"',
     'while read -r name mode b64; do printf %s "$b64" | base64 -d > "$d/.$name.tmp" && chmod "$mode" "$d/.$name.tmp" && mv -f "$d/.$name.tmp" "$d/$name" || exit 4; done',
     `mkdir -p ${[w.folder, ...w.extraDirs].map(shQuote).join(' ')} || exit 5`,
-    `test -f ${shQuote(transcriptPath(m.home, w.folder, w.sessionId))} && echo @resume`,
+    `{ ${remoteTranscriptTest(path.posix.join(m.home, '.claude'), w.folder, w.sessionId)}; } && echo @resume`,
     'echo @ok',
   ].join('\n');
   const r = await machines.sh(m, script, { input, timeoutMs: 30_000 });
