@@ -78,7 +78,8 @@ describe('NAT-UPDBACKUP1 the server side of "Roll back to <previous version>"', 
     assert.deepEqual(w.args.slice(-5), ['/W/One/app/deploy/one/install-app.ps1', '-Rollback', '-Name', 't2-057-upd', '-FromApp']);
   });
 
-  test('the rollback runs on its own (a session of its own), its output in logs/rollback.log, without INVOCATION_ID', async () => {
+  // Linux only: it reads the session with ps -o sid (macOS ps calls it sess) and the server's from /proc
+  test('the rollback runs on its own (a session of its own), its output in logs/rollback.log, without INVOCATION_ID', { skip: process.platform !== 'linux' && 'Linux only (ps -o sid, /proc)' }, async () => {
     const k = linuxKriya();
     const script = path.join(k.kdir, 'fake-rollback.sh');
     fs.writeFileSync(script, 'echo "rolling back $1 node=$KRIYA_NODE_BIN inv=${INVOCATION_ID:-none} sid=$(ps -o sid= -p $$ | tr -d " ") parent=$PPID"\n');

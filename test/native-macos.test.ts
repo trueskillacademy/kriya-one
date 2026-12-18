@@ -664,11 +664,19 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     assert.ok(plist.includes('<key>NSPrincipalClass</key>\n  <string>AtomApplication</string>'), 'Electron needs AtomApplication');
     assert.ok(plist.includes('<string>arm64</string>'));
 
-    // ICNS container header ('icns' + total length + 'ic09' 512x512 PNG chunk)
+    // ICNS container header ('icns' + total length) and an 'ic09' 512x512 PNG chunk among its chunks, in any order
+    // (macOS 15's iconutil writes ic12 first; the fallback writer ic09 first)
     const icns = fs.readFileSync(icnsPath);
     assert.equal(icns.subarray(0, 4).toString('ascii'), 'icns');
     assert.equal(icns.readUInt32BE(4), icns.length);
-    assert.equal(icns.subarray(8, 12).toString('ascii'), 'ic09');
+    const chunks: string[] = [];
+    for (let at = 8; at + 8 <= icns.length; ) {
+      const len = icns.readUInt32BE(at + 4);
+      chunks.push(icns.subarray(at, at + 4).toString('ascii'));
+      if (len < 8) break;
+      at += len;
+    }
+    assert.ok(chunks.includes('ic09'), `an ic09 chunk: ${chunks.join(' ')}`);
 
     // NAT-SHELL1: the packager pins Electron (darwin arm64 + x64 SHA-256) and verifies it before unpacking
     const pkgSh = fs.readFileSync(path.join(REPO, 'scripts', 'package-macos-native.sh'), 'utf8');

@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -32,6 +33,18 @@ const LIB = pathToFileURL(path.join(REPO, 'desktop', 'lib.mjs')).href;
 const PART1 = typeof (await import(LIB)).replaceWatcher === 'function';
 const B1 = '0.4.19+4cf8402a1b2c.20261212T101500Z';
 const B2 = '0.5.0+9f00c0ffee12.20261212T121500Z';
+/**
+ * macOS: LaunchServices opens and activates an app by its bundle id (in.getkriya.one), so with the computer's own Kriya
+ * One running, it, not the test's copy, gets activated (the real-Mac RC run). Then these tests are skipped. A Kriya One
+ * window from a test's temp folder doesn't count.
+ */
+const REAL_APP_RUNNING = (() => {
+  if (process.platform !== 'darwin') return false;
+  const tmp = [fs.realpathSync(os.tmpdir()), os.tmpdir(), '/private/var/folders/', '/var/folders/', '/tmp/', '/private/tmp/'];
+  const args = spawnSync('ps', ['-axo', 'args='], { encoding: 'utf8' }).stdout ?? '';
+  const own = args.split('\n').filter((l) => l.includes('/Kriya One.app/Contents/MacOS/') && !tmp.some((t) => l.includes(t)));
+  return own.length ? 'the computer\'s own Kriya One app is running: LaunchServices would activate it instead of the test\'s copy' : false;
+})();
 const kids = new Set<ChildProcess>();
 const pidsToKill = new Set<number>();
 after(() => {
@@ -245,7 +258,7 @@ before(() => {
   NEW = pack('0.5.0', B2);
 });
 
-describe('NAT-UPG3 install-app.sh: download, check, refuse', () => {
+describe('NAT-UPG3 install-app.sh: download, check, refuse', { skip: REAL_APP_RUNNING }, () => {
   test('fresh install: HTTPS from the channel, SHA-256 from SHA256SUMS, signed ad hoc, quarantine cleared, into Applications, opened', { timeout: 60_000 }, async () => {
     const ch = await channel(path.join(ROOT, 'rel-fresh'), TLS);
     const rel = release(path.join(ROOT, 'rel-fresh'), NEW);
@@ -391,7 +404,7 @@ describe('NAT-UPG3 install-app.sh: download, check, refuse', () => {
   });
 });
 
-describe('NAT-UPG3 install-app.sh over a running Kriya One (the founder\'s upgrade, no quit)', () => {
+describe('NAT-UPG3 install-app.sh over a running Kriya One (the founder\'s upgrade, no quit)', { skip: REAL_APP_RUNNING }, () => {
   test(`a reply in progress is waited for; then swap, server restarted (launcher --restart), ${PART1 ? 'the window relaunches itself from the new app' : 'the old window asked to quit and the new app opened'}`, { timeout: 120_000 }, async () => {
     const ch = await channel(path.join(ROOT, 'rel-run'), TLS);
     release(path.join(ROOT, 'rel-run'), NEW);
