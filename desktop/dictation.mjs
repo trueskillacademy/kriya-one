@@ -51,16 +51,20 @@ export function pasteCommand(platform, env = {}, has = () => false) {
   if (platform === 'darwin') return { cmd: 'osascript', args: ['-e', 'tell application "System Events" to keystroke "v" using command down'], needs: 'accessibility' };
   if (platform === 'win32') return { cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('^v')"] };
   const wayland = env.XDG_SESSION_TYPE === 'wayland' || (!!env.WAYLAND_DISPLAY && env.XDG_SESSION_TYPE !== 'x11');
-  if (wayland) return has('wtype') ? { cmd: 'wtype', args: ['-M', 'ctrl', 'v', '-m', 'ctrl'] } : null;
+  // GNOME's compositor has no virtual-keyboard protocol: wtype fails there, so the text is copied (Ctrl+V).
+  if (wayland) return has('wtype') && !gnome(env) ? { cmd: 'wtype', args: ['-M', 'ctrl', 'v', '-m', 'ctrl'] } : null;
   if (env.DISPLAY && has('xdotool')) return { cmd: 'xdotool', args: ['key', '--clearmodifiers', 'ctrl+v'] };
   return null;
 }
 
+const gnome = (env) => /gnome/i.test(env.XDG_CURRENT_DESKTOP || '');
+
 /** What to tell the user when the text could only be copied. */
-export function copiedNotice(platform, why = '') {
+export function copiedNotice(platform, why = '', env = {}) {
   const keys = platform === 'darwin' ? '⌘V' : 'Ctrl+V';
   if (why === 'accessibility') return `Copied: press ${keys}. To paste for you, allow Kriya One in System Settings → Privacy & Security → Accessibility.`;
-  if (why === 'wayland') return `Copied: press ${keys}. (This desktop doesn’t let apps type for you; installing wtype lets Kriya paste.)`;
+  if (why === 'wayland' && gnome(env)) return `Copied: press ${keys}. (GNOME doesn’t let apps type for you.)`;
+  if (why === 'wayland') return `Copied: press ${keys}. (This desktop doesn’t let apps type for you; on wlroots desktops (Sway, Hyprland…) and KDE, installing wtype lets Kriya paste.)`;
   if (why === 'no-tool') return `Copied: press ${keys}. (Installing xdotool lets Kriya paste for you.)`;
   return `Copied: press ${keys}.`;
 }
@@ -299,7 +303,7 @@ export function createDictation(deps) {
     }
     if (why) {
       await d.clipboard.writeText(text);
-      d.notify(copiedNotice(d.platform, why));
+      d.notify(copiedNotice(d.platform, why, d.env));
       d.log(`dictation: copied ${text.length} characters (${why})`);
       return { ok: true, pasted: false, why };
     }

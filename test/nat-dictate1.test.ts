@@ -264,6 +264,20 @@ describe('NAT-DICTATE1 paste: clipboard saved and restored', () => {
     assert.match(notes[0], /Copied: press Ctrl\+V.*wtype/);
     assert.equal(ctl.status().paste, 'copy');
   });
+  test('GNOME on Wayland (no virtual-keyboard protocol): wtype is never run, the hint does not offer it; wlroots / KDE: it does', async () => {
+    const gnome = { WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' };
+    assert.equal(dict.pasteCommand('linux', gnome, () => true), null, 'wtype fails on GNOME: copy instead');
+    const clipboard = fakeClipboard({ text: 'mine' });
+    const { ctl, ran, notes } = controller({ clipboard, env: gnome, has: () => true });
+    const r = await ctl.paste('dictated');
+    assert.deepEqual(r, { ok: true, pasted: false, why: 'wayland' });
+    assert.equal(ran.length, 0);
+    assert.equal(clipboard.readText(), 'dictated');
+    assert.match(notes[0], /^Copied: press Ctrl\+V\./);
+    assert.doesNotMatch(notes[0], /wtype/);
+    const sway = dict.copiedNotice('linux', 'wayland', { XDG_CURRENT_DESKTOP: 'sway' });
+    assert.match(sway, /wlroots .*KDE.*installing wtype lets Kriya paste/);
+  });
   test('macOS without Accessibility: asks for it, copies, says ⌘V; with it: osascript keystroke', async () => {
     let asked = 0;
     let granted = false;

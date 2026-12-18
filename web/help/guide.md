@@ -613,7 +613,7 @@ talking** to finish with a pause instead (pressing the shortcut again still work
 - It is off until you turn it on, and uses the speech-to-text chosen under Voice; nothing goes to the assistant.
 - On a Mac, allow Kriya One under System Settings → Privacy & Security → **Accessibility** (the card has **Open
   Accessibility settings**); until then the text is copied and you press ⌘V.
-- On Linux it pastes with `xdotool` (X11) or `wtype` (Wayland); without them the text is copied and you press Ctrl+V.
+- On Linux it pastes with `xdotool` (X11) or `wtype` (Wayland on wlroots desktops such as Sway and Hyprland, and KDE); without them, and on GNOME's Wayland (it doesn't let apps type), the text is copied and you press Ctrl+V.
   Most terminals paste with Ctrl+Shift+V instead.
 
 ### Your computers, phone and network
