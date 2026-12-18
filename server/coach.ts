@@ -7,12 +7,12 @@ import { bus } from './bus.ts';
 import * as claudeLogin from './claudelogin.ts';
 import { paths } from './config.ts';
 import * as packs from './coachpacks.ts';
-import { coachBrief, fallbackNudge, harnessEngine, NOTE_PROMPT, nowPrompt, parseNudges, pushPrompt, RETRY_PROMPT, type CoachEngine, type EngineFactory, type Line, type Nudge } from './coachworker.ts';
+import { coachBrief, fallbackNudge, harnessEngine, masterPrompt, NOTE_PROMPT, nowPrompt, parseReply, pushPrompt, RETRY_PROMPT, type CoachEngine, type EngineFactory, type Line, type Nudge } from './coachworker.ts';
 import type { HarnessName } from './harness.ts';
 import * as ws from './linkws.ts';
 import * as oneServices from './oneservices.ts';
 import { atomicWrite, now, newId, store, type Worker } from './store.ts';
-import { workersView } from './workers.ts';
+import { askMaster as workerAskMaster, workersView } from './workers.ts';
 
 // Meeting Coach (MC1, MC2; the protocol is docs/kriya-one/MEETING-COACH.md): a Mac app pairs once with a 6-digit code,
 // then opens a WebSocket here and, every 1, 2 or 5 minutes, sends the new de-identified lines of a meeting (any kind:
@@ -29,6 +29,11 @@ import { workersView } from './workers.ts';
 // - An empty push and a ping never cost a turn (founder, 8 Dec 20:28); a paused session has no turns at all.
 // - Kept: the de-identified transcript, the nudges and the note draft (<coach dir>/sessions/), deleted after the
 //   retention (default 30 days). Never audio (the protocol has none).
+// - NAT-MEETPACK1 (0.5.7): the coach ships inside Kriya. Its window is a page of the panel (/coach, web/coach/): its
+//   WebSocket is the signed-in panel's own (cookie + panel token, http.ts), the built-in device "This computer"
+//   (LOCAL_DEVICE): no pairing, no token, nothing to revoke. A paired Mac still works as before. The coach may ask the
+//   master (`ask_master` in its JSON, one open at a time, ASKS_MAX a session); the master answers it as any worker
+//   (message_worker → the worker's pending list, which coach.ts takes, since a coach worker is never pumped).
 
 export class CoachError extends Error {
   status: number;
@@ -48,6 +53,8 @@ export const AUTH_MS = () => env('KRIYA_COACH_AUTH_MS', 10_000);
 export const PAIR_TRIES = 5;
 export const PAIR_WINDOW_MS = 10 * 60_000;
 export const RETENTION_DEFAULT = 30;
+/** NAT-MEETPACK1: questions a session's coach may ask the master. */
+export const ASKS_MAX = 3;
 const SEEN_WRITE_MS = 60_000;
 const LINES_PER_PUSH = 2000;
 const LINE_CHARS = 4000;
@@ -74,11 +81,14 @@ export interface Deps {
   /** What the coach can run on (resolveEngine): Claude signed in, the local models (an Anthropic-API llm service). */
   claudeSignedIn: () => boolean;
   localModels: () => { service: string; model: string }[];
+  /** NAT-MEETPACK1: the coach's question to the master (workers.ts askMaster: the master's inbox). */
+  askMaster: (workerId: string, question: string) => void;
 }
 let io: Io | null = null;
 let deps: Deps = {
   displayName: () => 'Kriya One',
   claudeSignedIn: () => claudeLogin.signedIn(),
+  askMaster: (id, q) => void workerAskMaster(id, q),
   localModels: () => oneServices.anthropicLlms().flatMap((s) => [...new Set([s.model, ...(s.models ?? [])].filter((m): m is string => !!m))].map((m) => ({ service: s.id, model: m }))),
 };
 let file: CoachFile | null = null;
@@ -135,6 +145,13 @@ export const setEngineFactory = (f: EngineFactory | null) => void (factory = f ?
 
 // ---------------------------------------------------------------- pairing and device tokens
 
+/**
+ * NAT-MEETPACK1: the coach window inside Kriya (the panel's own WebSocket): never stored, never in Paired Macs, never
+ * revocable (its id is not a paired Mac's m + 10 hex). Only upgrade() gives it, to a request that is the signed-in panel's.
+ */
+export const LOCAL_DEVICE: Readonly<CoachDevice> = Object.freeze({ id: 'mlocal', name: 'This computer', hash: '', createdAt: '', lastSeen: null });
+const isLocal = (d: CoachDevice | null | undefined) => d === LOCAL_DEVICE;
+
 const hashToken = (t: string) => 'sha256:' + crypto.createHash('sha256').update(t).digest('hex');
 let code: { code: string; expiresAt: number; used: boolean } | null = null;
 const tries = new Map<string, number[]>();
@@ -185,6 +202,7 @@ export function deviceFor(token: string | null | undefined): CoachDevice | null 
 }
 
 function seen(d: CoachDevice) {
+  if (isLocal(d)) return;
   const t = Date.now();
   if (d.lastSeen && t - Date.parse(d.lastSeen) < SEEN_WRITE_MS) return;
   d.lastSeen = new Date(t).toISOString();
@@ -242,6 +260,10 @@ interface PushRec {
   now?: boolean;
   nudges?: Nudge[];
   fallback?: boolean;
+  /** NAT-MEETPACK1: the coach asked the master this (after this push's turn). */
+  asked?: string;
+  /** NAT-MEETPACK1: the master's answer, given to the coach as a turn (no lines). */
+  master?: string;
 }
 export interface SessionRec {
   id: string;
@@ -271,7 +293,7 @@ interface Live {
   engine: CoachEngine;
   started: Promise<boolean>;
   state: State;
-  queue: { seq: number; fromSec?: number; toSec?: number; lines: Line[]; now?: boolean }[];
+  queue: { seq: number; fromSec?: number; toSec?: number; lines: Line[]; now?: boolean; master?: string }[];
   held: number;
   lastActive: number;
   pausedAt: number | null;
@@ -284,6 +306,9 @@ interface Live {
   reqSeen: Set<number>;
   /** MC2: when the last "Suggest now" turns were asked for (NOW_PER_MIN). */
   nowAt: number[];
+  /** NAT-MEETPACK1: a question to the master waits for its answer; how many were asked. */
+  askOpen: boolean;
+  asks: number;
 }
 const live = new Map<string, Live>();
 /** Every worker turn the coach asked for (the tests count them: an empty push costs none). */
@@ -375,7 +400,7 @@ async function startSession(c: Conn, m: any) {
   const engine = factory({ sessionName: `w-${workerId}`, harness: eng.harness, llmService: eng.llmService, model: eng.model, effort: eng.effort, folder });
   const rec: SessionRec = { id, deviceId: dev.id, deviceName: dev.name, title, model: eng.model, effort: eng.effort, harness: eng.harness, intervalSec: interval, packId, packName: pack?.name ?? null, workerId, startedAt: now(), endedAt: null, endedBy: null, pushes: [], note: null, transcriptFile: null };
   saveRec(rec);
-  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder, seen: new Set(), reqSeen: new Set(), nowAt: [] };
+  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder, seen: new Set(), reqSeen: new Set(), nowAt: [], askOpen: false, asks: 0 };
   live.set(id, s);
   s.started = (async () => {
     try {
@@ -493,23 +518,31 @@ function kick(s: Live) {
         const batch = s.queue.splice(0);
         const lines = batch.flatMap((b) => b.lines);
         const last = batch.at(-1)!;
+        // NAT-MEETPACK1: the master's answers (no lines) go first in the prompt; alone, they are a turn of their own.
+        const answers = batch.flatMap((b) => (b.master ? [b.master] : []));
+        const onlyAnswers = answers.length === batch.length;
         const held = s.held;
         s.held = 0;
         s.state = 'thinking';
         status(s, 'thinking');
         setWorker(s.rec.workerId, (w) => (w.status = 'working'));
         const wantsNow = batch.some((b) => b.now);
-        const prompt = lines.length ? pushPrompt({ seq: last.seq, fromSec: batch[0]!.fromSec, toSec: last.toSec, lines, heldWhilePaused: held, now: wantsNow }) : nowPrompt({ seq: last.seq });
+        const own = lines.length ? pushPrompt({ seq: last.seq, fromSec: batch.find((b) => !b.master)?.fromSec, toSec: last.toSec, lines, heldWhilePaused: held, now: wantsNow }) : onlyAnswers ? '' : nowPrompt({ seq: last.seq });
+        const answer = answers.length ? masterPrompt(answers.join('\n\n')) : '';
+        const prompt = answer && own ? `${answer.split(' Use it from now on')[0]}\n\n${own}` : answer || own;
         let items: Nudge[] | null = null;
+        let ask: string | null = null;
         let reply = '';
         let fallback = false;
         try {
           reply = await turn(s, prompt);
-          items = parseNudges(reply);
-          if (!items) {
+          let r = parseReply(reply);
+          if (!r) {
             reply = await turn(s, RETRY_PROMPT);
-            items = parseNudges(reply);
+            r = parseReply(reply);
           }
+          items = r?.items ?? null;
+          ask = r?.askMaster ?? null;
         } catch (e) {
           reply = '';
           console.error(`coach ${s.id}: ${(e as Error).message}`);
@@ -519,11 +552,25 @@ function kick(s: Live) {
           items = [fallbackNudge(reply)];
           fallback = true;
         }
-        const pr = s.rec.pushes.find((p) => p.seq === last.seq);
+        let pr = onlyAnswers ? undefined : s.rec.pushes.find((p) => p.seq === last.seq);
+        if (onlyAnswers) s.rec.pushes.push((pr = { seq: last.seq, at: now(), lines: [], master: answers.join('\n\n') }));
         if (pr) Object.assign(pr, { nudges: items, ...(fallback ? { fallback: true } : {}) });
+        // NAT-MEETPACK1: the coach's question to the master (one open at a time, ASKS_MAX a session).
+        if (ask && !s.askOpen && s.asks < ASKS_MAX && s.state === 'thinking') {
+          s.askOpen = true;
+          s.asks++;
+          if (pr) pr.asked = ask;
+          try {
+            deps.askMaster(s.rec.workerId, ask);
+          } catch (e) {
+            s.askOpen = false;
+            console.error(`coach ${s.id}: asking the master: ${(e as Error).message}`);
+          }
+        } else ask = null;
         saveRec(s.rec);
-        send(s, { type: 'nudges', sessionId: s.id, seq: last.seq, items, ...(wantsNow ? { now: true } : {}) });
-        workerProgress(s.rec.workerId, `${lines.length ? 'push' : 'suggest now'} ${last.seq}${lines.length && wantsNow ? ' (suggest now)' : ''}: ${items.length} nudge${items.length === 1 ? '' : 's'}${fallback ? ' (not JSON: one plain reflect item)' : ''}`);
+        send(s, { type: 'nudges', sessionId: s.id, seq: last.seq, items, ...(wantsNow ? { now: true } : {}), ...(answers.length ? { master: true } : {}) });
+        if (ask && s.askOpen) send(s, { type: 'master.asked', sessionId: s.id, question: ask });
+        workerProgress(s.rec.workerId, `${onlyAnswers ? 'the master answered' : lines.length ? 'push' : 'suggest now'} ${last.seq}${lines.length && wantsNow ? ' (suggest now)' : ''}: ${items.length} nudge${items.length === 1 ? '' : 's'}${fallback ? ' (not JSON: one plain reflect item)' : ''}${ask ? `; asked the master: ${ask}` : ''}`);
         if (s.state === 'thinking') {
           s.state = s.pausedAt ? 'paused' : 'idle';
           status(s, s.state === 'paused' ? 'paused' : 'idle');
@@ -611,6 +658,23 @@ async function finishSession(s: Live, by: string, note: string | null) {
   });
 }
 
+/** NAT-MEETPACK1: the master's messages to the coach's worker (a coach worker is never pumped: they wait in pending). */
+function takeAnswers(s: Live): boolean {
+  const w = worker(s.rec.workerId);
+  if (!w?.pending.length) return false;
+  const got = w.pending.splice(0);
+  store.update(() => {});
+  for (const raw of got) {
+    const text = String(raw).replace(/^\[master\]\s*/, '').trim().slice(0, 8000);
+    if (!text) continue;
+    s.askOpen = false;
+    send(s, { type: 'master.answer', sessionId: s.id, text });
+    s.queue.push({ seq: s.rec.pushes.at(-1)?.seq ?? 0, lines: [], master: text });
+  }
+  if (!isPaused(s)) kick(s);
+  return true;
+}
+
 /** Every second: the auto-stop (15 min without a non-empty push; a pause up to 60 min), and a Stop from the Workers list. */
 function tick() {
   const t = Date.now();
@@ -619,6 +683,8 @@ function tick() {
     if (worker(s.rec.workerId)?.status === 'stopped') {
       send(s, { type: 'error', sessionId: s.id, message: 'The coach was stopped in Kriya (Workers).' });
       void stopSession(s, 'panel', false);
+    } else if (takeAnswers(s)) {
+      // NAT-MEETPACK1: the master answered (message_worker): queued above, to the window at once.
     } else if (s.pausedAt) {
       if (t - s.pausedAt > PAUSE_MAX_MS()) void stopSession(s, 'paused-too-long', true);
     } else if (s.state !== 'starting' && t - s.lastActive > IDLE_MS()) void stopSession(s, 'idle', true);
@@ -635,18 +701,22 @@ const conns = new Set<Conn>();
 
 const bearer = (req: http.IncomingMessage) => req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? null;
 
-/** GET /api/coach/ws (an upgrade): true when it was that path. */
-export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+/**
+ * GET /api/coach/ws (an upgrade): true when it was that path. `panel` (http.ts): the request is the signed-in panel's
+ * own (its cookie and its panel token): with no coach token it is the built-in device (NAT-MEETPACK1, the coach window).
+ */
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, panel = false): boolean {
   if (new URL(req.url ?? '/', 'http://local').pathname !== '/api/coach/ws') return false;
   if (!io) return ws.refuse(socket, 404, 'the Meeting Coach is not on here'), true;
   const t = bearer(req);
-  const dev = t ? deviceFor(t) : null;
+  const dev = t ? deviceFor(t) : panel ? (LOCAL_DEVICE as CoachDevice) : null;
   if (t && !dev) return ws.refuse(socket, 401, 'unknown or revoked Meeting Coach token: pair this Mac again'), true;
   const w = ws.accept(req, socket, head, { maxText: 2 * 1024 * 1024, maxBinary: 1024 });
   if (!w) return true;
   const c: Conn = { ws: w, device: dev };
   conns.add(c);
   if (dev) seen(dev);
+  if (isLocal(dev)) send(c, { type: 'auth.ok', deviceId: LOCAL_DEVICE.id, local: true });
   const authTimer = dev ? null : setTimeout(() => c.device || w.close(4401, 'authenticate first: {"type":"auth","token":"…"}'), AUTH_MS());
   authTimer?.unref();
   const keep = setInterval(() => w.ping(), 25_000);
@@ -678,7 +748,7 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
       return send(c, { type: 'auth.ok', deviceId: d.id });
     }
     // Revoked since this connection opened: closed by revoke(); this is belt and braces.
-    if (!load().devices.includes(c.device)) return w.close(4401, 'this Mac was revoked in Kriya');
+    if (!isLocal(c.device) && !load().devices.includes(c.device)) return w.close(4401, 'this Mac was revoked in Kriya');
     seen(c.device);
     void handle(c, m).catch((e) => send(c, { type: 'error', ...(m.sessionId ? { sessionId: String(m.sessionId).slice(0, 64) } : {}), message: (e as Error).message }));
   });
@@ -690,7 +760,7 @@ async function handle(c: Conn, m: any) {
     case 'ping':
       return send(c, { type: 'pong' }); // never reaches the worker
     case 'auth':
-      return send(c, { type: 'auth.ok', deviceId: c.device!.id });
+      return send(c, { type: 'auth.ok', deviceId: c.device!.id, ...(isLocal(c.device) ? { local: true } : {}) });
     case 'session.start':
       return startSession(c, m);
     case 'transcript.push':
@@ -782,6 +852,8 @@ export function view() {
   const f = load();
   return {
     devices: f.devices.map(deviceView),
+    // NAT-MEETPACK1: the coach window inside Kriya (no pairing).
+    local: { id: LOCAL_DEVICE.id, name: LOCAL_DEVICE.name, connected: [...conns].some((c) => isLocal(c.device) && !c.ws.closed), live: [...live.values()].some((s) => s.deviceId === LOCAL_DEVICE.id) },
     code: currentCode(),
     retentionDays: f.retentionDays,
     packs: packs.rows(),

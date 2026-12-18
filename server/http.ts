@@ -1133,7 +1133,9 @@ export function attachUpgrades(server: http.Server) {
       // VS Code framed on this port (the canvas origin didn't answer: canvasframe.js), under its canvas token.
       if (vscode.upgrade(req, socket, head)) return;
       if (oneHosts.upgrade(req, socket, head)) return; // Kriya One: a joined machine's connection (/host/connect)
-      if (one.isOne() && coach.upgrade(req, socket, head)) return; // Kriya One: the Meeting Coach's Mac (/api/coach/ws)
+      // Kriya One: the Meeting Coach (/api/coach/ws): a paired Mac (its token), or NAT-MEETPACK1 the coach window inside
+      // Kriya (/coach): the signed-in panel's own cookie and panel token, no pairing.
+      if (one.isOne() && coach.upgrade(req, socket, head, canvasOrigin.cookieAllowed(req) && authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: the developer terminal (devterm.ts), the owner's own panel only (cookie, panel token, its Origin).
       if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;
