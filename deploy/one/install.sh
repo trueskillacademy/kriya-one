@@ -8,6 +8,7 @@
 # old app comes back if the new one doesn't answer. Run it again at any time: the same version running is left as is.
 #   curl -fsSL https://getkriya.in/install.sh | sh
 #   curl -fsSL https://getkriya.in/install.sh | sh -s -- [options]
+#   (.sh blocked at work? curl -fsSL https://getkriya.in/kriya.txt -o kriya.txt && sh kriya.txt)
 # Options:
 #   --name NAME        instance name (default: assistant); several can live side by side
 #   --port PORT        panel port (default: the first free pair from 8810: PORT and PORT+100, the canvas)
@@ -51,7 +52,7 @@ while [ $# -gt 0 ]; do
     --purge) PURGE=1; shift ;;
     --app) DESKTOP_APP=yes; shift ;;
     --no-app) DESKTOP_APP=no; shift ;;
-    -h|--help) sed -n '2,26p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1 (--help lists them)" ;;
   esac
 done
@@ -63,7 +64,7 @@ case "$HTTPS" in ''|tailscale|local|local:?*|domain|off) ;; *) die "--https: tai
 case "${KRIYA_NATIVE_OS:-$(uname -s)}" in
   Darwin) PLATFORM=darwin ;;
   Linux) PLATFORM=linux ;;
-  *) die "this installer is for macOS and Linux; on Windows run: irm https://getkriya.in/install.ps1 | iex" ;;
+  *) die "this installer is for macOS and Linux; on Windows run: irm https://getkriya.in/install.ps1 | iex (or kriya-win.txt if .ps1 is blocked)" ;;
 esac
 case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $(uname -m)" ;; esac
 case "$KDIR" in "~"*) KDIR="$HOME${KDIR#\~}" ;; /*) ;; *) KDIR="$(pwd)/$KDIR" ;; esac
@@ -170,7 +171,7 @@ install_desktop_app() {
 # ---------------------------------------------------------------- the app: this checkout, or the release download
 APP="${KRIYA_APP_ROOT:-}"
 _self=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P || true)
-if [ -z "$APP" ] && [ -z "$VERSION" ] && [ -n "$_self" ] && [ -f "$_self/kriya-native.sh" ] && [ -f "$_self/../../server/main.ts" ]; then
+if [ -z "$APP" ] && [ -z "$VERSION" ] && [ -n "$_self" ] && { [ -f "$_self/kriya-native.sh" ] || [ -f "$_self/kriya-native" ]; } && [ -f "$_self/../../server/main.ts" ]; then
   APP=$(CDPATH='' cd -- "$_self/../.." && pwd -P) # run from a Kriya One checkout
 fi
 if [ -z "$APP" ] && [ "$ACTION" = install ]; then
@@ -214,6 +215,7 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
 fi
 [ -n "$APP" ] || APP="$KDIR/app/current"
 NATIVE="$APP/deploy/one/kriya-native.sh"
+[ -f "$NATIVE" ] || NATIVE="$APP/deploy/one/kriya-native"
 
 if want_desktop_app; then install_desktop_app; fi
 [ -f "$NATIVE" ] || die "no Kriya One app at $APP (install it first)"
@@ -241,7 +243,9 @@ wait_version() { # until /healthz answers as version $1, at most KRIYA_HEALTH_TI
   done
   return 1
 }
-if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$OLD_APP/deploy/one/kriya-native.sh" ]; then
+OLD_NATIVE="$OLD_APP/deploy/one/kriya-native.sh"
+[ -f "$OLD_NATIVE" ] || OLD_NATIVE="$OLD_APP/deploy/one/kriya-native"
+if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$OLD_NATIVE" ]; then
   OLD_VER=$(field version "$(healthz)")
   wait_turn
   say "Kriya One $REL: restarting \"$NAME\" from the new app (over ${OLD_VER:-the running one})"
@@ -249,7 +253,7 @@ if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$O
   sh "$NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$APP" || true
   if ! wait_version "$REL"; then
     ln -sfn "$(basename "$OLD_APP")" "$KDIR/app/current"
-    sh "$OLD_APP/deploy/one/kriya-native.sh" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_APP" || true
+    sh "$OLD_NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_APP" || true
     die "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s). The previous version (${OLD_VER:-?}) is back; your data was not touched. Logs: sh $NATIVE logs --name $NAME"
   fi
   say "Kriya One $REL is installed and running. Your data in $KDIR was not touched."

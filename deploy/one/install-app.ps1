@@ -1,6 +1,7 @@
 # Kriya One app installer for Windows (NAT-INST1): installs the desktop app, fresh or over a running one, in one line
 # (no admin rights: it installs for you only, in %LOCALAPPDATA%\Kriya\One; from 0.5.1 the app's Update button runs it):
 #   irm https://getkriya.in/install-app.ps1 | iex
+#   (.ps1 blocked at work? irm https://getkriya.in/kriya-win-app.txt | iex)
 #   curl.exe -fsSL https://getkriya.in/install-app.ps1 -o "$env:TEMP\kriya-install-app.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\kriya-install-app.ps1"
 # It downloads the release's Setup over HTTPS from the pinned release hosts only (no redirect to any other host),
 # checks its SHA-256 against the release's SHA256SUMS, drops its Mark-of-the-Web (Unblock-File: no SmartScreen
@@ -28,7 +29,7 @@ function Step([string]$phase, [string]$text, [long]$done = 0, [long]$total = 0) 
   if ($phase -ne 'download') { Write-Host $text -ForegroundColor Cyan }
 }
 function Die([string]$t) { Step 'failed' $t; throw [System.Exception]::new("kriya-one install-app: $t") }
-if (-not $OnWindows) { Die 'this installs the Windows app; on macOS run: curl -fsSL https://getkriya.in/install-app.sh | bash' }
+if (-not $OnWindows) { Die 'this installs the Windows app; on macOS run: curl -fsSL https://getkriya.in/install-app.sh | bash (or kriya-mac.txt if .sh is blocked)' }
 if ($Name -notmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die '-Name: a-z, 0-9 and -, up to 31 characters' }
 if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Die '-Version: X.Y.Z' }
 $Curl = if (Get-Command curl.exe -ErrorAction SilentlyContinue) { 'curl.exe' } else { 'curl' }

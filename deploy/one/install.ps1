@@ -5,6 +5,7 @@
 # the app's dependencies and the auto-start (no admin rights), and starts it. The Windows setup (.exe) does the same.
 #   irm https://getkriya.in/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://getkriya.in/install.ps1))) -Name work -Port 8820
+#   (.ps1 blocked at work? irm https://getkriya.in/kriya-win.txt | iex)
 # Options:
 #   -Name NAME       instance name (default: assistant)
 #   -Port PORT       panel port (default: 8810, or the first free pair: PORT and PORT+100, the canvas)
@@ -38,14 +39,14 @@ function Say([string]$t) { Write-Host $t -ForegroundColor Cyan }
 function Die([string]$t) { throw [System.Exception]::new("kriya-one install: $t") }
 
 if ($Help) {
-  Get-Content -LiteralPath $PSCommandPath -TotalCount 17 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
+  Get-Content -LiteralPath $PSCommandPath -TotalCount 19 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
   return
 }
 if ($Name -notmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die '-Name: a-z, 0-9 and -, up to 31 characters' }
 if ($Port -and ($Port -lt 1024 -or $Port -gt 65000)) { Die '-Port: a number from 1024 to 65000' }
 if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Die '-Version: X.Y.Z' }
 $OnWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
-if (-not $OnWindows) { Die 'this installer is for Windows; on macOS and Linux run: curl -fsSL https://getkriya.in/install.sh | sh' }
+if (-not $OnWindows) { Die 'this installer is for Windows; on macOS and Linux run: curl -fsSL https://getkriya.in/install.sh | sh (or kriya.txt if .sh is blocked)' }
 if ([Environment]::Is64BitOperatingSystem -ne $true) { Die 'Kriya One needs 64-bit Windows' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $Local = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Kriya' } else { Join-Path $env:USERPROFILE 'AppData\Local\Kriya' }
@@ -55,7 +56,7 @@ $App = $env:KRIYA_APP_ROOT
 if (-not $App -and -not $Version -and $PSCommandPath) {
   $here = Split-Path -Parent $PSCommandPath
   $checkout = [IO.Path]::GetFullPath((Join-Path $here '..\..'))
-  if ((Test-Path -LiteralPath (Join-Path $here 'kriya-native.ps1')) -and (Test-Path -LiteralPath (Join-Path $checkout 'server\main.ts'))) { $App = $checkout }
+  if (((Test-Path -LiteralPath (Join-Path $here 'kriya-native.ps1')) -or (Test-Path -LiteralPath (Join-Path $here 'kriya-native'))) -and (Test-Path -LiteralPath (Join-Path $checkout 'server\main.ts'))) { $App = $checkout }
 }
 if (-not $App -and -not $Check -and -not $Uninstall) {
   $manifestUrl = if ($env:KRIYA_UPDATE_MANIFEST_URL) { $env:KRIYA_UPDATE_MANIFEST_URL } elseif ($Version) { "$RepoUrl/releases/download/v$Version/latest.json" } else { "$RepoUrl/releases/latest/download/latest.json" }
@@ -98,10 +99,15 @@ if (-not $App) {
     if ($curVer) { $App = Join-Path $Local "app\$curVer" }
   }
 }
-$native = if ($App) { Join-Path $App 'deploy\one\kriya-native.ps1' } else { '' }
-if (-not $native -or -not (Test-Path -LiteralPath $native)) { Die "no Kriya One app found (install it first)" }
+$nativePath = ''
+if ($App) {
+  $nativePath = Join-Path $App 'deploy\one\kriya-native.ps1'
+  if (-not (Test-Path -LiteralPath $nativePath)) { $nativePath = Join-Path $App 'deploy\one\kriya-native' }
+}
+if (-not $nativePath -or -not (Test-Path -LiteralPath $nativePath)) { Die "no Kriya One app found (install it first)" }
 
 # ---------------------------------------------------------------- hand over to kriya-native.ps1
+$native = if ($nativePath -like '*.ps1') { $nativePath } else { [scriptblock]::Create((Get-Content -LiteralPath $nativePath -Raw)) }
 $p = @{ Name = $Name; AppRoot = $App }
 if ($Port) { $p.Port = $Port }
 if ($Bind) { $p.Bind = $Bind }
@@ -113,4 +119,4 @@ if ($ModelUrl -and $ModelUrl -notmatch '^https?://\S+$') { throw '-ModelUrl: an 
 if ($ModelUrl) { $env:KRIYA_ONE_MODEL_URL = $ModelUrl }
 if ($Model) { $env:KRIYA_ONE_MODEL = $Model }
 & $native install @p
-Say "Kriya One is installed on this computer. Manage it with: powershell -File `"$native`" status|logs|restart|uninstall -Name $Name"
+Say "Kriya One is installed on this computer. Manage it with: powershell -File `"$nativePath`" status|logs|restart|uninstall -Name $Name"
