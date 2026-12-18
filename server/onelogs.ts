@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { recordServerPid } from './nativepid.ts';
 import { redactor } from './workertranscript.ts';
 
 // ---------------------------------------------------------------- the console ring
@@ -136,5 +137,8 @@ const go = () => {
 setTimeout(go, 300);
 `;
   const args = [process.pid, logs, process.cwd(), process.execPath, ...process.execArgv, ...process.argv.slice(1)];
-  spawn(process.execPath, ['-e', script, JSON.stringify(args)], { detached: true, stdio: 'ignore', env: process.env, cwd: process.cwd() }).unref();
+  const helper = spawn(process.execPath, ['-e', script, JSON.stringify(args)], { detached: true, stdio: 'ignore', env: process.env, cwd: process.cwd() });
+  helper.unref();
+  // NAT-ORPHAN1: until the new server writes its own PID at boot, kriya-native.sh stop ends the helper instead.
+  recordServerPid(helper.pid);
 }
