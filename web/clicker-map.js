@@ -9,8 +9,8 @@
 export const DOUBLE_MS = 280;
 export const LONG_MS = 550;
 export const MAP_KEY = 'upa.clicker.map';
-/** The saved map's version: 1 before layers, 2 before the volume buttons, 3 now (migrate). */
-export const MAP_VERSION = 3;
+/** The saved map's version: 1 before layers, 2 before the volume buttons, 3 before chat/canvas full-screen, 4 now (migrate). */
+export const MAP_VERSION = 4;
 
 /** What a button can do, in the order the learn screen lists them. */
 export const ACTIONS = [
@@ -25,6 +25,8 @@ export const ACTIONS = [
   ['review', 'Send the review'],
   ['undo', 'Undo the last pin'],
   ['reviewmode', 'Review mode on/off'],
+  ['chat-fullscreen', 'Chat full screen on/off'],
+  ['canvas-fullscreen', 'Canvas full screen on/off'],
   ['approve', 'Approve the approval on screen'],
   ['changes', 'Request changes (say what to change)'],
   ['play-updates', 'Play the background updates'],
@@ -62,6 +64,8 @@ export const DEFAULT_BINDINGS = [
   { input: key('b'), gesture: 'press', action: 'cancel' },
   { input: key('F8'), gesture: 'press', action: 'talk', global: true },
   ...VOLUME_DEFAULTS(),
+  // NAT-CHATFS2: double press of the volume buttons toggles chat / canvas full screen (unused on the Norwii).
+  ...PANEFULLSCREEN_DEFAULTS(),
   // Review mode: a single ▲ ▼ still scrolls a page (app.js reviewScroll); twice quickly or held, half a page.
   ...REVIEW_DEFAULTS(),
 ];
@@ -73,6 +77,14 @@ function VOLUME_DEFAULTS() {
     { input: key('AudioVolumeDown'), gesture: 'press', action: 'volume-down' },
     { input: key('AudioVolumeUp'), gesture: 'press', action: 'page-up', layer: 'review' },
     { input: key('AudioVolumeDown'), gesture: 'press', action: 'page-down', layer: 'review' },
+  ];
+}
+
+/** NAT-CHATFS2: unused Norwii double-press defaults for chat / canvas full-screen toggles (Esc still exits). */
+function PANEFULLSCREEN_DEFAULTS() {
+  return [
+    { input: key('AudioVolumeDown'), gesture: 'double', action: 'chat-fullscreen' },
+    { input: key('AudioVolumeUp'), gesture: 'double', action: 'canvas-fullscreen' },
   ];
 }
 
@@ -132,15 +144,17 @@ export function loadBindings(storage) {
 
 /**
  * A map saved before layers existed (v 1) gets the review-mode defaults; one saved before the volume buttons (v 1, 2)
- * gets theirs, in each layer where that button isn't used yet. A map saved since keeps what it says.
+ * gets theirs, in each layer where that button isn't used yet; one saved before chat/canvas full-screen (v 1–3) gets
+ * those defaults where the double press isn't used yet. A map saved since keeps what it says.
  */
 export function migrate(list, v) {
   if (!list || !(v < MAP_VERSION)) return list;
   const out = [...list];
-  const add = (defaults, used) => out.push(...defaults.filter((d) => !list.some((b) => used(b, d))));
+  const add = (defaults, used) => out.push(...defaults.filter((d) => !out.some((b) => used(b, d))));
   const sameLayer = (b, d) => (b.layer === 'review') === (d.layer === 'review');
-  if (v === 1) add(REVIEW_DEFAULTS(), (b, d) => b.layer === 'review' && inputId(b.input) === inputId(d.input) && b.gesture === d.gesture);
-  add(VOLUME_DEFAULTS(), (b, d) => sameLayer(b, d) && inputId(b.input) === inputId(d.input));
+  if (v < 2) add(REVIEW_DEFAULTS(), (b, d) => b.layer === 'review' && inputId(b.input) === inputId(d.input) && b.gesture === d.gesture);
+  if (v < 3) add(VOLUME_DEFAULTS(), (b, d) => sameLayer(b, d) && inputId(b.input) === inputId(d.input));
+  if (v < 4) add(PANEFULLSCREEN_DEFAULTS(), (b, d) => b.layer !== 'review' && inputId(b.input) === inputId(d.input) && b.gesture === d.gesture);
   return out;
 }
 

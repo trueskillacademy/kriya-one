@@ -85,8 +85,8 @@ export function voiceSimpleCard() {
     const $lang = h('select', { name: 'simple-language', 'aria-label': 'Language you speak', disabled: !c.key || undefined, onchange: (e) => save({ language: e.target.value }, 'Language saved.') },
       Object.entries(WHISPER_LANGUAGES).map(([v, l]) => h('option', { value: v, selected: (c.v.language || 'en') === v }, l)));
     const $hands = h('label', { class: 'choice' },
-      h('input', { type: 'checkbox', name: 'simple-handsfree', checked: !!c.v.handsFree, disabled: !c.key || undefined, onchange: (e) => save({ handsFree: e.target.checked }, e.target.checked ? 'Hands-free is on.' : 'Hands-free is off.') }),
-      h('span', {}, h('b', {}, 'Hands-free'), h('span', { class: 'muted small' }, 'Start listening when I speak, without pressing the mic button.')));
+      h('input', { type: 'checkbox', name: 'simple-handsfree', checked: !!c.v.handsFree, disabled: !c.key || undefined, onchange: (e) => save({ handsFree: e.target.checked, autoStop: e.target.checked }, e.target.checked ? 'Hands-free is on.' : 'Hands-free is off.') }),
+      h('span', {}, h('b', {}, 'Hands-free: send automatically when I stop talking'), h('span', { class: 'muted small' }, 'Just talk — sends automatically after a short pause, without pressing the mic button.')));
     const $test = h('button', { type: 'button', name: 'simple-voice-test', onclick: (e) => busy(e.currentTarget, test) }, 'Try it');
     $card.replaceChildren(...[
       h('h2', {}, 'Voice'),

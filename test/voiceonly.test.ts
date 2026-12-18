@@ -44,6 +44,11 @@ test('the state line, the hint and the button name', () => {
   assert.equal(buttonLabel('ready'), 'Tap to talk');
   assert.equal(buttonLabel('listening'), 'Tap to send (listening)');
   assert.equal(buttonLabel('sending'), 'Sending…');
+  // NAT-HANDSFREE1: voice-only mode Hands-free tab hints & calibrating state
+  assert.match(phaseHint('ready', { mode: 'hands-free' }), /talk|pause/i);
+  assert.match(phaseHint('listening', { mode: 'hands-free' }), /pause|send/i);
+  assert.equal(phaseLine('ready', 0, { calibrating: true }), '// calibrating');
+  assert.match(phaseHint('ready', { mode: 'hands-free', calibrating: true }), /Calibrating background noise/i);
 });
 
 test('cancel (× or swipe) only while there is something to cancel; a swipe is long and one way, never up', () => {

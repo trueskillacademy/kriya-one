@@ -1,0 +1,42 @@
+export const PAUSE_SEC_MIN: number;
+export const PAUSE_SEC_MAX: number;
+export const PAUSE_SEC_DEFAULT: number;
+export const CALIBRATE_MS_DEFAULT: number;
+export const TTS_GUARD_MS: number;
+export const DEFAULT_THRESHOLD_DB: number;
+
+export function clampPauseSec(v: unknown): number;
+export function migrateHandsFreeSetting(opts?: {
+  savedNew?: string | null;
+  savedLegacy?: string | null;
+  serverStatus?: { browser?: { autoStop?: boolean; handsFree?: boolean }; native?: { autoStop?: boolean; handsFree?: boolean }; engine?: string } | null;
+}): boolean;
+
+export class HandsFreeDetector {
+  pauseSec: number;
+  calibrateMs: number;
+  thresholdDb: number;
+  noiseFloorDb: number | null;
+  state: 'calibrating' | 'listening';
+  ttsPlaying: boolean;
+  closed: boolean;
+  readonly speaking: boolean;
+  constructor(opts?: {
+    pauseSec?: number;
+    calibrateMs?: number;
+    marginDb?: number;
+    minThresholdDb?: number;
+    initialThresholdDb?: number | null;
+    skipCalibration?: boolean;
+    onStart?: (() => void) | null;
+    onEnd?: (() => void) | null;
+    onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number }) => void) | null;
+  });
+  setPauseSec(sec: number): void;
+  setMinDb(db: number): void;
+  setTtsPlaying(playing: boolean): void;
+  recalibrate(): void;
+  reset(): void;
+  close(): void;
+  feed(samples: Float32Array, rate?: number): void;
+}

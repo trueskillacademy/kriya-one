@@ -7,8 +7,11 @@ export type ClickerEvent =
   | { type: 'hello'; source: 'host'; enabled: boolean; configured: boolean; seize: boolean; pointer: string; devices: ClickerDeviceView[]; airClick?: AirClick; airClickWhy?: string }
   | { type: 'key'; key: string; code: string; down: boolean; repeat: boolean; shift?: true; ctrl?: true; alt?: true; meta?: true; id?: string; at?: number; seize: boolean }
   | { type: 'button'; button: number; code: string; down: boolean; id?: string; at?: number; seize: boolean }
-  // The air mouse's click as Talk (host/clicker.go, 0.4.5 N6): phase 'down' on press, then 'action-up' on release.
-  | { type: 'action' | 'action-up'; action: 'talk'; code: string; phase?: 'down' | 'up'; id?: string; at?: number; seize: boolean };
+  // Grabbed-clicker actions allowed from Kriya Host: Talk (air-mouse click), Review mode, Chat/Canvas full screen.
+  | { type: 'action' | 'action-up'; action: HostClickerAction; code: string; phase?: 'down' | 'up'; id?: string; at?: number; seize: boolean };
+
+export type HostClickerAction = 'talk' | 'reviewmode' | 'chat-fullscreen' | 'canvas-fullscreen';
+const HOST_ACTIONS = new Set<string>(['talk', 'reviewmode', 'chat-fullscreen', 'canvas-fullscreen']);
 
 /** What the air mouse's click does on that machine: Talk, or an ordinary click (off, or it can't: airClickWhy). */
 export type AirClick = 'talk' | 'mouse';
@@ -47,10 +50,10 @@ export function cleanClickerEvent(raw: any): ClickerEvent | null {
     seize: raw.seize === true,
   });
   if (raw.type === 'hello') return { type: 'hello', source: 'host', enabled: raw.enabled !== false, configured: raw.configured === true, seize: raw.seize === true, pointer: str(raw.pointer, 12) || 'os', devices: devices(raw.devices), ...airClick(raw.airClick), ...(raw.airClickWhy ? { airClickWhy: str(raw.airClickWhy, 300) } : {}) };
-  // Only Talk, only from the air click: a machine can't send the panel any other action this way.
-  if ((raw.type === 'action' || raw.type === 'action-up') && raw.action === 'talk') {
+  // Only safe UI actions (talk, reviewmode, chat-fullscreen, canvas-fullscreen): a machine can't send approve/automations this way.
+  if ((raw.type === 'action' || raw.type === 'action-up') && typeof raw.action === 'string' && HOST_ACTIONS.has(raw.action)) {
     const code = typeof raw.code === 'string' && CODE_RE.test(raw.code) ? raw.code : '';
-    return { type: raw.type, action: 'talk', code, ...(raw.phase === 'down' || raw.phase === 'up' ? { phase: raw.phase } : {}), ...meta() };
+    return { type: raw.type, action: raw.action as HostClickerAction, code, ...(raw.phase === 'down' || raw.phase === 'up' ? { phase: raw.phase } : {}), ...meta() };
   }
   if (raw.type === 'key') {
     const key = str(raw.key, 32);

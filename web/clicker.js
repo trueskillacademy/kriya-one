@@ -141,6 +141,8 @@ function run(action, info = {}) {
   if (action === 'review') return handlers.point?.send();
   if (action === 'undo') return handlers.point?.undo();
   if (action === 'reviewmode') return handlers.reviewMode?.();
+  if (action === 'chat-fullscreen') return handlers.chatFs?.();
+  if (action === 'canvas-fullscreen') return handlers.canvasFs?.();
   if (HALF[action]) return handlers.scroll?.(HALF[action], 0.5);
   if (PAGE[action]) return handlers.scroll?.(PAGE[action]);
   if (VOLUME[action]) return handlers.volume?.(VOLUME[action]);

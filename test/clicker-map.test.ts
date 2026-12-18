@@ -292,11 +292,11 @@ describe('layers: Global, and Review mode on top of it', () => {
   test('only a mapped double press waits: single-only buttons fire at once', () => {
     const { c, g, fired } = engine();
     const r = M.layered(M.loadBindings(null), false);
-    g.down(M.matchKey(r, ev('AudioVolumeUp')));
-    assert.deepEqual(fired, ['volume-up:press:held'], 'fires on the press, no double-press wait');
-    g.up('k:AudioVolumeUp');
+    g.down(M.matchKey(r, ev('F5')));
+    assert.deepEqual(fired, ['repeat:press:held'], 'fires on the press, no double-press wait');
+    g.up('k:F5');
     c.run(1000);
-    assert.deepEqual(fired, ['volume-up:press:held']);
+    assert.deepEqual(fired, ['repeat:press:held']);
     // ▼ has a hold now (0.4.8): its press fires on the release, at once, with no double-press wait either.
     const e = engine();
     e.g.down(M.matchKey(r, ev('PageDown')));
@@ -335,10 +335,10 @@ describe('the volume buttons (a Norwii N9S\'s volume up / down)', () => {
   const ev = key;
   test('outside review mode they move the music player\'s volume; in review mode they scroll a page, as before', () => {
     const b = M.loadBindings(null);
-    assert.deepEqual(M.matchKey(M.layered(b, false), ev('AudioVolumeUp')).set, { press: 'volume-up' });
-    assert.deepEqual(M.matchKey(M.layered(b, false), ev('AudioVolumeDown')).set, { press: 'volume-down' });
-    assert.deepEqual(M.matchKey(M.layered(b, true), ev('AudioVolumeUp')).set, { press: 'page-up' });
-    assert.deepEqual(M.matchKey(M.layered(b, true), ev('AudioVolumeDown')).set, { press: 'page-down' });
+    assert.deepEqual(M.matchKey(M.layered(b, false), ev('AudioVolumeUp')).set, { press: 'volume-up', double: 'canvas-fullscreen' });
+    assert.deepEqual(M.matchKey(M.layered(b, false), ev('AudioVolumeDown')).set, { press: 'volume-down', double: 'chat-fullscreen' });
+    assert.deepEqual(M.matchKey(M.layered(b, true), ev('AudioVolumeUp')).set, { press: 'page-up', double: 'canvas-fullscreen' });
+    assert.deepEqual(M.matchKey(M.layered(b, true), ev('AudioVolumeDown')).set, { press: 'page-down', double: 'chat-fullscreen' });
     assert.ok(M.boundKeys(b).includes('AudioVolumeUp') && M.boundKeys(b).includes('AudioVolumeDown'), 'the launchpad hands them over');
     for (const a of ['volume-up', 'volume-down', 'page-up', 'page-down']) {
       assert.ok(M.ACTION_IDS.includes(a), a);
@@ -359,12 +359,14 @@ describe('the volume buttons (a Norwii N9S\'s volume up / down)', () => {
     assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeDown')).set.press, 'cancel', 'kept as learned');
     assert.equal(M.matchKey(M.layered(got, true), ev('AudioVolumeUp')).set.press, 'page-up');
     assert.equal(M.matchKey(M.layered(got, true), ev('AudioVolumeDown')).set.press, 'page-down');
-    assert.equal(M.migrate(M.cleanBindings(mine), 3).length, 2, 'saved after: kept as it is (removed on purpose stays removed)');
+    assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeUp')).set.double, 'canvas-fullscreen');
+    assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeDown')).set.double, 'chat-fullscreen');
+    assert.equal(M.migrate(M.cleanBindings(mine), M.MAP_VERSION).length, 2, 'saved after: kept as it is (removed on purpose stays removed)');
     const m = new Map<string, string>();
     const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
     M.saveBindings(s, mine);
     assert.equal(JSON.parse(m.get(M.MAP_KEY)!).v, M.MAP_VERSION);
-    assert.equal(M.MAP_VERSION, 3);
+    assert.equal(M.MAP_VERSION, 4);
     assert.equal(M.loadBindings(s).length, 2);
   });
 });
@@ -517,5 +519,47 @@ describe('clickerButtons / downHoldModel: the Norwii\'s ▼ hold is Review mode'
   test('a Norwii and another clicker: both, each named', () => {
     assert.deepEqual(labels('reviewmode', 'mixed'), ['▼ held (Norwii)']);
     assert.ok(labels('cancel', 'mixed').includes('PageDown ▼ held (not Norwii)'));
+  });
+});
+
+// NAT-CHATFS2: chat-fullscreen and canvas-fullscreen clicker actions, Norwii defaults, v3→v4 migration, shortcuts dialog labels.
+describe('NAT-CHATFS2: chat-fullscreen and canvas-fullscreen clicker actions', () => {
+  const ev = key;
+  test('ACTIONS includes chat-fullscreen and canvas-fullscreen with plain labels', () => {
+    for (const a of ['chat-fullscreen', 'canvas-fullscreen']) {
+      assert.ok(M.ACTION_IDS.includes(a), a);
+      assert.notEqual(M.actionLabel(a), a);
+      assert.match(M.actionLabel(a), /full screen/i);
+    }
+  });
+
+  test('default bindings map Volume − twice to chat-fullscreen and Volume + twice to canvas-fullscreen', () => {
+    const b = M.loadBindings(null);
+    assert.deepEqual(M.describe(b, { type: 'key', key: 'AudioVolumeDown' }, 'double'), { global: 'chat-fullscreen', review: 'chat-fullscreen' });
+    assert.deepEqual(M.describe(b, { type: 'key', key: 'AudioVolumeUp' }, 'double'), { global: 'canvas-fullscreen', review: 'canvas-fullscreen' });
+    assert.deepEqual(M.clickerButtons('chat-fullscreen', b, 'norwii').map((x: any) => x.label), ['Volume − twice']);
+    assert.deepEqual(M.clickerButtons('canvas-fullscreen', b, 'norwii').map((x: any) => x.label), ['Volume + twice']);
+    // Double press fires the toggle; single press still adjusts volume after DOUBLE_MS.
+    const e = engine();
+    const g = M.layered(b, false);
+    const volDown = M.matchKey(g, ev('AudioVolumeDown'));
+    e.g.down(volDown);
+    e.g.up(volDown.id);
+    e.c.run(100);
+    e.g.down(volDown);
+    e.g.up(volDown.id);
+    e.c.run(1000);
+    assert.deepEqual(e.fired, ['chat-fullscreen:double']);
+  });
+
+  test('a v3 saved map migrates to add chat-fullscreen and canvas-fullscreen without overwriting existing double bindings', () => {
+    const v3 = [
+      { input: { type: 'key', key: 'PageDown' }, gesture: 'press', action: 'next' },
+      { input: { type: 'key', key: 'AudioVolumeUp' }, gesture: 'double', action: 'repeat' },
+    ];
+    const got = M.migrate(M.cleanBindings(v3), 3);
+    assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeDown')).set.double, 'chat-fullscreen');
+    assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeUp')).set.double, 'repeat', 'kept existing double binding');
+    assert.equal(M.matchKey(M.layered(got, false), ev('AudioVolumeUp')).set.press, undefined, 'v3 volume removals stay removed');
   });
 });

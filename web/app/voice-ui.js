@@ -3,7 +3,8 @@
 import { cancelHint } from '/ui/clicker.js';
 import { micVoiceState, setMicState } from '/ui/composermic.js';
 import { icon } from '/ui/icons.js';
-import { handsFree, holdFlash, micAvailable, onSpeaking, onVoice, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
+import { handsFree, handsFreeState, holdFlash, micAvailable, onHandsFree, onSpeaking, onVoice, recalibrateHandsFree, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
+import { handsFreeAutoSend, setHandsFreeAutoSend } from '/ui/voiceprefs.js';
 import { disclosure } from '/ui/kit/kit.js';
 import { micState, nativeDownloadText, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
@@ -145,22 +146,66 @@ function renderOverlay(v) {
 }
 
 export let voiceEngine = 'servers';
-/** Hands-free listening: this browser's choice (the voice menu), else the Kriya One setting. */
+/** Hands-free listening: migrated from legacy upa.handsFree / autoStop, works for ALL voice modes. */
 function handsFreeWanted(st) {
-  try {
-    const v = localStorage.getItem('upa.handsFree');
-    if (v === '1' || v === '0') return v === '1';
-  } catch {}
-  return st?.browser?.handsFree === true;
+  return handsFreeAutoSend(st);
+}
+export function setHandsFreeEnabled(on) {
+  const want = !!on;
+  setHandsFreeAutoSend(want);
+  void setHandsFree(want, talkToAssistant, { calibrate: true });
+  if (!want) toast('Hands-free off', 2200);
 }
 export function toggleHandsFree() {
-  const on = !handsFree();
-  try {
-    localStorage.setItem('upa.handsFree', on ? '1' : '0');
-  } catch {}
-  void setHandsFree(on, talkToAssistant);
-  toast(on ? 'Hands-free: start talking any time; a pause sends it' : 'Hands-free off', 2500);
+  setHandsFreeEnabled(!handsFree());
 }
+
+// ---- NAT-HANDSFREE1: calibration & listening status pop-up (popover="manual") ----
+let $hfPop = null;
+function ensureHfPopover() {
+  if ($hfPop && $hfPop.isConnected) return $hfPop;
+  $hfPop = h('div', { id: 'hf-popover', class: 'hf-pop', popover: 'manual', role: 'status', 'aria-live': 'polite' });
+  document.body.append($hfPop);
+  return $hfPop;
+}
+export function renderHandsFreePopover(st = handsFreeState()) {
+  if (!st || st.phase === 'off') {
+    if ($hfPop) {
+      try {
+        $hfPop.hidePopover?.();
+      } catch {}
+      $hfPop.classList.remove('hf-pop--open');
+      $hfPop.hidden = true;
+    }
+    return;
+  }
+  const el = ensureHfPopover();
+  el.hidden = false;
+  el.dataset.phase = st.phase;
+  if (st.phase === 'calibrating') {
+    el.replaceChildren(
+      h('span', { class: 'hf-dot hf-dot--cal', 'aria-hidden': 'true' }),
+      h('div', { class: 'hf-copy' },
+        h('strong', { class: 'hf-title' }, 'Calibrating background noise…'),
+        h('span', { class: 'hf-sub' }, 'Stay quiet for a moment')),
+      h('div', { class: 'hf-bar', 'aria-hidden': 'true' }, h('i')),
+    );
+  } else {
+    el.replaceChildren(
+      h('span', { class: 'hf-dot hf-dot--live', 'aria-hidden': 'true' }),
+      h('div', { class: 'hf-copy' },
+        h('strong', { class: 'hf-title' }, 'Listening'),
+        h('span', { class: 'hf-sub' }, 'Hands-free · sends when you pause')),
+      h('button', { type: 'button', class: 'hf-recal', 'data-hf-recalibrate': '', onclick: () => recalibrateHandsFree() }, 'Re-calibrate'),
+    );
+  }
+  try {
+    if (!el.matches(':popover-open')) el.showPopover?.();
+  } catch {
+    el.classList.add('hf-pop--open');
+  }
+}
+onHandsFree(renderHandsFreePopover);
 
 // Voice in this browser: is it ready? (web/voicestatus.js, item U8) The chip says "Voice loading… speech recognition
 // ✓ · voice 60%", then "Voice ready" for a moment; the Talk button says why it isn't ready yet (a press records and
@@ -232,7 +277,6 @@ async function checkVoice() {
     return;
   }
   if (voiceEngine === 'native') {
-    if (handsFree()) void setHandsFree(false);
     if (!micAvailable()) problems.push('mic needs HTTPS or localhost');
     voiceProblems = problems;
     voiceProblemTitle = st?.httpsUrl ? `Open ${st.httpsUrl}` : 'Open Kriya One on localhost or over HTTPS';
@@ -248,10 +292,11 @@ async function checkVoice() {
     if (st && !st.asr && !bs) problems.push('voice not installed yet');
     voiceProblems = problems;
     renderVoiceChip();
+    if (handsFreeWanted(st) && !handsFree()) void setHandsFree(true, talkToAssistant);
     return;
   }
   voiceProblems = [];
-  if (handsFree()) void setHandsFree(false);
+  if (handsFreeWanted(st) && !handsFree()) void setHandsFree(true, talkToAssistant);
   // configured false: no such service in the launchpad's Settings → Services (off), else set up but not answering.
   const off = (k) => st?.configured && !st.configured[k];
   // A server down with the browser fallback on (0.4.7 U11): that half runs in this browser, and the chip says so.

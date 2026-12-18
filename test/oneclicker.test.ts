@@ -78,6 +78,10 @@ describe('air mouse click = Talk', { concurrency: false }, () => {
   test('clean: only talk actions, with phase; airClick in the hello and the caps', () => {
     assert.deepEqual(hc.cleanClickerEvent({ type: 'action', action: 'talk', phase: 'down', code: 'BTN_LEFT', down: true, id: 'ha-1', at: 5, seize: true }), { type: 'action', action: 'talk', code: 'BTN_LEFT', phase: 'down', id: 'ha-1', at: 5, seize: true });
     assert.deepEqual(hc.cleanClickerEvent({ type: 'action-up', action: 'talk', phase: 'up', code: 'BTN_LEFT', id: 'ha-2', seize: true }), { type: 'action-up', action: 'talk', code: 'BTN_LEFT', phase: 'up', id: 'ha-2', seize: true });
+    // NAT-CHATFS2: reviewmode, chat-fullscreen and canvas-fullscreen pass through Kriya Host's grabbed-clicker path too.
+    assert.deepEqual(hc.cleanClickerEvent({ type: 'action', action: 'reviewmode', code: 'KEY_B', down: true, id: 'ha-3', seize: true }), { type: 'action', action: 'reviewmode', code: 'KEY_B', id: 'ha-3', seize: true });
+    assert.deepEqual(hc.cleanClickerEvent({ type: 'action', action: 'chat-fullscreen', code: 'KEY_VOLUMEDOWN', down: true, id: 'ha-4', seize: true }), { type: 'action', action: 'chat-fullscreen', code: 'KEY_VOLUMEDOWN', id: 'ha-4', seize: true });
+    assert.deepEqual(hc.cleanClickerEvent({ type: 'action', action: 'canvas-fullscreen', code: 'KEY_VOLUMEUP', down: true, id: 'ha-5', seize: true }), { type: 'action', action: 'canvas-fullscreen', code: 'KEY_VOLUMEUP', id: 'ha-5', seize: true });
     assert.equal(hc.cleanClickerEvent({ type: 'action', action: 'approve', code: 'BTN_LEFT' }), null, 'no other action from a machine');
     assert.equal((hc.cleanClickerEvent({ type: 'action', action: 'talk', phase: 'sideways', code: 'x y' }) as any).phase, undefined);
     const h = hc.cleanClickerEvent({ type: 'hello', devices: [], configured: true, seize: true, airClick: 'mouse', airClickWhy: 'no virtual mouse: /dev/uinput: permission denied' }) as any;

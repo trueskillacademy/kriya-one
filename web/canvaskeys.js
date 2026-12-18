@@ -20,7 +20,7 @@
 // Pure but for the DOM checks, which take the document as a parameter (the unit test, test/canvaskeys.test.ts).
 
 /** What a key forwarded from a canvas page may do (clicker-map.js ACTION_IDS). */
-export const CANVAS_ACTIONS = new Set(['talk', 'answer', 'cancel', 'repeat', 'prev', 'next', 'point', 'pin', 'undo', 'reviewmode', 'scroll-down', 'scroll-up', 'page-down', 'page-up', 'volume-up', 'volume-down']);
+export const CANVAS_ACTIONS = new Set(['talk', 'answer', 'cancel', 'repeat', 'prev', 'next', 'point', 'pin', 'undo', 'reviewmode', 'chat-fullscreen', 'canvas-fullscreen', 'scroll-down', 'scroll-up', 'page-down', 'page-up', 'volume-up', 'volume-down']);
 /** Keys that keep their keyboard meaning until this browser has seen a clicker (clicker-map.js SHARED_KEYS). */
 const SHARED = new Set(['Tab', 'Enter', 'Escape', ' ']);
 export const RATE = 10; // presses a second, at most

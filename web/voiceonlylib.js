@@ -40,9 +40,17 @@ const HINT = { ready: 'Tap to talk', listening: 'Tap to send', sending: 'Sending
 export const clock = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
 
 /** The state line under the button: "// listening · 0:04" (the time only while recording). */
-export const phaseLine = (phase, secs = 0) => `// ${LABEL[phase] ?? phase}${phase === 'listening' ? ` · ${clock(secs)}` : ''}`;
-/** What a tap does now, in words. */
-export const phaseHint = (phase) => HINT[phase] ?? '';
+export const phaseLine = (phase, secs = 0, { calibrating = false } = {}) =>
+  calibrating ? '// calibrating' : `// ${LABEL[phase] ?? phase}${phase === 'listening' ? ` · ${clock(secs)}` : ''}`;
+/** What a tap does now, in words (adapts for Hands-free mode and calibration). */
+export function phaseHint(phase, { mode = 'tap', calibrating = false } = {}) {
+  if (calibrating) return 'Calibrating background noise…';
+  if (mode === 'hands-free') {
+    if (phase === 'ready') return 'Just start talking — sends when you pause';
+    if (phase === 'listening') return 'Listening — sends when you pause (or tap to send)';
+  }
+  return HINT[phase] ?? '';
+}
 /** The big button's accessible name: the phase and what a tap does. */
 export const buttonLabel = (phase) => (phase === 'sending' ? 'Sending…' : `${HINT[phase]}${phase === 'ready' ? '' : ` (${LABEL[phase]})`}`);
 

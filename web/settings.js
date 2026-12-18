@@ -15,7 +15,8 @@ import { icon } from './icons.js';
 import { padSettings } from './gamepad.js';
 import { HEADLINE } from './help/tagline.js';
 import { confirm, status, toggle } from './kit/kit.js';
-import { keepAwake, sendSendsRecording, setKeepAwake, setSendSendsRecording } from './voiceprefs.js';
+import { PAUSE_SEC_MAX, PAUSE_SEC_MIN } from './handsfree.js';
+import { handsFreeAutoSend, handsFreePauseSec, keepAwake, sendSendsRecording, setHandsFreeAutoSend, setHandsFreePauseSec, setKeepAwake, setSendSendsRecording } from './voiceprefs.js';
 
 const GESTURE_LABEL = { press: 'press', double: 'double press', long: 'long press' };
 const LAYER_LABEL = { global: 'Global', review: 'Review mode' };
@@ -404,11 +405,47 @@ export function openSettings(o, tab = 'clicker') {
         can ? null : h('div', { class: 'small muted', 'data-wake-unsupported': '' }, 'This browser can\'t keep the screen awake (no Screen Wake Lock here, or the page isn\'t on HTTPS): the setting does nothing.')),
       withStatus(st, el));
   };
+  const handsFreeRow = () => {
+    const st = status();
+    const on = handsFreeAutoSend();
+    const recalBtn = h('button', { type: 'button', class: 'k-btn k-btn--secondary k-btn--sm', 'data-set-recalibrate': '', onclick: () => (o.recalibrateHandsFree?.(), saved(st, 'Calibrating…')) }, 'Re-calibrate');
+    const el = segOf('Hands-free: send automatically when I stop talking', OFF_ON, on ? 'on' : 'off', (v) => {
+      const want = v === 'on';
+      setHandsFreeAutoSend(want);
+      o.setHandsFree?.(want);
+      saved(st, want ? 'Hands-free on' : 'Hands-free off');
+    });
+    return h('div', { class: 'set-row', 'data-set': 'hands-free' },
+      h('div', {}, h('b', {}, 'Hands-free: send automatically when I stop talking'), h('div', { class: 'small muted' }, 'Detects silence locally on your microphone and sends when you stop talking — works with browser, native, and server voice. Auto-calibrates background noise for 1–2 seconds on start, and pauses while Kriya is speaking.')),
+      withStatus(st, el, recalBtn));
+  };
+  const pauseRow = () => {
+    const st = status();
+    const cur = handsFreePauseSec();
+    const out = h('output', { class: 'mono hf-pause-val', 'data-set-pause-val': '' }, `${cur.toFixed(1)} s`);
+    const slider = h('input', {
+      type: 'range',
+      name: 'hands-free-pause',
+      min: String(PAUSE_SEC_MIN),
+      max: String(PAUSE_SEC_MAX),
+      step: '0.2',
+      value: String(cur),
+      'aria-label': 'Pause before sending (seconds)',
+      oninput: (e) => {
+        const v = setHandsFreePauseSec(Number(e.target.value));
+        out.textContent = `${v.toFixed(1)} s`;
+      },
+      onchange: () => saved(st),
+    });
+    return h('div', { class: 'set-row', 'data-set': 'hands-free-pause' },
+      h('div', {}, h('b', {}, 'Pause before sending'), h('div', { class: 'small muted' }, 'How long to wait after you stop talking before sending automatically (0.8–3.0 seconds).')),
+      withStatus(st, h('span', { class: 'hf-pause-ctl' }, slider, out)));
+  };
   const sendRecRow = () => h('div', { class: 'set-row', 'data-set': 'send-rec' },
     h('div', {}, h('b', {}, 'Send button sends the recording too'), h('div', { class: 'small muted' }, 'While a take is being recorded, the blue Send button (and Enter in an empty message box) sends it, as the mic\'s own send icon does. Off: only the mic sends it; Send sends what is typed.')),
     seg('Send button sends the recording too', sendSendsRecording(), (on) => setSendSendsRecording(on)));
   const voiceOnlyRow = () => (!o.voiceOnly ? null : h('div', { class: 'set-row', 'data-set': 'voice-only' },
-    h('div', {}, h('b', {}, 'Voice-only mode'), h('div', { class: 'small muted' }, 'One big button: tap to talk, tap again to send; the reply is spoken and shown small. Made for a phone (its switch is in the top bar there); also in the ⋯ menu. "Full panel" goes back.')),
+    h('div', {}, h('b', {}, 'Voice-only mode'), h('div', { class: 'small muted' }, 'Full-screen voice with two choices: Hands-free (just talk; sends when you pause) and Tap to talk. Made for a phone (its switch is in the top bar there); also in the ⋯ menu. "Full panel" goes back.')),
     h('button', { type: 'button', onclick: () => (dlg?.close(), o.voiceOnly(true)) }, icon('audio-lines'), 'Open')));
 
   // The phone's live view in review mode (item 85, web/phonekeys.js): ↑ ↓ PgUp PgDn scroll the phone. This browser's.
@@ -531,7 +568,7 @@ export function openSettings(o, tab = 'clicker') {
     // The game controller's remap screen (web/gamepad.js, item 98).
     h('section', { class: 'set-sec', 'data-sec': 'gamepad' }, h('h3', {}, icon('gamepad-2'), 'Gamepad'), padEl),
     h('section', { class: 'set-sec' }, h('h3', {}, icon('tv'), 'Display'), tvRow(), compactRow()),
-    h('section', { class: 'set-sec', 'data-sec': 'voice' }, h('h3', {}, icon('mic'), 'Voice'), awakeRow(), sendRecRow(), voiceOnlyRow()),
+    h('section', { class: 'set-sec', 'data-sec': 'voice' }, h('h3', {}, icon('mic'), 'Voice'), handsFreeRow(), pauseRow(), awakeRow(), sendRecRow(), voiceOnlyRow()),
     o.saveActivity ? h('section', { class: 'set-sec', 'data-sec': 'breaks' }, h('h3', {}, icon('clock'), 'Break reminders'), breaksEl) : null,
     h('section', { class: 'set-sec' }, h('h3', {}, icon('bot'), 'Watchdog'), wdEl),
     h('section', { class: 'set-sec', 'data-sec': 'about' }, h('h3', {}, icon('server'), 'About'), aboutEl),

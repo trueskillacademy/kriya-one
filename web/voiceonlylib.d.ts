@@ -6,8 +6,8 @@ export function phaseOf(o?: { voiceState?: string; speaking?: boolean; thinking?
 export function tapAction(phase: Phase): 'start' | 'send' | 'none';
 export function cancellable(phase: Phase): boolean;
 export function clock(secs: number): string;
-export function phaseLine(phase: Phase, secs?: number): string;
-export function phaseHint(phase: Phase): string;
+export function phaseLine(phase: Phase, secs?: number, opts?: { calibrating?: boolean }): string;
+export function phaseHint(phase: Phase, opts?: { mode?: 'tap' | 'hands-free'; calibrating?: boolean }): string;
 export function buttonLabel(phase: Phase): string;
 export function swipeCancels(d?: { dx?: number; dy?: number }, phase?: Phase): boolean;
 export function lastExchange(chat?: { role: string; text?: string; meta?: any }[]): { said: string; heard: string };
