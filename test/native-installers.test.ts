@@ -57,10 +57,10 @@ function run(rel: { dir: string; bin: string }, args: string[], env: Record<stri
   return { ...r, home, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
 }
 
-test('install.sh and install.ps1: native only, short (install.ps1 under 200 lines; install.sh under 290 with the 0.5.0 pinned download and upgrade, and the NAT-LNX2 desktop app offer), no container or VM words', () => {
+test('install.sh and install.ps1: native only, short (install.ps1 under 200 lines; install.sh under 380 with the 0.5.0 pinned download and upgrade, the NAT-LNX2 desktop app offer, and the 0.5.7 light backup + --rollback, NAT-UPDBACKUP1), no container or VM words', () => {
   for (const f of [SH, PS1]) {
     const s = fs.readFileSync(f, 'utf8');
-    assert.ok(s.split('\n').length < (f === SH ? 290 : 200), `${path.basename(f)}: ${s.split('\n').length} lines`);
+    assert.ok(s.split('\n').length < (f === SH ? 380 : 200), `${path.basename(f)}: ${s.split('\n').length} lines`);
     assert.doesNotMatch(s, JARGON, path.basename(f));
   }
   for (const gone of ['install.cmd', 'reach.sh', 'compose.yaml', 'panel']) assert.ok(!fs.existsSync(path.join(REPO, 'deploy', 'one', gone)), `deploy/one/${gone} is retired`);

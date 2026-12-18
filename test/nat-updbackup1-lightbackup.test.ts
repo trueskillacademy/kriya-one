@@ -1,4 +1,4 @@
-// NAT-UPDBACKUP1 · the light backup taken before every update (scripts/update-backup.mjs). An update swapped only the
+// NAT-UPDBACKUP1 · the light backup taken before every update (server/updatebackup.mjs). An update swapped only the
 // app; a bad data migration could not be undone, and a full backup of a real 51 GB instance took over 10 minutes. Now
 // every update path (Linux install.sh, the macOS / Windows app installers behind the Update button, the server's own
 // updater) first copies the important pieces only: memory, skills, settings and env, automations, approvals, chat and
@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { tmpDir } from './harness.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const SCRIPT = path.join(REPO, 'scripts', 'update-backup.mjs');
+const SCRIPT = path.join(REPO, 'server', 'updatebackup.mjs');
 const ub = await import(pathToFileURL(SCRIPT).href);
 
 const put = (root: string, rel: string, body: string | Buffer, mode?: number) => {

@@ -27,7 +27,7 @@
 #   --uninstall        stop and remove the service (keeps your data; add --purge to remove it too)
 # Before every update over an installed instance, a light backup of its important pieces (memory, skills, settings,
 # automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes to
-# ~/Kriya/<name>/update-backups (the last 3 kept): scripts/update-backup.mjs.
+# ~/Kriya/<name>/update-backups (the last 3 kept): server/updatebackup.mjs.
 # Env: KRIYA_UPDATE_MANIFEST_URL (another manifest; its host is allowed too), KRIYA_APP_ROOT (use this unpacked app),
 #      KRIYA_UPDATE_BACKUP=0 (update without the light backup).
 set -eu
@@ -137,8 +137,8 @@ light_backup() {
   [ "${KRIYA_UPDATE_BACKUP:-1}" != 0 ] || { say "KRIYA_UPDATE_BACKUP=0: updating without the light backup of your data"; return 0; }
   _nb=$(node_bin) || die "no Node.js for the light backup before the update: nothing was changed (KRIYA_UPDATE_BACKUP=0 updates without it)"
   _cli=""
-  for _a in "$APP" "$3"; do [ -n "$_cli" ] || [ ! -f "$_a/scripts/update-backup.mjs" ] || _cli="$_a/scripts/update-backup.mjs"; done
-  if [ -z "$_cli" ]; then say "This version has no light backup (scripts/update-backup.mjs): updating without it"; return 0; fi
+  for _a in "$APP" "$3"; do [ -n "$_cli" ] || [ ! -f "$_a/server/updatebackup.mjs" ] || _cli="$_a/server/updatebackup.mjs"; done
+  if [ -z "$_cli" ]; then say "This version has no light backup (server/updatebackup.mjs): updating without it"; return 0; fi
   "$_nb" "$_cli" create --inst "$KDIR/$NAME" --from-version "${1:-unknown}" --to-version "$2" --from-app "$3" --reason "install.sh update" ||
     die "the light backup of your data before the update failed (see above): nothing was changed (KRIYA_UPDATE_BACKUP=0 updates without it)"
   B_ID=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field id 2>/dev/null || true)
@@ -274,8 +274,8 @@ point_current() {
 restore_light() {
   _nb=$(node_bin) || return 1
   for _a in "$APP" "$OLD_REAL" "${PREV_APP:-}"; do
-    [ -n "$_a" ] && [ -f "$_a/scripts/update-backup.mjs" ] || continue
-    "$_nb" "$_a/scripts/update-backup.mjs" restore --inst "$KDIR/$NAME" --id "$1"
+    [ -n "$_a" ] && [ -f "$_a/server/updatebackup.mjs" ] || continue
+    "$_nb" "$_a/server/updatebackup.mjs" restore --inst "$KDIR/$NAME" --id "$1"
     return $?
   done
   return 1
@@ -287,7 +287,7 @@ if [ "$ACTION" = rollback ]; then
   OLD_REAL=$(real_dir "${OLD_APP:-$KDIR/app/current}") APP=$OLD_REAL
   _nb=$(node_bin) || die "Node.js is needed to roll back (the light backup)"
   _cli=""
-  for _a in "$OLD_REAL" "$KDIR/app/current"; do [ -n "$_cli" ] || [ ! -f "$_a/scripts/update-backup.mjs" ] || _cli="$_a/scripts/update-backup.mjs"; done
+  for _a in "$OLD_REAL" "$KDIR/app/current"; do [ -n "$_cli" ] || [ ! -f "$_a/server/updatebackup.mjs" ] || _cli="$_a/server/updatebackup.mjs"; done
   [ -n "$_cli" ] || die "this version has no light backup support: nothing to roll back with"
   B_ID=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field id) || die "no light backup from an update in $KDIR/$NAME/update-backups: nothing to roll back to"
   PREV_APP=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field fromApp) PREV_VER=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field fromVersion)

@@ -4,7 +4,7 @@
 // a real 0.5.2 → 0.5.6 instance: (a) with KRIYA_APP_ROOT=~/Kriya/app/current in kriya-one.env, install.sh's own
 // rollback pointed `current` at itself ("current -> current") and restarted the NEW app as "the old one".
 //
-// Real: install.sh, scripts/update-backup.mjs (in the release's app), curl, sha256sum, tar, a local HTTPS channel
+// Real: install.sh, server/updatebackup.mjs (in the release's app), curl, sha256sum, tar, a local HTTPS channel
 // (test/inst1-channel.ts). Stand-in: the app's kriya-native.sh (it logs how it was called, "starts" the version of the
 // --app-root it was given, and plays a data migration when the release has a MIGRATE file).
 // KRIYA_TEST_INSTALL_SH=<file>: run these against another install.sh (to show the gaps on v0.5.6's).
@@ -20,7 +20,7 @@ import { channel, makeCert } from './inst1-channel.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const SH = process.env.KRIYA_TEST_INSTALL_SH || path.join(REPO, 'deploy', 'one', 'install.sh');
-const BACKUP_CLI = path.join(REPO, 'scripts', 'update-backup.mjs');
+const BACKUP_CLI = path.join(REPO, 'server', 'updatebackup.mjs');
 const ROOT = tmpDir('kriya-updbackup-linux-');
 const TLS = makeCert(ROOT);
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -48,7 +48,7 @@ function appTree(app: string, version: string, extra: { broken?: boolean; migrat
   fs.writeFileSync(path.join(app, 'server', 'main.ts'), '// app\n');
   fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: 'kriya-one', version }));
   fs.writeFileSync(path.join(app, 'deploy', 'one', 'kriya-native.sh'), STUB);
-  if (!extra.noBackup) fs.copyFileSync(BACKUP_CLI, path.join(app, 'scripts', 'update-backup.mjs'));
+  if (!extra.noBackup) fs.copyFileSync(BACKUP_CLI, path.join(app, 'server', 'updatebackup.mjs'));
   if (extra.broken) fs.writeFileSync(path.join(app, 'BROKEN'), '');
   if (extra.migrate) fs.writeFileSync(path.join(app, 'MIGRATE'), version);
 }

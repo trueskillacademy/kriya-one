@@ -11,10 +11,10 @@
 // the last 3 are kept (KRIYA_UPDATE_BACKUPS_KEEP). A restore puts back exactly the backed-up set: each light file as it
 // was, and a light file the newer version added is moved aside (update-backups/<id>/replaced-<time>/), never deleted.
 // Plain Node.js, no dependencies, no TypeScript: it runs on the Node.js of the version being replaced (22 or 24).
-//   node scripts/update-backup.mjs create  --inst DIR --from-version X [--to-version Y] [--from-app DIR] [--reason T] [--keep N] [--json]
-//   node scripts/update-backup.mjs list    --inst DIR [--json]
-//   node scripts/update-backup.mjs latest  --inst DIR [--field NAME] [--json]      (exit 3: none)
-//   node scripts/update-backup.mjs restore --inst DIR [--id ID|latest] [--dry-run] [--json]
+//   node server/updatebackup.mjs create  --inst DIR --from-version X [--to-version Y] [--from-app DIR] [--reason T] [--keep N] [--json]
+//   node server/updatebackup.mjs list    --inst DIR [--json]
+//   node server/updatebackup.mjs latest  --inst DIR [--field NAME] [--json]      (exit 3: none)
+//   node server/updatebackup.mjs restore --inst DIR [--id ID|latest] [--dry-run] [--json]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -337,7 +337,7 @@ function cli(argv) {
       return 0;
     }
     default:
-      throw new Error(`usage: update-backup.mjs create|list|latest|restore --inst DIR …`);
+      throw new Error(`usage: updatebackup.mjs create|list|latest|restore --inst DIR …`);
   }
 }
 
