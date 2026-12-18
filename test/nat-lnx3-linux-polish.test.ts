@@ -185,6 +185,9 @@ describe('NAT-LNX3 D2: the .deb’s menu entry and icon are 0644 whatever the um
       const line = list.split('\n').find((l) => l.endsWith(f)) ?? '';
       assert.match(line, /^-rw-r--r-- root\/root/, `${f}: ${line}`);
     }
+    // the package's own ./ (mktemp -d makes the stage 0700): 0755, as dpkg expects of / (Desk gate, 0.5.7 RC)
+    const top = list.split('\n').find((l) => / \.\/$/.test(l)) ?? '';
+    assert.match(top, /^drwxr-xr-x root\/root/, `./: ${top}`);
   });
 
   test('the AppImage’s own menu entry and icon (desktop/lib.mjs) are 0644 even over an older 0664 copy', async () => {

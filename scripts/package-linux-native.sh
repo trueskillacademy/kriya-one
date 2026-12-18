@@ -196,6 +196,7 @@ build_deb() {
   command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb not found (apt install dpkg-dev), or pass --no-deb"
   local stage
   stage=$(mktemp -d "${TMPDIR:-/tmp}/kriya-deb.XXXXXX")
+  chmod 0755 "$stage" # the package's ./ (mktemp -d makes it 0700)
   mkdir -p "$stage/opt" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/512x512/apps" "$stage/DEBIAN"
   cp -a "$root" "$stage/opt/kriya-one"
   ln -s /opt/kriya-one/kriya-one "$stage/usr/bin/kriya-one"
