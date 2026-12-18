@@ -5,6 +5,8 @@
 //  2. scripts/test.mjs crashed on macOS with ENOTEMPTY in rmSync of a file's temp folder while a process the file
 //     left behind still wrote into it (the runner's sweep of leaked processes is Linux-only): the removal now retries,
 //     and a folder that still can't go is reported, never a crash (scripts/test-rmtree.mjs).
+//  3. (0.5.7 Mac gate) nat-d1's "deb maintainer scripts" test failed on macOS: scripts/deb-user-units.sh runs
+//     `timeout 30 systemctl …`, and macOS has no `timeout`. nat-d1's stub bin now has one (it runs its arguments).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -83,6 +85,18 @@ describe('NAT-TESTSAFE2: Mac-safe test runs', () => {
     if (!ok) ok = rmTree(dir, { warn: () => {} });
     assert.equal(ok, true);
     assert.equal(fs.existsSync(dir), false);
+  });
+
+  test('nat-d1 stubs `timeout` whenever the deb user-units script uses it (macOS has no timeout)', () => {
+    const units = fs.readFileSync(path.join(REPO, 'scripts', 'deb-user-units.sh'), 'utf8');
+    const d1 = fs.readFileSync(path.join(REPO, 'test', 'nat-d1-deb-user-units.test.ts'), 'utf8');
+    if (/(^|[\s|&;(])timeout\s/m.test(units)) assert.match(d1, /sh\('timeout', 'shift; exec "\$@"'\)/, 'stubBin must provide timeout');
+    // The stub behaves like `timeout N cmd …` for the script: it drops N and runs the rest.
+    const bin = path.join(tmp, 'tbin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'timeout'), '#!/bin/sh\nshift; exec "$@"\n', { mode: 0o755 });
+    const r = spawnSync('sh', ['-c', 'timeout 30 echo ran "$1"', 'sh', 'ok'], { env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' });
+    assert.equal(r.stdout.trim(), 'ran ok');
   });
 
   test('scripts/test.mjs removes its temp folders only through rmTree', () => {

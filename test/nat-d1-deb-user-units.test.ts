@@ -45,6 +45,7 @@ function stubBin(d: string): { bin: string; log: string } {
   sh('systemctl', `echo "systemctl $*" >>"${log}"\ncase " $* " in *" is-enabled "*) [ "\${STUB_ENABLED:-0}" = 1 ] ;; *) exit 0 ;; esac`);
   sh('runuser', `echo "runuser $*" >>"${log}"\nexit 0`);
   sh('curl', 'exit 0'); // kriya-native.sh's /healthz wait: the (stub) unit "answers"
+  sh('timeout', 'shift; exec "$@"'); // scripts/deb-user-units.sh runs `timeout 30 systemctl …`; macOS has no timeout
   return { bin, log };
 }
 

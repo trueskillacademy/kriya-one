@@ -1,6 +1,6 @@
 // NAT-SEATBELT1: inside the macOS Seatbelt guard a guarded `git` exited 128 ("unable to access '~/.gitconfig':
 // Operation not permitted") because the profile's (deny default) also denied reading the user's git config. The
-// profile now allows exactly a read of ~/.gitconfig and ~/.config/git/config (as literals: never their folders,
+// profile now allows exactly a read of ~/.gitconfig, ~/.config/git/config and ~/.config/git/ignore (as literals: never their folders,
 // never a write), while every git secret (~/.git-credentials, ~/.config/git/credentials, …) stays denied.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,16 +25,29 @@ function planFor(home: string) {
 }
 
 const readOnlyLiteral = (p: string) => `(literal ${sbplQuote(p)})`;
-// The profile lists both spellings of a path under /tmp, /var, /etc (macOS: /private/tmp …), like every other rule.
-const variants = (p: string) => (/^\/(tmp|var|etc)\//.test(p) ? [p, `/private${p}`] : [p]);
+// The profile lists both spellings of a path under /tmp, /var, /etc (macOS: /private/tmp …), like every other rule, in
+// both directions: os.tmpdir() on a Mac is realpath'd to /private/var/folders/…, and the product adds /var/folders/…
+// (0.5.7 Mac gate: the one-way helper failed 2/5 there).
+const variants = (p: string) => {
+  const m = /^(\/private)?\/(tmp|var|etc)(\/|$)/.exec(p);
+  if (!m) return [p];
+  return m[1] ? [p, p.slice('/private'.length)] : [p, `/private${p}`];
+};
 const literals = (...ps: string[]) => ps.flatMap(variants).map(readOnlyLiteral).join(' ');
 
 describe('NAT-SEATBELT1: Seatbelt lets a guarded git read the user git config (and nothing more)', () => {
-  test('the git config file list is exactly ~/.gitconfig and ~/.config/git/config', () => {
-    assert.deepEqual([...((ng as Record<string, unknown>).SEATBELT_GIT_CONFIG_FILES as string[] ?? [])], ['.gitconfig', '.config/git/config']);
+  test('the git config file list is exactly ~/.gitconfig, ~/.config/git/config and ~/.config/git/ignore', () => {
+    // ignore: 0.5.7 Mac gate, `git status` warned it could not read ~/.config/git/ignore (read-only literal, like the rest).
+    assert.deepEqual([...((ng as Record<string, unknown>).SEATBELT_GIT_CONFIG_FILES as string[] ?? [])], ['.gitconfig', '.config/git/config', '.config/git/ignore']);
   });
 
-  test('profile allows file-read* of exactly the two git config literals, never write, never their folders', () => {
+  test('the variants helper mirrors the product: both spellings, either way round', () => {
+    assert.deepEqual(variants('/var/folders/x'), ['/var/folders/x', '/private/var/folders/x']);
+    assert.deepEqual(variants('/private/var/folders/x'), ['/private/var/folders/x', '/var/folders/x']);
+    assert.deepEqual(variants('/Users/a/.gitconfig'), ['/Users/a/.gitconfig']);
+  });
+
+  test('profile allows file-read* of exactly the git config literals, never write, never their folders', () => {
     const home = path.join(tmp, 'home1');
     fs.mkdirSync(path.join(home, '.config', 'git'), { recursive: true });
     fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = T\n');
@@ -42,13 +55,14 @@ describe('NAT-SEATBELT1: Seatbelt lets a guarded git read the user git config (a
     const lines = profile.split('\n');
     const gc = path.join(home, '.gitconfig');
     const xdg = path.join(home, '.config', 'git', 'config');
+    const ign = path.join(home, '.config', 'git', 'ignore');
 
     const allowLine = lines.find((l) => l.startsWith('(allow file-read* ') && l.includes(readOnlyLiteral(gc)));
     assert.ok(allowLine, `expected a read allow for ${gc}\n${profile}`);
-    assert.equal(allowLine, `(allow file-read* ${literals(gc, xdg)})`, 'exactly the two literals, read-only');
+    assert.equal(allowLine, `(allow file-read* ${literals(gc, xdg, ign)})`, 'exactly the three literals, read-only');
 
     // Nothing broader: no write on them, no subpath of home / ~/.config / ~/.config/git.
-    for (const p of [gc, xdg]) {
+    for (const p of [gc, xdg, ign]) {
       assert.ok(!lines.some((l) => l.includes('file-write') && l.includes(sbplQuote(p))), `no write rule on ${p}`);
     }
     for (const dir of [home, path.join(home, '.config'), path.join(home, '.config', 'git')]) {
@@ -91,6 +105,6 @@ describe('NAT-SEATBELT1: Seatbelt lets a guarded git read the user git config (a
     const work = path.join(home, 'w');
     fs.mkdirSync(work, { recursive: true });
     const profile = buildSeatbeltProfile({ cwd: work, home, agentHome: path.join(home, 'Kriya', 'a', 'agent'), env: { HOME: home } });
-    assert.ok(profile.includes(`(allow file-read* ${literals(path.join(home, '.gitconfig'), path.join(home, '.config', 'git', 'config'))})`));
+    assert.ok(profile.includes(`(allow file-read* ${literals(path.join(home, '.gitconfig'), path.join(home, '.config', 'git', 'config'), path.join(home, '.config', 'git', 'ignore'))})`));
   });
 });

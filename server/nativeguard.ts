@@ -1352,7 +1352,8 @@ export const SEATBELT_DENIED_EXEC = ['/usr/bin/security'];
  * ("unable to access '~/.gitconfig': Operation not permitted"). Only these exact files are allowed, read-only, as
  * literals: never their folders (~/.config/git/credentials stays denied), never a write.
  */
-export const SEATBELT_GIT_CONFIG_FILES: readonly string[] = ['.gitconfig', '.config/git/config'];
+// 0.5.7 (Mac gate): ~/.config/git/ignore too (git's default core.excludesFile; `git status` warned it could not read it).
+export const SEATBELT_GIT_CONFIG_FILES: readonly string[] = ['.gitconfig', '.config/git/config', '.config/git/ignore'];
 
 /** NAT-SEATBELT1: the exact git config files a guarded worker may read (plus a symlink's target file, unless blocked). */
 function seatbeltGitConfigLiterals(homeDir: string, blocked: string[]): string[] {
