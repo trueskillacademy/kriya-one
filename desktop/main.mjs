@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
+import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, session, shell, systemPreferences } from 'electron';
 import { createCoachWindows, displayMediaHandler } from './coachwin.mjs';
+import { beforeReady as dictationBeforeReady, hasCommand, installDictation, runQuiet } from './dictation.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
 import * as upd from './updater.mjs';
@@ -25,6 +26,7 @@ const FLAVOR = startFlavor({ app, shellDir: SHELL_DIR });
 const TITLE = FLAVOR.title;
 
 app.setName(TITLE);
+dictationBeforeReady(app); // NAT-DICTATE1: the Wayland global-shortcuts portal
 if (process.platform === 'win32') app.setAppUserModelId(FLAVOR.appUserModelId);
 
 // ---------------------------------------------------------------- one instance only (NAT-WIN1)
@@ -821,4 +823,7 @@ app.whenReady().then(() => {
   setInterval(() => checkUpdates('daily'), upd.CHECK_EVERY_MS);
   // NAT-INST1: once, the way past the OS warning, when this copy still looks blocked or quarantined.
   tellRolledBack().then(tellUnsigned).catch((e) => slog(`first-launch notes: ${e}`));
+  // NAT-DICTATE1: dictation in any app (Settings → Voice → Dictation; off by default): desktop/dictation.mjs.
+  const pillUrl = () => (activeTarget.mode === 'picker' || !activeTarget.base ? '' : new URL('/ui/dictatepill.html', activeTarget.base).href);
+  installDictation({ app, BrowserWindow, globalShortcut, clipboard, ipcMain, screen, shell, systemPreferences, Notification }, { file: path.join(inst.instDir, 'dictation.json'), preload: path.join(SHELL_DIR, 'preload.cjs'), log: slog, run: runQuiet, has: hasCommand, pillUrl, allowed: fromActivePanel });
 });

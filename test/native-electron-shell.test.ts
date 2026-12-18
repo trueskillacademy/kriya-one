@@ -97,7 +97,10 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // ~290 lines (the Update's own logic is desktop/updater.mjs, outside this count)
     // NAT-MEETPACK1 the Meeting Coach's window (tray item, IPC, preload, the windows' shared options): ~30 lines (its
     // own logic is desktop/coachwin.mjs, outside this count)
-    assert.ok(loc < 2355, `the shell stays thin (${loc} lines)`);
+    // NAT-DICTATE1 dictation in any app (imports, the Wayland portal before ready, installDictation, the pill's and the
+    // panels' preload keys): ~15 lines (its own logic is desktop/dictation.mjs, outside this count). 0.5.7 integration:
+    // both features together came to 2352, so the budget is raised once to 2370.
+    assert.ok(loc < 2370, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -254,7 +257,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'isElectron', 'mode', 'openCoach', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
+    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -304,7 +307,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
+    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
     assert.equal(api.mode, 'remote');
     assert.equal(api.serverName, 'DGX Spark');
     assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');
