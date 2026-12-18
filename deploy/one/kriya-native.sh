@@ -780,6 +780,9 @@ cmd_start() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   ensure_node
   ensure_node_strip_types
+  # Gap (b), 18 Dec: kriya-one.env naming app/current (install.sh moved it to the new app already) makes `restart` start
+  # here without the install step: a new app from a release download has no node_modules yet.
+  ensure_app_deps
   if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
     _dom=$(launchd_domain)
     _lbl=$(plist_label)
@@ -894,7 +897,42 @@ cmd_stop() {
     fi
     rm -f "$_pf"
   fi
+  stop_self_restarted
   [ "${1:-}" = --keep-sessions ] || stop_tmux_servers
+}
+
+# NAT-ORPHAN1: without a service manager, "Restart Kriya" and a self-restart start a NEW server detached from the PID
+# above. The server writes $INSTDIR/kriya-server.pid at boot (the process restarting it writes the helper's or the new
+# child's PID at once), so it is stopped too; rounds, as a helper may start its server meanwhile. Only a Kriya server
+# (or its relaunch helper: a command line with server/main.ts) is ever signalled.
+is_kriya_server_pid() {
+  _args=$(ps -p "$1" -o args= 2>/dev/null) || return 1
+  case "$_args" in *server/main.ts*) return 0 ;; esac
+  return 1
+}
+stop_self_restarted() {
+  _spf="$INSTDIR/kriya-server.pid"
+  _r=0
+  while [ -f "$_spf" ] && [ "$_r" -lt 5 ]; do
+    _r=$((_r + 1))
+    _spid=$(tr -cd '0-9' <"$_spf" 2>/dev/null || true)
+    if [ -z "$_spid" ] || ! kill -0 "$_spid" 2>/dev/null || ! is_kriya_server_pid "$_spid"; then
+      rm -f "$_spf"
+      break
+    fi
+    kill "$_spid" 2>/dev/null || true
+    _i=0
+    while kill -0 "$_spid" 2>/dev/null && [ "$_i" -lt 40 ]; do
+      sleep 0.2
+      _i=$((_i + 1))
+    done
+    kill -9 "$_spid" 2>/dev/null || true
+    note "stopped the server Kriya restarted by itself (pid $_spid)"
+    # A relaunch helper ended before its server started writes nothing more; one that already started it did.
+    sleep 1
+    [ "$(tr -cd '0-9' <"$_spf" 2>/dev/null || true)" != "$_spid" ] || rm -f "$_spf"
+  done
+  rm -f "$_spf"
 }
 
 # NAT-UPG2: restart from the app folder given (--app-root: the desktop shell's own app, after an upgrade). When

@@ -26,6 +26,7 @@ import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
 import * as nativeUpdater from './nativeupdater.ts';
+import { recordServerPid } from './nativepid.ts';
 import * as nativeMigrate from './nativemigrate.ts';
 import * as oneBackup from './onebackup.ts';
 import * as oneShares from './oneshares.ts';
@@ -1979,6 +1980,7 @@ export function respawnDetachedSelf(): void {
     windowsHide: true,
   });
   child.unref();
+  recordServerPid(child.pid); // NAT-ORPHAN1: kriya-native.sh stop finds the new server at once
 }
 
 /** Restart now (launchd/systemd/supervisor exit 75, or a detached respawn when started by hand). */

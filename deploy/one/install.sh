@@ -23,8 +23,14 @@
 #   --app / --no-app   Linux: install (or don't offer) the Kriya One desktop app, an AppImage in
 #                      ~/.local/share/kriya-one with an app menu entry (asked when there is a display and a terminal)
 #   --check            only check this computer (Node.js, the OS sandbox) and change nothing
+#   --rollback         go back to the version before the last update: its app AND the light backup of your data taken
+#                      just before that update (NAT-UPDBACKUP1; the data as it is now is moved aside, never deleted)
 #   --uninstall        stop and remove the service (keeps your data; add --purge to remove it too)
-# Env: KRIYA_UPDATE_MANIFEST_URL (another manifest; its host is allowed too), KRIYA_APP_ROOT (use this unpacked app).
+# Before every update over an installed instance, a light backup of its important pieces (memory, skills, settings,
+# automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes to
+# ~/Kriya/<name>/update-backups (the last 3 kept): server/updatebackup.mjs.
+# Env: KRIYA_UPDATE_MANIFEST_URL (another manifest; its host is allowed too), KRIYA_APP_ROOT (use this unpacked app),
+#      KRIYA_UPDATE_BACKUP=0 (update without the light backup).
 set -eu
 
 REPO_URL="https://github.com/trueskillacademy/kriya-one"
@@ -49,10 +55,11 @@ while [ $# -gt 0 ]; do
     --no-open) NO_OPEN=1; shift ;;
     --check) ACTION=check; shift ;;
     --uninstall) ACTION=uninstall; shift ;;
+    --rollback) ACTION=rollback; shift ;;
     --purge) PURGE=1; shift ;;
     --app) DESKTOP_APP=yes; shift ;;
     --no-app) DESKTOP_APP=no; shift ;;
-    -h|--help) sed -n '2,27p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1 (--help lists them)" ;;
   esac
 done
@@ -119,6 +126,24 @@ envval() { sed -n "s/^$1=[\"']*\([^\"']*\).*/\1/p" "$ENVF" 2>/dev/null | head -1
 healthz() { curl -fsS -m 3 "http://127.0.0.1:$OLD_PORT/healthz" 2>/dev/null || true; }
 field() { printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -1; }
 real_dir() { (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+# The version an app folder is (its VERSION file, else package.json).
+app_version() { tr -d ' \r\n' <"$1/VERSION" 2>/dev/null || sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -1; }
+# Node.js for the light backup: the instance's own (KRIYA_NODE_BIN, ~/Kriya/engine/node), else the one on the PATH.
+node_bin() {
+  for _n in "${KRIYA_NODE_BIN:-}" "$KDIR/engine/node/bin/node"; do [ -z "$_n" ] || [ ! -x "$_n" ] || { echo "$_n"; return 0; }; done
+  command -v node 2>/dev/null
+}
+# light_backup FROM_VERSION TO_VERSION FROM_APP: before an update; stops the update when it fails (nothing changed yet).
+light_backup() {
+  [ "${KRIYA_UPDATE_BACKUP:-1}" != 0 ] || { say "KRIYA_UPDATE_BACKUP=0: updating without the light backup of your data"; return 0; }
+  _nb=$(node_bin) || die "no Node.js for the light backup before the update: nothing was changed (KRIYA_UPDATE_BACKUP=0 updates without it)"
+  _cli=""
+  for _a in "$APP" "$3"; do [ -n "$_cli" ] || [ ! -f "$_a/server/updatebackup.mjs" ] || _cli="$_a/server/updatebackup.mjs"; done
+  if [ -z "$_cli" ]; then say "This version has no light backup (server/updatebackup.mjs): updating without it"; return 0; fi
+  "$_nb" "$_cli" create --inst "$KDIR/$NAME" --from-version "${1:-unknown}" --to-version "$2" --from-app "$3" --reason "install.sh update" ||
+    die "the light backup of your data before the update failed (see above): nothing was changed (KRIYA_UPDATE_BACKUP=0 updates without it)"
+  B_ID=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field id 2>/dev/null || true)
+}
 
 # ---------------------------------------------------------------- this instance: new, ours, or Kriya One 0.4's
 ENVF="$KDIR/$NAME/kriya-one.env" OLD_APP="" OLD_PORT="" RUNNING=""
@@ -243,20 +268,80 @@ wait_version() { # until /healthz answers as version $1, at most KRIYA_HEALTH_TI
   done
   return 1
 }
-OLD_NATIVE="$OLD_APP/deploy/one/kriya-native.sh"
-[ -f "$OLD_NATIVE" ] || OLD_NATIVE="$OLD_APP/deploy/one/kriya-native"
-if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$OLD_NATIVE" ]; then
-  OLD_VER=$(field version "$(healthz)")
-  wait_turn
+# NAT-UPDBACKUP1: point app/current at an app folder (by its name when it sits in app/, else its full path).
+point_current() {
+  if [ "$(real_dir "$(dirname "$1")")" = "$(real_dir "$KDIR/app")" ]; then ln -sfn "$(basename "$1")" "$KDIR/app/current"; else ln -sfn "$1" "$KDIR/app/current"; fi
+}
+# native_of APP: its kriya-native.sh, or the extensionless copy when *.sh is blocked (NAT-SHALT1).
+native_of() { if [ -f "$1/deploy/one/kriya-native.sh" ]; then printf '%s' "$1/deploy/one/kriya-native.sh"; else printf '%s' "$1/deploy/one/kriya-native"; fi; }
+# restore_light ID: the light backup back into the instance (Kriya stopped first by the caller).
+restore_light() {
+  _nb=$(node_bin) || return 1
+  for _a in "$APP" "$OLD_REAL" "${PREV_APP:-}"; do
+    [ -n "$_a" ] && [ -f "$_a/server/updatebackup.mjs" ] || continue
+    "$_nb" "$_a/server/updatebackup.mjs" restore --inst "$KDIR/$NAME" --id "$1"
+    return $?
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------- --rollback: the previous app and its light backup
+if [ "$ACTION" = rollback ]; then
+  [ -f "$ENVF" ] || die "no Kriya One instance \"$NAME\" in $KDIR (--name, --data)"
+  OLD_REAL=$(real_dir "${OLD_APP:-$KDIR/app/current}") APP=$OLD_REAL
+  _nb=$(node_bin) || die "Node.js is needed to roll back (the light backup)"
+  _cli=""
+  for _a in "$OLD_REAL" "$KDIR/app/current"; do [ -n "$_cli" ] || [ ! -f "$_a/server/updatebackup.mjs" ] || _cli="$_a/server/updatebackup.mjs"; done
+  [ -n "$_cli" ] || die "this version has no light backup support: nothing to roll back with"
+  B_ID=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field id) || die "no light backup from an update in $KDIR/$NAME/update-backups: nothing to roll back to"
+  PREV_APP=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field fromApp) PREV_VER=$("$_nb" "$_cli" latest --inst "$KDIR/$NAME" --field fromVersion)
+  [ -n "$PREV_APP" ] && [ -f "$PREV_APP/server/main.ts" ] && [ -f "$(native_of "$PREV_APP")" ] ||
+    die "the app of Kriya One ${PREV_VER:-?} (${PREV_APP:-unknown}) is no longer on this computer: nothing was changed. Install it again with  --version ${PREV_VER:-X.Y.Z}, then run --rollback."
+  [ "$(real_dir "$PREV_APP")" != "$OLD_REAL" ] || die "Kriya One ${PREV_VER:-?} is already the app of \"$NAME\" ($OLD_REAL): nothing to roll back"
+  CUR_VER=$(field version "$(healthz)"); [ -n "$CUR_VER" ] || CUR_VER=$(app_version "$OLD_REAL")
+  say "Kriya One: rolling \"$NAME\" back from ${CUR_VER:-the current version} to $PREV_VER (its app, and the light backup $B_ID of your data)"
+  [ -z "$RUNNING" ] || wait_turn
+  [ ! -f "$(native_of "$OLD_REAL")" ] || sh "$(native_of "$OLD_REAL")" stop --name "$NAME" --data "$KDIR" --app-root "$OLD_REAL" || true
+  if ! "$_nb" "$_cli" restore --inst "$KDIR/$NAME" --id "$B_ID"; then
+    [ -z "$RUNNING" ] || sh "$(native_of "$OLD_REAL")" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_REAL" || true
+    die "the light backup $B_ID could not be put back (see above): $CUR_VER keeps running, nothing else was changed"
+  fi
+  point_current "$PREV_APP"
+  sh "$(native_of "$PREV_APP")" restart --name "$NAME" --data "$KDIR" --app-root "$PREV_APP" || true
+  if [ -n "$RUNNING" ] && ! wait_version "$PREV_VER"; then
+    die "Kriya One $PREV_VER is back with your data of $B_ID, but its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s. Logs: sh $(native_of "$PREV_APP") logs --name $NAME"
+  fi
+  say "Rolled back: Kriya One $PREV_VER is ${RUNNING:+running }again, with your data as it was before the update ($B_ID). What the newer version changed is in $KDIR/$NAME/update-backups/$B_ID."
+  exit 0
+fi
+
+if [ "$ACTION" = install ] && [ -n "${REL:-}" ] && [ -f "$ENVF" ] && [ -n "$OLD_APP" ] && [ "$(real_dir "$OLD_APP")" != "$(real_dir "$APP")" ]; then
+  # Gap (a), 18 Dec: KRIYA_APP_ROOT may be app/current itself. Its real folder, read before current moves, is the old app.
+  OLD_REAL=$(real_dir "$OLD_APP")
+  OLD_VER=$(field version "$(healthz)"); [ -n "$OLD_VER" ] || OLD_VER=$(app_version "$OLD_REAL")
+  [ -z "$RUNNING" ] || { wait_turn; WAITED=1; }
+  light_backup "$OLD_VER" "$REL" "$OLD_REAL"
+fi
+if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$(native_of "${OLD_REAL:-$OLD_APP}")" ]; then
+  OLD_REAL=${OLD_REAL:-$(real_dir "$OLD_APP")}
+  OLD_VER=${OLD_VER:-$(field version "$(healthz)")}
+  [ -n "${WAITED:-}" ] || wait_turn
   say "Kriya One $REL: restarting \"$NAME\" from the new app (over ${OLD_VER:-the running one})"
   ln -sfn "$REL" "$KDIR/app/current"
   sh "$NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$APP" || true
   if ! wait_version "$REL"; then
-    ln -sfn "$(basename "$OLD_APP")" "$KDIR/app/current"
-    sh "$OLD_NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_APP" || true
-    die "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s). The previous version (${OLD_VER:-?}) is back; your data was not touched. Logs: sh $NATIVE logs --name $NAME"
+    # Back to the old app (its real folder, never app/current: gap (a)) and, when there is one, the light backup: a
+    # migration the new version began is undone too.
+    _data="your data was not touched"
+    if [ -n "${B_ID:-}" ]; then
+      sh "$NATIVE" stop --name "$NAME" --data "$KDIR" --app-root "$APP" >/dev/null 2>&1 || true
+      if restore_light "$B_ID"; then _data="your data is as it was before the update (light backup $B_ID)"; else _data="the light backup $B_ID could not be put back: see above"; fi
+    fi
+    point_current "$OLD_REAL"
+    sh "$(native_of "$OLD_REAL")" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_REAL" || true
+    die "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s). The previous version (${OLD_VER:-?}) is back; $_data. Logs: sh $NATIVE logs --name $NAME"
   fi
-  say "Kriya One $REL is installed and running. Your data in $KDIR was not touched."
+  say "Kriya One $REL is installed and running. ${B_ID:+A light backup of your data from before the update is in $KDIR/$NAME/update-backups/$B_ID (to go back: --rollback).}"
   exit 0
 fi
 [ "$ACTION" != install ] || [ -z "${REL:-}" ] || ln -sfn "$REL" "$KDIR/app/current"

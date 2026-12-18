@@ -6,7 +6,7 @@
   },
   "app": {
     "$comment": "Files the installed app folder must hold (relative to it).",
-    "files": ["server/main.ts", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
+    "files": ["server/main.ts", "server/updatebackup.mjs", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
   },
   "bundle": {
     "$comment": "NAT-NOTMUX1: what the Mac and Linux desktop apps bundle beyond the source (package-check.mjs --bundle, which the packagers pass): tmux 3.5a (scripts/build-tmux.sh), which must run on the machine that built it. Not in the one-line source install (it uses a system tmux, else Claude Code on a pseudo-terminal).",

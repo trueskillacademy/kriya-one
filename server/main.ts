@@ -21,6 +21,7 @@ import { guardSelfCheck, homeLinkSelfCheck } from './guardinvariant.ts';
 import { syncPlugin } from './skills.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
+import { recordServerPid } from './nativepid.ts';
 import { isNative, stableCwd } from './runtime.ts';
 import { activateProgTools } from './progtools.ts';
 import { onPath } from './safeenv.ts';
@@ -73,6 +74,8 @@ if (instanceLock && !instanceLock.ok) {
   console.error(`upa: ${instanceLock.reason} (lock: ${instanceLock.lockFile})`);
   process.exit(EXIT_ALREADY_RUNNING);
 }
+// NAT-ORPHAN1: unsupervised, this server's PID for kriya-native.sh stop (a self-restart is not its launcher's child).
+if (isNative()) recordServerPid(process.pid);
 if (boot.update?.action === 'interrupted') console.error(`kriya-native: ${boot.update.reason}`);
 if (boot.update?.action === 'rolled_back') {
   console.error(`kriya-native: ${boot.update.reason ?? 'rolled back failed update to previous version'}; restarting onto restored build`);

@@ -15,6 +15,11 @@
 #   --no-open         don't open the app at the end            --name NAME  the Kriya instance (default: assistant)
 #   --data DIR        Kriya data folder (default: ~/Kriya)    --from-app   run by Kriya's own Update button (it waits
 #   --progress FILE   progress as JSON lines (for the app)                  for a reply however long it takes)
+#   --rollback        back to the version before the last update: its app (kept as .Kriya One.app.previous) AND the
+#                     light backup of your data taken just before that update (NAT-UPDBACKUP1)
+# Before every update of an installed instance, a light backup of its important pieces (memory, skills, settings,
+# automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes to
+# ~/Kriya/<name>/update-backups (the last 3 kept; server/updatebackup.mjs). KRIYA_UPDATE_BACKUP=0 skips it.
 # Env: KRIYA_CHANNEL (the release channel: the folder with latest.json and SHA256SUMS), KRIYA_RELEASE_BASE (where
 # releases/download/v<X.Y.Z> are), KRIYA_APPLICATIONS (default /Applications).
 # Intel Macs (x86_64) get Kriya-One-<v>-x64-unsigned.*, which needs macOS 12+; Apple silicon gets the arm64 app.
@@ -25,7 +30,7 @@ RELEASE_BASE="${KRIYA_RELEASE_BASE:-https://github.com/trueskillacademy/kriya-on
 # HTTPS only, from these hosts only (GitHub Releases serve their files from its two download hosts), plus the
 # channel's own host when KRIYA_CHANNEL names another. Plain http only to this computer (a local test channel).
 PINNED="github.com objects.githubusercontent.com release-assets.githubusercontent.com getkriya.in kriya-ai.web.app"
-NAME=assistant KDIR="${KRIYA_DIR:-$HOME/Kriya}" VERSION="" FORCE="" NO_OPEN="" FROM_APP="" PROGRESS=""
+NAME=assistant KDIR="${KRIYA_DIR:-$HOME/Kriya}" VERSION="" FORCE="" NO_OPEN="" FROM_APP="" PROGRESS="" ROLLBACK=""
 while [ $# -gt 0 ]; do
   case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
   case "$1" in
@@ -36,7 +41,8 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --no-open) NO_OPEN=1; shift ;;
     --from-app) FROM_APP=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0" 2>/dev/null || true; exit 0 ;;
+    --rollback) ROLLBACK=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0" 2>/dev/null || true; exit 0 ;;
     *) printf 'kriya-one install-app: unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -71,6 +77,8 @@ case "$KDIR" in /*) ;; *) KDIR="$HOME/${KDIR#\~/}" ;; esac
 APPS="${KRIYA_APPLICATIONS:-/Applications}"
 [ -w "$APPS" ] || [ -n "${KRIYA_APPLICATIONS:-}" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }
 TARGET="$APPS/Kriya One.app" PREV="$APPS/.Kriya One.app.prev" FAILED="$APPS/.Kriya One.app.failed"
+# NAT-UPDBACKUP1: the app before the last good update, kept for "Roll back" (Settings → Updates, --rollback).
+PREVIOUS="$APPS/.Kriya One.app.previous"
 CACHE="${KRIYA_UPDATE_CACHE:-$HOME/Library/Caches/Kriya One/updates}"
 INST="$KDIR/$NAME" POLL="${KRIYA_POLL_S:-2}"
 
@@ -133,6 +141,19 @@ journal() { # the outcome, for the app's Settings (it shows a rollback); only fo
   mkdir -p "$INST/update"
   printf '{"status":"%s","from":"%s","to":"%s","build":"%s","reason":"%s","at":"%s"}\n' "$1" "$OLD_VER" "$V" "$NEW_BUILD" "$(jstr "${2:-}")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$INST/update/last.json"
 }
+# NAT-UPDBACKUP1: Node.js for the light backup (an app's own, else the one on the PATH) and its CLI in an app bundle.
+node_for() { for _n in "$1/Contents/Resources/node/bin/node" "$KDIR/engine/node/bin/node"; do [ ! -x "$_n" ] || { echo "$_n"; return 0; }; done; command -v node 2>/dev/null; }
+backup_cli_of() { [ -f "$1/Contents/Resources/kriya/server/updatebackup.mjs" ] && echo "$1/Contents/Resources/kriya/server/updatebackup.mjs"; }
+# Stop Kriya's server before its data is put back: its LaunchAgent booted out (the launcher's --restart bootstraps it
+# again from the app then in place); one started without launchd, by its PID file.
+stop_server() {
+  command -v launchctl >/dev/null 2>&1 && launchctl bootout "gui/$(id -u)/in.getkriya.one.$NAME" >/dev/null 2>&1 || true
+  for _f in "$INST/kriya-native.pid" "$INST/kriya-server.pid"; do
+    _p=$( { tr -cd '0-9' <"$_f"; } 2>/dev/null || true)
+    [ -z "$_p" ] || ! ps -p "$_p" -o args= 2>/dev/null | grep -Eq 'server/main\.ts|native-start\.mjs' || kill "$_p" 2>/dev/null || true
+  done
+  _w=0; while [ -n "$(healthz)" ] && [ "$_w" -lt 20 ]; do sleep 0.5; _w=$((_w + 1)); done
+}
 # A reply in progress is never cut short: wait until the assistant is idle twice in a row. From Terminal, at most
 # 10 minutes (then it goes ahead and says so); from the app's Update button, as long as it takes.
 wait_turn() {
@@ -151,6 +172,43 @@ wait_turn() {
     sleep "$POLL"
   done
 }
+
+wait_build() { # wait_build BUILD: until /healthz answers as that build, at most KRIYA_HEALTH_TIMEOUT_S
+  _t0=$(date +%s)
+  while [ $(($(date +%s) - _t0)) -lt "${KRIYA_HEALTH_TIMEOUT_S:-180}" ]; do
+    [ "$(field build "$(healthz)")" != "$1" ] || return 0
+    sleep "$POLL"
+  done
+  return 1
+}
+# ---------------------------------------------------------------- --rollback: the previous app and its light backup
+if [ -n "$ROLLBACK" ]; then
+  mkdir -p "$CACHE" && chmod 700 "$CACHE"
+  [ -d "$PREVIOUS" ] && [ -n "$(build_of "$PREVIOUS")" ] || die "no previous version of Kriya One is kept in $APPS (it is kept after an update from 0.5.7 on): nothing was changed"
+  _node=$(node_for "$TARGET") || die "Node.js is needed to roll back (the light backup): nothing was changed"
+  _cli=$(backup_cli_of "$TARGET") || _cli=$(backup_cli_of "$PREVIOUS") || die "this version has no light backup support: nothing was changed"
+  B_ID=$("$_node" "$_cli" latest --inst "$INST" --field id) || die "no light backup from an update in $INST/update-backups: nothing was changed"
+  B_FROM=$("$_node" "$_cli" latest --inst "$INST" --field fromVersion)
+  OLD_VER=$(plist_get "$TARGET/Contents/Info.plist" CFBundleShortVersionString) V=$(plist_get "$PREVIOUS/Contents/Info.plist" CFBundleShortVersionString)
+  OLD_BUILD=$(build_of "$TARGET") NEW_BUILD=$(build_of "$PREVIOUS")
+  [ "$B_FROM" = "$V" ] || die "the light backup $B_ID is from Kriya One $B_FROM, but the kept app is $V: nothing was changed"
+  progress rollback "Rolling back from Kriya One $OLD_VER to $V: its app, and your data as it was before the update ($B_ID)"
+  WAS_UP=""
+  [ -z "$(healthz)" ] || { WAS_UP=1; wait_turn; }
+  OLD_PIDS=$(shell_pids)
+  for _p in $OLD_PIDS; do kill -TERM "$_p" 2>/dev/null || true; done
+  stop_server
+  "$_node" "$_cli" restore --inst "$INST" --id "$B_ID" >>"$CACHE/install-app.log" 2>&1 || { [ -z "$WAS_UP" ] || restart_server; [ -z "$OLD_PIDS" ] || open_app; die "the light backup $B_ID could not be put back (see $CACHE/install-app.log): Kriya One $OLD_VER keeps running, nothing else was changed"; }
+  rm -rf "$FAILED"
+  mv "$TARGET" "$FAILED" && mv "$PREVIOUS" "$TARGET" || die "couldn't put Kriya One $V back from $PREVIOUS"
+  rm -rf "$FAILED"
+  [ -z "$WAS_UP" ] || restart_server
+  [ -z "$OLD_PIDS" ] && [ -n "$NO_OPEN" ] || open_app
+  journal rolled_back "rolled back by request to $V, with the light backup $B_ID"
+  if [ -n "$WAS_UP" ] && ! wait_build "$NEW_BUILD"; then die "Kriya One $V is back with your data of $B_ID, but its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s. Logs: $INST/logs"; fi
+  progress "done" "Rolled back: Kriya One $V is back, with your data as it was before the update ($B_ID). What the newer version changed is in $INST/update-backups/$B_ID."
+  exit 0
+fi
 
 # ---------------------------------------------------------------- 1. the release
 mkdir -p "$CACHE" && chmod 700 "$CACHE"
@@ -253,6 +311,18 @@ WAS_UP=""
 [ -z "$(healthz)" ] || WAS_UP=1
 OLD_PIDS=$(shell_pids)
 [ -z "$WAS_UP" ] || wait_turn
+# NAT-UPDBACKUP1: the light backup of an installed instance's important pieces, before anything is swapped.
+B_ID=""
+if [ -f "$INST/kriya-one.env" ] && [ -d "$TARGET" ] && [ "${KRIYA_UPDATE_BACKUP:-1}" != 0 ]; then
+  _cli=$(backup_cli_of "$NEW") || _cli=$(backup_cli_of "$TARGET") || _cli=""
+  if [ -n "$_cli" ]; then
+    _node=$(node_for "$TARGET") || _node=$(node_for "$NEW") || die "no Node.js for the light backup before the update: nothing was changed (KRIYA_UPDATE_BACKUP=0 updates without it)"
+    progress backup "Saving a light backup of your data (memory, skills, settings, chats) before the update"
+    "$_node" "$_cli" create --inst "$INST" --from-version "${OLD_VER:-unknown}" --to-version "$V" --from-app "$PREVIOUS" --reason "app update" >>"$CACHE/install-app.log" 2>&1 ||
+      die "the light backup of your data before the update failed (see $CACHE/install-app.log): nothing was changed"
+    B_ID=$("$_node" "$_cli" latest --inst "$INST" --field id 2>/dev/null || true)
+  fi
+fi
 progress install "Installing Kriya One $V in $APPS${OLD_VER:+ (over $OLD_VER)}"
 rm -rf "$PREV" "$FAILED"
 [ ! -e "$TARGET" ] || mv "$TARGET" "$PREV" || die "couldn't move the old app aside (is $APPS writable?)"
@@ -279,19 +349,18 @@ rollback() {
   progress rollback "Kriya One $V didn't start ($1): putting $OLD_VER back"
   for _p in $(shell_pids); do kill -TERM "$_p" 2>/dev/null || true; done
   sleep 1
+  # NAT-UPDBACKUP1: a migration the new version began is undone too (its server stopped first).
+  _data="your data was not touched"
+  if [ -n "$B_ID" ]; then
+    stop_server
+    _cli=$(backup_cli_of "$TARGET") || _cli=$(backup_cli_of "$PREV") || _cli=/nonexistent
+    if "$_node" "$_cli" restore --inst "$INST" --id "$B_ID" >>"$CACHE/install-app.log" 2>&1; then _data="your data is as it was before the update (light backup $B_ID)"; else _data="the light backup $B_ID could not be put back (see $CACHE/install-app.log)"; fi
+  fi
   mv "$TARGET" "$FAILED" && mv "$PREV" "$TARGET"
   [ -z "$WAS_UP" ] || { restart_server; wait_build "$OLD_BUILD" || progress rollback "The previous version's server is still starting: see $INST/logs"; }
   [ -z "$OLD_PIDS" ] || open_app
   journal rolled_back "$1"
-  die "Kriya One $V didn't start ($1). The previous version ($OLD_VER) is back; your data was not touched."
-}
-wait_build() { # wait_build BUILD: until /healthz answers as that build, at most KRIYA_HEALTH_TIMEOUT_S
-  _t0=$(date +%s)
-  while [ $(($(date +%s) - _t0)) -lt "${KRIYA_HEALTH_TIMEOUT_S:-180}" ]; do
-    [ "$(field build "$(healthz)")" != "$1" ] || return 0
-    sleep "$POLL"
-  done
-  return 1
+  die "Kriya One $V didn't start ($1). The previous version ($OLD_VER) is back; $_data."
 }
 if [ -n "$WAS_UP" ] || [ -f "$INST/kriya-one.env" ]; then
   progress health "Waiting for Kriya One $V to answer"
@@ -301,6 +370,9 @@ if [ -n "$WAS_UP" ] || [ -f "$INST/kriya-one.env" ]; then
     die "Kriya One $V is installed, but $_why. Logs: $INST/logs"
   fi
 fi
-rm -rf "$PREV" "$FAILED" "$CACHE"/*.part
+# NAT-UPDBACKUP1: the old app is kept (one copy) for "Roll back to <previous version>".
+rm -rf "$FAILED" "$CACHE"/*.part
+# (only with a light backup to go with it: a rollback needs both)
+if [ -n "$B_ID" ] && [ -d "$PREV" ]; then rm -rf "$PREVIOUS"; mv "$PREV" "$PREVIOUS" || rm -rf "$PREV"; else rm -rf "$PREV"; fi
 journal ok
-progress "done" "Kriya One $V is installed${WAS_UP:+ and running}. Your data in $KDIR was not touched."
+progress "done" "Kriya One $V is installed${WAS_UP:+ and running}.${B_ID:+ A light backup of your data from before the update is in $INST/update-backups/$B_ID (to go back: Settings → Updates, or --rollback).}"

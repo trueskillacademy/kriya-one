@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -10,6 +10,7 @@ import { paths } from './config.ts';
 import { EXIT_RESTART } from './instancelock.ts';
 import { isNative } from './runtime.ts';
 import * as oneVersion from './oneversion.ts';
+import * as updateBackup from './updatebackup.mjs';
 
 // U2 · Atomic Native Self-Updater with SHA-256 verification and automatic boot-time rollback.
 // Lifecycle:
@@ -635,9 +636,94 @@ export async function confirmAfterSoak(opts: {
   return confirmOrRollbackOnBoot({ instDir, phase: 'healthy', healthProbe: ok });
 }
 
+// ---------------------------------------------------------------- NAT-UPDBACKUP1: "Roll back to <previous version>"
+// Every installer takes a light backup (server/updatebackup.mjs) before an update and keeps the app it replaced:
+// install.sh (Linux, or a Mac without the desktop app) the old ~/Kriya/app/<version>; install-app.sh (the Mac app)
+// ~/Applications/.Kriya One.app.previous; install-app.ps1 (Windows) {app}.previous; the in-place updater below <app>.prev.
+// Rolling back = that app AND that backup together, by the installer that made them.
+
+export type RollbackHow = 'install.sh' | 'install-app.sh' | 'install-app.ps1' | 'in-place';
+export type PreviousVersion = { version: string; id: string; at: string; how: RollbackHow; app: string };
+
+/** How this copy of Kriya was installed, from where its app is (the installer that can roll it back). */
+export function rollbackHow(appRoot: string, instDir: string, platform: NodeJS.Platform = process.platform): RollbackHow | null {
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const app = real(appRoot);
+  const appsDir = real(path.join(path.dirname(instDir), 'app'));
+  if (path.dirname(app) === appsDir && fs.existsSync(path.join(app, 'deploy', 'one', 'install.sh'))) return 'install.sh';
+  if (platform === 'darwin' && /\.app\/Contents\/Resources\/kriya$/.test(app) && fs.existsSync(path.join(app, 'deploy', 'one', 'install-app.sh'))) return 'install-app.sh';
+  if (platform === 'win32' && fs.existsSync(path.join(path.dirname(app), 'runtime')) && fs.existsSync(path.join(app, 'deploy', 'one', 'install-app.ps1'))) return 'install-app.ps1';
+  return null;
+}
+
+/** The version "Roll back" goes to: the newest light backup whose app is still on this computer. */
+export function previousVersion(instDir = resolveInstanceDir(), appRoot = paths.appRoot, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): PreviousVersion | null {
+  if (!isNative(env)) return null;
+  const b = updateBackup.latestBackup(instDir);
+  if (!b || !b.fromApp || !b.fromVersion || b.fromVersion === 'unknown') return null;
+  const pending = readPendingState(instDir);
+  if (pending && path.resolve(pending.prevDir) === path.resolve(b.fromApp) && fs.existsSync(pending.prevDir)) {
+    return { version: b.fromVersion, id: b.id, at: b.createdAt, how: 'in-place', app: b.fromApp };
+  }
+  const how = rollbackHow(appRoot, instDir, platform);
+  if (!how || !fs.existsSync(b.fromApp)) return null;
+  if (how === 'install.sh' && path.resolve(fs.realpathSync(b.fromApp)) === path.resolve(fs.realpathSync(appRoot))) return null;
+  return { version: b.fromVersion, id: b.id, at: b.createdAt, how, app: b.fromApp };
+}
+
+/** The installer's rollback command (it runs on its own: it stops this server, puts the app and data back, starts it). */
+export function rollbackCommand(prev: PreviousVersion, instDir: string, appRoot: string, env: NodeJS.ProcessEnv = process.env): { cmd: string; args: string[] } {
+  const name = path.basename(instDir);
+  const kdir = path.dirname(instDir);
+  const script = (f: string) => path.join(appRoot, 'deploy', 'one', f);
+  if (prev.how === 'install.sh') return { cmd: 'sh', args: [script('install.sh'), '--rollback', '--name', name, '--data', kdir, '--no-open'] };
+  if (prev.how === 'install-app.sh') return { cmd: '/bin/sh', args: [script('install-app.sh'), '--rollback', '--name', name, '--data', kdir, '--from-app'] };
+  if (prev.how === 'install-app.ps1') {
+    const ps = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    return { cmd: ps, args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script('install-app.ps1'), '-Rollback', '-Name', name, '-FromApp'] };
+  }
+  throw new UpdaterError('an in-place update is rolled back by the server itself', 500, 'in_place');
+}
+
+/**
+ * Start the rollback so it outlives this server: under systemd (a stop ends the unit's whole cgroup) in a transient
+ * unit of its own (systemd-run --user), otherwise in a session of its own. Its output goes to <instance>/logs/rollback.log.
+ */
+export function launchRollback(c: { cmd: string; args: string[] }, instDir: string, env: NodeJS.ProcessEnv = process.env): { log: string; unit?: string } {
+  const logs = path.join(instDir, 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const log = path.join(logs, 'rollback.log');
+  const childEnv: NodeJS.ProcessEnv = { ...env, KRIYA_NODE_BIN: env.KRIYA_NODE_BIN || process.execPath };
+  delete childEnv.INVOCATION_ID;
+  if (process.platform === 'linux' && env.INVOCATION_ID) {
+    const unit = `kriya-rollback-${path.basename(instDir).replace(/[^A-Za-z0-9_-]/g, '_')}-${Date.now()}`;
+    const keep = ['PATH', 'HOME', 'KRIYA_NODE_BIN', 'KRIYA_DIR', 'XDG_RUNTIME_DIR', 'LANG'].filter((k) => childEnv[k]).map((k) => `--setenv=${k}=${childEnv[k]}`);
+    const quoted = [c.cmd, ...c.args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' ');
+    const child = spawn('systemd-run', ['--user', '--collect', '--quiet', `--unit=${unit}`, ...keep, 'sh', '-c', `exec ${quoted} >>'${log.replace(/'/g, `'\\''`)}' 2>&1`], { stdio: 'ignore', detached: true, env: childEnv });
+    child.unref();
+    return { log, unit };
+  }
+  const fd = fs.openSync(log, 'a');
+  const child = spawn(c.cmd, c.args, { stdio: ['ignore', fd, fd], detached: true, env: childEnv, windowsHide: true });
+  child.unref();
+  fs.closeSync(fd);
+  return { log };
+}
+
 /** Snapshot of updater state for Settings → System. */
 export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env) {
+  let previous: PreviousVersion | null = null;
+  try {
+    previous = previousVersion(instDir, paths.appRoot, env);
+  } catch {}
   return {
+    previous,
     supported: isNative(env) && oneVersion.selfUpdateSupported(),
     current: oneVersion.version(env),
     platform: oneVersion.nativePlatformKey(),
@@ -667,6 +753,22 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   if (!oneVersion.selfUpdateSupported() && (p === '/api/one/update/apply' || p === '/api/one/update/rollback')) {
     throw new UpdaterError('on Linux, Kriya One updates with its package (.deb or AppImage): get the new version from the download page', 409, 'linux_package');
   }
+  // NAT-UPDBACKUP1: Settings → Updates → "Roll back to <previous version>" (every native install, Linux too).
+  if (p === '/api/one/update/rollback-previous' && method === 'POST') {
+    const instDir = resolveInstanceDir();
+    const prev = previousVersion(instDir);
+    if (!prev) throw new UpdaterError('no previous version to roll back to: it is kept after an update from 0.5.7 on, with a light backup of your data', 404, 'no_previous');
+    if (inFlight) throw new UpdaterError('an update is in progress', 409, 'in_flight');
+    if (prev.how === 'in-place') {
+      const rb = rollbackUpdate(instDir, `rollback to ${prev.version} requested from Settings`);
+      const restored = updateBackup.restoreBackup({ instDir, id: prev.id });
+      ctx.json(res, 200, { ok: true, how: prev.how, version: prev.version, id: prev.id, restored: restored.restored, movedAside: restored.movedAside, ...rb });
+      ctx.restartSelf(`to roll back to ${prev.version}`);
+      return true;
+    }
+    const launched = launchRollback(rollbackCommand(prev, instDir, paths.appRoot), instDir);
+    return ctx.json(res, 202, { ok: true, how: prev.how, version: prev.version, id: prev.id, ...launched }), true;
+  }
   if (p === '/api/one/update/check' && method === 'POST') {
     const result = await checkUpdate();
     return ctx.json(res, 200, result), true;
@@ -686,6 +788,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       }
       const instDir = resolveInstanceDir();
       const dl = await downloadAndVerify(chk.asset, path.join(instDir, STAGING_DIR, 'downloads'));
+      // NAT-UPDBACKUP1: the light backup before anything is swapped; no backup, no update.
+      if (process.env.KRIYA_UPDATE_BACKUP !== '0') {
+        try {
+          updateBackup.createBackup({ instDir, fromVersion: chk.current, toVersion: chk.latest!, fromApp: `${paths.appRoot}.prev`, reason: 'in-place update' });
+        } catch (e) {
+          throw new UpdaterError(`the light backup of your data before the update failed: nothing was changed (${(e as Error).message})`, 500, 'backup_failed');
+        }
+      }
       const applied = stageAndApply({
         instDir,
         appDir: paths.appRoot,

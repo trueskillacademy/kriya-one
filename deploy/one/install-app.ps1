@@ -10,10 +10,14 @@
 # puts the old copy back if the new one does not come up healthy. Your %USERPROFILE%\Kriya data and sign-ins
 # (Windows Credential Manager) are never touched. Safe to run again: the same version installed is left as it is.
 # Options: -Version X.Y.Z  -Force  -NoOpen  -Name NAME  -Data DIR  -FromApp (run by Kriya's Update button: it waits for
-# a reply however long it takes)  -Progress FILE (JSON lines for the app). Env: KRIYA_CHANNEL (the folder with
-# latest.json and SHA256SUMS), KRIYA_RELEASE_BASE, KRIYA_VERSION (with irm | iex).
+# a reply however long it takes)  -Progress FILE (JSON lines for the app)  -Rollback (back to the version before the
+# last update: its app, kept as {app}.previous, AND the light backup of your data taken just before that update).
+# NAT-UPDBACKUP1: before every update of an installed instance, a light backup of its important pieces (memory, skills,
+# settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes
+# to %USERPROFILE%\Kriya\<name>\update-backups (the last 3 kept; app\server\updatebackup.mjs). Env: KRIYA_CHANNEL (the
+# folder with latest.json and SHA256SUMS), KRIYA_RELEASE_BASE, KRIYA_VERSION (with irm | iex), KRIYA_UPDATE_BACKUP=0.
 [CmdletBinding()]
-param([string]$Version = $env:KRIYA_VERSION, [string]$Name = 'assistant', [string]$Data = '', [string]$Progress = '', [switch]$Force, [switch]$NoOpen, [switch]$FromApp)
+param([string]$Version = $env:KRIYA_VERSION, [string]$Name = 'assistant', [string]$Data = '', [string]$Progress = '', [switch]$Force, [switch]$NoOpen, [switch]$FromApp, [switch]$Rollback)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $Channel = if ($env:KRIYA_CHANNEL) { $env:KRIYA_CHANNEL.TrimEnd('/') } else { 'https://github.com/trueskillacademy/kriya-one/releases/latest/download' }
@@ -145,7 +149,21 @@ $null = New-Item -ItemType Directory -Force -Path $Cache
 $Tmp = Join-Path $Cache ".run-$PID"
 $null = New-Item -ItemType Directory -Force -Path $Tmp
 $Keep = "$AppDir.rollback"
+$Previous = "$AppDir.previous"   # NAT-UPDBACKUP1: the app before the last good update, for "Roll back"
 $Parts = @('app', 'shell', 'runtime', 'bin')
+$BId = ''
+# NAT-UPDBACKUP1: the light backup CLI (Node.js and server\updatebackup.mjs of an app folder: {app}, or a kept copy).
+function Backup-Cli([string]$root, [string[]]$cliArgs) {
+  $node = Join-Path $root 'runtime/node/node.exe'
+  if (-not (Test-Path -LiteralPath $node)) { $node = Join-Path $AppDir 'runtime/node/node.exe' }
+  if (-not (Test-Path -LiteralPath $node)) { $c = Get-Command node -ErrorAction SilentlyContinue; if ($c) { $node = $c.Source } else { return $null } }
+  $cli = Join-Path $root 'app/server/updatebackup.mjs'
+  if (-not (Test-Path -LiteralPath $cli)) { return $null }
+  $out = & $node $cli @cliArgs 2>&1
+  Add-Content -LiteralPath (Join-Path $Cache 'install-app.log') -Value ($out -join "`n")
+  if ($LASTEXITCODE -ne 0) { return $null }
+  return ($out -join "`n").Trim()
+}
 # The kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below.
 function Put-Back {
   foreach ($p in $Parts) { $src = Join-Path $Keep $p; if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath (Join-Path $AppDir $p) -Recurse -Force -ErrorAction SilentlyContinue; Move-Item -LiteralPath $src -Destination (Join-Path $AppDir $p) } }
@@ -163,6 +181,33 @@ try {
       Put-Back
       if ($up) { Native 'start' }
     } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+  if ($Rollback) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Previous '.complete'))) { Die "no previous version of Kriya One is kept in $Previous (it is kept after an update from 0.5.7 on): nothing was changed" }
+    $BId = Backup-Cli $AppDir @('latest', '--inst', $Inst, '--field', 'id')
+    if (-not $BId) { Die "no light backup from an update in $Inst\update-backups: nothing was changed" }
+    $from = Backup-Cli $AppDir @('latest', '--inst', $Inst, '--field', 'fromVersion')
+    $OldBuild = BuildOf $AppDir; $OldVer = ($OldBuild -split '\+')[0]
+    $NewBuild = BuildOf $Previous; $V = ($NewBuild -split '\+')[0]
+    if ($from -ne $V) { Die "the light backup $BId is from Kriya One $from, but the kept app is ${V}: nothing was changed" }
+    Step 'rollback' "Rolling back from Kriya One $OldVer to ${V}: its app, and your data as it was before the update ($BId)"
+    $WasUp = [bool](Healthz)
+    $OldPids = @(Get-ShellPids)
+    if ($WasUp) { Wait-Turn }
+    Stop-Shell; Native 'stop'
+    if ($null -eq (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) {
+      if ($WasUp) { Native 'start' }
+      if ($OldPids.Count) { Start-Shell }
+      Die "the light backup $BId could not be put back (see $Cache\install-app.log): Kriya One $OldVer keeps running, nothing else was changed"
+    }
+    foreach ($p in $Parts) { $src = Join-Path $Previous $p; if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath (Join-Path $AppDir $p) -Recurse -Force -ErrorAction SilentlyContinue; Move-Item -LiteralPath $src -Destination (Join-Path $AppDir $p) } }
+    Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
+    if ($WasUp) { Native 'start' }
+    if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
+    Journal 'rolled_back' "rolled back by request to $V, with the light backup $BId"
+    if ($WasUp -and -not (Wait-Build $NewBuild)) { Die "Kriya One $V is back with your data of $BId, but its server did not answer within $HealthTimeout s. Logs: $Inst\logs" }
+    Step 'done' "Rolled back: Kriya One $V is back, with your data as it was before the update ($BId). What the newer version changed is in $Inst\update-backups\$BId."
+    return
   }
   Step 'check' 'Kriya One: reading the release'
   if ($Version) { $V = $Version; $Base = "$ReleaseBase/v$Version" } else {
@@ -206,6 +251,14 @@ try {
   $WasUp = [bool](Healthz)
   $OldPids = @(Get-ShellPids)
   if ($WasUp) { Wait-Turn }
+  # NAT-UPDBACKUP1: the light backup of an installed instance's important pieces, before anything changes.
+  if ((Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath (Join-Path $AppDir 'app/server/updatebackup.mjs')) -and $env:KRIYA_UPDATE_BACKUP -ne '0') {
+    Step 'backup' 'Saving a light backup of your data (memory, skills, settings, chats) before the update'
+    if ($null -eq (Backup-Cli $AppDir @('create', '--inst', $Inst, '--from-version', $(if ($OldVer) { $OldVer } else { 'unknown' }), '--to-version', $V, '--from-app', $Previous, '--reason', 'app update'))) {
+      Die "the light backup of your data before the update failed (see $Cache\install-app.log): nothing was changed"
+    }
+    $BId = Backup-Cli $AppDir @('latest', '--inst', $Inst, '--field', 'id')
+  }
   if (Test-Path -LiteralPath (Join-Path $AppDir 'app')) {
     Step 'backup' "Keeping a copy of Kriya One $OldVer until the new one answers"
     Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue
@@ -223,11 +276,14 @@ try {
     if (-not (Test-Path -LiteralPath $Keep)) { Journal 'failed' $why; Die "Kriya One $V didn't install ($why). Setup's log: $log" }
     Step 'rollback' "Kriya One $V didn't start ($why): putting $OldVer back"
     Stop-Shell; Native 'stop'
+    # NAT-UPDBACKUP1: a migration the new version began is undone too (its server stopped first).
+    $data = 'your data was not touched'
+    if ($BId) { $data = if ($null -ne (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) { "your data is as it was before the update (light backup $BId)" } else { "the light backup $BId could not be put back (see $Cache\install-app.log)" } }
     Put-Back
     if ($WasUp) { Native 'start'; $null = Wait-Build $OldBuild }
     if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
     Journal 'rolled_back' $why
-    Die "Kriya One $V didn't start ($why). The previous version ($OldVer) is back; your data was not touched."
+    Die "Kriya One $V didn't start ($why). The previous version ($OldVer) is back; $data."
   }
   if ("$code" -ne '0') { Restore "Setup ended with code $code" }
   if (-not $NewBuild.StartsWith("$V+")) { Restore "Setup left build '$NewBuild' in $AppDir" }
@@ -238,9 +294,11 @@ try {
     Step 'health' "Waiting for Kriya One $V to answer"
     if (-not (Wait-Build $NewBuild)) { Restore "its server did not answer as build $NewBuild within $HealthTimeout s" }
   }
-  Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue
+  # NAT-UPDBACKUP1: the old copy is kept (one) for "Roll back to $OldVer", when a light backup goes with it.
+  Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
+  if ($BId -and (Test-Path -LiteralPath (Join-Path $Keep '.complete'))) { Move-Item -LiteralPath $Keep -Destination $Previous } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
   Journal 'ok'
-  Step 'done' "Kriya One $V is installed$(if ($WasUp) { ' and running' }). Your data in $KDir was not touched."
+  Step 'done' "Kriya One $V is installed$(if ($WasUp) { ' and running' }).$(if ($BId) { " A light backup of your data from before the update is in $Inst\update-backups\$BId (to go back: Settings, Updates, or -Rollback)." })"
 } finally {
   Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
