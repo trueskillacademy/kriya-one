@@ -102,6 +102,36 @@ const inbox = (): { from: string; text: string }[] => {
 };
 const inboxHas = (re: RegExp) => until(`inbox ${re}`, () => inbox().find((i) => re.test(i.from)) ?? null, 60_000);
 
+// NAT-NODE22-1: on 15 Dec the Node 22 lane timed out here: the fake claude never started in its pane (the pane showed
+// only `bash -l`), and each of the Claude host-worker tests below waited its full 30-60 s, so the file ran past the
+// runner's 300 s and said only TIMEOUT. Now the first one says why (the pane, the fake's own log and env, the machine's
+// output) within 45 s, and the others fail at once with that reason: a few seconds, one clear cause.
+let workersBroken = '';
+const needWorkers = () => {
+  if (workersBroken) assert.fail(`not run: the first Claude Code host worker never started. ${workersBroken}`);
+};
+function workerDiagnosis(id: string): string {
+  const job = path.join(MACHINE_BASE, 'jobs', id);
+  const read = (f: string) => {
+    try {
+      return fs.readFileSync(f, 'utf8');
+    } catch (e) {
+      return `(${(e as NodeJS.ErrnoException).code})`;
+    }
+  };
+  const panes = spawnSync('tmux', ['-L', HOST_SOCKET, 'list-panes', '-a', '-F', '#{session_name} pid=#{pane_pid} dead=#{pane_dead} cmd=#{pane_current_command}'], { encoding: 'utf8' }).stdout;
+  const screen = spawnSync('tmux', ['-L', HOST_SOCKET, 'capture-pane', '-p', '-t', `upa-hw-${id}`], { encoding: 'utf8' });
+  const fakeEnv = read(path.join(job, 'fake-env.json'));
+  return [
+    `node ${process.version}; host worker ${id}`,
+    `--- panes ---\n${panes || '(none)'}`,
+    `--- its screen ---\n${(screen.stdout || screen.stderr || '').trim().slice(-1500)}`,
+    `--- fake claude: fake.log ---\n${read(path.join(job, 'fake.log')).slice(-800)}`,
+    `--- fake claude ran: ${fakeEnv.startsWith('(') ? `no fake-env.json ${fakeEnv}` : 'yes'}`,
+    `--- machine ---\n${machineOut.slice(-1500)}`,
+  ].join('\n');
+}
+
 before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER_TOKEN, configHash: null, turn: null } } }));
@@ -232,7 +262,10 @@ describe('Kriya One: machines with Kriya Host', () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const id = r.body.host_worker_id;
     assert.match(id, /^hw[0-9a-z]{6}$/);
-    const ask = await inboxHas(/host worker "asker" .* asks/);
+    const ask = await until('the fake claude asks', () => inbox().find((i) => /host worker "asker" .* asks/.test(i.from)) ?? null, 45_000).catch((e) => {
+      workersBroken = workerDiagnosis(id);
+      throw new Error(`${workersBroken}\n${(e as Error).message}`);
+    });
     assert.match(ask.text, /Which port/);
     const g = await verb('get_host_worker', { host_worker_id: id, screen: true });
     assert.equal(g.body.awaitingAnswer, true);
@@ -252,6 +285,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('R12–R14: finish, then the turn goes on: working until it ends, a message typed in, one report, the late file copied back; a message resumes it', needBin, async () => {
+    needWorkers();
     const r = await verb('spawn_host_worker', { name: 'late', task: 'scenario:finishlate', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const id = r.body.host_worker_id;
@@ -290,6 +324,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   // queued, its turn waited for a ready screen for 90 s and reported "stalled: session not ready (working)" while the
   // worker went on. Now it waits, quietly, while the session works, and the message goes in when its turn ends.
   test('a message to a busy host worker waits for its turn to end: no false "stalled", its answer arrives', needBin, async () => {
+    needWorkers();
     const r = await verb('spawn_host_worker', { name: 'busy', task: 'scenario:selfwake', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const id = r.body.host_worker_id;
@@ -344,6 +379,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('no limit: more than 6 host workers run at once', needBin, async () => {
+    needWorkers();
     const ids: string[] = [];
     for (let i = 0; i < 7; i++) {
       const r = await verb('spawn_host_worker', { name: `many${i}`, task: 'scenario:slow', model: 'haiku', effort: 'low' });
@@ -356,6 +392,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('a cap the user set: the next one waits in the queue with a clear message, starts when one ends; task jobs never count', needBin, async () => {
+    needWorkers();
     const c = await verb('settings_change', { key: 'machines.maxHostWorkers', value: 1, reason: 'test' });
     assert.equal(c.body.applied, true, JSON.stringify(c.body));
     const a = await verb('spawn_host_worker', { name: 'capA', task: 'scenario:slow', model: 'haiku', effort: 'low' });
@@ -384,6 +421,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('the low-memory guard (on): a new host worker waits while the machine is low on memory, never refused; off again, it starts', needBin, async () => {
+    needWorkers();
     // LP_HOST_MIN_FREE_MB in this server's env is far above any machine's free memory.
     assert.equal((await verb('settings_change', { key: 'machines.lowMemoryGuard', value: true, reason: 'test' })).body.applied, true);
     const r = await verb('spawn_host_worker', { name: 'memq', task: 'scenario:finish', model: 'haiku', effort: 'low' });
@@ -399,6 +437,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('stop: a running host worker ends; the panel’s Workers view lists host workers', needBin, async () => {
+    needWorkers();
     const r = await verb('spawn_host_worker', { name: 'slowpoke', task: 'scenario:slow', model: 'haiku', effort: 'low' });
     const id = r.body.host_worker_id;
     await until('it works', async () => (await verb('get_host_worker', { host_worker_id: id })).body.progress?.length > 0);
@@ -418,6 +457,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('"Ask me before each host worker": an approval, then exactly the approved brief runs', needBin, async () => {
+    needWorkers();
     assert.deepEqual((await api('/api/one/machines/settings', { ask: true })).body, { ask: true, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false, autoUpdateHost: true });
     const r = await verb('spawn_host_worker', { name: 'approved', task: 'scenario:finish', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
