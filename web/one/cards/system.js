@@ -60,6 +60,8 @@ async function comeBackAs($m, version) {
 const PACKAGE_HOW_START = 'On Linux, Kriya One updates with its package: install the new .deb, or download the new AppImage, from ';
 const PACKAGE_HOW_END = '. Your chats, settings and files stay.';
 const PACKAGE_HOW = `${PACKAGE_HOW_START}the download page${PACKAGE_HOW_END}`;
+/** The install.sh one-liner for this instance (its --name when it isn't the default "assistant"). */
+const installShLine = (portal, instance) => `curl -fsSL ${(portal || 'https://getkriya.in').replace(/\/+$/, '')}/install.sh | sh${instance && instance !== 'assistant' ? ` -s -- --name ${instance}` : ''}`;
 
 const APP_STEPS = { waiting: 'Waiting for the reply to finish', downloading: 'Downloading', verifying: 'Checking the download', installing: 'Installing', restarting: 'Restarting' };
 const APP_BUSY = Object.keys(APP_STEPS);
@@ -249,7 +251,10 @@ export function systemCard() {
       $app ? null : result(),
       $app ? null : native()
         ? h('p', { class: 'muted small', 'data-key': 'update-how' }, express ? 'Kriya updates itself on this computer. Your chats, settings and files stay.' : 'Updates come from the Kriya One release channel: the download is checked (SHA-256) before it is swapped in, and the previous version is kept, so a failed start goes back by itself.')
-        : packaged()
+        : packaged() && up?.installer === 'install.sh'
+          ? // 0.5.7: installed with the one-liner (install.sh): running it again is how it updates, not a .deb/AppImage.
+            h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'install-sh' }, 'This Kriya One was installed with the one-line installer: to update it, run it again in a terminal: ', h('code', {}, installShLine(v.portal, up.instance)), '. It takes a light backup of your data first; your chats, settings and files stay.')
+          : packaged()
           ? h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'package' }, PACKAGE_HOW_START, h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, 'the download page'), PACKAGE_HOW_END)
           : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
       up?.previous

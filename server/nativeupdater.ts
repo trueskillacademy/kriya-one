@@ -716,14 +716,34 @@ export function launchRollback(c: { cmd: string; args: string[] }, instDir: stri
   return { log };
 }
 
+/** The one-liner that updates an install.sh install (0.5.7: Settings said ".deb or AppImage" there too). */
+export function installShCommand(instance: string): string {
+  return `curl -fsSL https://getkriya.in/install.sh | sh${instance && instance !== 'assistant' ? ` -s -- --name ${instance}` : ''}`;
+}
+
+/** Why a Linux copy doesn't update in place, and what does update it: install.sh again, or its package. */
+export function packageUpdateMessage(installer: RollbackHow | null, instance: string): string {
+  return installer === 'install.sh'
+    ? `this Kriya One was installed with the one-line installer: run it again to update (a light backup of your data is taken first): ${installShCommand(instance)}`
+    : 'on Linux, Kriya One updates with its package (.deb or AppImage): get the new version from the download page';
+}
+
 /** Snapshot of updater state for Settings → System. */
-export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env) {
+export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env, appRoot = paths.appRoot) {
   let previous: PreviousVersion | null = null;
   try {
-    previous = previousVersion(instDir, paths.appRoot, env);
+    previous = previousVersion(instDir, appRoot, env);
+  } catch {}
+  let installer: RollbackHow | null = null;
+  try {
+    installer = rollbackHow(appRoot, instDir);
   } catch {}
   return {
     previous,
+    // How this copy was installed (install.sh, install-app.sh, install-app.ps1; null: a package or a checkout), and
+    // its instance name: Settings → Updates says how to update it.
+    installer,
+    instance: path.basename(instDir),
     supported: isNative(env) && oneVersion.selfUpdateSupported(),
     current: oneVersion.version(env),
     platform: oneVersion.nativePlatformKey(),
@@ -751,7 +771,11 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   }
   // NAT-LNX3 F3: on Linux the package updates Kriya (a new .deb or AppImage); nothing is swapped in place.
   if (!oneVersion.selfUpdateSupported() && (p === '/api/one/update/apply' || p === '/api/one/update/rollback')) {
-    throw new UpdaterError('on Linux, Kriya One updates with its package (.deb or AppImage): get the new version from the download page', 409, 'linux_package');
+    let installer: RollbackHow | null = null;
+    try {
+      installer = rollbackHow(paths.appRoot, resolveInstanceDir());
+    } catch {}
+    throw new UpdaterError(packageUpdateMessage(installer, path.basename(resolveInstanceDir())), 409, 'linux_package');
   }
   // NAT-UPDBACKUP1: Settings → Updates → "Roll back to <previous version>" (every native install, Linux too).
   if (p === '/api/one/update/rollback-previous' && method === 'POST') {

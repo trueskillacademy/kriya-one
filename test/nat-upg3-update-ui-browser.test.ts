@@ -240,6 +240,33 @@ test('NAT-LNX3 F3: the Linux app (its shell says "unsupported"): no Check for up
   }
 });
 
+// 0.5.7: a Linux copy installed with the one-line installer (install.sh) is updated by running it again, not by a package.
+test('0.5.7: Linux, installed with install.sh: Settings → Updates says to run the one-line installer again (with --name)', { skip, timeout: 60_000 }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  await ctx.addCookies(cookie);
+  await ctx.route(/huggingface\.co|\/voice-models\//, () => {});
+  await ctx.route(/\/api\/one\/version$/, async (route) => {
+    const r = await route.fetch();
+    route.fulfill({ response: r, json: { ...(await r.json()), runtime: 'native', platform: 'linux', selfUpdateSupported: false, portal: 'https://getkriya.in' } });
+  });
+  await ctx.route(/\/api\/one\/update\/status$/, (route) => route.fulfill({ json: { previous: null, installer: 'install.sh', instance: 'work', supported: false, current: '0.5.7', platform: 'linux-arm64', inFlight: null, lastCheck: null, pending: null } }));
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
+  try {
+    await page.goto(`${BASE}/setup#settings/system/version`, { waitUntil: 'domcontentloaded' });
+    const how = page.locator('[data-system] [data-update-how="install-sh"]');
+    await how.waitFor({ timeout: 10_000 });
+    assert.match(await how.innerText(), /installed with the one-line installer/);
+    assert.equal(await how.locator('code').innerText(), 'curl -fsSL https://getkriya.in/install.sh | sh -s -- --name work');
+    assert.equal(await page.locator('[data-system] [data-update-how="package"]').count(), 0, 'not the .deb / AppImage text');
+    assert.doesNotMatch(await page.locator('[data-system]').innerText(), /\.deb|AppImage/);
+    assert.deepEqual(errors, []);
+    if (SHOTS) await page.locator('[data-system]').screenshot({ path: path.join(SHOTS, 'installsh-updates-light.png') });
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('NAT-LNX3 F3: Kriya Native on Linux in a browser: "On this computer", a newer version shown without Update now, the download page linked', { skip, timeout: 60_000 }, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
   await ctx.addCookies(cookie);
