@@ -85,8 +85,11 @@ them for the break reminders.
 - While a recording runs, the blue **Send** button sends it too (as does the mic's own send icon, and Enter in an
   empty message box). To keep Send for typed text only, turn off Settings menu (sliders) → **Voice settings…** →
   **Send button sends the recording too**.
-- **Hands-free**: Settings menu (sliders) → **Listen for my voice**: talk any time and a pause sends it (voice in
-  this browser only).
+- **Hands-free**: Settings menu (sliders) → **Hands-free: send automatically when I stop talking** (or Settings →
+  Voice): talk any time and a pause sends it, whichever way voice runs (this browser, the built-in voice or a speech
+  server). It first measures the room's background noise for a second or two (**Calibrating background noise…**, then
+  **Listening**); **Re-calibrate** measures again after the room changes. **Pause before sending** (0.8–3 seconds) sets
+  how long a pause sends. It doesn't listen while Kriya is speaking.
 - On a presentation clicker the main button (**Tab**) talks too (twice: about the item on screen). Once this browser
   has seen the clicker's own keys (▲ or ▼), or a Kriya Host sends the clicker's presses, a press runs once: the
   keyboard's Tab and the clicker's are never both run. See [Clicker](#clicker).
@@ -102,8 +105,9 @@ them for the break reminders.
 
 ### Voice-only mode
 
-One large button and nothing else, for talking to the assistant on a phone (or anywhere): **tap to talk, tap again to
-send**. Under the button it says what is happening: *listening* (with the time), *sending*, *thinking* or *speaking*;
+One large button and nothing else, for talking to the assistant on a phone (or anywhere). Two tabs above it choose how:
+**Tap to talk** (tap to talk, tap again to send) or **Hands-free** (just talk; a pause sends, after a short calibration
+of the room's noise, with **Re-calibrate**). Under the button it says what is happening: *listening* (with the time), *sending*, *thinking* or *speaking*;
 the reply is spoken (even with the speaker button off) and the last exchange shows small below.
 
 - Open it with the **Voice** switch (audio-lines icon) in the top bar on a phone, the **⋯** menu → **Voice-only mode**,
@@ -598,6 +602,20 @@ In Express, one page: **Talk to your assistant** (on or off), **Your assistant�
 hands-free), **How voice runs here**, **Models** and **Words to get right** (the vocabulary). See
 [Where speech runs](#where-speech-runs).
 
+### Dictation in any app
+
+In the Kriya One app (Mac, Windows, Linux), Settings → Voice → **Dictation in any app** types what you say into any
+app: press the shortcut (**Ctrl+Shift+Space**, on a Mac **⌘⇧Space**; **Change…** picks another), speak, and press it
+again. A small **Listening…** pill shows at the bottom of the screen without taking the focus; **Esc** or × cancels.
+The words are pasted where your cursor is and your clipboard comes back afterwards. Turn on **Stop when I stop
+talking** to finish with a pause instead (pressing the shortcut again still works).
+
+- It is off until you turn it on, and uses the speech-to-text chosen under Voice; nothing goes to the assistant.
+- On a Mac, allow Kriya One under System Settings → Privacy & Security → **Accessibility** (the card has **Open
+  Accessibility settings**); until then the text is copied and you press ⌘V.
+- On Linux it pastes with `xdotool` (X11) or `wtype` (Wayland); without them the text is copied and you press Ctrl+V.
+  Most terminals paste with Ctrl+Shift+V instead.
+
 ### Your computers, phone and network
 
 - **Your computers** (Advanced): **Map & computers**: a map of your computers and the **Machines** card (join one,
@@ -669,8 +687,13 @@ restart**, **Shared folders**, **Backup**).
 
 - **Updates**: the version, **Check for updates** and **Update now**: Kriya One downloads the new version, checks
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
-  kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). Running the one-line
-  installer again also updates (see [getkriya.in](https://getkriya.in)).
+  kept, so a failed start goes back by itself. Running the one-line installer again also updates (see
+  [getkriya.in](https://getkriya.in)); on Linux, a Kriya One installed with it says so here, with the command.
+- **Roll back to** *the previous version*: before every update Kriya takes a light backup of what matters (memory,
+  skills, settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or
+  caches). After an update, this button puts back the previous version and that backup. Your data as it was is moved
+  aside into `update-backups` in Kriya's folder, never deleted. From a terminal: `install.sh --rollback` (Mac app:
+  `install-app.sh --rollback`; Windows: `install-app.ps1 -Rollback`).
 - **Programming tools** (Advanced: System & diagnostics → **Programming tools**): Node.js, Python (with `uv`) and Git
   are all bundled inside every Kriya One installer so your assistant and its workers work out of the box with zero
   first-start downloads. For each tool independently, **presence decides**: if you already have a real `node`, `python3`
@@ -805,6 +828,23 @@ For the presenter clicker, **add the machine** under Your computers with Kriya H
 let the assistant use that computer itself, turn on its **Computer control** there (see
 [Kriya Host](#kriya-host-your-other-computers)). Kriya Desktop, the older desktop app, is retired: its pairing shows
 on this card only while one is still connected.
+
+### Meeting Coach
+
+The Meeting Coach gives you short nudges during a meeting (what to ask, what to reflect back), from a context pack you
+make in the chat first ("make a meeting pack for my call with …"). It is part of the Kriya One app: open it from the
+**tray menu → Meeting Coach** (even while the main window is hidden), or Settings → **Meeting Coach** → **Open the
+Meeting Coach**. A narrow window opens at the right edge of the screen and stays on top (the pin lets it go). Nothing
+to pair: it is already signed in to this Kriya.
+
+- Pick the pack, optionally a title, how often it suggests (1, 2 or 5 minutes) and **names to hide** (they go to the
+  assistant as [Person A], [Person B] … and show as names on your screen only), then **Start**. **Suggest now** asks
+  at once; **Stop** ends it and leaves a note draft under Settings → Meeting Coach → Sessions.
+- It hears the meeting with Kriya's default speech-to-text. **Mic + call sound** also hears the call (Mac and
+  Windows): your mic lines are "Me", the call's are "Them".
+- When the pack doesn't have an answer, the coach can ask Kriya; the window shows **Asked Kriya:** with the question,
+  then **Kriya answered:**.
+- The older Meeting Coach app for the Mac still pairs, under **Older Mac app (optional)**.
 
 ### Clicker
 

@@ -28,6 +28,12 @@ const KEEP = argv.includes('--keep');
 // --sandbox: only Settings → Safety Shield → Command fence, light and dark, as this computer's OS guard really is (on Ubuntu
 // 24.04+ without Kriya's AppArmor profile: the Linux sandbox step), into --extra as linux-sandbox-<theme>.webp.
 const SANDBOX = argv.includes('--sandbox');
+// --v057: only the screens new in 0.5.7 (NAT-HELPSHOTS1), light and dark, into --extra: hands-free (Settings → Voice,
+// the calibration pop-up, voice-only mode's Hands-free / Tap to talk tabs), Settings → Voice → Dictation in any app
+// (as the app shows it, with a stand-in for its bridge) and its pill, the Meeting Coach window and Settings → Meeting
+// Coach, Settings → Updates → Roll back (and its question) and the Linux install.sh text, the clicker's full-screen
+// actions in ⋯ → Keyboard shortcuts. A fake microphone (Chromium's) feeds the pop-up.
+const V057 = argv.includes('--v057');
 const W = 1440;
 const H = 900;
 const QUALITY = 0.8;
@@ -328,6 +334,12 @@ async function main() {
     }
     return void (await browser.close());
   }
+  if (V057) {
+    if (!EXTRA) throw new Error('--v057 needs --extra DIR');
+    await browser.close();
+    await v057(await ctx.storageState().catch(() => null));
+    return;
+  }
   console.log('steps →', OUT);
   await chat();
   // Extra: the first-run highlight before Help is opened.
@@ -590,6 +602,126 @@ async function main() {
     await webp(m, await m.screenshot({ type: 'png' }), path.join(EXTRA, 'help-page-mobile-memory.webp'));
   }
   await browser.close();
+}
+
+/** NAT-HELPSHOTS1 (0.5.7): the new screens, light and dark (--v057 --extra DIR). */
+async function v057() {
+  fs.mkdirSync(EXTRA, { recursive: true });
+  const b = await pw.launch({ executablePath: chromium(), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+  browser = b;
+  const out = (f) => path.join(EXTRA, f);
+  const at = new Date(Date.now() - 26 * 3600_000).toISOString();
+  const shots = [];
+  const save = async (q, file, clip) => {
+    await q.waitForTimeout(400);
+    await webp(q, await q.screenshot({ type: 'png', ...(clip ? { clip } : {}) }), out(file));
+    shots.push(file);
+  };
+  for (const theme of ['light', 'dark']) {
+    const ctx = await b.newContext({ viewport: { width: W, height: H }, colorScheme: theme, deviceScaleFactor: 1, permissions: ['microphone'] });
+    await realPaths(ctx);
+    await ctx.addInitScript((t) => {
+      try {
+        localStorage.setItem('ts-theme', t);
+      } catch {}
+    }, theme);
+    await ctx.route(/huggingface\.co|\/voice-models\//, () => {});
+    const p = await ctx.newPage();
+    await p.goto(`${BASE}/login`);
+    await p.fill('input[type=password]', PASSWORD);
+    await p.press('input[type=password]', 'Enter');
+    await p.waitForURL((u) => !u.pathname.startsWith('/login'));
+    const settings = async (hash, sel, file, scrollTo) => {
+      await p.goto(`${BASE}/setup${hash}`);
+      await p.reload();
+      await p.locator(sel).first().waitFor({ timeout: 30_000 });
+      await p.waitForTimeout(900);
+      await p.locator(scrollTo ?? sel).first().scrollIntoViewIfNeeded().catch(() => {});
+      await save(p, file);
+    };
+    // Settings → Voice (Express): "Hands-free: send automatically when I stop talking".
+    await post('/api/one/prefs', { settingsMode: 'express' });
+    await settings('#settings/voice/basics', 'input[name=simple-handsfree]', `v057-settings-voice-handsfree-${theme}.webp`);
+    // Voice-only mode: the Hands-free / Tap to talk tabs, then Hands-free's calibration pop-up and Listening.
+    await p.evaluate(() => (localStorage.setItem('upa.voiceOnly', '1'), localStorage.setItem('upa.voiceOnlyMode', 'tap')));
+    await p.goto(`${BASE}/`);
+    await p.locator('[data-vom-mode=tap]').waitFor({ timeout: 30_000 });
+    await p.waitForTimeout(900);
+    await save(p, `v057-voice-only-tabs-${theme}.webp`);
+    await p.locator('[data-vom-mode=hands-free]').click();
+    await p.locator('#hf-popover[data-phase=calibrating]').waitFor({ timeout: 10_000 }).catch(() => console.log('no calibrating pop-up seen'));
+    await save(p, `v057-handsfree-calibrating-${theme}.webp`);
+    await p.locator('#hf-popover[data-phase=listening]').waitFor({ timeout: 10_000 }).catch(() => console.log('no listening pop-up seen'));
+    await save(p, `v057-handsfree-listening-${theme}.webp`);
+    await p.locator('[data-vom-mode=tap]').click().catch(() => {});
+    await p.evaluate(() => (localStorage.setItem('upa.voiceOnly', '0'), localStorage.removeItem('upa.voiceOnlyMode')));
+    // ⋯ → Keyboard shortcuts: the clicker's full-screen actions (Clicker only).
+    await p.goto(`${BASE}/`);
+    await p.waitForSelector('#btn-more');
+    await p.waitForTimeout(900);
+    await p.click('#btn-more');
+    await p.locator('.lp-menu [data-app="shortcuts"]').click();
+    await p.locator('dialog.ks-dialog').waitFor();
+    await p.locator('dialog.ks-dialog tr.ks-sep').scrollIntoViewIfNeeded().catch(() => {});
+    await save(p, `v057-shortcuts-clicker-fullscreen-${theme}.webp`);
+    await p.keyboard.press('Escape');
+    // Settings → Meeting Coach (Open the Meeting Coach; the older Mac app folded), and the coach window itself.
+    await settings('#settings/coach/coach', '[data-act=open-coach]', `v057-settings-meeting-coach-${theme}.webp`);
+    const cp = await ctx.newPage();
+    await cp.setViewportSize({ width: 420, height: 860 });
+    await cp.goto(`${BASE}/coach`);
+    await cp.locator('[data-coach-conn=on]').waitFor({ timeout: 15_000 }).catch(() => console.log('coach: not connected'));
+    await save(cp, `v057-meeting-coach-window-${theme}.webp`);
+    await cp.close();
+    // Settings → Updates: Roll back to 0.5.6 (Kriya Native, updated from 0.5.6), then its question.
+    const native = async (status) => {
+      await p.route(/\/api\/one\/version$/, async (route) => {
+        const r = await route.fetch();
+        route.fulfill({ response: r, json: { ...(await r.json()), version: '0.5.7', runtime: 'native', platform: 'linux', selfUpdateSupported: false, portal: 'https://getkriya.in' } });
+      });
+      await p.route(/\/api\/one\/update\/status$/, (route) => route.fulfill({ json: { supported: false, current: '0.5.7', pending: null, lastCheck: null, inFlight: false, ...status } }));
+    };
+    await native({ previous: { version: '0.5.6', id: '20261217T101500Z-0.5.6', at, how: 'install.sh', app: '/home/me/Kriya/app/0.5.6' }, installer: 'install.sh', instance: 'assistant' });
+    await settings('#settings/system/version', '[data-key="rollback-previous-row"]', `v057-settings-updates-rollback-${theme}.webp`);
+    await p.locator('[data-key="rollback-previous-row"] button').click();
+    await p.locator('dialog.k-dialog[open]').waitFor({ timeout: 10_000 });
+    await p.waitForTimeout(600);
+    await save(p, `v057-settings-updates-rollback-confirm-${theme}.webp`);
+    await p.keyboard.press('Escape');
+    await p.unrouteAll({ behavior: 'ignoreErrors' });
+    // Linux, installed with the one-line installer: how to update it (another instance name).
+    await native({ previous: null, installer: 'install.sh', instance: 'work' });
+    await settings('#settings/system/version', '[data-update-how=install-sh]', `v057-settings-updates-installsh-${theme}.webp`);
+    await p.unrouteAll({ behavior: 'ignoreErrors' });
+    await p.close();
+    // Settings → Voice → Dictation in any app, as the Kriya One app shows it (a stand-in for its bridge), and the pill.
+    const actx = await b.newContext({ viewport: { width: W, height: H }, colorScheme: theme, deviceScaleFactor: 1, storageState: await ctx.storageState() });
+    await realPaths(actx);
+    await actx.addInitScript((t) => {
+      try {
+        localStorage.setItem('ts-theme', t);
+      } catch {}
+      let st = { ok: true, enabled: true, hotkey: 'CommandOrControl+Shift+Space', defaultHotkey: 'CommandOrControl+Shift+Space', stopOnSilence: true, registered: true, error: '', state: 'idle', platform: 'linux', paste: 'auto', accessibility: 'n/a' };
+      const dictation = Object.freeze({ get: async () => st, set: async (q) => (st = { ...st, ...Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) }), openAccessibility: async () => ({ ok: true }) });
+      Object.defineProperty(window, 'kriyaDesktop', { value: Object.freeze({ isElectron: true, mode: 'local', platform: 'linux', dictation }) });
+    }, theme);
+    const a = await actx.newPage();
+    await a.goto(`${BASE}/setup#settings/voice/dictation`);
+    await a.locator('[data-dictation-status]').waitFor({ timeout: 30_000 });
+    await a.waitForTimeout(900);
+    await a.locator('#dictation-card').scrollIntoViewIfNeeded();
+    await save(a, `v057-settings-dictation-${theme}.webp`);
+    for (const state of ['listening', 'transcribing']) {
+      await a.goto(`${BASE}/ui/dictatepill.html?demo=${state}`);
+      await a.waitForTimeout(600);
+      const box = await a.locator('#pill').boundingBox();
+      await save(a, `v057-dictation-pill-${state}-${theme}.webp`, box ? { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 12), width: box.width + 24, height: box.height + 24 } : undefined);
+    }
+    await actx.close();
+    await ctx.close();
+  }
+  await b.close();
+  console.log(`0.5.7 screens → ${EXTRA}:\n${shots.map((f) => `  ${f}`).join('\n')}`);
 }
 
 main().then(() => process.exit(0), (e) => {
