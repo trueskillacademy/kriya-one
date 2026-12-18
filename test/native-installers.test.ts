@@ -183,3 +183,92 @@ test('install.sh --app (NAT-LNX2): the AppImage the release lists, SHA-256 check
     assert.ok(!fs.existsSync(path.join(n.home, '.local', 'share', 'kriya-one')));
   }
 });
+
+test('NAT-SHALT1: kriya-native.sh runs under a name without .sh (direct, sh, via PATH, and app-root detection)', () => {
+  const nativeSrc = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
+  const dir = fs.mkdtempSync(path.join(ROOT, 'shalt1-'));
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir);
+  const noExt = path.join(binDir, 'kriya-native');
+  fs.copyFileSync(nativeSrc, noExt);
+  fs.chmodSync(noExt, 0o755);
+
+  const bySh = spawnSync('sh', [noExt, '--help'], { encoding: 'utf8' });
+  assert.equal(bySh.status, 0, bySh.stderr);
+  assert.match(bySh.stdout, /Usage: sh kriya-native <command>/);
+  assert.match(bySh.stdout, /without \.sh/i);
+
+  const byPath = spawnSync('kriya-native', ['--help'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+  });
+  assert.equal(byPath.status, 0, byPath.stderr);
+  assert.match(byPath.stdout, /Usage: sh kriya-native <command>/);
+
+  // Inside a fake app tree without .sh, default_app_root still resolves <app> even when invoked via PATH.
+  const app = path.join(dir, 'app');
+  fs.mkdirSync(path.join(app, 'server'), { recursive: true });
+  fs.mkdirSync(path.join(app, 'scripts'), { recursive: true });
+  fs.mkdirSync(path.join(app, 'deploy', 'one'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'server', 'main.ts'), '// app\n');
+  fs.writeFileSync(path.join(app, 'scripts', 'native-start.mjs'), 'console.log(process.argv.slice(1).join(" "));\n');
+  const appNoExt = path.join(app, 'deploy', 'one', 'kriya-native');
+  fs.copyFileSync(nativeSrc, appNoExt);
+  fs.chmodSync(appNoExt, 0o755);
+  const unit = spawnSync('kriya-native', ['unit', '--name', 't2-shalt', '--data', path.join(dir, 'data')], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${path.join(app, 'deploy', 'one')}:${process.env.PATH}` },
+  });
+  assert.equal(unit.status, 0, unit.stderr);
+  assert.match(unit.stdout, new RegExp(app.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(unit.stdout, /--print-unit/);
+});
+
+test('NAT-SHALT1: install.sh hands over to extensionless kriya-native when kriya-native.sh is absent', () => {
+  const rel = release('9.9.4');
+  // Rebuild tarball with deploy/one/kriya-native (no .sh) instead of kriya-native.sh
+  const app = path.join(rel.dir, 'src', 'kriya-one-9.9.4');
+  fs.renameSync(path.join(app, 'deploy', 'one', 'kriya-native.sh'), path.join(app, 'deploy', 'one', 'kriya-native'));
+  assert.equal(spawnSync('tar', ['-czf', rel.tgz, '-C', path.join(rel.dir, 'src'), 'kriya-one-9.9.4']).status, 0);
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(rel.tgz)).digest('hex');
+  const lj = JSON.parse(fs.readFileSync(path.join(rel.dir, 'latest.json'), 'utf8'));
+  for (const k of Object.keys(lj.assets)) lj.assets[k].sha256 = sha;
+  fs.writeFileSync(path.join(rel.dir, 'latest.json'), JSON.stringify(lj, null, 2));
+  fs.writeFileSync(path.join(rel.dir, 'SHA256SUMS'), `${sha}  ${path.basename(rel.tgz)}\n`);
+
+  const r = run(rel, ['--no-open']);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.log, /^kriya-native install --name assistant /m);
+});
+
+test('NAT-SHALT1: installers mention .txt alternatives in hints/errors and kriya-native.ps1 supports extensionless names', () => {
+  const rel = release('9.9.5');
+  const shHelp = run(rel, ['--help']);
+  assert.equal(shHelp.status, 0);
+  assert.match(shHelp.stdout, /getkriya\.in\/kriya\.txt/);
+  const shWinErr = run(rel, [], { KRIYA_NATIVE_OS: 'MINGW64_NT' });
+  assert.match(shWinErr.stderr, /kriya-win\.txt/);
+
+  const appSh = path.join(REPO, 'deploy', 'one', 'install-app.sh');
+  const appShHelp = spawnSync('sh', [appSh, '--help'], { encoding: 'utf8' });
+  assert.equal(appShHelp.status, 0);
+  assert.match(appShHelp.stdout, /getkriya\.in\/kriya-mac\.txt/);
+  const appShLinuxErr = spawnSync('sh', [appSh], { encoding: 'utf8', env: { ...process.env, KRIYA_NATIVE_OS: 'Linux' } });
+  assert.notEqual(appShLinuxErr.status, 0);
+  assert.match(appShLinuxErr.stderr, /kriya\.txt/);
+
+  const ps1 = fs.readFileSync(PS1, 'utf8');
+  assert.match(ps1, /getkriya\.in\/kriya-win\.txt/);
+  assert.match(ps1, /kriya\.txt/);
+  assert.match(ps1, /deploy\\one\\kriya-native['"]/);
+
+  const appPs1 = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'install-app.ps1'), 'utf8');
+  assert.match(appPs1, /getkriya\.in\/kriya-win-app\.txt/);
+  assert.match(appPs1, /kriya-mac\.txt/);
+
+  const nativePs1 = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), 'utf8');
+  assert.doesNotMatch(nativePs1, /\$cl -like '\*kriya-native\.ps1\*'/, 'supervisor check must not require .ps1 extension');
+  assert.match(nativePs1, /\$cl -like '\*kriya-native\*'/);
+  assert.match(nativePs1, /Get-KriyaSelfScript/);
+  assert.match(nativePs1, /scriptblock\]::Create/);
+});

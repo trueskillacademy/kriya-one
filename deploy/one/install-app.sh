@@ -3,6 +3,7 @@
 # a running one, in one line (from 0.5.1 the app's Update button runs this same script, NAT-UPG3):
 #   curl -fsSL https://getkriya.in/install-app.sh | bash
 #   curl -fsSL https://getkriya.in/install-app.sh | bash -s -- --version 0.5.0
+#   (.sh blocked at work? curl -fsSL https://getkriya.in/kriya-mac.txt -o kriya-mac.txt && bash kriya-mac.txt)
 # It downloads the release's app (.zip, else .dmg) for this Mac over HTTPS from the pinned release hosts only (no
 # redirect to any other host), checks its SHA-256 against the release's SHA256SUMS, checks the app inside (bundle id,
 # version, build), signs it ad hoc and clears the quarantine flag (so it opens with no Gatekeeper warning), waits for a
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --no-open) NO_OPEN=1; shift ;;
     --from-app) FROM_APP=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" 2>/dev/null || true; exit 0 ;;
     *) printf 'kriya-one install-app: unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -52,7 +53,7 @@ die() {
 }
 printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$' || die "--name: a-z, 0-9 and -, up to 31 characters"
 [ -z "$VERSION" ] || printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || die "--version: X.Y.Z"
-[ "${KRIYA_NATIVE_OS:-$(uname -s)}" = Darwin ] || die "this installs the macOS app; on Linux run: curl -fsSL https://getkriya.in/install.sh | bash"
+[ "${KRIYA_NATIVE_OS:-$(uname -s)}" = Darwin ] || die "this installs the macOS app; on Linux run: curl -fsSL https://getkriya.in/install.sh | bash (or kriya.txt if .sh is blocked)"
 _m="${KRIYA_NATIVE_ARCH:-$(uname -m)}"
 case "$_m" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $_m" ;; esac
 MACOS="${KRIYA_MACOS_VERSION:-$(sw_vers -productVersion 2>/dev/null || true)}"

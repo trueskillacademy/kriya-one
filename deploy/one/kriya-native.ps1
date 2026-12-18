@@ -53,10 +53,26 @@ function Note([string]$t) { Write-Host $t; Write-KriyaNativeLog $t }
 function Warn([string]$t) { [Console]::Error.WriteLine("kriya-native: $t"); Write-KriyaNativeLog "warning: $t" }
 function Die([string]$t) { throw [System.Exception]::new("kriya-native: $t") }
 
+function Get-KriyaSelfScript([string]$root) {
+  if ($PSCommandPath) { return $PSCommandPath }
+  if ($root) {
+    foreach ($n in @('deploy\one\kriya-native.ps1', 'deploy\one\kriya-native')) {
+      $p = Join-Path $root $n
+      if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    return (Join-Path $root 'deploy\one\kriya-native.ps1')
+  }
+  'kriya-native.ps1'
+}
+
+function Get-KriyaSelfName {
+  if ($PSCommandPath) { return (Split-Path -Leaf $PSCommandPath) }
+  'kriya-native.ps1'
+}
+
 function Get-KriyaNativeUsage {
-  @'
-Kriya Native Windows launcher (D13 Phase 3 — Zero Docker Desktop, Zero WSL2).
-Usage: kriya-native.ps1 <command> [options]
+  $inv = Get-KriyaSelfName
+  "Kriya Native Windows launcher (D13 Phase 3 - Zero Docker Desktop, Zero WSL2).`nUsage: $inv <command> [options]`n" + @'
 
 Commands:
   install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
@@ -90,6 +106,8 @@ Options:
   -Follow, -f       Follow logs
   -Purge            With uninstall: also remove %USERPROFILE%\Kriya\<name>
   -Json             Emit JSON output (status / check)
+
+(Works under a name without .ps1 if policy blocks *.ps1; run via: & ([scriptblock]::Create((Get-Content -Raw <path>))) <command>)
 '@
 }
 
@@ -484,17 +502,23 @@ function Get-KriyaTaskCommand([string]$wrapperPath) {
 function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [string]$root, [string]$dataBase, [int]$portN, [string]$bindAddr, [string[]]$effectiveShares = @()) {
   $taskName = Get-KriyaTaskName $instName
   $vbsPath = Get-KriyaStartupVbsPath $instName
-  $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
+  $selfScript = Get-KriyaSelfScript $root
   $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
   $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
   # L3 & L12: route logon auto-start through the lightweight supervisor loop so pidfiles are always written and exit 75 restarts cleanly.
-  $runCmd = "$(Quote-WinArg $psBin -Always) -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $(Quote-WinArg $selfScript -Always) supervise -Name $instName -Port $portN -Bind $bindAddr -Data $(Quote-WinArg $dataBase -Always) -AppRoot $(Quote-WinArg $root -Always)"
-  if ($Unguarded) { $runCmd += ' -Unguarded' }
-  if ($NoAgents) { $runCmd += ' -NoAgents' }
-  if ($Memory) { $runCmd += " -Memory $(Quote-WinArg $Memory)" }
-  if ($TasksMax -gt 0) { $runCmd += " -TasksMax $TasksMax" }
+  $supCommon = "supervise -Name $instName -Port $portN -Bind $bindAddr -Data $(Quote-WinArg $dataBase -Always) -AppRoot $(Quote-WinArg $root -Always)"
+  if ($Unguarded) { $supCommon += ' -Unguarded' }
+  if ($NoAgents) { $supCommon += ' -NoAgents' }
+  if ($Memory) { $supCommon += " -Memory $(Quote-WinArg $Memory)" }
+  if ($TasksMax -gt 0) { $supCommon += " -TasksMax $TasksMax" }
   foreach ($s in $effectiveShares) {
-    if ($s) { $runCmd += " -Share $(Quote-WinArg $s -Always)" }
+    if ($s) { $supCommon += " -Share $(Quote-WinArg $s -Always)" }
+  }
+  if ($selfScript -like '*.ps1') {
+    $runCmd = "$(Quote-WinArg $psBin -Always) -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $(Quote-WinArg $selfScript -Always) $supCommon"
+  } else {
+    $sqSelf = $selfScript -replace "'", "''"
+    $runCmd = "$(Quote-WinArg $psBin -Always) -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command $(Quote-WinArg "& ([scriptblock]::Create((Get-Content -LiteralPath '$sqSelf' -Raw))) $supCommon" -Always)"
   }
 
   # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED), through the short launcher (see above).
@@ -791,12 +815,13 @@ function Get-KriyaCommandLine([int]$id) {
   ''
 }
 
-# The supervisor of this script (powershell ... kriya-native.ps1 supervise), not some other PowerShell that got its pid.
+# The supervisor of this script (powershell ... kriya-native[.ps1] supervise), not some other PowerShell that got its pid.
 function Test-KriyaSupervisorProcess($proc) {
   if (-not $proc -or ($proc.ProcessName -notin @('powershell', 'pwsh'))) { return $false }
   $cl = Get-KriyaCommandLine $proc.Id
   if (-not $cl) { return $true } # no command line here: the process kind is all there is to go on
-  return ($cl -like '*kriya-native.ps1*' -and $cl -like '* supervise *')
+  $selfLeaf = if ($PSCommandPath) { Split-Path -Leaf $PSCommandPath } else { '' }
+  return (($cl -like '*kriya-native*' -or ($selfLeaf -and $cl -like "*$selfLeaf*")) -and $cl -like '* supervise *')
 }
 
 # NAT-HOST2: the server a pid file names, not a program that got its pid since: node (or kriya-win-guard) running
@@ -884,7 +909,7 @@ function Invoke-KriyaNative {
   if ($Command -in @('install', 'start', 'supervise', 'stop', 'restart', 'recover', 'uninstall')) {
     $script:KriyaNativeLog = Join-Path $instDir 'logs\kriya-native.log'
     $flags = @(@{ NoAutoStart = $NoAutoStart; NoStart = $NoStart; NoWait = $NoWait; Unguarded = $Unguarded; NoAgents = $NoAgents }.GetEnumerator() | Where-Object { $_.Value } | ForEach-Object { "-$($_.Key)" } | Sort-Object) -join ' '
-    Write-KriyaNativeLog "kriya-native.ps1 $Command -Name $Name -Data $dataBase -AppRoot $AppRoot $flags (user $env:USERNAME, PowerShell $($PSVersionTable.PSVersion))"
+    Write-KriyaNativeLog "$(Get-KriyaSelfName) $Command -Name $Name -Data $dataBase -AppRoot $AppRoot $flags (user $env:USERNAME, PowerShell $($PSVersionTable.PSVersion))"
     # NAT-HANG1: the desktop shell looks for this line: an "exit 0" without it is a PowerShell that never ran the script.
     [Console]::Out.WriteLine("kriya-native: ran $Command (pid $PID)")
   }
@@ -906,7 +931,7 @@ function Invoke-KriyaNative {
 
     'check' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die "Node.js >= 24 is required (run 'kriya-native.ps1 install' to auto-download standalone Node.js 24 into $dataBase\engine\node)" }
+      if (-not $nodeBin) { Die "Node.js >= 24 is required (run '$(Get-KriyaSelfName) install' to auto-download standalone Node.js 24 into $dataBase\engine\node)" }
       $null = Enable-KriyaNodeStripTypes $nodeBin
       $env:KRIYA_WIN_GUARD_BIN = $winGuard
       & $nodeBin (Join-Path $root 'scripts\native-start.mjs') --name $Name --data $dataBase --check
@@ -1000,19 +1025,26 @@ function Invoke-KriyaNative {
       }
       if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
 
-      $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
+      $selfScript = Get-KriyaSelfScript $root
       $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
       # (pwsh on Linux/macOS runs start in the tests: the supervisor is that same pwsh, without -WindowStyle.)
       $onWin = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
       $psBin = if ($psExe) { $psExe.Source } elseif (-not $onWin) { (Get-Process -Id $PID).Path } else { 'powershell.exe' }
       $hideArg = if ($onWin) { @('-WindowStyle', 'Hidden') } else { @() }
       $hide = if ($onWin) { @{ WindowStyle = 'Hidden' } } else { @{} }
-      $supArgs = @(@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass') + $hideArg + @('-File', $selfScript, 'supervise', '-Name', $Name, '-Port', "$Port", '-Bind', $Bind, '-Data', $dataBase, '-AppRoot', $root))
-      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $supArgs += '-Unguarded' }
-      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $supArgs += '-NoAgents' }
-      if ($Memory) { $supArgs += @('-Memory', $Memory) }
-      if ($TasksMax -gt 0) { $supArgs += @('-TasksMax', "$TasksMax") }
-      foreach ($s in $effectiveShares) { $supArgs += @('-Share', $s) }
+      $supTail = @('supervise', '-Name', $Name, '-Port', "$Port", '-Bind', $Bind, '-Data', $dataBase, '-AppRoot', $root)
+      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $supTail += '-Unguarded' }
+      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $supTail += '-NoAgents' }
+      if ($Memory) { $supTail += @('-Memory', $Memory) }
+      if ($TasksMax -gt 0) { $supTail += @('-TasksMax', "$TasksMax") }
+      foreach ($s in $effectiveShares) { $supTail += @('-Share', $s) }
+      if ($selfScript -like '*.ps1') {
+        $supArgs = @(@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass') + $hideArg + @('-File', $selfScript) + $supTail)
+      } else {
+        $sqSelf = $selfScript -replace "'", "''"
+        $tailStr = ($supTail | ForEach-Object { if ($_ -match "^-|^[A-Za-z0-9._-]+$") { $_ } else { "'" + ($_ -replace "'", "''") + "'" } }) -join ' '
+        $supArgs = @(@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass') + $hideArg + @('-Command', "& ([scriptblock]::Create((Get-Content -LiteralPath '$sqSelf' -Raw))) $tailStr"))
+      }
       $supArgs = Quote-WinArgs $supArgs
 
       if (-not (Test-Path -LiteralPath $instDir)) { $null = New-Item -ItemType Directory -Force -Path $instDir }

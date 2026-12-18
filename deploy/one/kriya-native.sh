@@ -24,10 +24,21 @@ note() { printf '%s\n' "$*"; }
 warn() { printf 'kriya-native: %s\n' "$*" >&2; }
 die() { printf 'kriya-native: %s\n' "$*" >&2; exit 1; }
 
+self_path() {
+  _s=$0
+  case "$_s" in */*) ;; *) [ -f "$_s" ] || _s=$(command -v -- "$_s" 2>/dev/null || printf '%s' "$0") ;; esac
+  printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname -- "$_s")" && pwd -P)" "$(basename -- "$_s")"
+}
+self_name() {
+  _n=$(basename -- "$0" 2>/dev/null || printf 'kriya-native.sh')
+  case "$_n" in ''|sh|bash|dash|-*) _n=kriya-native.sh ;; esac
+  printf '%s\n' "$_n"
+}
+
 usage() {
+  printf 'Kriya Native launcher for Linux & macOS (runs straight on this computer).\n'
+  printf 'Usage: sh %s <command> [options]\n' "$(self_name)"
   cat <<'EOF'
-Kriya Native launcher for Linux & macOS (runs straight on this computer).
-Usage: sh kriya-native.sh <command> [options]
 
 Commands:
   install      Create ~/Kriya/<name>/, write kriya-one.env & systemd unit (Linux) / launchd plist (macOS), and start Kriya One
@@ -68,6 +79,8 @@ Options:
   --no-open          With install: do not open the app window automatically
   --follow, -f       Follow logs
   --purge            With uninstall: also remove ~/Kriya/<name>
+
+(Works under any name, e.g. copied as kriya-native without .sh if policy blocks *.sh.)
 EOF
 }
 
@@ -318,7 +331,7 @@ ensure_node_strip_types() {
 }
 
 default_app_root() {
-  _self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+  _self_dir=$(dirname -- "$(self_path)")
   _cand=$(CDPATH='' cd -- "$_self_dir/../.." 2>/dev/null && pwd -P || true)
   # Run from <app>.prev (an update cut off between its two renames left only the backup): the app root is <app>.
   case "$_cand" in
@@ -716,7 +729,7 @@ read_pid_rss() {
 cmd_check() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   prefer_local_node || true
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required (run 'kriya-native.sh install' to auto-download standalone Node.js 24 into $KDIR/engine/node)"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required (run '$(self_name) install' to auto-download standalone Node.js 24 into $KDIR/engine/node)"
   ensure_node_strip_types
   node "$APP_ROOT/scripts/native-start.mjs" --name "$NAME" --data "$KDIR" --check
 }
@@ -1117,7 +1130,6 @@ KRIYA_BWRAP=/usr/local/libexec/kriya-one/bwrap
 SB_PROFILE=/etc/apparmor.d/kriya-bwrap
 SB_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 
-self_path() { printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)" "$(basename -- "$0")"; }
 sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # NAT-LNX3 D4: a script outside a root-owned folder (the AppImage's copy in ~/Kriya/app, a source checkout) is never run
 # by root as it is: root copies it to a fresh root-owned temp file, checks the copy's SHA-256 against the one shown,
