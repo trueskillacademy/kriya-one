@@ -12,7 +12,6 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -75,7 +74,8 @@ fs.writeFileSync(path.join(hostDir, 'SHA256SUMS'), sums(hostDir, bins));
 fs.writeFileSync(path.join(opt.out, 'host', 'latest.json'), JSON.stringify({ version }) + '\n');
 
 // ---- the launchers
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-portal-stage-'));
+// On <out>'s own filesystem: the tarballs are renamed into it (a tmpfs /tmp, Ubuntu 26.04's default, gave EXDEV).
+const tmp = fs.mkdtempSync(path.join(opt.out, '.stage-'));
 try {
   for (const n of LAUNCHERS) {
     const dir = path.join(tmp, n);
