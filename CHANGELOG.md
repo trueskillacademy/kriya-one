@@ -2,6 +2,76 @@
 
 ## Unreleased
 
+## 0.5.7 (2026-12-18)
+
+The Meeting Coach and dictation built into Kriya One, hands-free voice in every voice mode, Roll back to the previous
+version from Settings, browser sound from any page, and macOS fixes.
+
+### Voice
+
+- **Hands-free in every voice mode** (NAT-HANDSFREE1): "Hands-free: send automatically when I stop talking" now works
+  with the built-in voice, this browser's voice and speech servers alike (`web/handsfree.js`, no extra download). It
+  measures the room's background noise for about 1.5 s (a "Calibrating background noise…" pop-up, then "Listening",
+  with Re-calibrate), sends after a pause you choose (0.8–3 s, default 1.2 s) and does not listen while Kriya speaks.
+  Older auto-stop and hands-free settings carry over. Voice-only mode has two tabs: **Hands-free** and **Tap to talk**.
+- **Dictation in any app** (NAT-DICTATE1): in the Kriya One app, Settings → Voice → Dictation in any app (off by
+  default). Press Ctrl+Shift+Space (⌘⇧Space on a Mac, or a shortcut you choose), speak, press it again: the words are
+  typed where your cursor is, in any app, and your clipboard comes back afterwards. Optional **Stop when I stop
+  talking** ends the take after a pause instead. It uses the speech-to-text chosen under Voice; nothing goes to the
+  assistant. macOS asks for Accessibility to paste (until then the text is copied); Linux uses `xdotool` (X11) or
+  `wtype` (Wayland), else the text is copied for Ctrl+V.
+- **The Meeting Coach is part of Kriya One** (NAT-MEETPACK1): open it from the tray menu (**Meeting Coach**) or
+  Settings → Meeting Coach. It opens as a narrow window kept on top, already signed in to this Kriya: no pairing, no
+  separate app. It hears the meeting with Kriya's default speech-to-text (on a Mac and Windows also the call's sound),
+  hides the names you list, and can ask Kriya a question its context pack can't answer (shown as the question, then
+  the answer). The older Mac app still pairs, under "Older Mac app (optional)".
+
+### Browser & devices
+
+- **Live view sound from any page** (NAT-BRAUDIO1): the assistant's browser streams the page's sound to the live view
+  on every native install (no PulseAudio needed), including streaming players (YouTube Music), sound inside web
+  components and media that started before sound was turned on. Sound stays off by default and the admin setting
+  still applies.
+- **Clicker: full-screen chat and canvas** (NAT-CHATFS2): two new clicker actions, by default Volume − twice (chat full
+  screen) and Volume + twice (canvas full screen); a clicker grabbed by Kriya Host can use them too. Saved clicker maps
+  carry over.
+- **Long folder paths on macOS** (NAT-BRSOCK1): the assistant's browser starts even when the Kriya folder's path is
+  long (its socket moves to a short private folder under /tmp).
+
+### Install
+
+- **Roll back to the previous version** (NAT-UPDBACKUP1): before every update Kriya takes a light backup of what
+  matters (memory, skills, settings, automations, approvals, chat and session state, tool configs; not canvas history,
+  workspaces or caches; the last 3 are kept in `update-backups/`). Settings → Updates → **Roll back to <version>**
+  puts back the previous app and that backup; your data as it was is moved aside, never deleted. Also
+  `install.sh --rollback`, `install-app.sh --rollback` and `install-app.ps1 -Rollback`. A new version that doesn't
+  start is rolled back with the data too. The Mac and Windows apps keep one previous copy of the app.
+- **Linux, installed with the one-line installer**: Settings → Updates now says to run the installer again (with the
+  instance's `--name`), not to install a .deb or AppImage.
+- **Stop and uninstall end a server that restarted itself** (NAT-ORPHAN1), and an update with `install.sh` never points
+  `app/current` at itself and installs the new app's dependencies on every start path.
+- **Installs where .sh or .ps1 downloads are blocked** (NAT-SHALT1): the installers mention the `.txt` copies
+  (`getkriya.in/kriya.txt`, `kriya-win.txt`, `kriya-mac.txt`, `kriya-win-app.txt`), and `kriya-native` works without its
+  extension. New one-page pilot install sheet: `docs/PILOT.md`.
+
+### Security
+
+- **A guarded git on macOS reads your git config** (NAT-SEATBELT1): the macOS sandbox lets a guarded `git` read
+  `~/.gitconfig`, `~/.config/git/config` and `~/.config/git/ignore` (read-only, those files only); git credentials stay
+  blocked.
+
+### Workers & engines
+
+- **Sessions resume in a symlinked folder** (NAT-SESSRP1): when the Kriya folder (or a host worker's folder) is reached
+  through a symlink, such as /tmp on a Mac, a restart or update resumes the session instead of failing with "Session
+  ID … is already in use".
+
+### Tests
+
+- The macOS test run no longer touches launchd, the test runner retries a folder that won't delete yet, the browser
+  broker kills a Chromium that ignores SIGTERM, and a Claude host worker that never starts fails in 45 s with its
+  screen instead of a 300 s time-out (NAT-TESTSAFE2, NAT-NODE22-1).
+
 ## 0.5.6 (2026-12-17)
 
 Windows hotfix for user profiles with spaces in their username and fresh-PC PowerShell 5.1 installs.

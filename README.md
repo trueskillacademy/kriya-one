@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.6](https://img.shields.io/badge/version-0.5.6-informational)](CHANGELOG.md)
+[![Version 0.5.7](https://img.shields.io/badge/version-0.5.7-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,14 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.6
+## What's new in 0.5.7
 
-- **Windows usernames with spaces work cleanly**: fixed Windows PowerShell 5.1 argument quoting in the native launcher, logon Scheduled Task registration, system tray helper, and Windows `.cmd` CLI wrappers so folders with spaces in your Windows profile path start and run reliably.
-- **Fresh-PC Windows one-line installer fix**: guarded missing uninstall registry entries, empty build files, and manifest reads under PowerShell 5.1 strict mode so fresh Windows installs no longer fail before downloading Setup.
+- **Hands-free in every voice mode**: Kriya sends what you said when you stop talking, with the built-in voice, this browser's voice or speech servers; it measures the room's noise first, you choose the pause, and it doesn't listen while Kriya speaks. Voice-only mode has Hands-free and Tap to talk tabs.
+- **Dictation in any app**: in the Kriya One app, press Ctrl+Shift+Space (⌘⇧Space on a Mac), speak, and press it again (or just stop talking, if you turn that on): your words are typed where the cursor is, in any app, and your clipboard comes back. Off until you turn it on in Settings → Voice.
+- **The Meeting Coach is built in**: open it from the tray menu or Settings → Meeting Coach. No pairing and no separate app; it uses Kriya's own speech-to-text, hides the names you list, and can ask Kriya a question, shown with its answer.
+- **Live view sound from any page**: the assistant's browser streams the page's sound on every install, including music players like YouTube Music; sound is still off until you turn it on.
+- **Clicker: full-screen chat and canvas**: two new clicker actions (Volume − twice and Volume + twice by default).
+- **Long folder paths on a Mac**: the assistant's browser starts even when the Kriya folder's path is long.
+- **Roll back to the previous version**: Kriya backs up your memory, skills, settings, automations and chats before every update; Settings → Updates → Roll back puts back the previous version with that data, and a new version that doesn't start is rolled back by itself.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.6 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.6) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.7 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.7) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

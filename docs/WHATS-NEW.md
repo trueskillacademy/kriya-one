@@ -11,6 +11,33 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.7 (2026-12-18)
+
+> The Meeting Coach and dictation in any app are built into Kriya One, hands-free voice works in every voice mode, Settings can roll back to the previous version with your data, and the live view plays sound from any page.
+
+### Voice
+
+- **Hands-free in every voice mode**: Kriya sends what you said when you stop talking, with the built-in voice, this browser's voice or speech servers; it measures the room's noise first, you choose the pause, and it doesn't listen while Kriya speaks. Voice-only mode has Hands-free and Tap to talk tabs.
+- **Dictation in any app**: in the Kriya One app, press Ctrl+Shift+Space (⌘⇧Space on a Mac), speak, and press it again (or just stop talking, if you turn that on): your words are typed where the cursor is, in any app, and your clipboard comes back. Off until you turn it on in Settings → Voice.
+- **The Meeting Coach is built in**: open it from the tray menu or Settings → Meeting Coach. No pairing and no separate app; it uses Kriya's own speech-to-text, hides the names you list, and can ask Kriya a question, shown with its answer.
+
+### Browser & devices
+
+- **Live view sound from any page**: the assistant's browser streams the page's sound on every install, including music players like YouTube Music; sound is still off until you turn it on.
+- **Clicker: full-screen chat and canvas**: two new clicker actions (Volume − twice and Volume + twice by default).
+- **Long folder paths on a Mac**: the assistant's browser starts even when the Kriya folder's path is long.
+
+### Install
+
+- **Roll back to the previous version**: Kriya backs up your memory, skills, settings, automations and chats before every update; Settings → Updates → Roll back puts back the previous version with that data, and a new version that doesn't start is rolled back by itself.
+- **Clearer update steps on Linux**: an install made with the one-line installer is told to run it again to update.
+- **Stop and uninstall are complete**: they also end a Kriya that restarted itself.
+- **Installs where .sh or .ps1 files are blocked**: use the `.txt` copies of the installers from getkriya.in.
+
+### Security
+
+- **git works in the macOS sandbox**: a guarded `git` can read your git config (read-only); your git credentials stay blocked.
+
 ## 0.5.6 (2026-12-17)
 
 > Fixes Windows installs and startup when your Windows username contains spaces (such as `C:\Users\First Last`), and fixes fresh-PC PowerShell 5.1 one-line installs.
