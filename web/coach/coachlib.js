@@ -1,0 +1,76 @@
+// NAT-MEETPACK1 · the Meeting Coach window's pure logic (no DOM, so node --test runs it: test/meetpack-desktop.test.ts).
+//   names / deidentify / restore   the names the user lists are sent as [Person A], [Person B]… and put back on screen
+//   Lines                          the lines heard since the last push, numbered pushes (seq), "Suggest now"
+//   isSilent                       a recorded piece whose loudest moment is below the room's floor is not transcribed
+//   mmss                           a clock
+
+/** "Asha, Ravi Kumar; Acme" → ['Asha', 'Ravi Kumar', 'Acme']: in the order typed (deidentify tries the longest first). */
+export function names(text) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of String(text ?? '').split(/[,;\n]/)) {
+    const n = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (n.length < 2 || seen.has(n.toLowerCase())) continue;
+    seen.add(n.toLowerCase());
+    out.push(n);
+  }
+  return out.slice(0, 40);
+}
+
+const tagOf = (i) => `[Person ${i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26)}`}]`;
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The tag for each name, in the order the user typed them (so [Person A] is the first name listed). */
+export function tagMap(list) {
+  return new Map(list.map((n, i) => [n, tagOf(i)]));
+}
+
+/** What goes to Kriya: every listed name (whole words, any case) as its tag. */
+export function deidentify(text, map) {
+  let s = String(text ?? '');
+  for (const n of [...map.keys()].sort((a, b) => b.length - a.length)) s = s.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(n)}(?=$|[^\\p{L}\\p{N}])`, 'giu'), (_m, pre) => `${pre}${map.get(n)}`);
+  return s;
+}
+
+/** What the user sees: the tags back as the names (only on this screen; Kriya keeps the tags). */
+export function restore(text, map) {
+  let s = String(text ?? '');
+  for (const [n, tag] of map) s = s.split(tag).join(n);
+  return s;
+}
+
+/** The lines heard since the last push, and the next push's number. */
+export class Lines {
+  constructor() {
+    this.pending = [];
+    this.seq = 0;
+  }
+  add(line) {
+    const text = String(line?.text ?? '').trim();
+    if (!text) return false;
+    this.pending.push({ t: Math.max(0, Math.round(Number(line.t) * 10) / 10 || 0), speaker: line.speaker === 'me' ? 'me' : 'them', text });
+    return true;
+  }
+  /** The next push (null when there is nothing to send and it isn't a "Suggest now"). */
+  take(sessionId, { now = false, fromSec, toSec } = {}) {
+    if (!this.pending.length && !now) return null;
+    const seq = ++this.seq;
+    if (!this.pending.length) return { type: 'nudge.request', sessionId, seq };
+    const lines = this.pending.splice(0);
+    return { type: 'transcript.push', sessionId, seq, lines, ...(now ? { now: true } : {}), ...(Number.isFinite(fromSec) ? { fromSec } : {}), ...(Number.isFinite(toSec) ? { toSec } : {}) };
+  }
+}
+
+/** A piece whose loudest RMS stayed under the floor: silence, not worth the speech-to-text. */
+export const isSilent = (peakRms, floor = 0.012) => !(Number(peakRms) > floor);
+
+export const mmss = (sec) => {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** The protocol's intervals (seconds) the window offers, and its default. */
+export const INTERVALS = [60, 120, 300];
+export const DEFAULT_INTERVAL = 120;
+/** How long each recorded piece is before it goes to speech-to-text (a whole file each: MediaRecorder restarted). */
+export const PIECE_MS = 12_000;

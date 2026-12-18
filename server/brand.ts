@@ -441,6 +441,23 @@ export function renderHelp(b: Brand = loadBrand()): string {
   return fillTemplate('help/index.html', values);
 }
 
+/** NAT-MEETPACK1: web/coach/index.html, the Meeting Coach's own window inside Kriya (/coach, http.ts), wearing the brand. */
+export function renderCoach(b: Brand = loadBrand()): string {
+  const href = (n: string | null) => assetUrl(b, n);
+  const values: Values = {
+    title: { v: `Meeting Coach · ${withInstance(b.name === 'Kriya' || b.name === 'Kriya One' ? 'Kriya One' : `${b.name} · Kriya One`)}` },
+    themeColorLight: { v: b.themeColor.light },
+    themeColorDark: { v: b.themeColor.dark },
+    favicon: { v: href(b.favicon) },
+    fontsLink: { v: fontsLink(b.fontsCss), raw: true },
+    tokensHref: { v: href(b.tokens) },
+    kitHref: { v: href(b.kitCss) },
+    accentHref: { v: href(b.accentCss) },
+    savedTheme: savedTheme(),
+  };
+  return fillTemplate('coach/index.html', values);
+}
+
 /** web/kit/gallery.html: the kit's building blocks (web/kit/kit.js), wearing the brand; /kit, signed in (http.ts). */
 export function renderKit(b: Brand = loadBrand()): string {
   const href = (n: string | null) => assetUrl(b, n);

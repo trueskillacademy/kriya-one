@@ -3,7 +3,7 @@
 # apps (desktop/: one window, the Local / Remote mode picker, the tray) around the Kriya Native runtime.
 # Layout (one folder, /opt/kriya-one in the .deb, the AppImage's root):
 #   kriya-one                  the Electron executable (renamed); chrome-sandbox, *.so, *.pak, locales/ next to it
-#   resources/app/             the desktop shell (desktop/: main.mjs, lib.mjs, flavor.mjs, updater.mjs, preload.cjs, splash.html, icons/)
+#   resources/app/             the desktop shell (desktop/: main.mjs, lib.mjs, flavor.mjs, updater.mjs, coachwin.mjs, preload.cjs, splash.html, icons/)
 #   resources/kriya/           the Kriya One server (server/, web/, ... + node_modules) and BUILD_ID
 #   resources/node/            standalone Node.js 24 + npm/npx (SHA-256-verified) for the server and workers
 #   kriya-one.png              the app icon (512 px)
@@ -331,7 +331,7 @@ verify_root() {
   local root="$1"
   for _req in \
     kriya-one kriya-one.png resources/app/package.json resources/app/main.mjs resources/app/lib.mjs \
-    resources/app/flavor.mjs resources/app/updater.mjs resources/app/preload.cjs resources/app/splash.html resources/app/welcome.html \
+    resources/app/flavor.mjs resources/app/updater.mjs resources/app/preload.cjs resources/app/splash.html resources/app/welcome.html resources/app/coachwin.mjs \
     resources/app/icons/icon.png resources/kriya/server/main.ts resources/kriya/server/nativeguard.ts \
     resources/kriya/bin/kriya-native-shell.mjs resources/kriya/bin/guard-shell/bash resources/kriya/bin/kriya-cli/kriya resources/kriya/bin/kriya-cli/kriya-tool resources/kriya/scripts/native-start.mjs \
     resources/kriya/deploy/one/kriya-native.sh resources/kriya/host/install/install.sh resources/kriya/package.json resources/kriya/VERSION \
@@ -415,7 +415,7 @@ main() {
   bundle_electron "$root" "$cache"
   local shell_root="$root/resources/app" app_root="$root/resources/kriya"
   mkdir -p "$shell_root" "$app_root/scripts" "$app_root/deploy/one"
-  for _f in main.mjs lib.mjs flavor.mjs updater.mjs preload.cjs splash.html welcome.html; do cp "$REPO/desktop/$_f" "$shell_root/$_f"; done
+  for _f in main.mjs lib.mjs flavor.mjs updater.mjs preload.cjs splash.html welcome.html coachwin.mjs; do cp "$REPO/desktop/$_f" "$shell_root/$_f"; done
   cp -R "$REPO/desktop/icons" "$shell_root/icons"
   # package.json: the version from VERSION; "name" kriya-one is the window's WM_CLASS (StartupWMClass in the .desktop).
   node -e '

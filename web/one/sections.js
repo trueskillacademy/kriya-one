@@ -116,7 +116,7 @@ const HINTS = {
   files: () => `${plural(S.shares ?? 0, 'shared folder')} · document search ${S.files?.on ? 'on' : 'off'}`,
   work: () => `${plural(S.automations.length, 'automation')}`,
   code: () => `Code map ${S.codetools?.gortex ? 'on' : 'off'}`,
-  coach: () => (S.coach ? [plural(S.coach.devices, 'Mac'), plural(S.coach.packs, 'brief')].join(' · ') : 'Connect a Mac'),
+  coach: () => (S.coach ? [S.coach.devices ? plural(S.coach.devices, 'Mac') : null, plural(S.coach.packs, 'brief')].filter(Boolean).join(' · ') : 'Open from the tray'),
   updates: () => `Kriya ${S.oneVersion ?? ''}`,
   system: () => `Kriya One ${S.oneVersion ?? ''} · ${plural(S.shares ?? 0, 'shared folder')}`,
 };
@@ -129,7 +129,7 @@ export const hintOf = (id) => {
 };
 
 /** What the flags read: a Mac paired (Q4) and the email / social connectors there are (Q1). */
-export const ctxOf = () => ({ coach: !!(S?.coach?.devices || S?.coach?.active), connectors: S?.connectors ?? {} });
+export const ctxOf = () => ({ coach: !!(S?.coach?.devices || S?.coach?.active || S?.coach?.packs), connectors: S?.connectors ?? {} });
 /** The sections of the mode in force (or `mode`). */
 export const sections = (mode = modeOf()) => R.sectionsFor(mode, ctxOf());
 export const resolve = (hash, mode = modeOf()) => R.resolve(hash, mode, ctxOf());

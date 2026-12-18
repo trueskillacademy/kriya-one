@@ -58,6 +58,18 @@ const clip = (s: string, n: number) => {
  * Over-long texts are cut to their word limits, more than 3 items to the first 3, a missing priority is 2.
  */
 export function parseNudges(reply: string): Nudge[] | null {
+  return parseReply(reply)?.items ?? null;
+}
+
+/** NAT-MEETPACK1: what the coach may ask the master (Kriya), at most this many characters. */
+export const ASK_CHARS = 500;
+
+/**
+ * The whole reply: the nudges (parseNudges' rules) and, NAT-MEETPACK1, an optional `"ask_master": "<question>"` when
+ * the coach needs something its context pack doesn't say (coach.ts sends it to the master; the answer comes back as
+ * a turn of its own). Not a string, or empty: no question.
+ */
+export function parseReply(reply: string): { items: Nudge[]; askMaster: string | null } | null {
   const s = String(reply ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
@@ -76,7 +88,13 @@ export function parseNudges(reply: string): Nudge[] | null {
     if (typeof it.why === 'string' && it.why.trim()) n.why = clip(it.why, WHY_WORDS);
     out.push(n);
   }
-  return out.slice(0, MAX_ITEMS);
+  const q = typeof j.ask_master === 'string' ? j.ask_master.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, ASK_CHARS) : '';
+  return { items: out.slice(0, MAX_ITEMS), askMaster: q || null };
+}
+
+/** NAT-MEETPACK1: the master's answer to the coach's ask_master, as a turn of its own. */
+export function masterPrompt(answer: string): string {
+  return `The master (Kriya) answered your question:\n\n${answer.trim().slice(0, 8000)}\n\nUse it from now on if it helps the user. ${REPLY_LINE}`;
 }
 
 /** The reply that was never valid JSON, as one plain "reflect" item (the protocol's fallback). */
@@ -160,8 +178,10 @@ ${context}${docs ? `\n## Documents to ground your suggestions on${p ? ` (context
 - Prefer one good nudge to three average ones. Nothing useful to say: an empty list.
 - Don't repeat a nudge you already gave unless the moment has come back.
 - When the user presses "Suggest now", they want advice at that moment: give your best nudge then.
+- When you need a fact the context pack doesn't give and the user would know it from their own records (a price, a date, what was agreed before, a colleague's name), you may ask the master assistant (Kriya), who knows the user's files and history: add "ask_master": "<one short question>" to your JSON (one question at a time, at most 3 in a meeting). Keep the tags as they are in it. The answer arrives later as a message of its own; meanwhile coach with what you have.
 - Reply ONLY with this JSON object, nothing before or after it, no code fence:
   {"items":[{"kind":"ask|technique|reflect|caution","text":"≤ 25 words","technique":"e.g. SPIN questions","why":"≤ 15 words","priority":1}]}
+  (optionally with "ask_master":"<question>" next to "items", as above)
   kind: "ask" (a question to ask now, in the user's words), "technique" (a talking point or technique to use now), "reflect" (something to reflect back, acknowledge or notice), "caution" (a risk, a boundary, something the pack says to avoid, a commitment not to make). priority: 1 = now, 2 = soon, 3 = if there's room.
 
 The meeting starts now. Reply {"items":[]} to this brief.`;

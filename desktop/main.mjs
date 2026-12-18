@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
+import { BrowserWindow, Menu, Tray, app, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
+import { createCoachWindows, displayMediaHandler } from './coachwin.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
 import * as upd from './updater.mjs';
@@ -70,6 +71,9 @@ let activeMode = 'picker'; // 'picker' | 'local' | 'remote'
 let activeTarget = { mode: 'picker' };
 let activeServer = null;
 let shellConfig = lib.readShellConfig(inst.shellConfigFile) || { mode: null, servers: [] };
+
+// NAT-MEETPACK1: the Meeting Coach's window (desktop/coachwin.mjs), from the tray even when the main window is hidden.
+const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...windowOptions(), title: `Meeting Coach · ${TITLE}`, minWidth: 320, minHeight: 420 }), workArea: () => screen.getPrimaryDisplay().workArea, log: (t) => slog(t) });
 
 function showMain(hash = '') {
   if (!mainWindow) return;
@@ -404,6 +408,7 @@ function setSplash(text, detail = '') {
 
 async function openModePicker({ switching = false } = {}) {
   bootSeq++;
+  coach.close();
   stopWatch();
   activeMode = 'picker';
   activeTarget = { mode: 'picker' };
@@ -470,6 +475,7 @@ async function bootLocal() {
 async function bootRemote(server) {
   const target = lib.remoteTarget(server?.url);
   if (!target) return openModePicker({ switching: true });
+  coach.close();
   const seq = ++bootSeq;
   stopWatch();
   activeMode = 'remote';
@@ -588,6 +594,7 @@ function updateTrayMenu() {
         serverName: activeServer?.name || '',
         handlers: {
           open: () => showMain(),
+          coach: () => coach.open(activeTarget),
           settings: () => showMain('/setup#settings'),
           restart: () => restartBackend(),
           switchMode: () => openModePicker({ switching: true }),
@@ -612,22 +619,11 @@ function createTray() {
   if (process.platform !== 'darwin') tray.on('click', () => showMain());
 }
 
-function createWindow() {
-  const saved = lib.loadWindowState(stateFile);
-  const visible = saved.x === undefined || screen.getAllDisplays().some(({ workArea: a }) => saved.x < a.x + a.width - 80 && saved.x + saved.width > a.x + 80 && saved.y >= a.y - 20 && saved.y < a.y + a.height - 80);
-  const dark = nativeTheme.shouldUseDarkColors;
-  mainWindow = new BrowserWindow({
-    title: TITLE,
+/** What every Kriya window has (the main one, the Meeting Coach's): the icon, the theme's background, the hardened page. */
+function windowOptions() {
+  return {
     icon: path.join(ICONS, process.platform === 'win32' ? 'kriya.ico' : 'icon.png'),
-    width: saved.width,
-    height: saved.height,
-    ...(visible && saved.x !== undefined ? { x: saved.x, y: saved.y } : {}),
-    minWidth: 480,
-    minHeight: 360,
-    // NAT-WIN2: shown at once (its splash says Kriya is starting), never only once a slow first paint is done.
-    // NAT-UPG3: except a relaunch after an update of a shell that was in the tray only: it stays there.
-    show: !(lib.startHidden() && tray),
-    backgroundColor: dark ? '#08090c' : '#f6f8fc',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#08090c' : '#f6f8fc',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(SHELL_DIR, 'preload.cjs'),
@@ -637,6 +633,25 @@ function createWindow() {
       webSecurity: true,
       spellcheck: true,
     },
+  };
+}
+
+function createWindow() {
+  const saved = lib.loadWindowState(stateFile);
+  const visible = saved.x === undefined || screen.getAllDisplays().some(({ workArea: a }) => saved.x < a.x + a.width - 80 && saved.x + saved.width > a.x + 80 && saved.y >= a.y - 20 && saved.y < a.y + a.height - 80);
+  const dark = nativeTheme.shouldUseDarkColors;
+  mainWindow = new BrowserWindow({
+    ...windowOptions(),
+    title: TITLE,
+    width: saved.width,
+    height: saved.height,
+    ...(visible && saved.x !== undefined ? { x: saved.x, y: saved.y } : {}),
+    minWidth: 480,
+    minHeight: 360,
+    // NAT-WIN2: shown at once (its splash says Kriya is starting), never only once a slow first paint is done.
+    // NAT-UPG3: except a relaunch after an update of a shell that was in the tray only: it stays there.
+    show: !(lib.startHidden() && tray),
+    backgroundColor: dark ? '#08090c' : '#f6f8fc',
   });
   if (saved.maximized) mainWindow.maximize();
   mainWindow.on('page-title-updated', (ev) => ev.preventDefault()); // the window is always "Kriya One"
@@ -689,6 +704,8 @@ function guardPermissions() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details?.requestingUrl || wc?.getURL(), activeTarget)));
   ses.setPermissionCheckHandler((wc, permission, origin) => lib.permissionAllowed(permission, origin || wc?.getURL() || '', activeTarget));
+  // NAT-MEETPACK1: "Mic + call sound" in the Meeting Coach's window only (the computer's sound as loopback audio).
+  ses.setDisplayMediaRequestHandler?.(displayMediaHandler({ desktopCapturer, isCoach: (frame) => !!coach.window && frame?.top === coach.window.webContents.mainFrame && lib.isKriyaOrigin(frame?.url || '', activeTarget), log: slog }));
 }
 
 // ---------------------------------------------------------------- IPC (strictly scoped by active origin / welcome.html)
@@ -739,6 +756,8 @@ ipcMain.handle('kriya:restart-backend', (ev) => (fromLocalPanel(ev) ? restartBac
 ipcMain.handle('kriya:update-status', (ev) => (fromLocalPanel(ev) ? updateStatus() : { state: 'unsupported' }));
 ipcMain.handle('kriya:update-check', async (ev) => (fromLocalPanel(ev) ? (await checkUpdates('Check for updates'), updateStatus()) : { state: 'unsupported' }));
 ipcMain.handle('kriya:update-install', (ev) => (fromLocalPanel(ev) ? installUpdate() : { ok: false }));
+ipcMain.handle('kriya:open-coach', (ev) => (fromActivePanel(ev) ? { ok: !!coach.open(activeTarget) } : { ok: false }));
+ipcMain.handle('kriya:coach-on-top', (ev, on) => ({ ok: fromActivePanel(ev) && coach.onTop(ev.sender, on === true) }));
 ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
 
 ipcMain.handle('kriya:get-shell-config', (ev) => {

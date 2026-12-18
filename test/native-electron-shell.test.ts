@@ -95,7 +95,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // NAT-LNX2 the AppImage (its app copied out of the changing mount, the menu entry, old copies pruned): ~165
     // NAT-UPG3 the app replaced under a running shell (stamp, watcher, relaunch plan, turn wait) and the Update IPC:
     // ~290 lines (the Update's own logic is desktop/updater.mjs, outside this count)
-    assert.ok(loc < 2325, `the shell stays thin (${loc} lines)`);
+    // NAT-MEETPACK1 the Meeting Coach's window (tray item, IPC, preload, the windows' shared options): ~30 lines (its
+    // own logic is desktop/coachwin.mjs, outside this count)
+    assert.ok(loc < 2355, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -252,7 +254,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
+    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'isElectron', 'mode', 'openCoach', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -267,7 +269,11 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     await api.update.status();
     await api.update.check();
     await api.update.install();
-    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install']]);
+    // NAT-MEETPACK1: the Meeting Coach's window and its pin (only true pins: anything else is false).
+    await api.openCoach();
+    await api.coachOnTop(true);
+    await api.coachOnTop('yes');
+    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install'], ['kriya:open-coach'], ['kriya:coach-on-top', true], ['kriya:coach-on-top', false]]);
   });
 
   test('exposes ONLY safe setup IPCs to welcome.html (never pickFolder or restartBackend)', async () => {
@@ -298,7 +304,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
+    assert.deepEqual(Object.keys(api).sort(), ['coachOnTop', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
     assert.equal(api.mode, 'remote');
     assert.equal(api.serverName, 'DGX Spark');
     assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');
@@ -527,14 +533,14 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
     const localMenu = lib.buildTrayTemplate({ mode: 'local', handlers: {} });
     assert.deepEqual(
       localMenu.map((i: any) => i.label || i.type),
-      ['Open Kriya', 'Settings', 'Restart Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya completely'],
+      ['Open Kriya', 'Meeting Coach', 'Settings', 'Restart Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya completely'],
     );
     assert.deepEqual(lib.quitPlan('local'), { stopBackend: true, confirm: true });
 
     const remoteMenu = lib.buildTrayTemplate({ mode: 'remote', serverName: 'server-main', handlers: {} });
     assert.deepEqual(
       remoteMenu.map((i: any) => i.label || i.type),
-      ['Connected: server-main', 'Open Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya'],
+      ['Connected: server-main', 'Open Kriya', 'Meeting Coach', 'Switch server / mode…', 'separator', 'Quit Kriya'],
     );
     assert.equal(remoteMenu[0].enabled, false);
     assert.deepEqual(lib.quitPlan('remote'), { stopBackend: false, confirm: false });

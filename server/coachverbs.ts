@@ -81,12 +81,12 @@ function del(a: { pack: string; approval_id?: string }) {
   }
   const g = packs.get(a.pack);
   const sizes = `${g.documents.length} attached document${g.documents.length === 1 ? '' : 's'}, version ${g.version}`;
-  const r = canvas.requestApproval({ title: `Delete the context pack “${g.name}”`, details: `The Meeting Coach context pack “${g.name}” (${g.id}; ${sizes}) is deleted from Kriya, with its earlier versions. The Mac app no longer lists it after a refresh; sessions that used it keep their transcripts.` });
+  const r = canvas.requestApproval({ title: `Delete the context pack “${g.name}”`, details: `The Meeting Coach context pack “${g.name}” (${g.id}; ${sizes}) is deleted from Kriya, with its earlier versions. The Meeting Coach no longer lists it after a refresh; sessions that used it keep their transcripts.` });
   writePending([...readPending(), { approval: r.approval_id, packId: g.id, name: g.name, at: new Date().toISOString() }]);
   return { ok: true, approval_id: r.approval_id, status: 'pending', note: 'Nothing is deleted until the user approves on the card; it goes by itself when they do. Tell the user and end your turn; then call coach_pack_delete again with the same pack and the approval_id for the result.' };
 }
 
-const REFRESH = 'Tell the user it is saved, and to press refresh next to “Context pack” in the Meeting Coach app on the Mac to see it (they pick it by name). Settings → Meeting Coach → Context packs lists it too.';
+const REFRESH = 'Tell the user it is saved, and to press refresh next to “Context pack” in the Meeting Coach window (the Kriya tray icon → Meeting Coach; or the older Mac app) to see it (they pick it by name). Settings → Meeting Coach → Context packs lists it too.';
 
 export const COACH_VERBS: Record<string, Verb> = {
   coach_pack_list: {
@@ -107,7 +107,7 @@ export const COACH_VERBS: Record<string, Verb> = {
     description:
       'Meeting Coach: save a context pack, ONLY when the user says to freeze / save / keep it (the meeting-coach-pack skill has the flow and the template: draft it as Markdown on the canvas with canvas_show, iterate with the user, then save). ' +
       'A new pack, or a new version of an existing one (give its id; or the same name, when one pack has it); the earlier version is kept. No approval needed: it is the user\'s own data. ' +
-      'docs: documents to attach as text (e.g. a PDF\'s text from pdftotext, notes the user pasted); one with the name of an attached document replaces it. Returns the id. Then tell the user to press refresh in the Meeting Coach app on the Mac.',
+      'docs: documents to attach as text (e.g. a PDF\'s text from pdftotext, notes the user pasted); one with the name of an attached document replaces it. Returns the id. Then tell the user to press refresh in the Meeting Coach window (tray icon → Meeting Coach).',
     input: {
       name: z.string().min(1).max(80).describe('The pack\'s name, as the user calls it (the Mac lists it by this name)'),
       markdown: z.string().min(1).max(packs.MARKDOWN_MAX).describe('The whole pack, in the template\'s Markdown form (as it stands on the canvas)'),

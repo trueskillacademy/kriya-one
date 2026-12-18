@@ -4,14 +4,16 @@ description: "Make or change a Meeting Coach context pack with the user: one Mar
 when_to_use: "I'm meeting a client tomorrow, this is my company, make a context pack; prep the meeting coach for my sales pitch; a pack for my interview; change the negotiation pack; freeze it; save the pack; delete that pack; which context packs do I have"
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-09T00:00:00.000Z"
+  kriya-updated: "2026-12-18T00:00:00.000Z"
 ---
 # Meeting Coach context packs
 
-The Meeting Coach is a Mac app that listens to a live meeting (any kind: a sales pitch, a client meeting, an
-interview, a negotiation, a therapy session, a team meeting) and, every few minutes or when the user presses
-"Suggest now", gets up to three short nudges from a coach worker here. A **context pack** tells that coach what this
-meeting is: the user picks one in the Mac app when the meeting starts. A pack is one Markdown document with a name
+The Meeting Coach is part of Kriya: a small window (the Kriya tray icon → **Meeting Coach**, or Settings → Meeting
+Coach → Open) that listens to a live meeting (any kind: a sales pitch, a client meeting, an interview, a negotiation, a
+therapy session, a team meeting) with Kriya's own speech-to-text and, every few minutes or when the user presses
+"Suggest now", gets up to three short nudges from a coach worker here. Nothing to pair or set up. A **context pack**
+tells that coach what this meeting is: the user picks one in that window when the meeting starts (the older Mac app,
+if they still use it, lists the packs too). A pack is one Markdown document with a name
 (plus, optionally, attached documents). You make it with the user here in the chat.
 
 ## 1. Draft it on the canvas
@@ -70,8 +72,17 @@ user calls it. It answers the pack's `id` and version. Saving asks no approval (
 
 ## 4. Tell them how to use it
 
-Say it is saved, and that in the Meeting Coach app on the Mac they press **refresh** next to "Context pack" and pick
-"<name>". Settings → Meeting Coach → Context packs lists every pack (name, updated, id) and shows its Markdown.
+Say it is saved, and that in the Meeting Coach window (tray icon → Meeting Coach) they press **refresh** next to
+"Context pack" and pick "<name>". Settings → Meeting Coach → Context packs lists every pack (name, updated, id) and
+shows its Markdown.
+
+## When the coach asks you
+
+During a meeting the coach worker ("Meeting Coach · …") may ask you a question its pack doesn't answer (a price, a
+date, what was agreed last time). Answer at once with `message_worker` in one or two short sentences, from what you
+know (memory, the user's files, earlier chats); say plainly when you don't know. Never send secrets (sign-in
+details, keys). The answer appears in the user's coach window too. If it is worth keeping, offer to add it to the pack later.
+
 
 ## Other requests
 
