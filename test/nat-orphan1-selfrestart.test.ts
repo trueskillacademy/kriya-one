@@ -96,6 +96,17 @@ describe('NAT-ORPHAN1: a server that restarted itself is stopped by kriya-native
     });
     leftovers.push(after1.pid);
     assert.ok(!alive(before.pid), 'the first server ended');
+    // 0.5.7 integration (the "old cookie got 303 → /setup after Restart Kriya" note): the cookie still signs in after
+    // the restart (it is an HMAC of the password, not per process); this instance only set a password and never
+    // finished the setup, so "/" sends a signed-in visitor to /setup by design (server/one.ts). Not a lost session:
+    // /setup answers 200 with the old cookie, while a visitor without it is sent to /login.
+    const nav = (page: string, c = '') =>
+      new Promise<{ status: number; location: string }>((res, rej) =>
+        http.get(`${base}${page}`, { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', ...(c ? { cookie: c } : {}) } }, (r) => (r.resume(), res({ status: r.statusCode ?? 0, location: String(r.headers.location ?? '') }))).on('error', rej),
+      );
+    assert.deepEqual(await nav('/', cookie), { status: 303, location: '/setup' }, 'signed in, setup not finished: the setup');
+    assert.equal((await nav('/setup', cookie)).status, 200, 'the old cookie still signs in after Restart Kriya');
+    assert.deepEqual(await nav('/setup'), { status: 303, location: '/login' }, 'without it: the sign-in page');
     assert.equal(Number(fs.readFileSync(path.join(INST, 'kriya-server.pid'), 'utf8')), after1.pid, 'the new server wrote kriya-server.pid');
     const stop = native(['stop', '--no-systemd', '--name', NAME, '--data', KDIR, '--app-root', REPO]);
     assert.equal(stop.status, 0, stop.stderr);
