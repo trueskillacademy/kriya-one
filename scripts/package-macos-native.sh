@@ -734,7 +734,7 @@ verify_bundle() {
   if [ -d "$app_dir/Contents/Resources/kriya/node_modules/onnxruntime-node" ]; then
     die "verification failed: onnxruntime-node must not be bundled in core Kriya One.app (downloaded on demand into ~/Kriya/engine/)"
   fi
-  if find "$app_dir" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.dylib' \) 2>/dev/null | grep -q .; then
+  if grep -q . <<<"$(find "$app_dir" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.dylib' \) 2>/dev/null)"; then
     die "verification failed: native voice binary (audiocpp_server or libonnxruntime) must not be bundled in core Kriya One.app"
   fi
 }

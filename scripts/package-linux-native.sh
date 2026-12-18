@@ -366,7 +366,7 @@ verify_root() {
     [ -x "$_pt/python/bin/python3" ] || die "verification failed: vendor/progtools/python/bin/python3 is not executable"
     [ -x "$_pt/git/shim/git" ] || die "verification failed: vendor/progtools/git/shim/git is not executable"
   fi
-  if find "$root" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.so*' \) 2>/dev/null | grep -q .; then
+  if grep -q . <<<"$(find "$root" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.so*' \) 2>/dev/null)"; then
     die "verification failed: a native voice binary must not be bundled"
   fi
 }
@@ -399,7 +399,7 @@ main() {
     esac
   done
   case "$ARCH" in arm64|x64) ;; *) die "unsupported --arch '$ARCH' (use arm64 or x64)" ;; esac
-  printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || die "VERSION is not X.Y.Z[-pre]: $VERSION"
+  grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' <<<"$VERSION" || die "VERSION is not X.Y.Z[-pre]: $VERSION"
   # Electron and Node are native code: an x64 build on an arm64 machine (or the reverse) is never emulated here.
   case "$(uname -m):$ARCH" in
     aarch64:arm64|arm64:arm64|x86_64:x64|amd64:x64) ;;

@@ -193,13 +193,13 @@ if [ ! -x "$BUILT/bin/tmux" ]; then
 
   # Linked against nothing but the C library (and on macOS the system frameworks libSystem pulls in).
   if [ "$OS" = Linux ] && command -v ldd >/dev/null 2>&1; then
-    if ldd "$STAGE/bin/tmux" | grep -Ev 'linux-vdso|ld-linux|libc\.so|libm\.so|libresolv\.so|libutil\.so|statically' | grep -q .; then
+    if grep -q . <<<"$(ldd "$STAGE/bin/tmux" | grep -Ev 'linux-vdso|ld-linux|libc\.so|libm\.so|libresolv\.so|libutil\.so|statically')"; then
       ldd "$STAGE/bin/tmux" >&2
       die "bin/tmux links a library other than the C library"
     fi
   fi
   if [ "$OS" = Darwin ] && command -v otool >/dev/null 2>&1; then
-    if otool -L "$STAGE/bin/tmux" | tail -n +2 | grep -v '/usr/lib/libSystem\|/usr/lib/libresolv' | grep -q .; then
+    if grep -q . <<<"$(otool -L "$STAGE/bin/tmux" | tail -n +2 | grep -v '/usr/lib/libSystem\|/usr/lib/libresolv')"; then
       otool -L "$STAGE/bin/tmux" >&2
       die "bin/tmux links a library other than libSystem"
     fi
