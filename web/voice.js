@@ -33,7 +33,7 @@ const take = (what, info) => takeListeners.forEach((f) => f(what, info));
 
 // samples: how much PCM was captured (rec.chunks keeps only the last minute of it while a MediaRecorder runs).
 // keepId: the take being kept on the device as it is recorded (web/voicekeep.js); pcm: its PCM not yet written.
-const rec = { stream: null, ctx: null, src: null, node: null, an: null, chunks: [], samples: 0, kept: 0, rate: 48000, id: 0, pTimer: null, clock: null, raf: 0, release: null, hideT: null, mr: null, parts: [], stopped: null, xhrs: new Set(), keepId: null, pcm: [], pcmN: 0, vad: null, preroll: null };
+const rec = { stream: null, ctx: null, src: null, node: null, an: null, chunks: [], samples: 0, kept: 0, rate: 48000, id: 0, pTimer: null, clock: null, raf: 0, release: null, hideT: null, mr: null, parts: [], stopped: null, xhrs: new Set(), keepId: null, pcm: [], pcmN: 0, vad: null, fromVad: null, tap: null, pre: null };
 
 // ---- the take limit ----
 
@@ -417,6 +417,9 @@ export async function startListening(target, hint) {
   if (!panelShown()) return;
   takeId = press && performance.now() - press.at < PRESS_MS ? press.id : freshId();
   press = null;
+  // Started by hands-free's VAD (set by its onStart just before this call): this take gets the pre-roll.
+  const vadStart = rec.fromVad;
+  rec.fromVad = null;
   stopSpeaking();
   take('start');
   if (!micAvailable()) return flash('The microphone needs HTTPS', await httpsHint(), 9000);
@@ -469,10 +472,14 @@ export async function startListening(target, hint) {
     rec.rate = rec.ctx.sampleRate;
     rec.src = rec.ctx.createMediaStreamSource(rec.stream);
     rec.node = new AudioWorkletNode(rec.ctx, 'rec');
-    rec.node.port.onmessage = (e) => voice.state === 'rec' && capture(e.data);
-    // Hands-free: what was said just before the VAD started the take (the listener's last half second) comes first.
-    if (rec.preroll?.rate === rec.rate) for (const c of rec.preroll.chunks) capture(c);
-    rec.preroll = null;
+    // Hands-free (HANDSFREE-PREROLL1): the take is captured from the listener's own chunks (rec.tap, read in the
+    // listener's onmessage), starting with what was said in the PREROLL_S before the VAD fired. The ring is read when
+    // the take's capture begins, not when the VAD fired, so nothing in between (the take setting up) is lost, and one
+    // stream of chunks means no gap or repeat at the seam. Without the listener (hands-free turned off meanwhile) the
+    // take's own node captures.
+    const fromVad = vadStart?.rate === rec.rate && listen.node ? vadStart : null;
+    rec.tap = fromVad ? { pending: fromVad } : null;
+    rec.node.port.onmessage = (e) => voice.state === 'rec' && !rec.tap && capture(e.data);
     // NAT-HANDSFREE1: local silence-based auto-send works for ALL voice modes (browser, native, servers).
     // Detection runs locally on the mic stream; only the finished utterance goes to the ASR server / engine.
     if (listen.on || handsFreeAutoSend(lastStatus)) {
@@ -487,14 +494,16 @@ export async function startListening(target, hint) {
     }
     rec.an = rec.ctx.createAnalyser();
     rec.an.fftSize = 512;
-    rec.src.connect(rec.node);
-    rec.src.connect(rec.an);
-    startRecorder(takeId);
+    // A hands-free take records the listener's delayed copy of the mic, so the compressed upload has the pre-roll too.
+    startRecorder(takeId, { delayed: fromVad ? (listen.pre ?? null) : undefined });
     // Kept on this device from the first second (item 65): a failed send can be sent again without recording again.
+    // Set before the capture starts, so the kept copy has the pre-roll too.
     rec.keepId = takeId;
     rec.pcm = [];
     rec.pcmN = 0;
     void keepStart(takeId, { mime: rec.mr ? rec.mr.mimeType.split(';')[0] : 'audio/wav', label: target.label, kind: target.kind });
+    rec.src.connect(rec.node);
+    rec.src.connect(rec.an);
     set({ startedAt: performance.now() });
     rec.id += 1;
     meter();
@@ -505,43 +514,64 @@ export async function startListening(target, hint) {
   }
 }
 
-function startRecorder(id) {
+/**
+ * Start the compressed recorder (if this take uploads compressed). `delayed`: a hands-free take, recorded from the
+ * listener's delay line (the mic PREROLL_S late), so the recording starts PREROLL_S before the VAD fired. A hands-free
+ * take in a browser without that line (no MediaStreamAudioDestinationNode) uploads WAV, which has the pre-roll.
+ */
+function startRecorder(id, { delayed = undefined } = {}) {
   rec.mr = null;
   rec.parts = [];
   rec.stopped = null;
+  rec.pre = null;
   // In this browser nothing uploads, and native voice expects 16 kHz mono WAV directly (zero ffmpeg on Mac/Windows).
   const mime = format === 'compressed' && !browser.here('asr') && voiceEngine !== 'native' && compressedMime();
   if (!mime) return; // WAV from the PCM capture
+  if (delayed === null) return; // hands-free without a delay line: WAV keeps the pre-roll
   try {
-    const mr = new MediaRecorder(rec.stream, { mimeType: mime, audioBitsPerSecond: OPUS_BPS });
+    const mr = new MediaRecorder(delayed ? delayed.dest.stream : rec.stream, { mimeType: mime, audioBitsPerSecond: OPUS_BPS });
     const parts = rec.parts;
     mr.ondataavailable = (e) => e.data.size && (parts.push(e.data), void keepChunk(id, e.data));
     rec.stopped = new Promise((r) => (mr.onstop = r));
     mr.start(1000); // 1 s slices, so live previews can send what's recorded so far
     rec.mr = mr;
+    if (delayed) rec.pre = delayed;
   } catch {
     rec.mr = null; // the PCM capture still runs: WAV it is
   }
 }
 
-/** Stop the recorder; resolves with the compressed recording, or null (use WAV). */
-async function stopRecorder(keep) {
+/**
+ * Stop the recorder; resolves with the compressed recording, or null (use WAV). A hands-free take's recorder hears the
+ * mic PREROLL_S late, so it records on until its delay line has caught up with the end of the take: the rest of
+ * PREROLL_S after the pause before sending (why = 'pause'), or all of it (a button, the limit).
+ */
+async function stopRecorder(keep, why) {
   const mr = rec.mr;
+  const pre = rec.pre;
   rec.mr = null;
+  rec.pre = null;
   if (!mr) return null;
   const parts = rec.parts;
   try {
+    if (keep && pre && mr.state === 'recording') {
+      const tail = Math.max(0, PREROLL_S - (why === 'pause' ? handsFreePauseSec() : 0)) + TAIL_MARGIN_S;
+      await new Promise((r) => setTimeout(r, tail * 1000));
+    }
     if (mr.state !== 'inactive') mr.stop();
     await Promise.race([rec.stopped, new Promise((r) => setTimeout(r, 1500))]);
   } catch {
     /* what it recorded so far is still good (the PCM may be only its last minute) */
   }
   rec.parts = [];
+  // Hands-free was turned off during the take: its delay line was left running for this recorder until now.
+  if (pre && pre !== listen.pre) closePre(pre);
   if (!keep || !parts.length) return null;
   return new Blob(parts, { type: mr.mimeType.split(';')[0] });
 }
 
 function teardown() {
+  rec.tap = null;
   rec.vad?.close();
   rec.vad = null;
   cancelAnimationFrame(rec.raf);
@@ -592,7 +622,7 @@ export async function stopListening(accept, why) {
   set({ state: 'busy', status: 'Finishing…', hint, progress: null, warn: '' });
   let text = '';
   try {
-    const audio = (await stopRecorder(true)) ?? encodeWav(rec.chunks, rec.rate);
+    const audio = (await stopRecorder(true, why)) ?? encodeWav(rec.chunks, rec.rate);
     flushPcm();
     rec.keepId = null;
     rec.chunks = [];
@@ -670,10 +700,10 @@ function fallbackNotice() {
 
 // ---- hands-free listening (NAT-HANDSFREE1: ALL voice modes — browser, native, servers) ----
 // The mic stays open and our local HandsFreeDetector calibrates background noise for ~1.5 s, then listens while
-// nothing else is going on. When you start talking, a take starts by itself (with the half second before it, so the
-// first word isn't cut), and the silence pause sends ONLY the finished utterance. Detection is muted while Kriya's
+// nothing else is going on. When you start talking, a take starts by itself (with the second before it, so the
+// first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance. Detection is muted while Kriya's
 // own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
-const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0 };
+const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null };
 const hfListeners = new Set();
 const emitHf = () => {
   const snap = handsFreeState();
@@ -681,7 +711,59 @@ const emitHf = () => {
 };
 export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb });
 export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(f));
-const PREROLL_S = 0.6;
+// HANDSFREE-PREROLL1 (0.5.8): the audio before the VAD fired that a hands-free take starts with (was 0.6 s, and only
+// on WAV uploads). The VAD needs ~224 ms of speech to fire, and a short first word ("Hey", "So") with a pause after it
+// doesn't fire it at all: the take starts on the second word, and a second back still has the first.
+export const PREROLL_S = 1.0;
+// The ring keeps more than the pre-roll: it is read when the take's capture begins, a little after the VAD fired.
+const RING_S = PREROLL_S + 1;
+// After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs.
+const TAIL_MARGIN_S = 0.1;
+
+/**
+ * The ring's audio from PREROLL_S before sample `at` (the listener's sample count when the VAD fired) up to now.
+ * Exported for the unit test.
+ */
+export function prerollChunks(at, ring = listen.ring, ringEnd = listen.ringEnd, rate = rec.rate) {
+  const from = at - PREROLL_S * rate;
+  let pos = ringEnd;
+  for (const c of ring) pos -= c.length; // where ring[0] starts
+  const out = [];
+  for (const c of ring) {
+    const end = pos + c.length;
+    if (end > from) out.push(pos >= from ? c : c.subarray(Math.round(from - pos)));
+    pos = end;
+  }
+  return out;
+}
+
+/**
+ * The listener's delay line (mic → DelayNode(PREROLL_S) → MediaStreamAudioDestination): a compressed hands-free take
+ * records its stream, which is the mic PREROLL_S late, so the Opus upload starts PREROLL_S before the VAD fired (as
+ * the WAV upload does from the ring). null where this browser can't (a hands-free take there uploads WAV).
+ */
+function openPre(ctx, stream) {
+  try {
+    if (typeof ctx.createMediaStreamDestination !== 'function' || typeof ctx.createDelay !== 'function') return null;
+    const src = ctx.createMediaStreamSource(stream);
+    const delay = ctx.createDelay(PREROLL_S + 0.5);
+    delay.delayTime.value = PREROLL_S;
+    const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = 1;
+    src.connect(delay).connect(dest);
+    return { src, delay, dest };
+  } catch {
+    return null;
+  }
+}
+function closePre(pre) {
+  try {
+    pre.src.disconnect();
+    pre.delay.disconnect();
+  } catch {
+    /* gone */
+  }
+}
 export const handsFree = () => listen.on;
 
 /** Re-calibrate room background noise for 1–2 s, then resume listening. */
@@ -728,18 +810,29 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
       },
       onStart: () => {
         if (!listen.on || voice.state !== 'idle' || speaking || !panelShown()) return;
-        rec.preroll = { rate, chunks: listen.ring.slice() };
+        // Where the VAD fired: the take reads the ring from PREROLL_S before it once its own capture begins.
+        rec.fromVad = { rate, at: listen.ringEnd };
         listen.start?.();
+        if (voice.state === 'idle') rec.fromVad = null; // no take started (e.g. voice still setting up)
       },
     });
     listen.vad.setTtsPlaying(speaking);
     listen.src = rec.ctx.createMediaStreamSource(rec.stream);
     listen.node = new AudioWorkletNode(rec.ctx, 'rec');
+    listen.pre = openPre(rec.ctx, rec.stream);
     listen.node.port.onmessage = (e) => {
       const c = e.data;
       listen.ring.push(c);
       listen.ringN += c.length;
-      while (listen.ringN - listen.ring[0].length > PREROLL_S * rate) listen.ringN -= listen.ring.shift().length;
+      listen.ringEnd += c.length;
+      while (listen.ringN - listen.ring[0].length > RING_S * rate) listen.ringN -= listen.ring.shift().length;
+      // A hands-free take records from here: first the pre-roll (the ring, this chunk included), then each chunk.
+      const tap = rec.tap;
+      if (tap && voice.state === 'rec') {
+        if (tap.pending) for (const x of prerollChunks(tap.pending.at)) capture(x);
+        else capture(c);
+        tap.pending = null;
+      }
       if (voice.state !== 'idle' || speaking) {
         if (listen.vad?.speaking) listen.vad.reset();
         return;
@@ -774,7 +867,10 @@ function stopHandsFree() {
   } catch {
     /* gone */
   }
-  Object.assign(listen, { src: null, node: null, vad: null, ring: [], ringN: 0 });
+  rec.tap = null; // a hands-free take still recording goes on with its own node's chunks
+  // A hands-free take still recording from the delay line keeps it until it stops (stopRecorder closes it then).
+  if (listen.pre && listen.pre !== rec.pre) closePre(listen.pre);
+  Object.assign(listen, { src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null });
   if (was) emitHf();
 }
 
