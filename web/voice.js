@@ -701,8 +701,8 @@ function fallbackNotice() {
 // ---- hands-free listening (NAT-HANDSFREE1: ALL voice modes — browser, native, servers) ----
 // The mic stays open and our local HandsFreeDetector calibrates background noise for ~1.5 s, then listens while
 // nothing else is going on. When you start talking, a take starts by itself (with the second before it, so the
-// first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance. Detection is muted while Kriya's
-// own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
+// first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance.
+// Detection is muted while Kriya's own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
 const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null };
 const hfListeners = new Set();
 const emitHf = () => {
