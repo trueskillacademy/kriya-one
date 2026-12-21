@@ -717,8 +717,11 @@ export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(
 export const PREROLL_S = 1.0;
 // The ring keeps more than the pre-roll: it is read when the take's capture begins, a little after the VAD fired.
 const RING_S = PREROLL_S + 1;
-// After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs.
-const TAIL_MARGIN_S = 0.1;
+// After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs:
+// with the default 1.2 s pause it keeps 0.45 s after the last loud frame (a soft word ending under the VAD's
+// threshold), and the take is sent 0.25 s later than a WAV one. The Opus upload is no longer than before: the same
+// length, PREROLL_S earlier (the pre-roll in, most of the trailing pause out).
+const TAIL_MARGIN_S = 0.25;
 
 /**
  * The ring's audio from PREROLL_S before sample `at` (the listener's sample count when the VAD fired) up to now.
