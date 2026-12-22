@@ -199,6 +199,11 @@ export function cookieName(env: NodeJS.ProcessEnv): string {
   return /^\d{1,5}$/.test(port) ? `${LEGACY_ONE_COOKIE}_${port}` : LEGACY_ONE_COOKIE;
 }
 
+/** The assistant's Claude model when none is chosen: the setting, else this one (an alias such as `opus` works too). */
+export function defaultClaudeModel(): string {
+  return process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5';
+}
+
 export const config = {
   // Which agent this is when the launchpad runs several (empty for a standalone upa).
   agentId: process.env.UPA_AGENT_ID ?? '',
@@ -237,7 +242,7 @@ export const config = {
       : [os.homedir()],
   // Names of server environment variables passed on to every tool's MCP server.
   toolEnv: list(process.env.UPA_TOOL_ENV, ','),
-  masterModel: (engine?.id === 'claude' && engine.model) || (process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5'),
+  masterModel: (engine?.id === 'claude' && engine.model) || defaultClaudeModel(),
   masterEffort: engine?.effort || (process.env.UPA_MASTER_EFFORT ?? 'medium'),
   // The harness the whole agent runs on (item 46, docs/HARNESSES.md): its master, and its workers by default. For
   // local, codex and agy, the model is UPA_MASTER_HARNESS_MODEL (local: on the llm service UPA_MASTER_LLM_SERVICE).

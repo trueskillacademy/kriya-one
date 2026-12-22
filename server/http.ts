@@ -44,7 +44,8 @@ import * as hostWorkers from './hostworkers.ts';
 import * as mailbox from './mailbox.ts';
 import { DEFAULT_WINDOW_MS, enqueue, noteActivity, origin, panelActive, panelConnected } from './inbox.ts';
 import { harnessView, interruptMaster, masterModel, masterSession, masterView, requestHousekeeping, requestModelSwitch, restartMaster } from './master.ts';
-import { FAMILIES, ModelSwitchError } from './modelswitch.ts';
+import { claudeModels, claudeModelsLive } from './claudemodels.ts';
+import { modelChoices, ModelSwitchError } from './modelswitch.ts';
 import { handleMcp } from './mcp.ts';
 import { claimTake } from './takes.ts';
 import { store } from './store.ts';
@@ -324,7 +325,7 @@ async function uiState() {
     watchdog: watchdog.watchdogView(),
     downloads: downloads.snapshot(),
     mode: config.mode,
-    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: Object.entries(FAMILIES).map(([alias, f]) => ({ alias, ...f })), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
+    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: modelChoices(), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
   };
 }
 
@@ -839,6 +840,11 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p === '/api/master/restart' && method === 'POST') return (await restartMaster(), json(res, 200, { ok: true }));
   if (p === '/api/master/compact' && method === 'POST') return json(res, 200, await requestHousekeeping('compact'));
   if (p === '/api/master/clear' && method === 'POST') return json(res, 200, await requestHousekeeping('clear'));
+  // The models the chip's menu offers: Claude Code asked again when its answer is over a minute old (claudemodels.ts).
+  if (p === '/api/master/models' && method === 'GET') {
+    await claudeModels();
+    return json(res, 200, { models: modelChoices(), live: claudeModelsLive() });
+  }
   // The model chip's menu (item 76): the same switch as the switch_model verb, queued until the turn ends.
   if (p === '/api/master/model' && method === 'POST') {
     const b = await readJson(req);

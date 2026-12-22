@@ -18,6 +18,10 @@ const HOME = tmpDir('upa-modelmenu-');
 const PORT = await freePort(2);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.KRIYA_SHOTS ?? '';
+// The models come from Claude Code (server/claudemodels.ts): a fake one, whose list a test can change.
+const LIST = path.join(HOME, 'models.json');
+const REAL = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'claude-models-2.1.354.json'), 'utf8'));
+const CLAUDE = path.join(HOME, 'claude.sh');
 
 let server: ChildProcess;
 let browser: Browser;
@@ -25,9 +29,11 @@ let browser: Browser;
 before(async () => {
   if (skip) return;
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
+  fs.writeFileSync(LIST, JSON.stringify(REAL));
+  fs.writeFileSync(CLAUDE, `#!/bin/sh\nexec "${process.execPath}" "${path.join(import.meta.dirname, 'fixtures', 'fake-claude-models.mjs')}" "${LIST}" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'modelmenu-token', configHash: null, turn: null } }, modelSwitch: { model: 'claude-sonnet-5-5', effort: 'low', envModel: 'claude-opus-5-5', envEffort: 'medium', at: new Date().toISOString() } }));
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], {
-    env: { ...process.env, UPA_HOME: HOME, ...agentPorts(PORT), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-mmtest-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none', UPA_MASTER_MODEL: 'claude-opus-5-5', UPA_MASTER_EFFORT: 'medium' },
+    env: { ...process.env, UPA_HOME: HOME, ...agentPorts(PORT), UPA_CLAUDE_BIN: CLAUDE, KRIYA_CLAUDE_MODELS_TTL_MS: '1000', UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-mmtest-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none', UPA_MASTER_MODEL: 'claude-opus-5-5', UPA_MASTER_EFFORT: 'medium' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -65,10 +71,18 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
         const menu = page.locator('.model-menu');
         await menu.waitFor();
         assert.match(await menu.innerText(), /now Sonnet 5\.5 \(low\)/i);
-        assert.deepEqual(await menu.locator('.mm-model').evaluateAll((els) => els.map((e) => e.getAttribute('data-model'))), ['opus', 'fable', 'sonnet', 'haiku']);
+        // The first open asks Claude Code (only the aliases are known until it answers).
+        await menu.locator('.mm-model[data-model="opus"]', { hasText: 'Opus 5.6' }).waitFor();
+        assert.deepEqual(await menu.locator('.mm-models > .mm-model').evaluateAll((els) => els.map((e) => e.getAttribute('data-model'))), ['opus', 'fable', 'sonnet', 'haiku', 'claude-sonnet-5-5'], 'the newest, and the one in use');
+        assert.equal(await menu.locator('.mm-model.current').getAttribute('data-model'), 'claude-sonnet-5-5');
+        // The other earlier ones stay selectable, folded.
+        assert.equal(await menu.locator('.mm-older .mm-model[data-model="claude-opus-5-5"]').isVisible(), false);
+        await menu.locator('.mm-older summary').click();
+        assert.ok(await menu.locator('.mm-older .mm-model[data-model="claude-opus-5-5"]').isVisible());
+        assert.match(await menu.locator('.mm-phone').innerText(), /Sonnet 5\.6, low effort/);
         // Item 83: Fable next to Opus, each with its price per million tokens.
         assert.match(await menu.locator('.mm-model[data-model="fable"]').innerText(), /Fable 5\.2[\s\S]*\$8 \/ \$40 per MTok/);
-        assert.match(await menu.locator('.mm-model[data-model="opus"]').innerText(), /Opus 5\.5[\s\S]*\$4 \/ \$20 per MTok/);
+        assert.match(await menu.locator('.mm-model[data-model="opus"]').innerText(), /Opus 5\.6[\s\S]*\$4 \/ \$20 per MTok/);
         assert.equal(await menu.locator('.mm-seg-b[aria-pressed="true"]').innerText(), 'low');
         // Text in the theme's text colour, on the raised surface.
         const colours = await menu.evaluate((el) => {
@@ -87,7 +101,7 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
         await menu.locator('.mm-opt[data-value="keep"]').click();
         assert.equal(await menu.locator('.mm-opt[data-value="keep"]').getAttribute('aria-checked'), 'true');
         await menu.locator('.mm-model[data-model="opus"]').click();
-        await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.5 (medium)' }).first().waitFor();
+        await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.6 (medium)' }).first().waitFor();
         assert.deepEqual(posted, [{ model: 'opus', effort: 'medium', mode: 'keep' }]);
         // Fable, picked the same way (switch_model with fable): queued as Fable 5.2.
         await page.locator('.chip.model-switch').click();
@@ -102,11 +116,11 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
         await page.locator('.chip.model-switch').click();
         await menu.locator('.mm-seg-b[data-effort="medium"]').click();
         await menu.locator('.mm-model[data-model="opus"]').click();
-        await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.5 (medium)' }).first().waitFor();
+        await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.6 (medium)' }).first().waitFor();
         // Agents are off in this test, so it stays queued: the chip says it is pending, the menu says to what.
         await page.locator('.chip.model-switch.pending').waitFor();
         await page.locator('.chip.model-switch').click();
-        await page.locator('.model-menu .mm-note', { hasText: 'Switching to Opus 5.5 (medium)' }).waitFor();
+        await page.locator('.model-menu .mm-note', { hasText: 'Switching to Opus 5.6 (medium)' }).waitFor();
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `76-model-menu-pending-${tag}.png`) });
         await page.keyboard.press('Escape');
         assert.equal(await page.locator('.model-menu').count(), 0);
@@ -115,6 +129,27 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
       });
     }
   }
+
+  test('a model released while Kriya runs shows when the menu opens: no update, no restart, no reload', { timeout: 30_000 }, async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+    const page = await ctx.newPage();
+    await page.goto(BASE);
+    const chip = page.locator('.chip.model-switch');
+    await chip.click();
+    const menu = page.locator('.model-menu');
+    await menu.locator('.mm-model', { hasText: 'Opus 5.6' }).first().waitFor();
+    await page.keyboard.press('Escape');
+    // In no code of Kriya: Opus 9.9, and a family it never heard of.
+    fs.writeFileSync(LIST, JSON.stringify([{ value: 'opus', resolvedModel: 'claude-opus-9-9', displayName: 'Opus 9.9', description: 'Brand new' }, { value: 'claude-nova-1', resolvedModel: 'claude-nova-1', displayName: 'Nova 1', description: 'Another' }, ...REAL.slice(2)]));
+    await page.waitForTimeout(1_100); // the last answer is kept a second here (a minute outside tests)
+    await chip.click();
+    await menu.locator('.mm-model[data-model="opus"]', { hasText: 'Opus 9.9' }).waitFor();
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'released-while-running.png') });
+    await menu.locator('.mm-model[data-model="claude-nova-1"]').click();
+    await page.locator('#toast, .toast', { hasText: 'Switching to Nova 1' }).first().waitFor();
+    await page.locator('.chip.model-switch.pending').waitFor();
+    await ctx.close();
+  });
 
   test('an unknown model is refused by the server', { timeout: 20_000 }, async () => {
     const ctx = await browser.newContext();

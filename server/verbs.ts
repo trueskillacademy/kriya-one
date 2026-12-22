@@ -203,16 +203,16 @@ export const VERBS: Record<string, Verb> = {
   },
   switch_model: {
     description:
-      'Switch this assistant to another model (and effort) once your current turn ends, when the user asks ("switch to Sonnet 5.5 for phone work", "back to Opus"). ' +
+      'Switch this assistant to another model (and effort) once your current turn ends, when the user asks ("switch to Sonnet for phone work", "back to Opus"). ' +
       'Confirm with the user first unless they said which model and whether to compact, clear or keep the chat. It saves memory, then compacts (mode "compact", the default: the summary carries over), ' +
       'compacts and clears (mode "clear": a fresh chat, memory kept) or keeps the conversation (mode "keep"), restarts your session on the new model and posts one line in the chat. ' +
       'It waits while an approval, a canvas review or an awaited watch\'s reply is pending. Workers keep running. It sticks for this agent (its settings) until switched again. ' +
-      'preset "phone": Sonnet 5.5, low effort, and the phone\'s live view on the canvas. Finish your reply as usual (one short line).',
+      'preset "phone": Sonnet, low effort, and the phone\'s live view on the canvas. Finish your reply as usual (one short line).',
     input: {
-      model: z.string().optional().describe('opus, fable, sonnet or haiku (the latest), or a full id such as claude-sonnet-5-5'),
+      model: z.string().optional().describe('opus, fable, sonnet or haiku (the latest), or a full model id (claude-…)'),
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Default: the current effort'),
       mode: z.enum(['compact', 'clear', 'keep']).optional().describe('compact (default), clear or keep'),
-      preset: z.enum(['phone']).optional().describe('phone: Sonnet 5.5 low and the phone live view'),
+      preset: z.enum(['phone']).optional().describe('phone: Sonnet low and the phone live view'),
     },
     roles: masterOnly,
     run: async (a) => {

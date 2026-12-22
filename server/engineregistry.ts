@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
 import * as autoCompact from './autocompact.ts';
 import { config, paths } from './config.ts';
+import { claudeModels } from './claudemodels.ts';
 import * as engines from './enginelogin.ts';
 import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
@@ -453,10 +454,10 @@ async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
   if (!a.ok) return { ...base, version: null, signedIn: null, account: null, models, efforts: [], quota: null, quotaWhy: a.why ?? null };
   if (id === 'claude') {
     const signedIn = await engines.signedIn('claude');
-    const [v, acct] = await Promise.all([version(config.claudeBin), signedIn ? engines.runCli(config.claudeBin, ['auth', 'status', '--json'], 15_000) : null]);
+    const [v, acct] = await Promise.all([version(config.claudeBin), signedIn ? engines.runCli(config.claudeBin, ['auth', 'status', '--json'], 15_000) : null, claudeModels(fresh)]);
     const q = signedIn ? claudeQuota(claudeRateLimits()) : null;
     const plan = claudeProblem(); // NAT-PLAN1: signed in, but the plan has no Claude Code / no access to the model
-    return { ...base, version: v, ...(plan ? { note: plan } : {}), signedIn, account: acct ? claudeAccount(acct.out) : null, models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
+    return { ...base, version: v, ...(plan ? { note: plan } : {}), signedIn, account: acct ? claudeAccount(acct.out) : null, models: deps?.models('claude') ?? models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
   }
   if (id === 'codex') {
     // NAT-CDX2: `codex login status` asked as a session runs Codex (its guard, CODEX_HOME, the file store): signed in

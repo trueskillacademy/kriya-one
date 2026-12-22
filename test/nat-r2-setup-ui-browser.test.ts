@@ -301,7 +301,8 @@ describe('NAT-UX2, NAT-UX3, NAT-UI3: live Playwright browser verification (Light
     fs.mkdirSync(claudeDir, { recursive: true });
 
     if (opts.fakeClaudeSignedIn) {
-      fs.writeFileSync(path.join(localBin, 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(localBin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(import.meta.dirname, 'fixtures', 'fake-claude-models.mjs')}" "${path.join(homeDir, 'claude-models.json')}" "$@"\n`, { mode: 0o755 });
+      fs.copyFileSync(path.join(import.meta.dirname, 'fixtures', 'claude-models-2.1.354.json'), path.join(homeDir, 'claude-models.json'));
       fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"test"}}\n', { mode: 0o600 });
     }
     const fakeAgy = path.join(localBin, 'agy');
@@ -581,8 +582,8 @@ describe('NAT-UX2, NAT-UX3, NAT-UI3: live Playwright browser verification (Light
     const menu = page.locator('.one-menu.model-menu');
     await menu.waitFor();
     assert.deepEqual(
-      await menu.locator('.mm-model').evaluateAll((els) => els.map((e) => e.getAttribute('data-model'))),
-      ['opus', 'fable', 'sonnet', 'haiku'],
+      await menu.locator('.mm-models > .mm-model').evaluateAll((els) => els.map((e) => e.getAttribute('data-model'))),
+      ['opus', 'fable', 'sonnet', 'haiku', 'claude-sonnet-5-5'],
     );
     assert.deepEqual(
       await menu.locator('.mm-seg-b').evaluateAll((els) => els.map((e) => e.getAttribute('data-effort'))),
@@ -607,7 +608,7 @@ describe('NAT-UX2, NAT-UX3, NAT-UI3: live Playwright browser verification (Light
     await menu.locator('.mm-seg-b[data-effort="high"]').click();
     await menu.locator('.mm-opt[data-value="keep"]').click();
     await menu.locator('.mm-model[data-model="opus"]').click();
-    await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.5 (high)' }).first().waitFor();
+    await page.locator('#toast, .toast', { hasText: 'Switching to Opus 5.6 (high)' }).first().waitFor();
     assert.deepEqual(postedModels[0], { model: 'opus', effort: 'high', mode: 'keep' });
 
     // Pending indicator reflected on unified chip

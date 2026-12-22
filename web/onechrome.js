@@ -17,6 +17,7 @@
 import { icon } from '/ui/icons.js';
 import { keyCaptured } from '/ui/keycapture.js';
 import { confirm } from '/ui/kit/kit.js';
+import { modelRows, phoneModel, refreshModels } from '/ui/modelmenu.js';
 
 // ---------------------------------------------------------------- full screen
 
@@ -184,7 +185,7 @@ const cap = (w) => (/^(gpt|oss|ai)$/i.test(w) ? w.toUpperCase() : /^\d+[bm]$/i.t
 export function shortModel(e) {
   let m = String(e?.model ?? '').trim();
   let effort = String(e?.effort ?? '').toLowerCase() || null;
-  if (!m) return { name: e?.id === 'claude' ? 'Opus 5.5' : 'default', effort };
+  if (!m) return { name: e?.modelLabel || 'default', effort };
   // Antigravity's orchestrators (`agy models`): gemini-pro-orchestrator-neon "Orchestrator (Neon)",
   // gemini-pro-orchestrator "Orchestrator (Carbon)", gemini-pro-orchestrator-argon "Orchestrator (Argon)".
   const orch = /^gemini-pro-orchestrator(?:-([a-z]+))?$/i.exec(m) ?? /^Orchestrator \(([A-Za-z]+)\)$/.exec(m);
@@ -265,7 +266,6 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     ['clear', 'Fresh chat', 'memory saved, chat cleared'],
   ];
   const WAITS = { approval: 'an approval', review: 'the review', awaited: 'a result you wait for' };
-  const MODEL_DESC = { opus: 'the most capable', fable: 'the newest Fable', sonnet: 'faster and cheaper', haiku: 'fastest, for simple errands' };
   const usd = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
   const priceLine = (p) => (p && typeof p.input === 'number' ? `${usd(p.input)} / ${usd(p.output)} per MTok` : '');
 
@@ -390,7 +390,6 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
   }
   function openUnifiedClaude() {
     const m = liveMaster();
-    const choices = chatModel.choices();
     let effort = EFFORTS.includes(m?.effort) ? m.effort : EFFORTS.includes(v.engine.effort) ? v.engine.effort : 'medium';
     let mode = 'compact';
 
@@ -461,7 +460,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
       ),
     );
 
-    const models = choices.map((c) => {
+    const row = (c) => {
       const cur = c.id === m.modelId;
       return el(
         'button',
@@ -478,10 +477,19 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
           'span',
           { class: 'lp-label' },
           c.label,
-          el('small', {}, [cur ? `now · effort ${m.effort ?? effort}` : MODEL_DESC[c.alias] ?? c.id, priceLine(c.price)].filter(Boolean).join(' · ')),
+          el('small', {}, [cur ? `now · effort ${m.effort ?? effort}` : c.note ?? c.id, priceLine(c.price)].filter(Boolean).join(' · ')),
         ),
       );
-    });
+    };
+    const models = el('div', { class: 'mm-models' });
+    const phoneOn = el('span');
+    const fill = () => {
+      const l = modelRows(chatModel.choices(), m?.modelId);
+      const wasOpen = !!models.querySelector('details[open]');
+      models.replaceChildren(...l.main.map(row), ...(l.older.length ? [el('details', { class: 'mm-older', open: wasOpen }, el('summary', {}, `Older models (${l.older.length})`), l.older.map(row))] : []));
+      phoneOn.textContent = phoneModel(chatModel.choices());
+    };
+    fill();
 
     function sync() {
       for (const b of efforts.children) b.setAttribute('aria-pressed', String(b.dataset.effort === effort));
@@ -494,10 +502,10 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
         type: 'button',
         role: 'menuitem',
         class: 'vo-opt mm-phone',
-        onclick: () => go({ preset: 'phone', mode }, 'phone mode (Sonnet 5.5, low)'),
+        onclick: () => go({ preset: 'phone', mode }, `phone mode (${phoneModel(chatModel.choices())}, low)`),
       },
       icon('smartphone', 'mm-ic'),
-      el('span', { class: 'lp-label' }, 'Phone mode', el('small', {}, "Sonnet 5.5, low effort, and the phone's live view")),
+      el('span', { class: 'lp-label' }, 'Phone mode', el('small', {}, phoneOn, ", low effort, and the phone's live view")),
     );
 
     const more = el(
@@ -517,7 +525,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
             `Switching to ${m.switchPending.label} (${m.switchPending.effort})${m.switchPending.waitsFor ? `, after ${WAITS[m.switchPending.waitsFor] ?? m.switchPending.waitsFor}` : m.status === 'working' ? ' after this turn' : ''}`,
           )
         : null,
-      ...models,
+      models,
       el('div', { class: 'lp-h' }, 'Effort'),
       efforts,
       el('div', { class: 'lp-h' }, 'The chat'),
@@ -535,6 +543,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     syncFull();
     addEventListener('pointerdown', outside, true);
     addEventListener('keydown', onKey, true);
+    refreshModels(chatModel, () => models.isConnected, models, fill);
   }
 
   async function open() {

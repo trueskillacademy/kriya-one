@@ -1,3 +1,4 @@
+import { claudeKnownModels } from './claudemodels.ts';
 import { store } from './store.ts';
 
 // Switching the assistant's model (item 76): "switch to Sonnet for phone work", the model chip's menu, or the
@@ -13,16 +14,20 @@ export class ModelSwitchError extends Error {
   status = 400;
 }
 
-// The newest model of each family, and its base price in USD per million input / output tokens, from Anthropic's
-// pricing page (platform.claude.com/docs/en/about-claude/pricing, checked 2026-11-11; Haiku 5.5: prompts up to 100k
-// tokens). Fable sits next to Opus. Claude Code 2.1.322's own catalog has the same ids and prices; its `fable` alias
-// is Fable 5.2 (item 83).
-export const FAMILIES = {
-  opus: { id: 'claude-opus-5-5', label: 'Opus 5.5', price: { input: 4, output: 20 } },
-  fable: { id: 'claude-fable-5-2', label: 'Fable 5.2', price: { input: 8, output: 40 } },
-  sonnet: { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', price: { input: 2, output: 10 } },
-  haiku: { id: 'claude-haiku-5-5', label: 'Haiku 5.5', price: { input: 0.1, output: 0.5 } },
-} as const;
+// USD per million input / output tokens, from Anthropic's pricing page (platform.claude.com/docs/en/about-claude/pricing,
+// checked 2026-12-22; Haiku 5.5: prompts up to 100k tokens). Only a note beside a model in the menu: which models there
+// are comes from Claude Code (claudemodels.ts), and one without a price here just shows none.
+const PRICES: Record<string, { input: number; output: number }> = {
+  'claude-opus-5-6': { input: 4, output: 20 },
+  'claude-opus-5-5': { input: 4, output: 20 },
+  'claude-fable-5-2': { input: 8, output: 40 },
+  'claude-sonnet-5-6': { input: 2, output: 10 },
+  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5 },
+};
+
+/** The chip menu's models: Claude Code's list, each with its price when known. */
+export const modelChoices = () => claudeKnownModels().map((m) => ({ ...m, ...(PRICES[m.id] ? { price: PRICES[m.id] } : {}) }));
 
 const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 /** "$8 / $40 per MTok" (input / output). */
@@ -34,27 +39,37 @@ export type Mode = (typeof MODES)[number];
 export const PHONE_PRESET = { model: 'sonnet', effort: 'low' } as const;
 
 const FULL_ID = /^claude-(opus|fable|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:-(\d{8}))?(\[1m\])?$/;
+// The same for a family Kriya hasn't heard of: to name one, not to accept it (that takes Claude Code's list).
+const ANY_ID = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-(\d{8}))?(\[1m\])?$/;
 const SPOKEN = /^(?:claude[\s-]+)?(opus|fable|sonnet|haiku)(?:[\s-]+(\d{1,2})(?:[.\-](\d{1,2}))?)?$/;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-/** "claude-sonnet-4-5-20250929" → "Sonnet 4.5"; anything else as it is. */
+/** "claude-sonnet-4-5-20250929" → "Sonnet 4.5", an alias → the model it means now; anything else as it is. */
 export function modelLabel(id: string): string {
-  const m = FULL_ID.exec(id);
-  return m ? `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : id;
+  const m = ANY_ID.exec(id);
+  if (m) return `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
+  return claudeKnownModels().find((x) => x.alias === id || x.id === id)?.label ?? (SPOKEN.test(id) ? cap(id) : id);
 }
-const family = (id: string) => FULL_ID.exec(id)?.[1] ?? null;
+const family = (id: string) => ANY_ID.exec(id)?.[1] ?? (SPOKEN.test(id) ? id : null);
 
-/** opus / fable / sonnet / haiku (the latest), their spoken names ("Sonnet 5.5"), or a full id like claude-sonnet-5-5. */
+/**
+ * A model as Claude Code's list names it (an alias is the newest of its family, "Sonnet 5.5", a full id), or a full id
+ * or name of a known family that the list doesn't have. An alias stays one until the list is there: Claude Code
+ * resolves it then.
+ */
 export function resolveModel(raw: unknown): { id: string; label: string } {
   const v = typeof raw === 'string' ? raw.trim() : '';
+  const name = v.toLowerCase().replace(/^claude\s+/, '');
+  const known = claudeKnownModels();
+  const hit = known.find((m) => m.alias === v || m.id === v) ?? known.find((m) => m.alias === name || m.label.toLowerCase() === name);
+  if (hit) return { id: hit.id, label: modelLabel(hit.id) };
   if (FULL_ID.test(v)) return { id: v, label: modelLabel(v) };
   const s = SPOKEN.exec(v.toLowerCase());
   if (s) {
-    const f = FAMILIES[s[1] as keyof typeof FAMILIES];
-    const id = s[2] ? `claude-${s[1]}-${s[2]}${s[3] ? `-${s[3]}` : ''}` : f.id;
+    const id = s[2] ? `claude-${s[1]}-${s[2]}${s[3] ? `-${s[3]}` : ''}` : s[1];
     return { id, label: modelLabel(id) };
   }
-  throw new ModelSwitchError(`“${String(raw).slice(0, 60)}” isn't a model this agent can run on: opus, fable, sonnet or haiku, or a full id such as claude-sonnet-5-5`);
+  throw new ModelSwitchError(`“${String(raw).slice(0, 60)}” isn't a model this agent can run on: opus, fable, sonnet or haiku, or a full model id (claude-…)`);
 }
 
 export type SwitchRequest = { model: string; label: string; effort: string; mode: Mode; preset: 'phone' | null };

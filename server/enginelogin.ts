@@ -234,12 +234,13 @@ function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: n
       (err, stdout, stderr) =>
         resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0, out: String(stdout ?? '') + String(stderr ?? '') }),
     );
+    p.stdin?.on('error', () => {}); // a CLI that ends without reading it: its exit code says so
     if (opts.stdin !== undefined) p.stdin!.end(opts.stdin);
     else p.stdin?.end();
   });
 }
-/** A CLI as the session user, with its sign-in's env (the engine registry's version and account checks). */
-export const runCli = (file: string, args: string[], timeoutMs = 15_000, env?: Record<string, string>) => run(file, args, { timeoutMs, env });
+/** A CLI as the session user, with its sign-in's env (the engine registry's version and account checks, claudemodels.ts). */
+export const runCli = (file: string, args: string[], timeoutMs = 15_000, env?: Record<string, string>, stdin?: string) => run(file, args, { timeoutMs, env, stdin });
 const tmux = (args: string[], stdin?: string) => run('tmux', ['-L', socket(), ...args], { stdin });
 const live = async (s: string) => (await tmux(['has-session', '-t', `=${s}`])).code === 0;
 const capture = async (s: string, back = 60) => (await tmux(['capture-pane', '-p', '-J', '-t', `=${s}:`, '-S', `-${back}`])).out;

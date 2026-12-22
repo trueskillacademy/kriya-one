@@ -5,6 +5,7 @@ import { downloadStatusChip } from '/ui/downloads.js';
 import { confirm } from '/ui/kit/kit.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { initModelMenu, modelChip } from '/ui/modelmenu.js';
+import { loadModels } from '/ui/app/models.js';
 import { limitWaitLine, usageView } from '/ui/usage.js';
 import { paceChip } from '/ui/usagepaceui.js';
 import { api } from '/ui/app/api.js';
@@ -194,4 +195,4 @@ document.getElementById('btn-clear').onclick = async () => {
 document.getElementById('btn-interrupt').onclick = () => api('/api/master/interrupt', {});
 document.getElementById('btn-restart').onclick = async () => (await confirm({ title: 'Restart the assistant session?', message: 'The conversation is kept.', ok: 'Restart' })) && api('/api/master/restart', {});
 
-initModelMenu({ h, api, toast, choices: () => S.config?.modelChoices ?? [] });
+initModelMenu({ h, api, toast, choices: () => S.config?.modelChoices ?? [], load: loadModels });

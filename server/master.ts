@@ -427,9 +427,9 @@ function modelSwitchText() {
   if (masterHarness !== 'claude') return '';
   return `
 You run on ${modelSwitch.modelLabel(masterModel())} (effort ${masterEffort()}). \`switch_model({model, effort?, mode?})\` moves you to
-another model (opus / fable / sonnet / haiku, or a full id such as claude-sonnet-5-5) when the user asks (e.g. "switch to
+another model (opus / fable / sonnet / haiku: the newest of each, or a full model id) when the user asks (e.g. "switch to
 Sonnet for phone work" or "back to Opus": a model name, not one of your other agents); \`preset: "phone"\` is
-Sonnet 5.5 low with the phone's live view on the canvas. **Confirm with the user first** (model, effort, and whether to compact, clear or keep the chat) unless they
+Sonnet low with the phone's live view on the canvas. **Confirm with the user first** (model, effort, and whether to compact, clear or keep the chat) unless they
 said all of it. Like compacting it runs after your turn ends (and waits while an approval, a canvas review or an awaited
 watch's reply is pending): memory saved, then \`mode\` compact (the default: summary kept), clear (a fresh chat, memory
 kept) or keep (the conversation as is), then your session restarts on the new model and the chat says so. It sticks

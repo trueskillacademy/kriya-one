@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Engines
+
+- **Claude's models come from Claude Code** (CLAUDE-MODELS1): the model menus list what the installed Claude Code's own
+  `/model` offers, asked at start, every 15 minutes and when a menu opens, so a new model (Opus 5.6, Sonnet 5.6) shows
+  without a Kriya update. "Opus", "Sonnet" and "Haiku" mean the newest; earlier ones are under **Older models**. When
+  Claude Code doesn't answer, only those names are offered. The default model is unchanged (Opus 5.5).
+- Codex's own models are offered in the header's menu and in setup too, not only in Settings → Engines.
+
 ## 0.5.7 (2026-12-18)
 
 The Meeting Coach and dictation built into Kriya One, hands-free voice in every voice mode, Roll back to the previous

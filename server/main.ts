@@ -5,6 +5,7 @@ import { applySystemCa } from './systemca.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllApps } from './apps.ts';
+import { claudeModels } from './claudemodels.ts';
 import { config, paths } from './config.ts';
 import { startSweep as startAudioJobs } from './audiorender.ts';
 import { startAutomations } from './automations.ts';
@@ -183,6 +184,8 @@ server.listen(config.port, config.host, () => {
     if (process.env.UPA_STUB_MASTER === '1') startStubMaster();
     return;
   }
+  // The models Claude Code offers, for the model menu (Kriya One asks with its engine checks: engineregistry.ts).
+  if (config.mode !== 'one' && config.masterHarness === 'claude') void claudeModels();
   // Kriya One starts the agents once its first-run setup is finished (at once when it is).
   one.whenReady(async () => {
     // Kriya One: the engines' CLIs it doesn't ship (Claude Code, Antigravity) are installed into the volume first when

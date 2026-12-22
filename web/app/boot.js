@@ -31,6 +31,7 @@ import { renderMaster, setOneChips } from '/ui/app/master-status.js';
 import { speakEarly } from '/ui/app/read-aloud.js';
 import { booted, invalidate, settle, toastLater } from '/ui/app/render.js';
 import { $voiceOpts } from '/ui/app/settings-menu.js';
+import { loadModels } from '/ui/app/models.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
 import { talkClick } from '/ui/app/talk.js';
 import { refreshPublishApps } from '/ui/app/publish.js';
@@ -264,6 +265,7 @@ function mountOneChrome() {
         chatModel: {
           master: () => S.master,
           choices: () => S.config?.modelChoices ?? [],
+          load: loadModels,
           api,
           toast,
         },

@@ -9,13 +9,20 @@ import { test } from 'node:test';
 // the chat line, and the log behind usage_today.
 
 process.env.UPA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-modelswitch-'));
+fs.mkdirSync(path.join(process.env.UPA_HOME, 'master'), { recursive: true });
+process.env.UPA_CLAUDE_BIN = path.join(process.env.UPA_HOME, 'claude.sh');
+fs.writeFileSync(process.env.UPA_CLAUDE_BIN, `#!/bin/sh\nexec "${process.execPath}" "${path.join(import.meta.dirname, 'fixtures', 'fake-claude-models.mjs')}" "${path.join(process.env.UPA_HOME, 'models.json')}" "$@"\n`, { mode: 0o755 });
 const { store } = await import('../server/store.ts');
 store.load();
 const ms = await import('../server/modelswitch.ts');
+// Claude Code's own list (server/claudemodels.ts), as 2.1.354 answers it, from a fake `claude`.
+const LIST = path.join(process.env.UPA_HOME, 'models.json');
+fs.copyFileSync(path.join(import.meta.dirname, 'fixtures', 'claude-models-2.1.354.json'), LIST);
+await (await import('../server/claudemodels.ts')).claudeModels(true);
 
 test('resolveModel: aliases, spoken names and full ids; anything else is refused', () => {
-  assert.deepEqual(ms.resolveModel('sonnet'), { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' });
-  assert.deepEqual(ms.resolveModel('Opus'), { id: 'claude-opus-5-5', label: 'Opus 5.5' });
+  assert.deepEqual(ms.resolveModel('sonnet'), { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' });
+  assert.deepEqual(ms.resolveModel('Opus'), { id: 'claude-opus-5-6', label: 'Opus 5.6' });
   assert.deepEqual(ms.resolveModel('haiku 5.5'), { id: 'claude-haiku-5-5', label: 'Haiku 5.5' });
   assert.deepEqual(ms.resolveModel('Sonnet 5.5'), { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' });
   assert.deepEqual(ms.resolveModel('claude-sonnet-5-5'), { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' });
@@ -33,24 +40,25 @@ test('resolveModel: fable, Fable 5.2, Fable 5.1 and the full ids', () => {
   assert.deepEqual(ms.resolveModel('fable 5.1'), { id: 'claude-fable-5-1', label: 'Fable 5.1' });
   assert.deepEqual(ms.resolveModel('claude-fable-5-2'), { id: 'claude-fable-5-2', label: 'Fable 5.2' });
   assert.deepEqual(ms.resolveModel('claude-fable-5-1[1m]'), { id: 'claude-fable-5-1[1m]', label: 'Fable 5.1' });
-  assert.equal(ms.FAMILIES.fable.id, 'claude-fable-5-2');
 });
 
-test('the model choices carry their price per million tokens (Anthropic pricing page, Nov 2026)', () => {
-  assert.deepEqual(Object.keys(ms.FAMILIES), ['opus', 'fable', 'sonnet', 'haiku'], 'Fable next to Opus');
-  assert.deepEqual(ms.FAMILIES.opus.price, { input: 4, output: 20 });
-  assert.deepEqual(ms.FAMILIES.fable.price, { input: 8, output: 40 });
-  assert.deepEqual(ms.FAMILIES.sonnet.price, { input: 2, output: 10 });
-  assert.deepEqual(ms.FAMILIES.haiku.price, { input: 0.1, output: 0.5 });
-  assert.equal(ms.priceLine(ms.FAMILIES.fable.price), '$8 / $40 per MTok');
-  assert.equal(ms.priceLine(ms.FAMILIES.haiku.price), '$0.10 / $0.50 per MTok');
+test('the model choices are Claude Code’s, with their price per million tokens when known (Anthropic pricing page, Dec 2026)', () => {
+  const l = ms.modelChoices();
+  assert.deepEqual(l.filter((m) => !m.older).map((m) => m.alias), ['opus', 'fable', 'sonnet', 'haiku'], 'Fable next to Opus');
+  const price = (id: string) => l.find((m) => m.id === id)!.price;
+  assert.deepEqual(price('claude-opus-5-6'), { input: 4, output: 20 });
+  assert.deepEqual(price('claude-fable-5-2'), { input: 8, output: 40 });
+  assert.deepEqual(price('claude-sonnet-5-6'), { input: 2, output: 10 });
+  assert.equal(price('claude-haiku-4-5-20251001'), undefined, 'no price known: none shown');
+  assert.equal(ms.priceLine(price('claude-fable-5-2')!), '$8 / $40 per MTok');
+  assert.equal(ms.priceLine(price('claude-haiku-5-5')!), '$0.10 / $0.50 per MTok');
 });
 
-test('parseSwitch: effort and mode are checked; the phone preset is Sonnet 5.5 low', () => {
-  assert.deepEqual(ms.parseSwitch({ model: 'sonnet', effort: 'low' }), { model: 'claude-sonnet-5-5', label: 'Sonnet 5.5', effort: 'low', mode: 'compact', preset: null });
+test('parseSwitch: effort and mode are checked; the phone preset is Sonnet 5.6 low', () => {
+  assert.deepEqual(ms.parseSwitch({ model: 'sonnet', effort: 'low' }), { model: 'claude-sonnet-5-6', label: 'Sonnet 5.6', effort: 'low', mode: 'compact', preset: null });
   assert.equal(ms.parseSwitch({ model: 'opus', mode: 'clear' }, 'high').effort, 'high', 'no effort: keeps the current one');
   assert.equal(ms.parseSwitch({ model: 'opus', mode: 'keep' }).mode, 'keep');
-  assert.deepEqual(ms.parseSwitch({ preset: 'phone' }), { model: 'claude-sonnet-5-5', label: 'Sonnet 5.5', effort: 'low', mode: 'compact', preset: 'phone' });
+  assert.deepEqual(ms.parseSwitch({ preset: 'phone' }), { model: 'claude-sonnet-5-6', label: 'Sonnet 5.6', effort: 'low', mode: 'compact', preset: 'phone' });
   assert.throws(() => ms.parseSwitch({ model: 'opus', effort: 'turbo' }), /effort/);
   assert.throws(() => ms.parseSwitch({ model: 'opus', mode: 'wipe' }), /mode/);
   assert.throws(() => ms.parseSwitch({}), /model/);

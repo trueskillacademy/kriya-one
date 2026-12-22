@@ -21,6 +21,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 process.title = 'claude';
 const args = process.argv.slice(2);
+if (args.includes('stream-json')) {
+  // The model list Kriya asks for (server/claudemodels.ts).
+  console.log(JSON.stringify({ type: 'control_response', response: { response: { models: [{ value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5' }, { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' }] } } }));
+  process.exit(0);
+}
 const sid = args[args.indexOf('--session-id') + 1] && args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : args[args.indexOf('--resume') + 1];
 const state = process.env.UPA_STATE;
 fs.appendFileSync(${JSON.stringify(startsFile)}, JSON.stringify({ sid, model: args[args.indexOf('--model') + 1], effort: args[args.indexOf('--effort') + 1], resume: args.includes('--resume') }) + '\\n');
@@ -137,6 +142,7 @@ test('switch_model: validated, queued behind holds, compact / keep / clear, stic
   await say('third');
   assert.equal(starts().at(-1)?.model, 'claude-opus-5-5');
   assert.equal((await master.masterView()).model, 'Opus 5.5', 'the chip');
+  await (await import('../server/claudemodels.ts')).claudeModels(true);
 
   // An unknown model is refused by the verb, nothing queued.
   const caller = { role: 'master' as const, session: 'master', workerId: null };

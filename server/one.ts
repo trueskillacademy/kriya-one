@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as appInstall from './appinstall.ts';
 import * as claudeLogin from './claudelogin.ts';
+import { claudeKnownModels, claudeModelsSoon } from './claudemodels.ts';
 import * as engines from './enginelogin.ts';
 import * as oneDesktop from './onedesktop.ts';
 import * as codetools from './onecodetools.ts';
@@ -19,7 +20,7 @@ import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
-import { config, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
+import { config, defaultClaudeModel, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import { isNative } from './runtime.ts';
 import * as onelogs from './onelogs.ts';
 import * as oneHosts from './onehosts.ts';
@@ -38,6 +39,7 @@ import * as telegram from './telegram.ts';
 import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
+import { modelLabel, resolveModel } from './modelswitch.ts';
 import { NEVER_PASSED } from './safeenv.ts';
 import { osSpy, osSpyDry, redactUrl } from './osspy.ts';
 import { agyRunEffort } from './agyproto.ts';
@@ -1212,26 +1214,21 @@ const voiceView = (kind: 'asr' | 'tts') => {
 // ---------------------------------------------------------------- the engine
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-// What each engine offers to choose: Claude's models by name (modelswitch.ts aliases), effort for all three. Codex
-// and Antigravity take a model id as their CLI names it; empty is the CLI's own default.
+// Each engine's default (empty); its models are asked of its CLI (engineModels), never listed here. Codex and Antigravity
+// also take a model id as their CLI names it.
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._:/()+-]{0,79}$/;
-export const ENGINE_MODELS: Record<engines.EngineId, { id: string; label: string }[]> = {
-  claude: [
-    { id: '', label: 'Opus 5.5 (default)' },
-    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-    { id: 'claude-fable-5-2', label: 'Fable 5.2' },
-    { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
-  ],
+const engineDefault = (id: engines.EngineId): { id: string; label: string }[] => ({
+  claude: [{ id: '', label: `${modelLabel(defaultClaudeModel())} (default)` }],
   codex: [{ id: '', label: 'Codex’s default' }],
   agy: [{ id: '', label: 'Antigravity’s default' }],
   // A local model: the models of its llm service (engineModels).
   local: [],
-};
+})[id];
 
 /** The engine as the master runs it now (config.ts read it at start). */
 export const runningEngine = (): Engine => ({
   id: (['codex', 'agy', 'local'].includes(config.masterHarness) ? config.masterHarness : 'claude') as engines.EngineId,
-  model: config.masterHarness === 'claude' ? (config.masterModel === 'claude-opus-5-5' ? '' : config.masterModel) : config.masterHarnessModel,
+  model: config.masterHarness === 'claude' ? (config.masterModel === defaultClaudeModel() ? '' : config.masterModel) : config.masterHarnessModel,
   effort: config.masterEffort,
   ...(config.masterHarness === 'local' ? { service: config.masterLlmService } : {}),
 });
@@ -1243,6 +1240,16 @@ export const engineRestart = () => {
   const r = runningEngine();
   return c.id !== r.id || c.model !== r.model || (c.effort || 'medium') !== (r.effort || 'medium') || (c.id === 'local' && (c.service ?? '') !== (r.service ?? ''));
 };
+
+/** A chosen Claude model's id; the default's own id is the default (''). */
+function claudeChoice(model: string): string {
+  try {
+    const { id } = resolveModel(model);
+    return id === defaultClaudeModel() ? '' : id;
+  } catch {
+    throw new OneError('pick one of Claude’s models');
+  }
+}
 
 /** Pick the engine (and its model and effort). Never signs anything in or out. */
 export function checkEngine(b: { id?: unknown; model?: unknown; effort?: unknown; service?: unknown }): Engine {
@@ -1263,10 +1270,9 @@ export function checkEngine(b: { id?: unknown; model?: unknown; effort?: unknown
     return { id: 'local', model: m, effort, service: svc.id };
   }
   if (model && !MODEL_RE.test(model)) throw new OneError('the model is a model id like gpt-5.5 or gemini-3-pro');
-  if (b.id === 'claude' && model && !ENGINE_MODELS.claude.some((m) => m.id === model)) throw new OneError('pick one of Claude’s models');
   const effort = String(b.effort ?? 'medium');
   if (!EFFORTS.includes(effort)) throw new OneError(`effort is one of ${EFFORTS.join(', ')}`);
-  return { id: b.id, model, effort };
+  return { id: b.id, model: b.id === 'claude' && model ? claudeChoice(model) : model, effort };
 }
 
 /**
@@ -1279,7 +1285,7 @@ export function applySavedEngineToRuntime(engine: Engine | null = st?.engine ?? 
   config.masterHarness = chosen.id;
   config.masterEffort = chosen.effort || 'medium';
   if (chosen.id === 'claude') {
-    config.masterModel = chosen.model || (process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5');
+    config.masterModel = chosen.model || defaultClaudeModel();
     config.masterHarnessModel = '';
     config.masterLlmService = '';
   } else if (chosen.id === 'local') {
@@ -1402,14 +1408,21 @@ async function applyPreset() {
 }
 
 /**
- * What the Model list offers: Claude's and Codex's fixed lists; Antigravity's default first, then every model its
- * sign-in offers (`agy models`, the last minute's answer), and the chosen model even when agy doesn't list it (yet).
+ * What the Model list offers: the engine's default first, then the models its own CLI offers: Claude Code's /model list
+ * (claudemodels.ts), Codex's models cache, `agy models` (the last answers), a local model's service; and the chosen
+ * model even when they don't list it (yet).
  */
-export function engineModels(id: engines.EngineId, live: { id: string; label: string }[] = id === 'agy' ? engines.agyKnownModels() : id === 'local' ? localModels() : []) {
-  const list = [...ENGINE_MODELS[id], ...live.filter((m) => m.id)];
+export function engineModels(id: engines.EngineId, live: { id: string; label: string }[] = liveModels(id)) {
+  const list = [...engineDefault(id), ...live.filter((m) => m.id)];
   const chosen = chosenEngine();
-  if (id !== 'claude' && chosen.id === id && chosen.model && !list.some((m) => m.id === chosen.model)) list.push({ id: chosen.model, label: chosen.model });
+  if (chosen.id === id && chosen.model && !list.some((m) => m.id === chosen.model)) list.push({ id: chosen.model, label: id === 'claude' ? modelLabel(chosen.model) : chosen.model });
   return list.filter((m, i) => list.findIndex((x) => x.id === m.id) === i);
+}
+
+function liveModels(id: engines.EngineId): { id: string; label: string }[] {
+  if (id === 'claude') return claudeKnownModels().filter((m) => m.id !== defaultClaudeModel()).map(({ id, label }) => ({ id, label }));
+  if (id === 'codex') return engineRegistry.codexCache(config.codexAuthDir).models.map((m) => ({ id: m, label: m }));
+  return id === 'agy' ? engines.agyKnownModels() : localModels();
 }
 
 /** The local models the engine can run on: each service's models (its chosen one first). */
@@ -1429,9 +1442,10 @@ async function agyModelsView(refresh: boolean) {
 export async function headerView() {
   const running = runningEngine();
   const agy = running.id === 'agy' ? await agyModelsView(false) : null;
+  if (running.id === 'claude') await claudeModelsSoon();
   return {
     // Antigravity's model ids carry their own effort (gemini-4-hydrogen-low): that is the effort it runs at.
-    engine: { id: running.id, label: engines.LABEL[running.id], model: running.model || null, effort: running.id === 'agy' ? agyRunEffort(running.model, running.effort) : running.effort || 'medium', ...(running.service ? { service: running.service } : {}) },
+    engine: { id: running.id, label: engines.LABEL[running.id], model: running.model || null, ...(running.id === 'claude' ? { modelLabel: modelLabel(config.masterModel) } : {}), effort: running.id === 'agy' ? agyRunEffort(running.model, running.effort) : running.effort || 'medium', ...(running.service ? { service: running.service } : {}) },
     chosen: chosenEngine(),
     restart: engineRestart(),
     canRestart: canRestart(),
@@ -1670,6 +1684,7 @@ export async function pickNativeFolder(opts: {
 }
 
 async function enginesView() {
+  await claudeModelsSoon();
   return Promise.all(
     engines.ENGINES.map(async (id) => {
       const a = engines.available(id);

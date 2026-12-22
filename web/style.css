@@ -1448,6 +1448,8 @@ body.review .review-dock {
 .chip.model-switch.pending b { color: var(--ts-amber); }
 .model-menu { min-width: 272px; }
 .model-menu .mm-model.current { font-weight: 600; }
+.model-menu .mm-older > summary { padding: 6px 8px; border-radius: var(--ts-radius-sm); color: var(--ts-text-muted); font-size: 12px; cursor: pointer; }
+.model-menu .mm-older > summary:hover { background: var(--ts-primary-tint); color: var(--ts-text); }
 .model-menu .mm-model .mm-ic, .model-menu .mm-phone .mm-ic { margin-top: 1px; color: var(--ts-text-muted); }
 .model-menu .mm-model.current .mm-ic { color: var(--ts-primary-text, var(--ts-primary)); }
 .model-menu .mm-note { margin: 2px 4px 4px; padding: 6px 8px; border-radius: var(--ts-radius-sm); background: var(--ts-warning-bg); color: var(--ts-warning); font-size: 12px; }
