@@ -26,7 +26,7 @@ const SOCKET = `upa-test-onepwa-${PORT}`;
 const PASSWORD = 'pwa browser password';
 
 const FAKE = path.join(ROOT, 'fake-claude.mjs');
-fs.writeFileSync(FAKE, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+fs.writeFileSync(FAKE, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nif (process.argv.includes('stream-json')) { console.log(JSON.stringify({ type: 'control_response', response: { response: { models: [{ value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' }, { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6' }] } } })); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
 const CLAUDE_DIR = path.join(ROOT, 'claude');
 fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
@@ -159,7 +159,7 @@ test('the header: the engine chip and its menu, the full-screen button; "Open fu
   await p.goto(`${BASE}/setup#settings/devices/this-device`);
   await p.waitForSelector('#one-engine:not([hidden])');
   // 0.4.4: the engine's logo and a short name; the full one is the label (and slides out on hover).
-  assert.equal((await p.textContent('#one-engine'))!.trim(), 'Opus 5.5 · medium');
+  assert.equal((await p.textContent('#one-engine'))!.trim(), 'Opus 5.6 · medium', 'the default is the newest Opus Claude Code offers');
   assert.match((await p.getAttribute('#one-engine', 'aria-label'))!, /^Engine Claude Code · /);
   assert.equal(await p.locator('#one-engine .engine-logo-claude').count(), 1);
   assert.equal(await p.isHidden('#one-quota'), true, "the quota chip is Antigravity's");

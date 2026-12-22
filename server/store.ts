@@ -218,7 +218,7 @@ export interface State {
   // The harness the master last ran on (item 46): a change starts a new conversation with the last messages.
   masterHarness?: string;
   // The model the user switched the assistant to (item 76, modelswitch.ts), and the setting (env) it overrides.
-  modelSwitch?: { model: string; effort: string; envModel: string; envEffort: string; at: string } | null;
+  modelSwitch?: { model: string; effort: string; envModel: string; envEffort: string; at: string; v?: 2 } | null;
   // The last switches (modelswitch.ts): time on each model, for usage_today.
   modelLog?: { at: string; from: string; to: string; effort: string; mode: string }[];
 }

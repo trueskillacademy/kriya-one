@@ -218,7 +218,7 @@ npm install
 | `UPA_HOME` | `~/UnifiedAssistant` | memory, skills, canvas versions, tools you make, state |
 | `UPA_PORT` / `UPA_HOST` | `7800` / `127.0.0.1` | |
 | `UPA_PASSWORD` | none | required unless `UPA_HOST` is a loopback address (then unset means no login) |
-| `UPA_MASTER_MODEL` / `UPA_MASTER_EFFORT` | `claude-opus-5-5` / `medium` | |
+| `UPA_MASTER_MODEL` / `UPA_MASTER_EFFORT` | `opus` (the newest Opus) / `medium` | |
 | `UPA_SERVICES_FILE` | `/run/upa/services.json` (the launchpad's Settings → Services) | speech and other service endpoints |
 | `UPA_ASR_URL` / `UPA_TTS_URL` / `UPA_TTS_VOICE` | unset (voice off) / unset / the service's default | speech, when there is no services file |
 | `UPA_HTTPS_URL` | set by `run.sh` from Tailscale | shown when the mic needs HTTPS |

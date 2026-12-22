@@ -199,9 +199,9 @@ export function cookieName(env: NodeJS.ProcessEnv): string {
   return /^\d{1,5}$/.test(port) ? `${LEGACY_ONE_COOKIE}_${port}` : LEGACY_ONE_COOKIE;
 }
 
-/** The assistant's Claude model when none is chosen: the setting, else this one (an alias such as `opus` works too). */
+/** The assistant's Claude model when none is chosen: the setting, else the newest Opus (an alias: Claude Code resolves it). */
 export function defaultClaudeModel(): string {
-  return process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5';
+  return process.env.UPA_MASTER_MODEL ?? 'opus';
 }
 
 export const config = {

@@ -39,7 +39,7 @@ import * as telegram from './telegram.ts';
 import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
-import { modelLabel, resolveModel } from './modelswitch.ts';
+import { modelLabel, modelNow, resolveModel } from './modelswitch.ts';
 import { NEVER_PASSED } from './safeenv.ts';
 import { osSpy, osSpyDry, redactUrl } from './osspy.ts';
 import { agyRunEffort } from './agyproto.ts';
@@ -1241,11 +1241,12 @@ export const engineRestart = () => {
   return c.id !== r.id || c.model !== r.model || (c.effort || 'medium') !== (r.effort || 'medium') || (c.id === 'local' && (c.service ?? '') !== (r.service ?? ''));
 };
 
-/** A chosen Claude model's id; the default's own id is the default (''). */
+/** A chosen Claude model's id; the default's own name (`opus`) is the default (''), an id stays that id. */
 function claudeChoice(model: string): string {
+  if (model === defaultClaudeModel()) return '';
   try {
     const { id } = resolveModel(model);
-    return id === defaultClaudeModel() ? '' : id;
+    return id;
   } catch {
     throw new OneError('pick one of Claude’s models');
   }
@@ -1420,7 +1421,7 @@ export function engineModels(id: engines.EngineId, live: { id: string; label: st
 }
 
 function liveModels(id: engines.EngineId): { id: string; label: string }[] {
-  if (id === 'claude') return claudeKnownModels().filter((m) => m.id !== defaultClaudeModel()).map(({ id, label }) => ({ id, label }));
+  if (id === 'claude') return claudeKnownModels().filter((m) => m.id !== modelNow(defaultClaudeModel())).map(({ id, label }) => ({ id, label }));
   if (id === 'codex') return engineRegistry.codexCache(config.codexAuthDir).models.map((m) => ({ id: m, label: m }));
   return id === 'agy' ? engines.agyKnownModels() : localModels();
 }

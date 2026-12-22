@@ -919,7 +919,8 @@ async function runSwitch(req: modelSwitch.SwitchRequest) {
     // The session restarts on the new model: compact / clear started a new conversation; keep resumes this one.
     await masterSession.kill();
     warm = false;
-    modelSwitch.logSwitch({ from: from.model, to: to.model, effort: to.effort, mode: req.mode });
+    // The log keeps what ran: an alias means another model after a release.
+    modelSwitch.logSwitch({ from: modelSwitch.modelNow(from.model), to: modelSwitch.modelNow(to.model), effort: to.effort, mode: req.mode });
     store.postChat('event', modelSwitch.switchLine(to.model, to.effort, from.model), { kind: 'model-switch', from: from.model, to: to.model, effort: to.effort, mode: req.mode, ...(req.preset ? { preset: req.preset } : {}) });
     if (req.preset === 'phone') openPhoneView();
   } finally {
@@ -943,9 +944,9 @@ function openPhoneView() {
 export function requestModelSwitch(a: { model?: unknown; effort?: unknown; mode?: unknown; preset?: unknown }, from: 'ui' | 'agent' = 'ui') {
   if (masterHarness !== 'claude') throw new modelSwitch.ModelSwitchError(`this agent runs on ${agentHarnessLabel(masterHarness, masterModel())}: pick its model in Settings → agent → Runs on`);
   if (currentOp || switching) throw new modelSwitch.ModelSwitchError(`already ${switching ? 'switching models' : currentOp === 'compact' ? 'compacting' : 'clearing'}`);
-  const req = modelSwitch.parseSwitch(a, masterEffort());
+  const req = modelSwitch.parseSwitch(a, masterEffort(), config.masterModel);
   const was = { model: masterModel(), effort: masterEffort() };
-  if (req.model === was.model && req.effort === was.effort && !req.preset) return { ok: true, already: true, line: `Already on ${req.label} (${req.effort})` };
+  if (modelSwitch.modelNow(req.model) === modelSwitch.modelNow(was.model) && req.effort === was.effort && !req.preset) return { ok: true, already: true, line: `Already on ${req.label} (${req.effort})` };
   pendingSwitch = { ...req, from };
   const busy = masterSession.isBusy;
   const hold = masterHold();
@@ -1023,8 +1024,9 @@ export async function restartMaster() {
 
 export async function masterView(): Promise<SessionView> {
   const op = currentOp ?? pendingOp;
+  const view = await masterSession.view();
   return {
-    ...(await masterSession.view()),
+    ...view,
     inbox: store.state.inbox.length,
     problem: startProblem,
     problemHref: startProblem === NO_ENGINE_READY ? NO_ENGINE_HREF : null,
@@ -1035,7 +1037,7 @@ export async function masterView(): Promise<SessionView> {
     op: switching ? 'switching' : op === 'compact' ? 'compacting' : op === 'clear' ? 'clearing' : null,
     ...harnessView(),
     // Claude: the model chip shows the switch right away (status.json names the model only after the next turn).
-    ...(masterHarness === 'claude' ? { model: modelSwitch.modelLabel(masterModel()), modelId: masterModel(), effort: masterEffort(), switchPending: pendingSwitch ? { label: pendingSwitch.label, effort: pendingSwitch.effort, waitsFor: masterHold() } : null } : {}),
+    ...(masterHarness === 'claude' ? { model: modelSwitch.runningLabel(masterModel(), view.model), modelId: modelSwitch.modelNow(masterModel()), effort: masterEffort(), switchPending: pendingSwitch ? { label: pendingSwitch.label, effort: pendingSwitch.effort, waitsFor: masterHold() } : null } : {}),
   };
 }
 

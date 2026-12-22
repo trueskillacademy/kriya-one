@@ -1,4 +1,5 @@
 import { claudeKnownModels } from './claudemodels.ts';
+import { defaultClaudeModel } from './config.ts';
 import { store } from './store.ts';
 
 // Switching the assistant's model (item 76): "switch to Sonnet for phone work", the model chip's menu, or the
@@ -50,6 +51,13 @@ export function modelLabel(id: string): string {
   if (m) return `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
   return claudeKnownModels().find((x) => x.alias === id || x.id === id)?.label ?? (SPOKEN.test(id) ? cap(id) : id);
 }
+/** The id a model setting means now: an alias (the default, `opus`) → Claude Code's newest of it; the alias itself until its list is there. */
+export const modelNow = (id: string): string => claudeKnownModels().find((m) => m.alias === id)?.id ?? id;
+/** The chip's name for the model it runs on: its label; with no list to say which version an alias is, the version Claude Code's status names (of the same family). */
+export function runningLabel(id: string, status: string | null | undefined): string {
+  const label = modelLabel(id);
+  return !/\d/.test(label) && status?.startsWith(`${label} `) ? status : label;
+}
 const family = (id: string) => ANY_ID.exec(id)?.[1] ?? (SPOKEN.test(id) ? id : null);
 
 /**
@@ -74,18 +82,22 @@ export function resolveModel(raw: unknown): { id: string; label: string } {
 
 export type SwitchRequest = { model: string; label: string; effort: string; mode: Mode; preset: 'phone' | null };
 
-/** Validate a switch_model call (or the chip menu's). No effort: the current one stays. */
-export function parseSwitch(a: { model?: unknown; effort?: unknown; mode?: unknown; preset?: unknown }, currentEffort = 'medium'): SwitchRequest {
+/**
+ * Validate a switch_model call (or the chip menu's). No effort: the current one stays. Naming the setting's own alias
+ * (the default is `opus`) goes back to that alias, so it follows the next release; any other choice is kept as an id.
+ */
+export function parseSwitch(a: { model?: unknown; effort?: unknown; mode?: unknown; preset?: unknown }, currentEffort = 'medium', setting = ''): SwitchRequest {
   const preset = a.preset === 'phone' ? 'phone' : null;
   if (a.preset !== undefined && a.preset !== null && !preset) throw new ModelSwitchError('the only preset is "phone"');
   const model = a.model ?? (preset ? PHONE_PRESET.model : undefined);
   if (model === undefined || model === '') throw new ModelSwitchError('which model? opus, fable, sonnet or haiku');
   const { id, label } = resolveModel(model);
+  const named = String(model).trim().toLowerCase().replace(/^claude\s+/, '');
   const effort = a.effort ?? (preset ? PHONE_PRESET.effort : currentEffort);
   if (!EFFORTS.includes(effort as never)) throw new ModelSwitchError(`effort must be one of ${EFFORTS.join(', ')}`);
   const mode = a.mode ?? 'compact';
   if (!MODES.includes(mode as never)) throw new ModelSwitchError('mode is compact, clear or keep');
-  return { model: id, label, effort: effort as string, mode: mode as Mode, preset };
+  return { model: named === setting ? setting : id, label, effort: effort as string, mode: mode as Mode, preset };
 }
 
 /** "Now on Sonnet 5.5 (low); say 'back to Opus' to return" (no way back when it's the same family). */
@@ -96,10 +108,17 @@ export function switchLine(to: string, effort: string, from: string): string {
 
 type Env = { model: string; effort: string };
 
+const OLD_DEFAULT = 'claude-opus-5-5';
+
 /** The model and effort the assistant runs on: the switch, unless Settings changed the model since. */
 export function current(env: Env): Env {
-  const o = store.state.modelSwitch;
+  let o = store.state.modelSwitch;
   if (!o) return env;
+  // Saved before 0.5.8, when the default was this id: the default is an alias now, the user's switch over it stays.
+  if (!o.v && o.envModel === OLD_DEFAULT && env.model === defaultClaudeModel()) {
+    o = { ...o, envModel: env.model, v: 2 };
+    store.update((s) => (s.modelSwitch = o));
+  }
   const same = (a: Env, b: Env) => a.model === b.model && a.effort === b.effort;
   if (same(env, { model: o.envModel, effort: o.envEffort }) || same(env, o)) return { model: o.model, effort: o.effort };
   store.update((s) => (s.modelSwitch = null));
@@ -107,7 +126,7 @@ export function current(env: Env): Env {
 }
 
 export function setOverride(to: Env, env: Env) {
-  store.update((s) => (s.modelSwitch = to.model === env.model && to.effort === env.effort ? null : { ...to, envModel: env.model, envEffort: env.effort, at: new Date().toISOString() }));
+  store.update((s) => (s.modelSwitch = to.model === env.model && to.effort === env.effort ? null : { ...to, envModel: env.model, envEffort: env.effort, at: new Date().toISOString(), v: 2 }));
 }
 
 const LOG_KEEP = 100;

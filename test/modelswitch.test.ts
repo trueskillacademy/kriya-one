@@ -89,6 +89,38 @@ test('the override is sticky, until Settings changes the model', () => {
   assert.equal(saved.modelSwitch.model, 'claude-sonnet-5-5');
 });
 
+test('0.5.8: a switch saved while the default was the id claude-opus-5-5 outlives the default becoming `opus`', () => {
+  const env = { model: 'opus', effort: 'medium' };
+  const old = (model: string, effort = 'medium', envModel = 'claude-opus-5-5') => store.update((s) => (s.modelSwitch = { model, effort, envModel, envEffort: 'medium', at: '2026-12-20T10:00:00.000Z' }));
+  old('claude-sonnet-5-5');
+  assert.deepEqual(ms.current(env), { model: 'claude-sonnet-5-5', effort: 'medium' }, 'the choice stays');
+  assert.deepEqual(ms.current(env), { model: 'claude-sonnet-5-5', effort: 'medium' }, 'and stays');
+  old('claude-opus-5-5', 'high');
+  assert.deepEqual(ms.current(env), { model: 'claude-opus-5-5', effort: 'high' }, 'Opus 5.5 picked in the menu: kept');
+  // Not the old default: Settings changed since, as before.
+  old('claude-sonnet-5-5', 'medium', 'claude-haiku-5-5');
+  assert.deepEqual(ms.current(env), env);
+  // A switch made by 0.5.8 over an explicit Opus 5.5 setting, then Settings goes to the default: the setting wins.
+  ms.setOverride({ model: 'claude-sonnet-5-6', effort: 'low' }, { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(ms.current(env), env);
+  assert.equal(store.state.modelSwitch ?? null, null);
+});
+
+test('the setting is an alias: its id now, the same model by either name, and picking the alias goes back to it', () => {
+  assert.equal(ms.modelNow('opus'), 'claude-opus-5-6');
+  assert.equal(ms.modelNow('claude-opus-5-5'), 'claude-opus-5-5');
+  assert.equal(ms.modelLabel('opus'), 'Opus 5.6');
+  assert.equal(ms.runningLabel('opus', 'Opus 5.5'), 'Opus 5.6', 'the list says it');
+  // The menu posts the alias: back on the setting, so it follows the next Opus too. A full id stays that id.
+  assert.equal(ms.parseSwitch({ model: 'opus' }, 'medium', 'opus').model, 'opus');
+  assert.equal(ms.parseSwitch({ model: 'Opus' }, 'medium', 'opus').label, 'Opus 5.6');
+  assert.equal(ms.parseSwitch({ model: 'claude-opus-5-6' }, 'medium', 'opus').model, 'claude-opus-5-6');
+  assert.equal(ms.parseSwitch({ model: 'sonnet' }, 'medium', 'opus').model, 'claude-sonnet-5-6');
+  assert.equal(ms.parseSwitch({ model: 'opus' }, 'medium', 'claude-opus-5-5').model, 'claude-opus-5-6', 'a pinned setting: the newest, as an id');
+  assert.equal(ms.switchLine('opus', 'medium', 'claude-sonnet-5-6'), "Now on Opus 5.6 (medium); say 'back to Sonnet' to return");
+  assert.equal(ms.switchLine('claude-sonnet-5-6', 'low', 'opus'), "Now on Sonnet 5.6 (low); say 'back to Opus' to return");
+});
+
 test('the log: time on each model today, for usage_today', () => {
   const day = Date.parse('2026-11-06T09:00:00Z');
   store.update((s) => (s.modelLog = []));

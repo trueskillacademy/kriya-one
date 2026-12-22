@@ -33,7 +33,7 @@ before(async () => {
   fs.writeFileSync(CLAUDE, `#!/bin/sh\nexec "${process.execPath}" "${path.join(import.meta.dirname, 'fixtures', 'fake-claude-models.mjs')}" "${LIST}" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'modelmenu-token', configHash: null, turn: null } }, modelSwitch: { model: 'claude-sonnet-5-5', effort: 'low', envModel: 'claude-opus-5-5', envEffort: 'medium', at: new Date().toISOString() } }));
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], {
-    env: { ...process.env, UPA_HOME: HOME, ...agentPorts(PORT), UPA_CLAUDE_BIN: CLAUDE, KRIYA_CLAUDE_MODELS_TTL_MS: '1000', UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-mmtest-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none', UPA_MASTER_MODEL: 'claude-opus-5-5', UPA_MASTER_EFFORT: 'medium' },
+    env: { ...process.env, UPA_HOME: HOME, ...agentPorts(PORT), UPA_CLAUDE_BIN: CLAUDE, KRIYA_CLAUDE_MODELS_TTL_MS: '1000', UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-mmtest-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none', UPA_MASTER_MODEL: undefined, UPA_MASTER_EFFORT: 'medium' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -149,6 +149,39 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
     await page.locator('#toast, .toast', { hasText: 'Switching to Nova 1' }).first().waitFor();
     await page.locator('.chip.model-switch.pending').waitFor();
     await ctx.close();
+  });
+
+  test('no model chosen: the chip and the menu show the Opus that the default (`opus`) means now', { timeout: 60_000 }, async () => {
+    const home = tmpDir('upa-modelmenu-default-');
+    const port = await freePort(2);
+    fs.writeFileSync(LIST, JSON.stringify(REAL));
+    fs.mkdirSync(path.join(home, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'modelmenu-default', configHash: null, turn: null } } }));
+    const s = spawn('node', [path.join(REPO, 'server', 'main.ts')], {
+      env: { ...process.env, UPA_HOME: home, ...agentPorts(port), UPA_CLAUDE_BIN: CLAUDE, UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-mmtest-${port}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none', UPA_MASTER_MODEL: undefined, UPA_MASTER_EFFORT: 'medium' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      await new Promise<void>((resolve, reject) => (s.stdout!.on('data', (d) => String(d).includes('upa: http') && resolve()), s.on('exit', (c) => reject(new Error(`server exited ${c}`)))));
+      // What a server with agents does at start.
+      await fetch(`http://127.0.0.1:${port}/api/master/models`);
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}`);
+      await page.locator('.chip.model-switch', { hasText: 'Opus 5.6' }).click();
+      const cur = page.locator('.model-menu .mm-model.current');
+      await cur.waitFor();
+      assert.equal(await cur.count(), 1);
+      assert.equal(await cur.getAttribute('data-model'), 'opus');
+      assert.match(await cur.innerText(), /Opus 5\.6[\s\S]*now · effort medium · \$4 \/ \$20 per MTok/);
+      // Picking it again changes nothing (no restart, no compaction).
+      await cur.click();
+      await page.locator('#toast, .toast', { hasText: 'Already on Opus 5.6 (medium)' }).first().waitFor();
+      await ctx.close();
+    } finally {
+      s.kill();
+      spawnSync('tmux', ['-L', `upa-mmtest-${port}`, 'kill-server']);
+    }
   });
 
   test('an unknown model is refused by the server', { timeout: 20_000 }, async () => {

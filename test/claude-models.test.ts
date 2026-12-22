@@ -35,7 +35,9 @@ test('before the first answer, and when the ask fails: the aliases only, no vers
   assert.equal(cm.claudeModelsLive(), false);
   assert.deepEqual(ms.resolveModel('opus'), { id: 'opus', label: 'Opus' }, 'Claude Code resolves the alias itself');
   assert.deepEqual(ms.resolveModel('fable'), { id: 'fable', label: 'Fable' });
-  assert.deepEqual(one.engineModels('claude').map((m) => m.id), ['', ...want]);
+  assert.equal(ms.runningLabel('opus', 'Opus 5.5'), 'Opus 5.5', 'no list: the version Claude Code’s status names');
+  assert.equal(ms.runningLabel('opus', 'Sonnet 5.5'), 'Opus', 'not the model it ran on before a switch');
+  assert.deepEqual(one.engineModels('claude'), [{ id: '', label: 'Opus (default)' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }]);
 });
 
 test('parse: /model’s list without "default"; alias, full id, label, note, older ones marked', () => {
@@ -58,8 +60,10 @@ test('the live list: Opus 5.6 and Sonnet 5.6, the aliases on the newest, 5.5 sti
   assert.deepEqual(ms.resolveModel('sonnet 5.5'), { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' });
   assert.deepEqual(ms.resolveModel('Haiku 4.5'), { id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5' }, 'the dated id Claude Code names');
   const l = one.engineModels('claude');
-  assert.deepEqual(l[0], { id: '', label: 'Opus 5.5 (default)' }, 'the default stays what it was');
-  assert.deepEqual(l.slice(1, 5).map((m) => m.label), ['Opus 5.6', 'Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5']);
+  assert.equal(config.masterModel, 'opus', 'the default is the alias: the newest Opus');
+  assert.deepEqual(l[0], { id: '', label: 'Opus 5.6 (default)' });
+  assert.deepEqual(l.slice(1, 5).map((m) => m.label), ['Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5', 'Opus 5.5'], 'the model the default means is listed once');
+  assert.equal((await one.headerView()).engine.modelLabel, 'Opus 5.6');
   assert.ok(l.some((m) => m.id === 'claude-sonnet-5-5'));
 });
 
@@ -70,13 +74,25 @@ test('a model no code knows shows, can be chosen, and a new family too; the answ
   assert.equal(calls(), n, 'within the minute: not asked again');
   await Promise.all([cm.claudeModels(true), cm.claudeModels(true)]);
   assert.equal(calls(), n + 1, 'asked once for both');
-  assert.ok(one.engineModels('claude').some((m) => m.id === 'claude-opus-9-9' && m.label === 'Opus 9.9'));
   assert.equal(ms.parseSwitch({ model: 'opus' }).model, 'claude-opus-9-9');
   assert.deepEqual(ms.resolveModel('claude-nova-1'), { id: 'claude-nova-1', label: 'Nova 1' });
   assert.equal(ms.modelLabel('claude-nova-1'), 'Nova 1');
   assert.equal(one.checkEngine({ id: 'claude', model: 'claude-opus-9-9', effort: 'low' }).model, 'claude-opus-9-9');
-  assert.equal(one.checkEngine({ id: 'claude', model: 'claude-opus-5-5' }).model, '', 'the default’s own id is the default');
+  assert.equal(one.checkEngine({ id: 'claude', model: 'opus' }).model, '', 'the default’s own name is the default');
+  assert.equal(one.engineModels('claude')[0]!.label, 'Opus 9.9 (default)', 'the default moved with the release');
+  assert.ok(one.engineModels('claude').some((m) => m.id === 'claude-nova-1' && m.label === 'Nova 1'));
+  assert.equal(one.checkEngine({ id: 'claude', model: 'claude-opus-5-5' }).model, 'claude-opus-5-5', 'the old default, chosen: kept');
   assert.throws(() => one.checkEngine({ id: 'claude', model: 'gpt-5.5' }), /Claude’s models/);
+});
+
+test('a model saved in Settings is kept, whatever the default means', () => {
+  const was = config.masterModel;
+  for (const model of ['claude-opus-5-5', 'claude-opus-9-9', 'claude-sonnet-5-5']) {
+    assert.equal(one.applySavedEngineToRuntime({ id: 'claude', model, effort: 'medium' }).model, model);
+    assert.equal(config.masterModel, model);
+  }
+  assert.equal(one.applySavedEngineToRuntime({ id: 'claude', model: '', effort: 'medium' }).model, '');
+  assert.equal(config.masterModel, was);
 });
 
 test('a later failure keeps the last good list', async () => {

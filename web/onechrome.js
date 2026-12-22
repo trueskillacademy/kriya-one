@@ -281,7 +281,8 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     if (v.engine.id === 'claude' && m && (!m.harness || m.harness === 'claude') && (m.modelId || m.model)) {
       return {
         ...v.engine,
-        model: m.modelId || m.model,
+        // An alias whose id Claude Code didn't say (an older one): its label names the version.
+        model: /\d/.test(m.modelId ?? '') ? m.modelId : m.model || m.modelId,
         effort: m.effort || v.engine.effort,
       };
     }
