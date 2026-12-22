@@ -102,6 +102,14 @@ const record = (ev) => {
   } catch {}
 };
 
+// Kriya asks which models there are (server/claudemodels.ts): a control request, not a session, so no 'start' is logged.
+if (args.includes('-p') && argOf('--input-format') === 'stream-json' && args.includes('--no-session-persistence')) {
+  record({ event: 'models' });
+  const models = [{ value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' }, { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6' }];
+  process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models } } }) + '\\n', () => process.exit(0));
+  await new Promise(() => {});
+}
+
 // Mirror real Claude Code: --setting-sources user skips project CLAUDE.md!
 const restrictedSources = settingSources === 'user';
 const claudeMdPath = path.join(cwd, 'CLAUDE.md');
