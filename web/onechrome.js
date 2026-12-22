@@ -281,8 +281,8 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     if (v.engine.id === 'claude' && m && (!m.harness || m.harness === 'claude') && (m.modelId || m.model)) {
       return {
         ...v.engine,
-        // An alias whose id Claude Code didn't say (an older one): its label names the version.
-        model: /\d/.test(m.modelId ?? '') ? m.modelId : m.model || m.modelId,
+        // Still an alias (the list came after this view, or an older Claude Code didn't say its id): the name with the version.
+        model: /\d/.test(m.modelId ?? '') ? m.modelId : v.engine.modelLabel?.startsWith(`${m.model} `) ? v.engine.modelLabel : m.model || m.modelId,
         effort: m.effort || v.engine.effort,
       };
     }
@@ -462,7 +462,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     );
 
     const row = (c) => {
-      const cur = c.id === m.modelId;
+      const cur = c.id === m.modelId || c.alias === m.modelId;
       return el(
         'button',
         {

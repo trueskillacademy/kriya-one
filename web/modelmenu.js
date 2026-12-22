@@ -91,9 +91,10 @@ export function openModelMenu(btn, m) {
   const efforts = h('div', { class: 'mm-seg', role: 'group', 'aria-label': 'Effort' },
     ...EFFORTS.map((x) => h('button', { type: 'button', class: 'mm-seg-b', 'data-effort': x, 'aria-pressed': String(x === effort), onclick: (e) => (e.stopPropagation(), (effort = x), sync()) }, x)));
   const modes = MODES.map(([v, l, s]) => radio('mode', v, l, s, v === mode, (x) => (mode = x)));
+  const isNow = (c) => c.id === m.modelId || c.alias === m.modelId;
   const row = (c) =>
-    h('button', { type: 'button', role: 'menuitem', class: `vo-opt mm-model${c.id === m.modelId ? ' current' : ''}`, 'data-model': c.alias, onclick: () => go({ model: c.alias, effort, mode }, `${c.label} (${effort})`) },
-      icon(c.id === m.modelId ? 'check' : 'sparkles', 'mm-ic'), h('span', { class: 'lp-label' }, c.label, h('small', {}, [c.id === m.modelId ? `now · effort ${m.effort ?? '—'}` : c.note ?? c.id, priceLine(c.price)].filter(Boolean).join(' · '))));
+    h('button', { type: 'button', role: 'menuitem', class: `vo-opt mm-model${isNow(c) ? ' current' : ''}`, 'data-model': c.alias, onclick: () => go({ model: c.alias, effort, mode }, `${c.label} (${effort})`) },
+      icon(isNow(c) ? 'check' : 'sparkles', 'mm-ic'), h('span', { class: 'lp-label' }, c.label, h('small', {}, [isNow(c) ? `now · effort ${m.effort ?? '—'}` : c.note ?? c.id, priceLine(c.price)].filter(Boolean).join(' · '))));
   const models = h('div', { class: 'mm-models' });
   const phoneOn = h('span', {});
   const fill = () => {

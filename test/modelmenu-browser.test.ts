@@ -163,13 +163,16 @@ describe('panel: the model chip menu', { skip, concurrency: false }, () => {
     });
     try {
       await new Promise<void>((resolve, reject) => (s.stdout!.on('data', (d) => String(d).includes('upa: http') && resolve()), s.on('exit', (c) => reject(new Error(`server exited ${c}`)))));
-      // What a server with agents does at start.
-      await fetch(`http://127.0.0.1:${port}/api/master/models`);
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 } });
       const page = await ctx.newPage();
       await page.goto(`http://127.0.0.1:${port}`);
+      // Opened before Claude Code was asked: the menu asks, and marks the model the alias means.
+      await page.locator('.chip.model-switch', { hasText: 'Opus' }).click();
+      const cur = page.locator('.model-menu .mm-model.current', { hasText: 'Opus 5.6' });
+      await cur.waitFor();
+      await page.keyboard.press('Escape');
+      await page.reload();
       await page.locator('.chip.model-switch', { hasText: 'Opus 5.6' }).click();
-      const cur = page.locator('.model-menu .mm-model.current');
       await cur.waitFor();
       assert.equal(await cur.count(), 1);
       assert.equal(await cur.getAttribute('data-model'), 'opus');
