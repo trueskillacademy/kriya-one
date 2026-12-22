@@ -2,12 +2,30 @@
 
 ## Unreleased
 
+## 0.5.8 (2026-12-22)
+
+Hands-free hears your first word with compressed recordings too, and the model menus and the default model follow what
+Claude Code offers, here and on joined machines.
+
+### Voice
+
+- **Hands-free keeps your first word** (HANDSFREE-PREROLL1): with the default recording format (compressed), a short
+  first word such as "Hey" or "So" could be cut off. A hands-free recording now starts 1.0 s before the speech was
+  noticed, in both formats (it was 0.6 s, and only in WAV); the live preview and **Resend** have it too. The recording
+  stays compressed.
+
 ### Engines
 
 - **Claude's models come from Claude Code** (CLAUDE-MODELS1): the model menus list what the installed Claude Code's own
   `/model` offers, asked at start, every 15 minutes and when a menu opens, so a new model (Opus 5.6, Sonnet 5.6) shows
   without a Kriya update. "Opus", "Sonnet" and "Haiku" mean the newest; earlier ones are under **Older models**. When
-  Claude Code doesn't answer, only those names are offered. The default model is unchanged (Opus 5.5).
+  Claude Code doesn't answer, only those names are offered. Opus 5.6 needs Claude Code 2.1.354 or later: the copy Kriya
+  installed updates itself; your own updates with `claude update`.
+- **The default model is the newest Opus** (CLAUDE-MODELS2): it was fixed to Opus 5.5, now it is Claude Code's `opus`. A
+  model you picked in Settings or in the header's menu stays. To stay on Opus 5.5, pick it under **Older models**.
+- **Joined machines report their own models** (CLAUDE-MODELS3): Kriya Host asks that machine's Claude Code the same way,
+  and Settings → Devices → Machines and the assistant's machine list name them. An older Kriya Host keeps working: it
+  gives only the names (opus, sonnet, haiku, fable).
 - Codex's own models are offered in the header's menu and in setup too, not only in Settings → Engines.
 
 ## 0.5.7 (2026-12-18)

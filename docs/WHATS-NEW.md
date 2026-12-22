@@ -11,6 +11,20 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.8 (2026-12-22)
+
+> Hands-free hears your first word again, the model menus always show Claude's newest models (Opus 5.6 and Sonnet 5.6 now), and the default model is the newest Opus.
+
+### Voice
+
+- **Hands-free keeps your first word**: a short first word such as "Hey" or "So" is no longer cut off when recordings are compressed (the default).
+
+### Workers & engines
+
+- **Claude's newest models show by themselves**: the model menus list what your Claude Code offers, so Opus 5.6, Sonnet 5.6 and later ones appear without a Kriya update. Codex's own models are in the header's menu and in setup too.
+- **The default is the newest Opus**: if you never picked a model, the assistant moves to Opus 5.6; a model you picked stays, and earlier ones are under Older models.
+- **Joined machines too**: each machine joined with Kriya Host reports the models its own Claude Code offers.
+
 ## 0.5.7 (2026-12-18)
 
 > The Meeting Coach and dictation in any app are built into Kriya One, hands-free voice works in every voice mode, Settings can roll back to the previous version with your data, and the live view plays sound from any page.
