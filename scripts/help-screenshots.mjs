@@ -112,7 +112,8 @@ let log = '';
 async function start() {
   for (const d of ['Docs', 'Outputs', 'Company/Invoices', 'Company/Contracts', 'projects']) fs.mkdirSync(path.join(ROOT, 'shared', d), { recursive: true });
   const fake = path.join(ROOT, 'fake-claude.mjs');
-  fs.writeFileSync(fake, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+  // Its model list is a recorded answer (the header's chip and menu name the models).
+  fs.writeFileSync(fake, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.354 (Claude Code)'); process.exit(0); }\nif (process.argv.includes('stream-json')) { console.log(${JSON.stringify(JSON.stringify({ type: 'control_response', response: { response: { models: JSON.parse(fs.readFileSync(path.join(REPO, 'test', 'fixtures', 'claude-models-2.1.354.json'), 'utf8')) } } }))}); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
   const claudeDir = path.join(ROOT, 'claude');
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"fake":true}');

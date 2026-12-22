@@ -545,7 +545,8 @@ Advanced only (in Express: Your assistant → Its AI brain, and Sign-ins).
 A local model is private and costs nothing per use, but plans and recovers from mistakes less well: give it bounded,
 routine jobs and keep careful work on a large model.
 
-The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
+The engine chip in the top bar shows the engine and model; click it to switch models quickly. For Claude it
+lists the models your Claude Code offers; if you never picked one, the assistant uses the newest Opus. With Antigravity a
 **Quota** chip shows the tightest limit left.
 
 ### Sign-ins
