@@ -27,6 +27,9 @@ Claude Code offers, here and on joined machines.
   and Settings → Devices → Machines and the assistant's machine list name them. An older Kriya Host keeps working: it
   gives only the names (opus, sonnet, haiku, fable).
 - Codex's own models are offered in the header's menu and in setup too, not only in Settings → Engines.
+- **A new Linux computer without Claude Code** (ENGINE-CLI1): with the copy Kriya installs itself (`~/Kriya/cli`), the
+  assistant could not start ("claude: not found"): the sandbox hid the link npm makes in `cli/bin`. It now sees
+  `~/Kriya/cli`, read-only. Finishing setup before that download ended no longer leaves the assistant without it either.
 
 ## 0.5.7 (2026-12-18)
 

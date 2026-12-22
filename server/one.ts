@@ -417,6 +417,8 @@ export async function ensureEngineClis() {
 }
 engineInstall.onChange((id, s) => {
   if (!isOne() || s.state !== 'installed') return;
+  // ENGINE-CLI1: installed after setup was finished (the person was signed in already): the master starts on its path.
+  resolveEngineBins();
   void engineRegistry.refresh(`${s.label} installed`, { fresh: true });
   if (masterWithoutCli && engineInstall.cliFor(runningEngine().id) === id && state().setupDone) {
     masterWithoutCli = false;
@@ -1296,15 +1298,19 @@ export function applySavedEngineToRuntime(engine: Engine | null = st?.engine ?? 
     config.masterHarnessModel = chosen.model || '';
     config.masterLlmService = '';
   }
-  if (isNativeRuntime()) {
-    const resolvedAgy = engineInstall.resolveBin('agy');
-    if (resolvedAgy && !config.agyBin.includes('/') && !config.agyBin.includes('\\')) config.agyBin = resolvedAgy;
-    const resolvedClaude = engineInstall.resolveBin('claude');
-    if (resolvedClaude && !config.claudeBin.includes('/') && !config.claudeBin.includes('\\')) config.claudeBin = resolvedClaude;
-    const resolvedCodex = engineInstall.resolveBin('codex');
-    if (resolvedCodex && !config.codexBin.includes('/') && !config.codexBin.includes('\\')) config.codexBin = resolvedCodex;
-  }
+  resolveEngineBins();
   return runningEngine();
+}
+
+/** Natively, an engine CLI set only by its name (`claude`) → its full path, once it is on this computer. */
+function resolveEngineBins(): void {
+  if (!isNativeRuntime()) return;
+  const resolvedAgy = engineInstall.resolveBin('agy');
+  if (resolvedAgy && !config.agyBin.includes('/') && !config.agyBin.includes('\\')) config.agyBin = resolvedAgy;
+  const resolvedClaude = engineInstall.resolveBin('claude');
+  if (resolvedClaude && !config.claudeBin.includes('/') && !config.claudeBin.includes('\\')) config.claudeBin = resolvedClaude;
+  const resolvedCodex = engineInstall.resolveBin('codex');
+  if (resolvedCodex && !config.codexBin.includes('/') && !config.codexBin.includes('\\')) config.codexBin = resolvedCodex;
 }
 
 function setEngine(b: { id?: unknown; model?: unknown; effort?: unknown; service?: unknown }) {

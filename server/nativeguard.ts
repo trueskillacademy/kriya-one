@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, isNativeRuntime, paths } from './config.ts';
 import { KRIYA_BWRAP, kriyaBwrapState, linuxSandboxDiagnosis, sandboxEnableCommand, sysPath, type LinuxSandboxDiagnosis } from './linuxsandbox.ts';
-import { kriyaBinDir, kriyaPythonDir, kriyaToolsDir } from './runtime.ts';
+import { kriyaBinDir, kriyaCliPrefix, kriyaPythonDir, kriyaToolsDir } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 
 // D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes; Phase 2: macOS Seatbelt).
@@ -1090,9 +1090,13 @@ export function resolveNativeGuardPlan(
   // S14: toolchains in the user's home stay usable (read-only) so guarded builds find node/cargo/go/pyenv.
   // NAT-TOOLS1: Kriya's own managed bin & tools dirs (~/Kriya/bin, ~/Kriya/tools: uv, Python, MinGit, npm-global)
   // are also mounted read-only so guarded workers can execute them without modifying them.
+  // ENGINE-CLI1: and ~/Kriya/cli, the engine CLIs Kriya installs itself: npm makes cli/bin/claude a link into cli/lib, and
+  // a program's own roots (runtimeRootsOf) are only those of the link's target. On Windows npm puts claude.cmd, a file,
+  // in cli itself, which those roots cover.
   const kriyaToolRoots = [
     kriyaBinDir(env, platform === 'other' ? process.platform : platform),
     kriyaToolsDir(env, platform === 'other' ? process.platform : platform),
+    win ? '' : kriyaCliPrefix(env, platform === 'other' ? process.platform : platform),
   ];
   for (const p of kriyaToolRoots) {
     if (!p) continue;
