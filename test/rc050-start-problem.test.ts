@@ -23,7 +23,7 @@ test('the status shows the problem instead of "Not running"; with no problem, "N
   assert.match(dot, /if \(m\.problem && \(m\.status === 'stopped'[^\n]*return \['error', m\.problem\]/);
   assert.ok(dot.indexOf("m.problem &&") < dot.indexOf("return ['off', 'Not running']"));
   const bar = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'master-status.js'), 'utf8');
-  assert.match(bar, /const label = m\.problem && \['stopped', 'idle', 'exited'\]\.includes\(m\.status\) \? m\.problem : stateLabel;/);
+  assert.match(bar, /const label = m\.problem && \(\['stopped', 'idle', 'exited'\]\.includes\(m\.status\) \|\| \(m\.status === 'attention' && m\.problemHref\)\) \? m\.problem : stateLabel;/);
 });
 
 test('masterView carries the problem (null while nothing is wrong)', async () => {

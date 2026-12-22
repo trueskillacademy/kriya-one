@@ -108,7 +108,8 @@ test('no AI engine ready: the chat line and the status chip, each with the link 
       throw new Error(`${e.message}\npage: ${(await p.evaluate(() => document.body.innerText)).slice(0, 1500)}\nserver: ${out.slice(-3000)}`);
     });
     assert.ok((await line.count()) >= 1);
-    assert.match(await line.first().innerText(), /No AI engine is ready: sign in/);
+    // With Claude Code there (Kriya installs it in this fresh home) the line says what it needs; without, the plain one.
+    assert.match(await line.first().innerText(), /No AI engine is ready: (Not signed in to Claude: )?sign in/);
     assert.equal(await line.first().locator('a').getAttribute('href'), '/setup#settings/signins/accounts');
     const chip = p.locator('a.chip.no-engine');
     await chip.first().waitFor({ timeout: 30_000 });
