@@ -521,7 +521,7 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => hostWorkers.spawnHostWorker(a),
   },
   list_machines: {
-    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, opencode, pi, qwen, task), notReady (why not), harnesses (claude / codex / agy / opencode: ok, or why not, e.g. not installed or not signed in there), engines (installed there, signed in or not), harnessInventory (claude / codex / opencode: installed, version, by kriya or the user) and guard (its state and line: the folders host workers get there; it limits files only, the key files hidden).',
+    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, opencode, pi, qwen, task), notReady (why not), harnesses (claude / codex / agy / opencode: ok, or why not, e.g. not installed or not signed in there), engines (installed there, signed in or not, the models it offers; modelsMean: what opus, sonnet … are there now), harnessInventory (claude / codex / opencode: installed, version, by kriya or the user) and guard (its state and line: the folders host workers get there; it limits files only, the key files hidden).',
     input: {},
     roles: masterOnly,
     // Kriya One only (under the launchpad the machines come with spawn_host_worker's error, as before).

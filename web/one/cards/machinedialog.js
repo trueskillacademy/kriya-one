@@ -201,7 +201,7 @@ function draw() {
     return h(
       'span',
       { class: 'mc-eng-item', 'data-key': `mc-eng-${mc.id}-${e.id}` },
-      h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.signedIn ? '✓' : '·'} ${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : ['opencode', 'pi', 'qwen'].includes(e.id) ? 'on a model endpoint' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`),
+      h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${(e.modelInfo?.map((m) => m.label) ?? e.models).join(', ')}` : '' }, `${e.signedIn ? '✓' : '·'} ${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : ['opencode', 'pi', 'qwen'].includes(e.id) ? 'on a model endpoint' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`),
       canSign
         ? button({
             label: 'Sign in',

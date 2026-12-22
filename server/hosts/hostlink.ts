@@ -114,8 +114,10 @@ export function cleanGortexSetup(raw: any): GortexSetup | null {
   };
 }
 
+/** A Claude model as the machine's own Claude Code lists it (host/claudemodels.go): what --model takes, the id it means now, its name. */
+export type HostModel = { id: string; means: string; label: string; older?: true };
 /** One engine a machine reports: signedIn null is unknown (its check didn't answer). */
-export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string; by?: 'kriya' | 'user' };
+export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; modelInfo?: HostModel[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string; by?: 'kriya' | 'user' };
 export type HostEngineId = 'claude' | 'codex' | 'agy' | 'gemini' | 'opencode' | 'pi' | 'qwen';
 export const HOST_ENGINES: HostEngineId[] = ['claude', 'codex', 'agy', 'gemini', 'opencode', 'pi', 'qwen'];
 const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini CLI', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
@@ -151,6 +153,21 @@ const SIGNIN_CODE: Partial<Record<SigninEngineId, RegExp>> = { claude: /^[A-Za-z
 export const signinCodeOk = (engine: string, code: string): boolean => isSigninEngine(engine) && typeof code === 'string' && !!SIGNIN_CODE[engine]?.test(code);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
 
+const MODEL_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,59}$/;
+function cleanModelInfo(raw: unknown, models: string[]): HostModel[] {
+  const out: HostModel[] = [];
+  for (const m of Array.isArray(raw) ? raw.slice(0, 60) : []) {
+    if (!models.includes(m?.id) || out.some((x) => x.id === m.id)) continue;
+    out.push({ id: m.id, means: typeof m.means === 'string' && MODEL_ID.test(m.means) ? m.means : m.id, label: typeof m.label === 'string' && MODEL_LABEL.test(m.label) ? m.label : m.id, ...(m.older === true ? { older: true as const } : {}) });
+  }
+  return out;
+}
+/** What the aliases mean on that machine now ({opus: 'Opus 5.6'}); null from an older Kriya Host. */
+export function modelMeans(e: Pick<HostEngine, 'modelInfo'>): Record<string, string> | null {
+  const l = (e.modelInfo ?? []).filter((m) => m.label !== m.id && !m.id.startsWith('claude-'));
+  return l.length ? Object.fromEntries(l.map((m) => [m.id, m.label])) : null;
+}
+
 /** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */
 export function cleanEngines(raw: unknown): HostEngine[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -159,6 +176,8 @@ export function cleanEngines(raw: unknown): HostEngine[] | undefined {
   for (const e of raw.slice(0, 8)) {
     const id = e?.id as HostEngineId;
     if (!HOST_ENGINES.includes(id) || out.some((x) => x.id === id)) continue;
+    const models = ids(e.models, 40);
+    const modelInfo = cleanModelInfo(e.modelInfo, models);
     out.push({
       id,
       label: HOST_ENGINE_LABEL[id],
@@ -166,7 +185,8 @@ export function cleanEngines(raw: unknown): HostEngine[] | undefined {
       version: /^\d+\.\d+\.\d+$/.test(e.version) ? e.version : null,
       signedIn: typeof e.signedIn === 'boolean' ? e.signedIn : null,
       login: ['tokenfile', 'credentials', 'keychain', 'env', 'launcher', 'probe'].includes(e.login) ? e.login : null,
-      models: ids(e.models, 40),
+      models,
+      ...(modelInfo.length ? { modelInfo } : {}),
       efforts: ids(e.efforts, 8),
       checkedAt: typeof e.checkedAt === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(e.checkedAt) ? e.checkedAt : null,
       // Codex on Linux: whether its sandbox can start there (host/engines.go codexSandbox), and the line it said.

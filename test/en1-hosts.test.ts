@@ -163,6 +163,20 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
   assert.equal(old[0]!.method, null);
 });
 
+test('a machine reports what each Claude model means there; an older Kriya Host only its aliases', () => {
+  const claudeOf = (e: Record<string, unknown>) => capsWith({ engines: [{ id: 'claude', found: true, version: '2.1.354', signedIn: true, ...e }] }).engines![0]!;
+  const models = ['opus', 'sonnet', 'claude-opus-5-5'];
+  const modelInfo = [{ id: 'opus', means: 'claude-opus-5-6', label: 'Opus 5.6' }, { id: 'sonnet', means: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }, { id: 'claude-opus-5-5', means: 'claude-opus-5-5', label: 'Opus 5.5', older: true }];
+  const e = claudeOf({ models, modelInfo: [...modelInfo, { id: 'not-listed', means: 'x', label: 'X' }, { id: 'opus', means: 'twice', label: 'Twice' }, null, 7] });
+  assert.deepEqual(e.models, models);
+  assert.deepEqual(e.modelInfo, modelInfo, 'only models it lists, once each');
+  assert.deepEqual(hostlink.modelMeans(e), { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6' });
+  const junk = claudeOf({ models: ['opus'], modelInfo: [{ id: 'opus', means: '; rm -rf /', label: '<b>\u0007' }] });
+  assert.deepEqual(junk.modelInfo, [{ id: 'opus', means: 'opus', label: 'opus' }]);
+  const old = claudeOf({ models: ['opus', 'sonnet', 'haiku', 'fable'] });
+  assert.deepEqual([old.models, old.modelInfo, hostlink.modelMeans(old)], [['opus', 'sonnet', 'haiku', 'fable'], undefined, null]);
+});
+
 test('OpenCode and model endpoints: ready where OpenCode is installed, no Claude/Codex sign-in needed on an endpoint', () => {
   const caps = capsWith({});
   const m = { label: 'gpu-box', info: { os: 'linux' } as any, caps };

@@ -36,6 +36,8 @@ type EngineInfo struct {
 	Login   string   `json:"login,omitempty"`
 	Models  []string `json:"models,omitempty"`
 	Efforts []string `json:"efforts,omitempty"`
+	// What each of Claude Code's models means now (claudemodels.go); absent: only its aliases are known.
+	ModelInfo []EngineModel `json:"modelInfo,omitempty"`
 	// When this machine checked it (RFC 3339).
 	CheckedAt string `json:"checkedAt,omitempty"`
 	// Codex on Linux: whether its sandbox (workspace-write: bubblewrap, which needs unprivileged user namespaces) can
@@ -121,7 +123,7 @@ func probeEngines(c *Config) []EngineInfo {
 	if ci.Login == "none" {
 		cl.Login = ""
 	}
-	cl.Models = []string{"opus", "sonnet", "haiku", "fable"}
+	cl.Models, cl.ModelInfo = claudeModels(ci)
 	cl.Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 	list := []EngineInfo{cl, probeCodex(now), probeAgy(now), probeGemini(now), probeOpenCode(now), probeHeadless("pi", "Pi", now), probeHeadless("qwen", "Qwen Code", now)}
 	for i := range list {
