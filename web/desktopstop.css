@@ -1,7 +1,7 @@
 /* The bar while the assistant uses the computer (web/desktopstop.js). Colours from the brand tokens: light and dark. */
 .desktop-stop {
   position: fixed; z-index: 1200; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 6px 8px 6px 14px;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 6px 8px 6px 14px;
   border: 1px solid var(--ts-amber); border-radius: 999px; background: var(--ts-surface); color: var(--ts-text);
   box-shadow: 0 4px 16px rgb(0 0 0 / .25); font-size: 14px; line-height: 1.3;
 }

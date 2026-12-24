@@ -38,7 +38,7 @@ const step = async (op: string, args = {}) => (await api('/api/agent/desktop_lin
 before(async () => {
   if (skip) return;
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
-  fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }));
+  fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }), { mode: 0o600 }); // private: the server replaces the tokens of a file others can read
   fs.mkdirSync(path.join(HOME, '.one', 'hosts'), { recursive: true });
   fs.writeFileSync(path.join(HOME, '.one', 'hosts', 'desktop-beta.json'), JSON.stringify({ flags: { local: { 'desktop.beta': true, updatedAt: '' } } }));
   // The lock screen's answer: unlocked.
