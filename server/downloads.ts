@@ -32,6 +32,8 @@ export interface DownloadItem {
   finishedAt: number | null;
   retryTarget: string | null;
   error: DownloadError | null;
+  /** NAT-MODELSAVE1: this is a model chosen in Settings (modelswap.ts): its slot, and the model in use until it is ready. */
+  change?: { key: string; using: string | null };
 }
 
 export interface StartDownloadOpts {
@@ -41,6 +43,7 @@ export interface StartDownloadOpts {
   bytesDone?: number;
   step?: string | null;
   retryTarget?: string | null;
+  change?: DownloadItem['change'];
 }
 
 function errorText(err: unknown): { message: string; code: string } {
@@ -55,6 +58,9 @@ function errorText(err: unknown): { message: string; code: string } {
 
 /** Classify a download/install failure into a clear user-facing cause + hint. */
 export function classifyDownloadError(err: unknown): DownloadError {
+  // The caller says it in the user's words already (oneservices.ts: a server without the chosen model).
+  const shown = (err as { shown?: { title: string; hint: string } } | null)?.shown;
+  if (shown) return { reason: 'unknown', detail: '', ...shown };
   const { message, code } = errorText(err);
   const combined = `${code} ${message}`;
   const detail = message.trim().slice(0, 320);
@@ -148,6 +154,7 @@ export class DownloadTracker {
   private nowFn: () => number;
   private throttleMs: number;
   private publishBus: boolean;
+  private tail: NodeJS.Timeout | null = null;
 
   constructor(opts: { now?: () => number; throttleMs?: number; publishBus?: boolean } = {}) {
     this.nowFn = opts.now ?? (() => Date.now());
@@ -220,6 +227,7 @@ export class DownloadTracker {
       finishedAt: null,
       retryTarget: opts.retryTarget ?? null,
       error: null,
+      ...(opts.change ? { change: opts.change } : {}),
     };
     this.entries.set(id, { item, lastSampleAt: now, lastSampleBytes: done, lastEmitAt: now });
     this.emit();
@@ -263,6 +271,10 @@ export class DownloadTracker {
     if (now - ent.lastEmitAt >= this.throttleMs) {
       ent.lastEmitAt = now;
       this.emit();
+    } else if (!this.tail) {
+      // The last figure is told too, when nothing follows it (a slow or stuck download).
+      this.tail = setTimeout(() => ((this.tail = null), this.emit()), this.throttleMs);
+      this.tail.unref();
     }
     return this.get(id);
   }

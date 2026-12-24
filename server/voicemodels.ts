@@ -427,7 +427,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 
 // ---------------------------------------------------------------- prefetch, and what is here
 
-export type Choice = { asr: string; tts: string; ttsVoice?: string; device: string };
+export type Choice = { asr: string; tts: string; ttsVoice?: string; device: string; language?: string };
 const prefetching = new Map<string, { done: number; total: number; error?: string }>();
 let lastPrefetchChoice: Choice | null = null;
 
@@ -443,12 +443,15 @@ export function retryPrefetch(c?: Choice | null): boolean {
 /** What 'auto' can become in a browser (browservoicelib recommendAsr, English: Parakeet Ultra is opt-in only). */
 export const AUTO_ASR = ['parakeet-110m', 'fluid-speech-mini', 'moonshine-base'];
 
+/** … and in another language (recommendAsr): the larger one where the graphics card carries it. */
+export const AUTO_ASR_OTHER = ['whisper-base', 'whisper-large-v3-turbo'];
+
 /** The files a choice needs (both the WebGPU and the WASM variant: the browsers on the LAN differ). */
 export function choiceFiles(c: Choice): { repo: string; file: string }[] {
   const out: { repo: string; file: string }[] = [];
   const add = (repo: string, files: string[]) => files.forEach((file) => out.push({ repo, file }));
   // 'auto' (0.4.8): each browser runs the model recommended for it, so the mirror has both ready.
-  const asrs = (c.asr === 'auto' ? AUTO_ASR : [c.asr]).map((id) => ASR_MODELS[id]).filter(Boolean);
+  const asrs = (c.asr === 'auto' ? (c.language && c.language !== 'en' ? AUTO_ASR_OTHER : AUTO_ASR) : [c.asr]).map((id) => ASR_MODELS[id]).filter(Boolean);
   const tts = TTS_MODELS[c.tts];
   const devices = c.device === 'auto' ? ['webgpu', 'wasm'] : [c.device];
   for (const d of devices) {
@@ -457,6 +460,50 @@ export function choiceFiles(c: Choice): { repo: string; file: string }[] {
   }
   add(VAD_MODEL.repo, modelFiles(VAD_MODEL, 'wasm'));
   return out.filter((x, i) => out.findIndex((y) => y.repo === x.repo && y.file === x.file) === i);
+}
+
+export type RepoFile = { repo: string; file: string };
+const isGroup = (f: string) => f.endsWith('/') || f.includes('*');
+const groupRe = (f: string) => new RegExp(`^${f.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}${f.endsWith('/') ? '' : '$'}`);
+/** Written when a folder or glob of a repo is here whole (its files alone don't say that). */
+const groupMark = (x: RepoFile) => local(x.repo, REVISIONS[x.repo] ?? '-', `.whole-${crypto.createHash('sha256').update(x.file).digest('hex').slice(0, 16)}`);
+/** NAT-MODELSAVE1: are all of these on this server? */
+export const filesHere = (files: RepoFile[]) => files.every((x) => (isGroup(x.file) ? fs.existsSync(groupMark(x)) : !!localFile(x.repo, x.file)));
+
+/**
+ * NAT-MODELSAVE1: get all of these, one after the other, telling the bytes over all of them (what was here already
+ * counts as done). Throws at the first that fails; optional: one its repo doesn't have is passed over.
+ */
+export async function fetchFiles(files: RepoFile[], onBytes: (done: number, total: number | null, step?: string) => void, alive: () => boolean = () => true, optional = false): Promise<void> {
+  const all = new Map<string, RepoFile & { size: number }>();
+  for (const x of files) {
+    const here = !isGroup(x.file) && localFile(x.repo, x.file);
+    if (here) {
+      all.set(`${x.repo}/${x.file}`, { ...x, size: fs.statSync(here).size });
+      continue;
+    }
+    const list = await listing(x.repo, REVISIONS[x.repo]!);
+    const names = isGroup(x.file) ? [...list.keys()].filter((f) => groupRe(x.file).test(f)) : [x.file];
+    for (const file of names) {
+      const size = list.get(file)?.size;
+      if (size === undefined && optional) continue;
+      if (size === undefined) throw new MirrorError(404, `${file} is not in ${x.repo}`, { file });
+      all.set(`${x.repo}/${file}`, { repo: x.repo, file, size });
+    }
+  }
+  const total = [...all.values()].reduce((n, x) => n + x.size, 0);
+  let done = 0;
+  let i = 0;
+  for (const x of all.values()) {
+    if (!alive()) return;
+    const step = `File ${++i} of ${all.size}`;
+    onBytes(done, total, step);
+    const before = done;
+    await ensureFile(x.repo, REVISIONS[x.repo]!, x.file, (have) => onBytes(before + have, total, step));
+    done += x.size;
+  }
+  onBytes(done, total);
+  for (const x of files) if (isGroup(x.file)) fs.writeFileSync(groupMark(x), '');
 }
 
 /** Download what a choice needs, in the background (one at a time). */

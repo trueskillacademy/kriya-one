@@ -522,7 +522,7 @@ export class AudioCppVoiceBackend implements VoiceBackend {
   }
 
   /** Tier-2 idle hard exit (SIGTERM -> 0 MB RAM). */
-  async stop(): Promise<void> {
+  async stop(_why = '', opts: { force?: boolean } = {}): Promise<void> {
     const child = this.proc;
     this.baseUrl = '';
     if (!child || child.exitCode !== null) {
@@ -535,7 +535,7 @@ export class AudioCppVoiceBackend implements VoiceBackend {
           child.kill('SIGKILL');
         } catch {}
         resolve();
-      }, 4000);
+      }, opts.force ? 1000 : 4000);
       child.once('exit', () => {
         clearTimeout(killer);
         resolve();

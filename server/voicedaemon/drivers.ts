@@ -132,14 +132,21 @@ function isMockMode(): boolean {
 
 function makeMockAsr(id: string, runtime: VoiceRuntimeManager): AsrDriver {
   const ep = selectExecutionProviders(runtime.profile, { forceCpu: runtime.forceCpu })[0] ?? 'cpu';
+  // Like a real ONNX session: one freed while it runs (or before) fails with ONNX Runtime's own words.
+  let disposed = false;
   return {
     kind: 'asr',
     id,
     ep,
     loadedAt: Date.now(),
     maxS: 30,
-    release: async () => {},
+    release: async () => {
+      disposed = true;
+    },
     transcribe: async (audio, opts) => {
+      const ms = Number(process.env.KRIYA_VOICE_MOCK_ASR_MS) || 0;
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      if (disposed) throw new Error('Session already disposed');
       const secs = (audio.length / 16000).toFixed(2);
       const lang = opts?.language && opts.language !== 'en' ? ` [${opts.language}]` : '';
       return `mock transcript (${id}, ${secs}s${lang})`;

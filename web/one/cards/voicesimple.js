@@ -5,7 +5,8 @@
 import { browserPanel } from '../../onevoice.js';
 import { DEFAULT_TTS, TTS_MODELS, WHISPER_LANGUAGES } from '../../browservoicelib.js';
 import { toggle } from '../../kit/kit.js';
-import { api } from '../core.js';
+import { modelState, savedText } from '../../modelstate.js';
+import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, live, msg, pill, say } from '../ui.js';
 
@@ -16,6 +17,7 @@ const onMode = () => (S.voice.nativeAvailable ? 'native' : 'browser');
 
 export function voiceSimpleCard() {
   const $m = msg();
+  const $state = modelState({ match: (k) => /^(voice|browser)\./.test(k), call: panelCall });
   const $result = h('div', { class: 'small', 'data-voice-result': '' });
   const $card = h('section', { class: 'card voice-simple', 'data-voice-simple': '' });
   // The voice in force and its saved choices (the part the page writes back).
@@ -29,9 +31,9 @@ export function voiceSimpleCard() {
     const c = cfg();
     try {
       const body = c.key ? { mode: c.mode, [c.key]: { ...c.v, ...patchV } } : { mode: c.mode };
-      await api('/api/one/voice', body);
+      const r = await api('/api/one/voice', body);
       await reload();
-      say($m, note, 'ok');
+      say($m, savedText(r, note), 'ok');
       draw();
       render();
     } catch (err) {
@@ -95,6 +97,7 @@ export function voiceSimpleCard() {
       on ? h('p', { class: 'small', 'data-voice-ready': ready ?? 'ok' }, ready === 'installing' || ready === 'testing' ? pill('warn', 'Getting your voice ready…') : ready === 'error' ? pill('warn', 'Voice needs a look') : pill('ok', 'Voice is ready')) : null,
       on && !c.key ? h('p', { class: 'note' }, 'Voice uses your own voice setup. A technical person can change it under Advanced › Voice.') : null,
       on ? h('div', { class: 'grid2' }, h('label', {}, 'Your assistant’s voice', $voice), h('label', {}, 'Language you speak', $lang)) : null,
+      on ? $state : null,
       on ? $hands : null,
       on ? h('div', { class: 'row' }, $test) : null,
       $result,

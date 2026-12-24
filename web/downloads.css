@@ -262,3 +262,15 @@
   .chip.one-dl .dl-chip-dot { animation: none !important; }
   .dl-fill { transition: none !important; }
 }
+
+/* NAT-MODELSAVE1: the state of a saved model, next to its Save button (modelstate.js). */
+.ms { margin-top: 10px; }
+.ms-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font: 600 13px/1.4 var(--ts-font-sans); }
+.ms-ic { align-self: center; display: inline-flex; color: var(--ts-link, var(--ts-primary)); }
+.ms-ic .icon { width: 15px; height: 15px; }
+.ms-row[data-state="failed"] .ms-ic { color: var(--ts-danger); }
+.ms-row[data-state="done"] .ms-ic { color: var(--ts-success); }
+.ms-head { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 23px); /* beside the icon, never under it */ overflow-wrap: anywhere; }
+.ms-mb { font: 500 12px/1.4 var(--ts-font-mono); font-variant-numeric: tabular-nums; color: var(--ts-text-muted); }
+.ms-note { font-size: 12.5px; line-height: 1.45; color: var(--ts-text); overflow-wrap: anywhere; }
+.ms-row [hidden] { display: none; }

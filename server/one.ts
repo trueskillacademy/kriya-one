@@ -49,6 +49,8 @@ import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
 import * as voiceEngineInstall from './voiceengineinstall.ts';
 import { autoSetupNativeVoice, resolveActiveVoiceModels, voiceHost } from './voicehost.ts';
+import * as modelSwap from './modelswap.ts';
+import * as voiceSwap from './voiceswap.ts';
 import { detectProfile } from './voicedaemon/runtime.ts';
 import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
@@ -493,6 +495,7 @@ export function init() {
       save();
     },
   });
+  modelSwap.init({ read: readOwn, write: writeOwn });
   voiceModels.setRoot(path.join(dir(), 'voice-models'));
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
@@ -503,6 +506,8 @@ export function init() {
   // EN1: open-source engines (a harness × a model of Models & services), Settings → Engines → Open source.
   ossEngines.init({ read: readOwn, write: writeOwn });
   applyVoice();
+  voiceSwap.resume(nativeVoice(), browserVoice() ?? voiceFallbackCfg(), applyVoice);
+  oneServices.resumeModels();
   captureConsoleLogs();
   // Bug 3: In Kriya Native, apply .one/one.json's saved engine + resolved CLI binaries before master starts.
   if (isNative()) {
@@ -652,8 +657,10 @@ function applyHttps() {
 function applyVoice() {
   const v = state().voice;
   config.nativeVoice = nativeVoice();
-  config.browserVoice = browserVoice();
-  config.voiceFallback = voiceFallbackCfg();
+  // While a newly chosen model downloads, the browsers keep the one before (voiceswap.ts).
+  const [bv, fb] = [browserVoice(), voiceFallbackCfg()];
+  config.browserVoice = bv && voiceSwap.browserUse(bv);
+  config.voiceFallback = fb && voiceSwap.browserUse(fb);
   if (config.nativeVoice) voiceHost.setActiveBackend(config.nativeVoice.backend);
   const out = oneServices.servicesJson(v.mode === 'servers');
   if (v.mode === 'unset') {
@@ -851,35 +858,38 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
     let wav: Buffer | null = null;
     let ttsCheck: Check;
     const t0 = Date.now();
+    const old = (u: { waitingFor?: string; model: string }) => (u.waitingFor ? { note: `tested with the model in use; ${u.waitingFor} is not ready yet` } : {});
     try {
+      const speaker = voiceSwap.nativeUse('tts', nv, nv.ttsVoice);
       const r = await voiceHost.tts(
         {
           text: TEST_TEXT,
-          model: nv.tts,
-          voice: nv.ttsVoice || undefined,
+          model: speaker.model,
+          voice: speaker.voice,
           language: nv.language || 'en',
         },
         nv.backend,
       );
       wav = r.audio;
-      ttsCheck = { ok: wav.length > 44, ms: r.ms || Date.now() - t0, bytes: wav.length, ...(wav.length > 44 ? {} : { error: 'no audio returned' }) };
+      ttsCheck = { ok: wav.length > 44, ms: r.ms || Date.now() - t0, bytes: wav.length, ...old(speaker), ...(wav.length > 44 ? {} : { error: 'no audio returned' }) };
     } catch (e) {
       ttsCheck = { ok: false, error: (e as Error).message };
     }
     let asrCheck: Check;
     const t1 = Date.now();
     try {
+      const listener = voiceSwap.nativeUse('asr', nv);
       const r = await voiceHost.transcribe(
         {
           audio: wav ?? silence(),
           mime: 'audio/wav',
           ext: 'wav',
-          model: nv.asr,
+          model: listener.model,
           language: nv.language || 'en',
         },
         nv.backend,
       );
-      asrCheck = { ok: true, ms: r.ms || Date.now() - t1, text: r.text, ...(wav ? {} : { note: 'tested with a second of silence' }) };
+      asrCheck = { ok: true, ms: r.ms || Date.now() - t1, text: r.text, ...(wav ? {} : { note: 'tested with a second of silence' }), ...old(listener) };
     } catch (e) {
       asrCheck = { ok: false, error: (e as Error).message };
     }
@@ -1074,29 +1084,33 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
   if (b.mode === 'off') {
     s.voice = { mode: 'off', asr: null, tts: null, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice, ...(s.voice.native ? { native: s.voice.native } : {}) };
     void voiceHost.stop().catch(() => {});
+    voiceSwap.drop('voice');
+    voiceSwap.drop('browser');
   } else if (b.mode === 'native') {
     if (!isNativeRuntime()) throw new OneError('native background voice is only available in Kriya Native mode', 409);
     const nv = checkNativeVoice(b.native, s.voice.native);
+    const before = voiceSwap.nativeNow(nativeVoice() ?? s.voice.native);
     s.voice = { mode: 'native', asr: s.voice.asr, tts: s.voice.tts, browser: s.voice.browser, native: nv };
     save();
     applyVoice();
     logged();
-    const effectiveBackend = nv.backend === 'auto' ? voiceHost.capabilities().recommendedBackend : nv.backend;
-    if (effectiveBackend === 'onnx') {
-      voiceModels.prefetch({ asr: nv.asr, tts: nv.tts === 'auto' ? resolveActiveVoiceModels().tts : nv.tts, device: 'wasm' });
-      if (nv.tts === 'kokoro') void voiceRuntime.ensure().catch((e) => console.error(`kriya-one: voice runtime: ${(e as Error).message}`));
-    }
-    return { restart: false };
+    // NAT-MODELSAVE1: a model that isn't here yet (the language's too) downloads now; the one before stays in use.
+    voiceSwap.nativeSaved(nv, before);
+    return { restart: false, changes: modelSwap.changes('voice.') };
   } else if (b.mode === 'browser') {
+    const old = s.voice.browser ? { ...BROWSER_DEFAULTS, ...s.voice.browser } : null;
     s.voice = { mode: 'browser', asr: s.voice.asr, tts: s.voice.tts, browser: checkBrowser(b.browser, s.voice.browser), ...(s.voice.native ? { native: s.voice.native } : {}) };
     void voiceHost.stop().catch(() => {});
+    voiceSwap.drop('voice');
     save();
+    voiceSwap.browserSaved(s.voice.browser!, old, applyVoice);
     applyVoice();
     logged();
-    voiceModels.prefetch(s.voice.browser!);
+    const changes = modelSwap.changes('browser.');
+    if (!changes.length) voiceModels.prefetch(s.voice.browser!);
     // Kokoro speaks through eSpeak NG, which isn't shipped: fetched now, ahead of the first sentence (voiceruntime.ts).
     if (s.voice.browser!.tts === 'kokoro') void voiceRuntime.ensure().catch((e) => console.error(`kriya-one: voice runtime: ${(e as Error).message}`));
-    return { restart: false };
+    return { restart: false, changes };
   } else if (b.mode === 'servers') {
     useServer('asr', b.asr, 'speech-to-text');
     useServer('tts', b.tts, 'text-to-speech');
@@ -1107,6 +1121,7 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     // The browser's speech-to-text written as it is now (the fallback's; 'auto' unless chosen), as for Off (R2).
     s.voice = { mode: 'servers', asr, tts, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice, ...(s.voice.native ? { native: s.voice.native } : {}) };
     void voiceHost.stop().catch(() => {});
+    voiceSwap.drop('voice');
   } else throw new OneError(isNativeRuntime() ? 'mode is native, browser, servers or off' : 'mode is browser, servers or off');
   save();
   applyVoice();
@@ -1265,7 +1280,7 @@ export function checkEngine(b: { id?: unknown; model?: unknown; effort?: unknown
     const ready = oneServices.anthropicLlms();
     const svc = b.service ? ready.find((x) => x.id === b.service) : ready.find((x) => x.default) ?? ready[0];
     if (!svc) throw new OneError(b.service ? `${String(b.service)} is not an llm service that can run Claude Code (it ${oneServices.NEEDS_ANTHROPIC})` : `add a local model first (Settings → Models & services): it ${oneServices.NEEDS_ANTHROPIC}`, 409);
-    const m = model || svc.model || svc.models?.[0] || '';
+    const m = model || oneServices.modelNow(svc) || svc.models?.[0] || '';
     if (!m) throw new OneError(`${svc.label} names no model: Fetch models, or type the model's name`);
     if (!oneServices.checkModel(m)) throw new OneError('the model is a model name');
     const effort = String(b.effort ?? 'medium');
@@ -2321,6 +2336,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       });
       return true;
     }
+    // NAT-MODELSAVE1: "Try again" of a model that couldn't be downloaded (or that its server didn't have yet).
+    const again = method === 'POST' && p.match(/^\/api\/one\/model-changes\/([\w.:-]{1,64})\/retry$/);
+    if (again) return ctx.json(res, 200, { ok: modelSwap.retry(again[1]!), items: downloads.snapshot() }), true;
     if (p === '/api/one/voice/prefetch' && method === 'POST') {
       const nv = s.voice?.native;
       const bv = s.voice?.browser;
@@ -2431,7 +2449,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // NAT-VOX2: Settings → Voice → How voice runs here → "Re-test this computer" (≤ 10 s, its own process).
     if (p === '/api/one/voice/native/retest' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('the computer test is only available in Kriya Native mode', 409);
+      const before = nativeVoice() && voiceSwap.nativeNow(nativeVoice()!);
       const r = await voiceHost.retest();
+      if (r.changed && nativeVoice()) voiceSwap.nativeSaved(nativeVoice()!, before);
       return ctx.json(res, 200, { ok: r.ok, ...(r.skipped ? { skipped: r.skipped } : {}), changed: r.changed, hw: voiceHost.benchmark.view() }), true;
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {

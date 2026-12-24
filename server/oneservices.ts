@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import { ASR_LANGUAGE, answerText, OPENAI_PATH, openaiBase, openaiForm, pickAsrModel, PROTOCOL_TEXT, PROTOCOLS, type AsrProtocol } from './asrclient.ts';
+import * as swap from './modelswap.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { SERVICE_KINDS, type ServiceKind } from './services.ts';
 
@@ -205,10 +206,61 @@ export const anthropicLlms = (): Entry[] => reg.services.filter((s) => s.kind ==
 /** Why this entry is not used now (a speech service while voice runs in the browser or is off), else null. */
 export const unusedWhy = (e: Pick<Entry, 'kind'>): string | null => ((e.kind === 'asr' || e.kind === 'tts') && d().speechUnused?.()) || null;
 
+// NAT-MODELSAVE1: Kriya can't download a model for a service, but it can see that the server doesn't have it (yet):
+// the model before stays in use then (modelswap.ts), and it is asked again now and then, and on "Try again".
+const slot = (id: string) => `service.${id}`;
+/** The model requests use: the chosen one, or the one before while the server doesn't have it yet. */
+export const modelNow = (e: Entry): string => {
+  const r = swap.pending(slot(e.id));
+  return (r?.using && r.want.id === e.model ? r.using.id : e.model) ?? '';
+};
+/** Does the server have this model? Its list, else (a list may be partial) a one-word request. Can't tell: true. */
+async function hasModel(e: Entry, model: string): Promise<boolean> {
+  const headers = headersFor(e.token, { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' });
+  const ids = await call(e.url, e.typed, '/v1/models', { headers }).then((a) => (ok2(a) ? parseModels(a.json) : null));
+  const bare = (m: string) => m.replace(/:latest$/, ''); // Ollama lists "name:latest"
+  if (!ids || ids.some((m) => bare(m) === bare(model))) return true;
+  const [p, body] = e.kind === 'embedding' ? ['/v1/embeddings', { model, input: 'ok' }] : ['/v1/chat/completions', { model, max_tokens: 1, messages: [{ role: 'user', content: 'ok' }] }];
+  const a = await call(openaiBase(e.url), e.typed, p, { method: 'POST', headers, body: JSON.stringify(body), ms: 60_000 });
+  return a.status !== 400 && a.status !== 404;
+}
+const opsFor = (id: string, model: string, there: boolean): swap.Ops => ({
+  ready: () => there,
+  fetch: async (onBytes) => {
+    const e = must(id);
+    onBytes(0, null, `Asking ${e.label}…`);
+    if (await hasModel(e, model)) return;
+    throw Object.assign(new Error(`${e.label} doesn’t list ${model}`), { shown: { title: `${e.label} doesn’t have ${model} yet`, hint: `Add it on that server${e.models?.some((m) => m.includes(':')) ? ` (Ollama: ollama pull ${model})` : ''}, then try again.` } });
+  },
+  applied: () => changed(),
+});
+/** A service's model was saved: is it there? `before`: the model in use until now. */
+async function settleModel(id: string, before: string) {
+  const e = get(id);
+  if (!e || (e.kind !== 'llm' && e.kind !== 'embedding')) return;
+  if (!e.model || !before || before === e.model) {
+    if (swap.pending(slot(id)) && swap.pending(slot(id))!.want.id !== e.model) swap.cancel(slot(id)), changed();
+    return;
+  }
+  const model = e.model;
+  const there = await hasModel(e, model);
+  if (get(id)?.model !== model) return; // chosen again meanwhile
+  swap.settle(slot(id), { id: model, label: model }, { id: before, label: before }, opsFor(id, model, there));
+  changed();
+}
+/** At start (one.ts), once the registry is read. */
+export function resumeModels() {
+  for (const key of swap.keys().filter((k) => k.startsWith('service.'))) {
+    const e = get(key.slice('service.'.length));
+    swap.resume(key, e?.model ?? null, opsFor(e?.id ?? '', e?.model ?? '', false));
+  }
+}
+
 export const entryView = (s: Entry) => {
   const { token, ...rest } = s;
   const unused = unusedWhy(s);
-  return { ...rest, hasToken: !!token, ...(unused ? { unused } : {}), ...(s.kind === 'llm' ? { engineReady: s.enabled && s.api === 'anthropic', ...(s.context && s.context < CONTEXT_MIN ? { warning: `its context is ${s.context} tokens: Claude Code’s prompt and tools need about 32k` } : {}) } : {}) };
+  const waiting = swap.pending(slot(s.id));
+  return { ...rest, hasToken: !!token, ...(waiting ? { modelInUse: modelNow(s) } : {}), ...(unused ? { unused } : {}), ...(s.kind === 'llm' ? { engineReady: s.enabled && s.api === 'anthropic', ...(s.context && s.context < CONTEXT_MIN ? { warning: `its context is ${s.context} tokens: Claude Code’s prompt and tools need about 32k` } : {}) } : {}) };
 };
 export const view = () => reg.services.map(entryView);
 
@@ -217,7 +269,7 @@ export function servicesJson(voiceServers: boolean): { services: Record<string, 
   const services: Record<string, unknown> = {};
   for (const s of reg.services) {
     if (!s.enabled || ((s.kind === 'asr' || s.kind === 'tts') && !voiceServers)) continue;
-    services[s.id] = { kind: s.kind, label: s.label, url: s.url, health_path: s.health_path, ...(s.kind === 'asr' && s.protocol === 'openai' ? { protocol: 'openai' } : {}), ...((s.kind === 'asr' || s.kind === 'tts') && s.language ? { language: s.language } : {}), ...(s.token ? { token: s.token } : {}), ...(s.default ? { default: true } : {}), ...(s.model ? { model: s.model } : {}), ...(s.models?.length ? { models: s.model ? [s.model, ...s.models.filter((m) => m !== s.model)] : s.models } : {}), ...(s.voice ? { voice: s.voice } : {}) };
+    services[s.id] = { kind: s.kind, label: s.label, url: s.url, health_path: s.health_path, ...(s.kind === 'asr' && s.protocol === 'openai' ? { protocol: 'openai' } : {}), ...((s.kind === 'asr' || s.kind === 'tts') && s.language ? { language: s.language } : {}), ...(s.token ? { token: s.token } : {}), ...(s.default ? { default: true } : {}), ...(modelNow(s) ? { model: modelNow(s) } : {}), ...(s.models?.length ? { models: modelNow(s) ? [modelNow(s), ...s.models.filter((m) => m !== modelNow(s))] : s.models } : {}), ...(s.voice ? { voice: s.voice } : {}) };
   }
   return { services };
 }
@@ -366,6 +418,7 @@ export const removeHooks: ((e: Entry) => void)[] = [];
 export function remove(id: string) {
   const e = must(id);
   reg.services = reg.services.filter((s) => s !== e);
+  swap.cancel(slot(id));
   for (const h of removeHooks) {
     try {
       h(e);
@@ -408,11 +461,13 @@ export function setVoice(id: string, voice: unknown) {
 }
 export function setModel(id: string, model: unknown) {
   const e = must(id);
+  const before = modelNow(e);
   const m = checkModel(model);
   if (m) e.model = m;
   else delete e.model;
   save();
   changed();
+  void settleModel(id, before);
   return e;
 }
 export function setLanguage(id: string, language: unknown) {
@@ -1047,6 +1102,9 @@ export async function checkAll() {
   for (const [e, c] of results) {
     const cur = get(e.id);
     if (cur) cur.lastCheck = c;
+    // A model this server didn't have when it was chosen: there now?
+    const waits = cur && c.ok && swap.pending(slot(cur.id));
+    if (waits && (await hasModel(cur, waits.want.id))) swap.retry(slot(cur.id));
   }
   save();
   return results.map(([e, c]) => ({ id: e.id, ...c }));
@@ -1109,7 +1167,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const moved = !old || (b.url && normalizeUrl(b.url).url !== old.url);
       const pr = moved && b.probe !== false ? await probe(b.url ?? old!.typed, b.kind || old?.kind || undefined, b.token === undefined ? old?.token : checkToken(b.token), b.model, b.protocol ?? old?.protocol, b.language ?? old?.language, b.health_path || old?.health_path) : null;
       const kind = b.kind || old?.kind || (pr?.kind ?? undefined);
+      const before = old && !moved ? modelNow(old) : '';
       const e = upsert({ ...b, kind }, 'user', pr ? foundOf(pr) : {});
+      await settleModel(e.id, before);
       return ctx.json(res, 200, answer({ service: entryView(e), probe: pr })), true;
     }
     const m = p.match(/^\/api\/one\/services\/([a-z][a-z0-9_-]{0,31})(?:\/(test|default|enable|disable|voices|models))?$/);
