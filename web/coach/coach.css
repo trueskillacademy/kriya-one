@@ -4,26 +4,135 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* the form and the live view swap with `hidden`; .coach-form's grid would win */
 body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color: var(--ts-text); font: 14px/1.5 var(--ts-font-sans); }
-.coach-root { max-width: 640px; margin: 0 auto; padding: 12px 14px 28px; display: grid; gap: 12px; }
-.coach-muted { color: var(--ts-text-muted); }
-.coach-small { font-size: 12.5px; }
+:where(.coach-page) .icon { flex: none; width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.coach-top { display: flex; align-items: center; gap: 8px; }
-.coach-top h1 { font: 700 17px/1.2 var(--ts-font-display, var(--ts-font-sans)); margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-root { padding: 10px 14px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; max-width: 640px; margin: 0 auto; }
+.coach-muted, .coach-hint { color: var(--ts-text-muted); }
+.coach-hint { margin: 0; font-size: 13px; }
+.coach-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.coach-root .grow, .coach-row .grow { flex: 1; min-width: 0; }
+.coach-root h2 { font: 600 15px/1.3 var(--ts-font-sans); margin: 0; }
+.coach-root :focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.coach-root [tabindex="-1"]:is(h2, p):focus { outline: none; } /* where the focus lands on a new view, not a control */
 
-.coach-form { display: grid; gap: 12px; }
-.coach-form .k-input, .coach-form select { width: 100%; }
-.coach-pack-row { display: flex; gap: 6px; align-items: center; }
-.coach-pack-row select { flex: 1; min-width: 0; }
-.coach-hint { margin: 0; color: var(--ts-text-muted); font-size: 12.5px; }
+.coach-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.coach-top h1 { font: 700 16px/1.2 var(--ts-font-display, var(--ts-font-sans)); margin: 0; white-space: nowrap; }
+.coach-top .k-btn[aria-pressed="true"] { background: var(--ts-primary-tint); color: var(--ts-primary-text); }
+/* In a meeting the connection only matters when it is gone. */
+[data-session="on"] .coach-conn:has([data-coach-conn="on"]) { display: none; }
 
-.coach-live { display: grid; gap: 10px; }
-.coach-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.coach-bar .grow { flex: 1; }
+/* The session: its state and buttons. The children of .coach-live are laid out by .coach-root itself, so in landscape
+   the bar sits beside the title and the cards get the height. */
+.coach-live { display: contents; }
+.coach-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.coach-state { min-width: 96px; } /* "Listening" ↔ "Updating…": the clock doesn't move */
 .coach-clock { font: 600 13px/1 var(--ts-font-mono); color: var(--ts-text-muted); font-variant-numeric: tabular-nums; }
-.coach-level { height: 4px; border-radius: 2px; background: var(--ts-surface-sunken, var(--ts-border)); overflow: hidden; }
+.coach-level { height: 3px; border-radius: 2px; background: var(--ts-surface-sunken); overflow: hidden; }
 .coach-level > span { display: block; height: 100%; width: 0; background: var(--ts-success); transition: width 120ms linear; }
 
+/* The cards. The deck's height is the window's, never the content's: a card stays where the eye expects it. */
+.coach-root:has(> .coach-err:not([hidden])) { --err: 42px; }
+.coach-deck { --n: 3; display: grid; gap: 10px; }
+.coach-deck[data-count="4"] { --n: 4; }
+[data-orientation="portrait"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px), var(--n) * 140px); grid-template-rows: repeat(var(--n), minmax(0, 1fr)); }
+[data-orientation="landscape"] .coach-deck { height: max(100dvh - 104px - var(--err, 0px), 190px); grid-template-columns: repeat(var(--n), minmax(230px, 1fr)); overflow-x: auto; scroll-snap-type: x proximity; padding: 2px; margin: -2px; }
+.coach-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; padding: 10px 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: var(--ts-surface); overflow: hidden; scroll-snap-align: start; }
+.coach-card:hover { border-color: var(--ts-border-strong); }
+.coach-card:focus-within:has(:focus-visible) { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+.coach-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.coach-card-head h2 { flex: 1; min-width: 0; font-size: 14px; }
+.coach-card-icon { display: flex; color: var(--ts-primary-text); }
+.coach-card-icon .icon { width: 18px; height: 18px; }
+.coach-card-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ts-text-muted); font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.coach-card-open::after { content: ""; position: absolute; inset: 0; } /* the whole card is the button */
+.coach-root .coach-card-open:focus-visible { outline: none; } /* the card shows it */
+.coach-card-new { padding: 1px 8px; border-radius: var(--ts-radius-full); background: var(--ts-primary); color: var(--ts-text-on-brand); font: 600 12px/1.5 var(--ts-font-sans); }
+.coach-card-items { flex: 1 1 0; min-height: 0; overflow: hidden; margin: 0; padding: 0; list-style: none; font-size: 16px; line-height: 23px; }
+.coach-card-items li { padding-inline-start: 10px; border-inline-start: 3px solid transparent; overflow-wrap: anywhere; }
+.coach-card-items li + li { margin-top: 6px; }
+.coach-card-items li[data-fresh] { border-inline-start-color: var(--ts-primary); }
+.coach-card-items li:first-child { font-size: 18px; font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 4); overflow: hidden; }
+.coach-item-note { display: block; font-size: 14px; font-weight: 400; color: var(--ts-text-muted); }
+.coach-item-note:empty { display: none; }
+.coach-card[data-state="error"] .coach-card-items { color: var(--ts-text-muted); }
+.coach-card-why { margin: 0; padding: 6px 10px; border-radius: var(--ts-radius-sm); background: var(--ts-warning-bg); color: var(--ts-warning); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.coach-card .coach-card-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-block: 0; border-block: 5px solid var(--ts-warning-bg); }
+.coach-card-quiet { margin: 0; font-size: 16px; color: var(--ts-text-muted); }
+.coach-card-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; font-size: 13px; line-height: 18px; min-height: 18px; color: var(--ts-text-muted); }
+.coach-card-more { font-weight: 600; color: var(--ts-link); }
+
+/* A card's details, and the top of the editor. */
+.coach-detail, .coach-editor { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.coach-detail-top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding-block: 6px; background: var(--ts-bg); }
+.coach-detail > h2 { display: flex; align-items: center; gap: 8px; font-size: 20px; }
+.coach-detail-body { display: grid; gap: 12px; max-width: 76ch; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.coach-detail-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font-size: 13px; color: var(--ts-text-muted); }
+.coach-detail-items { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.coach-md > :first-child { margin-top: 0; }
+.coach-md :is(h1, h2, h3, h4) { font: 600 17px/1.3 var(--ts-font-sans); margin: 16px 0 6px; }
+.coach-md :is(p, ul, ol) { margin: 0 0 10px; }
+.coach-md :is(ul, ol) { padding-inline-start: 1.3em; }
+.coach-md :is(pre, table) { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; }
+.coach-md :is(td, th) { padding: 4px 10px; border: 1px solid var(--ts-border); text-align: start; }
+
+/* The form before a session. */
+.coach-form { display: grid; gap: 14px; }
+.coach-form .k-input { width: 100%; }
+.coach-pack-row { display: flex; gap: 6px; align-items: center; }
+.coach-pack-row select { flex: 1; min-width: 0; }
+.coach-start { position: sticky; bottom: 0; padding-block: 8px; background: var(--ts-bg); }
+.coach-start .k-btn { width: 100%; min-height: 44px; font-size: 16px; }
+
+/* The card editor. */
+.coach-editor .k-input { width: 100%; }
+.coach-editor textarea { resize: vertical; font: 16px/1.45 var(--ts-font-sans); }
+.coach-editor-grid, .coach-editor-card { display: grid; gap: 12px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.coach-editor-col { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.coach-editor-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.coach-editor-tabs button { display: grid; justify-items: center; gap: 4px; padding: 8px 6px; min-width: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface); color: var(--ts-text-muted); font: 500 13px/1.3 var(--ts-font-sans); cursor: pointer; }
+.coach-editor-tabs button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-editor-tabs button[aria-selected="true"] { border-color: var(--ts-primary-text); box-shadow: inset 0 0 0 1px var(--ts-primary-text); color: var(--ts-text); }
+.coach-editor-tabs button[data-bad] { border-color: var(--ts-danger); }
+.coach-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.coach-example { padding: 5px 12px; min-height: 32px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-full); background: var(--ts-surface); color: var(--ts-text); font: 13px/1.3 var(--ts-font-sans); cursor: pointer; }
+.coach-example:hover { background: var(--ts-primary-tint); }
+.coach-sources { display: grid; gap: 8px; justify-items: start; }
+.coach-check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 15px; }
+.coach-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--ts-primary-text); }
+.coach-source { display: flex; align-items: center; gap: 8px; max-width: 100%; padding-inline-start: 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface); }
+.coach-source span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-icons .k-seg { flex-wrap: wrap; }
+.coach-editor-foot { position: sticky; bottom: 0; display: grid; gap: 6px; padding-block: 10px; background: var(--ts-bg); border-top: 1px solid var(--ts-border); }
+
+/* The file picker (a dialog). */
+.coach-pick { display: grid; gap: 10px; }
+.coach-pick-where { margin: 0; font: 13px/1.4 var(--ts-font-mono); color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.coach-pick-list { list-style: none; margin: 0; padding: 0; max-height: max(120px, 100dvh - 330px); overflow-y: auto; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); }
+.coach-pick-list > li:not(:has(button)) { padding: 12px; }
+.coach-pick-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 12px; border: 0; background: none; color: var(--ts-text); font: 15px/1.3 var(--ts-font-sans); text-align: start; cursor: pointer; }
+.coach-pick-row span { min-width: 0; overflow-wrap: anywhere; }
+.coach-pick-row:hover { background: var(--ts-primary-tint); }
+.coach-pick-row:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: -2px; }
+.coach-pick .k-input { flex: 1 1 200px; min-width: 0; }
+
+/* The model for meetings (also in Settings: web/one/settings.css). */
+.coach-engine, .coach-engine-more { display: grid; gap: 10px; }
+.coach-engine-more { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.coach-engine-more:not(:has(> :not([hidden]))) { display: none; }
+.coach-engine-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ts-warning); }
+
+/* Landscape: a wide, low strip. One line for the title and the session, then the cards. */
+[data-orientation="landscape"] .coach-root { max-width: none; }
+@media (min-width: 760px) {
+  [data-orientation="landscape"] .coach-root { grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; padding-top: 8px; }
+  [data-orientation="landscape"] :is(.coach-top, .coach-bar) { grid-row: 1; } /* an error goes under them, not between */
+  [data-orientation="landscape"] .coach-wide, [data-orientation="landscape"][data-session="off"] .coach-top { grid-column: 1 / -1; }
+  [data-orientation="landscape"] .coach-form { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 24px; align-items: start; }
+}
+@media (max-width: 759px) { [data-orientation="landscape"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px), 190px); } }
+@media (max-width: 480px) { .coach-bar .icon { display: none; } } /* state, clock and three named buttons in one line */
+
+.coach-more { display: grid; gap: 8px; }
 .coach-nudges { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .coach-nudge { border: 1px solid var(--ts-border); border-left: 4px solid var(--ts-primary); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); padding: 9px 11px; display: grid; gap: 3px; }
 .coach-nudge[data-kind="caution"] { border-left-color: var(--ts-warning); }
@@ -41,5 +150,5 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 .coach-lines li { color: var(--ts-text); }
 .coach-lines .who { color: var(--ts-text-muted); font: 600 11.5px/1 var(--ts-font-mono); margin-right: 6px; }
 .coach-note { white-space: pre-wrap; font: 13.5px/1.5 var(--ts-font-sans); background: var(--ts-surface); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); padding: 10px 12px; margin: 0; }
-.coach-err { color: var(--ts-danger); margin: 0; }
+.coach-err { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ts-danger); margin: 0; font-size: 14px; }
 .coach-empty { color: var(--ts-text-muted); font-size: 13px; margin: 0; }

@@ -5,6 +5,8 @@
 // address to type), the paired Macs (last seen, Revoke), the recent sessions (open one: the de-identified transcript,
 // the nudges, the note draft) and how long sessions are kept. The second card: the context packs (MC2: a read-only list;
 // they are made in the chat).
+import { popupSize } from '../../coach/cardslib.js';
+import { enginePicker } from '../../coach/engine.js';
 import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
@@ -19,7 +21,12 @@ let V = null; // the last GET /api/one/coach
 /** NAT-MEETPACK1: the coach's window: the desktop app's own (tray-sized, on top), else a pop-up of this Kriya's /coach. */
 export function openCoach() {
   if (window.kriyaDesktop?.openCoach) return void window.kriyaDesktop.openCoach();
-  window.open('/coach', 'kriya-meeting-coach', 'popup,width=420,height=760');
+  let shape = 'portrait'; // as the window was left (web/coach/coach.js)
+  try {
+    shape = JSON.parse(localStorage.getItem('kriya.coach.v1') || '{}').orientation;
+  } catch {}
+  const { width, height } = popupSize(shape);
+  window.open('/coach', 'kriya-meeting-coach', `popup,width=${width},height=${height}`);
 }
 
 export function coachCard() {
@@ -28,6 +35,10 @@ export function coachCard() {
   let shown = '';
   let open = null; // the session opened below the list: {id, data}
   let olderOpen = false; // NAT-MEETPACK1: "Older Mac app" opened by the user (kept across redraws)
+
+  // MEET-CARDS1: the model that answers in meetings (one control, kept across redraws: a pick is never lost).
+  const $engine = enginePicker({ api, onChange: () => say($m, 'Saved. Meetings that start from now on use it.', 'ok') });
+  $engine.load().catch(() => {}); // an older server has no such choice: the control stays hidden
 
   const refresh = async (force = false) => {
     const v = await api('/api/one/coach');
@@ -149,8 +160,9 @@ export function coachCard() {
       v.devices.length ? h('ul', { class: 'list' }, v.devices.map(deviceRow)) : h('p', { class: 'muted small' }, 'No Mac paired.'));
     $card.replaceChildren(
       h('h2', {}, 'Meeting Coach'),
-      h('p', { class: 'muted small' }, 'A coach beside you in any meeting (a sales pitch, a client meeting, an interview, a negotiation, a therapy session). Its window listens with Kriya’s speech-to-text and, every 1, 2 or 5 minutes or at once when you press Suggest now, a coach worker here answers with up to three short nudges: what to ask or say, and which talking point or technique to use. Nothing to pair or set up: pick a context pack and start. In the desktop app it is also in the tray menu.'),
+      h('p', { class: 'muted small' }, 'A coach beside you in any meeting (a sales pitch, a client meeting, an interview, a negotiation, a therapy session). Its window listens with Kriya’s speech-to-text and keeps three or four cards up to date: what to ask next, terms explained, what to be careful about, or whatever you want them to show. Nothing to pair or set up: pick a context pack and start. In the desktop app it is also in the tray menu.'),
       h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', 'data-act': 'open-coach', onclick: openCoach }, 'Open the Meeting Coach'), v.local?.live ? h('span', { class: 'pill ok' }, 'in a session') : null),
+      $engine,
       older,
       h('h3', {}, 'Sessions'),
       v.sessions.length ? h('ul', { class: 'list' }, v.sessions.slice(0, 10).map((s) => [sessionRow(s), open?.id === s.id ? h('li', { class: 'coach-open' }, sessionView(open.data)) : null])) : h('p', { class: 'muted small' }, 'No sessions yet. They also show in the Workers list while they run, as “Meeting Coach”.'),

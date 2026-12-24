@@ -69,7 +69,7 @@ describe('MEET-CARDS1 the layout', () => {
     l.cards[0].instruction = 'What Ravi needs';
     l.cards[0].title = 'Ravi';
     l.cards[0].sources = [{ type: 'file', path: '/home/me/Ravi.md' }];
-    const out = c.hideInLayout(l, cl.tagMap(['Ravi']), cl.deidentify);
+    const out = c.eachText(l, (s: string) => cl.deidentify(s, cl.tagMap(['Ravi'])));
     assert.equal(out.cards[0].instruction, 'What [Person A] needs');
     assert.equal(out.cards[0].title, '[Person A]');
     assert.equal(out.cards[0].sources[0].path, '/home/me/Ravi.md');

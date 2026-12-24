@@ -1,8 +1,8 @@
-// MEET-CARDS1 · the Meeting Coach's cards, without a DOM (node --test runs it: test/coachcards.test.ts).
+// MEET-CARDS1 · the Meeting Coach's cards, without a DOM (node --test runs it: test/coachwindow.test.ts).
 //   ICONS / iconFor                    the icon names both sides know, and the icons.js icon each is drawn with
 //   defaultLayout / cleanLayout        the built-in cards; any layout brought within the contract's limits
 //   moveCard / setCount / checkLayout  what the editor does to a draft, and what is still missing in it
-//   hideInLayout / changedCards        what is sent (names as tags); which cards start again after an edit
+//   eachText / changedCards            what is sent (names as tags); which cards start again after an edit
 //   applyCards                         a `cards` message on the cards on screen
 //   ageText / popupSize / baseName     small words and sizes
 // The layout and the messages: docs/kriya-one/MEETING-COACH.md.
@@ -37,11 +37,12 @@ export const EVERY = [
   { value: 10, label: '10 min' },
 ];
 
+// Word for word the server's (server/coachlayouts.ts), whose list wins when it answers.
 const BUILT_IN = [
-  { id: 'c1', title: 'Say or ask next', icon: 'chat', instruction: 'The next question to ask or point to make, from my context pack and what was just said.', every: 'update', sources: [{ type: 'pack' }] },
-  { id: 'c2', title: 'Terms explained', icon: 'book', instruction: 'Any new term, name or short form that comes up, with a one-line definition. Say “not sure” rather than guess.', every: 'update', sources: [{ type: 'pack' }] },
-  { id: 'c3', title: 'Be careful', icon: 'shield', instruction: 'Things to be careful about and not talk about, from what my context pack says to avoid.', every: 'update', sources: [{ type: 'pack' }] },
-  { id: 'c4', title: 'Facts and follow-ups', icon: 'list', instruction: 'Facts, numbers and promises made in this meeting, and who made them.', every: 'update', sources: [] },
+  { id: 'c1', title: 'Say or ask next', icon: 'chat', instruction: 'The best next question to ask or point to make now, from the context pack.', every: 'update', sources: [{ type: 'pack' }] },
+  { id: 'c2', title: 'Terms explained', icon: 'book', instruction: 'Each new term, name of a method or abbreviation used in the meeting, with a one-line plain definition. Say "not sure" rather than inventing one.', every: 'update', sources: [] },
+  { id: 'c3', title: 'Be careful', icon: 'shield', instruction: 'What to be careful about or not talk about now, from the context pack\'s things to avoid.', every: 'update', sources: [{ type: 'pack' }] },
+  { id: 'c4', title: 'Facts and follow-ups', icon: 'list', instruction: 'Facts, numbers and dates said in the meeting, and promises made: who does what, by when.', every: 'update', sources: [] },
 ];
 
 /** Tappable examples for "What should this card show?"; `needs`: the kind of source it is made for. */
@@ -117,8 +118,8 @@ export function checkLayout(layout) {
   return out;
 }
 
-/** The layout as it is sent: listed names as tags in the titles and instructions. Paths must stay as they are. */
-export const hideInLayout = (layout, map, deidentify) => ({ ...layout, cards: layout.cards.map((c) => ({ ...c, title: deidentify(c.title, map), instruction: deidentify(c.instruction, map) })) });
+/** A layout with fn on its titles and instructions: listed names as tags when it is sent, back when it comes. Paths stay. */
+export const eachText = (layout, fn) => ({ ...layout, cards: layout.cards.map((c) => ({ ...c, title: fn(c.title), instruction: fn(c.instruction) })) });
 
 /** The ids whose content no longer answers what the card asks for (a move, an icon or a pace change nothing). */
 export function changedCards(before, after) {
