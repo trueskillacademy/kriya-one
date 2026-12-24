@@ -12,13 +12,13 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { browserLabel } from './browserfind.mjs';
 
 export const FAIL_RETRY_MS = 10 * 60_000;
 /** The longest an install may take (a slow line: ~300 MB: Chromium and its headless shell). */
 export const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const STALE_MS = INSTALL_TIMEOUT_MS + 60_000;
-const LINUX_DEPS = 'its system libraries are missing: run `sudo npx playwright-core install-deps chromium`, or install Google Chrome or Chromium';
 
 export const statusFile = (stateDir) => path.join(stateDir, 'browser-install.json');
 
@@ -101,6 +101,34 @@ export async function verifyBrowser(exe, platform = process.platform) {
   });
 }
 
+/** What Playwright says this Linux lacks for Chromium (it asks apt, changes nothing); rejects without apt or on a Linux it does not know. */
+const depsDryRun = () => new Promise((resolve, reject) => {
+  const nodeModules = process.env.UPA_NODE_MODULES || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules');
+  execFile(process.execPath, [path.join(nodeModules, 'playwright-core', 'cli.js'), 'install-deps', 'chromium', '--dry-run'], { encoding: 'utf8', timeout: 20_000 }, (e, out, stderr) =>
+    (/^Missing system dependencies/m.test(out) ? resolve(out) : reject(e ?? new Error(String(stderr || 'nothing missing')))));
+});
+
+/**
+ * Why a browser does not start, from its error: are system libraries missing (Linux only), and the Terminal command that
+ * installs them (null where there is no apt). A plain apt-get line: Kriya's own Node brings no npx, least of all under sudo.
+ */
+export async function libraryFix(why, { platform = process.platform, dryRun = depsDryRun } = {}) {
+  if (platform !== 'linux' || !/shared librar|shared object/i.test(String(why ?? ''))) return { missingLibs: false, fixCmd: null };
+  const out = await dryRun().catch(() => '');
+  const libs = String(out).split('\n').map((l) => l.trim()).filter((l) => /^lib[a-z0-9.+-]+$/.test(l));
+  return { missingLibs: true, fixCmd: libs.length ? `sudo apt-get install -y --no-install-recommends ${libs.join(' ')}` : null };
+}
+
+/** The state of a browser that does not start: a short reason, the technical error beside it, and the command that fixes it, if any. */
+export async function startFailure(why, how, fix = libraryFix) {
+  const f = await fix(why ?? '');
+  return {
+    why: f.missingLibs ? `${how} but can’t start: some system libraries are missing on this computer.${f.fixCmd ? '' : ' Install Google Chrome or Chromium with this computer’s own package manager: that brings them.'}` : `${how} but does not start.`,
+    detail: String(why || 'no reason given').slice(0, 300),
+    fixCmd: f.fixCmd,
+  };
+}
+
 const inFlight = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -109,9 +137,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *   find()            → { path, kind, name } | null (lib/browserfind.mjs findBrowser)
  *   install({ log })  → resolves when the installer succeeded, rejects with why
  *   verify(exe)       → { ok, why? }
+ *   fix(why)          → { missingLibs, fixCmd } (libraryFix)
  *   force             Retry: even within FAIL_RETRY_MS of a failure
  */
-export function ensureBrowserInstalled({ stateDir, find, install, verify = async () => ({ ok: true }), force = false, now = Date.now, log = () => {}, alive = pidAlive, pollMs = 2000, waitMs = INSTALL_TIMEOUT_MS }) {
+export function ensureBrowserInstalled({ stateDir, find, install, verify = async () => ({ ok: true }), fix = libraryFix, force = false, now = Date.now, log = () => {}, alive = pidAlive, pollMs = 2000, waitMs = INSTALL_TIMEOUT_MS }) {
   const key = path.resolve(stateDir);
   if (inFlight.has(key)) return inFlight.get(key);
   const run = (async () => {
@@ -121,8 +150,7 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
     if (have) {
       const v = await verify(have.path);
       if (v.ok) return { ...ready(have, false), installed: false };
-      const why = `${browserLabel(have)} is installed but does not start (${v.why}): ${LINUX_DEPS}`;
-      return { ...writeStatus(stateDir, { state: 'failed', browser: have, why, at: now() }), installed: false };
+      return { ...writeStatus(stateDir, { state: 'failed', browser: have, ...(await startFailure(v.why, `${browserLabel(have)} is there`, fix)), at: now() }), installed: false };
     }
     // Another process installs right now: wait for it.
     if (prev?.state === 'installing' && prev.pid !== process.pid && alive(prev.pid) && now() - (prev.at ?? 0) < STALE_MS) {
@@ -146,6 +174,7 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
     writeStatus(stateDir, { state: 'installing', pid: process.pid, at: now() });
     let why;
     let failedBrowser;
+    let more = {};
     try {
       await install({ log });
       const b = find();
@@ -154,12 +183,12 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
         const v = await verify(b.path);
         if (v.ok) return { ...ready(b, true), installed: true };
         failedBrowser = b;
-        why = `Kriya’s own Chromium was downloaded but does not start (${v.why}): ${LINUX_DEPS}`;
+        ({ why, ...more } = await startFailure(v.why, 'Kriya’s own Chromium was downloaded', fix));
       }
     } catch (e) {
       why = String(e?.message || e).slice(0, 400);
     }
-    return { ...writeStatus(stateDir, { state: 'failed', ...(failedBrowser ? { browser: failedBrowser } : {}), why, at: now() }), installed: false };
+    return { ...writeStatus(stateDir, { state: 'failed', ...(failedBrowser ? { browser: failedBrowser } : {}), why, ...more, at: now() }), installed: false };
   })().finally(() => inFlight.delete(key));
   inFlight.set(key, run);
   return run;
@@ -178,5 +207,5 @@ export async function browserOrInstall({ find, install }) {
     return { exe: r.browser.path, note: r.installed ? ' [no browser was found on this computer: Kriya installed its own Chromium for the web browser (once)]' : '' };
   }
   if (r.state === 'installing') throw new Error('no browser on this computer yet: Kriya is installing its own Chromium. Try again in a minute.');
-  throw new Error(`no browser on this computer, and Kriya could not install its own Chromium: ${r.why || 'unknown error'}. Install Google Chrome, Edge or Brave, or retry in Setup.`);
+  throw new Error(`no browser on this computer, and Kriya could not install its own Chromium: ${[r.why || 'unknown error', r.detail, r.fixCmd && `Run: ${r.fixCmd}`].filter(Boolean).join(' ')} Install Google Chrome, Edge or Brave, or retry in Setup.`);
 }

@@ -52,5 +52,5 @@ const log = (l) => {
 };
 const r = await ensureBrowserInstalled({ stateDir, find, install: ({ log: l }) => runInstaller({ ...cmd, log: l }), verify: (exe) => verifyBrowser(exe), force: has('--force'), log });
 if (r.state === 'ready') say(`ready — ${browserLabel(r.browser)} — ${r.browser.path}`);
-else say(`not installed — ${r.why} — Retry in Kriya's Setup, or run this again (it does not stop the install)`);
+else say(`not installed — ${r.why}${r.detail ? ` (${r.detail})` : ''}${r.fixCmd ? ` — run this, then retry: ${r.fixCmd}` : ''} — Retry in Kriya's Setup, or run this again (it does not stop the install)`);
 process.exit(r.state === 'ready' || !has('--strict') ? 0 : 1);

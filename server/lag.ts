@@ -25,7 +25,9 @@ const ms = (ns: number) => Math.round((ns / 1e6) * 10) / 10;
 
 /**
  * Compute timer lateness using a monotonic clock so system sleep or wall-clock jumps
- * do not masquerade as event-loop stalls.
+ * do not masquerade as event-loop stalls. On macOS and Windows Node's monotonic clock counts sleep too; there the
+ * loop's own busy time (`activeMs`, performance.eventLoopUtilization) tells them apart: asleep it was idle, in a block
+ * it was busy. What it was busy with after waking is still counted.
  */
 export function sampleLag(
   nowMono: number,
@@ -33,13 +35,15 @@ export function sampleLag(
   prevMono: number,
   prevWall: number,
   intervalMs = 1000,
+  activeMs?: number,
 ): { late: number; slept: boolean } {
   const monoDelta = Math.max(0, nowMono - prevMono);
   const wallDelta = nowWall - prevWall;
-  if (wallDelta - monoDelta > SLEEP_SKEW_MS) {
-    return { late: 0, slept: true };
-  }
-  return { late: Math.max(0, monoDelta - intervalMs), slept: false };
+  const late = Math.max(0, monoDelta - intervalMs);
+  const busy = Math.max(0, (activeMs ?? 0) - intervalMs);
+  const idleSleep = activeMs !== undefined && monoDelta - activeMs > intervalMs + SLEEP_SKEW_MS;
+  if (idleSleep || wallDelta - monoDelta > SLEEP_SKEW_MS) return { late: Math.min(late, busy), slept: true };
+  return { late, slept: false };
 }
 
 export type WatchdogAction =
@@ -132,17 +136,18 @@ export function createHeartbeatWatchdog(opts: {
 function sample() {
   const nowMono = performance.now();
   const nowWall = Date.now();
-  const { late, slept } = sampleLag(nowMono, nowWall, lastMono, lastWall, 1000);
+  const e = performance.eventLoopUtilization(elu);
+  const { late, slept } = sampleLag(nowMono, nowWall, lastMono, lastWall, 1000, e.active);
   lastMono = nowMono;
   lastWall = nowWall;
-  if (slept) {
+  if (slept && !late) {
     h.reset();
     elu = performance.eventLoopUtilization();
     return;
   }
-  const s: Sec = { at: nowWall, p99: Math.max(ms(h.percentile(99)), late), max: Math.max(ms(h.max), late) };
+  // After sleep the histogram holds the sleep itself: only the busy time counts.
+  const s: Sec = slept ? { at: nowWall, p99: late, max: late } : { at: nowWall, p99: Math.max(ms(h.percentile(99)), late), max: Math.max(ms(h.max), late) };
   h.reset();
-  const e = performance.eventLoopUtilization(elu);
   elu = performance.eventLoopUtilization();
   util = Math.round(e.utilization * 1000) / 1000;
   secs.push(s);

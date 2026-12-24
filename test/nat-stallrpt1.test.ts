@@ -59,6 +59,18 @@ test('NAT-STALLRPT1(b): lag monitor ignores a simulated 1-hour sleep and still r
   assert.equal(blockRes.late, 1500, 'real block must report 1500 ms late');
 });
 
+test('NAT-STALLRPT1(b): the server’s own lag monitor ignores sleep where Node’s clock counts it too (macOS, Windows)', async () => {
+  const { sampleLag } = await import('../server/lag.ts');
+  // Both clocks jump an hour; the event loop was idle (waiting for its timer), not busy.
+  assert.deepEqual(sampleLag(3_601_000, 1_000_000 + 3_600_000, 1000, 1_000_000, 1000, 3), { late: 0, slept: true });
+  // A real block: the loop was busy all the time it was late.
+  assert.deepEqual(sampleLag(9000, 1_008_000, 1000, 1_000_000, 1000, 7990), { late: 7000, slept: false });
+  // Woke up, and then really blocked for 4 s: the block is kept, the hour is not.
+  assert.deepEqual(sampleLag(3_605_000, 1_000_000 + 3_604_000, 1000, 1_000_000, 1000, 4000), { late: 3000, slept: true });
+  // The same with a clock that stops in sleep (Linux).
+  assert.deepEqual(sampleLag(5000, 1_000_000 + 3_604_000, 1000, 1_000_000, 1000, 4000), { late: 3000, slept: true });
+});
+
 test('NAT-STALLRPT1(b): heartbeat watchdog ignores simulated 1-hour sleep (macOS/Linux & Windows) and still reports real stalls', async () => {
   const lag = await import('../server/lag.ts');
   assert.equal(typeof (lag as any).createHeartbeatWatchdog, 'function', 'createHeartbeatWatchdog must be exported');

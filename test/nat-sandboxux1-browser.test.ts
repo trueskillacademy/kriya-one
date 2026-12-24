@@ -3,7 +3,7 @@
 // 2) "Still blocked" appears once (not 3 times).
 // 3) No false "Kriya One restarted" banner when backend did not restart (same BOOT_ID or stale note);
 //    shown after a true restart, and position: fixed so <main id="app"> never shifts.
-// 4) Broken Chromium (missing libs) shows "Browser: cannot start" + install-deps fix command in Setup (light + dark).
+// 4) Broken Chromium (missing libs) shows "Browser: cannot start" + the command that installs them in Setup (light + dark).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -123,13 +123,13 @@ async function shot(page: Page, name: string) {
 }
 
 test('NAT-SANDBOXUX1 + NAT-BRHEALTH1: sandbox ok confirmation, browser install-deps card, no false restarted banner, true restart banner non-shifting', { skip, timeout: 180_000 }, async () => {
-  // Seed a failed browser-install.json with missing system libraries so Setup shows the install-deps card.
+  // Seed a failed browser-install.json with missing system libraries so Setup shows its card.
   fs.mkdirSync(BROWSER_STATE, { recursive: true });
   fs.writeFileSync(
     path.join(BROWSER_STATE, 'browser-install.json'),
     JSON.stringify({
       state: 'failed',
-      why: 'Kriya’s own Chromium was downloaded but does not start (error while loading shared libraries: libnss3.so): its system libraries are missing: run `sudo npx playwright-core install-deps chromium`, or install Google Chrome or Chromium',
+      why: 'Kriya’s own Chromium was downloaded but does not start (error while loading shared libraries: libnss3.so): its system libraries are missing: run `sudo npx playwright-core install-deps chromium`, or install Google Chrome or Chromium', // as 0.5.8 wrote it
       at: Date.now(),
     }),
   );
@@ -149,12 +149,19 @@ test('NAT-SANDBOXUX1 + NAT-BRHEALTH1: sandbox ok confirmation, browser install-d
   await p.click('button[type="submit"]');
   await p.waitForSelector('[data-sandbox-step="userns-restricted"]');
 
-  // NAT-BRHEALTH1: verify /healthz reports failed (not ready) and Setup shows install-deps card (light)
+  // NAT-BRHEALTH1: verify /healthz reports failed (not ready) and Setup shows its card (light)
   await p.waitForSelector('[data-browser-step="failed"]');
   const hz1 = await fetch(`${base}/healthz`).then((r) => r.json());
   assert.equal(hz1.browser.state, 'failed', '/healthz must report browser.state failed when libraries are missing');
   assert.match((await p.textContent('[data-browser-step="failed"]')) || '', /Browser: cannot start/);
-  assert.match((await p.textContent('[data-browser-fix-cmd]')) || '', /sudo npx playwright-core install-deps chromium/);
+  // The start check runs in the background: its reason, the error and the command are there at the next look.
+  await p.waitForTimeout(3500);
+  await p.reload({ waitUntil: 'networkidle' });
+  await p.waitForSelector('[data-browser-found]');
+  const card = (await p.textContent('[data-browser-step="failed"]')) || '';
+  assert.doesNotMatch(card, /npx/);
+  assert.match(card, /libraries are missing/);
+  if (fs.existsSync('/usr/bin/apt-get') && (await p.$('[data-browser-fix-cmd]'))) assert.match((await p.textContent('[data-browser-fix-cmd]')) || '', /^sudo apt-get install -y --no-install-recommends lib/);
   await shot(p, 'setup-browser-deps-light');
 
   // NAT-SANDBOXUX1: "Still blocked" appears once on failed Check again
@@ -221,6 +228,20 @@ test('NAT-SANDBOXUX1 + NAT-BRHEALTH1: sandbox ok confirmation, browser install-d
   await p.reload({ waitUntil: 'networkidle' });
   assert.equal(await p.locator('[data-renewed]').count(), 0, 'stale renew note (>60s) must not show restarted banner');
 
+  // A page open for longer than its key lives (a day): the server did not restart, so it is not blamed; but the change
+  // was not saved, and the page that loads again must say so.
+  await p.evaluate(() => sessionStorage.removeItem('kriya-one-renew-at'));
+  await p.route('**/api/one/guard/check', async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ status: 403, headers: { 'content-type': 'application/json', 'x-upa-boot': r.headers()['x-upa-boot'] ?? '' }, body: JSON.stringify({ code: 'panel-token', error: 'x' }) });
+  }, { times: 1 });
+  const again = p.waitForEvent('load');
+  await Promise.all([again, p.evaluate(() => import('/ui/one/core.js' as string).then((m) => m.api('/api/one/guard/check', {})).catch(() => {})).catch(() => {})]);
+  await p.waitForSelector('[data-renewed]', { timeout: 5000 });
+  const kept = (await p.textContent('[data-renewed]')) || '';
+  assert.match(kept, /not saved: make it again/);
+  assert.doesNotMatch(kept, /restarted/);
+
   // Measure <main id="app"> document top BEFORE a real restart
   await p.goto(`${base}/setup#settings/security/jail`, { waitUntil: 'networkidle' });
   const appTopBefore = await p.evaluate(() => Math.round(document.getElementById('app')!.getBoundingClientRect().top + window.scrollY));
@@ -249,7 +270,7 @@ test('NAT-SANDBOXUX1 + NAT-BRHEALTH1: sandbox ok confirmation, browser install-d
   await d.goto(`${base}/setup#settings/security/jail`, { waitUntil: 'networkidle' });
   await d.evaluate(() => {
     sessionStorage.setItem('kriya-one-renew-at', String(Date.now()));
-    sessionStorage.setItem('kriya-one-renew-note', 'Your last change was not saved: make it again.');
+    sessionStorage.setItem('kriya-one-renew-note', 'Kriya One restarted since this page was opened, so the page loaded again. Your last change was not saved: make it again.');
   });
   await d.reload({ waitUntil: 'networkidle' });
   await d.waitForSelector('[data-renewed]');

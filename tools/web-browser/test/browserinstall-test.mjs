@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { FAIL_RETRY_MS, browserOrInstall, ensureBrowserInstalled, installCommand, readStatus, statusFile } from '../lib/browserinstall.mjs';
+import { FAIL_RETRY_MS, browserOrInstall, ensureBrowserInstalled, installCommand, libraryFix, readStatus, statusFile } from '../lib/browserinstall.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wb-install-'));
 const KRIYA = { path: '/c/ms-playwright/chromium-1248/chrome-linux-arm64/chrome', kind: 'kriya', name: 'Chromium' };
@@ -103,10 +103,13 @@ test('installed but still nothing found, or the browser does not run: failed wit
 
   const dir2 = tmp();
   const m2 = machine();
-  const r2 = await ensureBrowserInstalled({ stateDir: dir2, find: m2.find, install: m2.install, verify: async () => ({ ok: false, why: 'error while loading shared libraries: libnss3.so' }) });
+  const libs = 'error while loading shared libraries: libnss3.so';
+  const fix = async (why) => ({ missingLibs: why === libs, fixCmd: 'sudo apt-get install -y --no-install-recommends libnss3' });
+  const r2 = await ensureBrowserInstalled({ stateDir: dir2, find: m2.find, install: m2.install, fix, verify: async () => ({ ok: false, why: libs }) });
   assert.equal(r2.state, 'failed');
-  assert.match(r2.why, /libnss3/);
-  assert.match(r2.why, /install-deps/);
+  assert.equal(r2.detail, libs);
+  assert.match(r2.why, /system libraries are missing/);
+  assert.match(r2.fixCmd, /apt-get install/);
 });
 
 test('another process installing (a live pid in the state): waits for it instead of a second download', async () => {
@@ -180,4 +183,15 @@ test('bin/ensure-browser.mjs prints plain ASCII (the Windows console of kriya-na
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the fix for missing libraries: a plain apt-get command, on Linux with apt only, with package names only', async () => {
+  const err = 'chrome: error while loading shared libraries: libnss3.so: cannot open shared object file: No such file or directory';
+  const dry = async () => 'Missing system dependencies (4):\n  fonts-unifont\n  libnss3\n  libglib2.0-0t64\n  lib;rm -rf x\n';
+  assert.deepEqual(await libraryFix(err, { platform: 'linux', dryRun: dry }), { missingLibs: true, fixCmd: 'sudo apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64' });
+  // no apt (or a Linux Playwright does not know): the libraries are named as the reason, no command that can't work
+  assert.deepEqual(await libraryFix(err, { platform: 'linux', dryRun: async () => { throw new Error('no apt-get'); } }), { missingLibs: true, fixCmd: null });
+  // another reason, or another system: nothing about libraries
+  assert.deepEqual(await libraryFix('spawn EACCES', { platform: 'linux', dryRun: dry }), { missingLibs: false, fixCmd: null });
+  assert.deepEqual(await libraryFix(err, { platform: 'darwin', dryRun: dry }), { missingLibs: false, fixCmd: null });
 });

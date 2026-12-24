@@ -6,7 +6,7 @@
 // tools/web-browser/lib/browserfind.mjs and browserinstall.mjs.
 import path from 'node:path';
 import { browserLabel, kriyaBrowserDir, profileBrowser, type FoundBrowser } from '../tools/web-browser/lib/browserfind.mjs';
-import { ensureBrowserInstalled, installCommand, readStatus, runInstaller, verifyBrowser, type BrowserInstallResult } from '../tools/web-browser/lib/browserinstall.mjs';
+import { ensureBrowserInstalled, installCommand, libraryFix, readStatus, runInstaller, startFailure, verifyBrowser, type BrowserInstallResult, type LibraryFix } from '../tools/web-browser/lib/browserinstall.mjs';
 import { paths } from './config.ts';
 
 export interface BrowserView {
@@ -17,6 +17,8 @@ export interface BrowserView {
   name: string | null;
   path: string | null;
   why: string | null;
+  /** The browser's own error when it does not start, or null. */
+  detail: string | null;
   /** Terminal command to fix missing system libraries when the browser binary cannot start, or null. */
   fixCmd: string | null;
   at: number | null;
@@ -29,13 +31,18 @@ export interface Deps {
   find: () => FoundBrowser | null;
   install: (o: { log: (l: string) => void }) => Promise<void>;
   verify: (exe: string) => Promise<{ ok: boolean; why?: string }>;
+  fix?: (why: string) => Promise<LibraryFix>;
 }
 
 export const PROBE_TTL_MS = 60_000;
-const INSTALL_DEPS_CMD = 'sudo npx playwright-core install-deps chromium';
 
-const extractFixCmd = (why: string | null | undefined): string | null =>
-  why && /install-deps|shared libraries|system libraries/i.test(why) ? INSTALL_DEPS_CMD : null;
+type Failure = { why: string; detail: string | null; fixCmd: string | null };
+/** A failed state as saved; a reason 0.5.8 wrote loses the command in it (there is no npx under sudo): the check says it anew. */
+const savedFailure = (s: ReturnType<typeof readStatus>): Failure => ({
+  why: (s?.why ?? 'the install failed').replace(/: its system libraries are missing: run `[^`]*`.*$/s, '.'),
+  detail: s?.detail ?? null,
+  fixCmd: s?.fixCmd ?? null,
+});
 
 const probeKey = (stateDir: string, exePath: string) => `${path.resolve(stateDir)}::${exePath}`;
 
@@ -48,12 +55,13 @@ export const defaultDeps = (): Deps => {
     find: () => profileBrowser(stateDir, { env: toolEnv() }),
     install: ({ log }) => runInstaller({ ...installCommand({ nodeModules: path.join(paths.appRoot, 'node_modules') }), log }),
     verify: (exe) => verifyBrowser(exe),
+    fix: (why) => libraryFix(why),
   };
 };
 
 let running: Promise<BrowserInstallResult> | null = null;
 let cache: { at: number; view: BrowserView } | null = null;
-const probeCache = new Map<string, { ok: boolean; why?: string; at: number }>();
+const probeCache = new Map<string, { ok: boolean; at: number } & Partial<Failure>>();
 const probeInFlight = new Map<string, Promise<{ ok: boolean; why?: string }>>();
 
 export function _resetBrowserCaches(): void {
@@ -71,11 +79,8 @@ export async function probeBrowser(deps: Deps = defaultDeps(), now = Date.now())
   if (existing) return existing;
   const p = Promise.resolve()
     .then(() => deps.verify(b.path))
-    .then((res) => {
-      const why = res.ok
-        ? undefined
-        : `${browserLabel(b)} is installed but does not start (${res.why || 'launch failed'}): its system libraries are missing: run \`${INSTALL_DEPS_CMD}\`, or install Google Chrome or Chromium`;
-      const entry = { ok: res.ok, why, at: now };
+    .then(async (res) => {
+      const entry = { ok: res.ok, at: now, ...(res.ok ? {} : await startFailure(res.why, `${browserLabel(b)} is there`, deps.fix)) };
       probeCache.set(key, entry);
       cache = null;
       return { ok: entry.ok, why: entry.why };
@@ -92,7 +97,7 @@ export function browserView(deps: Deps = defaultDeps(), now = Date.now()): Brows
   const dir = kriyaBrowserDir(toolEnv());
   let view: BrowserView;
   if (running || s?.state === 'installing') {
-    view = { state: 'installing', label: 'none', kind: null, name: null, path: null, why: 'Kriya is installing its own Chromium', fixCmd: null, at: s?.at ?? null, dir };
+    view = { state: 'installing', label: 'none', kind: null, name: null, path: null, why: 'Kriya is installing its own Chromium', detail: null, fixCmd: null, at: s?.at ?? null, dir };
   } else if (b) {
     const key = probeKey(deps.stateDir, b.path);
     const probed = probeCache.get(key);
@@ -100,21 +105,18 @@ export function browserView(deps: Deps = defaultDeps(), now = Date.now()): Brows
     if (!fresh && !probeInFlight.has(key)) void probeBrowser(deps, now).catch(() => {});
     const failedStatusForThis = s?.state === 'failed' && (!s.browser?.path || s.browser.path === b.path || b.kind === 'kriya');
     if (probed && !probed.ok) {
-      const why = probed.why || 'the browser cannot start';
-      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, why, fixCmd: extractFixCmd(why), at: probed.at, dir };
+      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, why: probed.why || 'the browser can’t start', detail: probed.detail ?? null, fixCmd: probed.fixCmd ?? null, at: probed.at, dir };
     } else if (probed && probed.ok) {
-      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, fixCmd: null, at: s?.at ?? probed.at, dir };
+      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, detail: null, fixCmd: null, at: s?.at ?? probed.at, dir };
     } else if (failedStatusForThis) {
-      const why = s.why ?? 'the install failed';
-      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, why, fixCmd: extractFixCmd(why), at: s.at ?? null, dir };
+      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, ...savedFailure(s), at: s.at ?? null, dir };
     } else {
-      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, fixCmd: null, at: s?.at ?? null, dir };
+      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, detail: null, fixCmd: null, at: s?.at ?? null, dir };
     }
   } else if (s?.state === 'failed') {
-    const why = s.why ?? 'the install failed';
-    view = { state: 'failed', label: 'none', kind: null, name: null, path: null, why, fixCmd: extractFixCmd(why), at: s.at ?? null, dir };
+    view = { state: 'failed', label: 'none', kind: null, name: null, path: null, ...savedFailure(s), at: s.at ?? null, dir };
   } else {
-    view = { state: 'missing', label: 'none', kind: null, name: null, path: null, why: 'no Chrome, Chromium, Edge or Brave on this computer, and Kriya’s own Chromium is not installed yet', fixCmd: null, at: null, dir };
+    view = { state: 'missing', label: 'none', kind: null, name: null, path: null, why: 'no Chrome, Chromium, Edge or Brave on this computer, and Kriya’s own Chromium is not installed yet', detail: null, fixCmd: null, at: null, dir };
   }
   cache = { at: now, view };
   return view;
@@ -135,7 +137,7 @@ export function installBrowser({ force = false, deps = defaultDeps() }: { force?
       if (res.browser?.path) {
         const key = probeKey(deps.stateDir, res.browser.path);
         if (res.state === 'ready') probeCache.set(key, { ok: true, at: Date.now() });
-        else if (res.state === 'failed') probeCache.set(key, { ok: false, why: res.why, at: Date.now() });
+        else if (res.state === 'failed') probeCache.set(key, { ok: false, ...savedFailure(res), at: Date.now() });
       }
       return res;
     })

@@ -20,7 +20,7 @@ import { header, renderSettings } from './one/shell.js';
     const $n = h(
       'p',
       { class: 'note renewed', role: 'status', 'data-renewed': '' },
-      h('span', {}, `Kriya One restarted since this page was opened, so the page loaded again. ${note.trim()}`.trim()),
+      h('span', {}, note),
       h('button', { type: 'button', class: 'renewed-close', 'aria-label': 'Dismiss notice', onclick: () => $n.remove() }, '×'),
     );
     document.body.append($n);

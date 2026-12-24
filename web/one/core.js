@@ -64,11 +64,11 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
     if (!loop) location.href = '/login';
   }
   // The server no longer knows this page's token (it restarted, or the page is a day old): load the page again for a
-  // new one, once; only show the "restarted" banner if the server's boot ID actually changed.
+  // new one, once, and say that this change was not saved; "restarted" only if the server's boot ID actually changed.
   if (r.status === 403 && j.code === 'panel-token') {
     const serverBoot = r.headers.get('x-upa-boot') || '';
     const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
-    if (renewToken(restarted ? 'Your last change was not saved: make it again.' : '', restarted)) await new Promise(() => {});
+    if (renewToken(restarted, true)) await new Promise(() => {});
   }
   if (!r.ok) throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status });
   return j;
@@ -76,15 +76,18 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 
 // The panel token lives in the server's memory only (server/panelauth.ts): a restart (an upgrade, a new engine, the
 // firewall) forgets it while this page stays open (the installed app's window). The page then loads itself again,
-// a real navigation that gets a new token, and says why ONLY when the server actually restarted. Never twice within 20 s.
+// a real navigation that gets a new token, and says so when there is something to say: the server restarted, or a change
+// was lost (a page a day old, looked at again, just loads). Never twice within 20 s.
 const RENEW_AT = 'kriya-one-renew-at';
 const RENEW_NOTE = 'kriya-one-renew-note';
-function renewToken(note, restarted = false) {
+function renewToken(restarted, lostChange = false) {
+  const why = restarted ? 'Kriya One restarted since this page was opened, so the page loaded again.' : 'This page was open for a long time, so it loaded again.';
+  const note = [restarted || lostChange ? why : '', lostChange ? 'Your last change was not saved: make it again.' : ''].filter(Boolean).join(' ');
   if (!token) return false; // a framed page has no token by design: nothing to renew
   try {
     if (Date.now() - Number(sessionStorage.getItem(RENEW_AT) || 0) < 20_000) return false;
     sessionStorage.setItem(RENEW_AT, String(Date.now()));
-    if (restarted) sessionStorage.setItem(RENEW_NOTE, note || ' ');
+    if (note) sessionStorage.setItem(RENEW_NOTE, note);
     else sessionStorage.removeItem(RENEW_NOTE);
   } catch {
     return false;
@@ -116,7 +119,7 @@ async function checkToken() {
     if (r.ok && (await r.json()).panel === false) {
       const serverBoot = r.headers.get('x-upa-boot') || '';
       const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
-      renewToken('', restarted);
+      renewToken(restarted);
     }
   } catch {
     // the server is away: the next look asks again
