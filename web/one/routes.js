@@ -32,7 +32,7 @@ export const CARDS = {
   voicemodels: { title: 'Voice models', words: 'speech-to-text model text-to-speech model listening speaking asr tts voice language' },
   vocab: { title: 'Words to get right', words: 'vocabulary words recognise recognition names sounds like misheard spelling' },
   computersmap: { title: 'Your computers', words: 'computers map topology machines fleet online offline helpers busy' },
-  machines: { title: 'Computers & helpers', words: 'machines kriya host computer pc gpu join code host workers ask before guard sandbox folders home key files allow everything unguarded harnesses install engines update remove' },
+  machines: { title: 'Computers & helpers', words: 'machines kriya host computer pc gpu join code host workers ask before guard sandbox folders home key files allow everything unguarded harnesses install engines update remove desktop control beta accessibility agent-desktop' },
   https: { title: 'Open Kriya from other devices', words: 'other devices https phone another computer reach remote access only this computer tailscale certificate caddy domain cloudflare lets encrypt network lan trust',
     express: { title: 'Use Kriya on your phone', words: 'phone access mobile other devices turn on scan code' } },
   network: { title: 'Network', words: 'lan local network host machine ports firewall bridge host mode reach probe test ollama localhost disk cap space',

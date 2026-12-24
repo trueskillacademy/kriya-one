@@ -6,6 +6,7 @@
 // the steps are refused until they say to carry on. Every result is one short line.
 import fs from 'node:fs';
 import path from 'node:path';
+import { BetaDesktop } from './beta.mjs';
 import { askLine, commandKind, enterKind, outwardKind } from './guard.mjs';
 import { findByName, number, refNum } from './observe.mjs';
 import { locate as visionLocate } from './vision.mjs';
@@ -22,7 +23,7 @@ export class DesktopError extends Error {
 }
 
 // Answers, not failures: the agent tells the user or asks them.
-export const ANSWERS = new Set(['needs_approval', 'user_control', 'locked', 'password', 'portal_denied', 'disabled', 'no_window', 'not_started', 'no_session', 'pointer_miss', 'no_screen_size', 'no_web']);
+export const ANSWERS = new Set(['needs_approval', 'user_control', 'locked', 'password', 'portal_denied', 'disabled', 'no_window', 'not_started', 'no_session', 'pointer_miss', 'no_screen_size', 'no_web', 'locked_unknown', 'system_prompt', 'own_window', 'no_tree', 'web_page', 'not_in_beta', 'permission', 'no_app', 'no_field', 'ambiguous', 'refused']);
 
 const HOW = 'the user turns computer control on for that computer (Kriya One: Settings → Devices → Machines → Computer control; with the launchpad: `kriya-host desktop enable` on the PC)';
 const clip = (s, n = 200) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
@@ -48,7 +49,7 @@ export function desktopOsCapability(platform = process.platform, env = process.e
     localSupported: false,
     platform,
     desktop: osLabel,
-    message: `Local desktop control requires Linux GNOME (Wayland/AT-SPI); not supported natively on ${osLabel}. Join a Linux GNOME machine via Kriya Host or use web-browser for browser tasks.`,
+    message: `Kriya on this ${osLabel} computer can control it with Desktop control (Beta): Settings → Devices → Machines. A Linux GNOME computer can also be joined via Kriya Host. Web pages: use web-browser.`,
   };
 }
 
@@ -64,6 +65,8 @@ export class Desktop {
     this.listAt = 0;
     this.last = new Map(); // machine → {refs, window, at}
     this.shot = new Map(); // machine → {scale, file, at}
+    // Computers driven through agent-desktop (Beta): the rules and the element numbers are on the server.
+    this.beta = new BetaDesktop({ link: (m, op, args) => this.step(m, op, args), wrap: (source, text) => this.wrap(source, text), fail: (code, msg) => new DesktopError(code, msg) });
     this.web = new Map(); // machine → Kriya's Chrome's last page list {tab, gen, rows, url, title}
   }
 
@@ -106,11 +109,17 @@ export class Desktop {
     return m;
   }
 
-  /** One step on the machine; an answer with ok:false becomes a DesktopError with its code. */
-  async call(m, op, args = {}) {
+  /** One step, timed; the answer as it came. */
+  async step(m, op, args = {}) {
     const t0 = Date.now();
     const r = await this.upa('desktop_link', { action: 'call', machine: m.id, op, args });
     this.logStep(op, Date.now() - t0, r);
+    return r;
+  }
+
+  /** One step on the machine; an answer with ok:false becomes a DesktopError with its code. */
+  async call(m, op, args = {}) {
+    const r = await this.step(m, op, args);
     if (r?.ok === false) {
       if (r.code === 'needs_approval') {
         const [kind, what] = String(r.error ?? '').split('|');
@@ -135,6 +144,7 @@ export class Desktop {
 
   async read({ query, max_chars, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.read(m, { query, max_chars });
     const r = await this.call(m, 'read', { max: 600 });
     const o = number(r, { maxChars: max_chars ?? 3000, query: query ?? null, coords: r.coords });
     this.last.set(m.id, { refs: o.refs, window: o.window, at: this.now() });
@@ -199,6 +209,7 @@ export class Desktop {
 
   async click({ target, x, y, what, button, clicks, approval_id, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.click(m, { target, x, y, what, button, clicks, approval_id });
     if (target != null && target !== '') {
       const wel = webNum(target) != null ? this.webRef(m, target) : null;
       if (wel) return this.webClick(m, wel, { clicks, approval_id });
@@ -268,6 +279,7 @@ export class Desktop {
   // a document gets it at its caret (S1, 0.4.7). r.mode says which happened.
   async type({ text, into, replace, enter, approval_id, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.type(m, { text, into, replace, enter, approval_id });
     if (typeof text !== 'string' || !text) throw new DesktopError('bad_args', 'text');
     const w = this.web.get(m.id);
     const wel = into ? (webNum(into) != null || !this.ref(m, into) ? this.webRef(m, into) : null) : null;
@@ -305,6 +317,7 @@ export class Desktop {
 
   async key({ keys, approval_id, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.key(m, { keys, approval_id });
     const kind = enterKind(keys, this.last.get(m.id)?.window);
     const approved = kind ? await this.approve(kind, `pressing ${keys}`, approval_id, m) : undefined;
     const r = await this.call(m, 'key', { keys, ...(approved ? { approved } : {}) });
@@ -313,12 +326,14 @@ export class Desktop {
 
   async scroll({ dy, dx, x, y, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.scroll(m, { dy, dx });
     const r = await this.call(m, 'scroll', { ...(dy != null ? { dy } : {}), ...(dx != null ? { dx } : {}), ...(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}) });
     return `scrolled ${r.dy ? `${Math.abs(r.dy)} steps ${r.dy > 0 ? 'down' : 'up'}` : ''}${r.dx ? ` ${Math.abs(r.dx)} steps ${r.dx > 0 ? 'right' : 'left'}` : ''} via ${r.via}.`;
   }
 
   async open({ app, url, new: fresh, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.open(m, { app, url });
     const r = await this.call(m, 'open', { app, ...(url ? { url } : {}), ...(fresh ? { new: true } : {}) });
     const web = r.web ? " (Kriya's own Chrome: desktop_read numbers its page [wN] for exact clicks)" : '';
     if (r.already) return `${r.opened} is already open${r.window ? ` (“${clip(r.window, 60)}”)` : ''}${url && r.web ? `: ${clip(url, 80)} opened in a new tab` : ': not started again'}${web}. → desktop_focus({name: "${clip(r.opened, 40)}"}) to bring it to the front, then desktop_read`;
@@ -327,6 +342,7 @@ export class Desktop {
 
   async webGoto({ url, new_tab, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') throw new DesktopError('web_page', "web pages open in Kriya's browser tool (web-browser), not here");
     const r = await this.call(m, 'web_goto', { url, ...(new_tab ? { new_tab: true } : {}) });
     this.web.delete(m.id);
     return `${new_tab ? 'opened in a new tab' : 'went to'} ${clip(r.url, 100)} in Kriya's Chrome. → desktop_read`;
@@ -334,6 +350,7 @@ export class Desktop {
 
   async windows({ machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.windows(m);
     const r = await this.call(m, 'windows', {});
     const ws = (r.windows ?? []).map((w) => `${w.active ? '▶ ' : '  '}${w.app}${w.title && w.title !== w.app ? ` — ${w.title}` : ''}`);
     return this.wrap(`${m.label}'s window list`, ws.length ? `${ws.length} windows on ${m.label} (▶ in front):\n${ws.join('\n')}` : `no windows with an accessibility tree on ${m.label}`);
@@ -341,6 +358,7 @@ export class Desktop {
 
   async focus({ name, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') return this.beta.focus(m, { name });
     await this.call(m, 'focus', { name });
     this.last.delete(m.id);
     return `switched to “${clip(name, 40)}” (the overview's search). → desktop_read`;
@@ -348,6 +366,7 @@ export class Desktop {
 
   async screenshot({ full, machine } = {}) {
     const m = await this.machine(machine);
+    if (m.driver === 'agent-desktop') throw new DesktopError('not_in_beta', 'screenshots are not part of desktop control (Beta) on this computer: use desktop_read');
     const r = await this.call(m, 'screenshot', full ? { full: true } : {});
     const ext = r.mime === 'image/png' ? 'png' : 'jpg';
     fs.mkdirSync(this.state, { recursive: true });
@@ -369,6 +388,10 @@ export class Desktop {
       let extra = '';
       if (d.enabled && d.online && (!machine || d.id === machine || d.label === machine)) {
         const r = await this.upa('desktop_link', { action: 'call', machine: d.id, op: 'status', args: {} }).catch(() => null);
+        if (d.driver === 'agent-desktop') {
+          lines.push(`${d.label} (${d.id}): ${r?.ok ? await this.beta.status(r) : clip(r?.error ?? 'no answer', 200)}`);
+          continue;
+        }
         if (r?.ok) extra = `${r.driving ? ', the agent is driving' : ''}${r.handback ? `, the user took control (${r.handback})` : ''}${r.helper?.locked ? ', locked' : ''}${r.helper?.atspi === false ? ', no accessibility (AT-SPI) on it' : ''}`;
       }
       lines.push(`${d.label} (${d.id}): ${d.supported === false ? 'not supported there yet (Linux only for now)' : !d.enabled ? 'computer control off' : d.online ? 'online' : 'offline'}${d.enabled ? `, input ${d.input ?? '?'}${d.granted ? ' (granted)' : d.input === 'ydotool' ? '' : ' (not granted yet: the first input step asks the user once)'}` : ''}${extra}`);

@@ -2796,6 +2796,46 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
+    // NAT-DESKCTL1 (0.5.9): Desktop control (Beta) — pinned agent-desktop 1.4.1 & per-machine "desktop.beta" flag.
+    // Changed only by the signed-in user in Settings (panel cookie + x-upa-panel token; never assistant/worker).
+    if (p === '/api/one/desktop-beta' && method === 'GET') {
+      const ad = await import('./agentdesktop.ts');
+      return ctx.json(res, 200, ad.desktopBetaView()), true;
+    }
+    if (p === '/api/one/desktop-beta' && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+        const b = await ctx.readJson(req);
+        const machine = typeof b.machine === 'string' && b.machine.trim() ? b.machine.trim() : 'local';
+        return ctx.json(res, 200, await ad.setDesktopBeta(machine, b.on)), true;
+      } catch (e) {
+        if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
+    if (p === '/api/one/desktop-beta/check' && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+        return ctx.json(res, 200, await ad.checkDesktopBeta()), true;
+      } catch (e) {
+        if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
+    const dbm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/desktop-beta$/);
+    if (dbm && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+        const b = await ctx.readJson(req);
+        return ctx.json(res, 200, await ad.setDesktopBeta(dbm[1]!, b.on)), true;
+      } catch (e) {
+        if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
     // SET2 "Restart Kriya" (Settings → System, Updates) and f94e10e's native restart: in the container (its restart

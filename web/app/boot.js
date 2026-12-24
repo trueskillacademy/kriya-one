@@ -7,6 +7,7 @@ import { onCanvasTokenRefused, setCanvasConfig } from '/ui/canvasframe.js';
 import { clickerFromHost, refreshHostClicker } from '/ui/clicker.js';
 import { mountComposerMic } from '/ui/composermic.js';
 import { isDesk, onDeskAction } from '/ui/desk.js';
+import { onDesktopDriving } from '/ui/desktopstop.js';
 import { applyDownloads, downloadStatusChip } from '/ui/downloads.js';
 import { initDictate, openDictation } from '/ui/dictate.js';
 import { setPadEnabled } from '/ui/gamepad.js';
@@ -190,6 +191,10 @@ function connect() {
         break;
       case 'browser-handoff':
         onBrowserHandoff(e);
+        break;
+      case 'desktop':
+        // Desktop control (Beta): the assistant is using this computer now: the bar with Stop.
+        if (S.viewer?.role !== 'shared') onDesktopDriving(e, { stop: () => api('/api/one/machines/local/computer-stop', {}) });
         break;
       case 'watchdog':
         S.watchdog = e.watchdog;
