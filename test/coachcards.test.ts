@@ -69,8 +69,9 @@ const ENGINES = [
   rec('agy', 'Antigravity', { signedIn: false, models: [{ id: 'gem', label: 'Gem' }] }),
   rec('opencode', 'OpenCode', { models: [{ id: 'm', label: 'M' }] }),
 ];
+let stillChecking = false;
 const asked: { workerId: string; question: string }[] = [];
-coach.init(io, { displayName: () => 'Kriya One · Test', claudeSignedIn: () => true, localModels: () => [], askMaster: (workerId, question) => void asked.push({ workerId, question }), engines: async () => ENGINES as any });
+coach.init(io, { displayName: () => 'Kriya One · Test', claudeSignedIn: () => true, localModels: () => [], askMaster: (workerId, question) => void asked.push({ workerId, question }), engines: async () => (stillChecking ? [] : ENGINES) as any });
 
 let srv: http.Server;
 let BASE = '';
@@ -331,6 +332,20 @@ test('REST: engines from the live list; choosing one changes nothing else; layou
   }
   assert.equal((await api('PUT', '/api/coach/prefs', { engine: null }, { 'x-test-owner': '1' })).status, 403);
   m.c.close();
+});
+
+test('just after a start the engines are still being checked: said so, not "not here"', async () => {
+  stillChecking = true;
+  try {
+    const e = (await api('GET', '/api/coach/engines')).body;
+    assert.deepEqual([e.checking, e.engines], [true, []]);
+    const p = await api('PUT', '/api/coach/prefs', { engine: { harness: 'codex', model: 'gpt-x', effort: 'low' } });
+    assert.equal(p.status, 409);
+    assert.match(p.body.error, /still checking/);
+  } finally {
+    stillChecking = false;
+  }
+  assert.equal((await api('GET', '/api/coach/engines')).body.checking, undefined);
 });
 
 test('an engine not signed in: said plainly with code "engine", never switched; Same as Kriya starts it', async () => {
