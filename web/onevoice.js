@@ -4,10 +4,11 @@
 // a progress bar, and a Test that speaks a line here and hears it back here.
 
 import * as bv from './browservoice.js';
-import { ASR_CHOICES, ASR_MODELS, asrOffered, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, fitsHere, gpuTier, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
+import { ASR_CHOICES, ASR_MODELS, asrOffered, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, fitsHere, gpuTier, MIC_DB_MAX, MIC_DB_MIN, PARADEE_VOICES, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
 import { meter, micMinDb, setMicMinDb } from './miclevel.js';
 import { tabs } from './kit/kit.js';
 import { patch } from './kit/live.js';
+import { panelCall } from './one/core.js';
 
 const TIERS = [
   ['light', 'Light'],
@@ -48,6 +49,12 @@ let lastTab = 'asr';
 export function browserPanel({ S, h, flat = false }) {
   const cur = { ...(S.voice.browser ?? {}) };
   let ram = savedRam();
+  let pvStatus = { ...(S.voice.mirror?.paradeeVoices ?? {}) };
+  const pvBusy = new Set();
+  let pvMsg = '';
+  let pvMsgKind = '';
+  const pvReady = (id) => id === 'heart' || !!pvStatus[id]?.ready;
+  const mbText = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   const $root = h('div', { class: `bv${flat ? '' : ' bv-tabs'}` });
   const $pan = Object.fromEntries(['asr', 'tts', 'listen', 'adv'].map((id) => [id, h('div', { class: 'bv-pane', 'data-pane': id })]));
   const $tabs = flat ? null : tabs({ label: 'Voice in this browser', name: 'bv', selected: /\/mic-level$/.test(location.hash) ? 'listen' : lastTab, onChange: (id) => (lastTab = id), tabs: [
@@ -96,8 +103,13 @@ export function browserPanel({ S, h, flat = false }) {
     // An opt-in model (Rumble-2-Flash) has a card only where it can run (asrOffered: JSPI, the GPU tier at its minTier), or
     // where it is the one chosen (another browser chose it: the card says what hears here instead).
     const offered = (id) => asrOffered(id, { tier: tierNow() }) || cur[key] === id;
-    const byTier = kind === 'asr' ? ASR_CHOICES.filter(([id]) => offered(id)).map(([id, label]) => [null, label, [id, table[id]]]) : TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]);
-    const extra = kind === 'asr' ? Object.entries(table).filter(([id]) => !ASR_CHOICES.some(([c]) => c === id)) : Object.entries(table).filter(([, m]) => !m.tier);
+    const byTier = kind === 'asr'
+      ? ASR_CHOICES.filter(([id]) => offered(id)).map(([id, label]) => [null, label, [id, table[id]]])
+      : [
+          ...Object.entries(table).filter(([, m]) => m.featured && !m.tier).map((e) => [null, 'Instant · offline', e]),
+          ...TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]),
+        ];
+    const extra = kind === 'asr' ? Object.entries(table).filter(([id]) => !ASR_CHOICES.some(([c]) => c === id)) : Object.entries(table).filter(([, m]) => !m.tier && !m.featured);
     const card = ([id, m], tierLabel, tier) => {
       const notHere = kind === 'asr' && m.optIn && !asrOffered(id, { tier: tierNow() });
       const gpuOnly = (m.needsGpu && deviceFor() !== 'webgpu') || notHere;
@@ -105,14 +117,14 @@ export function browserPanel({ S, h, flat = false }) {
       return h(
         'label',
         { class: `choice vcard${gpuOnly ? ' warn' : ''}`, 'data-model': id, 'data-key': `${kind}-${id}` },
-        h('input', { type: 'radio', name: `bv-${kind}`, value: id, checked: cur[key] === id, onchange: () => ((cur[key] = id), draw()) }),
+        h('input', { type: 'radio', name: `bv-${kind}`, value: id, checked: cur[key] === id, onchange: () => ((cur[key] = id), id === 'paradee' && !pvReady(cur.ttsVoice) && (cur.ttsVoice = 'heart'), draw()) }),
         h(
           'span',
           {},
           h('span', { class: 'vtier' }, tierLabel ?? 'Other', isRec(id, tier) ? h('span', { class: 'pill ok rec' }, 'Recommended for this computer') : null),
           h('b', {}, m.label),
           h('span', { class: 'muted small' }, m.note),
-          h('span', { class: 'small' }, `${gb(sizeOf(m))} download · ${memOf(m)}`),
+          h('span', { class: 'small' }, m.bundled ? `Built in · works offline now · ${memOf(m)}` : `${gb(sizeOf(m))} download · ${memOf(m)}`),
           h('span', { class: 'small muted' }, m.languages === 'many' ? 'Many languages (Hindi, Kannada, Tamil… less accurate than English)' : m.languageNote ?? 'English only'),
           gpuOnly ? h('span', { class: 'small warn-text' }, notHere ? `Needs WebGPU and a strong GPU in Chrome or Edge: in this browser, ${instead} hears instead` : instead ? `Needs WebGPU: without it, ${instead} hears instead` : 'Needs WebGPU to be usable: very slow on WASM') : null,
           // 0.4.10: a heavy model on graphics that can't carry it (still the user's choice): say so on its card.
@@ -163,6 +175,83 @@ export function browserPanel({ S, h, flat = false }) {
       { 'aria-label': 'Where the models run', onchange: (e) => ((cur.device = e.target.value), draw()) },
       [['auto', `Automatic (${hw.device === 'webgpu' ? 'WebGPU here' : 'WASM here'})`], ['webgpu', 'WebGPU (the GPU)'], ['wasm', 'WASM (the CPU)']].map(([v, l]) => h('option', { value: v, selected: cur.device === v || undefined }, l)),
     );
+    async function downloadParadeeVoice(id) {
+      if (pvBusy.has(id) || pvReady(id)) return;
+      const keepId = cur.ttsVoice && pvReady(cur.ttsVoice) ? cur.ttsVoice : 'heart';
+      const keepLabel = PARADEE_VOICES[keepId]?.label ?? 'Heart';
+      const targetLabel = PARADEE_VOICES[id]?.label ?? id;
+      pvBusy.add(id);
+      pvMsg = `Downloading ${targetLabel}…`;
+      pvMsgKind = '';
+      draw();
+      try {
+        const r = await panelCall('/api/one/voice/paradee/download', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ voice: id }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (data?.paradeeVoices) pvStatus = { ...pvStatus, ...data.paradeeVoices };
+        if (!r.ok || !data?.ok) {
+          cur.ttsVoice = keepId;
+          pvMsg = `${targetLabel}: ${data?.error || 'not available to download right now.'} Keeping ${keepLabel}.`;
+          pvMsgKind = 'warn-text';
+        } else {
+          cur.ttsVoice = id;
+          pvMsg = `${targetLabel} is ready and selected.`;
+          pvMsgKind = '';
+        }
+      } catch {
+        cur.ttsVoice = keepId;
+        pvMsg = `${targetLabel}: could not reach Kriya to download this voice. Keeping ${keepLabel}.`;
+        pvMsgKind = 'warn-text';
+      } finally {
+        pvBusy.delete(id);
+        draw();
+      }
+    }
+
+    const activeParadee = cur.ttsVoice && pvReady(cur.ttsVoice) ? cur.ttsVoice : 'heart';
+    const $paradeeVoices = cur.tts === 'paradee'
+      ? h(
+          'fieldset',
+          { class: 'pv-voices', 'data-key': 'bv-paradee-voices' },
+          h('legend', {}, 'Paradee voices (Heart is built in; others download from Kriya One’s release)'),
+          ...Object.values(PARADEE_VOICES).map((v) => {
+            const ready = pvReady(v.id);
+            const busy = pvBusy.has(v.id);
+            const sz = pvStatus[v.id]?.bytes ?? v.downloadBytes;
+            if (ready) {
+              return h(
+                'div',
+                { class: 'pv-row', 'data-paradee-voice': v.id, 'data-ready': 'true' },
+                h(
+                  'label',
+                  {},
+                  h('input', { type: 'radio', name: 'bv-paradee-voice', value: v.id, checked: activeParadee === v.id, onchange: () => ((cur.ttsVoice = v.id), (pvMsg = ''), draw()) }),
+                  h('span', {}, v.label),
+                ),
+                h('span', { class: 'pv-meta' }, h('span', { class: 'pill ok' }, v.bundled ? 'Ready · built in' : 'Ready')),
+              );
+            }
+            return h(
+              'div',
+              { class: 'pv-row pv-locked', 'data-paradee-voice': v.id, 'data-ready': 'false' },
+              h('span', { class: 'pv-name' }, v.label),
+              h(
+                'span',
+                { class: 'pv-meta' },
+                h('span', { class: 'small muted' }, `${mbText(sz)} download`),
+                h('button', { type: 'button', class: 'small-btn', name: `paradee-dl-${v.id}`, disabled: busy || undefined, onclick: () => void downloadParadeeVoice(v.id) }, busy ? 'Downloading…' : `Download (${mbText(sz)})`),
+              ),
+            );
+          }),
+          pvMsg ? h('p', { class: `small ${pvMsgKind || 'muted'}`, 'data-key': 'paradee-dl-msg', role: 'status' }, pvMsg) : null,
+          cur.language && cur.language !== 'en' ? h('p', { class: 'small muted', 'data-key': 'paradee-lang-note' }, 'Paradee speaks English only. Your selected language keeps its current voice.') : null,
+        )
+      : null;
+
     const voices = Object.entries(ttsM.voices ?? {});
     const $voice = h(
       'select',
@@ -187,7 +276,7 @@ export function browserPanel({ S, h, flat = false }) {
     const part = {
       top: [h('p', { class: 'small', 'data-key': 'bv-computer' }, h('b', {}, 'This computer')), $hw, $why, h('label', { 'data-key': 'bv-ram' }, 'Its memory (RAM)', $ram)],
       asr: [$tier, $better, $slow, cards('asr', ASR_MODELS, 'asr'), asrM.kind === 'whisper' || (cur.asr ?? 'auto') === 'auto' ? h('label', { 'data-key': 'bv-lang' }, 'Language you speak', $lang) : null],
-      tts: [cards('tts', TTS_MODELS, 'tts'), voices.length > 1 ? h('label', { 'data-key': 'bv-voice' }, 'Voice', $voice) : null],
+      tts: [cards('tts', TTS_MODELS, 'tts'), cur.tts === 'paradee' ? $paradeeVoices : voices.length > 1 ? h('label', { 'data-key': 'bv-voice' }, 'Voice', $voice) : null],
       device: [h('label', { 'data-key': 'bv-device' }, 'Where the models run', $device)],
       listen: [
         check('autoStop', 'Hands-free: send automatically when I stop talking', 'a short pause sends what you said automatically, no second press'),

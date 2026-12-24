@@ -15,6 +15,8 @@ export interface VoiceModel {
   needsGpu?: boolean | 'strict';
   heavy?: boolean;
   optIn?: boolean;
+  bundled?: boolean;
+  featured?: boolean;
   minTier?: GpuTierName;
   hosted?: boolean;
   rate?: number;
@@ -27,6 +29,16 @@ export interface VoiceModel {
   /** 'words': it says numbers as words (spokenNumbers puts digits). */
   numbers?: 'words';
 }
+export interface ParadeeVoiceInfo {
+  id: string;
+  label: string;
+  accent: 'us' | 'uk';
+  gender: 'female' | 'male';
+  bundled: boolean;
+  downloadBytes: number;
+  gainDb: number;
+}
+export const PARADEE_VOICES: Record<string, ParadeeVoiceInfo>;
 export const ASR_MODELS: Record<string, VoiceModel>;
 export const TTS_MODELS: Record<string, VoiceModel & { voices: Record<string, string> }>;
 export const VAD_MODEL: VoiceModel;
@@ -80,7 +92,7 @@ export function moonshineMaxTokens(samples: number, rate?: number): number;
 export function resample(input: Float32Array, from: number, to: number): Float32Array;
 export function wavBytes(samples: Float32Array, rate: number): Uint8Array;
 export function suggestHighAccuracy(o: { gpu: { f16?: boolean; architecture?: string } | null; deviceMemory: number | null; maxBufferSize?: number }): boolean;
-export function ttsFor(id: string, device: string): string;
+export function ttsFor(id: string, device: string, language?: string): string;
 export function numberWords(n: number): string;
 export function speakable(text: string): string;
 export function guessPhonemes(word: string, letter?: (c: string) => string): string;

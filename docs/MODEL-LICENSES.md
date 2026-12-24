@@ -20,6 +20,7 @@ distributed by Kriya One at all.
 | `Supertone/supertonic-3` | text to speech | **OpenRAIL-M**, with use restrictions (say that it is AI speech; no impersonation) |
 | `Zyphra/ZONOS3-Mini` | text to speech | Apache-2.0 (weights), MIT (web engine) |
 | `onnx-community/Kokoro-82M-v1.0-ONNX` | text to speech | Apache-2.0 (its pronunciation, eSpeak NG, is GPL-3.0: not bundled; downloaded by the server on first use, `server/voiceruntime.ts`) |
+| Paradee Heart v3 (bundled in `web/vendor/paradee/v3/models/v3.pdn`) and nine optional Paradee voices (Wren, Everly, Hadley, Bryony, Maeve, Miles, Trevor, Edwin, Hugh — downloaded on demand from Kriya One's own GitHub release, SHA-256 pinned in `server/voicemodels.ts`) | text to speech | Apache-2.0 (Paradee-8M v1.1 by Sahil Mahendrakar, Kokoro-82M by hexgrad, Phonon-31m-en and `gradium/phonon-voices` by Gradium, misaki 0.9.4; **no eSpeak NG**) |
 | `onnx-community/silero-vad` | voice activity detection | MIT |
 
 The list is taken from `web/browservoicelib.js` (each model's `licence` field) and must be kept in step with it. The

@@ -5,6 +5,7 @@ import type http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import zlib from 'node:zlib';
 import { ASR_MODELS, modelFiles, TTS_MODELS, VAD_MODEL } from '../web/browservoicelib.js';
 import { downloads } from './downloads.ts';
 
@@ -61,6 +62,88 @@ const localSource = (repo: string, file: string) => (LOCAL_SOURCES[repo] ? path.
 
 // Read when used (not at import), so a test can point it at a stand-in.
 const hf = () => (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.co').replace(/\/+$/, '');
+
+/**
+ * Base URL for optional voice files attached to our own Kriya One GitHub release (founder's rule: our own release,
+ * never the author's site at run time). Kept in ONE constant; tests may override via KRIYA_RELEASE_ASSETS_BASE.
+ */
+export const RELEASE_ASSETS_BASE_URL = 'https://github.com/trueskillacademy/kriya-one/releases/download/v0.5.9';
+const releaseAssetsBase = () => (process.env.KRIYA_RELEASE_ASSETS_BASE || RELEASE_ASSETS_BASE_URL).replace(/\/+$/, '');
+
+export type ParadeeVoiceSpec = {
+  file: string;
+  gzBytes: number;
+  gzSha256: string;
+  rawBytes: number;
+  rawSha256: string;
+};
+
+/** Optional Paradee voices downloaded on demand from our own GitHub release (Heart v3 is bundled offline). */
+export const PARADEE_VOICE_FILES: Record<string, ParadeeVoiceSpec> = {
+  wren: {
+    file: 'default-9a48ecf2.pdn.gz',
+    gzBytes: 4764074,
+    gzSha256: '71aa9883d305d6e4ca46b8a5b7566c204818ec7ade2a88a3a5f5cb491cbb101c',
+    rawBytes: 5753308,
+    rawSha256: '9a48ecf23b295d7d1c6f5f59d87bcf88fa0b8d43b88d2f04bc77530e4b6b6340',
+  },
+  everly: {
+    file: 'everly-a3a06359.pdn.gz',
+    gzBytes: 4785865,
+    gzSha256: 'dc79436987ff4c7a213e30b1223a363c617a8ca4df395d8ac3f35186774e9b0f',
+    rawBytes: 5753308,
+    rawSha256: 'a3a06359a091039a0e4a18822a93b9da7819b87e8ec8ef7be30cae32ad7b05ec',
+  },
+  hadley: {
+    file: 'hadley-585aea65.pdn.gz',
+    gzBytes: 4777267,
+    gzSha256: 'a20e0280ab5898ed58eebe23544163bf4822abc2d8e20675a984e67bbcd9b788',
+    rawBytes: 5753308,
+    rawSha256: '585aea65fef7f6b7482b738da9810c60424c41d2ded416e558a21911ab01b4d4',
+  },
+  bryony: {
+    file: 'bryony-78e91f50.pdn.gz',
+    gzBytes: 4782672,
+    gzSha256: '7843ffc256e5a28db5d4ef621a91d38fc4a18af8034b987e21d6e74514116cdc',
+    rawBytes: 5753308,
+    rawSha256: '78e91f5027a260912d360632f7e72f5e1121b69f3a371a3b520a48c893e25c32',
+  },
+  maeve: {
+    file: 'maeve-ae22f81f.pdn.gz',
+    gzBytes: 4777586,
+    gzSha256: 'b9a1cf355d7248492af808441e8f8a3bc61c0f41d19d1d5b8bae12b4cf3660e1',
+    rawBytes: 5753308,
+    rawSha256: 'ae22f81f29eef92d9908fff3b57ee1a293fd3a32de558bedc8768905005b4b90',
+  },
+  miles: {
+    file: 'miles-6a7d64b9.pdn.gz',
+    gzBytes: 4781920,
+    gzSha256: 'a0595f5dcb229ca7809a0efa07f636f1f7d279d19f94bd5f61964b9ab3b0241d',
+    rawBytes: 5753308,
+    rawSha256: '6a7d64b949e11cc03d6997f723c6cc4c431a9d8e337efc41e0e7c796d89db54e',
+  },
+  trevor: {
+    file: 'trevor-44423ad1.pdn.gz',
+    gzBytes: 4785706,
+    gzSha256: '41244fac553fe87f98d74df71f9a880584f817bbf1dcaa50cf1af2eb0192a133',
+    rawBytes: 5753308,
+    rawSha256: '44423ad1ebf9bbcd50fd10abc5b7718d26edecf2a7875eed0b32dfbbd4129055',
+  },
+  edwin: {
+    file: 'edwin-504402db.pdn.gz',
+    gzBytes: 5861029,
+    gzSha256: 'eecd4124ddf6463aba890ef31a7e7b742de8469e2680977ed637baf66b049c60',
+    rawBytes: 6914412,
+    rawSha256: '504402db4acb29f69e73247a8782b13d9ef22a881de94f53c2f6802c51f5d38c',
+  },
+  hugh: {
+    file: 'hugh-4d6e7ec9.pdn.gz',
+    gzBytes: 4785954,
+    gzSha256: '3c85b6e13c1de083a152abcf330e4ac101c7641d75955ff5885fc141379af4c7',
+    rawBytes: 5753308,
+    rawSha256: '4d6e7ec992c973ef097fbc08b838367160708f6f1a1ce0ddc31eef086f94e328',
+  },
+};
 let root = '';
 /** Where the files go: a folder of the server's own (Kriya One: $UPA_HOME/.one/voice-models, the data volume). */
 export const setRoot = (dir: string) => void (root = dir);
@@ -402,9 +485,188 @@ export async function resolveLocalOrEnsure(repo: string, file: string): Promise<
 
 const TYPES: Record<string, string> = { '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.data': 'application/octet-stream', '.onnx': 'application/octet-stream', '.bin': 'application/octet-stream', '.onnx_data': 'application/octet-stream' };
 
+// ---------------------------------------------------------------- Paradee optional voices (Kriya One release assets)
+
+const paradeeInflight = new Map<string, Promise<{ ok: true; voice: string; ready: true; bytes: number }>>();
+const paradeeErrors = new Map<string, string>();
+
+/** Local path for a downloaded Paradee optional voice, or null if not yet downloaded. */
+export function paradeeVoicePath(voice: string): string | null {
+  const spec = PARADEE_VOICE_FILES[voice];
+  if (!spec || !root) return null;
+  const p = path.join(root, 'paradee', spec.file);
+  return fs.existsSync(p) ? p : null;
+}
+
+/** True when a Paradee voice is ready to speak offline (Heart v3 is bundled; others must be downloaded). */
+export function isParadeeVoiceReady(voice: string): boolean {
+  if (!voice || voice === 'heart') return true;
+  return paradeeVoicePath(voice) !== null;
+}
+
+/** Status of all Paradee voices (Heart v3 + 9 optional downloads) for Settings → Voice. */
+export function paradeeVoicesView(): Record<string, { ready: boolean; bundled: boolean; downloading: boolean; bytes: number; error?: string }> {
+  const out: Record<string, { ready: boolean; bundled: boolean; downloading: boolean; bytes: number; error?: string }> = {
+    heart: { ready: true, bundled: true, downloading: false, bytes: 0 },
+  };
+  for (const [id, spec] of Object.entries(PARADEE_VOICE_FILES)) {
+    const ready = paradeeVoicePath(id) !== null;
+    const err = ready ? undefined : paradeeErrors.get(id);
+    out[id] = { ready, bundled: false, downloading: paradeeInflight.has(id), bytes: spec.gzBytes, ...(err ? { error: err } : {}) };
+  }
+  return out;
+}
+
+/** Verify a gzipped Paradee voice file's uncompressed byte length and SHA-256 without holding it all in memory. */
+async function verifyGunzipped(gzFile: string, expectedBytes: number, expectedSha256: string): Promise<void> {
+  const h = crypto.createHash('sha256');
+  let rawBytes = 0;
+  const gunzip = zlib.createGunzip();
+  await pipeline(fs.createReadStream(gzFile), gunzip, async function (src) {
+    for await (const chunk of src) {
+      rawBytes += (chunk as Buffer).length;
+      h.update(chunk as Buffer);
+    }
+  });
+  if (rawBytes !== expectedBytes || h.digest('hex') !== expectedSha256) {
+    throw new MirrorError(502, 'The downloaded voice file did not match its checksum.', { file: path.basename(gzFile), code: 'SHA256', retryable: false });
+  }
+}
+
+/**
+ * Download an optional Paradee voice from our own Kriya One GitHub release (RELEASE_ASSETS_BASE_URL),
+ * verify its exact byte length and SHA-256 (both compressed .pdn.gz and decompressed .pdn), and store it
+ * in Kriya's data folder (<voice-models-root>/paradee/).
+ */
+export function downloadParadeeVoice(voice: string): Promise<{ ok: true; voice: string; ready: true; bytes: number }> {
+  if (voice === 'heart') return Promise.resolve({ ok: true, voice: 'heart', ready: true, bytes: 0 });
+  const spec = PARADEE_VOICE_FILES[voice];
+  if (!spec) return Promise.reject(new MirrorError(404, `Unknown voice: ${voice}`, { code: 'UNKNOWN_VOICE', retryable: false }));
+  if (!root) return Promise.reject(new MirrorError(503, 'Voice downloads are not configured on this server.', { code: 'NO_ROOT', retryable: false }));
+  const hit = paradeeVoicePath(voice);
+  if (hit) return Promise.resolve({ ok: true, voice, ready: true, bytes: spec.gzBytes });
+
+  const existing = paradeeInflight.get(voice);
+  if (existing) return existing;
+
+  const p = (async () => {
+    paradeeErrors.delete(voice);
+    const dest = path.join(root, 'paradee', spec.file);
+    const url = `${releaseAssetsBase()}/${encodeURIComponent(spec.file)}`;
+    const dlId = `voice:paradee:${voice}`;
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const tmp = `${dest}.${process.pid}.${Date.now()}.part`;
+
+    downloads.start(dlId, {
+      kind: 'voice-model',
+      name: `Voice: ${voice}`,
+      bytesTotal: spec.gzBytes,
+      step: `Downloading ${voice}…`,
+    });
+
+    const ac = new AbortController();
+    let stall: NodeJS.Timeout | null = null;
+    const arm = () => {
+      if (stall) clearTimeout(stall);
+      stall = setTimeout(() => ac.abort(new MirrorError(504, 'The download stopped responding before it finished.', { url, file: spec.file, code: 'TRUNCATED', retryable: false })), limits.stallMs);
+      stall.unref();
+    };
+    arm();
+
+    try {
+      let r: Response;
+      try {
+        r = await fetch(url, { signal: ac.signal });
+      } catch (e) {
+        if (ac.signal.aborted && ac.signal.reason instanceof MirrorError) throw ac.signal.reason;
+        const d = netDetail(e);
+        throw new MirrorError(502, `Could not reach the voice download server (${d.message}).`, { url, file: spec.file, code: d.code || 'NETWORK', retryable: false });
+      }
+      if (r.status === 404) {
+        throw new MirrorError(404, 'This voice is not available to download yet.', { url, file: spec.file, code: 'NOT_AVAILABLE', retryable: false });
+      }
+      if (!r.ok || !r.body) {
+        throw new MirrorError(502, `Could not download this voice (HTTP ${r.status}).`, { url, file: spec.file, code: 'HTTP_ERROR', retryable: false });
+      }
+
+      const body = Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
+      const gzHash = crypto.createHash('sha256');
+      let have = 0;
+      body.on('data', (chunk: Buffer) => {
+        arm();
+        have += chunk.length;
+        gzHash.update(chunk);
+        if (have > spec.gzBytes) {
+          ac.abort(new MirrorError(502, 'The downloaded voice file was larger than expected.', { url, file: spec.file, code: 'SHA256', retryable: false }));
+          return;
+        }
+        downloads.progress(dlId, have, spec.gzBytes, `Downloading ${voice}…`);
+      });
+
+      try {
+        await pipeline(body, fs.createWriteStream(tmp, { mode: 0o600, flags: 'w' }));
+      } catch (e) {
+        if (ac.signal.aborted && ac.signal.reason instanceof MirrorError) throw ac.signal.reason;
+        throw new MirrorError(502, 'The download was cut off before it finished.', { url, file: spec.file, code: 'TRUNCATED', retryable: false });
+      }
+
+      if (have < spec.gzBytes) {
+        throw new MirrorError(502, 'The download was cut off before it finished.', { url, file: spec.file, code: 'TRUNCATED', retryable: false });
+      }
+      if (have > spec.gzBytes || gzHash.digest('hex') !== spec.gzSha256) {
+        throw new MirrorError(502, 'The downloaded voice file did not match its checksum.', { url, file: spec.file, code: 'SHA256', retryable: false });
+      }
+
+      try {
+        await verifyGunzipped(tmp, spec.rawBytes, spec.rawSha256);
+      } catch (e) {
+        if (e instanceof MirrorError) throw e;
+        throw new MirrorError(502, 'The downloaded voice file could not be unpacked.', { url, file: spec.file, code: 'SHA256', retryable: false });
+      }
+
+      await renameRetry(tmp, dest);
+      downloads.done(dlId);
+      return { ok: true as const, voice, ready: true as const, bytes: spec.gzBytes };
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      const me = e instanceof MirrorError ? e : new MirrorError(502, (e as Error).message || 'Could not download this voice.', { url, file: spec.file, code: 'ERROR', retryable: false });
+      paradeeErrors.set(voice, me.message);
+      downloads.fail(dlId, me);
+      throw me;
+    } finally {
+      if (stall) clearTimeout(stall);
+    }
+  })();
+
+  paradeeInflight.set(voice, p);
+  p.finally(() => paradeeInflight.delete(voice)).catch(() => {});
+  return p;
+}
+
 /** GET /voice-models/…: true when handled. */
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<boolean> {
   if (!p.startsWith('/voice-models/')) return false;
+  // Optional Paradee voice weights, served only from Kriya's own data folder once downloaded and verified.
+  const pm = p.match(/^\/voice-models\/paradee\/([\w-]+)$/);
+  if (pm) {
+    const voice = pm[1]!;
+    const spec = PARADEE_VOICE_FILES[voice];
+    const gzPath = spec ? paradeeVoicePath(voice) : null;
+    if (!spec || !gzPath) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('voice not downloaded');
+      return true;
+    }
+    const head = {
+      'content-type': 'application/octet-stream',
+      'content-length': String(spec.rawBytes),
+      'cache-control': 'public, max-age=31536000, immutable',
+      'x-voice-mirror': 'hit',
+    };
+    if (req.method === 'HEAD') return res.writeHead(200, head).end(), true;
+    res.writeHead(200, head);
+    await pipeline(fs.createReadStream(gzPath), zlib.createGunzip(), res).catch(() => {});
+    return true;
+  }
   const m = parseModelPath(p);
   // 404 and 502 tell the browser to load it from Hugging Face instead (web/voiceworker.js). A local source (it
   // downloads nothing) is served with the mirror off too.
@@ -604,15 +866,20 @@ export function prefetch(c: Choice): void {
 
 /** For Settings → Voice: per model, how much of it this server already has. */
 export function mirrorView(c: Choice | null) {
-  if (!mirrorOn()) return { on: false };
+  const paradeeVoices = paradeeVoicesView();
+  if (!mirrorOn()) return { on: false, paradeeVoices };
   const have = (repo: string, files: string[]) => files.filter((f) => fs.existsSync(localSource(repo, f) || '-') || fs.existsSync(local(repo, REVISIONS[repo] ?? '-', f))).length;
   const models: Record<string, { have: number; files: number }> = {};
   for (const [id, m] of [...Object.entries(ASR_MODELS), ...Object.entries(TTS_MODELS)]) {
+    if ((m as { bundled?: boolean }).bundled) {
+      models[id] = { have: 1, files: 1 };
+      continue;
+    }
     const files = [...new Set([...modelFiles(m, 'webgpu'), ...modelFiles(m, 'wasm')])];
     // A folder counts as there when its folder is (the prefetch fills it whole).
     const there = (f: string) => (f.endsWith('/') || f.includes('*') ? fs.existsSync(local(m.repo, REVISIONS[m.repo] ?? '-', f.replace(/\*.*$/, ''))) : have(m.repo, [f]) === 1);
     models[id] = { have: files.filter(there).length, files: files.length };
   }
   const p = c ? prefetching.get(JSON.stringify(c)) : undefined;
-  return { on: true, models, prefetch: p ? { ...p } : null };
+  return { on: true, models, prefetch: p ? { ...p } : null, paradeeVoices };
 }

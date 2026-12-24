@@ -14,7 +14,7 @@
 
 import { AutoModel, AutoProcessor, env, MoonshineForConditionalGeneration, ort, Tensor, WhisperForConditionalGeneration } from './vendor/voice/voicelibs.js';
 import { parakeetFeatures, parseVocabTxt, piecesText, slaneyMel, subsampled, tdtGreedy, tokenizerPieces, transpose } from './asrnets.js';
-import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, jspiHere, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, upstreamUrl, VAD_MODEL } from './browservoicelib.js';
+import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, jspiHere, moonshineMaxTokens, PARADEE_VOICES, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, upstreamUrl, VAD_MODEL } from './browservoicelib.js';
 import { bpeDecoder, rumbleHear } from './rumbleasr.js';
 
 const vendor = (f) => new URL(`./vendor/voice/${f}`, import.meta.url).href;
@@ -371,6 +371,68 @@ const ortOptions = (device) => ({ executionProviders: device === 'webgpu' ? ['we
 const onnxBytes = async (url) => new Uint8Array(await (await modelFetch(url)).arrayBuffer());
 
 const TTS_ADAPTERS = {
+  // Paradee (NAT-TINYTTS1): Heart v3 is bundled offline (web/vendor/paradee/v3/); the nine optional voices are
+  // downloaded on demand by Kriya One itself and served from /voice-models/paradee/<voice> (never external at run time).
+  async paradee() {
+    const [{ loadParadee, SAMPLE_RATE }, { createEngine: createPvEngine, relaxedSimdSupported }, { tokenize }] = await Promise.all([
+      import('./vendor/paradee/v3/paradee.mjs'),
+      import('./vendor/paradee/pv/engine/pdn.mjs'),
+      import('./vendor/paradee/v3/frontend/tokenizer.mjs'),
+    ]);
+    const heart = await loadParadee({ model: 'v3' });
+    const pvEngines = new Map();
+    const pvWasmUrl = new URL(`./vendor/paradee/pv/engine/${relaxedSimdSupported() ? 'pdn_r' : 'pdn'}.wasm`, import.meta.url).href;
+    const loadPvVoice = async (voiceId) => {
+      if (!pvEngines.has(voiceId)) {
+        const p = (async () => {
+          const url = new URL(`/voice-models/paradee/${encodeURIComponent(voiceId)}`, self.location.href).href;
+          const r = await nativeFetch(url, { credentials: 'same-origin' });
+          if (!r.ok) throw new Error(`${PARADEE_VOICES[voiceId]?.label ?? voiceId} is not downloaded yet`);
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          return createPvEngine(bytes, { warmup: true, wasm: pvWasmUrl });
+        })();
+        pvEngines.set(voiceId, p);
+        p.catch(() => pvEngines.delete(voiceId));
+      }
+      return pvEngines.get(voiceId);
+    };
+    const applyGain = (audio, gainDb) => {
+      if (!gainDb) return audio;
+      const g = 10 ** (gainDb / 20);
+      const out = new Float32Array(audio.length);
+      for (let i = 0; i < audio.length; i++) out[i] = Math.max(-1, Math.min(1, audio[i] * g));
+      return out;
+    };
+    return {
+      rate: SAMPLE_RATE,
+      device: 'wasm',
+      async say(text, { voice = 'heart', speed = 1 }) {
+        const id = voice && PARADEE_VOICES[voice] ? voice : 'heart';
+        const clean = speakable(text);
+        if (!clean) return { audio: new Float32Array(0), rate: SAMPLE_RATE };
+        if (id === 'heart') {
+          const audio = await heart.synth(clean, { speed });
+          return { audio, rate: SAMPLE_RATE };
+        }
+        const eng = await loadPvVoice(id);
+        const plan = await heart.plan(clean);
+        const parts = [];
+        let total = 0;
+        for (const step of plan) {
+          const ids = step.ids ?? tokenize(step.phonemes);
+          const y = eng.synth(ids, speed);
+          parts.push(y);
+          total += y.length;
+        }
+        const raw = new Float32Array(total);
+        let o = 0;
+        for (const p of parts) (raw.set(p, o), (o += p.length));
+        return { audio: applyGain(raw, PARADEE_VOICES[id].gainDb), rate: SAMPLE_RATE };
+      },
+      warm: () => Promise.resolve(),
+    };
+  },
+
   // Kokoro-82M (kokoro-js; its own module, loaded only when chosen). Its pronunciation, eSpeak NG (GPL-3.0), is not in
   // kokorolibs.js: it loads from /voice-runtime/ when Kokoro first speaks (server/voiceruntime.ts).
   async kokoro(m, device) {

@@ -159,9 +159,9 @@ export function engine(over = {}) {
   return ready;
 }
 
-/** The speech model that speaks here (a GPU-only one gives way to its fallback without WebGPU). */
+/** The speech model that speaks here (a GPU-only one gives way to its fallback without WebGPU; English-only Paradee keeps the default for other languages). */
 export async function ttsModel(id = use()?.tts ?? DEFAULT_TTS) {
-  return ttsFor(id, (await engine()).device);
+  return ttsFor(id, (await engine()).device, use()?.language ?? 'en');
 }
 
 /** Load a model now (Settings: "Download now"; the first take or reply loads it anyway). */
