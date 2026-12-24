@@ -154,6 +154,7 @@ export class DownloadTracker {
   private nowFn: () => number;
   private throttleMs: number;
   private publishBus: boolean;
+  private tail: NodeJS.Timeout | null = null;
 
   constructor(opts: { now?: () => number; throttleMs?: number; publishBus?: boolean } = {}) {
     this.nowFn = opts.now ?? (() => Date.now());
@@ -270,6 +271,10 @@ export class DownloadTracker {
     if (now - ent.lastEmitAt >= this.throttleMs) {
       ent.lastEmitAt = now;
       this.emit();
+    } else if (!this.tail) {
+      // The last figure is told too, when nothing follows it (a slow or stuck download).
+      this.tail = setTimeout(() => ((this.tail = null), this.emit()), this.throttleMs);
+      this.tail.unref();
     }
     return this.get(id);
   }
