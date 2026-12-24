@@ -780,6 +780,23 @@ older one. It is safe to leave on:
 A Kriya Host older than 0.4.13 shows a warning: on Linux machines that guard with bubblewrap (Debian, Fedora, Arch,
 openSUSE) it can't run guarded host workers, so they are refused there with a message until you update it.
 
+**Desktop control (Beta).** Under **Machines**, the **Desktop control (Beta)** switch lets your assistant read the
+open window, click buttons, type text and open apps on this computer when you ask. It is off by default and can only
+be turned on by you in Settings (neither your assistant nor its helpers can switch it on). It will never read or type
+passwords, and it will never send, pay or delete anything without asking you first.
+
+Turning it on downloads the pinned `agent-desktop` 1.4.1 program into Kriya's data folder and verifies its SHA-256
+checksum before use. Use **Check again** at any time to confirm it is installed and has permission:
+
+- **macOS:** open **System Settings → Privacy & Security → Accessibility**, turn on **Kriya One** (or the terminal
+  running it), and click **Check again**. On first run, if macOS warns about an unidentified developer, open
+  **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Windows:** no extra permission is needed for regular apps. On first run, Windows SmartScreen may ask once because
+  `agent-desktop.exe` is unsigned — choose **More info → Run anyway**. Apps running as Administrator cannot be
+  controlled.
+- **Linux:** works inside a GNOME Wayland or X11 desktop session using Accessibility (AT-SPI) with no admin password.
+  On GNOME, turn on **Settings → Accessibility** if apps do not show their buttons.
+
 **Computer control** (Engines tab, Linux for now): switch it on and the assistant can use that computer itself:
 read what is on the screen, click, type and open apps, while you watch. **Stop now** takes control back at once, and
 so does moving the mouse or typing yourself. Typing into a document or a multi-line box adds to it at the cursor; it

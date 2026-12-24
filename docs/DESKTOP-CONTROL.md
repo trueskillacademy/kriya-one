@@ -24,6 +24,21 @@ In `KRIYA_MODE=one`, `desktop_link` does not go through the launchpad. It uses t
 Kriya Desktop pairs with Kriya One through Kriya One settings → Kriya Desktop: a one-time code, `server/onedesktop.ts`
 (kriya-desktop `docs/PAIRING.md`). Its health goes to Kriya One's `POST /api/desk-health` and shows in desktop_status.
 
+### Desktop control (Beta) in 0.5.9 (NAT-DESKCTL1)
+
+Settings → Devices → Machines includes **Desktop control (Beta)** (`web/one/cards/desktopbeta.js`,
+`server/agentdesktop.ts`, `tools/desktop/lib/agent-desktop-bin.mjs`):
+
+- **Flag:** per-machine `"desktop.beta"` in `$UPA_HOME/.one/hosts/desktop-beta.json` (`0600`), **OFF** by default.
+  Only the signed-in user in Settings (panel cookie + `x-upa-panel` token, no Bearer token) may change it; assistants
+  and workers are refused with HTTP `403`.
+- **Binary:** pinned `agent-desktop` 1.4.1 (Apache-2.0, `github.com/vercel-labs/agent-desktop`) downloaded from its
+  official GitHub release archive only when turned on, SHA-256 verified before unpacking, stored in
+  `~/Kriya/tools/agent-desktop/1.4.1`.
+- **Interface for `tools/desktop`:** `tools/desktop/lib/agent-desktop-bin.mjs` exports
+  `resolveAgentDesktop() → { path, version, ok, why }` and `isDesktopBetaOn(machineId)`.
+- **Check again:** runs `agent-desktop --version` and `agent-desktop permissions` and always displays a visible result.
+
 ### Computer control per machine (0.4.7, item B4): no terminal, no Kriya Desktop
 
 Settings → Devices → Machines shows **Computer control: on/off** on each joined machine (`web/one/cards/machines.js`,
