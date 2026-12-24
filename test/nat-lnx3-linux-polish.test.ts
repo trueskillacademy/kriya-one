@@ -110,7 +110,7 @@ describe('NAT-LNX3 F3: a Linux install updates with its package, never in place'
   test('the Settings card: Linux shows how to update with the package and no Update button; the app hides Check for updates', () => {
     const src = fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'system.js'), 'utf8');
     assert.match(src, /const packaged = \(\) => v\?\.runtime === 'native' && !native\(\);/);
-    assert.match(src, /native\(\) \? \$applyRow : null/, 'the Update button only where Kriya updates itself');
+    assert.match(src, /native\(\) \|\| \(oneClick\(\) && !jobRuns\(\)\) \? \$applyRow : null/, 'the Update button only where Kriya updates itself (NAT-LINUXUPD1: also an install.sh install that can)');
     assert.match(src, /APP_BUSY\.includes\(s\.state\) \|\| unsupported \? null : h\('div', \{ class: 'row' \}, \$check\)/);
   });
 });

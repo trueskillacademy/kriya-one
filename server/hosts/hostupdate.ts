@@ -31,13 +31,21 @@ export { cmpVersion };
 // stops the automatic part: Update now works either way. State: host-updates.json beside host-machines.json.
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
+/** The update's job there may run this long: install.sh waits up to 30 min for a lost network, and 25 to report. */
+const JOB_TIMEOUT_S = 3600;
+/** After the machine is back with its old version: this long until its job is asked how the update ended. */
+const SETTLE_MS = 20_000;
 /** How long install.sh waits for the rejoin before it rolls back. */
 const REJOIN_WAIT_S = 180;
 const PORTAL_TTL_MS = 10 * 60_000;
 const TICK_MS = 5 * 60_000;
 
-export type UpdateState = 'up-to-date' | 'updating' | 'queued' | 'waiting-idle' | 'waiting-online' | 'paused' | 'failed' | 'manual' | 'off' | 'unknown';
-type Rec = { target: string; from: string | null; state: 'updating' | 'ok' | 'failed'; by: 'auto' | 'owner'; canary: boolean; job: string; tokenHash: string; startedAt: string; deadline: number; endedAt: string | null; reason: string | null };
+export type UpdateState = 'up-to-date' | 'updating' | 'waiting-back' | 'queued' | 'waiting-idle' | 'waiting-online' | 'paused' | 'failed' | 'manual' | 'off' | 'unknown';
+type Rec = { target: string; from: string | null; state: 'updating' | 'ok' | 'failed'; by: 'auto' | 'owner'; canary: boolean; job: string; tokenHash: string; startedAt: string; deadline: number; endedAt: string | null; reason: string | null;
+  /** HOST-UPD1: offline during its update since (it was said once, `awayTold`); others may go on meanwhile (`aside`). */
+  awaySince?: number | null; awayTold?: boolean; aside?: boolean;
+  /** This server gave up waiting (no word from the machine): what the machine says later still counts. */
+  guessed?: boolean };
 type Rollout = { target: string; canary: string | null; canaryOk: boolean; paused: { machine: string; label: string; reason: string; at: string } | null };
 type State = { machines: Record<string, Rec>; rollout: Rollout | null };
 
@@ -203,9 +211,14 @@ export function view(m: Joined): HostUpdateView {
     ...base,
     state,
     reason,
-    canUpdateNow: deps.online(m.id) && !['updating', 'up-to-date', 'unknown'].includes(state) && (state !== 'manual' || windowsByOwner(m)),
+    canUpdateNow: deps.online(m.id) && !['updating', 'waiting-back', 'up-to-date', 'unknown'].includes(state) && (state !== 'manual' || windowsByOwner(m)),
     ...extra,
   });
+  // HOST-UPD1: it went offline in the middle (asleep, no network, switched off): said, not silence. The machine finishes
+  // or undoes the update by itself (install.sh, host/updateguard.go) and this row says which once it is back.
+  if (rec?.state === 'updating' && !deps.online(m.id) && deps.now() - (rec.awaySince ?? deps.now()) > 60_000) {
+    return out('waiting-back', `Waiting for ${m.label}: it went offline during the update from ${rec.from ?? '?'} to ${rec.target} (started ${rec.startedAt.slice(0, 16).replace('T', ' ')} UTC). Is it asleep, switched off or without a network? Once it is back, this says whether the update finished or the old version was kept.`);
+  }
   if (rec?.state === 'updating') return out('updating', `From ${rec.from ?? '?'} to ${rec.target}${rec.canary ? ' (the first machine: the canary)' : ''}; started ${rec.startedAt.slice(11, 16)} UTC.`);
   const cmp = cmpVersion(v, target);
   if (cmp === null) return out('unknown', v ? `Kriya Host reports “${v}”, not a release: it is left alone.` : 'Kriya Host hasn’t reported its version yet.');
@@ -220,16 +233,23 @@ export function view(m: Joined): HostUpdateView {
   const ro = s.rollout?.target === target ? s.rollout : null;
   if (ro?.paused) return out('paused', `Paused: the update on ${ro.paused.label} failed (${ro.paused.reason}). Resume, or use Update now.`);
   if (portal?.error) return out('queued', `Waiting for the Kriya portal: ${portal.error}.`);
-  const busy = Object.entries(s.machines).find(([, r]) => r.state === 'updating');
+  const busy = Object.entries(s.machines).find(([, r]) => r.state === 'updating' && !r.aside);
+  if (busy && busy[1].awayTold) return out('queued', `Waiting for ${hostlink.find(busy[0])?.label ?? busy[0]}, which went offline during its update. Resume, or use Update now.`);
   if (busy) return out('queued', `One machine at a time: after ${hostlink.find(busy[0])?.label ?? busy[0]}.`);
   return out('queued', ro?.canary ? 'Next in the rollout.' : 'Next: it will be the first one (the canary).');
+}
+
+/** The machine the others wait for because it went offline during its update (Resume lets them go on). */
+function waitingFor(s: State): { machine: string; label: string } | null {
+  const w = Object.entries(s.machines).find(([, r]) => r.state === 'updating' && r.awayTold && !r.aside);
+  return w ? { machine: w[0], label: hostlink.find(w[0])?.label ?? w[0] } : null;
 }
 
 export function rolloutView() {
   const s = load();
   const target = deps.version();
   const ro = s.rollout?.target === target ? s.rollout : null;
-  return { auto: deps.enabled(), target, portalLatest: portal?.latest ?? null, portalError: portal?.error ?? null, canary: ro?.canary ?? null, canaryOk: ro?.canaryOk ?? false, paused: ro?.paused ?? null };
+  return { auto: deps.enabled(), target, portalLatest: portal?.latest ?? null, portalError: portal?.error ?? null, canary: ro?.canary ?? null, canaryOk: ro?.canaryOk ?? false, waiting: waitingFor(s), paused: ro?.paused ?? null };
 }
 
 // ---------------------------------------------------------------- the rollout
@@ -250,7 +270,7 @@ async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'hos
   const u = hostlink.updateCommand(m, undefined, { portal: hostlink.portalUrl(), version: target, sha256: sha, token, wait: REJOIN_WAIT_S });
   if (!u.folder) throw new HostError(`${m.label} has no job folder to run the update in`, 409);
   const job = `hwupd${crypto.randomBytes(5).toString('hex')}`;
-  await deps.call(m.id, 'task', { job, folder: u.folder, script: u.script, timeoutS: 900 }, 30_000);
+  await deps.call(m.id, 'task', { job, folder: u.folder, script: u.script, timeoutS: JOB_TIMEOUT_S }, 30_000);
   const s = load();
   const ro = rolloutFor(s, target);
   const canary = by === 'auto' && !ro.canary;
@@ -262,10 +282,20 @@ async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'hos
   return { ok: true, job, command: u.script };
 }
 
-function failed(id: string, reason: string) {
+function failed(id: string, reason: string, guessed = false) {
   const s = load();
   const rec = s.machines[id];
+  if (rec?.state === 'failed' && rec.guessed && !guessed) {
+    // This server had given up; now the machine says how it really ended.
+    rec.guessed = false;
+    rec.reason = reason.replace(/\s+/g, ' ').trim().slice(0, 300) || rec.reason;
+    if (s.rollout?.paused?.machine === id) s.rollout.paused.reason = rec.reason ?? '';
+    save();
+    users.audit('host', 'host.autoupdate.failed', { machine: id, from: rec.from, to: rec.target, by: rec.by, canary: rec.canary, reason: rec.reason });
+    return;
+  }
   if (!rec || rec.state !== 'updating') return;
+  rec.guessed = guessed;
   const m = hostlink.find(id);
   const label = m?.label ?? id;
   rec.state = 'failed';
@@ -294,10 +324,41 @@ function succeeded(m: Joined) {
   deps.schedule(() => void tick());
 }
 
+/**
+ * The machine is back with its old version while its update is open: its job there says how it ended (it also covers a
+ * Kriya Host too old to report by itself). Still running: it goes on (install.sh reports). Asked again on every tick.
+ */
+async function settle(id: string) {
+  const rec = load().machines[id];
+  const m = hostlink.find(id);
+  if (!rec || !m || rec.state !== 'updating' || !rec.job || !deps.online(id)) return;
+  if (cmpVersion(m.info?.version, rec.target) !== -1) return;
+  let st: { exists?: boolean; running?: boolean; exit?: { code?: number; timedOut?: boolean }; output?: string };
+  try {
+    st = (await deps.call(id, 'jobstate', { job: rec.job, lines: 40 }, 20_000)) as typeof st;
+  } catch {
+    return; // gone again, or it can't say: the deadline decides
+  }
+  if (load().machines[id] !== rec || rec.state !== 'updating' || cmpVersion(hostlink.find(id)?.info?.version, rec.target) !== -1) return;
+  // Only a clear answer decides: the job ended, or there is no such job (it never started there).
+  if (!st || st.running === true || (st.running !== false && st.exists !== false)) return;
+  const said = [...String(st?.output ?? '').matchAll(/^kriya-host update: (.+)$/gm)].at(-1)?.[1];
+  failed(id, said ?? `the update was cut off on ${m.label} before it was finished${st?.exit?.timedOut ? ' (it took too long)' : ''}; Kriya Host ${m.info?.version ?? '?'} still runs there`);
+}
+
 /** hostlink: a machine said hello (joined, rejoined, reconnected) with its version. */
 export function onHello(m: Joined) {
   const rec = load().machines[m.id];
-  if (rec?.state === 'updating' && cmpVersion(m.info?.version, rec.target) !== null && cmpVersion(m.info?.version, rec.target)! >= 0) return succeeded(m);
+  if (rec?.awaySince && rec.state === 'updating') {
+    // Back: the wait for its new version starts again.
+    rec.awaySince = null;
+    rec.deadline = deps.now() + UPDATE_TIMEOUT_MS;
+    save();
+  }
+  // Also after this server had given up on it: it came back late, but with the new version.
+  const open = rec?.state === 'updating' || (rec?.state === 'failed' && !!rec.guessed);
+  if (open && rec && cmpVersion(m.info?.version, rec.target) !== null && cmpVersion(m.info?.version, rec.target)! >= 0) return succeeded(m);
+  if (rec?.state === 'updating') setTimeout(() => void settle(m.id), SETTLE_MS).unref();
   deps.schedule(() => void tick());
 }
 
@@ -319,15 +380,31 @@ export async function tick() {
       }
     }
     for (const [id, rec] of Object.entries(s.machines)) {
-      if (rec.state === 'updating' && deps.now() > rec.deadline) failed(id, `${hostlink.find(id)?.label ?? id} did not come back with Kriya Host ${rec.target} within ${Math.round(UPDATE_TIMEOUT_MS / 60_000)} min`);
+      if (rec.state !== 'updating') continue;
+      const label = hostlink.find(id)?.label ?? id;
+      if (!deps.online(id)) {
+        // HOST-UPD1: offline is not failed: it is waited for, however long, and said once.
+        if (!rec.awaySince) (rec.awaySince = deps.now()), save();
+        if (!rec.awayTold && deps.now() > rec.deadline) {
+          rec.awayTold = true;
+          save();
+          users.audit('host', 'host.autoupdate.waiting', { machine: id, from: rec.from, to: rec.target, by: rec.by, canary: rec.canary });
+          deps.notify(`${label} went offline during its Kriya Host update (${rec.from ?? '?'} → ${rec.target}) and is not back yet: asleep, switched off or without a network? Settings → Devices → Machines says how the update ended once it is back. The other machines wait; the owner can resume them there.`);
+        }
+        continue;
+      }
+      if (rec.awaySince) (rec.awaySince = null), (rec.deadline = deps.now() + UPDATE_TIMEOUT_MS), save();
+      if (deps.now() - Date.parse(rec.startedAt) > SETTLE_MS) await settle(id);
+      if (rec.state === 'updating' && deps.now() > rec.deadline) failed(id, `${hostlink.find(id)?.label ?? id} did not come back with Kriya Host ${rec.target} within ${Math.round(UPDATE_TIMEOUT_MS / 60_000)} min`, true);
     }
     if (!deps.enabled() || cmpVersion(target, target) !== 0) return;
     const ro = rolloutFor(s, target);
-    if (ro.paused || Object.values(s.machines).some((r) => r.state === 'updating')) return;
+    if (ro.paused || Object.values(s.machines).some((r) => r.state === 'updating' && !r.aside)) return;
     const next = hostlink.all().find((m) => {
       if (m.revokedAt || cmpVersion(m.info?.version, target) !== -1) return false;
       const rec = s.machines[m.id];
       if (rec?.state === 'failed' && rec.target === target) return false;
+      if (rec?.state === 'updating') return false; // still open (aside: the others go on, it isn't started twice)
       return !selfUpdate(m) && deps.online(m.id) && deps.jobsOn(m.id) === 0;
     });
     if (!next) return;
@@ -370,6 +447,7 @@ export function resume(actor: User | 'cli') {
   const ro = rolloutFor(s, deps.version());
   const was = ro.paused;
   ro.paused = null;
+  for (const r of Object.values(s.machines)) if (r.state === 'updating' && r.awayTold) r.aside = true;
   save();
   users.audit(actor, 'host.autoupdate.resumed', { to: ro.target, was: was?.machine ?? null });
   deps.schedule(() => void tick());

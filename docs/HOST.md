@@ -79,9 +79,26 @@ binary's line in `<portal>/host/<v>/SHA256SUMS`, read by the server. install.sh 
 `<kriya>/host/update-check/<t>` (202 waiting, 200 once the machine said hello with `<v>`); after `--wait` seconds
 without a 200 it puts `kriya-host.prev` back, restarts it, and POSTs `{"failed": "<reason>"}` there. The token is
 random (128 bits), kept only as its SHA-256, and only reveals or ends that one update. The server also marks an
-update failed after 10 minutes without the rejoin. A failed machine isn't retried by itself for that version (Update
+update failed after 10 minutes without the rejoin while the machine is online (a later word from the machine corrects
+it). A failed machine isn't retried by itself for that version (Update
 now retries it; a newer Kriya One starts a new rollout). Audit: `host.autoupdate.start`, `.ok`, `.failed`,
 `.resumed`; the master's inbox gets failures only. State: `host-updates.json` beside `host-machines.json`.
+
+**An update that is cut off (HOST-UPD1, 0.5.9)** ends finished or rolled back, and is reported:
+
+- install.sh writes `<Kriya Host folder>/update.json` (0600: `state` swapping | waiting | rolling-back | failed, `from`,
+  `to`, the token, its pid, the reason) from the swap until the verdict. A service that doesn't start is tried again (4
+  times), then rolled back; TERM, INT and HUP roll back; time without a network doesn't count toward `--wait` (at most
+  30 minutes, then it rolls back); a stalled download is given up and tried again; a script that arrives only in part
+  runs nothing. `kriya-host.prev` is never replaced by a program that hasn't proved itself.
+- A report that can't be sent is tried for 25 minutes, then stays in update.json.
+- When install.sh itself is gone (killed, the computer restarted), the Kriya Host that runs then takes over
+  (`host/updateguard.go`): connected → finished; started more than 5 times, or 3 minutes without a connection although
+  Kriya One answers → the previous program goes back; a report that is left is sent. macOS and Linux; not Windows.
+- On a Mac the LaunchAgent is loaded only once the old one is gone, and tried again when launchctl refuses.
+- Kriya One shows **Waiting for <machine>** (`waiting-back`) for a machine that is offline during its update, for as long
+  as it takes; the inbox hears it once (audit `host.autoupdate.waiting`). The others wait; Resume lets them go on. Back
+  with the old version, its job's `jobstate` says how it ended (also for a Kriya Host older than 0.5.9).
 
 The portal serves the last 3 Kriya Host versions (`scripts/portal-copy.sh` keeps the copied `host/<v>/` and the 2
 newest already there, each checked against its SHA256SUMS; `KRIYA_HOST_KEEP` changes the count), so a Kriya One up to

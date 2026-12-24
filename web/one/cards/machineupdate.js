@@ -9,6 +9,7 @@ import { copyBtn, h } from '../ui.js';
 export const UPDATE_STATUS = {
   'up-to-date': ['Up to date', 'ok'],
   updating: ['Updating', 'info'],
+  'waiting-back': ['Waiting for it to come back', 'warn'],
   queued: ['Update queued', 'neutral'],
   'waiting-idle': ['Waiting for idle', 'neutral'],
   'waiting-online': ['Updates when online', 'neutral'],
@@ -23,7 +24,8 @@ export const UPDATE_STATUS = {
 export function updateChip(mc, { quiet = false } = {}) {
   const u = mc.update;
   if (!u || (quiet && (u.state === 'up-to-date' || u.state === 'unknown'))) return null;
-  const [label, tone] = UPDATE_STATUS[u.state] ?? [u.state, 'neutral'];
+  const [words, tone] = UPDATE_STATUS[u.state] ?? [u.state, 'neutral'];
+  const label = u.state === 'waiting-back' ? `Waiting for ${mc.label}` : words;
   return h('span', { 'data-update-badge': u.state }, chip(label, tone, { dot: true, icon: u.state === 'updating' ? 'refresh-cw' : u.state === 'failed' || u.state === 'manual' ? 'triangle-alert' : undefined, title: u.reason ?? '' }));
 }
 
@@ -38,7 +40,7 @@ export const versionLine = (mc) => {
 export function updateCard(mc, updateHost, say) {
   const u = mc.update ?? { state: 'unknown', latest: null, reason: null, warning: null, command: null };
   const can = !!u.canUpdateNow;
-  const why = !mc.online ? `${mc.label} is offline: it is updated when it reconnects` : u.state === 'updating' ? 'Being updated' : u.state === 'up-to-date' ? 'Already the latest Kriya Host' : u.state === 'manual' ? 'Run the command on the machine' : '';
+  const why = u.state === 'waiting-back' ? `Waiting for ${mc.label} to come back` : !mc.online ? `${mc.label} is offline: it is updated when it reconnects` : u.state === 'updating' ? 'Being updated' : u.state === 'up-to-date' ? 'Already the latest Kriya Host' : u.state === 'manual' ? 'Run the command on the machine' : '';
   return h(
     'div',
     { class: 'mc-action-card mc-update-card', 'data-host-update': mc.id, 'data-update-state': u.state },
@@ -73,6 +75,14 @@ export function updatesSection(M, { toggle, resume }) {
           { class: 'note mc-updates-paused', role: 'alert', 'data-updates-paused': r.paused.machine },
           h('span', {}, h('b', {}, 'Automatic updates are paused. '), `The update on ${r.paused.label} failed: ${r.paused.reason}`),
           button({ label: 'Resume updates', size: 'sm', icon: 'play', attrs: { name: 'host-updates-resume' }, onClick: resume }),
+        )
+      : null,
+    r.waiting && !r.paused
+      ? h(
+          'div',
+          { class: 'note mc-updates-paused', role: 'status', 'data-updates-waiting': r.waiting.machine },
+          h('span', {}, h('b', {}, `Waiting for ${r.waiting.label}. `), 'It went offline during its update; the other machines wait until it is back.'),
+          button({ label: 'Update the others now', size: 'sm', icon: 'play', attrs: { name: 'host-updates-resume' }, onClick: resume }),
         )
       : null,
     r.portalError && behind ? h('p', { class: 'small muted', 'data-updates-portal': '' }, `Waiting for the Kriya portal: ${r.portalError}.`) : null,

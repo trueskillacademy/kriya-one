@@ -70,7 +70,7 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
     const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
     if (renewToken(restarted ? 'Your last change was not saved: make it again.' : '', restarted)) await new Promise(() => {});
   }
-  if (!r.ok) throw new Error(j.error || `failed (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status });
   return j;
 }
 

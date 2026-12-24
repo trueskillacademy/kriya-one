@@ -321,4 +321,46 @@ describe('KH1 · Settings → Devices → Machines: Kriya Host updates', { skip 
     assert.equal(inbox().filter((i) => /Kriya Host update/.test(i.text)).length, 1, 'the inbox hears failures only');
     assert.deepEqual(errors, [], 'no page errors');
   });
+
+  // HOST-UPD1: the states themselves are tested in host-upd1-server.test.ts (they take minutes); here what the page shows.
+  test('HOST-UPD1: "Waiting for laptop" on its row, a note, and a button (reached with Tab) that lets the others go on', { timeout: 90_000 }, async () => {
+    for (const [scheme, width] of [['light', 1280], ['dark', 390]] as const) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
+      await ctx.addCookies([{ name: cookie.slice(0, cookie.indexOf('=')), value: cookie.slice(cookie.indexOf('=') + 1), url: BASE }]);
+      let resumed = 0;
+      await ctx.route(/\/api\/one\/machines$/, async (route) => {
+        const r = await route.fetch();
+        const j = await r.json();
+        const a = j.machines?.find((x: any) => x.id === m.away.id);
+        if (a) {
+          a.online = false;
+          a.update = { ...a.update, state: 'waiting-back', version: '0.4.12', reason: 'Waiting for laptop: it went offline during the update from 0.4.12 to 0.4.14.' };
+          j.updates = { ...j.updates, paused: null, waiting: resumed ? null : { machine: a.id, label: 'laptop' } };
+        }
+        await route.fulfill({ response: r, json: j });
+      });
+      await ctx.route(/\/api\/one\/machines\/updates\/resume$/, (route) => (resumed++, route.fulfill({ json: { ok: true } })));
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${BASE}/setup#settings/devices/machines`);
+      const badge = page.locator('#machines [data-update-badge="waiting-back"]').first();
+      await badge.waitFor();
+      assert.match(await badge.innerText(), /Waiting for laptop/);
+      const note = page.locator('[data-updates-waiting]');
+      assert.match(await note.innerText(), /went offline during its update; the other machines wait/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`);
+      if (SHOTS) await page.locator('#machines').screenshot({ path: path.join(SHOTS, `hostupd1-waiting-${scheme}-${width}.png`) });
+      await page.locator('#machines input[name=host-auto-update]').focus();
+      let on = false;
+      for (let i = 0; i < 12 && !on; i++) {
+        await page.keyboard.press('Tab');
+        on = await page.evaluate(() => (document.activeElement as HTMLElement)?.getAttribute('name') === 'host-updates-resume');
+      }
+      assert.ok(on, 'reached with Tab');
+      await page.keyboard.press('Enter');
+      await until('resumed', () => resumed === 1);
+      await ctx.close();
+    }
+    assert.deepEqual(errors, []);
+  });
 });

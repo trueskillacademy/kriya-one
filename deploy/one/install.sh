@@ -26,6 +26,8 @@
 #   --rollback         go back to the version before the last update: its app AND the light backup of your data taken
 #                      just before that update (NAT-UPDBACKUP1; the data as it is now is moved aside, never deleted)
 #   --uninstall        stop and remove the service (keeps your data; add --purge to remove it too)
+#   --progress FILE    each step as a JSON line (Settings → Updates → "Update now", server/linuxupdate.mjs)
+#   --resume           finish an update that was cut off after it began to change this computer, or go back
 # Before every update over an installed instance, a light backup of its important pieces (memory, skills, settings,
 # automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes to
 # ~/Kriya/<name>/update-backups (the last 3 kept): server/updatebackup.mjs.
@@ -35,10 +37,15 @@ set -eu
 
 REPO_URL="https://github.com/trueskillacademy/kriya-one"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
-die() { printf 'kriya-one install: %s\n' "$*" >&2; exit 1; }
+# NAT-LINUXUPD1: --progress FILE: { phase, text, done, total, at } per line, as install-app.sh writes it.
+jstr() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\000-\037'; }
+step() { # step PHASE TEXT [DONE TOTAL]
+  [ -z "${PROGRESS:-}" ] || printf '{"phase":"%s","text":"%s","done":%s,"total":%s,"at":%s}\n' "$1" "$(jstr "$2")" "${3:-0}" "${4:-0}" "$(date +%s)" >>"$PROGRESS" || true
+}
+die() { printf 'kriya-one install: %s\n' "$*" >&2; step "${DIE_AS:-failed}" "$*"; exit 1; }
 
 NAME=assistant PORT="" BIND="" KDIR="${KRIYA_DIR:-$HOME/Kriya}" VERSION="" HTTPS="" ACTION=install PURGE="" NO_OPEN=""
-SHARES="" MODEL_URL="" MODEL_NAME="" DESKTOP_APP=""
+SHARES="" MODEL_URL="" MODEL_NAME="" DESKTOP_APP="" PROGRESS="" RESUME=""
 while [ $# -gt 0 ]; do
   case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
   case "$1" in
@@ -57,9 +64,11 @@ while [ $# -gt 0 ]; do
     --uninstall) ACTION=uninstall; shift ;;
     --rollback) ACTION=rollback; shift ;;
     --purge) PURGE=1; shift ;;
+    --progress) PROGRESS="${2:?--progress FILE}"; shift 2 ;;
+    --resume) RESUME=1; shift ;;
     --app) DESKTOP_APP=yes; shift ;;
     --no-app) DESKTOP_APP=no; shift ;;
-    -h|--help) sed -n '2,33p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1 (--help lists them)" ;;
   esac
 done
@@ -89,12 +98,28 @@ url_ok() {
   esac
   return 1
 }
+# get URL FILE: one request; a connection that stalls or is cut off is tried again (3 times), never waited for forever.
+get() {
+  _try=1
+  while :; do
+    _rc=0
+    _r=$(curl -sS --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time "${KRIYA_STALL_S:-60}" -o "$2" --max-redirs 0 -w '%{http_code} %{redirect_url}' "$1") || _rc=$?
+    case "$_rc" in
+      0) return 0 ;;
+      18|52|55|56) [ "$_try" -lt 3 ] || die "the connection was lost while downloading $1: nothing was changed" ;;
+      28) die "the connection was lost while downloading $1: nothing was changed" ;; # curl tried that one again itself
+      *) die "couldn't reach $1" ;;
+    esac
+    _try=$((_try + 1))
+    sleep "${KRIYA_POLL_S:-2}"
+  done
+}
 fetch() { # fetch URL FILE: each redirect followed by hand, and only to an allowed host
   command -v curl >/dev/null 2>&1 || die "curl is needed"
   _u=$1 _n=0
   while :; do
     url_ok "$_u" || die "refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"
-    _r=$(curl -sS --retry 3 -o "$2" --max-redirs 0 -w '%{http_code} %{redirect_url}' "$_u") || die "couldn't reach $_u"
+    get "$_u" "$2"
     case "${_r%% *}" in
       301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || die "too many redirects from $1"; _u=${_r#* } ;;
       200) return 0 ;;
@@ -193,6 +218,24 @@ install_desktop_app() {
   fi
   say "Checked (SHA-256): the Kriya One desktop app $REL is in your app menu. It opens its own window; your assistant keeps running in the background."
 }
+# ---------------------------------------------------------------- the swap's facts (NAT-LINUXUPD1)
+# From the moment an update over a running instance changes something until it is finished or undone, what it needs to
+# finish or go back is in <instance>/update/swap (one KEY=value a line). An update killed in between is taken up again
+# from there (--resume): the new app is started again, or, once going back had begun, the old one.
+SWAPF="$KDIR/$NAME/update/swap"
+fact() { sed -n "s/^$1=//p" "$SWAPF" 2>/dev/null | head -n 1; }
+write_facts() { # write_facts new|back
+  mkdir -p "${SWAPF%/*}"
+  printf 'stage=%s\nrel=%s\napp=%s\nold_app=%s\nold_ver=%s\nbackup=%s\nport=%s\n' "$1" "$REL" "$APP" "$OLD_REAL" "$OLD_VER" "${B_ID:-}" "$OLD_PORT" >"$SWAPF.tmp"
+  mv -f "$SWAPF.tmp" "$SWAPF"
+}
+if [ -n "$RESUME" ]; then
+  # kriya-one.env itself may be missing: cut off while the light backup was being put back.
+  [ "$ACTION" = install ] && [ -f "$SWAPF" ] || die "no update of \"$NAME\" was cut off: nothing to finish"
+  REL=$(fact rel) KRIYA_APP_ROOT=$(fact app) OLD_REAL=$(fact old_app) OLD_VER=$(fact old_ver) B_ID=$(fact backup) OLD_PORT=$(fact port) RUNNING=1
+  [ -n "$REL" ] && [ -n "$OLD_REAL" ] || die "$SWAPF can't be read: run the installer again"
+fi
+
 # ---------------------------------------------------------------- the app: this checkout, or the release download
 APP="${KRIYA_APP_ROOT:-}"
 _self=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P || true)
@@ -206,6 +249,7 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
   TMP=$(mktemp -d "$KDIR/app/.download.XXXXXX")
   trap 'rm -rf "$TMP"' EXIT INT TERM
   say "Kriya One: reading the release ($MANIFEST)"
+  step check "Reading the release"
   fetch "$MANIFEST" "$TMP/latest.json"
   FLAT=$(tr -d ' \n\r\t' <"$TMP/latest.json")
   REL=$(printf '%s' "$FLAT" | sed -n 's/^{"version":"v\{0,1\}\([^"]*\)".*/\1/p')
@@ -222,11 +266,23 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
   if [ -n "$RUNNING" ] && [ "$(field version "$(healthz)")" = "$REL" ] && [ "$(real_dir "$OLD_APP")" = "$(real_dir "$APP")" ]; then
     say "Kriya One $REL is already installed and running (http://127.0.0.1:$OLD_PORT)."
     if want_desktop_app; then install_desktop_app; fi
+    step "done" "Kriya One $REL is already installed and running."
     exit 0
   fi
   if [ "$(cat "$APP/.release-sha256" 2>/dev/null)" != "$WANT" ] || [ ! -f "$APP/server/main.ts" ]; then
     say "Kriya One $REL: downloading"
+    _size=$(printf '%s' "$FLAT" | sed -n "s/.*\"$PLATFORM-$ARCH\":{\"url\":\"[^\"]*\",\"sha256\":\"[0-9a-f]*\",\"size\":\([0-9]*\).*/\1/p")
+    step download "Downloading Kriya One $REL" 0 "${_size:-0}"
+    if [ -n "$PROGRESS" ]; then
+      (while [ -d "$TMP" ] && [ ! -f "$TMP/got" ]; do
+        [ ! -f "$TMP/app.tar.gz" ] || step download "Downloading Kriya One $REL" "$(wc -c <"$TMP/app.tar.gz" | tr -d ' ')" "${_size:-0}"
+        sleep 1
+      done) &
+    fi
     fetch "$URL" "$TMP/app.tar.gz"
+    : >"$TMP/got"
+    [ -z "$PROGRESS" ] || wait
+    step verify "Checking the download"
     [ "$(sha256 "$TMP/app.tar.gz")" = "$WANT" ] || die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed"
     say "Checked: the download's SHA-256 matches the release's SHA256SUMS."
     if tar -tzf "$TMP/app.tar.gz" | grep -Eq '^/|(^|/)\.\.(/|$)'; then die "refused an archive with unsafe paths"; fi
@@ -256,14 +312,18 @@ wait_turn() {
       _idle=0 _s=$(($(date +%s) - _t0))
       if [ "$_s" -ge "${KRIYA_TURN_WAIT_S:-600}" ]; then say "The assistant is still replying after $((_s / 60)) min: updating now"; return 0; fi
       say "Waiting for the assistant to finish its reply · $((_s / 60)):$(printf '%02d' $((_s % 60)))"
+      step turn "Waiting for the assistant to finish its reply"
     else _idle=$((_idle + 1)); fi
     sleep "${KRIYA_POLL_S:-2}"
   done
 }
 wait_version() { # until /healthz answers as version $1, at most KRIYA_HEALTH_TIMEOUT_S
   _t0=$(date +%s)
+  _ok=0
   while [ $(($(date +%s) - _t0)) -lt "${KRIYA_HEALTH_TIMEOUT_S:-180}" ]; do
-    [ "$(field version "$(healthz)")" != "$1" ] || return 0
+    # Three answers in a row: a version that answers once and then ends is not healthy.
+    if [ "$(field version "$(healthz)")" = "$1" ]; then _ok=$((_ok + 1)); else _ok=0; fi
+    [ "$_ok" -lt 3 ] || return 0
     sleep "${KRIYA_POLL_S:-2}"
   done
   return 1
@@ -320,33 +380,54 @@ if [ "$ACTION" = rollback ]; then
   exit 0
 fi
 
-if [ "$ACTION" = install ] && [ -n "${REL:-}" ] && [ -f "$ENVF" ] && [ -n "$OLD_APP" ] && [ "$(real_dir "$OLD_APP")" != "$(real_dir "$APP")" ]; then
+if [ "$ACTION" = install ] && [ -z "$RESUME" ] && [ -n "${REL:-}" ] && [ -f "$ENVF" ] && [ -n "$OLD_APP" ] && [ "$(real_dir "$OLD_APP")" != "$(real_dir "$APP")" ]; then
   # Gap (a), 18 Dec: KRIYA_APP_ROOT may be app/current itself. Its real folder, read before current moves, is the old app. NAT-RB2: or the one the unit / plist runs (after an unfixed rollback), so the backup's version and app agree.
   _ran=$(supervisor_app); [ -n "$_ran" ] && [ -f "$_ran/server/main.ts" ] || _ran=$OLD_APP; OLD_REAL=$(real_dir "$_ran")
   OLD_VER=$(field version "$(healthz)"); [ -n "$OLD_VER" ] || OLD_VER=$(app_version "$OLD_REAL")
+  # Everything that needs the network happens before the old version stops: without it nothing was changed.
+  if grep -q '^cmd_prepare()' "$NATIVE"; then
+    step prepare "Getting Kriya One $REL ready"
+    sh "$NATIVE" prepare --name "$NAME" --data "$KDIR" --app-root "$APP" ||
+      die "Kriya One $REL could not be made ready (its parts come from the internet: is this computer online?): nothing was changed"
+  fi
   [ -z "$RUNNING" ] || { wait_turn; WAITED=1; }
+  step backup "Saving a light backup of your data"
   light_backup "$OLD_VER" "$REL" "$OLD_REAL"
 fi
+# go_back WHY: back to the old app (its real folder, never app/current: gap (a)) and, when there is one, the light
+# backup: a migration the new version began is undone too. Then the old version must answer. Always ends the script.
+go_back() {
+  write_facts back
+  step rollback "$1. Going back to Kriya One ${OLD_VER:-?}"
+  _data="your data was not touched"
+  if [ -n "${B_ID:-}" ]; then
+    sh "$NATIVE" stop --name "$NAME" --data "$KDIR" --app-root "$APP" >/dev/null 2>&1 || true
+    if restore_light "$B_ID"; then _data="your data is as it was before the update (light backup $B_ID)"; else _data="the light backup $B_ID could not be put back: see above"; fi
+  fi
+  point_current "$OLD_REAL"
+  native_back "$OLD_REAL" || true
+  if [ -n "$OLD_VER" ] && ! wait_version "$OLD_VER"; then
+    die "$1. The previous version ($OLD_VER) was put back, but it doesn't answer yet; $_data. Logs: sh $(native_of "$OLD_REAL") logs --name $NAME"
+  fi
+  rm -f "$SWAPF"
+  DIE_AS=rolled_back
+  die "$1. The previous version (${OLD_VER:-?}) is back; $_data. Logs: sh $NATIVE logs --name $NAME"
+}
 if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$(native_of "${OLD_REAL:-$OLD_APP}")" ]; then
   OLD_REAL=${OLD_REAL:-$(real_dir "$OLD_APP")}
   OLD_VER=${OLD_VER:-$(field version "$(healthz)")}
-  [ -n "${WAITED:-}" ] || wait_turn
+  [ -n "${WAITED:-}" ] || [ -n "$RESUME" ] || wait_turn
+  if [ -n "$RESUME" ] && [ "$(fact stage)" = back ]; then go_back "The update to Kriya One $REL was cut off"; fi
   say "Kriya One $REL: restarting \"$NAME\" from the new app (over ${OLD_VER:-the running one})"
+  write_facts new
+  step restart "Restarting with Kriya One $REL"
   ln -sfn "$REL" "$KDIR/app/current"
   sh "$NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$APP" || true
-  if ! wait_version "$REL"; then
-    # Back to the old app (its real folder, never app/current: gap (a)) and, when there is one, the light backup: a
-    # migration the new version began is undone too.
-    _data="your data was not touched"
-    if [ -n "${B_ID:-}" ]; then
-      sh "$NATIVE" stop --name "$NAME" --data "$KDIR" --app-root "$APP" >/dev/null 2>&1 || true
-      if restore_light "$B_ID"; then _data="your data is as it was before the update (light backup $B_ID)"; else _data="the light backup $B_ID could not be put back: see above"; fi
-    fi
-    point_current "$OLD_REAL"
-    native_back "$OLD_REAL" || true
-    die "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s). The previous version (${OLD_VER:-?}) is back; $_data. Logs: sh $NATIVE logs --name $NAME"
-  fi
+  step health "Checking that Kriya One $REL answers"
+  wait_version "$REL" || go_back "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s)"
+  rm -f "$SWAPF"
   say "Kriya One $REL is installed and running. ${B_ID:+A light backup of your data from before the update is in $KDIR/$NAME/update-backups/$B_ID (to go back: --rollback).}"
+  step "done" "Kriya One $REL is installed and running."
   exit 0
 fi
 [ "$ACTION" != install ] || [ -z "${REL:-}" ] || ln -sfn "$REL" "$KDIR/app/current"

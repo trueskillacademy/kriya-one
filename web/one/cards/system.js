@@ -66,6 +66,29 @@ const installShLine = (portal, instance) => `curl -fsSL ${(portal || 'https://ge
 const APP_STEPS = { waiting: 'Waiting for the reply to finish', downloading: 'Downloading', verifying: 'Checking the download', installing: 'Installing', restarting: 'Restarting' };
 const APP_BUSY = Object.keys(APP_STEPS);
 
+// NAT-LINUXUPD1: "Update now" on Linux (an install.sh install): the installer's steps (server/linuxupdate.mjs).
+const JOB_STEPS = {
+  start: 'Starting', check: 'Reading the release', download: 'Downloading', verify: 'Checking the download', prepare: 'Getting it ready',
+  turn: 'Waiting for the reply to finish', backup: 'Saving a light backup of your data', restart: 'Restarting', health: 'Checking that it answers', rollback: 'Going back to the version you had',
+};
+/** The update that runs now, or how the last one ended (nothing for one that ended well over a day ago). */
+function jobRow(job, away) {
+  if (!job) return null;
+  if (job.state === 'running') {
+    const step = away ? 'Restarting' : (JOB_STEPS[job.phase] ?? job.text);
+    const pct = !away && job.phase === 'download' && job.total > 0 ? Math.min(100, Math.round((100 * job.done) / job.total)) : null;
+    const mb = (n) => (n / 1e6).toFixed(1);
+    return h('div', { 'data-key': 'update-job', 'data-update-job': 'running', 'data-phase': away ? 'restart' : job.phase, role: 'status', 'aria-live': 'polite' },
+      h('p', { class: 'msg' }, h('b', {}, `Updating to Kriya One ${job.to}`), ` · ${step}${pct != null ? ` · ${mb(job.done)} of ${mb(job.total)} MB` : ''}`),
+      h('progress', { class: 'dl app-update-bar', max: 100, ...(pct != null ? { value: pct } : {}), 'aria-label': step }),
+      h('p', { class: 'muted small' }, 'You can close this page: the update goes on by itself. If the new version doesn’t start, the one you have now comes back.'));
+  }
+  const at = job.endedAt ? ` (${when(job.endedAt)})` : '';
+  if (job.state === 'done') return Date.now() - Date.parse(job.endedAt) > 86_400_000 ? null : h('p', { class: 'msg ok', 'data-key': 'update-job', 'data-update-job': 'done' }, h('b', {}, `Updated to Kriya One ${job.to}`), ` from ${job.from}${at}. Your chats, settings and files are as they were.`);
+  if (job.state === 'rolled_back') return h('div', { 'data-key': 'update-job', 'data-update-job': 'rolled_back' }, h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${job.to} didn’t start, so ${job.from} is back`), `${at}. Your data is as it was before the update.`), h('details', { class: 'small' }, h('summary', {}, 'Details'), h('p', { class: 'small' }, job.reason), h('p', { class: 'small muted' }, `Log: ${job.log}`)));
+  return h('div', { 'data-key': 'update-job', 'data-update-job': 'failed' }, h('p', { class: 'msg err' }, h('b', {}, `The update to Kriya One ${job.to} didn’t finish`), `${at}: ${job.reason}`), h('p', { class: 'small muted' }, `Log: ${job.log}`));
+}
+
 /** The Kriya One app's own update (window.kriyaDesktop.update): the status, What's new, Update, Check for updates. */
 function appUpdate(bridge, $m) {
   let st = null;
@@ -149,11 +172,58 @@ export function systemCard() {
   const native = () => v?.selfUpdateSupported === true;
   // Kriya Native that updates with its package (Linux): Check for updates says what is new, never Update now.
   const packaged = () => v?.runtime === 'native' && !native();
+  // NAT-LINUXUPD1: Linux, installed with the one-line installer, and able to update itself with one click.
+  const oneClick = () => packaged() && up?.oneClick?.ok === true;
+  const jobRuns = () => up?.job?.state === 'running';
+  let away = false; // Kriya doesn't answer: it restarts
+  let following = false;
+  /** Follow the update until it ended. Kriya restarted meanwhile: the page is loaded again (and shows the result). */
+  async function follow() {
+    if (following) return;
+    following = true;
+    const id = up?.job?.id;
+    let restarted = false;
+    try {
+      while (jobRuns()) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (!$body.isConnected) return;
+        try {
+          const u = await api('/api/one/update/status');
+          restarted ||= away || u.current !== up.current;
+          away = false;
+          up = u;
+        } catch (err) {
+          if (err.status === 401) return location.reload();
+          away = true;
+        }
+        draw();
+      }
+      if (restarted || up?.job?.state !== 'failed') return location.reload();
+      if (up?.job?.id === id) say($m, 'The update didn’t finish. Kriya runs as before.', 'err');
+    } finally {
+      following = false;
+    }
+  }
   const appBridge = typeof window.kriyaDesktop?.update?.status === 'function' ? window.kriyaDesktop.update : null;
   const $app = appBridge ? appUpdate(appBridge, $m) : null;
 
   const $apply = h('button', { type: 'button', class: 'primary', name: 'apply-update', onclick: () => busy($apply, async () => {
-    const latest = up?.lastCheck?.latest ?? '';
+    const latest = (native() ? up?.lastCheck : v?.last)?.latest ?? '';
+    if (oneClick()) {
+      if (!(await confirm({ title: `Update to Kriya One ${latest}?`, message: 'Kriya downloads the new version, checks it, saves a light backup of your data, waits for a reply in progress to finish, then restarts (about a minute). If the new version doesn’t start, the one you have now comes back by itself. Your chats, settings and sign-ins stay.', ok: 'Update' }))) return;
+      try {
+        const r = await api('/api/one/update/apply', {});
+        if (r.upToDate) return say($m, 'Already up to date.', 'ok');
+        say($m, '');
+      } catch (err) {
+        if (err.status !== 409) return say($m, err.message, 'err');
+        say($m, err.message, 'warn'); // another page started it, or it can't be done here: the row below says which
+      }
+      up = await api('/api/one/update/status').catch(() => up);
+      draw();
+      void follow();
+      return;
+    }
     if (!(await confirm({ title: `Update to Kriya One ${latest}?`, message: 'Kriya downloads the new version, checks it, and restarts with it (a few seconds). If it doesn’t start, the version you have now comes back by itself.', ok: 'Update' }))) return;
     say($m, 'Downloading and checking the update…');
     try {
@@ -210,7 +280,7 @@ export function systemCard() {
       h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${c.latest} is available`), ` (this one is ${v.version}). Checked ${when(at)}.`),
       c.changes?.length ? h('pre', { class: 'changes small' }, c.changes.join('\n')) : null,
       notes && /^https?:/.test(notes) ? h('p', { class: 'small' }, h('a', { href: notes, target: '_blank', rel: 'noopener' }, 'Release notes')) : null,
-      native() ? $applyRow : null);
+      native() || (oneClick() && !jobRuns()) ? $applyRow : null);
   }
 
   // Made once (the card is drawn in place, web/kit/live.js): the button, and the row it sits in.
@@ -247,17 +317,20 @@ export function systemCard() {
         v.health?.browser ? [h('dt', {}, 'Web browser'), h('dd', { 'data-key': 'browser', 'data-browser-state': v.health.browser.state }, v.health.browser.state === 'ready' ? v.health.browser.label : v.health.browser.state === 'installing' ? 'Installing Kriya’s own Chromium…' : 'Not installed (see Setup to retry)')] : null,
         // NAT-TOOLS1 / NAT-TOOLS2: programming tools summary with link to Settings → System → Programming tools.
         S?.progTools?.tools ? [h('dt', {}, 'Programming tools'), h('dd', { 'data-key': 'prog-tools-row' }, S.progTools.tools.map((t) => (t.state === 'ready' ? `${t.name}${t.version ? ` ${t.version}` : ''}` : t.state === 'installing' ? `${t.name} (installing…)` : `${t.name} (not installed)`)).join(' · '), ' · ', h('a', { href: '#settings/system/tools' }, 'Manage'))] : null),
-      $app ?? $checkRow,
-      $app ? null : result(),
+      $app ?? (jobRuns() ? null : $checkRow),
+      $app ? null : jobRow(up?.job, away),
+      $app || jobRuns() ? null : result(),
       $app ? null : native()
         ? h('p', { class: 'muted small', 'data-key': 'update-how' }, express ? 'Kriya updates itself on this computer. Your chats, settings and files stay.' : 'Updates come from the Kriya One release channel: the download is checked (SHA-256) before it is swapped in, and the previous version is kept, so a failed start goes back by itself.')
-        : packaged() && up?.installer === 'install.sh'
+        : oneClick()
+          ? h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'one-click' }, 'Kriya updates itself on this computer: the download is checked first, a light backup of your data is saved, and the version you have is kept until the new one answers. Your chats, settings and files stay.')
+        : packaged() && up?.installer === 'install.sh' && up?.oneClick?.code !== 'package'
           ? // 0.5.7: installed with the one-liner (install.sh): running it again is how it updates, not a .deb/AppImage.
-            h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'install-sh' }, 'This Kriya One was installed with the one-line installer: to update it, run it again in a terminal: ', h('code', {}, installShLine(v.portal, up.instance)), '. It takes a light backup of your data first; your chats, settings and files stay.')
+            h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'install-sh' }, up?.oneClick?.reason ? `No “Update now” here: ${up.oneClick.reason} ` : '', 'This Kriya One was installed with the one-line installer: to update it, run it again in a terminal: ', h('code', {}, installShLine(v.portal, up.instance)), '. It takes a light backup of your data first; your chats, settings and files stay.')
           : packaged()
           ? h('p', { class: 'muted small', 'data-key': 'update-how', 'data-update-how': 'package' }, PACKAGE_HOW_START, h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, 'the download page'), PACKAGE_HOW_END)
           : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
-      up?.previous
+      up?.previous && !jobRuns()
         ? h('div', { class: 'row', 'data-key': 'rollback-previous-row', 'data-previous': up.previous.version },
           Object.assign($rollbackPrev, { textContent: `Roll back to ${up.previous.version}` }),
           h('span', { class: 'muted small' }, `With your data as it was before the update (${when(up.previous.at)}).`))
@@ -274,6 +347,7 @@ export function systemCard() {
       v = r;
       up = u;
       draw();
+      if (jobRuns() && !$app) void follow();
     } catch (err) {
       if (!v) patch($body, [h('p', { class: 'msg err' }, err.message)]);
     }
