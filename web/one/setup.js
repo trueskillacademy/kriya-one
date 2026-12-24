@@ -18,7 +18,7 @@ import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
 import { browserLine, browserStep } from './cards/browser.js';
 import { progToolsSetupLine } from './cards/progtools.js';
-import { sandboxStep } from './cards/sandbox.js';
+import { sandboxStep, sandboxVerifiedCard } from './cards/sandbox.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 
@@ -789,6 +789,10 @@ function renderNativeProviderStep() {
   // NAT-LNX1: Linux blocks the sandbox every assistant runs in (Ubuntu 24.04+): the one-time step comes first.
   const sandbox = S.nativeSecurity?.guard?.linux;
   if (sandbox && S.nativeSecurity.guard.state === 'unavailable') cards.push(sandboxStep(sandbox, { where: 'setup' }));
+  else {
+    const okCard = sandboxVerifiedCard({ where: 'setup' });
+    if (okCard) cards.push(okCard);
+  }
   // NAT-BROWSER1: no browser on this computer and Kriya's own Chromium not (yet) installed: say why, offer Retry.
   if (S.browser && S.browser.state !== 'ready') cards.push(browserStep(S.browser, { where: 'setup' }));
   if (hasReady) {

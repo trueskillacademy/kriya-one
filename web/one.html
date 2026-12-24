@@ -33,8 +33,10 @@
   .top button { height: 32px; padding: 0 12px; }
   .top button.icon-btn { width: 32px; padding: 0; display: inline-grid; place-items: center; }
   .top button.icon-btn .icon { width: 18px; height: 18px; }
-  .note.renewed, .note.readonly { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 14px auto 0; }
-  .note.readonly { color: var(--ts-text); border-left-color: var(--ts-warning); background: var(--ts-warning-bg); padding: 8px 12px; border-radius: var(--ts-radius-xs, 4px); }
+  .note.readonly { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 14px auto 0; color: var(--ts-text); border-left-color: var(--ts-warning); background: var(--ts-warning-bg); padding: 8px 12px; border-radius: var(--ts-radius-xs, 4px); }
+  .note.renewed { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 40; max-width: min(640px, calc(100vw - 28px)); margin: 0; padding: 10px 14px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); border: 1px solid var(--ts-border-strong); color: var(--ts-text); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); display: flex; align-items: center; gap: 10px; }
+  .note.renewed .renewed-close { margin-left: auto; background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 2px 6px; border-radius: 6px; opacity: .75; }
+  .note.renewed .renewed-close:hover { opacity: 1; background: var(--ts-border); }
   /* The whole window's width (about 95%, gutters 14–56 px); text keeps a readable line inside it. */
   main { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 0 auto; padding: 22px 0 96px; display: grid; gap: 16px; align-items: start; }
   main p, main .note, main .muted.small { max-width: 92ch; }

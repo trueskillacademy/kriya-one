@@ -20,6 +20,8 @@ import path from 'node:path';
 const TTL_MS = 24 * 3600_000;
 const MAX = 500;
 const tokens = new Map<string, number>(); // token → expiry
+/** Unique per-process ID so the panel UI knows whether the server truly restarted vs a stale/evicted token. */
+export const BOOT_ID = crypto.randomBytes(8).toString('base64url');
 
 const h = (req: http.IncomingMessage, k: string) => String(req.headers[k] ?? '').toLowerCase();
 
@@ -53,9 +55,12 @@ export function fromPanel(req: http.IncomingMessage, url?: URL): boolean {
 
 /** The panel page with its token (when the request may have one), and the headers that keep it to the panel. */
 export function panelPage(req: http.IncomingMessage, html: string): { html: string; headers: Record<string, string> } {
-  const meta = mayIssue(req) ? `<meta name="upa-panel" content="${issue()}">` : '';
+  const metas = [
+    mayIssue(req) ? `<meta name="upa-panel" content="${issue()}">` : '',
+    `<meta name="upa-boot" content="${BOOT_ID}">`,
+  ].filter(Boolean).join('\n');
   return {
-    html: meta ? html.replace(/<head>/i, `<head>\n${meta}`) : html,
+    html: html.replace(/<head>/i, `<head>\n${metas}`),
     headers: { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'noopener-allow-popups', 'content-security-policy': PANEL_CSP + frameAncestors() },
   };
 }

@@ -13,12 +13,17 @@ import { $app, h } from './one/ui.js';
 import { renderSetup } from './one/setup.js';
 import { header, renderSettings } from './one/shell.js';
 
-// The page loaded itself again for a new panel token (web/one/core.js renewToken): say why.
+// The page loaded itself again for a new panel token (web/one/core.js renewToken): say why without shifting layout.
 {
   const note = takeRenewNote();
   if (note) {
-    const $n = h('p', { class: 'note renewed', role: 'status', 'data-renewed': '' }, `Kriya One restarted since this page was opened, so the page loaded again. ${note.trim()}`.trim());
-    document.getElementById('app')?.before($n);
+    const $n = h(
+      'p',
+      { class: 'note renewed', role: 'status', 'data-renewed': '' },
+      h('span', {}, `Kriya One restarted since this page was opened, so the page loaded again. ${note.trim()}`.trim()),
+      h('button', { type: 'button', class: 'renewed-close', 'aria-label': 'Dismiss notice', onclick: () => $n.remove() }, '×'),
+    );
+    document.body.append($n);
     setTimeout(() => $n.remove(), 30_000);
   }
 }
