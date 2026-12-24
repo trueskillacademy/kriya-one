@@ -951,7 +951,8 @@ export function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unkn
           return Math.round(n);
         })();
   const okAsr = ['auto', ...Object.keys(ASR_MODELS), ...Object.keys(AUDIOCPP_MODELS).filter((k) => AUDIOCPP_MODELS[k]!.kind === 'asr')];
-  const okTts = ['auto', ...Object.keys(TTS_MODELS), ...Object.keys(AUDIOCPP_MODELS).filter((k) => AUDIOCPP_MODELS[k]!.kind === 'tts')];
+  // Paradee is a voice of the browser only (voicedaemon/drivers.ts).
+  const okTts = ['auto', ...Object.keys(TTS_MODELS).filter((k) => k !== 'paradee'), ...Object.keys(AUDIOCPP_MODELS).filter((k) => AUDIOCPP_MODELS[k]!.kind === 'tts')];
   const asr = b.asr === undefined ? o.asr : okAsr.includes(String(b.asr)) ? String(b.asr) : (() => { throw new OneError(`the speech-to-text model is one of ${okAsr.join(', ')}`); })();
   const tts = b.tts === undefined ? o.tts : okTts.includes(String(b.tts)) ? String(b.tts) : (() => { throw new OneError(`the speech model is one of ${okTts.join(', ')}`); })();
   const ttsVoice = b.ttsVoice === undefined ? o.ttsVoice : String(b.ttsVoice ?? '').trim().slice(0, 64);

@@ -130,6 +130,7 @@ describe('V2 voicedaemon loopback HTTP contract & 3.5 GB single-model eviction',
       const models = (await (await fetch(`${base}/v1/models`, { headers: auth })).json()) as any;
       assert.equal(models.object, 'list');
       assert.equal(models.data.length, 12, 'expected all 12 ONNX models (8 ASR + 3 ONNX TTS + 1 VAD)');
+      assert.ok(!models.data.some((m: any) => m.id === 'paradee'), 'Paradee runs in the browser only');
 
       // /v1/voices
       const voices = (await (await fetch(`${base}/v1/voices?model=kitten-nano`, { headers: auth })).json()) as any;

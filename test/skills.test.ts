@@ -288,7 +288,7 @@ test('the CLAUDE.md section: one line per enabled skill; autolearn on and off', 
   skills.setEnabled('hidden', false);
   const s = skills.skillsSection();
   assert.match(s, /^## Memory and skills/m);
-  assert.match(s, /^- weekly-report: Writes the weekly report\. Use on Fridays\. → skills\/weekly-report\/SKILL\.md$/m);
+  assert.match(s, /^- weekly-report: Writes the weekly report\. Use on Fridays\.$/m);
   assert.doesNotMatch(s, /hidden/);
   assert.match(s, /read (its|the) SKILL\.md/i);
   assert.match(s, /write or improve/);

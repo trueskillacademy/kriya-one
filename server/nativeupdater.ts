@@ -724,7 +724,6 @@ export function installShCommand(instance: string): string {
   return `curl -fsSL https://getkriya.in/install.sh | sh${instance && instance !== 'assistant' ? ` -s -- --name ${instance}` : ''}`;
 }
 
-/** Why a Linux copy doesn't update in place, and what does update it: install.sh again, or its package. */
 /** NAT-LINUXUPD1: can this install.sh install update itself with one click (looked up at most once a minute: it asks systemd)? */
 type OneClick = { ok: boolean; how?: 'systemd' | 'detached'; code?: string; reason?: string };
 let oneClickSeen: { at: number; key: string; r: OneClick } | null = null;
@@ -747,6 +746,7 @@ export function resumeLinuxUpdate(instDir = resolveInstanceDir(), env: NodeJS.Pr
   }, 20_000).unref();
 }
 
+/** Why a Linux copy doesn't update in place, and what does update it: install.sh again, or its package. */
 export function packageUpdateMessage(installer: RollbackHow | null, instance: string): string {
   return installer === 'install.sh'
     ? `this Kriya One was installed with the one-line installer: run it again to update (a light backup of your data is taken first): ${installShCommand(instance)}`

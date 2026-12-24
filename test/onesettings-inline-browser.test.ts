@@ -352,7 +352,9 @@ test('Voice: "In this browser" in tabs, the model tiles side by side, one Save f
   assert.equal(body.browser.tts, tts);
   assert.equal(body.browser.autoStop, true);
   assert.equal(body.browser.device, 'wasm');
-  await p.waitForSelector('[data-setting=voice] .k-status[data-for-action][data-status=ok]');
+  // The chosen models are not here yet: the line under Save says so ("Saved." only when nothing is to come).
+  await p.waitForSelector('[data-setting=voice] [data-model-state] [data-model-key="browser.asr"]');
+  assert.match(await p.locator('[data-setting=voice] [data-model-key="browser.asr"]').innerText(), /^Saved(?: ·|, but)/);
   // The tab is remembered while the page lives: another section and back.
   await p.click('#s-nav a[data-nav=updates]');
   await p.waitForSelector('#app[data-view=updates]');

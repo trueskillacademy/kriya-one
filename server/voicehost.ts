@@ -1002,7 +1002,7 @@ export class VoiceHost {
     if (by !== 'onnx') return null;
     const id = model && model !== 'auto' ? model : this.autoModels()[kind];
     const m = (kind === 'tts' ? TTS_MODELS : ASR_MODELS)[id as keyof typeof ASR_MODELS] as { kind?: string } | undefined;
-    if (!m || m.kind === 'zonos') return null;
+    if (!m || m.kind === 'zonos' || m.kind === 'paradee') return null;
     // As voicedaemon/drivers.ts: only these two come in a build for the graphics card.
     if (m.kind !== 'whisper' && m.kind !== 'moonshine') return { id, variant: 'wasm' };
     const env = { ...process.env, ...(this.opts.env ?? {}) };

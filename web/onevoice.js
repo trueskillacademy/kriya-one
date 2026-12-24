@@ -500,7 +500,8 @@ export function nativePanel({ S, h, api, group = null }) {
       asrOpts.map(([v, l]) => h('option', { value: v, selected: cur.asr === v }, l)),
     );
 
-    const onnxTtsOpts = Object.entries(TTS_MODELS).map(([id, m]) => [
+    // Paradee runs in the browser only (server/voicedaemon/drivers.ts).
+    const onnxTtsOpts = Object.entries(TTS_MODELS).filter(([id]) => id !== 'paradee').map(([id, m]) => [
       id,
       `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${m.kind === 'zonos' ? ' · browser WebGPU passthrough' : ''}`,
     ]);

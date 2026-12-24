@@ -764,7 +764,9 @@ async function createSileroVad(runtime: VoiceRuntimeManager): Promise<VadDriver>
 // ---------------------------------------------------------------- public driver API
 
 export const ONNX_ASR_IDS = Object.keys(ASR_MODELS);
-export const ONNX_TTS_IDS = Object.keys(TTS_MODELS).filter((id) => (TTS_MODELS as Record<string, any>)[id].kind !== 'zonos');
+/** Zonos needs a browser's graphics card; Paradee's program runs in the browser only (web/voiceworker.js). */
+const inBrowserOnly = (m: { kind?: string } | undefined) => m?.kind === 'zonos' || m?.kind === 'paradee';
+export const ONNX_TTS_IDS = Object.keys(TTS_MODELS).filter((id) => !inBrowserOnly((TTS_MODELS as Record<string, any>)[id]));
 
 export function resolveAsrModelId(requested: string | undefined, runtime: VoiceRuntimeManager): string {
   const id = (requested || '').trim();
@@ -777,7 +779,7 @@ export function resolveTtsModelId(requested: string | undefined, runtime: VoiceR
   const id = (requested || '').trim();
   if (!id || id === 'auto') return runtime.profile.defaultTts;
   const m = (TTS_MODELS as Record<string, any>)[id];
-  if (m && m.kind !== 'zonos') return id;
+  if (m && !inBrowserOnly(m)) return id;
   return runtime.profile.defaultTts;
 }
 
