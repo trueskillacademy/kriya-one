@@ -7,6 +7,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 
 const WINDOW = 60;
 export const SPIKE_MS = 200;
+export const SLEEP_SKEW_MS = 2000;
 type Sec = { at: number; p99: number; max: number };
 type Spike = { at: string; ms: number; jobs: string[] };
 
@@ -17,16 +18,129 @@ const spikes: Spike[] = [];
 let elu = performance.eventLoopUtilization();
 let util = 0;
 let jobsNow: () => string[] = () => [];
-let last = Date.now();
+let lastMono = performance.now();
+let lastWall = Date.now();
 
 const ms = (ns: number) => Math.round((ns / 1e6) * 10) / 10;
 
+/**
+ * Compute timer lateness using a monotonic clock so system sleep or wall-clock jumps
+ * do not masquerade as event-loop stalls.
+ */
+export function sampleLag(
+  nowMono: number,
+  nowWall: number,
+  prevMono: number,
+  prevWall: number,
+  intervalMs = 1000,
+): { late: number; slept: boolean } {
+  const monoDelta = Math.max(0, nowMono - prevMono);
+  const wallDelta = nowWall - prevWall;
+  if (wallDelta - monoDelta > SLEEP_SKEW_MS) {
+    return { late: 0, slept: true };
+  }
+  return { late: Math.max(0, monoDelta - intervalMs), slept: false };
+}
+
+export type WatchdogAction =
+  | { kind: 'none' }
+  | { kind: 'sleep_reset' }
+  | { kind: 'stall_start'; gapMs: number }
+  | { kind: 'request_report'; gapMs: number }
+  | { kind: 'stall_end'; ms: number; report: boolean };
+
+/**
+ * Monotonic heartbeat watchdog for the jobs child process.
+ * Detects real server event-loop stalls while ignoring gaps caused by system sleep
+ * (whether monotonic time pauses during sleep as on macOS/Linux, or jumps with wall time).
+ */
+export function createHeartbeatWatchdog(opts: {
+  stallMs: number;
+  reportMs: number;
+  tickIntervalMs?: number;
+  sleepSkewMs?: number;
+  sleepTickGapMs?: number;
+  nowMono?: () => number;
+  nowWall?: () => number;
+}) {
+  const nowMono = opts.nowMono ?? (() => performance.now());
+  const nowWall = opts.nowWall ?? (() => Date.now());
+  const sleepSkewMs = opts.sleepSkewMs ?? SLEEP_SKEW_MS;
+  const tickIntervalMs = opts.tickIntervalMs ?? 1000;
+  const sleepTickGapMs = opts.sleepTickGapMs ?? Math.max(tickIntervalMs * 4, opts.stallMs);
+
+  let lastBeatMono = nowMono();
+  let lastTickMono = lastBeatMono;
+  let lastTickWall = nowWall();
+  let stallStartMono = 0;
+  let reported = false;
+
+  const checkSleep = (mNow: number, wNow: number) => {
+    const monoTickDelta = Math.max(0, mNow - lastTickMono);
+    const wallTickDelta = wNow - lastTickWall;
+    return wallTickDelta - monoTickDelta > sleepSkewMs || monoTickDelta > sleepTickGapMs;
+  };
+
+  return {
+    tick(): WatchdogAction[] {
+      const mNow = nowMono();
+      const wNow = nowWall();
+      const slept = checkSleep(mNow, wNow);
+      lastTickMono = mNow;
+      lastTickWall = wNow;
+      if (slept) {
+        lastBeatMono = mNow;
+        stallStartMono = 0;
+        reported = false;
+        return [{ kind: 'sleep_reset' }];
+      }
+      const actions: WatchdogAction[] = [];
+      const gap = Math.max(0, mNow - lastBeatMono);
+      if (gap > opts.stallMs && !stallStartMono) {
+        stallStartMono = lastBeatMono;
+        actions.push({ kind: 'stall_start', gapMs: gap });
+      }
+      if (stallStartMono && gap > opts.reportMs && !reported) {
+        reported = true;
+        actions.push({ kind: 'request_report', gapMs: gap });
+      }
+      return actions;
+    },
+    heartbeat(): WatchdogAction {
+      const mNow = nowMono();
+      const wNow = nowWall();
+      if (checkSleep(mNow, wNow)) {
+        lastTickMono = mNow;
+        lastTickWall = wNow;
+        lastBeatMono = mNow;
+        stallStartMono = 0;
+        reported = false;
+        return { kind: 'sleep_reset' };
+      }
+      let action: WatchdogAction = { kind: 'none' };
+      if (stallStartMono) {
+        action = { kind: 'stall_end', ms: Math.max(0, mNow - stallStartMono), report: reported };
+        stallStartMono = 0;
+        reported = false;
+      }
+      lastBeatMono = mNow;
+      return action;
+    },
+  };
+}
+
 function sample() {
-  const now = Date.now();
-  // A timer that fired late by more than the histogram saw (a block longer than the interval): count that too.
-  const late = Math.max(0, now - last - 1000);
-  last = now;
-  const s: Sec = { at: now, p99: Math.max(ms(h.percentile(99)), late), max: Math.max(ms(h.max), late) };
+  const nowMono = performance.now();
+  const nowWall = Date.now();
+  const { late, slept } = sampleLag(nowMono, nowWall, lastMono, lastWall, 1000);
+  lastMono = nowMono;
+  lastWall = nowWall;
+  if (slept) {
+    h.reset();
+    elu = performance.eventLoopUtilization();
+    return;
+  }
+  const s: Sec = { at: nowWall, p99: Math.max(ms(h.percentile(99)), late), max: Math.max(ms(h.max), late) };
   h.reset();
   const e = performance.eventLoopUtilization(elu);
   elu = performance.eventLoopUtilization();

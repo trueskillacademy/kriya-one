@@ -12,6 +12,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Cancelled, FileIndex } from '../tools/file-search/lib/index.mjs';
 import { ChatTail, chunkDates, liveDocs, memoryFilter, memorySkip, type MemPaths } from './memsearchdocs.ts';
+import { createHeartbeatWatchdog } from './lag.ts';
 
 type Opts = {
   db: string;
@@ -193,24 +194,20 @@ async function handle(m: Msg): Promise<unknown> {
 
 // ---------------------------------------------------------------- the server's heartbeat
 
-let lastBeat = Date.now();
-let stallStart = 0;
-let reported = false;
+const watchdog = createHeartbeatWatchdog({ stallMs: STALL_MS, reportMs: REPORT_MS });
 const watch = setInterval(() => {
-  const gap = Date.now() - lastBeat;
-  if (gap > STALL_MS && !stallStart) {
-    stallStart = lastBeat;
-    log(`jobs: the server's event loop has not answered for ${Math.round(gap / 1000)} s`);
-  }
-  if (stallStart && gap > REPORT_MS && !reported) {
-    reported = true;
-    // L8: Cross-OS diagnostic report request over IPC (parent calls process.report.writeReport());
-    // keep SIGUSR2 as an extra POSIX-only fallback if the parent event loop is completely wedged.
-    send({ ev: 'request_report', ms: gap });
-    if (process.platform !== 'win32') {
-      try {
-        if (process.ppid > 1) process.kill(process.ppid, 'SIGUSR2');
-      } catch {}
+  for (const action of watchdog.tick()) {
+    if (action.kind === 'stall_start') {
+      log(`jobs: the server's event loop has not answered for ${Math.round(action.gapMs / 1000)} s`);
+    } else if (action.kind === 'request_report') {
+      // L8: Cross-OS diagnostic report request over IPC (parent calls process.report.writeReport());
+      // keep SIGUSR2 as an extra POSIX-only fallback if the parent event loop is completely wedged.
+      send({ ev: 'request_report', ms: action.gapMs });
+      if (process.platform !== 'win32') {
+        try {
+          if (process.ppid > 1) process.kill(process.ppid, 'SIGUSR2');
+        } catch {}
+      }
     }
   }
 }, 1000);
@@ -218,13 +215,10 @@ watch.unref();
 
 process.on('message', (m: Msg) => {
   if (m?.op === 'hb') {
-    const now = Date.now();
-    if (stallStart) {
-      send({ ev: 'stall', ms: now - stallStart, report: reported });
-      stallStart = 0;
-      reported = false;
+    const action = watchdog.heartbeat();
+    if (action.kind === 'stall_end') {
+      send({ ev: 'stall', ms: action.ms, report: action.report });
     }
-    lastBeat = now;
     return;
   }
   if (m?.op === 'pause') {
