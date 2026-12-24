@@ -114,6 +114,16 @@ test('the bar while Kriya uses the computer; Stop ends the running step and refu
   if (SHOTS) await desk.screenshot({ path: path.join(SHOTS, 'desktop-stop-stopped.png') });
   await phone.locator('#desktop-stop').waitFor({ state: 'hidden', timeout: 5000 });
   assert.equal((await step('key', { keys: 'a' })).code, 'user_control');
+  // A page without the panel's token (a canvas page the assistant made) can't lift the Stop by writing; the user can.
+  const before = panel;
+  panel = '';
+  assert.equal((await api('/api/chat', { text: 'go on' })).status, 200);
+  assert.equal((await step('read')).code, 'user_control');
+  panel = before;
+  await desk.locator('textarea:visible').first().fill('Go on, please');
+  await desk.keyboard.press('Enter');
+  for (let i = 0; i < 40 && (await step('read')).code === 'user_control'; i++) await new Promise((ok) => setTimeout(ok, 100));
+  assert.equal((await step('read')).ok, true);
   // the assistant's own token can't press Stop's opposite, nor turn the switch
   assert.ok((await api('/api/one/desktop-beta', { on: true }, { authorization: `Bearer ${TOKEN}` })).status >= 400);
 });

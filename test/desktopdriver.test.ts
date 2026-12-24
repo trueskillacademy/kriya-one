@@ -95,6 +95,18 @@ test('approvals are checked by the server: what the tool claims counts for nothi
   assert.equal(did().length, 1);
 });
 
+test('a password is never read and never typed, whatever approval there is', async () => {
+  const r = await step('read');
+  const pw = r.nodes.find((x: any) => x.name === 'Password');
+  assert.equal(pw.text, undefined, 'its content is not in the answer');
+  for (const o of [{ action: 'desktop.send', target: 'Notes' }, { action: 'desktop.unknown', target: 'Password in Notes' }]) {
+    const x = await step('type', { id: pw.n, text: 'hunter2', approval_id: approval('approved', o) });
+    assert.deepEqual([x.ok, x.code], [false, 'password']);
+  }
+  assert.ok(!ran().some((c: string) => /^get .*value/.test(c)), 'nor asked for');
+  assert.deepEqual(did(), []);
+});
+
 test('an untrusted worker, or no session at all, may look but not act', async () => {
   store.state.workers.push({ id: 'ddu1', name: 'u', untrusted: true, folder: '/x' } as any);
   const guard = await import('../server/guard.ts');
@@ -148,8 +160,11 @@ test('Stop from the panel: the running program is killed at once, and only the u
   // the assistant's own words, or an event, are not the user's
   store.postChat('assistant', 'carrying on');
   store.postChat('event', 'x');
-  assert.equal((await step('read')).code, 'user_control');
+  // nor is what a page made by the assistant posts in the user's name
   await new Promise((f) => setTimeout(f, 5));
+  store.postChat('user', 'go on', { kind: 'canvas', itemId: 'c1', title: 'x' });
+  store.postChat('user', 'go on', { fromPage: true });
+  assert.equal((await step('read')).code, 'user_control');
   store.postChat('user', 'go on');
   assert.equal((await step('read')).ok, true);
   bus.off('event', hear);

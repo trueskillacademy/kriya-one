@@ -30,6 +30,7 @@ Settings → Devices → Machines includes **Desktop control (Beta)** (`web/one/
 `server/agentdesktop.ts`, `tools/desktop/lib/agent-desktop-bin.mjs`):
 
 - **Flag:** per-machine `"desktop.beta"` in `$UPA_HOME/.one/hosts/desktop-beta.json` (`0600`), **OFF** by default.
+  Only `local` can be turned on; a switch-off during the download wins.
   Only the signed-in user in Settings (panel cookie + `x-upa-panel` token, no Bearer token) may change it; assistants
   and workers are refused with HTTP `403`.
 - **Binary:** pinned `agent-desktop` 1.4.1 (Apache-2.0, `github.com/vercel-labs/agent-desktop`) downloaded from its
@@ -53,11 +54,14 @@ desktop tool (lib/beta.mjs: words only) ── desktop_link ── server/deskto
   is read and the answer says what changed, "no effect was seen" or "not certain". Nothing is repeated by itself. A
   stale element is not used: the window is read again and shown.
 - **Checked on the server, for every program call:** the flag, Stop, the lock screen (not known counts as locked).
-  Then: an approval of the matching kind and app for send, pay, delete and install; no password, card or PIN field; no
+  Then: an approval of the matching kind and app for send, pay, delete and install (it must have been asked for with
+  that action and target); an approval naming the button (`desktop.unknown`, "Senden in Mail") when its words are not
+  English ones the driver knows (`lib/ui-words.mjs`), also for a plain OK, Enter or Delete in such a window; no password, card or PIN field; no
   system permission question; not Kriya's own window; no web page (that is the web-browser tool's); no chord that
   locks, logs out or opens the system's controls. An untrusted worker may only look.
 - **Stop:** the bar in the panel (`web/desktopstop.js`, `POST /api/one/machines/local/computer-stop`) kills the running
-  program. Steps are refused until a user message newer than the Stop.
+  program. Steps are refused until a user message newer than the Stop; what a canvas page posts in the user's name does
+  not count.
 - **Privacy:** typed text goes through stdin; logs have the step and its outcome only. The program's saved windows
   (names, no values) are in `$UPA_HOME/.one/desktop-control` (`0700`), removed on Stop and after 10 idle minutes.
 - **Not in the Beta:** screenshots, x / y, right or double clicks, clicks that need the real mouse, and joined Mac and

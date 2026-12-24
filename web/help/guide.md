@@ -799,7 +799,9 @@ openSUSE) it can't run guarded host workers, so they are refused there with a me
 **Desktop control (Beta).** Under **Machines**, the **Desktop control (Beta)** switch lets your assistant read the
 open window, click buttons, type text and open apps on this computer when you ask. It is off by default and can only
 be turned on by you in Settings (neither your assistant nor its helpers can switch it on). It will never read or type
-passwords, and it will never send, pay or delete anything without asking you first.
+passwords, and it will never send, pay or delete anything without asking you first. One yes covers the same kind of
+step in the same app. Kriya reads English buttons: when the words on a button are in another language, it asks you
+before pressing that button.
 
 While it works, a bar at the top of Kriya says **Kriya is using the computer**. Press **Stop** there to end it at once:
 nothing more happens until you write to your assistant again. Moving the mouse or typing does not stop it in this Beta,

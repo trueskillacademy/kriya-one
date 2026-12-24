@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AdDriver, AdError, flatten } from '../lib/ad-driver.mjs';
-import { blockedKeys, clickKind, isOwnWindow, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
+import { blockedKeys, clickKind, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
 import { Desktop, ANSWERS } from '../lib/desktop.mjs';
 import { FakeDesktop, button, fail, field, notes, text } from './fake-agent-desktop.mjs';
 
@@ -258,6 +258,11 @@ test('approvals: words Kriya does not know (another language) ask first, for tha
   assert.equal(keyKind(parseKeys('Enter'), { ...german, nodes: [...german.nodes, { role: 'textarea', name: 'Text', states: ['focused'] }, ...Array.from({ length: 30 }, () => ({ role: 'statictext', name: 'x', states: [] }))] }), '', 'a new line in a text');
   assert.deepEqual(typeKinds('hallo\n', false, german, { role: 'textfield' }), ['unknown'], 'a line break in a one-line field is Enter');
   assert.deepEqual(typeKinds('hallo\n', false, german, { role: 'textarea' }), []);
+});
+
+test('a password field is known by its name too, in other languages', () => {
+  for (const name of ['Password', 'Passwort', 'Kennwort', 'Mot de passe', 'Contraseña', 'Senha', 'Пароль', '密码', 'パスワード', 'पासवर्ड', 'ಪಾಸ್‌ವರ್ಡ್', 'கடவுச்சொல்', 'PIN code', 'CVV']) assert.equal(isSecret({ role: 'textfield', name, states: [] }), true, name);
+  for (const name of ['Title', 'Name', 'Notiz', 'शीर्षक', 'Shopping']) assert.equal(isSecret({ role: 'textfield', name, states: [] }), false, name);
 });
 
 test('approvals: the ask for an unknown word names the button, and only it', async () => {

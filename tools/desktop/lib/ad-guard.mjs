@@ -16,7 +16,8 @@ const ASKS_ACCESS = /\b(would like to|wants to|is trying to|requests? (permissio
 const GRANTS = /^(allow|always allow|allow once|allow while using( the)? app|ok|yes|grant|grant access|continue|open system settings|run|run anyway|open|share)$/i;
 const YES = /^(ok|okay|yes|confirm|continue|proceed|apply|done|accept|i agree|agree|do it|yes,.*)$/i;
 const TRASH = /\b(move to (the )?(trash|bin|recycle bin)|empty (the )?(trash|bin|recycle bin)|clear (all|history|data)|reset|overwrite|replace)\b/i;
-const SECRET = /\b(pass ?(word|code|phrase)|passwort|contraseña|mot de passe|pin( code)?|cvv|cvc|security code|card number|one[- ]time (code|password)|verification code|otp|2fa|private key|recovery (key|phrase)|seed phrase)\b/i;
+const SECRET = /\b(pass ?(word|code|phrase)|passwort|kennwort|senha|parola|wachtwoord|lösenord|adgangskode|mot de passe|pin( code)?|cvv|cvc|security code|card number|one[- ]time (code|password)|verification code|otp|2fa|private key|recovery (key|phrase)|seed phrase)\b/i;
+const SECRET_ELSEWHERE = /contraseña|hasło|heslo|пароль|密码|密碼|口令|パスワード|暗証番号|비밀번호|كلمة (المرور|السر)|סיסמה|पासवर्ड|পাসওয়ার্ড|ਪਾਸਵਰਡ|પાસવર્ડ|கடவுச்சொல்|పాస్‌?వర్డ్|ಪಾಸ್‌?ವರ್ಡ್|പാസ്‌?വേഡ്/iu;
 
 const bare = (s) => String(s ?? '').trim();
 export const isBrowser = (w) => BROWSER.test(bare(w?.app));
@@ -36,7 +37,7 @@ export function isOwnWindow(w, names = ['kriya']) {
 }
 
 /** A field whose content is a secret: never read, never typed into. */
-export const isSecret = (node) => (node.states ?? []).includes('secure') || /secure|password/i.test(node.role ?? '') || (isField(node) && SECRET.test(`${node.name ?? ''} ${node.description ?? ''}`));
+export const isSecret = (node) => (node.states ?? []).includes('secure') || /secure|password/i.test(node.role ?? '') || (isField(node) && [SECRET, SECRET_ELSEWHERE].some((re) => re.test(`${node.name ?? ''} ${node.description ?? ''}`.normalize('NFC'))));
 export const isField = (node) => /^(textfield|textarea|textbox|searchfield|combobox|document|terminal|entry|spinbutton|incrementor|securetextfield)$/i.test(node?.role ?? '');
 
 const texts = (nodes) => nodes.map((n) => bare(n.name)).filter(Boolean);

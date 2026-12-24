@@ -142,8 +142,9 @@ let quiet: NodeJS.Timeout | null = null;
 let idle: NodeJS.Timeout | null = null;
 let deps: { exec?: typeof runProgram; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
 
+/** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
 const lastUserAt = () => {
-  const m = store.chatMessages(400).findLast((x) => x.role === 'user');
+  const m = store.chatMessages(400).findLast((x) => x.role === 'user' && x.meta?.kind !== 'canvas' && !x.meta?.fromPage);
   return m ? Date.parse(m.ts) : 0;
 };
 

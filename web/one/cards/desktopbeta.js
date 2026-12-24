@@ -142,7 +142,8 @@ export function desktopBetaSection(db, { refresh, tell }) {
       statusChipOf(db),
     ),
     h('p', { class: 'small db-desc' }, 'When you ask, your assistant can read the open window, click buttons, type text and open apps on this computer.'),
-    h('p', { class: 'small muted db-never' }, 'It will never read or type passwords, and it will never send, pay or delete anything without asking you first.'),
+    h('p', { class: 'small muted db-never' }, 'It will never read or type passwords, and it will never send, pay or delete anything without asking you first. One yes covers the same kind of step in the same app. It asks about each button whose words it can’t read (another language).'),
+    h('p', { class: 'small muted' }, 'To end it, press Stop in the bar at the top of Kriya: moving the mouse does not stop it.'),
     h(
       'label',
       { class: 'choice db-switch' },

@@ -740,7 +740,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // A spoken take is accepted once, by one agent (takes.ts).
     const claim = await claimTake(b.take);
     if (!claim.ok) return json(res, 409, { error: `this take was already delivered${claim.agent ? ` to ${claim.agent}` : ''}`, take: b.take, agent: claim.agent });
-    const meta = { ...(attachments.length ? { attachments } : {}), ...(voice ? { voice: true } : {}) };
+    // Without the panel's token it may be a canvas page: it counts as a message, not as the user lifting a Stop (desktopdriver.ts).
+    const meta = { ...(attachments.length ? { attachments } : {}), ...(voice ? { voice: true } : {}), ...(panelAuth.fromPanel(req) ? {} : { fromPage: true }) };
     const msg = store.postChat('user', text, Object.keys(meta).length ? meta : undefined);
     // Spoken messages are tagged so the master answers with a line to read aloud.
     enqueue(voice ? 'you (spoken)' : 'you', withFiles(text, attachments));
