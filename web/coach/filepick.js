@@ -27,7 +27,7 @@ export async function pickPath({ api }) {
     const q = path ? `?path=${encodeURIComponent(path)}` : '';
     let r;
     try {
-r = await api(`/api/coach/browse${q}`).catch((e) => {
+      r = await api(`/api/coach/browse${q}`).catch((e) => {
         if (e.status !== 404) throw e;
         return api(`/api/one/files/browse${q}`).catch(() => Promise.reject(e));
       });

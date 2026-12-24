@@ -158,6 +158,19 @@ describe('NAT-MEETPACK1 the coach window’s logic (web/coach/coachlib.js)', () 
     assert.equal(l.take('s', { now: true }).now, true);
   });
 
+  test('Lines: a push is kept until Kriya says it arrived, and names hidden since then are hidden in it too', () => {
+    const l = new cl.Lines();
+    l.add({ t: 1, speaker: 'them', text: 'Asha is here' });
+    l.take('s');
+    l.add({ t: 2, speaker: 'them', text: 'Hello' });
+    l.take('s', { now: true });
+    l.take('s', { now: true }); // a bare "Suggest now": pointless later
+    assert.deepEqual(l.sent.map((m: any) => m.seq), [1, 2]);
+    l.ack(2);
+    l.map((t: string) => t.replace('Asha', '[Person A]'));
+    assert.deepEqual(l.sent.map((m: any) => [m.seq, m.lines[0].text]), [[1, '[Person A] is here']]);
+  });
+
   test('a question to Kriya comes before its answer on screen (0.5.7 integration fix: the answer was above it)', () => {
     // The list is newest first. The question arrives first, nudges may come in between, then the answer.
     let list: any[] = [{ kind: 'technique', text: 'old' }];

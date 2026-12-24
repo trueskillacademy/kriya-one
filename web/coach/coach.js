@@ -101,6 +101,8 @@ function connect() {
     setTimeout(connect, Math.min(10_000, 1000 * 2 ** wsRetry++));
   };
 }
+/** What Kriya never said it got (the connection dropped); one it has after all is ignored there. */
+const resend = () => lines.sent.forEach(send);
 const send = (m) => (ws?.readyState === 1 ? (ws.send(JSON.stringify(m)), true) : false);
 
 function onMessage(m) {
@@ -110,10 +112,19 @@ function onMessage(m) {
       wsRetry = 0;
       // After a reconnect, the running session carries on (session.start with its id resumes it).
       if (S.sessionId && running()) send(startMsg());
+      if (S.phase === 'stopping') { // Stop was pressed with no connection: what was heard, then the stop
+        send(startMsg());
+        resend();
+        send({ type: 'session.stop', sessionId: S.sessionId });
+      }
       return paintTop();
+    case 'push.ack':
+      if (m.sessionId === S.sessionId) lines.ack(m.seq);
+      return;
     case 'session.ready':
       if (m.sessionId !== S.sessionId) return;
       if (S.phase === 'starting') S.phase = 'live';
+      resend();
       if (S.layoutDue) sendLayout();
       if (S.errorEngine) fail('');
       return paintLive();
@@ -341,6 +352,7 @@ async function start() {
   S.note = '';
   S.coach = 'idle';
   lines.pending = [];
+  lines.sent = [];
   lines.seq = 0;
   S.phase = 'starting';
   S.startedAt = Date.now();

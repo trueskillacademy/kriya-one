@@ -49,3 +49,9 @@ test('the download goes to kriya-host.new.exe: checksum before the run, version 
   assert.match(code, /Move-Item -Force \$old \$exe/);
   assert.match(code, /rolled back to the previous Kriya Host/);
 });
+
+test('an update whose logon task can’t be installed goes back to the previous Kriya Host too, and says so to Kriya One', () => {
+  const failed = code.slice(code.search(/install-service --replace/), code.search(/\$exe status/));
+  assert.match(failed, /if \(\$CheckToken\)[\s\S]*Restore-Previous[\s\S]*Fail-Update/);
+  assert.match(failed, /throw "the logon task was not installed/, 'a first join still stops with the plain reason');
+});

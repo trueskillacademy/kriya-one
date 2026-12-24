@@ -72,6 +72,7 @@ export class People {
 export class Lines {
   constructor() {
     this.pending = [];
+    this.sent = []; // pushes Kriya hasn't said it got: sent again after a dropped connection
     this.seq = 0;
   }
   add(line) {
@@ -82,7 +83,11 @@ export class Lines {
   }
   /** Every waiting line's text through fn (a name hidden after it was heard). */
   map(fn) {
-    for (const l of this.pending) l.text = fn(l.text);
+    for (const l of [...this.pending, ...this.sent.flatMap((m) => m.lines)]) l.text = fn(l.text);
+  }
+  /** Kriya has push `seq`. */
+  ack(seq) {
+    this.sent = this.sent.filter((m) => m.seq !== seq);
   }
   /** The next push (null when there is nothing to send and it isn't a "Suggest now"). */
   take(sessionId, { now = false, fromSec, toSec } = {}) {
@@ -90,7 +95,9 @@ export class Lines {
     const seq = ++this.seq;
     if (!this.pending.length) return { type: 'nudge.request', sessionId, seq };
     const lines = this.pending.splice(0);
-    return { type: 'transcript.push', sessionId, seq, lines, ...(now ? { now: true } : {}), ...(Number.isFinite(fromSec) ? { fromSec } : {}), ...(Number.isFinite(toSec) ? { toSec } : {}) };
+    const m = { type: 'transcript.push', sessionId, seq, lines, ...(now ? { now: true } : {}), ...(Number.isFinite(fromSec) ? { fromSec } : {}), ...(Number.isFinite(toSec) ? { toSec } : {}) };
+    this.sent.push(m);
+    return m;
   }
 }
 

@@ -161,6 +161,40 @@ describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
     await ctx.close();
   });
 
+  test('the connection drops in a meeting: what was heard meanwhile reaches the real server, and Stop ends it', { timeout: 120_000 }, async () => {
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 820 }, permissions: ['microphone'] });
+    const p = await ctx.newPage();
+    const sent: any[] = [];
+    let up = true;
+    let cut = () => {};
+    await p.routeWebSocket(/\/api\/coach\/ws/, (ws) => {
+      if (!up) return void ws.close();
+      const real = ws.connectToServer();
+      ws.onMessage((m) => (sent.push(JSON.parse(String(m))), real.send(m)));
+      cut = () => (real.close(), ws.close());
+    });
+    let said = 'Before the drop.';
+    await p.route('**/api/voice/transcribe', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text: said }) }));
+    await signIn(p);
+    await p.goto(`${BASE}/coach`);
+    await p.waitForSelector('[data-coach-conn=on]');
+    await p.click('[data-act=start]');
+    for (let i = 0; i < 100 && !sent.some((m) => m.type === 'session.start'); i++) await p.waitForTimeout(100);
+    const file = path.join(HOME, '.one', 'coach', 'sessions', `${sent.find((m) => m.type === 'session.start').sessionId}.json`);
+    for (let i = 0; i < 100 && !fs.existsSync(file); i++) await p.waitForTimeout(100);
+    up = false;
+    said = 'While it was gone.';
+    cut();
+    await p.waitForSelector('[data-coach-conn=off]', { state: 'attached' });
+    await p.click('[data-coach-live] details summary');
+    await p.waitForSelector('[data-coach-heard] li:has-text("While it was gone.")', { timeout: 40_000 });
+    await p.click('[data-act=stop]'); // sends what is left, then the stop: both into nothing
+    up = true;
+    await p.waitForFunction(() => /Session ended/.test(document.querySelector('[data-coach-live]')?.textContent ?? ''), null, { timeout: 30_000 });
+    assert.match(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8')).pushes), /While it was gone\./);
+    await ctx.close();
+  });
+
   test('nudges, a question to the master and its answer; names hidden on the wire (light and dark)', { timeout: 90_000 }, async () => {
     for (const scheme of ['light', 'dark'] as const) {
       const errors: string[] = [];

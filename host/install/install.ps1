@@ -170,6 +170,14 @@ if (Test-Path $exe) {
   Move-Item -Force $exe $old
 }
 Move-Item -Force $new $exe
+# The previous kriya-host.exe back in its place, and its logon task started again: $false when there was none.
+function Restore-Previous {
+  if (-not $old -or -not (Test-Path $old)) { return $false }
+  Move-Item -Force $exe "$exe.failed-$([DateTime]::UtcNow.Ticks)"
+  Move-Item -Force $old $exe
+  & $exe install-service | Out-Host
+  return $true
+}
 if ($Join) {
   $skipJoin = $false
   $cfgPath = Join-Path $khome 'config.json'
@@ -195,7 +203,13 @@ if ($Join) {
   throw "not joined yet: run this again with -Join <code> (Kriya -> Settings -> Machines -> Add machine)"
 }
 if ($Replace) { & $exe install-service --replace } else { & $exe install-service }
-if ($LASTEXITCODE -ne 0) { throw "the logon task was not installed (see above)" }
+if ($LASTEXITCODE -ne 0) {
+  if ($CheckToken) {
+    if (Restore-Previous) { Fail-Update "the logon task for kriya-host $Version could not be installed; rolled back to the previous Kriya Host" }
+    Fail-Update "the logon task for kriya-host $Version could not be installed (no previous Kriya Host to roll back to)"
+  }
+  throw "the logon task was not installed (see above)"
+}
 Start-Sleep -Seconds 2
 & $exe status
 if ($CheckToken) {
@@ -209,12 +223,7 @@ if ($CheckToken) {
     if ((Get-Date) -ge $deadline) { break }
     Start-Sleep -Seconds 5
   }
-  if ($old -and (Test-Path $old)) {
-    Move-Item -Force $exe "$exe.failed-$([DateTime]::UtcNow.Ticks)"
-    Move-Item -Force $old $exe
-    & $exe install-service
-    Fail-Update "kriya-host $Version did not rejoin within $Wait s; rolled back to the previous Kriya Host"
-  }
+  if (Restore-Previous) { Fail-Update "kriya-host $Version did not rejoin within $Wait s; rolled back to the previous Kriya Host" }
   Fail-Update "kriya-host $Version did not rejoin within $Wait s (no previous Kriya Host to roll back to)"
 }
 if ($Clicker -or $ClickerOnly) {
