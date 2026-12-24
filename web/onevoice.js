@@ -184,7 +184,7 @@ export function browserPanel({ S, h, flat = false }) {
               'label',
               { class: 'pv-row', 'data-paradee-voice': v.id, 'data-ready': String(ready), 'data-key': `pv-${v.id}` },
               h('input', { type: 'radio', name: 'bv-paradee-voice', value: v.id, checked: (cur.ttsVoice || 'heart') === v.id, onchange: () => ((cur.ttsVoice = v.id), draw()) }),
-              h('span', { class: 'pv-name' }, v.label),
+              h('span', { class: 'pv-name' }, v.label, v.accent === 'uk' ? h('span', { class: 'small muted' }, ' · American pronunciation') : null),
               h('span', { class: 'pv-meta' }, ready ? h('span', { class: 'pill ok' }, v.bundled ? 'Built in' : 'Ready') : h('span', { class: 'small muted' }, `${mbText(pvStatus[v.id]?.bytes ?? v.downloadBytes)} download`)),
             );
           }),

@@ -182,6 +182,9 @@ test('Settings → Voice → Speech: Heart is built in; another tiny voice downl
   assert.equal(await radio('heart').isChecked(), true);
   assert.equal(await page.locator('[data-paradee-voice][data-ready="false"] input[type="radio"]').count(), 9, 'all can be chosen');
   assert.match((await page.locator('[data-paradee-voice="wren"]').textContent()) ?? '', /4\.5 MB download/);
+  const american = async (id: string) => /American pronunciation/.test((await page.locator(`[data-paradee-voice="${id}"]`).textContent()) ?? '');
+  for (const id of ['bryony', 'maeve', 'edwin', 'hugh']) assert.ok(await american(id), `${id} (UK) says that it uses American pronunciation`);
+  assert.equal(await american('wren'), false);
   assert.equal(await page.locator('[data-paradee-voice] button').count(), 0, 'one way to get a voice: choose it and save');
 
   const save = page.locator('[data-setting=voice] form button[type=submit], form:has([data-key="tts-paradee"]) button[type=submit]').first();
