@@ -2533,7 +2533,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // NAT-BROWSER1: Setup's Retry: install Kriya's own Chromium now (in the background; the page reloads the state).
     if (p === '/api/one/browser/install' && method === 'POST') {
       const b = await import('./browserinstall.ts');
-      if (b.browserView().state !== 'ready') void b.installBrowser({ force: true }).catch(() => {});
+      void b.installBrowser({ force: true }).catch(() => {});
       return ctx.json(res, 200, { ok: true, browser: b.browserView() }), true;
     }
     // NAT-TOOLS1: programming tools inventory, on-demand install (Python via uv, Windows MinGit, macOS CLT), and removal.

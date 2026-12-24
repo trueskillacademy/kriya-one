@@ -15,7 +15,7 @@ import { displayWanted, gpuWanted, identity, siteNeedsDisplay, softwareRenderer 
 import { readSettings } from './settings.mjs';
 import { audioOn } from './sound.mjs';
 import { findBrowsers, major, profileBrowser, recordBrowserUsed } from './browserfind.mjs';
-import { browserOrInstall, ensureBrowserInstalled, installCommand, runInstaller, verifyBrowser } from './browserinstall.mjs';
+import { browserOrInstall, ensureBrowserInstalled, installCommand, recordBrowserReady, runInstaller, verifyBrowser } from './browserinstall.mjs';
 import { SCHEME, connectUrl, jsonRequest, placement } from './sockcdp.mjs';
 
 export const TOOL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -330,7 +330,11 @@ async function launch(exe, { display, gpu, reason }, settings) {
   fs.writeFileSync(ENGINE, JSON.stringify({ display, gpu, reason, gpuMemMb, identity: id, pid: p.pid, isolated: place.isolated, isolation: place.reason, at: Date.now() }));
   for (let i = 0; i < 80; i++) {
     await sleep(250);
-    if (await running()) return void (await ensureGuard(true));
+    if (await running()) {
+      const started = findBrowsers().find((x) => x.path === exe) || { path: exe, kind: 'system', name: 'Chromium' };
+      recordBrowserReady(STATE, started);
+      return void (await ensureGuard(true));
+    }
     if (p.exitCode !== null && p.exitCode !== 0 && i > 2) break;
   }
   throw new Error(`Chromium did not come up (see ${path.join(STATE, 'browserd.log')} and ${path.join(place.run, 'chrome.log')})`);

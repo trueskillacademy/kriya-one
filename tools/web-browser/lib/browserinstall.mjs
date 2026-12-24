@@ -37,6 +37,12 @@ function writeStatus(stateDir, s) {
   return s;
 }
 
+/** Record that a browser started cleanly so any earlier failed status is cleared immediately. */
+export function recordBrowserReady(stateDir, browser, now = Date.now) {
+  if (!stateDir || !browser?.path) return null;
+  return writeStatus(stateDir, { state: 'ready', browser, label: browserLabel(browser), installed: false, at: now() });
+}
+
 const pidAlive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
@@ -131,7 +137,12 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
       }
       return { state: 'installing', why: 'still installing', installed: false };
     }
-    if (!force && prev?.state === 'failed' && now() - (prev.at ?? 0) < FAIL_RETRY_MS) return { ...prev, installed: false };
+    if (!force && prev?.state === 'failed' && now() - (prev.at ?? 0) < FAIL_RETRY_MS) {
+      const waitMin = Math.max(1, Math.ceil((FAIL_RETRY_MS - (now() - (prev.at ?? 0))) / 60_000));
+      const baseWhy = prev.why || 'previous install failed';
+      const why = `${baseWhy} (no new attempt was made; automatic retry waits ${waitMin} min, or press Retry to try now)`;
+      return { ...prev, why, cachedFailure: true, installed: false };
+    }
     writeStatus(stateDir, { state: 'installing', pid: process.pid, at: now() });
     let why;
     let failedBrowser;
