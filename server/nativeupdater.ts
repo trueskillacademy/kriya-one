@@ -11,6 +11,7 @@ import { EXIT_RESTART } from './instancelock.ts';
 import { isNative } from './runtime.ts';
 import * as oneVersion from './oneversion.ts';
 import * as updateBackup from './updatebackup.mjs';
+import * as linuxUpdate from './linuxupdate.mjs';
 
 // U2 · Atomic Native Self-Updater with SHA-256 verification and automatic boot-time rollback.
 // Lifecycle:
@@ -699,7 +700,9 @@ export function launchRollback(c: { cmd: string; args: string[] }, instDir: stri
   const logs = path.join(instDir, 'logs');
   fs.mkdirSync(logs, { recursive: true });
   const log = path.join(logs, 'rollback.log');
-  const childEnv: NodeJS.ProcessEnv = { ...env, KRIYA_NODE_BIN: env.KRIYA_NODE_BIN || process.execPath };
+  // NAT-LINUXUPD1: inside LXD the variables that reach the user's service manager can be missing.
+  const bus: Record<string, string> = process.platform === 'linux' ? linuxUpdate.busEnv(env) : {};
+  const childEnv: NodeJS.ProcessEnv = { ...env, ...bus, KRIYA_NODE_BIN: env.KRIYA_NODE_BIN || process.execPath };
   delete childEnv.INVOCATION_ID;
   if (process.platform === 'linux' && env.INVOCATION_ID) {
     const unit = `kriya-rollback-${path.basename(instDir).replace(/[^A-Za-z0-9_-]/g, '_')}-${Date.now()}`;
@@ -722,6 +725,28 @@ export function installShCommand(instance: string): string {
 }
 
 /** Why a Linux copy doesn't update in place, and what does update it: install.sh again, or its package. */
+/** NAT-LINUXUPD1: can this install.sh install update itself with one click (looked up at most once a minute: it asks systemd)? */
+type OneClick = { ok: boolean; how?: 'systemd' | 'detached'; code?: string; reason?: string };
+let oneClickSeen: { at: number; key: string; r: OneClick } | null = null;
+export function oneClick(instDir = resolveInstanceDir(), appRoot = paths.appRoot, env: NodeJS.ProcessEnv = process.env, fresh = false): OneClick {
+  if (!isNative(env)) return { ok: false, code: 'source', reason: 'This Kriya runs from a source checkout.' };
+  const key = `${instDir}\n${appRoot}`;
+  if (fresh || !oneClickSeen || oneClickSeen.key !== key || Date.now() - oneClickSeen.at > 60_000) oneClickSeen = { at: Date.now(), key, r: linuxUpdate.canUpdate({ appRoot, instDir, env }) as OneClick };
+  return oneClickSeen.r;
+}
+/** The server's start: an update that was cut off with everything else (a power cut) is finished, undone or reported. */
+export function resumeLinuxUpdate(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env): void {
+  if (process.platform !== 'linux' || !isNative(env) || linuxUpdate.readJob(instDir)?.state !== 'running') return;
+  setTimeout(() => {
+    try {
+      const j = linuxUpdate.reconcile({ inst: instDir, current: oneVersion.version(env), env });
+      if (j) console.log(`kriya-native: update ${j.from} -> ${j.to}: ${j.state}${j.reason ? ` (${j.reason})` : ''}`);
+    } catch (e) {
+      console.error(`kriya-native: the cut-off update could not be looked after: ${(e as Error).message}`);
+    }
+  }, 20_000).unref();
+}
+
 export function packageUpdateMessage(installer: RollbackHow | null, instance: string): string {
   return installer === 'install.sh'
     ? `this Kriya One was installed with the one-line installer: run it again to update (a light backup of your data is taken first): ${installShCommand(instance)}`
@@ -738,7 +763,18 @@ export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = 
   try {
     installer = rollbackHow(appRoot, instDir);
   } catch {}
+  let click: OneClick | null = null;
+  let job: ReturnType<typeof linuxUpdate.readJob> = null;
+  if (process.platform === 'linux' && installer === 'install.sh') {
+    try {
+      click = oneClick(instDir, appRoot, env);
+      job = linuxUpdate.reconcile({ inst: instDir, current: oneVersion.version(env), env });
+    } catch {}
+  }
   return {
+    // NAT-LINUXUPD1: "Update now" on Linux (ok, or why not), and the update running now or the last one's result.
+    oneClick: click,
+    job: job && { id: job.id, from: job.from, to: job.to, state: job.state, phase: job.phase, text: job.text, done: job.done, total: job.total, startedAt: job.startedAt, endedAt: job.endedAt, reason: job.reason, log: job.log },
     previous,
     // How this copy was installed (install.sh, install-app.sh, install-app.ps1; null: a package or a checkout), and
     // its instance name: Settings → Updates says how to update it.
@@ -769,6 +805,33 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   if (!isNative()) {
     throw new UpdaterError('self-updater is only available in Kriya Native mode', 409, 'native_only');
   }
+  // NAT-LINUXUPD1: an install.sh install on Linux: the installer does it, in a process that outlives this server's
+  // restart. Only the newest release of the channel, never an address or a version from the request.
+  if (process.platform === 'linux' && p === '/api/one/update/apply' && method === 'POST') {
+    const instDir = resolveInstanceDir();
+    const can = oneClick(instDir, paths.appRoot, process.env, true);
+    if (can.ok) {
+      if (inFlight || linuxUpdate.readJob(instDir)?.state === 'running') throw new UpdaterError('an update is already in progress', 409, 'in_flight');
+      inFlight = true;
+      try {
+        const chk = await checkUpdate();
+        if (chk.error) throw new UpdaterError(`update check failed: ${chk.error}`, 502, 'check_failed');
+        if (!chk.available || !chk.latest) return ctx.json(res, 200, { ok: true, upToDate: true, current: chk.current, latest: chk.latest }), true;
+        if (!chk.asset) throw new UpdaterError(`no native release asset found for platform ${chk.platform}`, 404, 'no_asset');
+        let job;
+        try {
+          job = linuxUpdate.startUpdate({ inst: instDir, appRoot: paths.appRoot, from: chk.current, to: chk.latest, how: can.how! });
+        } catch (e) {
+          if ((e as { code?: string }).code === 'in_flight') throw new UpdaterError('an update is already in progress', 409, 'in_flight');
+          throw new UpdaterError((e as Error).message, 500, 'start_failed');
+        }
+        return ctx.json(res, 202, { ok: true, started: true, id: job.id, from: job.from, to: job.to }), true;
+      } finally {
+        inFlight = false;
+      }
+    }
+    if (can.code !== 'package') throw new UpdaterError(`${can.reason} Update it from a terminal on that computer: ${installShCommand(path.basename(instDir))}`, 409, can.code);
+  }
   // NAT-LNX3 F3: on Linux the package updates Kriya (a new .deb or AppImage); nothing is swapped in place.
   if (!oneVersion.selfUpdateSupported() && (p === '/api/one/update/apply' || p === '/api/one/update/rollback')) {
     let installer: RollbackHow | null = null;
@@ -782,7 +845,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const instDir = resolveInstanceDir();
     const prev = previousVersion(instDir);
     if (!prev) throw new UpdaterError('no previous version to roll back to: it is kept after an update from 0.5.7 on, with a light backup of your data', 404, 'no_previous');
-    if (inFlight) throw new UpdaterError('an update is in progress', 409, 'in_flight');
+    if (inFlight || linuxUpdate.readJob(instDir)?.state === 'running') throw new UpdaterError('an update is in progress', 409, 'in_flight');
     if (prev.how === 'in-place') {
       const rb = rollbackUpdate(instDir, `rollback to ${prev.version} requested from Settings`);
       const restored = updateBackup.restoreBackup({ instDir, id: prev.id });

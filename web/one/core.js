@@ -58,7 +58,7 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   // The server no longer knows this page's token (it restarted, or the page is a day old): load the page again for a
   // new one, once; the change is made again after (the note says so).
   if (r.status === 403 && j.code === 'panel-token' && renewToken('Your last change was not saved: make it again.')) await new Promise(() => {});
-  if (!r.ok) throw new Error(j.error || `failed (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status });
   return j;
 }
 

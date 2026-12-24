@@ -77,6 +77,7 @@ if (instanceLock && !instanceLock.ok) {
 }
 // NAT-ORPHAN1: unsupervised, this server's PID for kriya-native.sh stop (a self-restart is not its launcher's child).
 if (isNative()) recordServerPid(process.pid);
+nativeUpdater.resumeLinuxUpdate(); // NAT-LINUXUPD1: an "Update now" that was cut off, on Linux
 if (boot.update?.action === 'interrupted') console.error(`kriya-native: ${boot.update.reason}`);
 if (boot.update?.action === 'rolled_back') {
   console.error(`kriya-native: ${boot.update.reason ?? 'rolled back failed update to previous version'}; restarting onto restored build`);

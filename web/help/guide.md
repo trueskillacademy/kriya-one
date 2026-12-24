@@ -688,8 +688,10 @@ restart**, **Shared folders**, **Backup**).
 
 - **Updates**: the version, **Check for updates** and **Update now**: Kriya One downloads the new version, checks
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
-  kept, so a failed start goes back by itself. Running the one-line installer again also updates (see
-  [getkriya.in](https://getkriya.in)); on Linux, a Kriya One installed with it says so here, with the command.
+  kept, so a failed start goes back by itself. This works on Linux too, for a Kriya One installed with the one-line
+  installer: Kriya restarts, this page connects again by itself and says how it ended. You stay signed in. Where
+  **Update now** can't work, this page says why and shows the command to run instead. Running the one-line installer
+  again also updates (see [getkriya.in](https://getkriya.in)).
 - **Roll back to** *the previous version*: before every update Kriya takes a light backup of what matters (memory,
   skills, settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or
   caches). After an update, this button puts back the previous version and that backup. Your data as it was is moved
@@ -774,6 +776,9 @@ older one. It is safe to leave on:
   runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't, the previous version is put back
   and the machine shows **Update failed** and the reason. The assistant is told about failures only.
 - A machine that is offline is updated when it reconnects (**Updates when online**).
+- A machine that goes offline during its update (asleep, no network, switched off) shows **Waiting for** and its name.
+  Once it is back, the row says whether the update finished or the previous version was kept. The other machines wait
+  for it; **Update the others now** lets them go on.
 - **Update by hand**: a Windows computer, and a Kriya Host too old to update itself, show the command to run there
   (Windows: **Update now** also runs it). Turned off, nothing updates by itself; **Update now** still works.
 

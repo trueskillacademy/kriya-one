@@ -52,6 +52,7 @@ Commands:
   unit         Print the generated Linux systemd --user unit (kriya-one-<name>.service)
   plist        Print the generated macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist)
   recover      Put back the previous version if an update was cut off mid-swap (start does this by itself)
+  prepare      Install what this version needs before the old one is stopped (install.sh runs it during an update)
   check        Check Node >= 22.6 (24+ recommended), tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
   https on|off HTTPS for other devices as chosen in Settings → Remote access & network (Tailscale serve; Caddy for a local CA or own domain)
@@ -1079,6 +1080,15 @@ cmd_install() {
   fi
 }
 
+# NAT-LINUXUPD1: what this app needs from the network (Node.js, its dependencies), before an update stops the old one.
+cmd_prepare() {
+  load_native_env || true
+  [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
+  ensure_node
+  ensure_node_strip_types
+  ensure_app_deps
+}
+
 # NAT-BROWSER1: the assistant's web browser needs a Chromium-based browser: the Chrome, Chromium, Edge or Brave this
 # computer has, else Kriya's own Chromium, downloaded once (playwright-core, with the Node Kriya runs on) with a
 # progress line. Never stops the install or the upgrade: Setup then shows "Browser: not installed — why — Retry".
@@ -1092,10 +1102,13 @@ ensure_browser() {
 
 # The app's runtime dependencies (an app unpacked by deploy/one/install.sh has none yet): npm ci, production only.
 ensure_app_deps() {
-  [ ! -d "$APP_ROOT/node_modules" ] || return 0
+  [ ! -d "$APP_ROOT/node_modules" ] || [ -f "$APP_ROOT/.npm-ci-unfinished" ] || return 0
   [ -f "$APP_ROOT/package-lock.json" ] || return 0
   say "Installing Kriya One's dependencies (npm ci)…"
+  # Marked while it runs: one that was cut off leaves half a node_modules, and is done again.
+  : >"$APP_ROOT/.npm-ci-unfinished"
   (cd "$APP_ROOT" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null) || die "npm ci failed in $APP_ROOT"
+  rm -f "$APP_ROOT/.npm-ci-unfinished"
 }
 
 # ---------------------------------------------------------------- other devices: Tailscale serve / Funnel, Caddy
@@ -1501,7 +1514,7 @@ main() {
   shift
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
-    install|start|open|stop|restart|status|logs|uninstall|unit|plist|check|recover) ;;
+    install|start|open|stop|restart|status|logs|uninstall|unit|plist|check|recover|prepare) ;;
     sandbox-status|sandbox-setup|sandbox-enable|sandbox-disable) ;;
     https|funnel) REACH_ARG="${1:-}"; [ "$REACH_ARG" = on ] || [ "$REACH_ARG" = off ] || die "$CMD on|off"; shift ;;
     import-services) IMPORT_FROM="${1:-}"; [ -n "$IMPORT_FROM" ] && [ "${IMPORT_FROM#-}" = "$IMPORT_FROM" ] || die "import-services FILE (an old .one/services.json or .one/registry.json)"; shift ;;
@@ -1518,7 +1531,8 @@ main() {
   TASKS_MAX="" TASKS_SET=""
   UNGUARDED=0
   NO_AGENTS=0
-  NO_SYSTEMD=0
+  # KRIYA_NO_SYSTEMD=1: an update of an instance that runs without systemd keeps it so (server/linuxupdate.mjs).
+  NO_SYSTEMD="${KRIYA_NO_SYSTEMD:-0}"
   NO_LAUNCHD=0
   NO_OPEN=0
   FOLLOW=0
@@ -1569,6 +1583,7 @@ main() {
     plist) cmd_plist ;;
     check) cmd_check ;;
     recover) cmd_recover ;;
+    prepare) cmd_prepare ;;
     sandbox-status) cmd_sandbox_status ;;
     sandbox-setup) cmd_sandbox_setup ;;
     sandbox-enable) cmd_sandbox_enable ;;
