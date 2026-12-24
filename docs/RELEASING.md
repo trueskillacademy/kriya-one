@@ -75,7 +75,7 @@ one of Kriya's own tools. `scripts/e2e-browser-walkthrough.mjs` is that step. Ag
 master engine signed in there (claude, codex, agy; the others are reported as `SKIP: not signed in`), switches the
 master to it (as Settings does, restarting Kriya when needed), starts a fresh conversation and asks:
 
-> Open https://example.com in the web browser, click the 'More information' link, and tell me the page title and the
+> Open https://example.com in the web browser, click the 'Learn more' link, and tell me the page title and the
 > first heading.
 
 PASS for an engine when, within 3 minutes, the turn shows `browser_open` and a click (`browser_act`) that returned
@@ -88,8 +88,10 @@ release report.
 - **Mandatory on macOS, Windows and Linux**, on real machines (not CI: it needs the engines' real sign-ins), for every
   engine signed in on that machine. Sign in the engines you can on each machine first; Claude Code on a Mac is not
   enough, since it is the one engine whose process is not sandboxed there.
-- `--list` first: the plan and which engines would run, nothing changed. Run it as the install's user: `--instance`
-  signs in with the install's settings key (`agent/.one/one.json`); elsewhere `--url … --password … --home <agent>`.
+- `--auto --list` first on a signed-in Mac or Windows computer (finds `~/Kriya/assistant` / `%USERPROFILE%\Kriya\assistant`
+  automatically and prints which engines would run without changing anything), then `--auto --yes --out <report dir>`
+  (or `--instance <dir>` for a throwaway install). Elsewhere `--url … --password … --home <agent>`. Run `--help` for
+  copy-pasteable Mac and Windows commands.
 - It clears the assistant's conversation once per engine (the memory files stay): use the release's throwaway install
   (step 5), not someone's daily one.
 - The deterministic side of the same bug class runs in CI on every commit: `test/nat-td1-tool-data.test.ts` checks
