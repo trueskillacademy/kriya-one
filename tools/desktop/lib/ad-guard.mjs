@@ -58,10 +58,14 @@ export function clickKind(node, obs) {
   return '';
 }
 
-/** Text typed into this window: a command that installs or deletes, or a line break that sends in a chat app. */
-export function typeKinds(text, enter, obs) {
+const lastLine = (n) => (n ? String(n.value ?? '').trimEnd().split('\n').at(-1) : '');
+
+/** Text typed into this window (field: where, with the text it has now): a command that installs or deletes, also when only its
+ * last piece is typed now, or a line break that sends in a chat app. */
+export function typeKinds(text, enter, obs, field = null) {
   const w = { app: obs.window?.app, title: obs.window?.title };
-  const kinds = [commandKind(text)];
+  const had = String(field?.value ?? '').split('\n').at(-1);
+  const kinds = [commandKind(text) || commandKind(had + text)];
   if ((enter || /[\r\n]/.test(text)) && (enterKind('Enter', w) || isMessaging(w))) kinds.push('send');
   return [...new Set(kinds.filter(Boolean))];
 }
@@ -104,6 +108,8 @@ export function keyKind(k, obs) {
   if (k.key === 'return') {
     if (isMessaging(obs.window)) return 'send';
     if (f && !isField(f)) return clickKind(f, obs);
+    const c = commandKind(lastLine(f)); // the command this Enter runs, however it got there
+    if (c) return c;
     // Enter in a dialog presses its default button, whatever has the focus.
     if (isDialog(obs)) for (const n of obs.nodes) if (/button/.test(n.role) && outwardKind(n.name ?? '')) return outwardKind(n.name);
     return '';

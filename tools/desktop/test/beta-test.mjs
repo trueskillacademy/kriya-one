@@ -236,6 +236,25 @@ test('approvals: a chat app, a plain OK in a dialog, Enter on a button, a file m
   assert.equal(keyKind(parseKeys('Delete'), obs('explorer', many)), 'delete');
 });
 
+test('a command put together in pieces is judged as a whole, before the Enter', async () => {
+  const term = (value) => ({ id: 'w', app_name: 'Terminal', title: 'me@pc', children: [{ role: 'terminal', name: 'Terminal', value, states: ['focused'], available_actions: ['TypeText', 'SetFocus'], ref: true, bounds: { x: 0, y: 0, width: 800, height: 600 } }] });
+  for (const [had, more, kind] of [['me@pc:~$ rm', ' -rf notes', 'delete'], ['me@pc:~$ su', 'do apt install x', 'install']]) {
+    const { d, fake, sent } = rig([term(had)]);
+    await d.read();
+    await assert.rejects(d.type({ text: more, replace: false }), code('needs_approval', new RegExp(`desktop\\.${kind}`)));
+    assert.deepEqual(sent(), []);
+    fake.win().children[0].value = had + more; // it is there anyway: the Enter asks
+    await d.read();
+    await assert.rejects(d.key({ keys: 'Enter' }), code('needs_approval', new RegExp(`desktop\\.${kind}`)));
+    assert.deepEqual(sent(), []);
+  }
+  // an old command further up is not the one that Enter runs
+  const { d, fake } = rig([term('me@pc:~$ rm -rf old\nme@pc:~$ ls')]);
+  await d.read();
+  await d.key({ keys: 'Enter' });
+  assert.deepEqual(fake.win().pressed, ['return']);
+});
+
 test('keys: one chord; those that lock, log out or open the system\'s own controls are refused', () => {
   assert.equal(parseKeys('Ctrl + S').combo, 'ctrl+s');
   assert.equal(parseKeys('PageDown').combo, 'pagedown');
