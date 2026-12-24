@@ -28,7 +28,7 @@ export interface CodexConfig {
   model?: string;
   effort?: string;
   // In a container the container is the sandbox; on a host, the worker's folders.
-  sandbox: 'danger-full-access' | 'workspace-write';
+  sandbox: 'danger-full-access' | 'workspace-write' | 'read-only';
   writableRoots?: string[];
   upaUrl: string;
   // The env var holding the upa bearer token (never written into the file).
@@ -58,6 +58,7 @@ export function configToml(c: CodexConfig): string {
   out.push(`approval_policy = "never"`, `sandbox_mode = ${q(c.sandbox)}`, 'check_for_update_on_startup = false');
   // NAT-CDX2: the sign-in Kriya links in is a file; never the OS keyring the guarded session can't reach.
   if (!c.provider) out.push('cli_auth_credentials_store = "file"');
+  if (!c.provider && c.sandbox === 'read-only') out.push('web_search = "disabled"');
   if (c.provider) out.push('', `[model_providers.${OWN_PROVIDER}]`, `name = ${q(c.provider.name)}`, `base_url = ${q(c.provider.baseUrl)}`, 'wire_api = "responses"', `env_key = ${q(c.provider.envKey)}`);
   if (c.sandbox === 'workspace-write') {
     out.push('', '[sandbox_workspace_write]', `writable_roots = [${(c.writableRoots ?? []).map(q).join(', ')}]`, 'network_access = true');

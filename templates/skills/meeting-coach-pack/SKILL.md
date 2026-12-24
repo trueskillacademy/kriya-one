@@ -1,10 +1,10 @@
 ---
 name: meeting-coach-pack
-description: "Make or change a Meeting Coach context pack with the user: one Markdown document that tells the coach what a meeting is about (meeting type, the user's role and company, who they meet, goals, talking points and techniques, things to avoid, background). Use when the user says \"I'm meeting client X, make a context pack\", \"prepare the coach for my interview / pitch / negotiation\", \"update my pack\", \"freeze it\", or asks which packs there are or to delete one."
-when_to_use: "I'm meeting a client tomorrow, this is my company, make a context pack; prep the meeting coach for my sales pitch; a pack for my interview; change the negotiation pack; freeze it; save the pack; delete that pack; which context packs do I have"
+description: "Make or change a Meeting Coach context pack with the user: one Markdown document that tells the coach what a meeting is about (meeting type, the user's role and company, who they meet, goals, talking points and techniques, things to avoid, background). Use when the user says \"I'm meeting client X, make a context pack\", \"prepare the coach for my interview / pitch / negotiation\", \"update my pack\", \"freeze it\", or asks which packs there are or to delete one. Also for what the Meeting Coach's cards show: \"in my meeting app, make the right card show what I should avoid\"."
+when_to_use: "I'm meeting a client tomorrow, this is my company, make a context pack; prep the meeting coach for my sales pitch; a pack for my interview; change the negotiation pack; freeze it; save the pack; delete that pack; which context packs do I have; make the right card in my meeting app show what I should avoid; add a fourth card; use my sales layout"
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-18T00:00:00.000Z"
+  kriya-updated: "2026-12-24T00:00:00.000Z"
 ---
 # Meeting Coach context packs
 
@@ -83,6 +83,28 @@ date, what was agreed last time). Answer at once with `message_worker` in one or
 know (memory, the user's files, earlier chats); say plainly when you don't know. Never send secrets (sign-in
 details, keys). The answer appears in the user's coach window too. If it is worth keeping, offer to add it to the pack later.
 
+
+## The cards in the meeting window
+
+The window shows three or four cards that the coach fills during the meeting. Each has a title, an icon, an instruction
+(the user's own words), how often it is refreshed and what it draws on: the transcript always, plus the context pack,
+a file, a folder, or a question to you. The built-in layout: left "Say or ask next", centre "Terms explained", right
+"Be careful".
+
+When the user wants a card to show something else ("make the right card show what I should avoid", "add a card with
+prices from my price list"):
+
+1. `coach_layout_get({})`: the layout in use. The first card is the left one, the last the right one.
+2. Change only the card they mean and keep the others word for word. Write its `instruction` as the user said it, give
+   it a short title, and set its `sources`: `{type: "pack"}`, `{type: "file", path}`, `{type: "folder", path}` (full
+   paths, inside a folder the user shares with Kriya), or `{type: "master"}` for facts only you can look up.
+3. `coach_layout_save({id, cards})` with ALL the cards. The built-in one can't be changed: give a `name` instead of the
+   id ("My cards"). It is in use from then on; a meeting going on shows it at its next update.
+4. Say in one line what the card shows now, and pass on a warning if there is one (a file that isn't there).
+
+- Files and folders work when the meeting runs on Claude Code or the local model; with Codex or Antigravity those cards
+  use only the transcript and the pack. Say so if the user has picked one of those for meetings.
+- "Which layouts do I have?": `coach_layout_list`. "Use my sales layout": `coach_layout_choose({layout})`.
 
 ## Other requests
 

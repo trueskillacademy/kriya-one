@@ -7,7 +7,8 @@ nudges: **what to ask or say** and **which talking point or technique to use**, 
 Markdown document that says what this meeting is (made with the assistant in the chat, below).
 Code: `server/coach.ts` (pairing, tokens, the WebSocket, sessions), `server/coachworker.ts` (the brief, the JSON
 validation, the engine), `server/coachpacks.ts` (context packs), `server/coachverbs.ts` (the assistant's pack verbs),
-`templates/skills/meeting-coach-pack/SKILL.md` (the assistant's flow), `web/one/cards/coach.js` (Settings → Meeting
+`server/coachlayouts.ts` (the window's cards), `server/coachsources.ts` (a card's files and folders),
+`server/coachhide.ts` (names to hide), `templates/skills/meeting-coach-pack/SKILL.md` (the assistant's flow), `web/one/cards/coach.js` (Settings → Meeting
 Coach).
 
 ## The Meeting Coach inside Kriya (NAT-MEETPACK1, 0.5.7): no Mac app, no pairing
@@ -50,6 +51,81 @@ open at a time, at most 3 a session, `coach.ts ASKS_MAX`). Kriya sends it to the
 The bundled skill **meeting-coach-pack** tells the master to answer such a question at once, briefly, from what it
 knows, and never with secrets. The older **Mac app** keeps working (Settings → Meeting Coach → Older Mac app → Pair a
 Mac); it is no longer needed.
+
+## The cards of the meeting window (0.5.9)
+
+The window shows 3 or 4 **cards** which the coach fills during the meeting. A card has a title, an icon, an instruction
+(the user's own words), how often it is refreshed and what it draws on. The nudges stay beside them, for the older Mac
+app and the note.
+
+**A layout** (`server/coachlayouts.ts`; kept in `.one/coach-layouts.json`, in Kriya's own backup):
+
+```
+{ "v":1, "count":3|4, "cards":[ { "id":"c1".."c4", "title":"≤ 40", "icon":"chat", "instruction":"≤ 1000",
+    "every":"update"|2|5|10,
+    "sources":[ {"type":"pack"} | {"type":"file","path"} | {"type":"folder","path"} | {"type":"master"} ] } ] }   (≤ 5 sources)
+```
+
+The order of `cards` is left to right (upright window: top to bottom). The transcript is always used. The built-in
+`default` ("Say or ask next", "Terms explained", "Be careful"; "Facts and follow-ups" is offered as the fourth) can't be
+changed or deleted; at most 30 saved ones. Icons: chat, book, shield, list, question, idea, file, folder, people, clock,
+star, search, target, warning (any other `[a-z-]{1,24}` is kept).
+
+**REST** (the signed-in panel only: a paired Mac's token, alone or beside the cookie, gets 401; a change also needs the
+panel's token, else 403; errors are `{"error":"plain words"}`):
+
+| Route | Answer |
+|---|---|
+| `GET /api/coach/engines` | `{default:{harness,model,effort}, checking?, engines:[{harness,label,ready,why?,models:[{id,label}],efforts,files,filesWhy?}]}`: Kriya's own live lists (`engineregistry.ts`). `checking`: Kriya has just started, ask again. `files:false`: no file or folder sources there |
+| `GET /api/coach/layouts` | `{current, layouts:[{id,name,layout,updatedAt?}], fourth, icons}` |
+| `PUT /api/coach/layouts/<id or new>` | `{name, layout}` → the saved one, with `warnings:[{card,path,why}]` for a file that isn't there now; a path Kriya may not read is refused (403) |
+| `DELETE /api/coach/layouts/<id>` | `{ok, current}` |
+| `GET`, `PUT /api/coach/prefs` | `{layoutId, engine:{harness,model,effort} or null, orientation:"landscape"/"portrait"/null}`; only the fields sent change |
+| `GET /api/coach/browse?path=` | `{path, parent, folders, files, roots}`: the shared folders, then what a source can read there (≤ 500 each) |
+
+**The engine.** `engine: null` is "Same as Kriya": what the assistant runs on now. A choice is the meeting's only: the
+assistant's and the workers' engine never change. Claude Code, Codex, Antigravity and the local model can run a meeting.
+An engine that is not signed in, or that stops, is said plainly (`error` with `"code":"engine"`); Kriya never switches by
+itself. The session, its transcript and its cards stay; `session.start` with the same `sessionId` and another `engine`
+(or `null`) hands the meeting to that engine: it gets the brief, the transcript so far, the cards, and the lines the old
+one never answered.
+
+**One turn fills everything.** The rules and the cards are in the brief once. An update carries the new lines, the ids of
+the cards that are due, and passages not sent before. A card is due at every update or when its 2, 5 or 10 minutes have
+passed; at once when it is new or was changed, when the last reply left it out, or on Suggest now. The coach answers
+`{"items":[nudges],"cards":{"c1":{"items":[{"text","note"?}],"detail"?,"from"?} or "same"}}`. A reply cut off or
+broken in one place still gives the cards that can be read; one that can't be read at all is asked for once more; a card
+left out keeps what it shows and is due again.
+
+| Message | Direction | What |
+|---|---|---|
+| `session.start` + `engine`, `layout`, `hide` | window → Kriya | all optional: the saved choice is used without them; `layout: null` is nudges only |
+| `{"type":"layout.update","sessionId","layout","hide"?}` | window → Kriya | the cards from the next update on; only the changed ones are filled again |
+| `{"type":"cards","sessionId","seq","cards":[{id, items:[{text,note?}] (≤ 4 of ≤ 160), detail? (Markdown ≤ 4000), state:"ok"/"nothing"/"error", why?, from?, updatedAt}]}` | Kriya → window | only the cards that changed; after a reconnect, all of them |
+| `{"type":"layout","sessionId","layoutId","layout"}` | Kriya → window | the assistant changed or chose the layout during the meeting |
+| `error` + `"code":"engine"` | Kriya → window | the engine chosen for meetings can't run or stopped |
+
+**Files and folders** (`server/coachsources.ts`). The server reads them; the coach has no tools at all (`--tools ""`), and
+every upa verb is refused to it. Only for "This computer". Only in the folders shared with Kriya and the uploads; every
+path goes, as given and as resolved, through the guards Kriya has (`files.ts`, `filelinks.ts`, `nativeguard.ts`): keys,
+sign-ins and Kriya's own state are refused, and so is a link that leads there or out of the folder. Text, Markdown, CSV,
+JSON, HTML (5 MB), PDF and Word (10 MB); a folder: 200 files, 5 levels, no hidden or ignored ones. The passages that fit
+what is being talked about go in (6000 characters a source, 18 000 an update), each once; a changed file is read again.
+The text is wrapped as untrusted data and hidden text is dropped. A file that is missing, too large or slow (5 s) marks
+its own card (`why`), never the update.
+
+On **Codex and Antigravity** a card's files and folders are not used and the card says why: their own tools can't all be
+switched off, so an order hidden in a file could make them act. Codex runs with its read-only sandbox, Antigravity with
+its terminal sandbox. The open-source harnesses (OpenCode, Pi, Qwen) can't run a meeting.
+
+**Names to hide**: `hide: [{"name","tag":"[Person A]"}]` (≤ 40, a name ≤ 60 characters) on `session.start` and
+`layout.update`. The names become their tags in everything Kriya adds: files, file names, the pack, a saved layout,
+questions to Kriya and its answers. Whole words, any case, longest first, Indian scripts included; a name with an ending
+attached to it (as in "रामने") is another word and is not found. Kept in memory for the session only.
+
+**In the chat** ("in my meeting app, make the right card show what I should avoid"): `coach_layout_list`,
+`coach_layout_get`, `coach_layout_save` (all the cards; a change to the built-in one is saved under a new name) and
+`coach_layout_choose`. The assistant only, no approval; a meeting going on takes it at its next update.
 
 ## Pairing (the older Mac app)
 
@@ -202,7 +278,7 @@ documents in its folder); "Me" is the user, "Them" everyone else; never invent f
 0–3 items, ≤ 25 words each (kinds `ask`, `technique`, `reflect`, `caution`, unchanged). The note draft at the end: what
 the meeting was about, what the other side brought, what was agreed, the pack's goals met or open, next steps. Each push sends only the
 new lines to that same session (it keeps the history). A reply that isn't that JSON is retried once, then sent as one
-plain `reflect` item. Its tools: Read, Glob and Grep (no shell, web, writing or upa verbs). It shows in the Workers list
+plain `reflect` item. Its tools (a paired Mac's session; the meeting window's has none): Read, Glob and Grep (no shell, web, writing or upa verbs). It shows in the Workers list
 as **Meeting Coach · <title>**; Stop there ends the session.
 
 ## What is kept

@@ -154,14 +154,14 @@ test('the coach window (the panel) needs no pairing: "This computer", a whole se
   c.close();
 });
 
-test('the built-in device: Kriya’s default engine when the window names none; one live session at a time', async () => {
+test('the built-in device: the same engine as Kriya when the window names none; one live session at a time', async () => {
   const c = panel();
   await c.open;
-  c.send(START('mp-2')); // no model, no effort: Kriya's default (sonnet when Claude is signed in), low effort
+  c.send(START('mp-2')); // no engine: the same as Kriya's own (0.5.9; it was always Sonnet at low effort before)
   await c.next('session.ready');
   const rec = JSON.parse(fs.readFileSync(path.join(OWN, 'coach', 'sessions', 'mp-2.json'), 'utf8'));
-  assert.equal(rec.model, 'sonnet');
-  assert.equal(rec.effort, 'low');
+  assert.equal(rec.model, 'opus');
+  assert.equal(rec.effort, 'medium');
   const d = panel();
   await d.open;
   d.send(START('mp-3'));

@@ -218,6 +218,11 @@ export const UNTRUSTED_OK = new Set([
 ]);
 
 export function gateVerb(name: string, caller: { session: string; role: string }) {
+  // The Meeting Coach's session reads a live meeting and the user's files: it answers coach.ts in JSON and may do nothing.
+  if (caller.role === 'worker' && workerOf(caller.session)?.coach && name !== 'guard_tool_event') {
+    audit({ kind: 'verb', result: 'refused', action: name, session: caller.session, reason: 'meeting coach', untrusted: sourcesOf(recentUntrusted(caller.session, guardConfig.corpusMs)) });
+    throw new GuardError(`${name} isn't available to the Meeting Coach`, 403);
+  }
   if (caller.role !== 'worker' || !isUntrustedSession(caller.session) || UNTRUSTED_OK.has(name)) return;
   audit({ kind: 'verb', result: 'refused', action: name, session: caller.session, reason: 'untrusted worker', untrusted: sourcesOf(recentUntrusted(caller.session, guardConfig.corpusMs)) });
   throw new GuardError(`${name} isn't available to an untrusted worker: it may only read and report (finish with what you found)`, 403);

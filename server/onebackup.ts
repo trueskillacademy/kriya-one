@@ -58,6 +58,7 @@ const ONE_ALLOWLIST = new Set([
   'models.json',
   'oss.json',
   'vocab.json',
+  'coach-layouts.json',
 ]);
 
 /** Patterns that must NEVER be exported or restored through portable backup. */

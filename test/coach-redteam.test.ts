@@ -139,7 +139,7 @@ test('red team: the coach routes are exactly the WebSocket, the pairing and the 
   // Every /api/coach/ route the server names: a new one has to be added here (and to the sweep's exceptions) on purpose.
   const src = fs.readdirSync(path.join(REPO, 'server')).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(path.join(REPO, 'server', f), 'utf8')).join('\n');
   const named = [...new Set([...src.matchAll(/'(\/api\/coach\/[^']*)'/g)].map((m) => m[1]!))].sort();
-  assert.deepEqual(named, ['/api/coach/', '/api/coach/packs', '/api/coach/pair', '/api/coach/ws']);
+  assert.deepEqual(named, ['/api/coach/', '/api/coach/browse', '/api/coach/engines', '/api/coach/layouts', '/api/coach/layouts/', '/api/coach/packs', '/api/coach/pair', '/api/coach/prefs', '/api/coach/ws']);
   const p = '/api/coach/packs';
   const made = await post('/api/one/coach/packs', { name: 'Red team pack', techniques: 'Never in the list' });
   const ok = await hit(p, 'GET', 'bearer');
@@ -152,6 +152,29 @@ test('red team: the coach routes are exactly the WebSocket, the pairing and the 
   for (const how of ['none', 'panel', 'cookie', 'query', 'owner'] as const) assert.equal((await hit(p, 'GET', how)).status, 401, `${p} [${how}]`);
   for (const how of ['none', 'bearer', 'owner'] as const) assert.ok([401, 405].includes((await hit(p, 'POST', how)).status), `POST ${p} [${how}]`);
   assert.equal((await hit(p, 'POST', 'bearer')).status, 405);
+});
+
+test('red team (0.5.9): the meeting window’s routes are the signed-in panel’s only; a paired Mac’s token gets 401 and can’t name a path', async () => {
+  for (const p of ['/api/coach/engines', '/api/coach/layouts', '/api/coach/prefs', '/api/coach/browse', '/api/coach/browse?path=/']) {
+    if (p !== '/api/coach/browse?path=/') assert.equal((await hit(p, 'GET', 'owner', 15_000)).status, 200, p);
+    for (const how of ['none', 'bearer', 'panel', 'cookie', 'query'] as const) assert.equal((await hit(p, 'GET', how)).status, 401, `${p} [${how}]`);
+    // The token beside the owner's cookie is still the Mac's.
+    assert.equal((await fetch(BASE + p, { headers: { cookie, authorization: `Bearer ${token}` } })).status, 401, p);
+  }
+  for (const [method, p] of [['PUT', '/api/coach/prefs'], ['PUT', '/api/coach/layouts/new'], ['DELETE', '/api/coach/layouts/y00000000']] as const) {
+    assert.equal((await hit(p, method, 'bearer')).status, 401, `${method} ${p}`);
+    assert.equal((await fetch(BASE + p, { method, headers: { cookie } })).status, 403, `${method} ${p}: the cookie without the panel's token`);
+  }
+  for (const p of ['/etc', HOME, path.join(HOME, '.one'), path.join(HOME, 'state')]) assert.ok([400, 403].includes((await hit(`/api/coach/browse?path=${encodeURIComponent(p)}`, 'GET', 'owner')).status), p);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/coach/ws`, { headers: { authorization: `Bearer ${token}` } } as any);
+  const msgs: any[] = [];
+  await new Promise<void>((r, j) => ((ws.onopen = () => r()), (ws.onerror = () => j(new Error('ws')))));
+  ws.onmessage = (e) => msgs.push(JSON.parse(String(e.data)));
+  const cards = ['c1', 'c2', 'c3'].map((id) => ({ id, title: id, icon: 'star', instruction: 'x', every: 'update', sources: [{ type: 'file', path: '/etc/passwd' }] }));
+  ws.send(JSON.stringify({ type: 'session.start', sessionId: 'dddddddd-0000-4000-8000-000000000000', layout: { v: 1, count: 3, cards } }));
+  for (let i = 0; i < 100 && !msgs.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.match(msgs[0]?.message ?? '', /a paired Mac can’t/);
+  ws.close();
 });
 
 test('red team: where the panel cookie gets in, the coach token gets 401/403/303 (never the data)', async () => {
@@ -216,11 +239,11 @@ test('red team: the other WebSockets refuse the coach token; the coach WebSocket
 });
 
 test('red team (MC2): the pack verbs are the master’s only; the coach token gets none of them; Suggest now and pause stay on the device’s own session', async () => {
-  // In the source: every coach_pack_* verb is masterOnly and Kriya One only.
+  // In the source: every coach_* verb is masterOnly and Kriya One only.
   const src = fs.readFileSync(path.join(REPO, 'server', 'coachverbs.ts'), 'utf8');
-  const verbs = [...src.matchAll(/^  (coach_pack_\w+): \{/gm)].map((m) => m[1]!);
-  assert.deepEqual(verbs.sort(), ['coach_pack_delete', 'coach_pack_get', 'coach_pack_list', 'coach_pack_save']);
-  assert.equal([...src.matchAll(/roles: masterOnly,\n\s+enabled: oneMode,/g)].length, 4, 'each one: roles masterOnly, enabled oneMode');
+  const verbs = [...src.matchAll(/^  (coach_\w+): \{/gm)].map((m) => m[1]!);
+  assert.deepEqual(verbs.sort(), ['coach_layout_choose', 'coach_layout_get', 'coach_layout_list', 'coach_layout_save', 'coach_pack_delete', 'coach_pack_get', 'coach_pack_list', 'coach_pack_save']);
+  assert.equal([...src.matchAll(/roles: masterOnly,\n\s+enabled: oneMode,/g)].length, 8, 'each one: roles masterOnly, enabled oneMode');
   // Over HTTP with the coach token, every way: 401 (it is not an agent's token).
   for (const v of verbs) {
     for (const how of ['bearer', 'panel', 'cookie', 'query'] as const) {
