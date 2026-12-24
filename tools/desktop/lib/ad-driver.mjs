@@ -64,8 +64,10 @@ export function flatten(tree, { browser = false } = {}) {
     const node = { role, name, description: line(n.description ?? ''), states: [...(n.states ?? [])], actions, ref: n.ref_id ?? null, bounds: n.bounds ?? null, group, value: null };
     if (isSecret(node)) node.states = [...new Set([...node.states, 'secure'])];
     else if (n.value != null && String(n.value) !== '') node.value = String(n.value).slice(0, 4000);
-    if (target || name) nodes.push(node);
-    const under = name && !target ? name : name || group;
+    // The text inside a button that only repeats its name is not a row of its own.
+    const echo = !target && role === 'statictext' && name === group;
+    if ((target || name) && !echo) nodes.push(node);
+    const under = name || group;
     // An unnamed control took its name from the text inside it: that text is not a row of its own.
     if (own && name && !(n.children ?? []).some((c) => c.ref_id)) return;
     for (const c of n.children ?? []) walk(c, under);
@@ -107,6 +109,7 @@ export class AdDriver {
     const was = !!this.abort;
     this.stoppedAt = this.now();
     this.obs = null;
+    this.seen = null; // after a stop the whole window is shown again
     this.abort?.abort();
     return was;
   }
@@ -426,7 +429,7 @@ export class AdDriver {
   async key(a, ctx) {
     const k = parseKeys(a.keys);
     if (!k) throw new AdError('bad_args', 'keys: one key or chord, like "Enter", "Escape", "ctrl+s"');
-    if (blockedKeys(k, this.platform)) throw new AdError('refused', `${k.combo} is refused: it locks, logs out or opens the computer's own controls. desktop_open and desktop_focus open and switch apps`);
+    if (blockedKeys(k, this.platform)) throw new AdError('refused', `${this.platform === 'darwin' ? k.combo : k.combo.replace(/\bcmd\b/, 'super')} is refused: it locks, logs out or opens the computer's own controls. desktop_open and desktop_focus open and switch apps`);
     if (!this.obs?.window) throw new AdError('stale', 'read the window first');
     const prev = await this.sameFocus();
     const f = prev.nodes.find((n) => n.states.includes('focused'));

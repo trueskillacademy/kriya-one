@@ -282,6 +282,8 @@ test('web pages go to Kriya\'s browser tool: the page is left out, typing and En
   assert.deepEqual(sent(), []);
   await d.key({ keys: 'ctrl+t' });
   assert.deepEqual(fake.win().pressed, ['ctrl+t']);
+  // a button's own text is one row, not two
+  assert.deepEqual(flatten({ role: 'window', children: [{ role: 'button', name: 'Save', ref_id: '@s1:e1', available_actions: ['Click'], children: [text('Save'), text('Ctrl+S')] }] }).nodes.map((n) => n.name), ['Save', 'Ctrl+S']);
   // an app built on web technology is an app: its page is its window
   assert.ok(flatten({ role: 'window', children: [page] }).nodes.some((n) => n.name === 'Search'));
 });
@@ -335,7 +337,7 @@ test('Stop during a step: the running call is ended, nothing follows, and only t
   for (const f of [() => d.read(), () => d.windows(), () => d.key({ keys: 'a' })]) await assert.rejects(f(), code('user_control'));
   world.wrote = Date.now() + 1;
   await assert.rejects(d.click({ target: '[5]' }), code('stale'), 'the old numbers are gone');
-  assert.match(await d.read(), /Window: Notes/);
+  assert.match(await d.read(), /Window: Notes — My notes \(8 elements\)/, 'the whole window again');
 });
 
 test('the step log has no text and no values', async () => {

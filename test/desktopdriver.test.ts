@@ -96,9 +96,9 @@ test('approvals are checked by the server: what the tool claims counts for nothi
 test('an untrusted worker, or no session at all, may look but not act', async () => {
   store.state.workers.push({ id: 'ddu1', name: 'u', untrusted: true, folder: '/x' } as any);
   const guard = await import('../server/guard.ts');
-  const name = 'worker-ddu1';
+  const name = 'w-ddu1';
   assert.ok(guard.isUntrustedSession(name));
-  for (const who of [{ session: name, role: 'worker', workerId: 'ddu1' }, undefined]) {
+  for (const who of [{ session: name, role: 'worker', workerId: 'ddu1' }, null]) {
     const r = await step('read', {}, who);
     assert.equal(r.ok, true);
     for (const op of ['click', 'type', 'key', 'open', 'focus', 'scroll']) assert.equal((await step(op, { id: 5, text: 'x', keys: 'a', app: 'Notes', name: 'Notes' }, who)).code, 'refused', op);
@@ -151,6 +151,39 @@ test('Stop from the panel: the running program is killed at once, and only the u
   store.postChat('user', 'go on');
   assert.equal((await step('read')).ok, true);
   bus.off('event', hear);
+});
+
+test('the real flag file and program file: only "local" in it opens the driver', async (t) => {
+  let real: any;
+  try {
+    real = await import('../tools/desktop/lib/agent-desktop-bin.mjs' as string);
+  } catch {
+    return t.skip('the packaging part is not in this tree');
+  }
+  const file = path.join(HOME, '.one', 'hosts', 'desktop-beta.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const flags = (f: Record<string, unknown>) => fs.writeFileSync(file, JSON.stringify({ flags: f }));
+  process.env.KRIYA_AGENT_DESKTOP_BIN = FAKE;
+  dd._test({ bin: real, locked: async () => false, settleMs: 0 });
+  const yes = { 'desktop.beta': true, updatedAt: '' };
+  fs.rmSync(file, { force: true });
+  assert.equal((await step('read')).code, 'disabled', 'no file');
+  for (const f of [{ 'this-computer': yes }, { 'joined-mac': yes }, { local: { 'desktop.beta': 'true' } }, {}]) {
+    flags(f);
+    assert.equal(dd.isOn(), false, JSON.stringify(f));
+    assert.equal((await step('read')).code, 'disabled', JSON.stringify(f));
+    // a joined computer, or any other id, never reaches this driver
+    for (const machine of ['this-computer', 'joined-mac']) assert.equal(((await link.oneDesktops({ action: 'call', machine, op: 'read' }, session as any)) as any).ok, false);
+  }
+  assert.deepEqual(ran(), []);
+  flags({ local: yes });
+  assert.equal(dd.isOn(), true);
+  assert.equal((await step('read')).ok, true);
+  const before = ran().length;
+  flags({ 'this-computer': yes });
+  assert.equal((await step('read')).code, 'disabled', 'off again at once');
+  assert.equal(((await link.oneDesktops({ action: 'call', machine: 'this-computer', op: 'read' }, session as any)) as any).ok, false, 'its other name is no way in');
+  assert.equal(ran().length, before);
 });
 
 test('not installed: said, and nothing runs', async () => {
