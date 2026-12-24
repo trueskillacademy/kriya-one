@@ -5,7 +5,8 @@
 // web/one/cards/voice.js (voiceServers).
 
 import { button, chip, confirm, disclosure, toggle } from '../../kit/kit.js';
-import { api } from '../core.js';
+import { modelState } from '../../modelstate.js';
+import { api, panelCall } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { reload, S } from '../state.js';
 import { busy, every, h, live, msg, restartNotice, say } from '../ui.js';
@@ -96,7 +97,7 @@ const detail = (s) =>
   [
     s.kind === 'llm' && llmApi(s) ? { both: 'OpenAI + Anthropic APIs (can run Claude Code, Codex and OpenCode)', anthropic: 'Anthropic API (can run Claude Code)', openai: 'OpenAI API only' }[llmApi(s)] : null,
     s.kind === 'asr' ? (s.protocol === 'openai' ? 'OpenAI-compatible API' : 'Kriya protocol') : null,
-    s.model ? `model ${s.model}` : null,
+    s.model ? `model ${s.modelInUse ?? s.model}` : null,
     s.language ? `language ${languageLabel(s.language)}` : null,
     s.models?.length > 1 ? `${s.models.length} models` : null,
     s.context ? `${Math.round(s.context / 1024)}k context` : null,
@@ -141,6 +142,7 @@ function watch($card, draw) {
 
 export function servicesCard() {
   const $card = h('div', { class: 'card' });
+  const $state = modelState({ match: (k) => ofService(k, false), call: panelCall });
   const $m = msg(); // made once: the handlers of rows that stay (web/kit/live.js patch) keep saying into it
   let redraw = () => {};
   const after = async (r, text) => {
@@ -273,6 +275,7 @@ export function servicesCard() {
       list.length ? h('p', { class: 'svc-sum', 'data-services': 'summary' }, `${list.length} service${list.length === 1 ? '' : 's'} · ${up} up${down ? ` · ${down} down` : ''} · checked live`) : null,
       list.length ? h('ul', { class: 'list svc-list', 'aria-label': 'Services' }, list.map(row)) : h('p', { class: 'muted small', 'data-empty': 'services' }, 'No services yet.'),
       addOpen,
+      $state,
       h('p', { class: 'msg', role: 'status', 'data-msg': 'services' }),
       $m,
     ]);
@@ -281,10 +284,14 @@ export function servicesCard() {
   return $card;
 }
 
+/** A changed model of a service: the language models' in Local models, the others' in Services. */
+const ofService = (key, llm) => key.startsWith('service.') && ((S.services ?? []).find((s) => `service.${s.id}` === key)?.kind === 'llm') === llm;
+
 // ---------------------------------------------------------------- Local models
 
 export function localModelsCard() {
   const $card = h('div', { class: 'card' });
+  const $state = modelState({ match: (k) => ofService(k, true), call: panelCall });
   const $m = msg();
   const draw = () => {
     const llms = (S.services ?? []).filter((s) => s.kind === 'llm');
@@ -311,10 +318,10 @@ export function localModelsCard() {
       }));
       $use.addEventListener('click', () => busy($use, async () => {
         try {
-          await api('/api/one/services', { id: s.id, model: $typed.value.trim() || $model.value, probe: false });
+          const r = await api('/api/one/services', { id: s.id, model: $typed.value.trim() || $model.value, probe: false });
           await reload();
           redraw();
-          say($card.querySelector('[data-msg=models]'), 'Saved.', 'ok');
+          say($card.querySelector('[data-msg=models]'), r.service?.modelInUse ? '' : 'Saved.', 'ok');
         } catch (err) {
           say($m, err.message, 'err');
         }
@@ -333,14 +340,14 @@ export function localModelsCard() {
     };
     // Use it for: workers when asked | all workers by default | the main agent (the engine).
     let use = chosen.id === 'local' ? 'master' : M.workerDefault === 'local' ? 'all' : 'asked';
-    const $svc = h('select', { name: 'worker-service', 'aria-label': 'Local model for workers' }, ready.map((s) => h('option', { value: s.id, selected: s.id === (use === 'master' ? chosen.service : M.workerService ?? M.effectiveWorker?.id) }, `${s.label} · ${s.model ?? s.models?.[0] ?? ''}`)));
+    const $svc = h('select', { name: 'worker-service', 'aria-label': 'Local model for workers' }, ready.map((s) => h('option', { value: s.id, selected: s.id === (use === 'master' ? chosen.service : M.workerService ?? M.effectiveWorker?.id) }, `${s.label} · ${s.modelInUse ?? s.model ?? s.models?.[0] ?? ''}`)));
     const radio = (val, title, text) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'local-use', value: val, checked: use === val, onchange: () => (use = val) }), h('span', {}, h('b', {}, title), h('span', { class: 'muted small' }, text)));
     const $save = h('button', { type: 'button', class: 'primary', 'data-act': 'use' }, 'Save');
     $save.addEventListener('click', () => busy($save, async () => {
       try {
         if (use === 'master') {
           const s = ready.find((x) => x.id === $svc.value);
-          const r = await api('/api/one/engine', { id: 'local', service: s.id, model: s.model ?? s.models?.[0] ?? '', effort: chosen.effort || 'medium' });
+          const r = await api('/api/one/engine', { id: 'local', service: s.id, model: s.modelInUse ?? s.model ?? s.models?.[0] ?? '', effort: chosen.effort || 'medium' });
           await api('/api/one/models', { workerDefault: 'claude' });
           await reload();
           if (r.restart && r.canRestart) return restartNotice($m, `Kriya One restarts to run on ${s.label}…`);
@@ -375,6 +382,7 @@ export function localModelsCard() {
               h('p', { class: 'note' }, `Now: the main agent runs on ${engineLabel}${E.running.id === 'local' ? ` (${E.running.model})` : ''}; workers ${M.harness === 'local' ? `on ${M.effectiveWorker?.label} by default` : 'on the same engine unless the assistant picks the local model'}.`),
             )
           : null,
+        $state,
         h('p', { class: 'msg', role: 'status', 'data-msg': 'models' }),
         $m,
       ],

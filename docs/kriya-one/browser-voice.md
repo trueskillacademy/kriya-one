@@ -209,7 +209,8 @@ they download the first time they are needed, from Kriya One's mirror. See
 - **Weights** are never in the image. Each repo is pinned to a commit (`REVISIONS` in `server/voicemodels.ts`). The
   worker asks this server's mirror first (`/voice-models/<repo>/resolve/<rev>/<file>`): on a miss the server downloads
   the file from Hugging Face into its data volume (`$UPA_HOME/.one/voice-models`, i.e. `~/Kriya/<name>/data`), checks
-  size and SHA-256 against the repo listing, and serves it; choosing models in Settings prefetches them. When the
+  size and SHA-256 against the repo listing, and serves it. A model chosen in Settings (or the one the chosen language needs) is downloaded here first; until it is
+  whole, browsers keep getting the model used before (`server/modelswap.ts`, `voiceswap.ts`). When the
   mirror can't serve a file the browser loads it from Hugging Face directly. Either way the browser keeps it in Cache
   Storage (`kriya-voice-models`; ZONOS3's engine uses its own, `zonos3-web-models-v5`), so the second load is local.
   `UPA_VOICE_MIRROR=0` turns the mirror off; `UPA_VOICE_MODEL_UPSTREAM` points it at another Hugging Face mirror.

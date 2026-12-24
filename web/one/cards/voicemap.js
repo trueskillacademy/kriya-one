@@ -6,7 +6,8 @@
 import { nativePanel } from '../../onevoice.js';
 import { ASR_MODELS, gpuClass, TTS_MODELS } from '../../browservoicelib.js';
 import { adapterProfile } from '../../gpucheck.js';
-import { api } from '../core.js';
+import { modelState, savedText } from '../../modelstate.js';
+import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, every, h, live, msg, say, svg, visualCard } from '../ui.js';
 
@@ -211,15 +212,15 @@ function saveRow(panel, $m) {
   $save.addEventListener('click', () =>
     busy($save, async () => {
       try {
-        await api('/api/one/voice', { mode: 'native', native: panel.value() });
+        const r = await api('/api/one/voice', { mode: 'native', native: panel.value() });
         await reload();
         render();
-        say($m, 'Saved.', 'ok');
+        say($m, savedText(r), 'ok');
       } catch (err) {
         say($m, err.message, 'err');
       }
     }));
-  return h('div', { class: 'row' }, $save);
+  return h('div', {}, h('div', { class: 'row' }, $save), modelState({ match: (k) => k.startsWith('voice.'), call: panelCall }));
 }
 
 export function voiceMapCard() {

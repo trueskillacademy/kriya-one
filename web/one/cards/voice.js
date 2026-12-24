@@ -2,6 +2,7 @@
 // speech servers (voiceServers below: the registry's services of Models & services), or off.
 import { browserPanel, nativePanel } from '../../onevoice.js';
 import { liveDownloadSlot } from '../../downloads.js';
+import { modelState, savedText } from '../../modelstate.js';
 import { toggle } from '../../kit/kit.js';
 import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
@@ -61,7 +62,7 @@ export function voiceCard(next, warm = null) {
   const $result = h('div', { class: 'small' });
   const $m = msg();
   const $voiceDl = liveDownloadSlot({
-    match: (d) => d.kind === 'voice-model' || d.kind === 'voice-engine',
+    match: (d) => !d.change && (d.kind === 'voice-model' || d.kind === 'voice-engine'), // a chosen model: modelState, at Save
     call: panelCall,
     onDone: () => void native?.refreshStatus(),
     compact: true,
@@ -153,7 +154,7 @@ export function voiceCard(next, warm = null) {
             // A new address saved is a service now: the picker shows it. Then the page (the header, the nav's hint), then the result.
             servers.saved();
             render();
-            say($m, 'Saved.', 'ok');
+            say($m, savedText(r), 'ok');
           } catch (err) {
             say($m, err.message, 'err');
           }
@@ -172,6 +173,7 @@ export function voiceCard(next, warm = null) {
     $fields,
     radio('off', 'Off', 'Type only. You can turn voice on later in the settings.'),
     h('div', { class: 'row' }, $download, $test, $save),
+    modelState({ match: (k) => /^(voice|browser)\./.test(k), call: panelCall }),
     $result,
     $m,
   );

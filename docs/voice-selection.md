@@ -158,6 +158,14 @@ For another language, listening is Whisper base, or Whisper large-v3-turbo with 
   4 threads). On a 2.8× slower core it is 0.41 measured, close to the limit, and a typical laptop core is in between.
   Without a test, Kitten is the safe choice. The test moves a fast-CPU laptop up.
 
+### A new model is used when it is ready (NAT-MODELSAVE1)
+
+Saving a voice setting works out the model it needs now (`auto` depends on the language). A model that isn't on this
+computer yet downloads in the background; the page shows the MB, "Ready", or what went wrong with **Try again**. The
+model used before keeps answering until then. The change is kept in `.one/model-changes.json`, so a restart goes on
+with the download. The same mechanism (`server/modelswap.ts`) serves voice in the browser and the models of services
+(there Kriya asks the server whether it has the model; it downloads nothing).
+
 ## 5. The five reference machines (unit tests: `test/voiceselect.test.ts`)
 
 | Machine | Table (no test) | With the test |
