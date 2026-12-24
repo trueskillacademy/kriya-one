@@ -87,7 +87,9 @@ skill back in. The memory browser refuses links planted in a skill folder.
   relative fetches, `canvas_check` before saying it is done), and `meeting-coach-pack` (Kriya One: a Meeting Coach
   context pack drafted on the canvas with the user and saved on their word, `coach_pack_save`), and `put-it-online`
   (Kriya One: an app put online on Firebase Hosting, `app_wizard` → `publish_plan` → preview → approval → live, and
-  rollback; docs/kriya-one/PUBLISHING.md). Each is copied in once
+  rollback; docs/kriya-one/PUBLISHING.md), and `3d-studio` (parametric 3D models on the canvas with interactive
+  viewer, sliders, physics, load estimates, build guide, and STL/STEP/3MF export; bundled Open CASCADE WebAssembly
+  engine). Each is copied in once
   when missing;
   one the user deleted stays deleted (`state/skills-bundled.json`).
 - On an update (0.4.16+), a bundled skill whose copy is still exactly one Kriya shipped (its fingerprint, recorded in

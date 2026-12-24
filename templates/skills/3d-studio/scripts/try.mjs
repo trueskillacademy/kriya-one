@@ -1,0 +1,32 @@
+// Plays a Try it scene without a screen and prints what it reads, to see whether it behaves like the real thing.
+//   node try.mjs <design folder> --simulate          prints the figures of simulate.js instead, for every ready-made case
+//   node try.mjs <design folder> [--scene id] [--seconds 10] [--set name=value,...] [--choose key=value,...]
+//        [--do "1:nudge"]            press an action after 1 second
+//        [--hold "1-3:left"]         hold a pad button from second 1 to 3
+//        [--drag "1-3:coin>x,y,z"]   pick up the loose thing called "coin" at second 1, be there at second 3 (metres), let go
+// --do, --hold and --drag can be given several times. --set moves the model's sliders, --choose sets the tab's own choices.
+import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as C from '../runtime/app/cad.js'; import { Kit, loadPhysics, STEP } from '../runtime/app/physics.js';
+const args = process.argv.slice(2), many = n => { const l = []; for (let i; (i = args.indexOf('--' + n)) >= 0;) l.push(args.splice(i, 2)[1]); return l; }, one = (n, d) => many(n)[0] ?? d, fail = m => { console.error(m); process.exit(1); };
+const pairs = t => Object.fromEntries((t || '').split(',').filter(Boolean).map(s => { const [k, v] = s.split('='); return [k, v]; })), span = t => { const m = /^([\d.]+)(?:-([\d.]+))?:(.+)$/.exec(t); if (!m) fail(`Cannot read "${t}". Write it like "1:name" or "1-3:name"`); return { from: +m[1], to: +(m[2] ?? m[1]), what: m[3] }; };
+const doing = many('do').map(span), holding = many('hold').map(span), dragging = many('drag').map(span).map(d => { const [name, at] = d.what.split('>'), to = (at || '').split(',').map(Number); if (to.length !== 3 || to.some(Number.isNaN)) fail(`--drag needs "from-to:name>x,y,z" in metres`); return { ...d, name, target: to }; });
+const sums = args.includes('--simulate') && !!args.splice(args.indexOf('--simulate'), 1); const sceneId = one('scene'), seconds = +one('seconds', 10), given = pairs(one('set')), chosen = pairs(one('choose')), dir = args[0] && path.resolve(args[0]);
+if (!dir || !fs.existsSync(path.join(dir, sums ? 'simulate.js' : 'try.js'))) fail('Usage: node try.mjs <folder with model.js and try.js> [--scene id] [--seconds 10] [--simulate] [--do "1:action"] [--hold "1-3:pad"] [--drag "1-3:name>x,y,z"]');
+const vendor = f => zlib.brotliDecompressSync(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'vendor', f))), load = f => import(pathToFileURL(path.join(dir, f)).href);
+await C.loadEngine(vendor('occt.wasm.br')); const design = await load('model.js'), model = C.buildModel(design, given), told = C.describe(model), list = [...told.parts.filter(p => p.kind !== 'context'), ...told.extras], grams = list.reduce((n, p) => n + p.grams, 0);
+const ctx = { params: model.params, parts: told.parts, extras: told.extras, facts: told.facts, kg: grams / 1000, centre: [0, 1, 2].map(k => list.reduce((n, p) => n + p.grams * p.centre[k], 0) / (grams || 1)) };
+if (sums) { const m = await load('simulate.js'), start = Object.fromEntries(Object.entries(m.inputs).map(([k, d]) => [k, d.value]));
+  for (const c of [{ label: 'Start values', set: {} }, ...(m.tests || [])]) { const r = m.run({ ...start, ...c.set }, ctx); console.log(`${c.label} ${JSON.stringify({ ...start, ...c.set })}\n  ${r.verdict.title}. ${r.verdict.text}`); for (const x of r.groups.flatMap(g => g.rows)) console.log(`    ${x.name}: ${x.value}${x.sub ? ` (${x.sub})` : ''}`); }
+  process.exit(0); }
+const R = await loadPhysics(vendor('rapier.wasm.br')), m = await load('try.js'), scene = sceneId ? m.scenes.find(s => s.id === sceneId) : m.scenes[0]; if (!scene) fail(`No scene "${sceneId}". There is: ${m.scenes.map(s => s.id).join(', ')}`);
+for (const d of doing) if (!(m.actions || []).some(a => a.id === d.what) && d.what !== 'stop') fail(`No action "${d.what}". There is: ${(m.actions || []).map(a => a.id).join(', ')}`); for (const d of holding) if (!(m.pad || []).some(p => p.id === d.what)) fail(`No pad button "${d.what}". There is: ${(m.pad || []).map(p => p.id).join(', ')}`);
+const kit = new Kit(R, ctx), game = m.make(kit, ctx, scene, { ...Object.fromEntries(Object.entries(m.sets || {}).map(([k, d]) => [k, d.value])), ...chosen }), held = new Set();
+const where = t => kit.where(t).map(v => +v.toFixed(3)).join(', '), show = t => { const r = game.read(), loose = kit.things.filter(x => x.kg && x.name); console.log(`${t.toFixed(1)} s  ${r.says.text}  |  ${r.rows.map(x => `${x.name}: ${x.value}`).join('  |  ')}${loose.length && loose.length < 9 ? '\n       ' + loose.map(x => `${x.name} at ${where(x)}`).join('   ') : ''}`); };
+console.log(`scene "${scene.label}", ${kit.bodies.length} bodies, ${kit.things.length} things`); { const own = kit.bodies.flatMap(b => [...b.parts.map(p => p.id)]).concat(kit.tyres.flatMap(t => t.parts.map(p => p.id))), twice = own.filter((id, i) => own.indexOf(id) !== i), none = told.parts.filter(p => !own.includes(p.id)).map(p => p.id); if (twice.length) console.log('  look   in two bodies: ' + twice.join(', ')); if (none.length) console.log('  look   in no body, so it stays still in the air: ' + none.join(', ')); }
+show(0); let shown = 0;
+for (let n = 1; n <= Math.round(seconds / STEP); n++) { const t = n * STEP;
+  for (const d of doing) if (!d.done && t >= d.from) { d.done = true; game.act(d.what); console.log(`       did ${d.what}`); } held.clear(); for (const d of holding) if (t >= d.from && t < d.to) held.add(d.what);
+  for (const d of dragging) { if (!d.on && t >= d.from) { const x = kit.things.find(q => q.name === d.name && q.kg); if (!x) fail(`Nothing loose is called "${d.name}". There is: ${[...new Set(kit.things.filter(q => q.kg).map(q => q.name || '(no name)'))].join(', ')}`); d.on = true; d.start = kit.where(x); kit.hold = { t: x, own: [0, 0, 0], to: d.start, low: Math.min(.05, d.start[2]) }; console.log(`       picked up ${d.name}`); }
+    if (d.on && !d.off) { const f = Math.min(1, (t - d.from) / Math.max(.01, (d.to - d.from) * .7)); if (kit.hold) kit.hold.to = d.start.map((v, k) => v + (d.target[k] - v) * f + (k === 2 ? .05 * Math.sin(Math.PI * f) : 0)); if (t >= d.to) { d.off = true; kit.hold = null; console.log(`       let go of ${d.name}`); } } }
+  game.step(held); if (!kit.fine()) { show(t); fail('The scene flies apart here'); } if (t - shown >= .999) { shown = t; show(t); } }
+game.end?.();

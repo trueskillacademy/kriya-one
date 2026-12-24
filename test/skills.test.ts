@@ -153,7 +153,7 @@ test('migration: three workflows become skills, once; a clash gets -2; the origi
 
 test('bundled skills are copied in when missing, and never over one the user changed', () => {
   const r = skills.installBundled(log);
-  assert.deepEqual(r.sort(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'write-a-skill']); // canvas-app: SB1 (0.4.16); meeting-coach-pack: MC2, put-it-online: PUB1 (0.4.17)
+  assert.deepEqual(r.sort(), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'write-a-skill']); // canvas-app: SB1 (0.4.16); meeting-coach-pack: MC2, put-it-online: PUB1 (0.4.17); 3d-studio: 0.5.9
   for (const n of r) {
     const c = skills.checkSkill(n);
     assert.ok(c.ok, `${n}: ${c.errors.join('; ')}`);
@@ -229,7 +229,7 @@ test('upgrade: a 0.4.15 install gets canvas-app; every bundled skill’s current
   for (const n of ['audio-summary', 'write-a-skill']) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
   fs.mkdirSync(paths.state, { recursive: true });
   fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: ['audio-summary', 'write-a-skill'] }) + '\n');
-  assert.deepEqual(skills.installBundled(log), ['canvas-app', 'meeting-coach-pack', 'put-it-online']);
+  assert.deepEqual(skills.installBundled(log), ['3d-studio', 'canvas-app', 'meeting-coach-pack', 'put-it-online']);
   assert.ok(fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8').includes('tool or a page'));
   // A maintainer who changes a bundled skill adds its fingerprint (so installs that have it unchanged get the next one).
   for (const n of fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills')))
@@ -362,4 +362,43 @@ test('a retired bundled skill goes on upgrade when it is unchanged; an edited on
   // And it is never copied in again.
   skills.installBundled(log);
   assert.ok(!fs.existsSync(dir));
+});
+
+test('3d-studio: bundled occt.js passes by exact SHA-256 only; modified or user copy is flagged; learned copy preserved on upgrade', () => {
+  freshBundled();
+  // 1. Upgrade from 0.5.8 when the user already has a learned 3d-studio: must not overwrite it.
+  const pre059 = ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'write-a-skill'];
+  for (const n of pre059) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
+  fs.mkdirSync(paths.state, { recursive: true });
+  fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: pre059 }) + '\n');
+  const learnedMd = skillMd('3d-studio', 'My custom learned 3D workflow.', 'metadata:\n  kriya-source: learned\n  kriya-updated: "2026-12-20T00:00:00.000Z"\n', '# Mine\n');
+  write('skills/3d-studio/SKILL.md', learnedMd);
+  assert.deepEqual(skills.installBundled(log), []);
+  assert.equal(fs.readFileSync(path.join(HOME, 'skills', '3d-studio', 'SKILL.md'), 'utf8'), learnedMd);
+  assert.equal(skills.readSkill('3d-studio')!.source, 'learned');
+
+  // 2. Fresh upgrade from 0.5.8 without an existing 3d-studio: copies it in and passes checkSkill cleanly.
+  fs.rmSync(path.join(HOME, 'skills', '3d-studio'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: pre059 }) + '\n');
+  assert.deepEqual(skills.installBundled(log), ['3d-studio']);
+  const ok = skills.checkSkill('3d-studio');
+  assert.deepEqual(ok, { name: '3d-studio', ok: true, errors: [], warnings: [] });
+
+  // 3. Modifying runtime/vendor/occt.js by even one byte breaks the SHA-256 allowlist and flags all 3 matches again.
+  const occt = path.join(HOME, 'skills', '3d-studio', 'runtime', 'vendor', 'occt.js');
+  const origBytes = fs.readFileSync(occt);
+  fs.appendFileSync(occt, '\n// changed\n');
+  const flagged = skills.checkSkill('3d-studio');
+  assert.equal(flagged.ok, false);
+  assert.match(flagged.errors.join('\n'), /runtime[\\/]vendor[\\/]occt\.js line 76: looks like a password/);
+  assert.match(flagged.errors.join('\n'), /runtime[\\/]vendor[\\/]occt\.js line 107: looks like a card number/);
+  assert.match(flagged.errors.join('\n'), /runtime[\\/]vendor[\\/]occt\.js line 113: looks like a card number/);
+
+  // 4. A user skill with the exact same unmodified occt.js is still flagged (checker is not weakened for user skills).
+  write('skills/my-cad/SKILL.md', skillMd('my-cad', 'My own CAD skill. Use when asked for CAD.'));
+  fs.mkdirSync(path.join(HOME, 'skills', 'my-cad', 'runtime', 'vendor'), { recursive: true });
+  fs.writeFileSync(path.join(HOME, 'skills', 'my-cad', 'runtime', 'vendor', 'occt.js'), origBytes);
+  const userFlagged = skills.checkSkill('my-cad');
+  assert.equal(userFlagged.ok, false);
+  assert.match(userFlagged.errors.join('\n'), /occt\.js line 76: looks like a password/);
 });

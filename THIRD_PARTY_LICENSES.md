@@ -140,6 +140,13 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/vendor/paradee/` | Paradee web TTS runtime (`pdn` v3 + `pv` WebAssembly engines, PLX2 US-English G2P from misaki 0.9.4 with built-in OOV neural G2P, and Heart v3 weights; **eSpeak NG is not included**). Credits: Paradee-8M v1.1 by Sahil Mahendrakar, Kokoro-82M by hexgrad, misaki, mesmer.tools | Apache-2.0 (`web/vendor/paradee/LICENSES.md`, SHA-256 pins in `VERSIONS.json`) |
 | `host/assets/u2-0.4.1-loopback.jar` | openatx android-uiautomator-server 0.4.1, patched (`host/u2/`) | MIT (`host/u2/LICENSE`) |
 | `host/assets/scrcpy-server-v5.0.1`, `tools/android-device/vendor/scrcpy-server-v5.0.1` | scrcpy server v5.0.1 (Genymobile) | Apache-2.0 |
+| `templates/skills/3d-studio/runtime/vendor/occt.js`, `occt.wasm.br` | Open CASCADE Technology 8.0 (`replicad-opencascadejs` 1.2.1; SHA-256 `465b68c209b416396857fad30a6e33e7f5407907373cfe240c194af6d80c4a1d` / `d16f8b4b6a8ee1afab9eccc9101b9f98dfa6417c6b3be8c18cc61d6347523c65`) with Emscripten runtime, musl and LLVM libc++ | **LGPL-2.1-only** with Open CASCADE exception 1.0 (see section below); Emscripten MIT / NCSA, musl MIT, libc++ Apache-2.0 with LLVM exception (`templates/skills/3d-studio/licences/`) |
+| `templates/skills/3d-studio/runtime/vendor/replicad.js` (and `.gz`) | replicad 1.2.2, with flatbush 4.10.0 and flatqueue (ISC), opentype.js 2.0.0 (MIT) (SHA-256 `a1308201b16bee42f11d749c90d5d12d127f5fe0bd629e652bf05c99aa73f896` / `e544d58941558da2193038073c98ace09ba7c478ee009d67461b1a4582b5e212`) | MIT (`templates/skills/3d-studio/licences/replicad.txt`, `flatbush.txt`, `opentype.js.txt`) |
+| `templates/skills/3d-studio/runtime/vendor/three.js` (and `.gz`) | three.js 0.188.0 (SHA-256 `c3a3cf02f5926766be687c45023d5e17ec2a332ccb8d00e81a4c45f989e7d7f4` / `3057043fb1129fedcf840968ae051156cd43739c27906b4b4e313a45aa08c1d0`) | MIT (`templates/skills/3d-studio/licences/three.txt`) |
+| `templates/skills/3d-studio/runtime/vendor/fflate.js` | fflate 0.8.4 (SHA-256 `31936aa6fd573c83a2fcaad9535461eed372e3b1f07aa611445194be0471e4b5`) | MIT (`templates/skills/3d-studio/licences/fflate.txt`) |
+| `templates/skills/3d-studio/runtime/vendor/brotli.js` | brotli.js 2.2.0, decoder only (SHA-256 `9e0368fe8997ab0cd1fb09cdfa2b45ae05f06618932a4181d79c82655592fc37`) | MIT, decoder Apache-2.0 (`templates/skills/3d-studio/licences/brotli.txt`, `Apache-2.0.txt`) |
+| `templates/skills/3d-studio/runtime/vendor/rapier.js` (and `.gz`), `rapier.wasm.br` | Rapier 3D 0.21.0 with Rust crates parry3d 0.31.1, nalgebra 0.35.0, ena, glam, glamx, hashbrown, js-sys, once_cell, smallvec, web-time (SHA-256 `0c120725a1f9450ca87d9d742501a682a222dbfd08315cda300a5ad466fcdb38` / `891732cdce85d71e841843325be1f1e69d2135d7d54ae0e8e6dd054e47c179fc` / `cf801110fae6a49591dffe3d1a755057fbed5aac88b063ecf5d71ae40c15cda9`) | Apache-2.0 (`templates/skills/3d-studio/licences/rapier3d.txt`, `Apache-2.0.txt`) |
+| `templates/skills/3d-studio/runtime/app/icons.js` | Lucide icon shapes 1.96.0 (SHA-256 `0e72d94e8c2dc33b7c83d70adb0e69b59f3976927340b9088b7177ff31abfee9`) | ISC, some shapes MIT (Feather) (`templates/skills/3d-studio/licences/lucide-static.txt`) |
 
 ## Go (kriya-host and kriya-win-guard, `host/`)
 
@@ -166,6 +173,22 @@ library and runtime compiled into both: BSD-3-Clause. Check after a change: `go 
 Programs Kriya One uses when they are already on this computer (it doesn't ship or link to them; each keeps its own
 licence): `git`, `tmux`, `ffmpeg`, Graphviz (`dot`), `bwrap` (Bubblewrap), `caddy`, `tailscale`, Chrome / Chromium /
 Edge, Xvfb and PulseAudio.
+
+### Open CASCADE Technology (LGPL-2.1-only), inside the 3d-studio skill
+
+The built-in **3d-studio** skill (`templates/skills/3d-studio/`) uses **Open CASCADE Technology 8.0**, compiled to
+WebAssembly as `replicad-opencascadejs` 1.2.1, licensed under the **GNU Lesser General Public License, version 2.1
+only (LGPL-2.1-only)** with the Open CASCADE Technology Public License Exception 1.0.
+
+- It is shipped unmodified in two separate, replaceable files: `templates/skills/3d-studio/runtime/vendor/occt.js`
+  (`replicad_single.js`) and `templates/skills/3d-studio/runtime/vendor/occt.wasm.br` (`replicad_single.wasm`, Brotli-
+  compressed without loss). They can be replaced with any compatible build (recompress `.wasm` with
+  `zlib.brotliCompressSync`); nothing verifies a signature at run time.
+- Full licence texts and attribution ship in `templates/skills/3d-studio/licences/` (`THIRD-PARTY.md`,
+  `replicad-opencascadejs.txt`, `opencascade-exception.txt`, and the Emscripten/musl/libc++ texts), and the build
+  script copies `licences/` into every generated design folder.
+- Source code: Open CASCADE Technology at https://github.com/Open-Cascade-SAS/OCCT and the WebAssembly build recipe at
+  https://github.com/sgenoud/replicad (`packages/replicad-opencascadejs`, built with `opencascade.js`).
 
 ### FFmpeg (LGPL-2.1-or-later), inside Electron
 
