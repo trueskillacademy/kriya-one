@@ -137,6 +137,7 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/vendor/voice/kitten-g2p-en.tsv` | English word → IPA table merged from misaki (`us_gold`, `us_silver`) and CMUdict | Apache-2.0 (misaki), BSD-2-Clause (CMUdict) |
 | `web/vendor/voice/LICENSES.txt` | the full licence texts of Transformers.js and kokoro-js, and the notices of the Supertonic helper (MIT, Supertone Inc.) and of CMUdict (BSD-2-Clause, Carnegie Mellon University) for `kitten-g2p-en.tsv` (ONNX Runtime Web's MIT text is under "Full texts" below) | – |
 | `web/vendor/zonos3/` | Zyphra ZONOS3-Mini web engine | MIT (its `LICENSE` beside it) |
+| `web/vendor/paradee/` | Paradee web TTS runtime (`pdn` v3 + `pv` WebAssembly engines, PLX2 US-English G2P from misaki 0.9.4 with built-in OOV neural G2P, and Heart v3 weights; **eSpeak NG is not included**). Credits: Paradee-8M v1.1 by Sahil Mahendrakar, Kokoro-82M by hexgrad, misaki, mesmer.tools | Apache-2.0 (`web/vendor/paradee/LICENSES.md`, SHA-256 pins in `VERSIONS.json`) |
 | `host/assets/u2-0.4.1-loopback.jar` | openatx android-uiautomator-server 0.4.1, patched (`host/u2/`) | MIT (`host/u2/LICENSE`) |
 | `host/assets/scrcpy-server-v5.0.1`, `tools/android-device/vendor/scrcpy-server-v5.0.1` | scrcpy server v5.0.1 (Genymobile) | Apache-2.0 |
 

@@ -460,7 +460,40 @@ export const asrWatchdogMs = (audioS) => Math.round(240_000 + Math.max(0, audioS
  * the page, web/browservoice.js). voices: id → label; the first is the default. fallback: the model used where this
  * one can't run (no WebGPU). ramMb: measured on the desk (Chrome's memory with it loaded, minus without).
  */
+/**
+ * Optional and bundled Paradee voices (NAT-TINYTTS1). Heart v3 is bundled offline; the other nine are optional
+ * downloads served by Kriya One itself (server/voicemodels.ts) from our own GitHub release.
+ */
+export const PARADEE_VOICES = {
+  heart: { id: 'heart', label: 'Heart (US, female)', accent: 'us', gender: 'female', bundled: true, downloadBytes: 0, gainDb: 0 },
+  wren: { id: 'wren', label: 'Wren (US, female)', accent: 'us', gender: 'female', bundled: false, downloadBytes: 4764074, gainDb: 1.4 },
+  everly: { id: 'everly', label: 'Everly (US, female)', accent: 'us', gender: 'female', bundled: false, downloadBytes: 4785865, gainDb: 1.7 },
+  hadley: { id: 'hadley', label: 'Hadley (US, female)', accent: 'us', gender: 'female', bundled: false, downloadBytes: 4777267, gainDb: 2.2 },
+  miles: { id: 'miles', label: 'Miles (US, male)', accent: 'us', gender: 'male', bundled: false, downloadBytes: 4781920, gainDb: 2.8 },
+  trevor: { id: 'trevor', label: 'Trevor (US, male)', accent: 'us', gender: 'male', bundled: false, downloadBytes: 4785706, gainDb: 1.2 },
+  bryony: { id: 'bryony', label: 'Bryony (UK, female)', accent: 'uk', gender: 'female', bundled: false, downloadBytes: 4782672, gainDb: 0.1 },
+  maeve: { id: 'maeve', label: 'Maeve (UK, female)', accent: 'uk', gender: 'female', bundled: false, downloadBytes: 4777586, gainDb: 1.4 },
+  edwin: { id: 'edwin', label: 'Edwin (UK, male)', accent: 'uk', gender: 'male', bundled: false, downloadBytes: 5861029, gainDb: -1.8 },
+  hugh: { id: 'hugh', label: 'Hugh (UK, male)', accent: 'uk', gender: 'male', bundled: false, downloadBytes: 4785954, gainDb: -1.8 },
+};
+
 export const TTS_MODELS = {
+  paradee: {
+    label: 'Paradee (tiny)',
+    note: 'instant offline voice on any computer, no GPU needed; Heart is built in, nine more voices optional (English)',
+    repo: 'kriya-local/paradee-voices',
+    bundled: true,
+    featured: true,
+    kind: 'paradee',
+    rate: 24000,
+    dtype: { webgpu: 'pdn', wasm: 'pdn' },
+    files: { all: [] },
+    mb: { webgpu: 0, wasm: 0 },
+    ramMb: { webgpu: 15, wasm: 15 },
+    licence: 'Apache-2.0 (Paradee-8M v1.1 by Sahil Mahendrakar, Kokoro-82M by hexgrad, Phonon-31m-en by Gradium, misaki; no eSpeak NG)',
+    languageNote: 'English only (other languages keep their current voice)',
+    voices: Object.fromEntries(Object.values(PARADEE_VOICES).map((v) => [v.id, v.label])),
+  },
   'kitten-nano': {
     label: 'Kitten TTS nano',
     tier: 'light',
@@ -550,6 +583,7 @@ const CONFIGS = ['config.json', 'generation_config.json', 'preprocessor_config.j
 
 /** The files of a model a browser fetches on this device (dtype key), for the server's mirror to have ready. */
 export function modelFiles(model, device) {
+  if (model.bundled) return [];
   const dt = model.dtype[device] ?? model.dtype.wasm;
   if (model.kind === 'vad') return ['onnx/model.onnx'];
   if (model.kind === 'kokoro') return ['config.json', 'tokenizer.json', 'tokenizer_config.json', `onnx/model${SUFFIX[dt]}.onnx`, ...Object.keys(model.voices).map((v) => `voices/${v}.bin`)];
@@ -558,8 +592,9 @@ export function modelFiles(model, device) {
   return model.files?.[device] ?? model.files?.all ?? [];
 }
 
-/** The TTS model that actually speaks on this device: a GPU-only one falls back where there is no WebGPU. */
-export const ttsFor = (id, device) => {
+/** The TTS model that actually speaks on this device: a GPU-only one falls back where there is no WebGPU; English-only Paradee keeps the default for other languages. */
+export const ttsFor = (id, device, language = 'en') => {
+  if (id === 'paradee' && language && language !== 'en') return ttsFor(DEFAULT_TTS, device, language);
   const m = TTS_MODELS[id] ?? TTS_MODELS[DEFAULT_TTS];
   return m.needsGpu && device !== 'webgpu' && m.fallback ? m.fallback : TTS_MODELS[id] ? id : DEFAULT_TTS;
 };

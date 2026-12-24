@@ -971,10 +971,14 @@ function checkBrowser(b: Partial<Record<keyof BrowserVoice, unknown>> | undefine
   };
   const tts = pick(b.tts, Object.keys(TTS_MODELS), 'the speech model', o.tts);
   const voices = Object.keys((TTS_MODELS as Record<string, { voices: Record<string, string> }>)[tts]!.voices);
+  const ttsVoice = b.ttsVoice === '' ? '' : pick(b.ttsVoice, voices, 'the voice', voices.includes(o.ttsVoice) ? o.ttsVoice : '');
+  if (tts === 'paradee' && ttsVoice && ttsVoice !== 'heart' && !voiceModels.isParadeeVoiceReady(ttsVoice)) {
+    throw new OneError('That voice is not downloaded yet.');
+  }
   return {
     asr: pick(b.asr, ['auto', ...Object.keys(ASR_MODELS)], 'the speech-to-text model', o.asr),
     tts,
-    ttsVoice: b.ttsVoice === '' ? '' : pick(b.ttsVoice, voices, 'the voice', voices.includes(o.ttsVoice) ? o.ttsVoice : ''),
+    ttsVoice,
     device: pick(b.device, ['auto', 'webgpu', 'wasm'] as const, 'device', o.device),
     language: pick(b.language, Object.keys(WHISPER_LANGUAGES), 'the language', o.language),
     autoStop: b.autoStop === undefined ? o.autoStop : b.autoStop === true,
@@ -2329,6 +2333,18 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
           : bv ?? { asr: DEFAULT_ASR, tts: DEFAULT_TTS, device: 'auto' };
       const started = voiceModels.retryPrefetch(choice);
       return ctx.json(res, 200, { ok: started, items: downloads.snapshot() }), true;
+    }
+    if (p === '/api/one/voice/paradee/download' && method === 'POST') {
+      const body = await ctx.readJson(req);
+      const voice = String(body?.voice ?? '').trim();
+      try {
+        const result = await voiceModels.downloadParadeeVoice(voice);
+        return ctx.json(res, 200, { ...result, paradeeVoices: voiceModels.paradeeVoicesView() }), true;
+      } catch (e) {
+        const status = e instanceof voiceModels.MirrorError ? e.status : 502;
+        const code = e instanceof voiceModels.MirrorError ? e.code ?? 'ERROR' : 'ERROR';
+        return ctx.json(res, status, { ok: false, voice, error: (e as Error).message, code, paradeeVoices: voiceModels.paradeeVoicesView() }), true;
+      }
     }
     if (p === '/api/one/appearance' && method === 'GET') return ctx.json(res, 200, { theme: uiTheme() || 'system', chosen: !!uiTheme() }), true;
     if (p === '/api/one/appearance' && method === 'POST') return ctx.json(res, 200, setUiTheme((await ctx.readJson(req))?.theme)), true;
