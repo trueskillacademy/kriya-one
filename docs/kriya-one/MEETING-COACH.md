@@ -116,7 +116,10 @@ its own card (`why`), never the update.
 
 On **Codex and Antigravity** a card's files and folders are not used and the card says why: their own tools can't all be
 switched off, so an order hidden in a file could make them act. Codex runs with its read-only sandbox, Antigravity with
-its terminal sandbox. The open-source harnesses (OpenCode, Pi, Qwen) can't run a meeting.
+its terminal sandbox. What stays possible: hostile words said in the meeting, or in a pack, could make Codex read a file
+of this account and put its text in a card; the file's text then also goes to OpenAI. It can't change files or reach the
+network from its commands. Claude Code runs with no tools at all, so it is the safest choice for meetings with people you
+don't know. Which engines may run a meeting is one list: `RUNS_MEETINGS` in `server/coach.ts`. The open-source harnesses (OpenCode, Pi, Qwen) can't run a meeting.
 
 **Names to hide**: `hide: [{"name","tag":"[Person A]"}]` (≤ 40, a name ≤ 60 characters) on `session.start` and
 `layout.update`. The names become their tags in everything Kriya adds: files, file names, the pack, a saved layout,

@@ -45,6 +45,7 @@ async function until<T>(what: string, fn: () => T | Promise<T>, ms = 20_000): Pr
   throw new Error(`timed out waiting for ${what}`);
 }
 
+let crash = false; // the next whole take meets an engine that crashed
 async function onTranscribe(route: Route) {
   const r = route.request();
   const recording = await page.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'rec').catch(() => false);
@@ -65,6 +66,7 @@ async function onTranscribe(route: Route) {
     });
     finals.push({ type, body, kept: Buffer.from(k.b64, 'base64'), keptType: k.type });
   }
+  if (crash && !recording) return (crash = false), route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The voice engine stopped (exited early, code 139).' }) });
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text: recording ? '' : 'hey open my notes' }) });
 }
 
@@ -241,5 +243,28 @@ describe('hands-free pre-roll reaches the upload (HANDSFREE-PREROLL1)', { skip, 
     assertStartsBeforeBurst(r, 0.15, 0.4);
     // It really started on the second word: the first word is more than the old 0.6 s pre-roll before the trigger.
     assert.ok(r.runs[0].at < 0.45, `the take started on the second word: ${JSON.stringify(r.runs)}`);
+  });
+
+  test('the voice engine crashes on a take: the words are kept with Resend, and hands-free hears the next ones by itself', { timeout: 90_000 }, async () => {
+    finals.length = 0;
+    crash = true;
+    await page.evaluate(async () => {
+      const v = await import('/ui/voice.js' as any);
+      const { talkToAssistant } = await import('/ui/app/talk.js' as any);
+      await v.setHandsFree(true, talkToAssistant, { calibrate: true });
+    });
+    const listening = () => page.evaluate(async () => (await import('/ui/voice.js' as any)).handsFreeState().phase === 'listening');
+    await until('listening', listening);
+    await sleep(1200);
+    await page.evaluate(() => (window as any).__say([[0.3, 2.0]]));
+    await until('the first take', () => finals.length === 1);
+    await page.waitForSelector('.vf-failed .vf-resend');
+    await until('listening again', listening);
+    await sleep(1200);
+    await page.evaluate(() => (window as any).__say([[0.3, 2.0]]));
+    await until('the next take, nothing pressed', () => finals.length === 2);
+    await page.waitForSelector('.msg.user:has-text("hey open my notes")');
+    assert.equal(await page.locator('.vf-failed .vf-resend').count(), 1, 'the first one still waits for Resend');
+    await page.evaluate(async () => (await import('/ui/voice.js' as any)).setHandsFree(false));
   });
 });
