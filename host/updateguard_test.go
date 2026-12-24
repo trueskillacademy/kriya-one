@@ -186,3 +186,23 @@ func TestLaunchdRestart(t *testing.T) {
 		}
 	}
 }
+
+// The real `kriya-host run`: started once too often after an update whose install.sh is gone, it becomes the previous
+// program (in place, so this works without a service manager too) and leaves the report for it.
+func TestGuardRunHandsOverToThePreviousProgram(t *testing.T) {
+	s := newKHSandbox(t)
+	cfg := filepath.Join(s.home, ".kriya-host")
+	s.joined(cfg)
+	_ = os.MkdirAll(filepath.Join(cfg, "bin"), 0o755)
+	exe := filepath.Join(cfg, "bin", "kriya-host")
+	_ = os.WriteFile(exe, []byte("#!/bin/sh\necho new\n"), 0o755)
+	_ = os.WriteFile(exe+".prev", []byte("#!/bin/sh\necho previous $1\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(cfg, "update.json"), []byte(`{"state":"waiting","from":"1","to":"`+version+`","token":"`+strings.Repeat("c", 32)+`","pid":999999999,"reason":"","attempts":5}`+"\n"), 0o600)
+	out, code := s.kh(nil, "run")
+	if code != 0 || !strings.Contains(out, "previous run") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if j := s.read(filepath.Join(cfg, "update.json")); !strings.Contains(j, `"state":"failed"`) || !strings.Contains(j, "rolled back") {
+		t.Fatalf("no report left: %s", j)
+	}
+}
