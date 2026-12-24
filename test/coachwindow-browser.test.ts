@@ -37,7 +37,7 @@ const ENGINES = {
 const now = (minAgo = 0) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const OK = (id: string, texts: (string | { text: string; note?: string })[], more: object = {}) => ({ id, state: 'ok', items: texts.map((t) => (typeof t === 'string' ? { text: t } : t)), updatedAt: now(), ...more });
 
-type Fake = { refuse?: boolean; sent: any[]; calls: { method: string; path: string; body: any }[]; layouts: any[]; prefs: any; say(m: object): void; cards(...c: object[]): void; last(type: string): any };
+type Fake = { refuse?: boolean; slow?: boolean; sent: any[]; calls: { method: string; path: string; body: any }[]; layouts: any[]; prefs: any; say(m: object): void; cards(...c: object[]): void; last(type: string): any };
 
 describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
   const ROOT = tmpDir('kriya-coachcards-');
@@ -137,6 +137,9 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
         const m = JSON.parse(String(raw));
         f.sent.push(m);
         if (m.type === 'session.start' && f.refuse) return (f.refuse = false), f.say({ type: 'error', code: 'engine', message: 'Codex is not signed in here.' });
+        // As the server: until it is ready, a session that is being started is not there for other messages.
+        if (m.type === 'layout.update' && f.slow) return f.say({ type: 'error', message: 'no such session: send session.start first' });
+        if (m.type === 'session.start' && f.slow) return;
         if (m.type === 'session.start') f.say({ type: 'session.ready', workerId: 'w1' }), f.say({ type: 'status', state: 'idle' });
         if (m.type === 'session.stop') f.say({ type: 'note.draft', text: 'Renewal call. Next: send the two-year offer.' }), f.say({ type: 'status', state: 'stopped' });
       });
@@ -198,7 +201,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     // A source problem: the reason, and what it showed before.
     f.cards({ id: 'c1', state: 'error', why: 'prices.md is not there any more', items: [], updatedAt: now() });
     await p.waitForSelector(`${card('c1')}[data-state=error]`);
-    assert.match(await text(p, card('c1')), /prices\.md is not there any more.*Ask what March depends on/);
+    assert.match(await text(p, card('c1')), /Ask what March depends on.*prices\.md is not there any more/);
     assert.deepEqual(await box(p, card('c2')), before);
     f.cards(OK('c2', ['ARR: yearly recurring revenue'], { updatedAt: now(3) }));
     await p.waitForSelector(`${card('c2')} :text("Updated 3 min ago")`);
@@ -357,6 +360,9 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     assert.equal(await p.isVisible('[name=coach-model]'), false);
     await p.selectOption('[name=coach-engine]', 'codex');
     assert.equal(await p.isVisible('.coach-engine-note'), false, 'no card looks in a file: nothing to say');
+    await p.click('[data-act=setup-edit-cards]');
+    assert.match(await text(p, '[data-coach-files-why]'), /can’t be used with Codex/);
+    await p.click('[data-act=editor-back]');
     await p.selectOption('[name=coach-engine]', 'claude');
     await p.selectOption('[name=coach-model]', 'haiku');
     await p.selectOption('[name=coach-effort]', 'low');
@@ -404,6 +410,36 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await p.waitForSelector('[role=alert] [data-act=engine-same]');
     await p.click('[data-act=stop]');
     await p.waitForSelector('.coach-state:has-text("Session ended")');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  test('cards edited right after Start, while Kriya still starts the session: sent once it is ready', { timeout: 60_000 }, async () => {
+    const { ctx, p, f, errors } = await open();
+    f.slow = true;
+    await p.click('[data-act=start]');
+    await p.click('[data-act=edit-cards]');
+    await p.fill('[name=title]', 'Prices');
+    await p.click('[data-act=use-once]');
+    await p.waitForSelector(`${card('c1')}:has-text("Prices")`);
+    await p.waitForTimeout(300);
+    assert.equal(f.last('layout.update'), undefined, 'not into a session that is not there');
+    f.slow = false;
+    f.say({ type: 'session.ready', workerId: 'w1' });
+    await p.waitForSelector('.coach-state:has-text("Listening")');
+    for (let i = 0; i < 40 && !f.last('layout.update'); i++) await p.waitForTimeout(50);
+    assert.equal(f.last('layout.update').layout.cards[0].title, 'Prices');
+    assert.equal(f.sent.filter((m) => m.type === 'layout.update').length, 1);
+    // A start that fails says why, and a late answer about the same session doesn't take its place.
+    await p.click('[data-act=stop]');
+    await p.waitForSelector('[data-coach-note]:visible');
+    f.slow = true;
+    await p.click('[data-act=start]');
+    for (let i = 0; i < 40 && f.sent.filter((m) => m.type === 'session.start').length < 2; i++) await p.waitForTimeout(50);
+    f.say({ type: 'error', message: 'The coach could not start: no engine.' });
+    f.say({ type: 'error', message: 'no such session: send session.start first' });
+    await p.waitForSelector('[data-act=start]:visible');
+    assert.match(await text(p, '.coach-root > [role=alert]'), /could not start: no engine/);
     assert.deepEqual(errors, []);
     await ctx.close();
   });

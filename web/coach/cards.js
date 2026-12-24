@@ -20,6 +20,9 @@ const markdown = (s) => h('div', { class: 'coach-md', html: marked.parse(String(
 
 const fromText = (from) => (from?.length ? `From ${from.join(', ')}` : '');
 
+/** Why a card is not (all) up to date: it failed, or one of several places could not be read. */
+const whyText = (c) => c?.why || (c?.state === 'error' ? 'This card could not be updated.' : '');
+
 /** The words of a card with nothing to list. */
 function quietText(state, ctx) {
   if (state) return 'Nothing to show right now';
@@ -44,7 +47,7 @@ export function createDeck({ onOpen }) {
     };
     const card = h('article', { class: 'coach-card', 'data-coach-card': def.id },
       h('div', { class: 'coach-card-head' }, parts.icon, h('h2', {}, parts.open), parts.fresh),
-      parts.why, parts.quiet, parts.items,
+      parts.quiet, parts.items, parts.why,
       h('div', { class: 'coach-card-foot' }, parts.age, parts.more));
     card.parts = parts;
     sized.observe(parts.items);
@@ -59,8 +62,8 @@ export function createDeck({ onOpen }) {
     if (p.open.textContent !== def.title) p.open.textContent = def.title;
     card.dataset.state = c?.state ?? 'waiting';
     p.fresh.hidden = !c?.items.some((i) => i.fresh);
-    p.why.hidden = c?.state !== 'error';
-    p.why.textContent = c?.state === 'error' ? c.why || 'This card could not be updated.' : '';
+    p.why.textContent = whyText(c);
+    p.why.hidden = !p.why.textContent;
     p.quiet.hidden = !!c?.items.length || c?.state === 'error';
     p.quiet.textContent = quietText(c?.state, { on: ctx.on, changed: ctx.changed.has(def.id) });
     keyed(p.items, c?.items ?? [], {
@@ -137,8 +140,8 @@ export function createDetail({ onBack }) {
     $title.replaceChildren(icon(iconFor(def.icon)), def.title);
     $body.replaceChildren(...[
       h('p', { class: 'coach-detail-meta' }, $age, card?.from?.length ? h('span', { 'data-coach-from': '' }, fromText(card.from)) : null),
-      card?.state === 'error' ? h('p', { class: 'coach-card-why' }, card.why || 'This card could not be updated.', card.items.length ? ' This is what it showed before.' : '') : null,
       card?.items.length ? h('ul', { class: 'coach-detail-items' }, card.items.map((i) => h('li', {}, h('span', {}, i.text), i.note ? h('span', { class: 'coach-item-note' }, i.note) : null))) : card?.state === 'error' ? null : h('p', { class: 'coach-card-quiet' }, quietText(card?.state, ctx)),
+      whyText(card) ? h('p', { class: 'coach-card-why' }, whyText(card), card.state === 'error' && card.items.length ? ' The lines above are from before.' : '') : null,
       card?.detail ? markdown(card.detail) : null,
     ].filter(Boolean));
     el.tick();

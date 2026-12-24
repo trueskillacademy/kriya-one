@@ -51,6 +51,7 @@ const S = {
   engine: null, // the model for meetings; null: same as Kriya
   view: 'home', // home | detail | editor
   cards: {}, // id → what applyCards made of the last update
+  layoutDue: false, // the cards or names changed while the session was starting
   changed: new Set(), // cards edited in the meeting, until their next update
   connected: false,
   phase: 'setup', // setup | starting | live | paused | stopping | ended
@@ -113,6 +114,7 @@ function onMessage(m) {
     case 'session.ready':
       if (m.sessionId !== S.sessionId) return;
       if (S.phase === 'starting') S.phase = 'live';
+      if (S.layoutDue) sendLayout();
       if (S.errorEngine) fail('');
       return paintLive();
     case 'status':
@@ -144,6 +146,7 @@ function onMessage(m) {
       S.note = back(m.text);
       return paintLive();
     case 'error':
+      if (m.sessionId && m.sessionId !== S.sessionId) return; // of a session that is over here: its own reason stays on screen
       if (m.code === 'rate-limited') return toast(m.message, { status: 'warn' });
       if (m.code === 'engine') return fail(m.message, true); // the session stays
       if (S.phase === 'starting') backToSetup();
@@ -292,7 +295,11 @@ function stopAudio() {
 const sentLayout = () => eachText(S.layout, (t) => S.people.out(t));
 const startMsg = () => ({ type: 'session.start', sessionId: S.sessionId, title: S.people.out(S.title), intervalSec: S.interval, packId: S.packId || null, layout: sentLayout(), ...(S.engine ? { engine: S.engine } : {}), hide: S.people.hide() });
 /** The cards or the names to hide changed in the meeting: Kriya uses them from the next update on. */
-const sendLayout = () => S.sessionId && running() && !refused() && send({ type: 'layout.update', sessionId: S.sessionId, layout: sentLayout(), hide: S.people.hide() });
+function sendLayout() {
+  if (!S.sessionId || !running()) return;
+  S.layoutDue = S.phase === 'starting'; // Kriya has no session to change yet: it goes once it has (session.ready)
+  if (!S.layoutDue) send({ type: 'layout.update', sessionId: S.sessionId, layout: sentLayout(), hide: S.people.hide() });
+}
 
 /** The names to hide, before or during a meeting: also for what was heard and not sent yet. */
 function setNames(text) {
@@ -324,6 +331,7 @@ function useLayout(layout, id, tell = true) {
 async function start() {
   S.error = '';
   S.errorEngine = false;
+  S.layoutDue = false;
   S.people = new People().set(names(S.namesText));
   S.cards = {};
   S.changed.clear();
@@ -455,7 +463,7 @@ const $heard = h('ul', { class: 'coach-lines', 'data-coach-heard': '' });
 const $engine = enginePicker({ api, onChange: (e) => (S.engine = e), usesFiles: () => S.layout.cards.some((c) => c.sources.some((s) => s.path)) });
 const $deck = createDeck({ onOpen: (id) => show('detail', id) });
 const $detail = createDetail({ onBack: () => show('home') });
-const $editor = createEditor({ api, onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
+const $editor = createEditor({ api, filesWhy: () => $engine.filesWhy(), onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
 for (const el of [$deck, $detail, $editor]) el.classList.add('coach-wide');
 
 // The top: the name, the connection, the shape, the cards, the pin.

@@ -81,6 +81,11 @@ export function enginePicker({ api, onChange, usesFiles = () => true } = {}) {
 
   el.set = (engine) => ((cur = engine ?? null), draw());
   el.refresh = draw;
+  /** Why cards can't look in files on the engine in use ('' when they can): for the card editor. */
+  el.filesWhy = () => {
+    const e = d && of(cur?.harness ?? d.default.harness);
+    return e?.files === false ? e.filesWhy || `${e.label} can’t look in files or folders.` : '';
+  };
   /** Both lists again. An older server without them (404): the control stays hidden, everything runs as Kriya. */
   el.load = async () => {
     const [engines, prefs] = await Promise.all([api('/api/coach/engines'), api('/api/coach/prefs')]);

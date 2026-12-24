@@ -11,9 +11,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * api(path, body, method); onUse(layout, id | null): use these cards (id: of the saved layout, null: this time only);
- * onClose(); onLayouts(list): the saved layouts changed. `.open({ layouts, id, layout })`; `.dirty`.
+ * filesWhy(): why files can't be used on the engine in use, or ''; onClose(); onLayouts(list): the saved layouts changed. `.open({ layouts, id, layout })`; `.dirty`.
  */
-export function createEditor({ api, onUse, onClose, onLayouts }) {
+export function createEditor({ api, filesWhy = () => '', onUse, onClose, onLayouts }) {
   const S = { layouts: [], id: 'default', name: '', base: null, baseName: '', draft: null, at: 0, errors: [], busy: false };
   const el = h('section', { class: 'coach-editor', 'data-coach-editor': '', 'aria-label': 'Edit the cards', hidden: true });
   const builtInLayout = () => S.layouts.find((l) => l.id === 'default')?.layout ?? defaultLayout();
@@ -195,6 +195,7 @@ export function createEditor({ api, onUse, onClose, onLayouts }) {
           drawSources();
           $sources.querySelector('[data-act=add-source]')?.focus();
         } }),
+        filesWhy() ? h('p', { class: 'coach-hint', 'data-coach-files-why': '' }, filesWhy()) : null,
         full ? h('p', { class: 'coach-hint' }, `At most ${SOURCES_MAX} places for one card.`) : null,
       ].filter(Boolean));
     };
