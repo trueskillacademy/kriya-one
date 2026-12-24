@@ -2,7 +2,7 @@
 // (Hugging Face's listing and files) that can go on, pause or fail, and a Kriya One server (native mode, the voice
 // engine's mock) that downloads from it.
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -105,7 +105,14 @@ export async function kriya(hubUrl: string, extra: Record<string, string> = {}) 
     async stop(sig: NodeJS.Signals = 'SIGTERM') {
       const p = proc;
       proc = null;
+      // A killed server leaves its voice engine behind (it would end itself after 10 idle minutes): take it along.
+      const left = sig === 'SIGKILL' && p?.pid ? spawnSync('pgrep', ['-P', String(p.pid), '-f', 'voicedaemon'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number) : [];
       if (p && p.exitCode === null && p.signalCode === null) await new Promise<void>((ok) => (p.once('exit', () => ok()), p.kill(sig)));
+      for (const pid of left) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+      }
     },
     page(p: string): Promise<string> {
       return new Promise((ok, no) =>
