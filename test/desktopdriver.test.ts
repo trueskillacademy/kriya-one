@@ -88,6 +88,8 @@ test('approvals are checked by the server: what the tool claims counts for nothi
   }
   const bad = [approval('pending', { action: 'desktop.send', target: 'Notes' }), approval('rejected', { action: 'desktop.send', target: 'Notes' }), approval('approved', { action: 'desktop.delete', target: 'Notes' }), approval('approved', { action: 'desktop.send', target: 'Mail' }), 'ap_none'];
   for (const approval_id of bad) assert.equal((await step('click', { id, approval_id })).ok, false, approval_id);
+  // An approval that does not say what it is for covers nothing here.
+  for (const o of [undefined, { target: 'Notes' }, { action: 'desktop.send' }]) assert.equal((await step('click', { id, approval_id: approval('approved', o as any) })).code, 'needs_approval', JSON.stringify(o));
   assert.deepEqual(did(), []);
   assert.equal((await step('click', { id, approval_id: approval('approved', { action: 'desktop.send', target: 'Notes' }) })).ok, true);
   assert.equal(did().length, 1);

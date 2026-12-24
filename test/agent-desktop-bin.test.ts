@@ -302,3 +302,30 @@ test('desktop.beta flag is OFF by default, persists per machine, and refuses ass
   assert.equal(vOff.on, false);
   assert.equal(srvMod.isDesktopBetaOn('local'), false);
 });
+
+test('switched off while it still downloads: it stays off', async () => {
+  const srvMod = await import('../server/agentdesktop.ts');
+  srvMod._resetForTest();
+  const archive = makeTarGz([{ name: 'agent-desktop', content: fakeBinScript() }]);
+  const opts = { dir: path.join(TMP, 'srv-off'), platform: 'linux' as const, arch: 'arm64', pins: { 'agent-desktop-v1.4.1-aarch64-unknown-linux-gnu.tar.gz': sha256(archive) } };
+  let arrive = () => {};
+  const waiting = new Promise<void>((ok) => (arrive = ok));
+  const on = srvMod.setDesktopBeta('local', true, { ...opts, fetchImpl: async () => (await waiting, new Response(new Uint8Array(archive), { status: 200 })) });
+  assert.equal((await srvMod.setDesktopBeta('local', false, opts)).on, false);
+  arrive();
+  assert.equal((await on).on, false, 'the last word was off');
+  assert.equal(srvMod.isDesktopBetaOn('local'), false);
+  assert.equal((await srvMod.setDesktopBeta('local', true, opts)).on, true, 'on again: the program is here already');
+  srvMod._resetForTest();
+});
+
+test('only the computer Kriya runs on can be switched on; a joined one never', async () => {
+  const srvMod = await import('../server/agentdesktop.ts');
+  srvMod._resetForTest();
+  for (const id of ['joined-mac', 'this-computer', 'desk-pc']) {
+    await assert.rejects(srvMod.setDesktopBeta(id, true), (e: any) => e.status === 409 && /only works on the computer Kriya runs on/.test(e.message), id);
+    assert.equal(srvMod.isDesktopBetaOn(id), false);
+    assert.equal((await srvMod.setDesktopBeta(id, false)).on, false, 'off is always allowed');
+  }
+});
+

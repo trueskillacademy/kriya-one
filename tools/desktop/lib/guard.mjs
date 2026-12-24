@@ -43,7 +43,7 @@ const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…`
 
 /** The line that tells the agent how to ask. */
 export function askLine(kind, what, app) {
-  const verb = { send: 'sends or posts', pay: 'pays or orders', delete: 'deletes', install: 'installs or changes the system' }[kind] ?? 'acts outward';
-  const target = clip(app || 'the desktop', 40).replace(/"/g, "'");
-  return `not done: ${clip(what, 80)} ${verb}. Ask the user first: request_approval({title: "${clip(what, 50).replace(/"/g, "'")} in ${target}", details: "<what exactly, to whom / how much>", action: "desktop.${kind}", target: "${target}"}), end your turn, then do it again with approval_id.`;
+  const verb = { send: 'sends or posts', pay: 'pays or orders', delete: 'deletes', install: 'installs or changes the system', unknown: 'may send, pay or delete something: Kriya does not know its words' }[kind] ?? 'acts outward';
+  const target = clip(app || 'the desktop', kind === 'unknown' ? 90 : 40).replace(/"/g, "'");
+  return `not done: ${clip(what, 80)} ${verb}. Ask the user first: request_approval({title: "${clip(what, 50).replace(/"/g, "'")}${kind === 'unknown' ? ` (${target})` : ` in ${target}`}", details: "<what exactly, to whom / how much>", action: "desktop.${kind}", target: "${target}"}), end your turn, then do it again with approval_id.`;
 }

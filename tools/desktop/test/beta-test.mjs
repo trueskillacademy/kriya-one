@@ -236,6 +236,41 @@ test('approvals: a chat app, a plain OK in a dialog, Enter on a button, a file m
   assert.equal(keyKind(parseKeys('Delete'), obs('explorer', many)), 'delete');
 });
 
+test('approvals: words Kriya does not know (another language) ask first, for that one button', async () => {
+  const obs = (app, nodes, x = {}) => ({ window: { app, title: '' }, nodes: nodes.map((n) => ({ states: [], ...n })), surface: null, ...x });
+  const btn = (name, role = 'button') => ({ role, name });
+  const english = obs('Notes', ['File', 'Edit', 'View', 'Save', 'New note', 'Search'].map((x) => btn(x)));
+  const german = obs('Notizen', ['Speichern', 'Senden', 'Löschen', 'Abbrechen'].map((x) => btn(x)));
+  const hindi = obs('नोट्स', ['भेजें', 'हटाएं', 'सहेजें'].map((x) => btn(x)));
+  for (const label of ['Senden', 'Löschen', 'Kaufen', 'Jetzt bezahlen', 'Envoyer', 'Supprimer', 'Enviar', 'Eliminar', 'भेजें', 'हटाएं', 'ಕಳುಹಿಸಿ', '发送', 'Удалить', 'حذف', 'Kirim', 'Usuń'])
+    for (const o of [english, german, hindi]) for (const role of ['button', 'menuitem', 'link', 'checkbox']) assert.equal(clickKind(btn(label, role), o), 'unknown', `${label} (${role})`);
+  // English, numbers and signs: as before
+  for (const label of ['Save', 'Save As…', 'New Tab', 'Zoom In', 'Bold', '7', '+', '×', '→', 'Page 3 of 10', 'Show sidebar', 'Next', 'Cancel', 'Main Menu', 'Find Next']) assert.equal(clickKind(btn(label), english), '', label);
+  // what only shows or picks something: a row, a tab, an entry of a list, a field, a menu that opens
+  for (const role of ['listitem', 'row', 'cell', 'treeitem', 'tab', 'option', 'textfield', 'menubaritem']) assert.equal(clickKind(btn('Rechnung März', role), german), '', role);
+  // a plain OK, a button with no name, Enter and Delete, where the window's own words can't be judged
+  const ask = obs('Notizen', [{ role: 'statictext', name: '3 Elemente endgültig löschen?' }, btn('OK'), btn('Abbrechen')]);
+  assert.equal(clickKind(btn('OK'), ask), 'unknown');
+  assert.equal(clickKind(btn(''), german), 'unknown');
+  assert.equal(clickKind(btn('OK'), obs('Notes', [{ role: 'statictext', name: 'Saved' }, btn('OK')])), '');
+  assert.equal(keyKind(parseKeys('Enter'), ask), 'unknown');
+  assert.equal(keyKind(parseKeys('Delete'), german), 'unknown');
+  assert.equal(keyKind(parseKeys('Enter'), { ...german, nodes: [...german.nodes, { role: 'textarea', name: 'Text', states: ['focused'] }, ...Array.from({ length: 30 }, () => ({ role: 'statictext', name: 'x', states: [] }))] }), '', 'a new line in a text');
+  assert.deepEqual(typeKinds('hallo\n', false, german, { role: 'textfield' }), ['unknown'], 'a line break in a one-line field is Enter');
+  assert.deepEqual(typeKinds('hallo\n', false, german, { role: 'textarea' }), []);
+});
+
+test('approvals: the ask for an unknown word names the button, and only it', async () => {
+  const { d, fake, world, sent } = rig();
+  fake.win().children.find((x) => x.name === 'Save').name = 'Senden';
+  await d.read();
+  const no = await said(d.click({ target: 'Senden' }));
+  assert.match(no, /^not done: clicking “Senden” may send, pay or delete something: Kriya does not know its words\. Ask the user first: .*action: "desktop\.unknown", target: "Senden in Notes"/);
+  assert.deepEqual(sent(), []);
+  await d.click({ target: 'Senden', approval_id: 'ap_ok' });
+  assert.deepEqual(world.asked.at(-1), { kind: 'unknown', what: 'clicking “Senden”', app: 'Senden in Notes' });
+});
+
 test('a command put together in pieces is judged as a whole, before the Enter', async () => {
   const term = (value) => ({ id: 'w', app_name: 'Terminal', title: 'me@pc', children: [{ role: 'terminal', name: 'Terminal', value, states: ['focused'], available_actions: ['TypeText', 'SetFocus'], ref: true, bounds: { x: 0, y: 0, width: 800, height: 600 } }] });
   for (const [had, more, kind] of [['me@pc:~$ rm', ' -rf notes', 'delete'], ['me@pc:~$ su', 'do apt install x', 'install']]) {

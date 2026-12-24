@@ -2,6 +2,7 @@
 // Kriya Host checks too): the server has the whole window here, so it can also judge a plain "OK" by the question the
 // window asks, a key by what has the focus, and text by where it goes. Pure functions: no I/O.
 import { commandKind, enterKind, outwardKind } from './guard.mjs';
+import { readable, worded } from './ui-words.mjs';
 
 const MESSAGING = /\b(whatsapp|telegram|signal|slack|discord|teams|skype|element|messenger|messages|gmail|outlook|thunderbird|evolution|geary|mail|chat|zoom)\b/i;
 const BROWSER = /^(google[- ]?chrome.*|chrome|chromium.*|firefox.*|safari|microsoft edge.*|msedge.*|brave.*|opera.*|vivaldi.*|arc|librewolf|zen|duckduckgo)(\.exe)?$/i;
@@ -45,7 +46,17 @@ const isDialog = (obs) => !!obs.surface || obs.nodes.some((n) => /^(alert|dialog
 /** Pressing a button that hands an app a system permission: refused, whoever draws the dialog. */
 export const grantsAccess = (label, obs) => GRANTS.test(bare(label)) && isDialog(obs) && ASKS_ACCESS.test(texts(obs.nodes).join(' ').slice(0, 2000));
 
-/** What a click on this element does that needs the user's approval: send | pay | delete | install | "". */
+// What only shows, opens or picks something, whatever it is called: rows, tabs, entries of a list, fields, a menu's title.
+const HARMLESS = /^(listitem|row|tablerow|cell|gridcell|columnheader|treeitem|outlineitem|tab|option|radiobutton|menubaritem|menubutton|popupbutton|disclosuretriangle|scrollarea|slider|image)$/i;
+const understood = (x) => readable(x) || !!outwardKind(x) || TRASH.test(x) || YES.test(x) || GRANTS.test(x);
+/** The words of this window's controls (in a dialog, its text too) are mostly ones Kriya can't read. */
+export function foreign(obs) {
+  const ask = isDialog(obs);
+  const said = obs.nodes.filter((n) => worded(n.name) && (/button|menuitem|menubar|link|checkbox|switch|toggle|tab|heading/i.test(n.role) || (ask && /text/i.test(n.role) && !isField(n)))).map((n) => n.name);
+  return said.length > 0 && said.filter((x) => !understood(x)).length * 2 >= said.length;
+}
+
+/** What a click on this element does that needs the user's approval: send | pay | delete | install | "", or unknown: its words are not ones Kriya can read. */
 export function clickKind(node, obs) {
   const label = `${node.name ?? ''} ${node.description ?? ''}`.trim();
   const kind = outwardKind(label) || (TRASH.test(label) ? 'delete' : '');
@@ -53,13 +64,16 @@ export function clickKind(node, obs) {
   if (!label && /button/.test(node.role ?? '') && isMessaging(obs.window)) return 'send'; // an icon without a name in a chat app
   if (YES.test(label) && isDialog(obs)) {
     const q = [obs.window?.title, ...texts(obs.nodes)].join(' ').slice(0, 2000);
-    return outwardKind(q) || (TRASH.test(q) ? 'delete' : '');
+    return outwardKind(q) || (TRASH.test(q) ? 'delete' : '') || (foreign(obs) ? 'unknown' : '');
   }
-  return '';
+  if (HARMLESS.test(node.role ?? '') || isField(node)) return '';
+  if (!label) return /button/.test(node.role ?? '') && foreign(obs) ? 'unknown' : '';
+  return readable(label) ? '' : 'unknown';
 }
 
 const lastLine = (n) => (n ? String(n.value ?? '').trimEnd().split('\n').at(-1) : '');
 
+const MANY_LINES = /textarea|document|terminal/i;
 /** Text typed into this window (field: where, with the text it has now): a command that installs or deletes, also when only its
  * last piece is typed now, or a line break that sends in a chat app. */
 export function typeKinds(text, enter, obs, field = null) {
@@ -67,6 +81,7 @@ export function typeKinds(text, enter, obs, field = null) {
   const had = String(field?.value ?? '').split('\n').at(-1);
   const kinds = [commandKind(text) || commandKind(had + text)];
   if ((enter || /[\r\n]/.test(text)) && (enterKind('Enter', w) || isMessaging(w))) kinds.push('send');
+  else if (/[\r\n]/.test(text) && field && !MANY_LINES.test(field.role ?? '') && foreign(obs)) kinds.push('unknown');
   return [...new Set(kinds.filter(Boolean))];
 }
 
@@ -112,10 +127,11 @@ export function keyKind(k, obs) {
     if (c) return c;
     // Enter in a dialog presses its default button, whatever has the focus.
     if (isDialog(obs)) for (const n of obs.nodes) if (/button/.test(n.role) && outwardKind(n.name ?? '')) return outwardKind(n.name);
+    if ((isDialog(obs) || !MANY_LINES.test(f?.role ?? '')) && foreign(obs)) return 'unknown';
     return '';
   }
   if (k.key === 'space' && !k.mods.length && f && !isField(f)) return clickKind(f, obs);
-  if (['forwarddelete', 'backspace'].includes(k.key) && !(f && isField(f)) && (FILES.test(bare(obs.window?.app)) || isMessaging(obs.window))) return 'delete';
+  if (['forwarddelete', 'backspace'].includes(k.key) && !(f && isField(f)) && (FILES.test(bare(obs.window?.app)) || isMessaging(obs.window) || foreign(obs))) return FILES.test(bare(obs.window?.app)) || isMessaging(obs.window) ? 'delete' : 'unknown';
   if (k.key === 'd' && k.mods.includes('cmd') && k.mods.includes('shift') && isMessaging(obs.window)) return 'send'; // Apple Mail
   return '';
 }

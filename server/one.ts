@@ -2809,18 +2809,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
-    const dbm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/desktop-beta$/);
-    if (dbm && method === 'POST') {
-      const ad = await import('./agentdesktop.ts');
-      try {
-        ad.assertSettingsUser(req);
-        const b = await ctx.readJson(req);
-        return ctx.json(res, 200, await ad.setDesktopBeta(dbm[1]!, b.on)), true;
-      } catch (e) {
-        if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
-        throw e;
-      }
-    }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
     // SET2 "Restart Kriya" (Settings → System, Updates) and f94e10e's native restart: in the container (its restart

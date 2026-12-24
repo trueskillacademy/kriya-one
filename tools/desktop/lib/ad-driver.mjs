@@ -303,9 +303,10 @@ export class AdDriver {
     throw new AdError('not_found', `nothing in this window is called ${quote(name, 40)}. desktop_read shows what is there`);
   }
 
-  /** The approval, checked by the server; what: the step in words. */
-  async approve(kind, what, ctx) {
-    const app = this.obs?.window?.app || 'the desktop';
+  /** The approval, checked by the server; what: the step in words; on: the button or key it covers when its words are unknown. */
+  async approve(kind, what, ctx, on = '') {
+    const name = line(this.obs?.window?.app, 40) || 'the desktop';
+    const app = (kind === 'unknown' && on ? `${line(on, 40)} in ${name}` : name).replace(/"/g, "'");
     if (!ctx.approve) throw new AdError('needs_approval', `${kind}|${line(what, 80)}`, { app });
     await ctx.approve(kind, line(what, 80), app);
     this.gate(); // Stop may have been pressed meanwhile
@@ -339,7 +340,7 @@ export class AdDriver {
     const label = n.name || n.description || n.role;
     if (grantsAccess(label, prev)) throw new AdError('system_prompt', `${quote(label)} would give an app a permission. Only the user answers that: ask them to`);
     const kind = clickKind(n, prev);
-    if (kind) await this.approve(kind, `clicking ${quote(label)}`, ctx);
+    if (kind) await this.approve(kind, `clicking ${quote(label)}`, ctx, label);
     await this.fresh(n);
     const cmd = n.actions.includes('Click') || !n.actions.includes('Select') ? 'click' : 'select';
     try {
@@ -379,10 +380,10 @@ export class AdDriver {
     const label = n.name || n.role;
     if (isSecret(n)) throw new AdError('password', `${quote(label)} is a password or secret field`);
     if (!isField(n) && !n.actions.some((x) => x === 'TypeText' || x === 'SetValue')) throw new AdError('refused', `${quote(label)} is not a field. Nothing was typed`);
-    for (const k of typeKinds(text, a.enter === true, prev, n)) await this.approve(k, k === 'send' ? 'typing and sending' : `typing ${quote(text, 40)}`, ctx);
+    for (const k of typeKinds(text, a.enter === true, prev, n)) await this.approve(k, k === 'send' ? 'typing and sending' : `typing ${quote(text, 40)}`, ctx, 'Enter');
     if (a.enter === true && !typeKinds(text, true, prev, n).includes('send')) {
       const k = keyKind({ key: 'return', mods: [] }, prev);
-      if (k) await this.approve(k, `typing into ${quote(label)} and pressing Enter`, ctx);
+      if (k) await this.approve(k, `typing into ${quote(label)} and pressing Enter`, ctx, 'Enter');
     }
     // The field as it is now: a password box may have taken its place.
     const st = await this.ok(['get', n.ref, '--property', 'states']);
@@ -438,7 +439,7 @@ export class AdDriver {
     if (prev.pageFocused && ((plain && !['escape', 'pagedown', 'pageup', 'home', 'end', 'up', 'down', 'tab'].includes(k.key)) || k.key === 'return')) throw this.webPage();
     if (['return', 'space'].includes(k.key)) for (const n of prev.nodes) if (/button/.test(n.role) && (n === f || k.key === 'return') && grantsAccess(n.name, prev)) throw new AdError('system_prompt', 'this window asks for a permission: only the user answers that');
     const kind = keyKind(k, prev);
-    if (kind) await this.approve(kind, `pressing ${k.combo}`, ctx);
+    if (kind) await this.approve(kind, `pressing ${k.combo}`, ctx, k.key === 'return' ? 'Enter' : k.combo);
     try {
       return await this.press(k, prev);
     } catch (e) {

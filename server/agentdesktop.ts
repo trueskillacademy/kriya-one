@@ -126,6 +126,8 @@ export function assertSettingsUser(req: http.IncomingMessage) {
   }
 }
 
+/** How often it was switched off: a switch-on that waited for the download must not undo a later off. */
+let offs = 0;
 let inFlight: { promise: Promise<unknown>; loaded: number; total: number | null } | null = null;
 let lastError: string | null = null;
 let lastCheck: DesktopBetaCheck | null = null;
@@ -193,25 +195,23 @@ export function desktopBetaView(opts: DesktopBetaOpts = {}): DesktopBetaView {
 }
 
 /**
- * Turn "desktop.beta" on or off for a machine (`local` or a joined machine id).
+ * Turn "desktop.beta" on or off. On: only for `local`, the computer Kriya runs on (a joined one has no such driver).
  * Turning on for `local` downloads and SHA-256 verifies agent-desktop 1.4.1 first; if that fails, the flag stays OFF.
  */
 export async function setDesktopBeta(machineId: string, on: unknown, opts: DesktopBetaOpts = {}): Promise<DesktopBetaView> {
   if (!MACHINE_ID.test(machineId)) throw new AgentDesktopError(`Invalid machine id: ${machineId}`, 400);
   if (typeof on !== 'boolean') throw new AgentDesktopError('on: true or false', 400);
 
-  const store = readStore();
   if (!on) {
+    offs++;
+    const store = readStore();
     delete store.flags[machineId];
     writeStore(store);
     return desktopBetaView(opts);
   }
 
-  if (machineId !== 'local') {
-    store.flags[machineId] = { 'desktop.beta': true, updatedAt: new Date().toISOString() };
-    writeStore(store);
-    return desktopBetaView(opts);
-  }
+  if (machineId !== 'local') throw new AgentDesktopError('Desktop control (Beta) only works on the computer Kriya runs on, not on a joined one.', 409);
+  const before = offs;
 
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
@@ -268,6 +268,8 @@ export async function setDesktopBeta(machineId: string, on: unknown, opts: Deskt
     }
   }
 
+  if (offs !== before) return desktopBetaView(opts);
+  const store = readStore();
   store.flags.local = { 'desktop.beta': true, updatedAt: new Date().toISOString() };
   writeStore(store);
   lastCheck = (await probeAgentDesktop({ ...opts, platform, arch, env })) as DesktopBetaCheck;

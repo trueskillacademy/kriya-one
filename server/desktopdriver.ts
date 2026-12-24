@@ -181,6 +181,9 @@ export async function step(session: string | null, { op, args = {} }: Step): Pro
   const { approval_id, approved: _never, ...rest } = args as Record<string, unknown> & { approval_id?: unknown; approved?: unknown };
   const approve = async (kind: string, what: string, app: string) => {
     if (typeof approval_id !== 'string' || !approval_id) throw new AdError('needs_approval', `${kind}|${what}`, { app });
+    // It must say what it is for: an approval of something else, or of nothing in particular, covers no step here.
+    const o = store.state.approvals.find((x) => x.id === approval_id)?.outward;
+    if (!o?.action || !o.target) throw new AdError('needs_approval', `${kind}|${what}`, { app });
     guard.outwardCheck(session!, { approval_id, action: `desktop.${kind}`, tool: 'desktop', target: app });
   };
   const r = await theDriver().run(op, rest, { approve });
