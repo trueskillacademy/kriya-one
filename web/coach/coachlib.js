@@ -5,6 +5,8 @@
 //   isSilent                       a recorded piece whose loudest moment is below the room's floor is not transcribed
 //   mmss                           a clock
 
+import { hideNames } from './hidenames.js';
+
 /** "Asha, Ravi Kumar; Acme" → ['Asha', 'Ravi Kumar', 'Acme']: in the order typed (deidentify tries the longest first). */
 export function names(text) {
   const seen = new Set();
@@ -19,19 +21,14 @@ export function names(text) {
 }
 
 const tagOf = (i) => `[Person ${i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26)}`}]`;
-const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The tag for each name, in the order the user typed them (so [Person A] is the first name listed). */
 export function tagMap(list) {
   return new Map(list.map((n, i) => [n, tagOf(i)]));
 }
 
-/** What goes to Kriya: every listed name (whole words, any case) as its tag. */
-export function deidentify(text, map) {
-  let s = String(text ?? '');
-  for (const n of [...map.keys()].sort((a, b) => b.length - a.length)) s = s.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(n)}(?=$|[^\\p{L}\\p{N}])`, 'giu'), (_m, pre) => `${pre}${map.get(n)}`);
-  return s;
-}
+/** What goes to Kriya: every listed name as its tag. */
+export const deidentify = (text, map) => hideNames([...map].map(([name, tag]) => ({ name, tag })))(text);
 
 /** What the user sees: the tags back as the names (only on this screen; Kriya keeps the tags). */
 export function restore(text, map) {

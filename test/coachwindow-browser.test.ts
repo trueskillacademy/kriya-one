@@ -268,6 +268,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await p.click('[data-act=edit-cards]');
     await p.click('[data-name=count] [data-value="4"]');
     assert.deepEqual(await p.$$eval('[data-coach-tab]', (t) => t.map((x) => x.textContent)), ['Say or ask next', 'Terms explained', 'Be careful', 'Facts and follow-ups']);
+    assert.equal(await p.getAttribute('[data-name=count] [data-value="4"]', 'aria-checked'), 'true');
     await p.click('[data-coach-tab=c1]');
     await p.fill('[name=title]', 'Prices');
     await p.click('[data-act=example]:has-text("Details from my file")');

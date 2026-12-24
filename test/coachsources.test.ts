@@ -166,6 +166,22 @@ test('names to hide: whole words, any case, longest first, Indian scripts, joine
   for (const bad of ['x', [{ name: 'a', tag: '[A]' }], [{ name: 'Asha', tag: 'A' }], [{ name: 'Asha', tag: '[A]\n' + '[' }], [{ name: 'x'.repeat(61), tag: '[A]' }], Array.from({ length: 41 }, () => ({ name: 'Asha', tag: '[A]' }))]) assert.throws(() => cleanHide(bad), (e: any) => e.status === 400 && !/Asha/.test(e.message));
 });
 
+const ENDED = [
+  ['Ramesh', "Ramesh's plan, Ramesh’s, Rameshs, Rameshji, Ramesh-ji, Rameshbhai", "[Person A]'s plan, [Person A]’s, [Person A]s, [Person A]ji, [Person A]-ji, [Person A]bhai"],
+  ['Priya', 'Priyanka, Priyadarshini, priya', 'Priyanka, Priyadarshini, [Person A]'],
+  ['राम', 'रामने कहा, रामला, रामचा, रामको, रामजी, रामायण, रामा, राम\u200dने', '[Person A]ने कहा, [Person A]ला, [Person A]चा, [Person A]को, [Person A]जी, रामायण, रामा, [Person A]\u200dने'],
+  ['ರವಿ', 'ರವಿಗೆ, ರವಿಯನ್ನು, ರವಿಯ, ರವಿಯವರು, ರವಿವಾರ', '[Person A]ಗೆ, [Person A]ಯನ್ನು, [Person A]ಯ, [Person A]ಯವರು, ರವಿವಾರ'],
+  ['ರಮೇಶ್', 'ರಮೇಶ್\u200cಗೆ', '[Person A]\u200cಗೆ'],
+  ['ரவி', 'ரவிக்கு, ரவியின், ரவியை', '[Person A]க்கு, [Person A]யின், [Person A]யை'],
+  ['రవి', 'రవికి, రవిని, రవిగారు', '[Person A]కి, [Person A]ని, [Person A]గారు'],
+  ['রবি', 'রবিকে, রবির, রবিবার', '[Person A]কে, [Person A]র, রবিবার'],
+  ['રવિ', 'રવિને, રવિનો, રવિભાઈ', '[Person A]ને, [Person A]નો, [Person A]ભાઈ'],
+  ['ਰਵੀ', 'ਰਵੀਨੂੰ, ਰਵੀਨੇ', '[Person A]ਨੂੰ, [Person A]ਨੇ'],
+];
+test('names to hide: with the common endings of English and Indian languages; another word stays', () => {
+  for (const [name, said, out] of ENDED) assert.equal(hider(cleanHide([{ name, tag: '[Person A]' }]))(said!), out);
+});
+
 test('names inside a file, a file name and a pack document are tags in everything the source gives', async () => {
   const f = put('Asha Rao.md', 'Asha Rao wants 10%.\nCall ASHA RAO on Monday.');
   const h = hider(cleanHide([{ name: 'Asha Rao', tag: '[Person A]' }]));

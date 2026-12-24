@@ -120,8 +120,9 @@ its terminal sandbox. The open-source harnesses (OpenCode, Pi, Qwen) can't run a
 
 **Names to hide**: `hide: [{"name","tag":"[Person A]"}]` (≤ 40, a name ≤ 60 characters) on `session.start` and
 `layout.update`. The names become their tags in everything Kriya adds: files, file names, the pack, a saved layout,
-questions to Kriya and its answers. Whole words, any case, longest first, Indian scripts included; a name with an ending
-attached to it (as in "रामने") is another word and is not found. Kept in memory for the session only.
+questions to Kriya and its answers. Whole words, any case, longest first, Indian scripts included, also with the
+common endings of English and Indian languages ("Ramesh's", "रामने", "ರವಿಗೆ": `web/coach/hidenames.js`, which the window uses
+for the transcript too). Another spelling, or an ending not in that list, is not found; the window says so. Kept in memory for the session only.
 
 **In the chat** ("in my meeting app, make the right card show what I should avoid"): `coach_layout_list`,
 `coach_layout_get`, `coach_layout_save` (all the cards; a change to the built-in one is saved under a new name) and

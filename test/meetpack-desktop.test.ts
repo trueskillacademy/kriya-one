@@ -126,6 +126,26 @@ describe('NAT-MEETPACK1 the coach window’s logic (web/coach/coachlib.js)', () 
     assert.equal(cl.deidentify('nothing to hide', new Map()), 'nothing to hide');
   });
 
+  const ENDED = [
+    ['Ramesh', "Ramesh's plan, Ramesh’s, Rameshs, Rameshji, Ramesh-ji, Rameshbhai", "[Person A]'s plan, [Person A]’s, [Person A]s, [Person A]ji, [Person A]-ji, [Person A]bhai"],
+    ['Priya', 'Priyanka, Priyadarshini, priya', 'Priyanka, Priyadarshini, [Person A]'],
+    ['राम', 'रामने कहा, रामला, रामचा, रामको, रामजी, रामायण, रामा, राम\u200dने', '[Person A]ने कहा, [Person A]ला, [Person A]चा, [Person A]को, [Person A]जी, रामायण, रामा, [Person A]\u200dने'],
+    ['ರವಿ', 'ರವಿಗೆ, ರವಿಯನ್ನು, ರವಿಯ, ರವಿಯವರು, ರವಿವಾರ', '[Person A]ಗೆ, [Person A]ಯನ್ನು, [Person A]ಯ, [Person A]ಯವರು, ರವಿವಾರ'],
+    ['ರಮೇಶ್', 'ರಮೇಶ್\u200cಗೆ', '[Person A]\u200cಗೆ'],
+    ['ரவி', 'ரவிக்கு, ரவியின், ரவியை', '[Person A]க்கு, [Person A]யின், [Person A]யை'],
+    ['రవి', 'రవికి, రవిని, రవిగారు', '[Person A]కి, [Person A]ని, [Person A]గారు'],
+    ['রবি', 'রবিকে, রবির, রবিবার', '[Person A]কে, [Person A]র, রবিবার'],
+    ['રવિ', 'રવિને, રવિનો, રવિભાઈ', '[Person A]ને, [Person A]નો, [Person A]ભાઈ'],
+    ['ਰਵੀ', 'ਰਵੀਨੂੰ, ਰਵੀਨੇ', '[Person A]ਨੂੰ, [Person A]ਨੇ'],
+  ];
+  test('names to hide in what was said: common endings of English and Indian languages; the screen shows them whole', () => {
+    for (const [name, said, out] of ENDED) {
+      const map = cl.tagMap([name]);
+      assert.equal(cl.deidentify(said, map), out!.normalize('NFC'));
+      assert.equal(cl.restore(out, map).toLowerCase(), said!.toLowerCase());
+    }
+  });
+
   test('Lines: pushes numbered from 1, empty lines dropped, Suggest now with or without lines', () => {
     const l = new cl.Lines();
     assert.equal(l.take('s'), null, 'nothing heard: no push (an empty push never goes)');

@@ -488,7 +488,7 @@ const $nudgeList = h('ul', { class: 'coach-nudges' });
 const $nudges = h('section', { class: 'coach-wide coach-more', hidden: true }, h('h2', {}, 'Suggestions and answers from Kriya'), $nudgeList);
 const $heardNone = h('p', { class: 'coach-empty' }, 'Nothing yet.');
 const $heardBox = disclosure({ summary: 'What it heard', attrs: { class: 'coach-wide' } }, $heard, $heardNone);
-const HIDE_HINT = 'Kriya gets [Person A], [Person B]… instead, also for names inside your files and context pack. The names show only here.';
+const HIDE_HINT = 'Kriya gets [Person A], [Person B]… instead, also for names inside your files and context pack. The names show only here. A name spelled another way is not found: add that spelling too.';
 const $liveNames = h('input', { class: 'k-input', type: 'text', maxlength: '600', name: 'live-names', placeholder: 'Names, with commas between them', onchange: (e) => (setNames(e.target.value), toast('Names to hide changed.')) });
 const $namesBox = disclosure({ summary: 'Names to hide', attrs: { class: 'coach-wide' } }, field({ label: 'Names to hide', hint: HIDE_HINT, control: $liveNames }));
 
