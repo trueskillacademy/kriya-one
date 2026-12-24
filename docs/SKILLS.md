@@ -50,7 +50,7 @@ runs, under the usual guard and approval rules.
   (seen in `codex debug prompt-input`): Kriya links the enabled skills into the master's `.agents/skills`. Claude Code
   doesn't read that folder, so nothing shows twice.
 - **Every engine** (Antigravity too) gets the list in the master's CLAUDE.md / AGENTS.md, section "Memory and skills":
-  one line per enabled skill (`- <name>: <description> → skills/<name>/SKILL.md`) and "read its SKILL.md and follow
+  one line per enabled skill (`- <name>: <description>`; the file is `skills/<name>/SKILL.md`) and "read its SKILL.md and follow
   it". The section also says how to write one, or, with learning off, "use skills; don't write new ones unless the
   user asks".
 

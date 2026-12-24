@@ -175,7 +175,7 @@ test('an install from an older image gets the skill on its first start with the 
   assert.equal(fs.readlinkSync(path.join(paths.skillsPlugin, 'skills', 'modern-web-guidance')), path.join('..', '..', 'skills', 'modern-web-guidance'));
   assert.ok(fs.existsSync(path.join(paths.master, '.agents', 'skills', 'modern-web-guidance', 'SKILL.md')));
   // Every engine's instructions (CLAUDE.md / AGENTS.md / GEMINI.md): the skill's line and the web-work line.
-  assert.match(skills.skillsSection(), /^- modern-web-guidance: Search tool for modern web development .* → skills\/modern-web-guidance\/SKILL\.md$/m);
+  assert.match(skills.skillsSection(), /^- modern-web-guidance: Search tool for modern web development .*$/m);
   const line = skills.webGuidanceLine();
   assert.match(line, /Micro apps and web UI .* follow Modern Web Guidance/);
   assert.match(line, /`modern-web-guidance legacy-scan <its folder>`/);
