@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>{{title}}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app/tokens.css">
+<link rel="stylesheet" href="app/style.css">
+<link rel="stylesheet" href="/_upa/fonts/fonts.css">
+<link rel="modulepreload" href="app/viewer.js">
+<link rel="modulepreload" href="app/model-tab.js">
+<link rel="modulepreload" href="app/icons.js">
+<link rel="modulepreload" href="app/pack.js">
+<link rel="modulepreload" href="app/maths.js">
+<link rel="modulepreload" href="app/engine.js">
+<link rel="modulepreload" href="app/libs.js">
+<link rel="modulepreload" href="app/three.js">
+<link rel="preload" href="vendor/three.js.gz" as="fetch" crossorigin>
+<link rel="preload" href="data/model.bin.gz" as="fetch" crossorigin>
+<script src="/_upa/bridge.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <h1>{{title}}</h1>
+  <div class="tabs" role="tablist" aria-label="Views of this design"></div>
+</header>
+<p class="notice" hidden></p>
+<main>
+  <section class="stage" aria-label="3D view">
+    <img class="preview" src="data/preview.png" alt="" width="420" height="420">
+    <canvas tabindex="0" aria-label="3D model of {{title}}. Drag to turn it, pinch or scroll to zoom, two fingers or right-drag to move. Arrow keys turn it, plus and minus zoom."></canvas>
+    <div class="labels" aria-hidden="true"></div>
+    <div class="wait" role="status"><span class="spin"></span><span class="wait-text">Loading the model</span></div>
+    <div class="over"></div>
+    <div class="tray" hidden></div>
+    <div class="tools" role="toolbar" aria-label="Model tools"></div>
+  </section>
+  <aside class="panel" role="tabpanel" tabindex="-1"></aside>
+</main>
+<noscript>This page needs JavaScript to show the 3D model.</noscript>
+<script type="application/json" id="info">{{info}}</script>
+<script type="module" src="app/main.js"></script>
+</body>
+</html>

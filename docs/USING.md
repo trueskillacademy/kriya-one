@@ -55,7 +55,9 @@ Claude Code Agent Skills format. Before a task it follows a matching skill; afte
 you say "remember how to do this", it writes or improves one. Some come with it: `write-a-skill` (the format, with an
 example), `audio-summary` (turns a thread, a file or a page into an audio file), `canvas-app` (a canvas app
 with a backend that works on the first try), `meeting-coach-pack` (a Meeting Coach context pack, made with you in
-the chat) and `put-it-online` (an app of yours put online on Firebase Hosting, after your approval). The old
+the chat), `put-it-online` (an app of yours put online on Firebase Hosting, after your approval) and `3d-studio`
+(designs physical 3D parts on the canvas with sliders, physics, load estimates, build steps and STL/STEP/3MF
+downloads). The old
 `master/workflows/*.md` became skills on the first start after the update (the originals are in
 `workflows/.migrated/`). Read or edit them in the canvas's Memory view (Skills); in Kriya One, Settings → Work →
 Skills turns each on or off, deletes one, and turns off learning new ones. More: [SKILLS.md](SKILLS.md).

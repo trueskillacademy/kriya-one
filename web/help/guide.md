@@ -399,7 +399,18 @@ writes new ones only when you ask.
 - With learning on, it also writes or improves skills by itself after such jobs.
 - Or write one yourself: ⋯ → Memory → **+ New file** → `skills/<name>/SKILL.md`.
 
-A new skill is on at once. One skill is built in: **write-a-skill** (how to write a good skill).
+A new skill is on at once. Several skills are built in, including **write-a-skill** (how to write a good skill) and
+**3d-studio**.
+
+### 3D Studio
+
+Ask Kriya to design a physical part or gadget and it builds an interactive 3D page on the canvas: turn, measure, cut
+open and explode the model, adjust sizes with sliders, test moving parts under physics, check estimated loads and
+build steps, and download STL, STEP and 3MF files for 3D printing or CAD. Works offline with no extra install.
+
+Try asking:
+- “Design me a cable clip for a 22 mm desk edge.”
+- “Make a 3D printable phone stand angled at 60 degrees with a slot for the charging cable.”
 
 ## Workers
 

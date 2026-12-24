@@ -284,6 +284,15 @@ const SECRET_RULES: [string, RegExp][] = [
   ['an Aadhaar number', /\b[2-9]\d{3}[ -]\d{4}[ -]\d{4}\b/],
 ];
 
+// Exact bundled third-party files whose compiled code triggers false secret matches. Never relaxes checks for user
+// skills or modified files: matched by skill name, relative path, and exact SHA-256 of the file bytes.
+const BUNDLED_SECRET_ALLOWLIST: Record<string, Record<string, string>> = {
+  '3d-studio': {
+    // Open CASCADE Technology 8.0 / replicad-opencascadejs 1.2.1 JS loader: line 76 has PWD:"/" and lines 107/113 have 9007199254740992.
+    'runtime/vendor/occt.js': '465b68c209b416396857fad30a6e33e7f5407907373cfe240c194af6d80c4a1d',
+  },
+};
+
 /** Secrets and account numbers in a text: "line N: looks like <kind>" for each. */
 export function findSecrets(text: string, file = 'SKILL.md'): string[] {
   const out: string[] = [];
@@ -353,14 +362,19 @@ export function checkSkill(name: string): Check {
   if (lines > BODY_LINES_MAX) warnings.push(`SKILL.md is ${lines} lines; keep it under ${BODY_LINES_MAX} and move detail to files it points at`);
   errors.push(...findSecrets(text));
   // The other text files in the folder (scripts, references), small ones.
-  for (const f of walk(dir).slice(0, 50)) {
+  const allowed = BUNDLED_SECRET_ALLOWLIST[name];
+  for (const f of walk(dir).sort().slice(0, 200)) {
     if (f === skillFile(name)) continue;
     try {
       const st = fs.lstatSync(f);
       if (!st.isFile() || st.size > 256 * 1024) continue;
-      const t = fs.readFileSync(f, 'utf8');
+      const buf = fs.readFileSync(f);
+      const rel = path.relative(dir, f);
+      const allowSha = allowed?.[rel.split(path.sep).join('/')];
+      if (allowSha && crypto.createHash('sha256').update(buf).digest('hex') === allowSha) continue;
+      const t = buf.toString('utf8');
       if (t.includes('\u0000')) continue;
-      errors.push(...findSecrets(t, path.relative(dir, f)));
+      errors.push(...findSecrets(t, rel));
     } catch {}
   }
   return done();
@@ -576,6 +590,7 @@ export const SHIPPED_BUNDLED: Record<string, string[]> = {
   'meeting-coach-pack': ['d7c4656a53c6a1321a931517614dfea0bf67798bfce79888f05b2f2d1584c6ec', '8dde61d665c38ff08373b901fdff95818d0c9c76df8441c5601cfff41ff18e37'],
   'canvas-app': ['692a74cfe6fe7d2f51ed122595b543ac48c1f6dae38bef7c33b84a0af501f490', '1585a9d3b671eaa4433260340a2468b6f690a5124c681fbce8581ceadf95358b', 'c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb', 'e6f1b93af2eae3f7c1948acbdcef34fb58608883cb260564875d20b54c069ac2', '7ea9699fb6218a4fe64195b4776ec1a9a9ab8adb6588f2e397b5ce0add9c00f6', '54d431c83d3a393396e697dd0a3eba1eebd3774cfa65753f8221bbd529f2b5ff', 'd1e0870c2cce1efa7e14378424f2417b5c63e516b1c82e84a467d609128ec191'],
   'put-it-online': ['e10839ccf5c7967b9a00f342765c6164d501d7d113779e1ba7e7708a13df276d', 'ae3d957cefb2509b716bafb8ecea298f7d95fa90ef6394ad346d949e5238b015', 'b495fc7c5e1f7f540329718a051c32fb47ad6e51eebb55485008de7654c29e0a', '3395f466665b17f97e75a5521ca90cf458cea0373b1355e425c86bbea5f95f2b'],
+  '3d-studio': ['e7eee09d8a718f17d72ce5669173ab21f30dffe86f7b721d7139432b771a78d9'],
 };
 
 let notices: string[] = [];
