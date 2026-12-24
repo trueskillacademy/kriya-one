@@ -47,7 +47,7 @@ export const isOn = () => config.runtime === 'native' && safe(() => bin.isDeskto
 
 /** "" when a step may run, else what is missing, for the user. */
 function why(): string {
-  if (config.runtime !== 'native') return 'Kriya runs in a container here, so it can’t use this computer’s apps';
+  if (config.runtime !== 'native') return 'this kind of Kriya install can’t use this computer’s apps';
   if (!isOn()) return 'desktop control (Beta) is off for this computer: only the user turns it on, in Settings → Devices → Machines → Desktop control';
   const r = safe(() => bin.resolveAgentDesktop(), NO_BIN.resolveAgentDesktop());
   return r.ok && r.path ? '' : String(r.why || 'agent-desktop is not installed');
