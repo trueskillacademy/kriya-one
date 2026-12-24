@@ -290,6 +290,7 @@ export class AgySession {
             '--output-format', 'stream-json',
             '--input-format', 'stream-json',
             '--dangerously-skip-permissions',
+            ...(spec.noTools ? ['--sandbox'] : []), // the meeting app's coach: agy has no switch that turns its tools off
             ...(spec.model ? ['--model', spec.model] : []),
             ...(eff ? ['--effort', eff] : []),
             ...(rec.threadId ? ['--conversation', rec.threadId] : []),
@@ -311,7 +312,7 @@ export class AgySession {
             onExit: () => void syncAgyHomeBack(config.agyHome, this.home),
           });
         } else {
-          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/') });
+          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/'), ...(spec.noTools ? { sandbox: true } : {}) });
           await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }

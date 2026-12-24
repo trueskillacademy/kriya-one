@@ -101,7 +101,7 @@ export class CodexSession {
     // JAIL2: sticky, so codex (agent) can't replace the server's config.toml (`codex mcp add` renames a new one over it).
     lockConfigDir(this.home);
     const r = this.engine ? runtime(this.engine) : null;
-    const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: engineToolServers('codex', spec.mcpServers), ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
+    const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: spec.noTools ? 'read-only' : 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: engineToolServers('codex', spec.mcpServers), ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
     // 0640 like Claude's mcp.json: a tool's http headers may carry this session's token.
     atomicWrite(path.join(this.home, 'config.toml'), toml, 0o640);
     atomicWrite(path.join(this.home, 'AGENTS.md'), spec.appendSystemPrompt ?? '');

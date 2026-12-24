@@ -40,6 +40,8 @@ export interface SessionSpec {
   // An untrusted worker (guard.ts): the built-in tools it may use instead of the usual set, and more it may not.
   builtinAllow?: string[];
   deny?: string[];
+  // The meeting app's coach (coachworker.ts): no built-in tool at all (`--tools ""`) and no skills. Codex: read-only.
+  noTools?: boolean;
   // The master of Kriya One (delegateguard.ts): a PostToolUse hook on every tool asks whether a "stay free" reminder is due.
   nudgeHook?: boolean;
   // DT3 (0.4.15): false for workers: Claude Code's auto-memory off (autoMemoryEnabled + CLAUDE_CODE_DISABLE_AUTO_MEMORY).
@@ -307,7 +309,7 @@ export function sessionJailed(name: string, native = isNative(), guardAvailable 
 export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
   const restrictSources = Boolean(o.jailed) && o.name !== 'master';
   // NAT-SHELL1: `--tools Bash[,Read]` (Read only as the image viewer, for a model that sees images); no skills plugin.
-  const tools = spec.toolset ? claudeToolsArg(spec.toolset) : null;
+  const tools = spec.noTools ? '' : spec.toolset ? claudeToolsArg(spec.toolset) : null;
   const pluginDir = tools !== null ? null : o.pluginDir;
   return [
     config.claudeBin,

@@ -1116,6 +1116,8 @@ function isSlimWorker(caller?: Caller): boolean {
 
 /** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
+  // The meeting app's coach only answers coach.ts: it has no verb (guard.ts gateVerb refuses them too).
+  if (caller?.workerId && store.state.workers.find((w) => w.id === caller.workerId)?.coach) return [];
   const onlyEssentials = isSlimWorker(caller);
   return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
 };

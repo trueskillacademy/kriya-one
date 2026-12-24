@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
+import * as layouts from './coachlayouts.ts';
 import * as packs from './coachpacks.ts';
+import { checkLayout } from './coachsources.ts';
 import { config } from './config.ts';
 import { enqueue } from './inbox.ts';
 import { atomicWrite } from './store.ts';
@@ -86,6 +88,30 @@ function del(a: { pack: string; approval_id?: string }) {
   return { ok: true, approval_id: r.approval_id, status: 'pending', note: 'Nothing is deleted until the user approves on the card; it goes by itself when they do. Tell the user and end your turn; then call coach_pack_delete again with the same pack and the approval_id for the result.' };
 }
 
+// The meeting app's cards (0.5.9): "in my meeting app, make the right card show what I should avoid". The user's own
+// data on their word: no approval. The same checks as the window's own saves (coachlayouts.ts, coachsources.ts), and
+// the built-in default is never changed: a change to it is saved under a name of its own and chosen.
+const CARD = z.object({
+  id: z.enum(['c1', 'c2', 'c3', 'c4']),
+  title: z.string().min(1).max(layouts.TITLE_MAX),
+  icon: z.string().max(24).optional().describe(`One of ${layouts.ICONS.join(', ')}`),
+  instruction: z.string().max(layouts.INSTRUCTION_MAX).describe('What the card shows, in the user\'s own words'),
+  every: z.union([z.literal('update'), z.literal(2), z.literal(5), z.literal(10)]).optional().describe('"update" (every coach update, the default), or at most every 2, 5 or 10 minutes'),
+  sources: z.array(z.object({ type: z.enum(['pack', 'file', 'folder', 'master']), path: z.string().max(1000).optional().describe('file and folder: the full path, inside a folder the user shares with Kriya') })).max(layouts.SOURCES_MAX).optional().describe('What it draws on besides the transcript: the context pack, a file, a folder, or a question to you (master)'),
+});
+function saveLayout(a: { id?: string; name?: string; cards: unknown[]; choose?: boolean }) {
+  const layout = layouts.cleanLayout({ v: 1, count: a.cards.length, cards: a.cards });
+  const warnings = checkLayout(layout.cards);
+  // By id, else the user's own layout with that name, else a new one.
+  const same = a.id ? null : layouts.list().layouts.filter((l) => l.id !== 'default' && l.name.toLowerCase() === (a.name ?? '').trim().toLowerCase());
+  if (same && same.length > 1) throw new packs.PackError(`${same.length} layouts have that name: give the id (${same.map((l) => l.id).join(', ')})`, 409);
+  const saved = layouts.put(a.id ?? same![0]?.id ?? 'new', { name: a.name, layout });
+  const chosen = a.choose !== false;
+  if (chosen) layouts.setPrefs({ layoutId: saved.id });
+  const live = layouts.assistantChanged(saved, chosen);
+  return { ok: true, id: saved.id, name: saved.name, chosen, ...(warnings.length ? { warnings } : {}), note: live ? 'The meeting going on now shows it from its next update.' : 'The Meeting Coach window uses it from the next meeting (or press refresh there).' };
+}
+
 const REFRESH = 'Tell the user it is saved, and to press refresh next to “Context pack” in the Meeting Coach window (the Kriya tray icon → Meeting Coach; or the older Mac app) to see it (they pick it by name). Settings → Meeting Coach → Context packs lists it too.';
 
 export const COACH_VERBS: Record<string, Verb> = {
@@ -125,5 +151,44 @@ export const COACH_VERBS: Record<string, Verb> = {
     roles: masterOnly,
     enabled: oneMode,
     run: (a) => del(a),
+  },
+  coach_layout_list: {
+    description: 'Meeting Coach: the saved layouts of its cards (3 or 4, in order from left to right; upright window: top to bottom), which one is in use (current), and the card offered as the fourth. The built-in "default" can\'t be changed: save a copy under another name.',
+    input: {},
+    roles: masterOnly,
+    enabled: oneMode,
+    run: () => layouts.list(),
+  },
+  coach_layout_get: {
+    description: 'Meeting Coach: one layout by id or name, or the one in use when none is given: its cards with title, icon, instruction, how often, and sources.',
+    input: { layout: z.string().max(80).optional().describe('The layout\'s id or name; leave out for the one in use') },
+    roles: masterOnly,
+    enabled: oneMode,
+    run: (a) => (a.layout ? layouts.get(a.layout) : layouts.current()),
+  },
+  coach_layout_save: {
+    description:
+      'Meeting Coach: save what the cards show, when the user asks for it ("make the right card show what I should avoid"). Take the one in use (coach_layout_get), change only the card meant (the first card is the left one, the last the right one), and give ALL its cards. ' +
+      'A new layout, or a new version of one (its id, or its name). No approval needed. A meeting going on takes it at its next update.',
+    input: {
+      cards: z.array(CARD).min(3).max(4).describe('All the cards, left to right'),
+      name: z.string().min(1).max(60).optional().describe('The layout\'s name (needed for a new one)'),
+      id: z.string().max(20).optional().describe('The layout to change (from coach_layout_list); leave out for a new one'),
+      choose: z.boolean().optional().describe('Use it from now on (default true)'),
+    },
+    roles: masterOnly,
+    enabled: oneMode,
+    run: (a) => saveLayout(a),
+  },
+  coach_layout_choose: {
+    description: 'Meeting Coach: use one of the saved layouts from now on (by id or name; "default" for the built-in one). A meeting going on takes it at its next update.',
+    input: { layout: z.string().min(1).max(80).describe('The layout\'s id or name') },
+    roles: masterOnly,
+    enabled: oneMode,
+    run: (a) => {
+      const l = layouts.get(a.layout);
+      layouts.setPrefs({ layoutId: l.id });
+      return { ok: true, id: l.id, name: l.name, live: layouts.assistantChanged(l, true) };
+    },
   },
 };

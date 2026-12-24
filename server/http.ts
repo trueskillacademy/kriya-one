@@ -469,7 +469,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // reports (each worker's own token), on the panel's port only, no cookie (server/onehosts.ts).
   if (side === 'panel' && !entered && (await oneHosts.publicRoute(req, res, url, json, readJson))) return;
   // Kriya One, Meeting Coach (coach.ts): a Mac pairs with a code (no cookie); its WebSocket is in attachUpgrades.
-  if (side === 'panel' && !entered && one.isOne() && (await coach.publicRoute(req, res, url, json, readJson))) return;
+  if (side === 'panel' && !entered && one.isOne() && (await coach.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
 
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
