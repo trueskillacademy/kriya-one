@@ -85,7 +85,7 @@ async function open(o: { dark?: boolean; width?: number; job?: Job; oneClick?: o
   await ctx.addCookies(cookie);
   await ctx.route(/huggingface\.co|\/voice-models\//, () => {});
   const w = { version: '0.5.9', job: o.job ?? null, down: false, applied: 0 };
-  const last = () => ({ available: w.version === '0.5.9', current: w.version, latest: '0.6.0', checkedAt: NOW(), changes: ['Something new'], error: null });
+  const last = () => ({ newer: w.version === '0.5.9', latest: '0.6.0', at: NOW(), changes: ['Something new'], error: null });
   await ctx.route(/\/api\/one\/version$/, async (route) => {
     const r = await route.fetch();
     route.fulfill({ response: r, json: { ...(await r.json()), version: w.version, runtime: 'native', platform: 'linux', selfUpdateSupported: false, portal: 'https://getkriya.in', last: last() } });
