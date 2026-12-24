@@ -487,8 +487,8 @@ const TYPES: Record<string, string> = { '.json': 'application/json', '.txt': 'te
 
 // ---------------------------------------------------------------- Paradee optional voices (Kriya One release assets)
 
-const paradeeInflight = new Map<string, Promise<{ ok: true; voice: string; ready: true; bytes: number }>>();
-const paradeeErrors = new Map<string, string>();
+type Waiter = { onBytes: (done: number, total: number) => void; alive: () => boolean };
+const paradeeInflight = new Map<string, { done: Promise<void>; waiters: Waiter[] }>();
 
 /** Local path for a downloaded Paradee optional voice, or null if not yet downloaded. */
 export function paradeeVoicePath(voice: string): string | null {
@@ -504,17 +504,12 @@ export function isParadeeVoiceReady(voice: string): boolean {
   return paradeeVoicePath(voice) !== null;
 }
 
-/** Status of all Paradee voices (Heart v3 + 9 optional downloads) for Settings → Voice. */
-export function paradeeVoicesView(): Record<string, { ready: boolean; bundled: boolean; downloading: boolean; bytes: number; error?: string }> {
-  const out: Record<string, { ready: boolean; bundled: boolean; downloading: boolean; bytes: number; error?: string }> = {
-    heart: { ready: true, bundled: true, downloading: false, bytes: 0 },
+/** All Paradee voices (Heart v3 + the optional downloads) for Settings → Voice: which are here, and how big the others are. */
+export function paradeeVoicesView(): Record<string, { ready: boolean; bundled: boolean; bytes: number }> {
+  return {
+    heart: { ready: true, bundled: true, bytes: 0 },
+    ...Object.fromEntries(Object.entries(PARADEE_VOICE_FILES).map(([id, spec]) => [id, { ready: paradeeVoicePath(id) !== null, bundled: false, bytes: spec.gzBytes }])),
   };
-  for (const [id, spec] of Object.entries(PARADEE_VOICE_FILES)) {
-    const ready = paradeeVoicePath(id) !== null;
-    const err = ready ? undefined : paradeeErrors.get(id);
-    out[id] = { ready, bundled: false, downloading: paradeeInflight.has(id), bytes: spec.gzBytes, ...(err ? { error: err } : {}) };
-  }
-  return out;
 }
 
 /** Verify a gzipped Paradee voice file's uncompressed byte length and SHA-256 without holding it all in memory. */
@@ -536,33 +531,30 @@ async function verifyGunzipped(gzFile: string, expectedBytes: number, expectedSh
 /**
  * Download an optional Paradee voice from our own Kriya One GitHub release (RELEASE_ASSETS_BASE_URL),
  * verify its exact byte length and SHA-256 (both compressed .pdn.gz and decompressed .pdn), and store it
- * in Kriya's data folder (<voice-models-root>/paradee/).
+ * in Kriya's data folder (<voice-models-root>/paradee/). Choosing the voice in Settings starts it (voiceswap.ts, which
+ * shows the progress); two choices of the same voice share one download, and it ends when nobody wants it any more.
  */
-export function downloadParadeeVoice(voice: string): Promise<{ ok: true; voice: string; ready: true; bytes: number }> {
-  if (voice === 'heart') return Promise.resolve({ ok: true, voice: 'heart', ready: true, bytes: 0 });
+export function downloadParadeeVoice(voice: string, onBytes: Waiter['onBytes'] = () => {}, alive: Waiter['alive'] = () => true): Promise<void> {
+  if (voice === 'heart') return Promise.resolve();
   const spec = PARADEE_VOICE_FILES[voice];
   if (!spec) return Promise.reject(new MirrorError(404, `Unknown voice: ${voice}`, { code: 'UNKNOWN_VOICE', retryable: false }));
   if (!root) return Promise.reject(new MirrorError(503, 'Voice downloads are not configured on this server.', { code: 'NO_ROOT', retryable: false }));
   const hit = paradeeVoicePath(voice);
-  if (hit) return Promise.resolve({ ok: true, voice, ready: true, bytes: spec.gzBytes });
+  if (hit) return Promise.resolve();
 
   const existing = paradeeInflight.get(voice);
-  if (existing) return existing;
+  if (existing) {
+    existing.waiters.push({ onBytes, alive });
+    return existing.done;
+  }
+  const waiters: Waiter[] = [{ onBytes, alive }];
+  const forget = () => void (paradeeInflight.get(voice)?.waiters === waiters && paradeeInflight.delete(voice));
 
-  const p = (async () => {
-    paradeeErrors.delete(voice);
+  const done = (async () => {
     const dest = path.join(root, 'paradee', spec.file);
     const url = `${releaseAssetsBase()}/${encodeURIComponent(spec.file)}`;
-    const dlId = `voice:paradee:${voice}`;
     fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
     const tmp = `${dest}.${process.pid}.${Date.now()}.part`;
-
-    downloads.start(dlId, {
-      kind: 'voice-model',
-      name: `Voice: ${voice}`,
-      bytesTotal: spec.gzBytes,
-      step: `Downloading ${voice}…`,
-    });
 
     const ac = new AbortController();
     let stall: NodeJS.Timeout | null = null;
@@ -600,7 +592,12 @@ export function downloadParadeeVoice(voice: string): Promise<{ ok: true; voice: 
           ac.abort(new MirrorError(502, 'The downloaded voice file was larger than expected.', { url, file: spec.file, code: 'SHA256', retryable: false }));
           return;
         }
-        downloads.progress(dlId, have, spec.gzBytes, `Downloading ${voice}…`);
+        const now = waiters.filter((w) => w.alive());
+        if (now.length) for (const w of now) w.onBytes(have, spec.gzBytes);
+        else {
+          forget();
+          ac.abort(new MirrorError(499, 'Another voice was chosen.', { url, file: spec.file, code: 'STOPPED', retryable: false }));
+        }
       });
 
       try {
@@ -625,22 +622,15 @@ export function downloadParadeeVoice(voice: string): Promise<{ ok: true; voice: 
       }
 
       await renameRetry(tmp, dest);
-      downloads.done(dlId);
-      return { ok: true as const, voice, ready: true as const, bytes: spec.gzBytes };
     } catch (e) {
       fs.rmSync(tmp, { force: true });
-      const me = e instanceof MirrorError ? e : new MirrorError(502, (e as Error).message || 'Could not download this voice.', { url, file: spec.file, code: 'ERROR', retryable: false });
-      paradeeErrors.set(voice, me.message);
-      downloads.fail(dlId, me);
-      throw me;
+      throw e instanceof MirrorError ? e : new MirrorError(502, (e as Error).message || 'Could not download this voice.', { url, file: spec.file, code: 'ERROR', retryable: false });
     } finally {
       if (stall) clearTimeout(stall);
     }
-  })();
-
-  paradeeInflight.set(voice, p);
-  p.finally(() => paradeeInflight.delete(voice)).catch(() => {});
-  return p;
+  })().finally(forget);
+  paradeeInflight.set(voice, { done, waiters });
+  return done;
 }
 
 /** GET /voice-models/…: true when handled. */
@@ -659,9 +649,12 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const head = {
       'content-type': 'application/octet-stream',
       'content-length': String(spec.rawBytes),
-      'cache-control': 'public, max-age=31536000, immutable',
+      // The address has no version in it: kept by the browser, and asked about each time (a later Kriya may have a newer file).
+      'cache-control': 'no-cache',
+      etag: `"${spec.rawSha256}"`,
       'x-voice-mirror': 'hit',
     };
+    if (req.headers['if-none-match'] === head.etag) return res.writeHead(304, { etag: head.etag, 'cache-control': head['cache-control'] }).end(), true;
     if (req.method === 'HEAD') return res.writeHead(200, head).end(), true;
     res.writeHead(200, head);
     await pipeline(fs.createReadStream(gzPath), zlib.createGunzip(), res).catch(() => {});

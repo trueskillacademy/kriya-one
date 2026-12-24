@@ -103,13 +103,22 @@ export function classifyDownloadError(err: unknown): DownloadError {
 
   if (
     /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_BODY_TIMEOUT|TimeoutError|\bSTALLED\b/i.test(combined) ||
-    /timed?\s*out|\bstalled\b|no data for|curl:\s*\(28\)/i.test(combined)
+    /timed?\s*out|\bstalled\b|\bcut off before|no data for|curl:\s*\(28\)/i.test(combined)
   ) {
     return {
       reason: 'timeout',
       title: 'Download timed out or stalled',
       detail: detail || 'The connection stalled before finishing',
       hint: 'The connection was slow or dropped. Click Try again (supported downloads resume where they left off).',
+    };
+  }
+
+  if (/not available to download yet/i.test(combined)) {
+    return {
+      reason: 'http',
+      title: 'It is not available to download yet',
+      detail,
+      hint: 'Click Try again later.',
     };
   }
 

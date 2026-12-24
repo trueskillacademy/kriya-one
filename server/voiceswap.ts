@@ -1,7 +1,7 @@
 // NAT-MODELSAVE1: the voice's slots of modelswap.ts: which model each one wants, which files that is, and which model
 // a request uses meanwhile. voice.asr / voice.tts: the background voice on this computer; browser.asr / browser.tts:
 // voice in the browser, from this server's mirror (voicemodels.ts).
-import { ASR_MODELS, DEFAULT_ASR, modelFiles, TTS_MODELS, VAD_MODEL, WHISPER_LANGUAGES } from '../web/browservoicelib.js';
+import { ASR_MODELS, DEFAULT_ASR, modelFiles, PARADEE_VOICES, TTS_MODELS, VAD_MODEL, WHISPER_LANGUAGES } from '../web/browservoicelib.js';
 import type { NativeVoiceConfig } from './config.ts';
 import * as swap from './modelswap.ts';
 import { voiceHost } from './voicehost.ts';
@@ -80,16 +80,22 @@ export function nativeUse(kind: Kind, nv: NativeVoiceConfig, voice = ''): { mode
 
 // ---------------------------------------------------------------- voice in the browser
 
+/** NAT-TINYTTS1: each Paradee voice is a file of its own, so there a voice is what a model is elsewhere. Heart is built in. */
+const tiny = (b: Browser) => (b.tts === 'paradee' ? b.ttsVoice || 'heart' : '');
 /** 'auto' is the browser's own choice: which models that can be depends on the language only. */
-const browserId = (kind: Kind, b: Browser) => (kind === 'tts' ? b.tts : b.asr === 'auto' ? `auto-${b.language === 'en' || !b.language ? 'en' : 'other'}` : b.asr);
+const browserId = (kind: Kind, b: Browser) => (kind === 'tts' ? (tiny(b) ? `paradee:${tiny(b)}` : b.tts) : b.asr === 'auto' ? `auto-${b.language === 'en' || !b.language ? 'en' : 'other'}` : b.asr);
 function browserModel(kind: Kind, b: Browser): swap.Model {
   const id = browserId(kind, b);
+  const voice = kind === 'tts' && tiny(b);
+  if (voice) return { id, label: `Paradee · ${(PARADEE_VOICES as Record<string, { label: string }>)[voice]?.label ?? voice}`, data: { tts: b.tts, ttsVoice: voice } };
   if (kind === 'tts') return { id, label: label('tts', id), data: { tts: b.tts, ttsVoice: b.ttsVoice } };
   return { id, label: b.asr === 'auto' ? `Automatic (${(WHISPER_LANGUAGES as Record<string, string>)[b.language] ?? 'English'})` : label('asr', id), data: { asr: b.asr, language: b.language } };
 }
 const browserFiles = (kind: Kind, b: Browser, device = b.device) =>
   voiceModels.choiceFiles({ asr: kind === 'asr' ? b.asr || DEFAULT_ASR : '', tts: kind === 'tts' ? b.tts : '', device, language: b.language }).filter((f) => voiceModels.REVISIONS[f.repo]);
 function browserOps(kind: Kind, b: Browser, applied: () => void): { want: swap.Model; ops: swap.Ops } {
+  const voice = kind === 'tts' && tiny(b);
+  if (voice) return { want: browserModel(kind, b), ops: { ready: () => voiceModels.isParadeeVoiceReady(voice), fetch: (onBytes, alive) => voiceModels.downloadParadeeVoice(voice, onBytes, alive), applied } };
   const files = browserFiles(kind, b);
   const kokoro = kind === 'tts' && b.tts === 'kokoro';
   return {
@@ -102,6 +108,8 @@ function browserOps(kind: Kind, b: Browser, applied: () => void): { want: swap.M
     },
   };
 }
+/** What speaks while a Paradee voice is still to come and the model before can't: it is part of Kriya. */
+const heart = (b: Browser) => browserModel('tts', { ...b, ttsVoice: 'heart' });
 /** Voice in the browser was saved. True: some of it is still to come (then `changed` is called when it is). */
 export function browserSaved(b: Browser, old: Browser | null, applied: () => void) {
   for (const kind of KINDS) {
@@ -110,8 +118,8 @@ export function browserSaved(b: Browser, old: Browser | null, applied: () => voi
     const { want, ops } = browserOps(kind, b, applied);
     // The old one, if a browser can still get it here (one device's files are enough).
     const own = (d: string) => browserFiles(kind, old!, d).filter((f) => f.repo !== VAD_MODEL.repo);
-    const usable = old && ['webgpu', 'wasm'].some((d) => own(d).length > 0 && voiceModels.filesHere(own(d)));
-    swap.settle(key, want, usable ? browserModel(kind, old) : null, ops);
+    const usable = old && (kind === 'tts' && tiny(old) ? voiceModels.isParadeeVoiceReady(tiny(old)) : ['webgpu', 'wasm'].some((d) => own(d).length > 0 && voiceModels.filesHere(own(d))));
+    swap.settle(key, want, usable ? browserModel(kind, old) : kind === 'tts' && tiny(b) ? heart(b) : null, ops);
   }
 }
 /** The settings the browsers get: the saved ones, with the models before while the new ones are on their way. */
@@ -126,7 +134,7 @@ export function browserUse<B extends Browser>(b: B): B {
 
 // ---------------------------------------------------------------- both
 
-/** At start: go on with what a restart interrupted. */
+/** At start: go on with what a restart interrupted, and get a chosen Paradee voice that isn't here. */
 export function resume(nv: NativeVoiceConfig | null, b: Browser | null, applied: () => void) {
   for (const kind of KINDS) {
     if (swap.pending(`voice.${kind}`)) {
@@ -138,6 +146,10 @@ export function resume(nv: NativeVoiceConfig | null, b: Browser | null, applied:
       const o = b && browserOps(kind, b, applied);
       if (o) swap.resume(`browser.${kind}`, o.want.id, o.ops);
       else swap.cancel(`browser.${kind}`);
+    } else if (b && kind === 'tts' && tiny(b) && !voiceModels.isParadeeVoiceReady(tiny(b))) {
+      // Settings from a backup, or a cleared folder: the voice's file isn't here (any more).
+      const o = browserOps(kind, b, applied);
+      swap.settle(`browser.${kind}`, o.want, heart(b), o.ops);
     }
   }
 }

@@ -8,7 +8,6 @@ import { ASR_CHOICES, ASR_MODELS, asrOffered, BASE_ASR, betterAsr, calibrateMicD
 import { meter, micMinDb, setMicMinDb } from './miclevel.js';
 import { tabs } from './kit/kit.js';
 import { patch } from './kit/live.js';
-import { panelCall } from './one/core.js';
 
 const TIERS = [
   ['light', 'Light'],
@@ -49,10 +48,7 @@ let lastTab = 'asr';
 export function browserPanel({ S, h, flat = false }) {
   const cur = { ...(S.voice.browser ?? {}) };
   let ram = savedRam();
-  let pvStatus = { ...(S.voice.mirror?.paradeeVoices ?? {}) };
-  const pvBusy = new Set();
-  let pvMsg = '';
-  let pvMsgKind = '';
+  const pvStatus = S.voice.mirror?.paradeeVoices ?? {};
   const pvReady = (id) => id === 'heart' || !!pvStatus[id]?.ready;
   const mbText = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   const $root = h('div', { class: `bv${flat ? '' : ' bv-tabs'}` });
@@ -117,7 +113,7 @@ export function browserPanel({ S, h, flat = false }) {
       return h(
         'label',
         { class: `choice vcard${gpuOnly ? ' warn' : ''}`, 'data-model': id, 'data-key': `${kind}-${id}` },
-        h('input', { type: 'radio', name: `bv-${kind}`, value: id, checked: cur[key] === id, onchange: () => ((cur[key] = id), id === 'paradee' && !pvReady(cur.ttsVoice) && (cur.ttsVoice = 'heart'), draw()) }),
+        h('input', { type: 'radio', name: `bv-${kind}`, value: id, checked: cur[key] === id, onchange: () => ((cur[key] = id), id === 'paradee' && !PARADEE_VOICES[cur.ttsVoice] && (cur.ttsVoice = 'heart'), draw()) }),
         h(
           'span',
           {},
@@ -175,79 +171,23 @@ export function browserPanel({ S, h, flat = false }) {
       { 'aria-label': 'Where the models run', onchange: (e) => ((cur.device = e.target.value), draw()) },
       [['auto', `Automatic (${hw.device === 'webgpu' ? 'WebGPU here' : 'WASM here'})`], ['webgpu', 'WebGPU (the GPU)'], ['wasm', 'WASM (the CPU)']].map(([v, l]) => h('option', { value: v, selected: cur.device === v || undefined }, l)),
     );
-    async function downloadParadeeVoice(id) {
-      if (pvBusy.has(id) || pvReady(id)) return;
-      const keepId = cur.ttsVoice && pvReady(cur.ttsVoice) ? cur.ttsVoice : 'heart';
-      const keepLabel = PARADEE_VOICES[keepId]?.label ?? 'Heart';
-      const targetLabel = PARADEE_VOICES[id]?.label ?? id;
-      pvBusy.add(id);
-      pvMsg = `Downloading ${targetLabel}…`;
-      pvMsgKind = '';
-      draw();
-      try {
-        const r = await panelCall('/api/one/voice/paradee/download', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ voice: id }),
-        });
-        const data = await r.json().catch(() => ({}));
-        if (data?.paradeeVoices) pvStatus = { ...pvStatus, ...data.paradeeVoices };
-        if (!r.ok || !data?.ok) {
-          cur.ttsVoice = keepId;
-          pvMsg = `${targetLabel}: ${data?.error || 'not available to download right now.'} Keeping ${keepLabel}.`;
-          pvMsgKind = 'warn-text';
-        } else {
-          cur.ttsVoice = id;
-          pvMsg = `${targetLabel} is ready and selected.`;
-          pvMsgKind = '';
-        }
-      } catch {
-        cur.ttsVoice = keepId;
-        pvMsg = `${targetLabel}: could not reach Kriya to download this voice. Keeping ${keepLabel}.`;
-        pvMsgKind = 'warn-text';
-      } finally {
-        pvBusy.delete(id);
-        draw();
-      }
-    }
-
-    const activeParadee = cur.ttsVoice && pvReady(cur.ttsVoice) ? cur.ttsVoice : 'heart';
+    // Each voice is a small file of its own: a chosen one that isn't here is fetched on Save, with the same line as any
+    // other model (modelstate.js); the voice in use stays until it is ready.
     const $paradeeVoices = cur.tts === 'paradee'
       ? h(
           'fieldset',
           { class: 'pv-voices', 'data-key': 'bv-paradee-voices' },
-          h('legend', {}, 'Paradee voices (Heart is built in; others download from Kriya One’s release)'),
+          h('legend', {}, 'Voice (Heart is built in; another one downloads once, when you save)'),
           ...Object.values(PARADEE_VOICES).map((v) => {
             const ready = pvReady(v.id);
-            const busy = pvBusy.has(v.id);
-            const sz = pvStatus[v.id]?.bytes ?? v.downloadBytes;
-            if (ready) {
-              return h(
-                'div',
-                { class: 'pv-row', 'data-paradee-voice': v.id, 'data-ready': 'true' },
-                h(
-                  'label',
-                  {},
-                  h('input', { type: 'radio', name: 'bv-paradee-voice', value: v.id, checked: activeParadee === v.id, onchange: () => ((cur.ttsVoice = v.id), (pvMsg = ''), draw()) }),
-                  h('span', {}, v.label),
-                ),
-                h('span', { class: 'pv-meta' }, h('span', { class: 'pill ok' }, v.bundled ? 'Ready · built in' : 'Ready')),
-              );
-            }
             return h(
-              'div',
-              { class: 'pv-row pv-locked', 'data-paradee-voice': v.id, 'data-ready': 'false' },
+              'label',
+              { class: 'pv-row', 'data-paradee-voice': v.id, 'data-ready': String(ready), 'data-key': `pv-${v.id}` },
+              h('input', { type: 'radio', name: 'bv-paradee-voice', value: v.id, checked: (cur.ttsVoice || 'heart') === v.id, onchange: () => ((cur.ttsVoice = v.id), draw()) }),
               h('span', { class: 'pv-name' }, v.label),
-              h(
-                'span',
-                { class: 'pv-meta' },
-                h('span', { class: 'small muted' }, `${mbText(sz)} download`),
-                h('button', { type: 'button', class: 'small-btn', name: `paradee-dl-${v.id}`, disabled: busy || undefined, onclick: () => void downloadParadeeVoice(v.id) }, busy ? 'Downloading…' : `Download (${mbText(sz)})`),
-              ),
+              h('span', { class: 'pv-meta' }, ready ? h('span', { class: 'pill ok' }, v.bundled ? 'Built in' : 'Ready') : h('span', { class: 'small muted' }, `${mbText(pvStatus[v.id]?.bytes ?? v.downloadBytes)} download`)),
             );
           }),
-          pvMsg ? h('p', { class: `small ${pvMsgKind || 'muted'}`, 'data-key': 'paradee-dl-msg', role: 'status' }, pvMsg) : null,
           cur.language && cur.language !== 'en' ? h('p', { class: 'small muted', 'data-key': 'paradee-lang-note' }, 'Paradee speaks English only. Your selected language keeps its current voice.') : null,
         )
       : null;

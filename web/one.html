@@ -175,10 +175,8 @@
   .vgroup { display: grid; gap: 8px; }
   .pv-voices { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
   .pv-voices legend { font-size: 13px; font-weight: 600; color: var(--ts-text); margin-bottom: 4px; }
-  .pv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); }
-  .pv-row.pv-locked { opacity: .88; background: var(--ts-bg); }
-  .pv-row label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; cursor: pointer; flex: 1; min-width: 180px; }
-  .pv-row.pv-locked .pv-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; color: var(--ts-text-muted); }
+  .pv-row { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; font-weight: 400; cursor: pointer; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); }
+  .pv-row .pv-name { flex: 1; min-width: 0; }
   .pv-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .bv { display: grid; gap: 10px; padding: 4px 0 4px 12px; border-left: 3px solid var(--ts-border); }
   .bvwrap { display: grid; gap: 8px; }

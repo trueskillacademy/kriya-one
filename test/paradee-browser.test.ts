@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { PARADEE_VOICE_FILES } from '../server/voicemodels.ts';
 import { freePort, tmpDir } from './harness.ts';
 
 // NAT-TINYTTS1: Paradee (Heart v3 bundled offline + 9 optional voices downloaded from our own release via
@@ -28,13 +29,15 @@ const CLAUDE_DIR = path.join(ROOT, 'claude');
 fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 
-let relMode: '404' | 'wrong-hash' | 'ok' = '404';
+let relMode: '404' | 'pause' | 'ok' = '404';
 const relServer = http.createServer((req, res) => {
   const name = path.basename(decodeURIComponent(req.url ?? ''));
   if (relMode === '404') return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found');
-  if (relMode === 'wrong-hash') {
-    const bad = Buffer.alloc(1024, 0xaa);
-    return void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(bad.length) }).end(bad);
+  if (relMode === 'pause') {
+    // A third of Wren, then nothing until the page has said so.
+    const size = PARADEE_VOICE_FILES.wren!.gzBytes;
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(size) });
+    return void res.write(Buffer.alloc(Math.floor(size / 3), 1));
   }
   const fp = ASSETS_DIR ? path.join(ASSETS_DIR, name) : '';
   if (!fp || !fs.existsSync(fp)) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found');
@@ -129,104 +132,99 @@ async function signedIn(o: { dark?: boolean; phone?: boolean } = {}): Promise<Pa
   return p;
 }
 
-test('Settings → Voice → Speech: Paradee Heart v3 offline, 9 optional voices gated, 404/bad-hash keep Heart, real download + synthesis', { skip }, async () => {
+const speechTab = async (p: Page) => {
+  await p.goto('about:blank');
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
+  await p.waitForSelector('[data-setting=voice]');
+  await p.locator('[data-setting=voice] [role="tab"]', { hasText: /^Speech$/ }).click();
+};
+const status = (p: Page) => p.locator('[data-model-key="browser.tts"]:visible').first();
+const says = async (p: Page, re: RegExp) => {
+  await p.waitForFunction((src) => [...document.querySelectorAll<HTMLElement>('[data-model-key="browser.tts"]')].some((e) => e.offsetParent && new RegExp(src, 's').test(e.innerText)), re.source, { timeout: 15_000 });
+  return status(p).innerText();
+};
+const inUse = (p: Page) => p.evaluate(async () => (await (await fetch('/api/voice/status')).json()).browser?.ttsVoice as string);
+const speak = (p: Page, voice: string) =>
+  p.evaluate(async (voice) => {
+    const bv = await import('/ui/browservoice.js' as string);
+    bv.configure({ engine: 'browser', browser: { asr: 'moonshine-base', tts: 'paradee', ttsVoice: voice, device: 'wasm', language: 'en' }, revisions: {}, upstream: {}, mirror: true });
+    const r = await bv.synth('Hello from Kriya One. Your meeting is at 10:30 AM.', { model: 'paradee', voice });
+    return { len: r.audio.length as number, rate: r.rate as number, finite: (r.audio as Float32Array).every((x) => Number.isFinite(x)) };
+  }, voice);
+const spoken = (r: { len: number; rate: number; finite: boolean }, who: string) => {
+  assert.equal(r.rate, 24000);
+  assert.ok(r.len > 24000, `${who}: ${r.len} samples`);
+  assert.equal(r.finite, true);
+};
+async function shots(p: Page, name: string) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  for (const [w, width] of [['desktop', 1280], ['phone', 390]] as const)
+    for (const theme of ['light', 'dark'] as const) {
+      await p.setViewportSize({ width, height: 900 });
+      await p.emulateMedia({ colorScheme: theme });
+      await p.locator('[data-paradee-voice="wren"]').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await p.waitForTimeout(250);
+      await p.screenshot({ path: path.join(SHOTS, `${name}-${w}-${theme}.png`), fullPage: true });
+    }
+  await p.setViewportSize({ width: 1280, height: 900 });
+}
+
+test('Settings → Voice → Speech: Heart is built in; another tiny voice downloads on Save with the same line as every model', { skip }, async () => {
   const page = await signedIn();
-  await page.goto(`${BASE}/setup#settings/voice/voice`);
-  await page.waitForSelector('[data-setting=voice]');
-  await page.locator('[data-setting=voice] [role="tab"]', { hasText: /^Speech$/ }).click();
+  await speechTab(page);
+  assert.equal(await page.locator('label[data-key="tts-supertonic-3"] input[type="radio"]').isChecked(), true, 'the default stays Supertonic 3');
+  const card = page.locator('label[data-key="tts-paradee"]');
+  assert.match((await card.textContent()) ?? '', /Built in · works offline now/);
+  await card.click();
+  const radio = (id: string) => page.locator(`[data-paradee-voice="${id}"] input[type="radio"]`);
+  await radio('heart').waitFor();
+  assert.equal(await radio('heart').isChecked(), true);
+  assert.equal(await page.locator('[data-paradee-voice][data-ready="false"] input[type="radio"]').count(), 9, 'all can be chosen');
+  assert.match((await page.locator('[data-paradee-voice="wren"]').textContent()) ?? '', /4\.5 MB download/);
+  assert.equal(await page.locator('[data-paradee-voice] button').count(), 0, 'one way to get a voice: choose it and save');
 
-  // Default stays Supertonic 3.
-  const superChecked = await page.locator('label[data-key="tts-supertonic-3"] input[type="radio"]').isChecked();
-  assert.equal(superChecked, true, 'default TTS remains Supertonic 3');
+  const save = page.locator('[data-setting=voice] form button[type=submit], form:has([data-key="tts-paradee"]) button[type=submit]').first();
+  await save.click();
+  await page.waitForFunction(async () => (await (await fetch('/api/voice/status')).json()).browser?.tts === 'paradee');
+  assert.equal(await inUse(page), 'heart');
 
-  // Paradee card is visible with offline badge.
-  const paradeeCard = page.locator('label[data-key="tts-paradee"]');
-  await paradeeCard.waitFor({ state: 'visible' });
-  assert.match((await paradeeCard.textContent()) ?? '', /Built in · works offline now/);
-  await paradeeCard.click();
+  // Choose with the keyboard, save: downloading with its MB, the voice before stays in use; a reloaded page says the same.
+  relMode = 'pause';
+  await radio('heart').focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await radio('wren').isChecked(), true);
+  await save.click();
+  assert.match(await says(page, /Saved · downloading Paradee · Wren.*1\.\d \/ \d\.\d MB/), /Heart.*stays in use until it is ready/s);
+  assert.equal(await inUse(page), 'heart');
+  await shots(page, 'tiny-downloading');
+  await speechTab(page);
+  await says(page, /Saved · downloading Paradee · Wren/);
 
-  // Heart is ready & selected; all 9 optional voices are locked (no radio) and show download size.
-  const heartRow = page.locator('[data-paradee-voice="heart"]');
-  await heartRow.waitFor({ state: 'visible' });
-  assert.equal(await heartRow.getAttribute('data-ready'), 'true');
-  assert.equal(await heartRow.locator('input[type="radio"]').isChecked(), true);
-  assert.equal(await page.locator('[data-paradee-voice][data-ready="false"]').count(), 9);
-  assert.equal(await page.locator('[data-paradee-voice][data-ready="false"] input[type="radio"]').count(), 0);
-  const wrenBtn = page.locator('button[name="paradee-dl-wren"]');
-  assert.match((await wrenBtn.textContent()) ?? '', /4\.5 MB/);
-
-  // 404 from release server: plain message, keeps Heart, Wren stays locked.
+  // Another choice stops it; then one that fails: plain words, Heart stays, Try again.
   relMode = '404';
-  await wrenBtn.click();
-  const msg = page.locator('[data-key="paradee-dl-msg"]');
-  await msg.waitFor({ state: 'visible' });
-  await page.waitForFunction(() => /Keeping Heart/.test(document.querySelector('[data-key="paradee-dl-msg"]')?.textContent ?? ''));
-  assert.match((await msg.textContent()) ?? '', /not available to download yet.*Keeping Heart/i);
-  assert.equal(await page.locator('[data-paradee-voice="wren"]').getAttribute('data-ready'), 'false');
-  assert.equal(await heartRow.locator('input[type="radio"]').isChecked(), true);
+  await radio('everly').check();
+  await save.click();
+  const failed = await says(page, /Paradee · Everly.*couldn’t be downloaded/);
+  assert.match(failed, /not available to download yet.*Heart.*stays in use/s);
+  assert.equal(await inUse(page), 'heart');
+  await shots(page, 'tiny-failed');
+  spoken(await speak(page, 'heart'), 'Heart');
 
-  if (SHOTS) {
-    fs.mkdirSync(SHOTS, { recursive: true });
-    await page.screenshot({ path: path.join(SHOTS, 'paradee-desktop-light.png'), fullPage: true });
-  }
-
-  // Wrong hash from release server: plain message, keeps Heart, Everly stays locked.
-  relMode = 'wrong-hash';
-  await page.locator('button[name="paradee-dl-everly"]').click();
-  await page.waitForFunction(() => /Everly/.test(document.querySelector('[data-key="paradee-dl-msg"]')?.textContent ?? '') && /Keeping Heart/.test(document.querySelector('[data-key="paradee-dl-msg"]')?.textContent ?? ''));
-  assert.equal(await page.locator('[data-paradee-voice="everly"]').getAttribute('data-ready'), 'false');
-  assert.equal(await heartRow.locator('input[type="radio"]').isChecked(), true);
-
-  // Real Heart v3 synthesis in the browser Web Worker (100% offline, zero external URLs).
-  const heartSynth = await page.evaluate(async () => {
-    const bv = await import('/ui/browservoice.js');
-    bv.configure({ engine: 'browser', browser: { asr: 'moonshine-base', tts: 'paradee', ttsVoice: 'heart', device: 'wasm', language: 'en' }, revisions: {}, upstream: {}, mirror: true });
-    const r = await bv.synth('Hello from Kriya One. Your meeting is at 10:30 AM.', { model: 'paradee', voice: 'heart' });
-    let finite = true;
-    for (let i = 0; i < r.audio.length; i++) if (!Number.isFinite(r.audio[i])) finite = false;
-    return { len: r.audio.length, rate: r.rate, finite };
-  });
-  assert.equal(heartSynth.rate, 24000);
-  assert.ok(heartSynth.len > 24000, `Heart synthesized ${heartSynth.len} samples`);
-  assert.equal(heartSynth.finite, true);
-
-  // If real release assets directory is provided, test real download + synthesis of Wren.
-  if (ASSETS_DIR && fs.existsSync(path.join(ASSETS_DIR, 'default-9a48ecf2.pdn.gz'))) {
+  // The real voice files, when their folder is given: Try again, spoken, and back to the default.
+  if (ASSETS_DIR && fs.existsSync(path.join(ASSETS_DIR, PARADEE_VOICE_FILES.everly!.file))) {
     relMode = 'ok';
-    await page.locator('button[name="paradee-dl-wren"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-paradee-voice="wren"]')?.getAttribute('data-ready') === 'true');
-    assert.equal(await page.locator('[data-paradee-voice="wren"] input[type="radio"]').isChecked(), true);
-
-    const wrenSynth = await page.evaluate(async () => {
-      const bv = await import('/ui/browservoice.js');
-      const r = await bv.synth('Hello from Kriya One. Your meeting is at 10:30 AM.', { model: 'paradee', voice: 'wren' });
-      let finite = true;
-      for (let i = 0; i < r.audio.length; i++) if (!Number.isFinite(r.audio[i])) finite = false;
-      return { len: r.audio.length, rate: r.rate, finite };
-    });
-    assert.equal(wrenSynth.rate, 24000);
-    assert.ok(wrenSynth.len > 24000, `Wren synthesized ${wrenSynth.len} samples`);
-    assert.equal(wrenSynth.finite, true);
+    await status(page).getByRole('button', { name: 'Try again' }).click();
+    await says(page, /Ready: Paradee · Everly.*in use now/);
+    assert.equal(await inUse(page), 'everly');
+    spoken(await speak(page, 'everly'), 'Everly');
+    await speechTab(page);
+    assert.equal(await page.locator('[data-paradee-voice="everly"]').getAttribute('data-ready'), 'true');
+    await shots(page, 'tiny-ready');
   }
-
-  // Dark desktop + phone width screenshots & smoke check.
-  if (SHOTS) {
-    const darkPage = await signedIn({ dark: true });
-    await darkPage.goto(`${BASE}/setup#settings/voice/voice`);
-    await darkPage.waitForSelector('[data-setting=voice]');
-    await darkPage.locator('[data-setting=voice] [role="tab"]', { hasText: /^Speech$/ }).click();
-    await darkPage.locator('label[data-key="tts-paradee"]').click();
-    await darkPage.locator('[data-paradee-voice="heart"]').waitFor({ state: 'visible' });
-    await darkPage.screenshot({ path: path.join(SHOTS, 'paradee-desktop-dark.png'), fullPage: true });
-
-    const phonePage = await signedIn({ phone: true });
-    await phonePage.goto(`${BASE}/setup#settings/voice/voice`);
-    await phonePage.waitForSelector('[data-setting=voice]');
-    await phonePage.locator('[data-setting=voice] [role="tab"]', { hasText: /^Speech$/ }).click();
-    await phonePage.locator('label[data-key="tts-paradee"]').click();
-    await phonePage.locator('[data-paradee-voice="heart"]').waitFor({ state: 'visible' });
-    await phonePage.screenshot({ path: path.join(SHOTS, 'paradee-phone-light.png'), fullPage: true });
-  }
-
+  await radio('heart').check();
+  await save.click();
+  await page.waitForFunction(() => ![...document.querySelectorAll<HTMLElement>('[data-model-key="browser.tts"]')].some((e) => e.offsetParent && /downloading|couldn/.test(e.innerText)));
+  assert.equal(await inUse(page), 'heart');
   assert.deepEqual(errors, [], `browser errors: ${errors.join('; ')}`);
 });

@@ -21,6 +21,10 @@ import {
   setRoot,
 } from '../server/voicemodels.ts';
 
+import { downloads } from '../server/downloads.ts';
+import * as modelSwap from '../server/modelswap.ts';
+import * as voiceSwap from '../server/voiceswap.ts';
+
 const REPO = path.resolve(import.meta.dirname, '..');
 const PARADEE_DIR = path.join(REPO, 'web', 'vendor', 'paradee');
 
@@ -82,7 +86,7 @@ test('bundled Paradee Heart v3: all files match VERSIONS.json SHA-256, no eSpeak
 
 let server: http.Server;
 let baseUrl = '';
-let mode: 'ok' | '404' | 'wrong-hash' | 'cutoff' = 'ok';
+let mode: 'ok' | '404' | 'wrong-hash' | 'cutoff' | 'slow' = 'ok';
 let tmpRoot = '';
 let prevRoot = '';
 let prevBase: string | undefined;
@@ -125,6 +129,12 @@ before(async () => {
       setTimeout(() => req.socket.destroy(), 15);
       return;
     }
+    if (mode === 'slow') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(TEST_GZ.length) });
+      let at = 0;
+      const t = setInterval(() => (at < TEST_GZ.length - 1 && !res.destroyed ? res.write(TEST_GZ.subarray(at, ++at)) : clearInterval(t)), 20);
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(TEST_GZ.length) }).end(TEST_GZ);
   });
 
@@ -143,17 +153,17 @@ after(async () => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-function mockRoute(method: string, urlPath: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+function mockRoute(method: string, urlPath: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let status = 200;
-    let headers: Record<string, string> = {};
-    const req = { method } as http.IncomingMessage;
+    let sent: Record<string, string> = {};
+    const req = { method, headers } as unknown as http.IncomingMessage;
     const res = new (class extends Writable {
       headersSent = false;
       writeHead(s: number, h: Record<string, string> = {}) {
         status = s;
-        headers = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), String(v)]));
+        sent = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), String(v)]));
         this.headersSent = true;
         return this;
       }
@@ -162,7 +172,7 @@ function mockRoute(method: string, urlPath: string): Promise<{ status: number; h
         cb();
       }
     })();
-    res.on('finish', () => resolve({ status, headers, body: Buffer.concat(chunks) }));
+    res.on('finish', () => resolve({ status, headers: sent, body: Buffer.concat(chunks) }));
     res.on('error', reject);
     void route(req, res as unknown as http.ServerResponse, urlPath).catch(reject);
   });
@@ -211,10 +221,9 @@ test('download against local test server: cut-off stream is rejected and removed
 
 test('download against local test server: valid file verifies both SHA-256 hashes, saves in data folder, and serves decompressed bytes', async () => {
   mode = 'ok';
-  const res = await downloadParadeeVoice(TEST_VOICE_ID);
-  assert.equal(res.ok, true);
-  assert.equal(res.ready, true);
-  assert.equal(res.bytes, TEST_GZ.length);
+  const seen: number[] = [];
+  await downloadParadeeVoice(TEST_VOICE_ID, (done, total) => (assert.equal(total, TEST_GZ.length), seen.push(done)));
+  assert.equal(seen.at(-1), TEST_GZ.length, 'the bytes are told as they come');
   assert.equal(isParadeeVoiceReady(TEST_VOICE_ID), true);
   assert.equal(paradeeVoicesView()[TEST_VOICE_ID].ready, true);
   assert.ok(paradeeVoicePath(TEST_VOICE_ID)?.startsWith(tmpRoot));
@@ -228,4 +237,68 @@ test('download against local test server: valid file verifies both SHA-256 hashe
   assert.equal(get.status, 200);
   assert.equal(get.headers['content-length'], String(TEST_RAW.length));
   assert.deepEqual(get.body, TEST_RAW);
+
+  // The address carries no version: asked about each time, sent again only when the file is another one.
+  assert.equal(get.headers['cache-control'], 'no-cache');
+  const same = await mockRoute('GET', `/voice-models/paradee/${TEST_VOICE_ID}`, { 'if-none-match': get.headers.etag! });
+  assert.equal(same.status, 304);
+});
+
+const chosen = (ttsVoice: string, tts = 'paradee') => ({ asr: 'auto', tts, ttsVoice, device: 'wasm', language: 'en' });
+const state = (key = 'browser.tts') => downloads.get(`model:${key}`);
+async function until(what: string, ok: () => unknown) {
+  for (let i = 0; i < 200; i++) {
+    if (ok()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+test('a chosen voice comes like any other model: Heart speaks meanwhile, a failure keeps it, Try again, then in use', async () => {
+  modelSwap._reset();
+  fs.rmSync(path.join(tmpRoot, 'paradee'), { recursive: true, force: true });
+  let applied = 0;
+  const heart = chosen('heart');
+  const mine = chosen(TEST_VOICE_ID);
+  mode = '404';
+  voiceSwap.browserSaved(mine, heart, () => applied++);
+  assert.equal(voiceSwap.browserUse(mine).ttsVoice, 'heart', 'the voice before speaks while the new one is on its way');
+  await until('the failure', () => state()?.state === 'failed');
+  assert.match(state()!.error!.title, /not available to download yet/);
+  assert.match(state()!.change!.using!, /Heart/);
+  assert.equal(voiceSwap.browserUse(mine).ttsVoice, 'heart');
+  mode = 'ok';
+  assert.equal(modelSwap.retry('browser.tts'), true);
+  await until('ready', () => state()?.state === 'done');
+  assert.equal(voiceSwap.browserUse(mine).ttsVoice, TEST_VOICE_ID);
+  assert.equal(applied, 1);
+  // Back to Heart: built in, nothing to wait for.
+  voiceSwap.browserSaved(heart, mine, () => {});
+  assert.equal(modelSwap.pending('browser.tts'), null);
+});
+
+test('from a model no browser can get here, and after a restore without the file: Heart speaks until the voice is there', async () => {
+  modelSwap._reset();
+  fs.rmSync(path.join(tmpRoot, 'paradee'), { recursive: true, force: true });
+  mode = '404';
+  const mine = chosen(TEST_VOICE_ID);
+  voiceSwap.browserSaved(mine, chosen('', 'kitten-nano'), () => {});
+  assert.deepEqual([voiceSwap.browserUse(mine).tts, voiceSwap.browserUse(mine).ttsVoice], ['paradee', 'heart']);
+  modelSwap._reset(); // a new computer: the settings came back from a backup, the voice's file did not
+  voiceSwap.resume(null, mine, () => {});
+  assert.equal(voiceSwap.browserUse(mine).ttsVoice, 'heart');
+  await until('the failure', () => state()?.state === 'failed');
+});
+
+test('another voice chosen during a download: the first one stops, nothing of it is left', async () => {
+  modelSwap._reset();
+  mode = 'slow';
+  const mine = chosen(TEST_VOICE_ID);
+  voiceSwap.browserSaved(mine, chosen('heart'), () => {});
+  await until('some bytes', () => (state()?.bytesDone ?? 0) > 0);
+  voiceSwap.browserSaved(chosen('heart'), mine, () => {});
+  assert.equal(modelSwap.pending('browser.tts'), null);
+  await until('the part file to go', () => fs.readdirSync(path.join(tmpRoot, 'paradee')).length === 0);
+  assert.equal(isParadeeVoiceReady(TEST_VOICE_ID), false);
+  modelSwap._reset();
 });
