@@ -75,7 +75,7 @@ test('checked update: the new binary is in place, the old one kept as .prev, don
   assert.equal(r.status, 0, r.out);
   assert.equal(r.bin, binary);
   assert.equal(r.prev, r.old);
-  assert.deepEqual(r.calls, ['0.4.14 version', '0.4.14 install-service', '0.4.14 status']);
+  assert.deepEqual(r.calls, ['0.4.14 version', '0.4.12 version', '0.4.14 install-service', '0.4.14 status'], 'the old one says its version for update.json (HOST-UPD1)');
   assert.deepEqual(checks.map((c) => c.method), ['GET', 'GET']);
   assert.match(r.out, /checksum OK/);
   assert.match(r.out, /rejoined with 0\.4\.14/);

@@ -22,6 +22,12 @@
 # is left alone and this Kriya gets a folder and service of its own: ~/.kriya-host-<host>-<port>, as kriya-host join
 # names it. And a Kriya One that serves no Kriya Host downloads of its own (the native installs) gets the official
 # binary from the Kriya portal (<portal>/host/<v>/), refused unless its SHA-256 is the one in the portal's SHA256SUMS.
+# HOST-UPD1 (0.5.9): an update that is cut off (sleep, lost network, a service that doesn't start, a kill, a restart of
+# the computer) always ends finished or rolled back, and Kriya One hears which. From the swap until the verdict
+# <folder>/update.json says what is under way: this script goes back by itself on any failure, and when it is killed the
+# Kriya Host it installed takes over (host/updateguard.go). A report that can't be sent waits for the network, then for
+# the next connect. All of it is one { } block: a script that arrives only in part runs nothing.
+{
 set -eu
 url="__KRIYA_URL__"
 # Filled in by Kriya One when it serves this script: the Kriya portal and its own version (the Kriya Host to fetch).
@@ -65,14 +71,44 @@ die() {
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 URL_RE='^https?://[^[:space:]'"'"'"`;|&$<>]+$'
 [ -z "$token" ] || matches "$token" '^[0-9a-f]{32}$' || { echo "kriya-host install: --check-token is 32 hex characters" >&2; exit 2; }
-# Kriya One is told why an update failed (the machine's row shows it), then this ends.
+# Kriya One is told why an update failed (the machine's row shows it), then this ends. Without a connection the reason
+# is kept in update.json and sent again until it arrives (at most KRIYA_UPDATE_REPORT_S, 25 min; then Kriya Host sends
+# it when it connects, or Kriya One reads it from this job).
+poll=${KRIYA_UPDATE_POLL_S:-5}
+journal="" from="" swapped=""
+clean() { printf '%s' "$1" | tr -d '"\134' | tr '\n\t' '  ' | tr -d '\000-\037' | cut -c1-300; }
+note_state() { # note_state STATE [REASON]
+  [ -n "$journal" ] || return 0
+  printf '{"state":"%s","from":"%s","to":"%s","token":"%s","pid":%s,"reason":"%s"}\n' "$1" "$from" "$version" "$token" "$$" "$(clean "${2:-}")" >"$journal.tmp" && chmod 600 "$journal.tmp" && mv -f "$journal.tmp" "$journal"
+}
 fail_update() {
-  echo "kriya-host update: $1" >&2
-  if [ -n "$token" ]; then
-    why=$(printf '%s' "$1" | tr -d '"\134' | tr '\n' ' ' | cut -c1-300)
-    curl -fsS --max-time 20 -X POST -H 'content-type: application/json' --data "{\"failed\":\"$why\"}" "$url/host/update-check/$token" >/dev/null 2>&1 || true
-  fi
+  swapped=""
+  echo "kriya-host update: $1" >&2 || true
+  [ -n "$token" ] || { [ -z "$journal" ] || rm -f "$journal"; exit 1; }
+  note_state failed "$1" || true
+  tried=0
+  while :; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 20 -X POST -H 'content-type: application/json' --data "{\"failed\":\"$(clean "$1")\"}" "$url/host/update-check/$token" 2>/dev/null) || true
+    case "$code" in
+      '' | 000 | 5??) ;;
+      *) [ -z "$journal" ] || rm -f "$journal"; exit 1 ;;
+    esac
+    [ "$tried" -lt "${KRIYA_UPDATE_REPORT_S:-1500}" ] || break
+    [ "$tried" -gt 0 ] || echo "Kriya One can't be reached to say so: trying again until it can" >&2 || true
+    sleep "$poll"
+    tried=$((tried + poll))
+  done
   exit 1
+}
+# download URL FILE: a stalled or cut-off connection is tried again, never waited for forever.
+download() {
+  n=0
+  while :; do
+    ! curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time "${KRIYA_STALL_S:-60}" "$1" -o "$2" || return 0
+    n=$((n + 1))
+    [ "$n" -lt 4 ] || return 1
+    sleep "$poll"
+  done
 }
 if [ -n "$portal" ]; then
   matches "$portal" "$URL_RE" || fail_update "--portal is not an http(s) address"
@@ -164,10 +200,21 @@ fi
 dir="$khome/bin"
 mkdir -p "$dir"
 chmod 700 "$khome"
+if [ -z "$join" ]; then
+  journal="$khome/update.json"
+  # One update at a time (an update.json older than two hours is a leftover, whatever its pid is now).
+  if [ -f "$journal" ] && [ -n "$(find "$journal" -mmin -120 2>/dev/null)" ]; then
+    other=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$journal")
+    if [ -n "$other" ] && [ "$other" != "$$" ] && kill -0 "$other" 2>/dev/null; then
+      journal=""
+      fail_update "another update of this Kriya Host is running (process $other)"
+    fi
+  fi
+fi
 fetched=""
 if [ -z "$portal" ]; then
   echo "Downloading kriya-host for $os/$arch from $url"
-  if curl -fsSL "$url/host/bin/kriya-host-$os-$arch" -o "$dir/kriya-host.new" 2>/dev/null; then
+  if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 "$url/host/bin/kriya-host-$os-$arch" -o "$dir/kriya-host.new" 2>/dev/null; then
     chmod 755 "$dir/kriya-host.new"
     fetched=1
   else
@@ -193,7 +240,7 @@ fi
 if [ -z "$fetched" ]; then
   src="$portal/host/$version/kriya-host-$os-$arch"
   echo "Downloading kriya-host $version for $os/$arch from $src"
-  curl -fsSL "$src" -o "$dir/kriya-host.new" || { rm -f "$dir/kriya-host.new"; fail_update "the download of kriya-host $version from $src failed"; }
+  download "$src" "$dir/kriya-host.new" || { rm -f "$dir/kriya-host.new"; fail_update "the download of kriya-host $version from $src failed; nothing was changed"; }
   # Checked before it is ever run: the SHA-256 Kriya One read from the portal's SHA256SUMS.
   if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$dir/kriya-host.new" | cut -d' ' -f1); else got=$(shasum -a 256 "$dir/kriya-host.new" | cut -d' ' -f1); fi
   if [ "$got" != "$sha256" ]; then
@@ -208,8 +255,46 @@ if [ -z "$fetched" ]; then
     fail_update "the downloaded kriya-host says ${says:-nothing}, not $version; nothing was installed"
   fi
 fi
-# The running binary stays as kriya-host.prev (an update that doesn't come back is rolled back to it).
-[ -f "$dir/kriya-host" ] && cp -p "$dir/kriya-host" "$dir/kriya-host.prev"
+# The running binary stays as kriya-host.prev (an update that doesn't come back is rolled back to it). Copied beside it
+# first: half a copy never counts. After an update that was cut off, kriya-host may be one that never proved itself: then
+# the .prev that is there stays the one to go back to.
+unproven=""
+[ -z "$journal" ] || ! grep -Eq '"state":"(swapping|waiting|rolling-back)"' "$journal" 2>/dev/null || unproven=1
+if [ -f "$dir/kriya-host" ]; then
+  if [ -z "$unproven" ] || ! "$dir/kriya-host.prev" version >/dev/null 2>&1; then
+    { cp -p "$dir/kriya-host" "$dir/kriya-host.prev.tmp" && mv -f "$dir/kriya-host.prev.tmp" "$dir/kriya-host.prev"; } ||
+      { rm -f "$dir/kriya-host.prev.tmp" "$dir/kriya-host.new"; fail_update "the running Kriya Host could not be kept (is the disk full?): nothing was changed"; }
+  fi
+  [ -z "$journal" ] || from=$("$dir/kriya-host.prev" version 2>/dev/null | head -n 1 | tr -cd '0-9A-Za-z.+-') || from=""
+fi
+# start_service: install-service, tried again (on a Mac the old service can still be stopping when the new one starts).
+start_service() {
+  n=0
+  while :; do
+    # shellcheck disable=SC2086 # $replace: empty or one word
+    if "$dir/kriya-host" install-service $replace; then return 0; fi
+    n=$((n + 1))
+    [ "$n" -lt "${KRIYA_UPDATE_START_TRIES:-4}" ] || return 1
+    sleep "$poll"
+  done
+}
+# roll_back WHY: the previous Kriya Host again, and Kriya One told.
+roll_back() {
+  swapped=""
+  [ -f "$dir/kriya-host.prev" ] || fail_update "$1 (no previous Kriya Host to roll back to)"
+  note_state rolling-back "$1"
+  mv -f "$dir/kriya-host.prev" "$dir/kriya-host"
+  start_service || fail_update "$1; the previous Kriya Host is back, but its service did not start: run this on that computer: $dir/kriya-host start"
+  fail_update "$1; rolled back to the previous Kriya Host"
+}
+# Whatever ends this script between the swap and the verdict: back to the previous one.
+if [ -n "$journal" ]; then
+  trap '[ -z "$swapped" ] || roll_back "the update to kriya-host ${version:-} was interrupted"' EXIT
+  trap 'exit 1' HUP INT TERM
+  trap '' PIPE # the job that reads this output may be gone: the update still ends properly
+  note_state swapping || fail_update "$khome can't be written to: nothing was changed"
+  swapped=1
+fi
 mv -f "$dir/kriya-host.new" "$dir/kriya-host"
 bin="$dir/kriya-host"
 if [ -n "$join" ]; then
@@ -221,35 +306,44 @@ if [ -n "$join" ]; then
   "$bin" "$@"
 elif [ ! -f "$khome/config.json" ]; then
   echo "kriya-host: not joined yet: run this again with --join <code> (Kriya → Settings → Machines → Add machine)" >&2
+  swapped=""
+  [ -z "$journal" ] || rm -f "$journal"
   exit 1
 fi
-# shellcheck disable=SC2086 # $replace: empty or one word
-"$bin" install-service $replace
+if [ -n "$journal" ]; then
+  start_service || roll_back "the service did not start with kriya-host ${version:-(new)}"
+else
+  # shellcheck disable=SC2086 # $replace: empty or one word
+  "$bin" install-service $replace
+fi
 sleep 2
-"$bin" status
+"$bin" status || echo "kriya-host status failed (see above)" >&2
 if [ -n "$token" ]; then
-  # Health check: Kriya One answers 200 once this machine has rejoined with the new version.
-  poll=${KRIYA_UPDATE_POLL_S:-5}
-  waited=0
+  # Health check: Kriya One answers 200 once this machine has rejoined with the new version. Only the time in which Kriya
+  # One can be reached counts: without a network (a laptop that slept) the new Kriya Host can't have rejoined yet.
+  note_state waiting || true
+  waited=0 offline=0
   echo "Waiting up to $wait_s s for Kriya One to see this machine rejoin with $version"
   while :; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/host/update-check/$token" 2>/dev/null) || true
-    if [ "$code" = 200 ]; then
-      echo "Kriya One sees this machine: it rejoined with $version."
-      exit 0
-    fi
-    [ "$waited" -ge "$wait_s" ] && break
+    case "$code" in
+      200)
+        swapped=""
+        [ -z "$journal" ] || rm -f "$journal"
+        echo "Kriya One sees this machine: it rejoined with $version."
+        exit 0 ;;
+      '' | 000 | 5??) offline=$((offline + poll)) ;;
+      *) waited=$((waited + poll)) ;;
+    esac
+    [ "$waited" -le "$wait_s" ] || roll_back "kriya-host $version did not rejoin within $wait_s s"
+    [ "$offline" -le "${KRIYA_UPDATE_OFFLINE_S:-1800}" ] || roll_back "Kriya One could not be reached for $((offline / 60)) min after the update to kriya-host $version"
     sleep "$poll"
-    waited=$((waited + poll))
   done
-  if [ -f "$dir/kriya-host.prev" ]; then
-    mv -f "$dir/kriya-host.prev" "$bin"
-    # shellcheck disable=SC2086 # $replace: empty or one word
-    "$bin" install-service $replace || true
-    fail_update "kriya-host $version did not rejoin within $wait_s s; rolled back to the previous Kriya Host"
-  fi
-  fail_update "kriya-host $version did not rejoin within $wait_s s (no previous Kriya Host to roll back to)"
 fi
+swapped=""
+[ -z "$journal" ] || rm -f "$journal"
 if [ -n "$clicker" ]; then
   echo "Next: plug in the presenter and run: $bin clicker learn   (then press any of its buttons)"
 fi
+exit 0
+}

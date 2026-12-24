@@ -60,7 +60,8 @@ hu.configure({
   enabled: () => enabled,
   online: (id) => online.has(id),
   jobsOn: (id) => jobs.get(id) ?? 0,
-  call: async (id, op, args) => (calls.push({ id, op, args }), { ok: true }),
+  // jobstate (HOST-UPD1: how did the update's job end?) starts nothing and is not counted.
+  call: async (id, op, args) => (op === 'jobstate' ? { exists: true, running: true } : (calls.push({ id, op, args }), { ok: true })),
   notify: (text) => void inbox.push(text),
   now: () => clock,
   schedule: () => {}, // the test drives the ticks

@@ -672,10 +672,8 @@ func installService(replace bool) error {
 		if err := os.WriteFile(plistPath(), []byte(launchdPlist(exe)), 0o644); err != nil {
 			return err
 		}
-		dom := "gui/" + strconv.Itoa(os.Getuid())
-		run(10*time.Second, "", "launchctl", "bootout", dom+"/"+plistLabel())
-		if r := run(10*time.Second, "", "launchctl", "bootstrap", dom, plistPath()); r.Code != 0 {
-			return fmt.Errorf("launchctl bootstrap: %s", strings.TrimSpace(r.Stderr))
+		if err := launchdRestart("gui/"+strconv.Itoa(os.Getuid()), plistLabel(), plistPath(), func(a ...string) res { return run(20*time.Second, "", "launchctl", a...) }, time.Sleep); err != nil {
+			return err
 		}
 		fmt.Println("Installed and started the LaunchAgent " + plistLabel() + " for " + baseDir() + "; it starts again at login.")
 	case "windows":
@@ -684,6 +682,38 @@ func installService(replace bool) error {
 		return fallbackStart(exe, runtime.GOOS+" has no service support here")
 	}
 	return nil
+}
+
+// launchdRestart (HOST-UPD1): the LaunchAgent stopped, then loaded from its plist. launchctl bootout answers before
+// the old process is gone, and a bootstrap meanwhile fails ("5: Input/output error", "37: Operation already in
+// progress"): the agent was then unloaded and nothing started it again until the next login. So: wait until it is
+// gone, then try the bootstrap again a few times; one that is loaded after all is started.
+func launchdRestart(dom, label, plist string, launchctl func(...string) res, sleep func(time.Duration)) error {
+	target := dom + "/" + label
+	loaded := func() bool { return launchctl("print", target).Code == 0 }
+	if loaded() {
+		launchctl("bootout", target)
+		for i := 0; i < 30 && loaded(); i++ {
+			sleep(500 * time.Millisecond)
+		}
+	}
+	why := ""
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			sleep(time.Duration(i) * time.Second)
+		}
+		r := launchctl("bootstrap", dom, plist)
+		if r.Code == 0 {
+			return nil
+		}
+		why = strings.TrimSpace(r.Stderr)
+		if loaded() {
+			if r := launchctl("kickstart", "-k", target); r.Code == 0 {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("launchctl bootstrap: %s", why)
 }
 
 // stopService (kriya-host stop): stop it now; it stays installed (it starts again at the next login, or with start).

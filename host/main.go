@@ -542,6 +542,7 @@ func cmdRun() {
 	} else {
 		syncTmuxToken(c) // a tmux server that outlived this service gets the token too
 	}
+	updateGuardStart(c) // updateguard.go: an update that was cut off is finished or undone
 	go healLoop(c)
 	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
 	go reapLoop()    // HW-CAP (limits.go): reap stale finished worker scopes periodically
@@ -594,6 +595,8 @@ func session(c *Config) error {
 	if err := send(msg{T: "hello", Info: info(c), Caps: capabilities(c)}); err != nil {
 		return err
 	}
+	guard.connected.Store(true)
+	defer guard.connected.Store(false)
 	// The engines on this machine are checked again on every connect (engines.go); their caps go out when the check
 	// ends, and whenever a later check finds a change.
 	sendCaps := func() {
