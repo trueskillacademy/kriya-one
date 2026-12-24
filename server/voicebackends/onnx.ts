@@ -20,6 +20,9 @@ import type {
   VoiceTtsResult,
 } from '../voicehost.ts';
 
+/** voicedaemon/server.ts STOP_WAIT_MS (not imported: that module loads the daemon). */
+const STOP_WAIT_MS = 10_000;
+
 // Stage 2A Default Native Voice Backend: spawns server/voicedaemon/server.ts on bundled Node 24
 // with NODE_PATH pointing at ~/Kriya/engine/voice/v1.31.1/node_modules (v1.19.2 on Intel Macs) and per-launch KRIYA_VOICE_TOKEN.
 
@@ -248,7 +251,7 @@ export class OnnxVoiceBackend implements VoiceBackend {
     if (req.prompt) form.set('prompt', req.prompt);
     if (req.keywords?.length) form.set('keywords', JSON.stringify(req.keywords));
 
-    const r = await fetch(`${this.baseUrl}/v1/transcribe`, {
+    const r = await this.ask('transcribing', '/v1/transcribe', {
       method: 'POST',
       headers: this.headers(),
       body: form,
@@ -272,7 +275,7 @@ export class OnnxVoiceBackend implements VoiceBackend {
 
   async tts(req: VoiceTtsRequest): Promise<VoiceTtsResult> {
     const t0 = Date.now();
-    const r = await fetch(`${this.baseUrl}/v1/audio/speech`, {
+    const r = await this.ask('speaking', '/v1/audio/speech', {
       method: 'POST',
       headers: this.headers({ 'content-type': 'application/json' }),
       body: JSON.stringify({
@@ -354,7 +357,25 @@ export class OnnxVoiceBackend implements VoiceBackend {
     return { ok: j.ok !== false, unloaded: j.unloaded ?? [], rssMb: j.rssMb ?? 0 };
   }
 
-  async stop(why = ''): Promise<void> {
+  /**
+   * A call to the daemon that ends with no answer says what happened to the daemon, never only "fetch failed"
+   * (NAT-VOICEDISP1). A caller's abort and a timeout stay what they are.
+   */
+  private async ask(doing: string, p: string, init: RequestInit): Promise<Response> {
+    const child = this.proc;
+    if (!this.baseUrl) throw new Error(`the voice engine stopped before ${doing}${this.exitNote() ? `: ${this.exitNote()}` : ''}`);
+    try {
+      return await fetch(`${this.baseUrl}${p}`, init);
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      if (init.signal?.aborted || err.name === 'AbortError' || err.name === 'TimeoutError') throw e;
+      // Its exit is told a moment after the connection breaks.
+      for (let i = 0; i < 10 && child && child.exitCode === null && child.signalCode === null; i++) await new Promise((r) => setTimeout(r, 30));
+      throw Object.assign(new Error(`the voice engine stopped while ${doing}${this.exitNote() ? `: ${this.exitNote()}` : ''} (${err.message})`), { cause: e, ...(err.cause?.code ? { code: err.cause.code } : {}) });
+    }
+  }
+
+  async stop(why = '', opts: { force?: boolean } = {}): Promise<void> {
     const child = this.proc;
     if (child && child.exitCode === null) this.stopWhy = why || 'stopped';
     this.baseUrl = '';
@@ -368,7 +389,8 @@ export class OnnxVoiceBackend implements VoiceBackend {
           child.kill('SIGKILL');
         } catch {}
         resolve();
-      }, 4000);
+        // NAT-VOICEDISP1: the daemon ends its running requests itself (STOP_WAIT_MS at most); force: it had its time.
+      }, opts.force ? 1000 : STOP_WAIT_MS + 2000);
       child.once('exit', () => {
         clearTimeout(killer);
         resolve();

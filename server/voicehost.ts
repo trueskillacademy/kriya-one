@@ -9,7 +9,7 @@ import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { ASR_MODELS, TTS_MODELS } from '../web/browservoicelib.js';
 import { VoiceBenchmark } from './voicebench.ts';
 import { hardwareFromCaps } from './voicehw.ts';
-import { detectProfile, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
+import { detectProfile, selectExecutionProviders, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, onnxEngineVersion, voiceEngineRoot, VoiceEngineInstallError, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
@@ -105,8 +105,8 @@ export interface VoiceBackend {
   /** `ctl.signal` ends a long load (a slow download) early; a backend may ignore it. */
   warmup(opts: { asr?: string; tts?: string }, ctl?: { signal?: AbortSignal }): Promise<{ ok: boolean; loaded: string[]; rssMb: number }>;
   unload(): Promise<{ ok: boolean; unloaded: string[]; rssMb: number }>;
-  /** `why` (e.g. "idle 2 min") is what a later error says about the stop. */
-  stop(why?: string): Promise<void>;
+  /** `why` (e.g. "idle 2 min") is what a later error says about the stop. force: its requests had their time already. */
+  stop(why?: string, opts?: { force?: boolean }): Promise<void>;
   stopSync(): void;
 }
 
@@ -409,6 +409,14 @@ function isAbortError(err: unknown, signal?: AbortSignal): boolean {
 // ---------------------------------------------------------------- VoiceHost supervisor
 
 const GPU_CRASH_RE = /directml|\bdml\b|dxgi_error_device|coreml|metal|vulkan|cuda|tdr|device.*removed|exited early|ECONNRESET|socket hang up|fetch failed/i;
+/** The error names the graphics path itself (not only "the connection broke"). */
+const GPU_NAMED_RE = /directml|\bdml\b|dxgi_error_device|coreml|metal|vulkan|cuda|\btdr\b|device.*removed/i;
+/** NAT-VOICEDISP1: the session was freed before this request could use it: load it again and ask once more. */
+const DISPOSED_RE = /session already disposed/i;
+/** The engine was stopping (or gone) when the request came: nothing of it ran. */
+const NOT_RUN_RE = /voice engine is stopping|voice engine stopped before|ECONNREFUSED/i;
+/** How long stopping a backend waits for the requests it is still answering. */
+const STOP_WAIT_MS = 20_000;
 
 export interface VoiceHostOptions {
   engineRoot?: () => string;
@@ -416,6 +424,8 @@ export interface VoiceHostOptions {
   runtimeDir?: () => string;
   softIdleMs?: number;
   hardIdleMs?: number;
+  /** NAT-VOICEDISP1: how long a stop waits for running requests (default 20 s). */
+  stopWaitMs?: number;
   env?: NodeJS.ProcessEnv;
   /** Injectable capabilities override for tests. */
   detectCaps?: () => VoiceCapabilities;
@@ -719,7 +729,17 @@ interface PersistedAutoSetupRecord extends NativeVoiceAutoSetupStatus {
 export class VoiceHost {
   private backends = new Map<VoiceEngineBackendId, VoiceBackend>();
   private activePref: NativeVoiceBackendPref = 'auto';
-  private starting: Promise<VoiceBackend> | null = null;
+  private starting = new Map<VoiceEngineBackendId, Promise<VoiceBackend>>();
+  /** NAT-VOICEDISP1: requests each backend answers now; a backend with one is never stopped under it. */
+  private inflight = new Map<VoiceEngineBackendId, number>();
+  private idleWaiters = new Map<VoiceEngineBackendId, Set<() => void>>();
+  private stopping = new Map<VoiceEngineBackendId, Promise<void>>();
+  /** Not wanted any more (a switch), but still answering: stopped by its last request. */
+  private retired = new Set<VoiceEngineBackendId>();
+  /** Times a backend was stopped although a request still ran (it had its time): that request is not asked again. */
+  private cutOff = new Map<VoiceEngineBackendId, number>();
+  /** Started on the processor only. */
+  private startedOnCpu = new Map<VoiceEngineBackendId, boolean>();
   private installing = new Map<VoiceEngineBackendId, Promise<void>>();
   private forceCpuFallback = new Set<VoiceEngineBackendId>();
   private audioCppAutoFailed = false;
@@ -955,8 +975,7 @@ export class VoiceHost {
       this.audioCppAutoFailed = false;
       const nextConcrete = this.activeBackendId();
       if (prevConcrete !== nextConcrete) {
-        const prev = this.backends.get(prevConcrete);
-        if (prev?.isRunning()) void prev.stop().catch(() => {});
+        if (this.backends.get(prevConcrete)?.isRunning()) void this.stopWhenIdle(prevConcrete).catch(() => {});
       }
     }
   }
@@ -980,7 +999,7 @@ export class VoiceHost {
   async retest() {
     const r = await this.benchmark.run();
     const onnx = this.backends.get('onnx');
-    if (r.changed && onnx?.isRunning() && this.activeRequests === 0) await onnx.stop().catch(() => {});
+    if (r.changed && onnx?.isRunning()) await this.stopWhenIdle('onnx').catch(() => {});
     return r;
   }
 
@@ -1033,28 +1052,97 @@ export class VoiceHost {
       // NAT-VOX1: a daemon still downloading a model is not idle (it was stopped mid-file on oldwindows).
       if (await this.probeDaemonDownloading(backend)) return this.armIdleTimers(backend);
       if (this.activeRequests > 0 || !backend.isRunning()) return;
-      void backend.stop(`no voice use for ${Math.round(hardMs / 1000)} s`).catch(() => {});
+      void this.stopBackend(backend.id, `no voice use for ${Math.round(hardMs / 1000)} s`).catch(() => {});
     }, hardMs);
     this.hardTimer.unref();
   }
 
+  // ---------------------------------------------------------------- NAT-VOICEDISP1: never stop a backend under a request
+
+  /** Count a request on a backend while `fn` runs. */
+  private async holding<T>(b: VoiceBackend, fn: () => Promise<T>): Promise<T> {
+    this.inflight.set(b.id, (this.inflight.get(b.id) ?? 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      const left = Math.max(0, (this.inflight.get(b.id) ?? 1) - 1);
+      this.inflight.set(b.id, left);
+      if (!left) {
+        for (const wake of this.idleWaiters.get(b.id) ?? []) wake();
+        this.idleWaiters.delete(b.id);
+        if (this.retired.delete(b.id)) void this.stopBackend(b.id, 'another voice engine is used now').catch(() => {});
+      }
+    }
+  }
+
+  /** True when the backend answers nothing any more; false when that took longer than `ms`. */
+  private whenIdle(id: VoiceEngineBackendId, ms: number): Promise<boolean> {
+    if (!this.inflight.get(id)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const set = this.idleWaiters.get(id) ?? new Set();
+      this.idleWaiters.set(id, set);
+      const wake = () => (clearTimeout(timer), resolve(true));
+      const timer = setTimeout(() => (set.delete(wake), resolve(false)), ms);
+      set.add(wake);
+    });
+  }
+
+  /** Stop a backend once its requests ended (stopWaitMs at most, then all the same). Requests that come meanwhile wait for the stop. */
+  private stopBackend(id: VoiceEngineBackendId, why?: string): Promise<void> {
+    const now = this.stopping.get(id);
+    if (now) return now;
+    this.retired.delete(id);
+    const waitMs = this.opts.stopWaitMs ?? STOP_WAIT_MS;
+    const p = (async () => {
+      await this.starting.get(id)?.catch(() => {});
+      const idle = await this.whenIdle(id, waitMs);
+      if (!idle) this.cutOff.set(id, (this.cutOff.get(id) ?? 0) + 1);
+      if (!idle) console.error(`voicehost: ${id}: a request was still running after ${Math.round(waitMs / 1000)} s; stopping it anyway`);
+      await this.getBackend(id).stop(why, { force: !idle });
+    })().finally(() => this.stopping.delete(id));
+    this.stopping.set(id, p);
+    return p;
+  }
+
+  /** Stop a backend another one replaces: now when it is idle, else its last request does it (nobody waits for that). */
+  private async stopWhenIdle(id: VoiceEngineBackendId): Promise<void> {
+    if (this.inflight.get(id)) this.retired.add(id);
+    else await this.stopBackend(id, 'another voice engine is used now');
+  }
+
+  /** Does this model already run on the processor here (so a crash is not the graphics path's)? */
+  private runsOnCpu(id: VoiceEngineBackendId, model: string | undefined, kind: 'asr' | 'tts' | undefined): boolean {
+    if (id !== 'onnx') return false;
+    const caps = this.capabilities();
+    const env = { ...process.env, ...(this.opts.env ?? {}) };
+    const profile = detectProfile(env, Math.round(caps.ramGb * 1024 ** 3), undefined, caps.os, caps.arch);
+    const wanted = model && model !== 'auto' ? model : kind ? this.autoModels()[kind] : '';
+    const m = (kind === 'tts' ? TTS_MODELS : ASR_MODELS)[wanted as keyof typeof ASR_MODELS] as { kind?: string; dtype?: { wasm?: unknown } } | undefined;
+    // As the drivers do (voicedaemon/drivers.ts): Kitten and Kokoro always, the quantized ones where no provider runs them.
+    if (m?.kind === 'kitten' || m?.kind === 'kokoro') return true;
+    const quantized = ['moonshine', 'whisper', 'rumble'].includes(m?.kind ?? '') || (typeof m?.dtype?.wasm === 'string' && /int4|int2|q4|q8/i.test(m.dtype.wasm));
+    return selectExecutionProviders(profile, { quantized, env })[0] === 'cpu';
+  }
+
   /** Lazy spawn coalescing: concurrent callers share one start promise. */
-  async ensureRunning(backendId: VoiceEngineBackendId = this.activeBackendId(), forceCpuOverride = false): Promise<VoiceBackend> {
+  async ensureRunning(backendId: VoiceEngineBackendId = this.activeBackendId()): Promise<VoiceBackend> {
     const b = this.getBackend(backendId);
     // NAT-VOX3: never start a native engine on a processor it can't run on, or one that crashed twice here.
     const blk = this.nativeBlock();
     if (blk) throw Object.assign(new Error(blk.message), { nativeBlocked: true, retryable: false });
-    // Stop any other running backend when switching.
+    await this.stopping.get(backendId)?.catch(() => {});
+    this.retired.delete(backendId);
+    // Stop any other running backend when switching: now, or when its requests ended.
     for (const [id, other] of this.backends) {
-      if (id !== backendId && other.isRunning()) await other.stop();
+      if (id !== backendId && other.isRunning()) await this.stopWhenIdle(id);
     }
-    if (b.isRunning() && !forceCpuOverride) return b;
-    if (this.starting && !forceCpuOverride) return this.starting;
+    const starting = this.starting.get(backendId);
+    if (starting) return starting;
+    if (b.isRunning()) return b;
 
     const p = (async () => {
-      if (forceCpuOverride && b.isRunning()) await b.stop();
       const { softMs, hardMs } = this.idleDurations();
-      const forceCpu = forceCpuOverride || this.forceCpuFallback.has(backendId) || config.nativeVoice?.ep === 'cpu';
+      const forceCpu = this.isForcedCpu(backendId);
       await b.start({
         engineRoot: this.engineRoot(),
         modelsDir: this.modelsDir(),
@@ -1068,14 +1156,13 @@ export class VoiceHost {
         ttsModel: config.nativeVoice?.tts,
         env: { ...(this.opts.env ?? {}), ...autoModelEnv(this.autoModels()) },
       });
+      this.startedOnCpu.set(backendId, forceCpu);
       this.lastActivity = Date.now();
       this.armIdleTimers(b);
       return b;
-    })().finally(() => {
-      if (this.starting === p) this.starting = null;
-    });
+    })().finally(() => this.starting.delete(backendId));
 
-    this.starting = p;
+    this.starting.set(backendId, p);
     return p;
   }
 
@@ -1134,7 +1221,7 @@ export class VoiceHost {
       !this.getBackend('audiocpp').isInstalled(this.engineRoot()) &&
       this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
-      return this.runConcreteWithRetry('onnx', fn, signal);
+      return this.runConcreteWithRetry('onnx', fn, signal, model, kind);
     }
     if (
       prefOrId === 'auto' &&
@@ -1142,13 +1229,13 @@ export class VoiceHost {
       !this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
       if (hasLocalGguf !== false && isAudioCppSupportedModel(model, kind) && this.getBackend('audiocpp').isInstalled(this.engineRoot())) {
-        return this.runConcreteWithRetry('audiocpp', fn, signal);
+        return this.runConcreteWithRetry('audiocpp', fn, signal, model, kind);
       }
       await this.ensureInstalled('onnx');
     }
 
     try {
-      return await this.runConcreteWithRetry(backendId, fn, signal);
+      return await this.runConcreteWithRetry(backendId, fn, signal, model, kind);
     } catch (e) {
       // Never count caller cancellations / aborts as backend crashes or trigger fallback!
       if (isAbortError(e, signal)) throw e;
@@ -1159,8 +1246,8 @@ export class VoiceHost {
         if (onnxReady) {
           console.error(`voicehost: auto audio.cpp failed (${(e as Error).message}); falling back to ONNX Runtime`);
           this.audioCppAutoFailed = true;
-          await this.getBackend('audiocpp').stop().catch(() => {});
-          return this.runConcreteWithRetry('onnx', fn, signal);
+          await this.stopWhenIdle('audiocpp').catch(() => {});
+          return this.runConcreteWithRetry('onnx', fn, signal, model, kind);
         }
       }
       // Symmetric fallback: if onnx crashes natively (e.g. ORT access violation on older pre-AVX CPUs), fall back to audio.cpp!
@@ -1172,8 +1259,8 @@ export class VoiceHost {
         this.getBackend('audiocpp').isInstalled(this.engineRoot())
       ) {
         console.error(`voicehost: auto onnx failed (${(e as Error).message}); falling back to audio.cpp`);
-        await this.getBackend('onnx').stop().catch(() => {});
-        return this.runConcreteWithRetry('audiocpp', fn, signal);
+        await this.stopWhenIdle('onnx').catch(() => {});
+        return this.runConcreteWithRetry('audiocpp', fn, signal, model, kind);
       }
       throw e;
     }
@@ -1183,6 +1270,8 @@ export class VoiceHost {
     backendId: VoiceEngineBackendId,
     fn: (b: VoiceBackend) => Promise<T>,
     signal?: AbortSignal,
+    model?: string,
+    kind?: 'asr' | 'tts',
   ): Promise<T> {
     if (signal?.aborted) {
       throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
@@ -1190,28 +1279,51 @@ export class VoiceHost {
     this.activeRequests++;
     this.clearIdleTimers();
     let backend: VoiceBackend | null = null;
+    // Did this request run on an engine started for the processor only? (Another request may move it there meanwhile.)
+    let onCpu = false;
+    let cuts = 0;
+    const attempt = async (): Promise<T> => {
+      do backend = await this.ensureRunning(backendId);
+      while (this.stopping.has(backendId)); // a stop began between the start and here: start again after it
+      const b = backend;
+      onCpu = this.startedOnCpu.get(backendId) === true;
+      cuts = this.cutOff.get(backendId) ?? 0;
+      const res = await this.holding(b, () => fn(b));
+      this.consecutiveFailures = 0;
+      return res;
+    };
     try {
-      const canCpuRetry = () => !this.forceCpuFallback.has(backendId) && config.nativeVoice?.ep !== 'cpu';
+      onCpu = this.isForcedCpu(backendId);
       try {
-        backend = await this.ensureRunning(backendId);
-        const res = await fn(backend);
-        this.consecutiveFailures = 0;
-        return res;
+        return await attempt();
       } catch (e) {
         if (isAbortError(e, signal)) throw e;
         if ((e as { nativeBlocked?: boolean })?.nativeBlocked) throw e;
+        // Kriya stopped the engine after waiting for this request: starting it again for it would undo the stop.
+        if ((this.cutOff.get(backendId) ?? 0) !== cuts) throw e;
         const err = e as Error & { modelMissing?: boolean; status?: number };
         const msg = String(err?.message ?? e);
         const isClientModelErr = err?.modelMissing === true || err?.status === 400 || err?.status === 404;
-        const crashed = !isClientModelErr && (!backend?.isRunning() || GPU_CRASH_RE.test(msg));
-        if (crashed && canCpuRetry()) {
-          console.error(`voicehost: ${backendId} failed (${msg}); retrying once with CPU execution provider`);
-          this.forceCpuFallback.add(backendId);
-          await backend?.stop().catch(() => {});
-          backend = await this.ensureRunning(backendId, true);
-          const res = await fn(backend);
-          this.consecutiveFailures = 0;
-          return res;
+        const b = backend as VoiceBackend | null;
+        // One retry at most, for one of two reasons.
+        try {
+          if (!isClientModelErr && (DISPOSED_RE.test(msg) || NOT_RUN_RE.test(msg))) {
+            console.error(`voicehost: ${backendId} failed (${msg}); asking once more`);
+            if (b?.isRunning()) await b.unload().catch(() => {});
+            return await attempt();
+          }
+          const crashed = !isClientModelErr && (!b?.isRunning() || GPU_CRASH_RE.test(msg));
+          // On the processor already, the same again would only fail (or wait) twice.
+          if (crashed && !onCpu && (GPU_NAMED_RE.test(msg) || !this.runsOnCpu(backendId, model, kind))) {
+            console.error(`voicehost: ${backendId} failed (${msg}); retrying once with CPU execution provider`);
+            this.forceCpuFallback.add(backendId);
+            // Several requests may have crashed together: only the first finds the old engine still up.
+            if (!this.startedOnCpu.get(backendId)) await this.stopBackend(backendId, 'moving to the processor').catch(() => {});
+            return await attempt();
+          }
+        } catch (again) {
+          if (!isAbortError(again, signal)) this.consecutiveFailures++;
+          throw again;
         }
         this.consecutiveFailures++;
         throw e;
@@ -1270,11 +1382,12 @@ export class VoiceHost {
     const id = resolveAutoBackend({ preference: pref, caps: this.capabilities(), audioCppFailed: this.audioCppAutoFailed }).backend;
     const b = this.getBackend(id);
     if (opts.stop) {
-      await b.stop();
+      await this.stopBackend(id, 'stopped in Settings');
       this.clearIdleTimers();
       return { ok: true, stopped: true, unloaded: ['all'], rssMb: 0 };
     }
     if (!b.isRunning()) return { ok: true, stopped: false, unloaded: [], rssMb: 0 };
+    if (!(await this.whenIdle(id, this.opts.stopWaitMs ?? STOP_WAIT_MS))) return { ok: false, stopped: false, unloaded: [], rssMb: 0 };
     const r = await b.unload();
     return { ...r, stopped: false };
   }
@@ -1378,7 +1491,7 @@ export class VoiceHost {
 
   async stop(): Promise<void> {
     this.clearIdleTimers();
-    await Promise.all([...this.backends.values()].map((b) => b.stop().catch(() => {})));
+    await Promise.all([...this.backends.keys()].map((id) => this.stopBackend(id).catch(() => {})));
   }
 
   stopSync(): void {
@@ -1787,7 +1900,7 @@ export class VoiceHost {
         } catch (primaryErr) {
           if (target === 'audiocpp' && this.getBackend('onnx').isInstalled(root)) {
             this.audioCppAutoFailed = true;
-            await this.getBackend('audiocpp').stop().catch(() => {});
+            await this.stopWhenIdle('audiocpp').catch(() => {});
             checked = await this.ensureRunning('onnx');
             const h = await checked.health();
             if (!h?.ok) throw primaryErr;
@@ -1909,13 +2022,13 @@ export class VoiceHost {
             warmAbort = new AbortController();
             lastMove = Date.now();
             try {
-              await b.warmup(req, { signal: warmAbort.signal });
+              await this.holding(b, () => b.warmup(req, { signal: warmAbort.signal }));
               return b;
             } catch (warmErr) {
               if (b.id === 'audiocpp' && this.getBackend('onnx').isInstalled(root)) {
                 this.audioCppAutoFailed = true;
                 const onnxB = await this.ensureRunning('onnx');
-                await onnxB.warmup(req, { signal: warmAbort.signal });
+                await this.holding(onnxB, () => onnxB.warmup(req, { signal: warmAbort.signal }));
                 return onnxB;
               }
               throw warmErr;
@@ -1978,11 +2091,11 @@ export class VoiceHost {
           });
           const t0 = Date.now();
           try {
-            const ttsRes = await ttsBackend.tts({
+            const ttsRes = await this.holding(ttsBackend, () => ttsBackend.tts({
               text: VOICE_SELF_TEST_PHRASE,
               model: activeTts,
               language: config.nativeVoice?.language || 'en',
-            });
+            }));
             const audio = ttsRes?.audio;
             const isBareWavHeader =
               Buffer.isBuffer(audio) &&
@@ -1998,13 +2111,13 @@ export class VoiceHost {
               label: 'Testing voice recognition & speech synthesis…',
               pct: 95,
             });
-            const asrRes = await asrBackend.transcribe({
+            const asrRes = await this.holding(asrBackend, () => asrBackend.transcribe({
               audio,
               mime: ttsRes.type || 'audio/wav',
               ext: 'wav',
               model: activeAsr,
               language: config.nativeVoice?.language || 'en',
-            });
+            }));
             const transcript = String(asrRes?.text ?? '').trim();
             if (!transcript) {
               throw new Error('speech recognition self-test returned empty transcript');
@@ -2043,7 +2156,7 @@ export class VoiceHost {
 
         if (opts.stopAfterCheck) {
           for (const b of new Set([checked, asrBackend, ttsBackend].filter(Boolean) as VoiceBackend[])) {
-            await b.stop().catch(() => {});
+            await this.stopBackend(b.id).catch(() => {});
           }
         }
 

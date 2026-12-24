@@ -380,8 +380,25 @@ export class VoiceRuntimeManager {
     this.hardTimer.unref();
   }
 
-  async dispose() {
+  /**
+   * Free every session, after the requests already in the queue (NAT-VOICEDISP1: never under one that runs). False when
+   * the queue did not get there within `waitMs`: the sessions in use are left to the process's exit.
+   */
+  async dispose(waitMs = 10_000): Promise<boolean> {
     this.clearTimers();
-    await this.unload();
+    let gaveUp = false;
+    const freed = this.serial(async () => {
+      if (!gaveUp) await this.unload();
+      return !gaveUp;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(!(gaveUp = true)), Math.max(0, waitMs));
+    });
+    try {
+      return await Promise.race([freed, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

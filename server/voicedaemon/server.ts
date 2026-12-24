@@ -14,6 +14,8 @@ import { AudioDecodeError, decodeTo16k, encodeWav } from './wav.ts';
 // (/v1/transcribe, /v1/tts, /v1/voices, /v1/info, /v1/warmup, /v1/unload, /health) routes on 127.0.0.1.
 
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
+/** NAT-VOICEDISP1: how long a stop waits for the requests it is still answering (KRIYA_VOICE_STOP_WAIT_MS). */
+export const STOP_WAIT_MS = 10_000;
 
 function json(res: http.ServerResponse, status: number, body: unknown) {
   const payload = JSON.stringify(body);
@@ -99,7 +101,7 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
   // NAT-VOX2: 'auto' is the main server's measured choice (KRIYA_VOICE_AUTO_ASR/TTS, server/voiceselect.ts).
   const profile = withAutoModels(detectProfile(env), env, { asr: ONNX_ASR_IDS, tts: ONNX_TTS_IDS });
   let server: http.Server | null = null;
-  let closing = false;
+  let closing: Promise<void> | null = null;
 
   const runtime = new VoiceRuntimeManager(profile, {
     forceCpu,
@@ -112,17 +114,27 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
     },
   });
 
-  const shutdown = async (code?: number) => {
-    if (closing) return;
-    closing = true;
-    await runtime.dispose().catch(() => {});
-    if (server) {
-      await new Promise<void>((resolve) => server!.close(() => resolve()));
-    }
+  // Asked twice (SIGTERM, then the host again): both wait for the same stop.
+  const shutdown = (code?: number): Promise<void> => (closing ??= stopNow(code));
+  const stopNow = async (code?: number) => {
+    // NAT-VOICEDISP1: no new connections first, then the requests being answered end, then the sessions are freed
+    // (through the same queue). A stuck request holds this for waitMs at most; its session is never freed under it.
+    const waitMs = Number(env.KRIYA_VOICE_STOP_WAIT_MS) > 0 ? Number(env.KRIYA_VOICE_STOP_WAIT_MS) : STOP_WAIT_MS;
+    const deadline = Date.now() + waitMs;
+    const closed = server ? new Promise<void>((resolve) => server!.close(() => resolve())) : Promise.resolve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([closed, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+    clearTimeout(timer);
+    const freed = await runtime.dispose(Math.max(50, deadline - Date.now())).catch(() => false);
+    if (!freed) process.stderr.write(`voicedaemon: a request was still running after ${waitMs} ms: stopping without it\n`);
+    server?.closeAllConnections();
+    await closed;
     if (typeof code === 'number') process.exit(code);
   };
 
   server = http.createServer(async (req, res) => {
+    // While stopping, a connection its client would keep open ends with its answer (else close() waits for its timeout).
+    res.on('finish', () => void (closing && setImmediate(() => server?.closeIdleConnections())));
     try {
       const url = new URL(req.url ?? '/', `http://${host}`);
       const p = url.pathname;
@@ -147,6 +159,11 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
 
       if (!checkToken(req, token)) {
         return json(res, 401, { error: 'unauthorized' });
+      }
+      // A kept-alive connection can still bring a request while the daemon stops: nothing of it ran, so say "again".
+      if (closing) {
+        res.setHeader('connection', 'close');
+        return json(res, 503, { error: 'the voice engine is stopping', code: 'STOPPING', retryable: true });
       }
 
       if (p === '/v1/info' && method === 'GET') {
