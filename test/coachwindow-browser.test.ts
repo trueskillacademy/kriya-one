@@ -31,8 +31,9 @@ const ENGINES = {
   engines: [
     { harness: 'claude', label: 'Claude Code', ready: true, models: [{ id: 'opus', label: 'Opus' }, { id: 'haiku', label: 'Haiku' }], efforts: ['low', 'medium', 'high'] },
     { harness: 'codex', label: 'Codex', ready: true, models: [{ id: 'gx', label: 'GX' }], efforts: [], files: false, filesWhy: 'Files and folders can’t be used with Codex.' },
-    { harness: 'agy', label: 'Antigravity', ready: false, why: 'not signed in', models: [], efforts: [] },
+    { harness: 'local', label: 'Local model', ready: false, why: 'none set up', models: [], efforts: [] },
   ],
+  note: 'Antigravity can’t run meetings yet: some of its own tools can’t be switched off.',
 };
 const now = (minAgo = 0) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const OK = (id: string, texts: (string | { text: string; note?: string })[], more: object = {}) => ({ id, state: 'ok', items: texts.map((t) => (typeof t === 'string' ? { text: t } : t)), updatedAt: now(), ...more });
@@ -357,7 +358,8 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
 
   test('the model for meetings: chosen, sent, and back to Same as Kriya when it stops, with everything kept on screen', { timeout: 60_000 }, async () => {
     const { ctx, p, f, errors } = await open();
-    assert.deepEqual(await p.$$eval('[name=coach-engine] option', (o: any) => o.map((x: any) => [x.textContent, x.disabled])), [['Same as Kriya (Claude Code, Opus, high)', false], ['Claude Code', false], ['Codex', false], ['Antigravity: not signed in', true]]);
+    assert.deepEqual(await p.$$eval('[name=coach-engine] option', (o: any) => o.map((x: any) => [x.textContent, x.disabled])), [['Same as Kriya (Claude Code, Opus, high)', false], ['Claude Code', false], ['Codex', false], ['Local model: none set up', true]]);
+    assert.match(await text(p, '[data-coach-engine-left]'), /^Antigravity can’t run meetings yet/);
     assert.equal(await p.isVisible('[name=coach-model]'), false);
     await p.selectOption('[name=coach-engine]', 'codex');
     assert.equal(await p.isVisible('.coach-engine-note'), false, 'no card looks in a file: nothing to say');

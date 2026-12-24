@@ -279,8 +279,8 @@ class ChosenEngineError extends CoachError {
 }
 /** Files and folders only where every tool of the engine can be switched off (`--tools ""`): text planted in a file then has nothing to act with. */
 const takesFiles = (h: string) => h === 'claude' || h === 'local';
-/** The engines a meeting can run on: the open-source harnesses keep their shell and file tools whatever Kriya says, so not those. */
-const RUNS_MEETINGS = ['claude', 'codex', 'agy', 'local'];
+const { RUNS_MEETINGS } = layouts;
+const NOT_FOR_MEETINGS = (label: string) => `${label} can’t run meetings yet: some of its own tools can’t be switched off.`;
 const NO_FILES = (label: string) => `Files and folders can’t be used with ${label}: its own tools can’t be switched off, so text hidden in a file could make it act. They work with Claude Code and the local model.`;
 
 /** What the assistant runs on now (config.ts read it at start). */
@@ -301,7 +301,9 @@ export async function enginesView() {
   const d = kriyaEngine();
   return {
     // As the lists have it (and Settings, one.ts): Kriya's default Claude model is the entry with the id ''.
-    default: { ...d, model: d.harness === 'claude' && d.model === defaultClaudeModel() ? '' : d.model },
+    default: { ...d, model: d.harness === 'claude' && d.model === defaultClaudeModel() ? '' : d.model, ...(RUNS_MEETINGS.includes(d.harness) ? {} : { why: `${NOT_FOR_MEETINGS(harnessInfo(d.harness).label)} Choose another engine for meetings.` }) },
+    // Someone who looks for Antigravity in the list reads why it isn't there.
+    ...(list.some((e) => e.id === 'agy') && !RUNS_MEETINGS.includes('agy') ? { note: NOT_FOR_MEETINGS(harnessInfo('agy').label) } : {}),
     // Kriya has just started and is still looking: the window asks again in a moment.
     ...(list.length ? {} : { checking: true }),
     engines: list.filter((e) => RUNS_MEETINGS.includes(e.id)).map((e) => {
@@ -321,7 +323,7 @@ async function meetingEngine(choice: layouts.EngineChoice | null): Promise<Engin
   const known = same && c.harness === 'claude' ? [] : await deps.engines(20_000);
   const e = known.find((x) => x.id === c.harness);
   const label = e?.label ?? harnessInfo(c.harness).label;
-  if (!RUNS_MEETINGS.includes(c.harness)) throw new EngineError(`Meetings can’t run on ${label}: its own tools can’t be limited. Choose another engine for meetings.`);
+  if (!RUNS_MEETINGS.includes(c.harness)) throw new EngineError(`${NOT_FOR_MEETINGS(label)} Choose another engine for meetings.`);
   if (!same && !known.length) throw new EngineError('Kriya has just started and is still checking which engines are here: try again in a moment.');
   if (!same && !e) throw new EngineError(`${c.harness} is not an engine Kriya can run here.`);
   // Known to be signed out: say so now. Not known: it is tried, and says so itself.

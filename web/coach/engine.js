@@ -19,12 +19,13 @@ export function enginePicker({ api, onChange, usesFiles = () => true } = {}) {
   const $model = pick('coach-model');
   const $effort = pick('coach-effort');
   const $note = h('p', { class: 'coach-engine-note', role: 'status', hidden: true });
+  const $left = h('p', { class: 'coach-engine-left', 'data-coach-engine-left': '', hidden: true }); // an engine that isn't offered, and why
   const row = {
     engine: field({ label: 'AI model for meetings', hint: 'Only for the Meeting Coach. Kriya’s own model stays as it is.', control: $engine }),
     model: field({ label: 'Model', control: $model }),
     effort: field({ label: 'Effort', hint: 'Higher thinks longer, so cards come later.', control: $effort }),
   };
-  const el = h('div', { class: 'coach-engine', 'data-coach-engine': '', hidden: true }, row.engine, h('div', { class: 'coach-engine-more' }, row.model, row.effort), $note);
+  const el = h('div', { class: 'coach-engine', 'data-coach-engine': '', hidden: true }, row.engine, $left, h('div', { class: 'coach-engine-more' }, row.model, row.effort), $note);
 
   const of = (harness) => d.engines.find((e) => e.harness === harness);
   const own = () => {
@@ -40,7 +41,9 @@ export function enginePicker({ api, onChange, usesFiles = () => true } = {}) {
   function draw() {
     if (!d) return;
     el.hidden = false;
-    $engine.replaceChildren(option('', own()), ...d.engines.map((e) => option(e.harness, e.ready ? e.label : `${e.label}: ${e.why || 'not ready'}`, !e.ready)));
+    $left.textContent = d.note ?? '';
+    $left.hidden = !d.note;
+    $engine.replaceChildren(option('', own(), !!d.default?.why), ...d.engines.map((e) => option(e.harness, e.ready ? e.label : `${e.label}: ${e.why || 'not ready'}`, !e.ready)));
     const e = cur && of(cur.harness);
     if (cur && !e) $engine.append(option(cur.harness, `${cur.harness}: not here any more`, true));
     $engine.value = cur?.harness ?? '';
@@ -53,7 +56,8 @@ export function enginePicker({ api, onChange, usesFiles = () => true } = {}) {
     $model.value = cur?.model ?? '';
     $effort.replaceChildren(...efforts.map((x) => option(x, x[0].toUpperCase() + x.slice(1))));
     $effort.value = cur?.effort ?? '';
-    if (cur && !e?.ready) note(`${e?.label ?? cur.harness} can’t be used now${e?.why ? `: ${e.why}` : ''}.`, button({ label: 'Use Same as Kriya', size: 'sm', attrs: { 'data-act': 'engine-same' }, onClick: () => (save(null), $engine.focus()) }));
+    if (!cur && d.default?.why) note(d.default.why);
+    else if (cur && !e?.ready) note(`${e?.label ?? cur.harness} can’t be used now${e?.why ? `: ${e.why}` : ''}.`, button({ label: 'Use Same as Kriya', size: 'sm', attrs: { 'data-act': 'engine-same' }, onClick: () => (save(null), $engine.focus()) }));
     else if (cur && e.files === false && usesFiles()) note(e.filesWhy || `${e.label} can’t look in files or folders.`);
     else note('');
   }
@@ -89,7 +93,7 @@ export function enginePicker({ api, onChange, usesFiles = () => true } = {}) {
   /** Both lists again. An older server without them (404): the control stays hidden, everything runs as Kriya. */
   el.load = async () => {
     const [engines, prefs] = await Promise.all([api('/api/coach/engines'), api('/api/coach/prefs')]);
-    d = { default: engines.default ?? {}, engines: engines.engines ?? [] };
+    d = { default: engines.default ?? {}, engines: engines.engines ?? [], note: engines.note };
     if (engines.checking && tries++ < 10) setTimeout(() => el.load().catch(() => {}), 3000); // Kriya has just started
     el.set(prefs.engine);
     return prefs;

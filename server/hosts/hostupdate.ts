@@ -270,14 +270,28 @@ async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'hos
   const u = hostlink.updateCommand(m, undefined, { portal: hostlink.portalUrl(), version: target, sha256: sha, token, wait: REJOIN_WAIT_S });
   if (!u.folder) throw new HostError(`${m.label} has no job folder to run the update in`, 409);
   const job = `hwupd${crypto.randomBytes(5).toString('hex')}`;
-  await deps.call(m.id, 'task', { job, folder: u.folder, script: u.script, timeoutS: JOB_TIMEOUT_S }, 30_000);
+  // Written down before the machine is asked: a quick one reports how it ended before its answer to this call is here.
   const s = load();
   const ro = rolloutFor(s, target);
   const canary = by === 'auto' && !ro.canary;
-  if (canary) ro.canary = m.id;
+  const was = s.machines[m.id];
   const t = deps.now();
-  s.machines[m.id] = { target, from: m.info?.version ?? null, state: 'updating', by, canary, job, tokenHash: hash(token), startedAt: iso(t), deadline: t + UPDATE_TIMEOUT_MS, endedAt: null, reason: null };
+  const rec: Rec = { target, from: m.info?.version ?? null, state: 'updating', by, canary, job, tokenHash: hash(token), startedAt: iso(t), deadline: t + UPDATE_TIMEOUT_MS, endedAt: null, reason: null };
+  if (canary) ro.canary = m.id;
+  s.machines[m.id] = rec;
   save();
+  try {
+    await deps.call(m.id, 'task', { job, folder: u.folder, script: u.script, timeoutS: JOB_TIMEOUT_S }, 30_000);
+  } catch (e) {
+    // Not started: as it was before.
+    if (s.machines[m.id] === rec && rec.state === 'updating') {
+      if (was) s.machines[m.id] = was;
+      else delete s.machines[m.id];
+      if (canary) ro.canary = null;
+      save();
+    }
+    throw e;
+  }
   users.audit(actor, 'host.autoupdate.start', { machine: m.id, from: m.info?.version ?? null, to: target, by, canary, job, sha256: sha });
   return { ok: true, job, command: u.script };
 }

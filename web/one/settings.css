@@ -652,6 +652,7 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 #coach .coach-engine-more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #coach .coach-engine-more:not(:has(> :not([hidden]))) { display: none; }
 #coach .coach-engine .k-input { width: 100%; }
+#coach .coach-engine-left { margin: 0; font-size: 13px; color: var(--ts-text-muted); }
 #coach .coach-engine-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ts-warning); }
 #coach .coach-engine [hidden] { display: none; }
 #coach li.coach-open { display: block; background: var(--ts-bg); }

@@ -18,7 +18,8 @@ without a download, **Update now** works on Linux, and Desktop control arrives a
   card show what I should avoid"). Changing the cards during a meeting works from the next update on.
 - **Side by side or stacked**: a wide strip or a narrow column; the desktop app remembers the place of each.
 - **Its own AI model**: the engine, model and effort just for meetings; Kriya's own stays. If that engine fails in a
-  meeting, one button goes back to Kriya's. Files and folders work with Claude Code and the local model.
+  meeting, one button goes back to Kriya's. Files and folders work with Claude Code and the local model. Antigravity
+  can't run meetings yet: some of its own tools can't be switched off.
 - **Names to hide** are hidden in your files, file names and context pack too, and with common endings ("Ramesh's",
   "रामने"). Another spelling is not found: add it to the list.
 - What was heard while the connection was gone is sent when it is back, and **Stop** works then too.

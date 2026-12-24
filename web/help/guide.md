@@ -897,7 +897,8 @@ this Kriya.
   computer Kriya runs on. Then **Save and use**. In a meeting the change shows at the next update. Tap a card for its
   details. You can also ask in the chat: "in my meeting app, make the right card show what I should avoid".
 - **AI model for meetings:** choose one in the window before you start, or in Settings → Meeting Coach. Kriya's own model
-  stays as it is. Files and folders work with Claude Code and the local model.
+  stays as it is. Files and folders work with Claude Code and the local model. Antigravity can't run meetings yet: some of
+  its own tools can't be switched off.
 - It hears the meeting with Kriya's default speech-to-text. **Mic + call sound** also hears the call (Mac and
   Windows): your mic lines are "Me", the call's are "Them".
 - When the pack doesn't have an answer, the coach can ask Kriya; the window shows **Asked Kriya:** with the question,

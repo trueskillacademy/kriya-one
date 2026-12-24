@@ -30,7 +30,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
 ## What's new in 0.5.9
 
-- **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya. Meetings can use their own AI model, and names you hide are hidden in your files too.
+- **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya. Meetings can use their own AI model (Claude Code, Codex or a local model), and names you hide are hidden in your files too.
 - **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
 - **Changing the voice doesn't interrupt you**: a new voice model downloads first while the one before keeps working, and switching or restarting the voice engine no longer breaks what you are saying.
 - **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.

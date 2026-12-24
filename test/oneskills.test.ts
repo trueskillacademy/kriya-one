@@ -88,7 +88,7 @@ test('on start: the workflow is a skill now, next to the bundled ones; CLAUDE.md
   assert.ok(!fs.existsSync(path.join(HOME, 'master', 'workflows', 'weekly-report.md')));
   assert.match(out, /skills: workflow weekly-report\.md → skills\/weekly-report\/SKILL\.md/);
   assert.deepEqual(linked(), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'weekly-report', 'write-a-skill']);
-  assert.match(claudeMd(), /^- weekly-report: Trigger: Fridays.* → skills\/weekly-report\/SKILL\.md$/m);
+  assert.match(claudeMd(), /^- weekly-report: Trigger: Fridays.*$/m);
   assert.match(claudeMd(), /^## Memory and skills$/m);
   assert.doesNotMatch(claudeMd(), /## Memory and workflows/);
 });

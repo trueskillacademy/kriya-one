@@ -123,6 +123,13 @@ export function init(o: Io) {
   file = null;
 }
 
+/**
+ * The engines a meeting may run on. Not Antigravity (0.5.9, decided by the user): it has no switch that turns all its own
+ * tools off, so hostile words in a meeting or a pack could reach them; what is missing: docs/kriya-one/MEETING-COACH.md.
+ * Not the open-source harnesses either: they keep their shell and file tools whatever Kriya says.
+ */
+export const RUNS_MEETINGS = ['claude', 'codex', 'local'];
+
 const cleanEngine = (e: any): EngineChoice | null => {
   if (e === null || e === undefined) return null;
   const word = (v: unknown, re: RegExp) => typeof v === 'string' && re.test(v);
@@ -148,6 +155,7 @@ function load(): File {
   let engine: EngineChoice | null = null;
   try {
     engine = cleanEngine(raw?.prefs?.engine);
+    if (engine && !RUNS_MEETINGS.includes(engine.harness)) engine = null; // chosen in a build that offered it: the same as Kriya
   } catch {}
   const o = raw?.prefs?.orientation;
   const id = raw?.prefs?.layoutId;

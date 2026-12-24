@@ -95,3 +95,20 @@ test('this server gave up on it, and the machine says later why: its reason repl
   assert.match(view('laptop').reason!, /no network; rolled back/);
   assert.equal(inbox.length, n);
 });
+
+test('the machine is quicker than its answer: what it reports before the start call returned still counts; a start that fails leaves nothing', async () => {
+  hello('box', '0.5.8');
+  const call = async (id: string, op: string, args: any) => {
+    if (op === 'jobstate') return job;
+    started.push({ id, args });
+    assert.equal((await hu.checkRoute(token(started.length - 1), 'POST', { failed: 'checksum mismatch; nothing was installed' })).status, 200, 'known already');
+    return { ok: true };
+  };
+  hu.configure({ call });
+  await hu.updateNow('cli', 'box');
+  assert.equal(view('box').state, 'failed');
+  assert.match(view('box').reason!, /checksum mismatch/);
+  hu.configure({ call: async () => { throw new Error('the connection to Box was lost'); } });
+  await assert.rejects(hu.updateNow('cli', 'box'), /connection to Box was lost/);
+  assert.match(view('box').reason!, /checksum mismatch/, 'as it was before');
+});
