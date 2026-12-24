@@ -490,7 +490,7 @@ export function runtime(id: string) {
     engine: e,
     label: labelOf(e),
     name: modelName(m),
-    modelId: m.model ?? '',
+    modelId: svc.modelNow(m),
     openaiUrl: openaiUrl(m.url),
     anthropicUrl: anthropicUrl(m.url),
     /** OpenCode: the OpenAI API when the model speaks it (or nothing is known), else Anthropic's. */

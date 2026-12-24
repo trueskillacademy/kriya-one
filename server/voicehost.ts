@@ -993,6 +993,30 @@ export class VoiceHost {
   }
 
   /**
+   * NAT-MODELSAVE1: the model the ONNX engine runs for this setting ('auto' by name), and which build of its files.
+   * Null: audio.cpp runs it (its own file is here, or it was chosen), or the ONNX engine doesn't have it.
+   */
+  onnxModel(kind: 'asr' | 'tts', model: string, pref: NativeVoiceBackendPref): { id: string; variant: 'webgpu' | 'wasm' } | null {
+    const caps = this.capabilities();
+    const by = resolveAutoBackend({ preference: pref, caps, model, kind, audioCppFailed: this.audioCppAutoFailed, audioCppHasLocalModel: this.audioCppHasLocalModel(model, kind) }).backend;
+    if (by !== 'onnx') return null;
+    const id = model && model !== 'auto' ? model : this.autoModels()[kind];
+    const m = (kind === 'tts' ? TTS_MODELS : ASR_MODELS)[id as keyof typeof ASR_MODELS] as { kind?: string } | undefined;
+    if (!m || m.kind === 'zonos') return null;
+    // As voicedaemon/drivers.ts: only these two come in a build for the graphics card.
+    if (m.kind !== 'whisper' && m.kind !== 'moonshine') return { id, variant: 'wasm' };
+    const env = { ...process.env, ...(this.opts.env ?? {}) };
+    const profile = detectProfile(env, Math.round(caps.ramGb * 1024 ** 3), undefined, caps.os, caps.arch);
+    const ep = selectExecutionProviders(profile, { quantized: true, forceCpu: this.isForcedCpu('onnx'), env })[0];
+    return { id, variant: (ep === 'cuda' || ep === 'dml') && profile.id !== 'low' ? 'webgpu' : 'wasm' };
+  }
+
+  /** The first setup, if it runs now, is over. */
+  async setupDone(): Promise<void> {
+    await this.autoSetupPromise?.catch(() => {});
+  }
+
+  /**
    * NAT-VOX2: "Re-test this computer". When the choice changes and the ONNX daemon is idle, it is stopped so the next
    * turn starts it with the new models (it never stops under a turn).
    */

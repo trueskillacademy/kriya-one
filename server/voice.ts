@@ -14,6 +14,7 @@ import { listTools } from './tools.ts';
 import { fixTranscript, refreshVocab, vocabTerms } from './vocab.ts';
 import { mirrorOn, REVISIONS, UPSTREAM_REPOS } from './voicemodels.ts';
 import { resolveActiveVoiceModels, voiceHost } from './voicehost.ts';
+import { nativeUse } from './voiceswap.ts';
 import { serverName, serverWhere } from './voicewarn.ts';
 // @ts-ignore shared TTS catalog for native voice list without waking an idle daemon
 import { TTS_MODELS } from '../web/browservoicelib.js';
@@ -414,7 +415,7 @@ async function recognise(audio: Buffer, type: string, ext: string, opts: Transcr
         audio,
         mime: baseType(type),
         ext,
-        model: config.nativeVoice.asr,
+        model: nativeUse('asr', config.nativeVoice).model,
         language: config.nativeVoice.language,
         keywords: keywords(),
       });
@@ -639,8 +640,7 @@ export async function speakWav(text: string, voice: string | undefined, opts: { 
     try {
       const r = await voiceHost.tts({
         text,
-        model: config.nativeVoice.tts,
-        voice: voice || config.nativeVoice.ttsVoice || undefined,
+        ...nativeSpeaker(voice),
         language: opts.language || config.nativeVoice.language || 'en',
         signal: opts.signal,
       });
@@ -653,6 +653,12 @@ export async function speakWav(text: string, voice: string | undefined, opts: { 
   }
   return (await magpieRetry(text, 'wav', voice, opts.signal, opts.language)).audio;
 }
+
+/** The model and voice that speak now (while a new model downloads: the one before). */
+const nativeSpeaker = (voice?: string) => {
+  const u = nativeUse('tts', config.nativeVoice!, voice || config.nativeVoice!.ttsVoice || '');
+  return { model: u.model, voice: u.voice };
+};
 
 /** Is a speech server (or local native voice service) set up for text-to-speech? */
 export const serverTtsOn = () => !!config.nativeVoice || !!service('tts');
@@ -759,8 +765,7 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
     try {
       const r = await voiceHost.tts({
         text: say,
-        model: config.nativeVoice.tts,
-        voice: voice || config.nativeVoice.ttsVoice || undefined,
+        ...nativeSpeaker(voice),
         language: config.nativeVoice.language || 'en',
         signal: opts.signal,
       });
