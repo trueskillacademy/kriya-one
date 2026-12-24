@@ -157,7 +157,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     const f = await fakeCoach(ctx);
     o.prepare?.(f);
     await p.goto(`${BASE}/coach`);
-    await p.waitForSelector('[data-coach-conn=on]');
+    await p.waitForSelector('[data-coach-conn=on]', { state: 'attached' }); // a phone shows it only when there is none
     await p.waitForSelector('[data-coach-engine]:not([hidden])');
     return { ctx, p, f, errors };
   }
@@ -518,6 +518,10 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
           OK('c2', [{ text: 'ARR: yearly recurring revenue' }, 'SLA: the uptime we promise in writing', 'MSA: the main contract; not sure which version they mean'], { updatedAt: now(4) }), { id: 'c3', state: 'nothing', items: [], updatedAt: now(1) });
         await p.waitForSelector(`${card('c2')} li`);
         await shot(p, `${S}-3-cards`);
+        // The session's buttons are in one line, and the shape switch is whole, at every width.
+        const ys = await p.$$eval('.coach-bar button', (b) => [...new Set(b.filter((x) => x.checkVisibility()).map((x) => Math.round(x.getBoundingClientRect().top)))]);
+        assert.equal(ys.length, 1, `${S}: buttons on ${ys.length} lines`);
+        assert.equal(await p.$eval('.coach-top .k-seg', (x) => x.scrollWidth <= x.clientWidth + 1), true, `${S}: the shape switch is cut`);
         await p.click(card('c1'));
         f.cards(OK('c1', ['Newer']));
         await p.waitForSelector('[data-act=show-update]:visible');

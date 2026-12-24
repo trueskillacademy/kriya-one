@@ -17,6 +17,7 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 
 .coach-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .coach-top h1 { font: 700 16px/1.2 var(--ts-font-display, var(--ts-font-sans)); margin: 0; white-space: nowrap; }
+.coach-top > :not(.grow) { flex: none; }
 .coach-top .k-btn[aria-pressed="true"] { background: var(--ts-primary-tint); color: var(--ts-primary-text); }
 /* In a meeting the connection only matters when it is gone. */
 [data-session="on"] .coach-conn:has([data-coach-conn="on"]) { display: none; }
@@ -34,8 +35,8 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 .coach-root:has(> .coach-err:not([hidden])) { --err: 42px; }
 .coach-deck { --n: 3; display: grid; gap: 10px; }
 .coach-deck[data-count="4"] { --n: 4; }
-[data-orientation="portrait"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px), var(--n) * 140px); grid-template-rows: repeat(var(--n), minmax(0, 1fr)); }
-[data-orientation="landscape"] .coach-deck { height: max(100dvh - 104px - var(--err, 0px), 190px); grid-template-columns: repeat(var(--n), minmax(230px, 1fr)); overflow-x: auto; scroll-snap-type: x proximity; padding: 2px; margin: -2px; }
+[data-orientation="portrait"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px) - var(--bar, 0px), var(--n) * 140px); grid-template-rows: repeat(var(--n), minmax(0, 1fr)); }
+[data-orientation="landscape"] .coach-deck { height: max(100dvh - 104px - var(--err, 0px) - var(--bar, 0px), 190px); grid-template-columns: repeat(var(--n), minmax(230px, 1fr)); overflow-x: auto; scroll-snap-type: x proximity; padding: 2px; margin: -2px; }
 .coach-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; padding: 10px 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: var(--ts-surface); overflow: hidden; scroll-snap-align: start; }
 .coach-card:hover { border-color: var(--ts-border-strong); }
 .coach-card:focus-within:has(:focus-visible) { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
@@ -107,7 +108,7 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 /* The file picker (a dialog). */
 .coach-pick { display: grid; gap: 10px; }
 .coach-pick-where { margin: 0; font: 13px/1.4 var(--ts-font-mono); color: var(--ts-text-muted); overflow-wrap: anywhere; }
-.coach-pick-list { list-style: none; margin: 0; padding: 0; max-height: max(120px, 100dvh - 330px); overflow-y: auto; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); }
+.coach-pick-list { list-style: none; margin: 0; padding: 0; max-height: max(84px, 100dvh - 350px); overflow-y: auto; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); }
 .coach-pick-list > li:not(:has(button)) { padding: 12px; }
 .coach-pick-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 12px; border: 0; background: none; color: var(--ts-text); font: 15px/1.3 var(--ts-font-sans); text-align: start; cursor: pointer; }
 .coach-pick-row span { min-width: 0; overflow-wrap: anywhere; }
@@ -129,7 +130,13 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
   [data-orientation="landscape"] .coach-wide, [data-orientation="landscape"][data-session="off"] .coach-top { grid-column: 1 / -1; }
   [data-orientation="landscape"] .coach-form { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 24px; align-items: start; }
 }
-@media (max-width: 759px) { [data-orientation="landscape"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px), 190px); } }
+@media (max-width: 759px) { [data-orientation="landscape"] .coach-deck { height: max(100dvh - 160px - var(--err, 0px) - var(--bar, 0px), 190px); } }
+/* A phone: the state on one line, the buttons on the next; the connection only when there is none. */
+@media (max-width: 400px) {
+  .coach-root { --bar: 46px; }
+  .coach-bar .grow { flex-basis: 100%; }
+  .coach-conn:has([data-coach-conn="on"]) { display: none; }
+}
 @media (max-width: 480px) { .coach-bar .icon { display: none; } } /* state, clock and three named buttons in one line */
 
 .coach-more { display: grid; gap: 8px; }
