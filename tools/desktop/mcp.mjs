@@ -43,7 +43,7 @@ const serial = (name, fn) => async (a) => {
 
 const server = new McpServer({ name: 'desktop', version: '1.2.0' });
 const MACHINE = z.string().max(64).optional().describe('Which PC (an id or name from desktop_status); default: the desk');
-const APPROVAL = z.string().optional().describe('The id of an APPROVED request_approval({action: "desktop.send" | "desktop.pay" | "desktop.delete" | "desktop.install", target: <the app>}), for a step that sends, pays, deletes or installs');
+const APPROVAL = z.string().optional().describe('The id of an APPROVED request_approval({action: "desktop.send" | "desktop.pay" | "desktop.delete" | "desktop.install", target: <the app>}), for a step that sends, pays, deletes or installs. Try the step first without it: the refusal gives the exact target to ask for');
 const reg = (name, description, inputSchema, fn) => server.registerTool(name, { description, inputSchema }, serial(name, fn));
 
 reg('desktop_status', 'The user\'s PCs you may drive: online, desktop control on/off, the input path (the RemoteDesktop portal, granted once by the user, or ydotool), whether you are driving now or the user took over, locked. A PC marked Beta is the one Kriya runs on: read, click, type, key, scroll, open, windows and focus only (no screenshots, no x, y, no web verbs: pages go to the web-browser tool); each step there also shows what changed in the window.', { machine: MACHINE }, (a) => desk.status(a));
