@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+## 0.5.9 (2026-12-24)
+
+The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
+without a download, **Update now** works on Linux, and Desktop control arrives as a Beta.
+
+**On Linux with 0.5.8:** run the installer command once more to get 0.5.9
+(`curl -fsSL https://getkriya.in/install.sh | sh`). From 0.5.9 on, the **Update now** button does it.
+
+### Meeting Coach
+
+- **Cards you decide** (MEET-CARDS1): three or four cards show what to say or ask next, terms explained and what to be
+  careful about, or anything you describe in your own words. A card can look in your context pack, a file or a folder,
+  or ask Kriya; tap it for its details. Save several layouts, or ask in the chat ("in my meeting app, make the right
+  card show what I should avoid"). Changing the cards during a meeting works from the next update on.
+- **Side by side or stacked**: a wide strip or a narrow column; the desktop app remembers the place of each.
+- **Its own AI model**: the engine, model and effort just for meetings; Kriya's own stays. If that engine fails in a
+  meeting, one button goes back to Kriya's. Files and folders work with Claude Code and the local model.
+- **Names to hide** are hidden in your files, file names and context pack too, and with common endings ("Ramesh's",
+  "रामने"). Another spelling is not found: add it to the list.
+- What was heard while the connection was gone is sent when it is back, and **Stop** works then too.
+
+### Skills
+
+- **3D Studio** (`3d-studio`, built in): ask for a physical part or gadget and get an interactive page on the canvas:
+  sizes with sliders, physics (**Try it**), estimated loads (**Simulate**), build steps, and STL, STEP and 3MF files.
+  It works offline; Open CASCADE (LGPL-2.1) is included as separate, replaceable files.
+
+### Voice
+
+- **Paradee (tiny)** (NAT-TINYTTS1): a very small English voice that runs on any computer's processor. **Heart** is
+  built in and speaks at once, offline; nine more voices (4.5 to 5.6 MB each) download when you choose them. The
+  default voice does not change.
+- **A model you choose downloads first** (NAT-MODELSAVE1): the one before stays in use until the new one is ready;
+  Settings shows how far it is, and **Try again** when it failed.
+- "Session already disposed" (NAT-VOICEDISP1): switching, stopping or restarting the voice engine no longer cuts off a
+  request that is running. If the engine crashes, that recording is kept with **Resend** and hands-free goes on.
+
+### Desktop control (Beta)
+
+- **Your assistant can use ordinary apps** (NAT-DESKCTL1) on the computer Kriya runs on: read the open window, click,
+  type, press keys, scroll, open an app. **Off until you turn it on** in Settings → Devices → Machines, which downloads
+  the pinned `agent-desktop` 1.4.1 (Apache-2.0, SHA-256 checked). It asks before it sends, pays, deletes or installs, and
+  before a button whose words it can't read. It never types passwords and does nothing on a locked screen. A bar shows
+  while it works; **Stop** ends it at once. One approval covers the same kind of step in the same app. Computers you
+  joined under Machines are not part of this Beta.
+
+### Updates and install
+
+- **Update now on Linux** (NAT-LINUXUPD1), for a Kriya One installed with the one-line installer: the download is
+  checked, Kriya restarts, and the page says how it ended. A new version that doesn't start is replaced by the one before.
+- **A Kriya Host update that is cut off** (HOST-UPD1) (sleep, no network, power) ends finished or on the previous version, and
+  is reported; the row says **Waiting for** meanwhile. On Windows it also goes back when its logon task can't be installed.
+- **The browser check really starts the browser** (NAT-BRHEALTH1, NAT-BRRETRY1): when system libraries are missing on
+  Debian or Ubuntu, Setup shows the `apt-get` command for them. **Retry** always tries again.
+- **Linux sandbox** (NAT-SANDBOXUX1): **Check again** says **Sandbox works** once it does. The "restarted" notice comes only
+  after a real restart and no longer moves the page.
+- **Stall reports** (NAT-STALLRPT1) are written where they should be, and a computer that slept is no longer reported as
+  a stall.
+
 ## 0.5.8 (2026-12-22)
 
 Hands-free hears your first word with compressed recordings too, and the model menus and the default model follow what

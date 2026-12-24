@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.8](https://img.shields.io/badge/version-0.5.8-informational)](CHANGELOG.md)
+[![Version 0.5.9](https://img.shields.io/badge/version-0.5.9-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,17 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.8
+## What's new in 0.5.9
 
-- **Hands-free keeps your first word**: a short first word such as "Hey" or "So" is no longer cut off when recordings are compressed (the default).
-- **Claude's newest models show by themselves**: the model menus list what your Claude Code offers, so Opus 5.6, Sonnet 5.6 and later ones appear without a Kriya update. Codex's own models are in the header's menu and in setup too.
-- **The default is the newest Opus**: if you never picked a model, the assistant moves to Opus 5.6; a model you picked stays, and earlier ones are under Older models.
-- **Joined machines too**: each machine joined with Kriya Host reports the models its own Claude Code offers.
-- **Works at once on a new Linux computer**: when Kriya installs Claude Code itself, the assistant now starts on it.
+- **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya.
+- **Meetings can use their own AI model**: choose it in the Meeting Coach window; Kriya's own stays as it is. The window can be a wide strip or a narrow column.
+- **Names you hide are hidden in your files too**, also with common endings such as "Ramesh's".
+- **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
+- **A new voice model downloads first**: the one before keeps working until it is ready, and Settings shows how far it is.
+- **Fewer voice errors**: switching or restarting the voice engine no longer breaks what you are saying.
+- **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.8 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.8) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.9 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.9) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

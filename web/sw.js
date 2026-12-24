@@ -7,7 +7,7 @@
 // One exception: the Help (/help and the files it loads: web/help/, its stylesheets, marked) is kept in a cache as it is
 // loaded, network first, so it still opens when the server can't be reached; the offline page links it then. /help
 // itself comes from the navigation like any page; the worker fetch()es only the help's own files (never a panel page).
-const VERSION = 3; // a byte change makes the browser install this worker again (skipWaiting, clients.claim)
+const VERSION = 4; // a byte change makes the browser install this worker again (skipWaiting, clients.claim)
 const HELP_CACHE = 'kriya-help-v1';
 const isHelp = (u) => u.origin === self.location.origin && (u.pathname === '/help' || u.pathname.startsWith('/ui/help/') || u.pathname === '/vendor/marked.js' || u.pathname === '/ui/kit/theme.js' || u.pathname === '/ui/pwa.js' || u.pathname === '/ui/onechrome.css' || u.pathname.startsWith('/brand/'));
 const preload = () => self.registration.navigationPreload;

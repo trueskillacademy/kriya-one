@@ -11,6 +11,33 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.9 (2026-12-24)
+
+> The Meeting Coach shows cards you decide, Kriya designs 3D parts on the canvas, a tiny voice is built in, Update now works on Linux, and Desktop control is here as a Beta. On Linux with 0.5.8, run the installer command once more to get this version.
+
+### Voice
+
+- **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya.
+- **Meetings can use their own AI model**: choose it in the Meeting Coach window; Kriya's own stays as it is. The window can be a wide strip or a narrow column.
+- **Names you hide are hidden in your files too**, also with common endings such as "Ramesh's".
+- **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
+- **A new voice model downloads first**: the one before keeps working until it is ready, and Settings shows how far it is.
+- **Fewer voice errors**: switching or restarting the voice engine no longer breaks what you are saying.
+
+### Workers & engines
+
+- **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
+
+### Browser & devices
+
+- **Desktop control (Beta)**: let your assistant use ordinary apps on the computer Kriya runs on. It is off until you turn it on in Settings → Devices → Machines. It asks before it sends, pays or deletes, never types passwords, and Stop ends it at once.
+- **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
+
+### Install
+
+- **Update now on Linux**: from this version on, the button in Settings → Updates works for installs made with the one-line installer. From 0.5.8, run the installer command once more to get here.
+- **Kriya Host updates don't stop half-way**: after sleep or a lost network the update finishes, or the previous version is kept, and Kriya tells you which.
+
 ## 0.5.8 (2026-12-22)
 
 > Hands-free hears your first word again, the model menus always show Claude's newest models (Opus 5.6 and Sonnet 5.6 now), and the default model is the newest Opus.

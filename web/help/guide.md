@@ -151,6 +151,9 @@ Settings → **Voice**. In Express that is one page: **Talk to your assistant** 
   second per second of speech here (or stalls), the card and the voice overlay say so, with a switch to Moonshine
   base. If you chose a model before, it stays, and the card says when a better one is available for this computer
   (**Use the recommended model**).
+  For the voice there is **Paradee (tiny)**, a very small one that runs on any computer: **Heart** is built in and works
+  offline at once; the other nine download when you choose them (about 5 MB each) and stay on this computer. It speaks
+  English only.
 - **Voice servers**: your own speech-to-text and text-to-speech servers (added in AI engines & models → **Add-on
   services**, see [AI engines & models](#ai-engines-and-models)), with a voice picker, a **Language** picker
   (**Auto-detect** or a language the server supports, such as English, Indian English, Hindi, Kannada, Tamil, …) and
@@ -164,6 +167,9 @@ the background service, each with its download size; **Automatic** names the one
 than 6 GB of memory that is **Moonshine tiny** (28 MB) for listening and **Kitten TTS nano** (23 MB) for speaking;
 otherwise **Parakeet 110M** (101 MB; **Fluid Speech Mini**, 299 MB, on a Mac with Apple silicon) and **Supertonic 3**
 (399 MB). Bigger models are more accurate and use more memory. A model you pick yourself stays.
+
+**I chose another model and it still sounds the same:** the new one is still downloading, and the one before is used
+until it is ready. The line under your choice says how far it is, and offers **Try again** if the download failed.
 
 **Words to get right** (Advanced; the **Vocabulary** card) holds names and words speech recognition should get right
 (and what they are misheard as). The assistant may suggest some: a whole list is one approval card, where you untick
@@ -874,15 +880,24 @@ on this card only while one is still connected.
 
 ### Meeting Coach
 
-The Meeting Coach gives you short nudges during a meeting (what to ask, what to reflect back), from a context pack you
-make in the chat first ("make a meeting pack for my call with …"). It is part of the Kriya One app: open it from the
+The Meeting Coach listens to your meeting and keeps three or four cards up to date: what to say or ask next, terms
+explained, what to be careful about, or what you decide. It can use a context pack you make in the chat first ("make a
+meeting pack for my call with …"). It is part of the Kriya One app: open it from the
 **tray menu → Meeting Coach** (even while the main window is hidden), or Settings → **Meeting Coach** → **Open the
-Meeting Coach**. A narrow window opens at the right edge of the screen and stays on top (the pin lets it go). Nothing
-to pair: it is already signed in to this Kriya.
+Meeting Coach**. A narrow window opens at the right edge of the screen and stays on top (the pin lets it go); the two
+small pictures at the top switch between cards side by side and stacked. Nothing to pair: it is already signed in to
+this Kriya.
 
-- Pick the pack, optionally a title, how often it suggests (1, 2 or 5 minutes) and **names to hide** (they go to the
-  assistant as [Person A], [Person B] … and show as names on your screen only), then **Start**. **Suggest now** asks
+- Pick the pack, optionally a title, how often it updates (1, 2 or 5 minutes) and **names to hide** (they go to the
+  assistant as [Person A], [Person B] … and show as names on your screen only; also in your files and pack; a name
+  spelled another way is not found, so add that spelling too), then **Start**. **Suggest now** asks
   at once; **Stop** ends it and leaves a note draft under Settings → Meeting Coach → Sessions.
+- **Change what a card shows:** press the pencil, pick the card, and write what you want under **What should this card
+  show?**, or tap an example. Under **Where may it look?** choose your context pack, Kriya, or a file or folder on the
+  computer Kriya runs on. Then **Save and use**. In a meeting the change shows at the next update. Tap a card for its
+  details. You can also ask in the chat: "in my meeting app, make the right card show what I should avoid".
+- **AI model for meetings:** choose one in the window before you start, or in Settings → Meeting Coach. Kriya's own model
+  stays as it is. Files and folders work with Claude Code and the local model.
 - It hears the meeting with Kriya's default speech-to-text. **Mic + call sound** also hears the call (Mac and
   Windows): your mic lines are "Me", the call's are "Them".
 - When the pack doesn't have an answer, the coach can ask Kriya; the window shows **Asked Kriya:** with the question,
