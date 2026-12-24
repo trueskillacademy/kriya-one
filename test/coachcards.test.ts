@@ -64,7 +64,7 @@ coach.setEngineFactory((spec: any) => {
 });
 const rec = (id: string, label: string, over = {}) => ({ id, label, cli: null, version: '1', path: null, available: true, why: null, signedIn: true, account: null, note: null, supported: true, models: [], efforts: ['low', 'medium', 'high'], features: {}, checkedAt: '', ...over });
 const ENGINES = [
-  rec('claude', 'Claude Code', { models: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] }),
+  rec('claude', 'Claude Code', { models: [{ id: '', label: 'Opus (default)' }, { id: 'claude-sonnet-x', label: 'Sonnet' }] }),
   rec('codex', 'Codex', { models: [{ id: 'gpt-x', label: 'GPT X' }] }),
   rec('agy', 'Antigravity', { signedIn: false, models: [{ id: 'gem', label: 'Gem' }] }),
   rec('opencode', 'OpenCode', { models: [{ id: 'm', label: 'M' }] }),
@@ -306,6 +306,9 @@ test('REST: engines from the live list; choosing one changes nothing else; layou
   const before = JSON.stringify([config.masterHarness, config.masterModel, config.masterHarnessModel, config.masterEffort]);
   const e = (await api('GET', '/api/coach/engines')).body;
   assert.deepEqual(e.engines.map((x: any) => [x.harness, x.ready, x.files]), [['claude', true, true], ['codex', true, false], ['agy', false, false]]);
+  assert.deepEqual(e.default, { harness: 'claude', model: '', effort: config.masterEffort || 'medium' }, 'an entry of the list');
+  // The real list has '' for the default model; its alias, and the listed ids, work as well.
+  for (const model of ['', 'opus', 'claude-sonnet-x']) assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'claude', model, effort: 'medium' } })).status, 200, model);
   assert.match(e.engines[2].why, /not signed in/);
   assert.match(e.engines[1].filesWhy, /Files and folders/);
   assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'agy', model: 'gem', effort: 'low' } })).status, 409);

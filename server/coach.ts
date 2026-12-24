@@ -298,8 +298,10 @@ const notReady = (e: engineRegistry.EngineRecord): string | null =>
 /** GET /api/coach/engines: the lists Kriya keeps already, nothing of its own. */
 export async function enginesView() {
   const list = await deps.engines(3000);
+  const d = kriyaEngine();
   return {
-    default: kriyaEngine(),
+    // As the lists have it (and Settings, one.ts): Kriya's default Claude model is the entry with the id ''.
+    default: { ...d, model: d.harness === 'claude' && d.model === defaultClaudeModel() ? '' : d.model },
     // Kriya has just started and is still looking: the window asks again in a moment.
     ...(list.length ? {} : { checking: true }),
     engines: list.filter((e) => RUNS_MEETINGS.includes(e.id)).map((e) => {
@@ -324,7 +326,8 @@ async function meetingEngine(choice: layouts.EngineChoice | null): Promise<Engin
   if (!same && !e) throw new EngineError(`${c.harness} is not an engine Kriya can run here.`);
   // Known to be signed out: say so now. Not known: it is tried, and says so itself.
   if (c.harness === 'claude' ? !deps.claudeSignedIn() : e && (!e.available || e.signedIn === false) && c.harness !== 'local') throw new EngineError((e && notReady({ ...e, signedIn: false })) || `${label} is not signed in here. Sign it in under Settings → AI engines.`);
-  if (!same && c.model && !e!.models.some((m) => m.id === c.model)) throw new EngineError(`${label} does not offer the model ${c.model} here any more.`);
+  // Claude Code's own aliases (opus, sonnet, …) always work; the live list has the ids they mean now, and '' for the default.
+  if (!same && c.model && !(c.harness === 'claude' && CLAUDE_ALIASES.includes(c.model)) && !e!.models.some((m) => m.id === c.model)) throw new EngineError(`${label} does not offer the model ${c.model} here any more.`);
   if (!same && c.effort && !e!.efforts.includes(c.effort)) throw new EngineError(`${label} has no effort “${c.effort}”: choose ${e!.efforts.join(', ') || 'none'}.`);
   const effort = c.effort || 'medium';
   if (c.harness === 'local') {
