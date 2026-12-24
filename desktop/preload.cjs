@@ -58,6 +58,7 @@ if (isPill) {
       // NAT-MEETPACK1: the Meeting Coach's window (and its "keep on top" pin)
       openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
+      coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
@@ -80,6 +81,7 @@ if (isPill) {
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
       openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
+      coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       dictation,
     }),
   );

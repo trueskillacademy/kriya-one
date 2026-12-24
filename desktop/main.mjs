@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, session, shell, systemPreferences } from 'electron';
-import { createCoachWindows, displayMediaHandler } from './coachwin.mjs';
+import { createCoachWindows, displayMediaHandler, readCoachState } from './coachwin.mjs';
 import { beforeReady as dictationBeforeReady, hasCommand, installDictation, runQuiet } from './dictation.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
@@ -52,6 +52,7 @@ try {
 const APPIMAGE = lib.appImagePath({ resourcesPath: app.isPackaged ? process.resourcesPath : '' });
 let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
+const coachStateFile = path.join(inst.instDir, 'coach-window.json'); // MEET-CARDS1: the coach window's shape and places
 // NAT-WIN2: every backend start, its output and why it failed go to logs\shell.log (the dialog points there).
 const logsDir = path.join(inst.instDir, 'logs');
 const slog = lib.shellLogger(path.join(logsDir, 'shell.log'));
@@ -75,7 +76,7 @@ let activeServer = null;
 let shellConfig = lib.readShellConfig(inst.shellConfigFile) || { mode: null, servers: [] };
 
 // NAT-MEETPACK1: the Meeting Coach's window (desktop/coachwin.mjs), from the tray even when the main window is hidden.
-const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...windowOptions(), title: `Meeting Coach · ${TITLE}`, minWidth: 320, minHeight: 420 }), workArea: () => screen.getPrimaryDisplay().workArea, log: (t) => slog(t) });
+const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...windowOptions(), title: `Meeting Coach · ${TITLE}` }), workArea: (b) => (b ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay()).workArea, load: () => readCoachState(coachStateFile), save: (s) => lib.saveWindowState(coachStateFile, s), log: (t) => slog(t) });
 
 function showMain(hash = '') {
   if (!mainWindow) return;
@@ -760,6 +761,7 @@ ipcMain.handle('kriya:update-check', async (ev) => (fromLocalPanel(ev) ? (await 
 ipcMain.handle('kriya:update-install', (ev) => (fromLocalPanel(ev) ? installUpdate() : { ok: false }));
 ipcMain.handle('kriya:open-coach', (ev) => (fromActivePanel(ev) ? { ok: !!coach.open(activeTarget) } : { ok: false }));
 ipcMain.handle('kriya:coach-on-top', (ev, on) => ({ ok: fromActivePanel(ev) && coach.onTop(ev.sender, on === true) }));
+ipcMain.handle('kriya:coach-orientation', (ev, o) => ({ ok: fromActivePanel(ev) && coach.orient(ev.sender, o) }));
 ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
 
 ipcMain.handle('kriya:get-shell-config', (ev) => {
