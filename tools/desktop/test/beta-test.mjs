@@ -337,6 +337,8 @@ test('Stop during a step: the running call is ended, nothing follows, and only t
   for (const f of [() => d.read(), () => d.windows(), () => d.key({ keys: 'a' })]) await assert.rejects(f(), code('user_control'));
   world.wrote = Date.now() + 1;
   await assert.rejects(d.click({ target: '[5]' }), code('stale'), 'the old numbers are gone');
+  driver.stop();
+  world.wrote = Date.now() + 2;
   assert.match(await d.read(), /Window: Notes — My notes \(8 elements\)/, 'the whole window again');
 });
 

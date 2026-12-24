@@ -785,6 +785,13 @@ open window, click buttons, type text and open apps on this computer when you as
 be turned on by you in Settings (neither your assistant nor its helpers can switch it on). It will never read or type
 passwords, and it will never send, pay or delete anything without asking you first.
 
+While it works, a bar at the top of Kriya says **Kriya is using the computer**. Press **Stop** there to end it at once:
+nothing more happens until you write to your assistant again. Moving the mouse or typing does not stop it in this Beta,
+so use **Stop**. It does nothing while the screen is locked, and it never answers your computer's own permission
+questions. For web pages it uses Kriya's browser instead. Some apps show no buttons to other programs: it tells you it
+can't control those yet. The Beta works on the computer Kriya runs on, not yet on a Mac or Windows computer you joined
+under Machines.
+
 Turning it on downloads the pinned `agent-desktop` 1.4.1 program into Kriya's data folder and verifies its SHA-256
 checksum before use. Use **Check again** at any time to confirm it is installed and has permission:
 

@@ -39,6 +39,33 @@ Settings → Devices → Machines includes **Desktop control (Beta)** (`web/one/
   `resolveAgentDesktop() → { path, version, ok, why }` and `isDesktopBetaOn(machineId)`.
 - **Check again:** runs `agent-desktop --version` and `agent-desktop permissions` and always displays a visible result.
 
+**The driver.** The same `desktop_*` verbs, machine id `local`:
+
+```
+desktop tool (lib/beta.mjs: words only) ── desktop_link ── server/desktopdriver.ts ── tools/desktop/lib/ad-driver.mjs
+   flag, approvals, untrusted workers, lock screen, Stop, child process ──┘              rules: lib/ad-guard.mjs
+```
+
+- **Observe:** the first `desktop_read` gives the whole window; each later answer only what changed. A number is never
+  given to a second element. The release has no `snapshot --since`: the driver compares snapshots itself.
+- **Act:** by number (or a name that fits exactly one element), in the background where the app allows it; typing
+  brings the window to the front when it must. The element's name is read again just before. After each step the window
+  is read and the answer says what changed, "no effect was seen" or "not certain". Nothing is repeated by itself. A
+  stale element is not used: the window is read again and shown.
+- **Checked on the server, for every program call:** the flag, Stop, the lock screen (not known counts as locked).
+  Then: an approval of the matching kind and app for send, pay, delete and install; no password, card or PIN field; no
+  system permission question; not Kriya's own window; no web page (that is the web-browser tool's); no chord that
+  locks, logs out or opens the system's controls. An untrusted worker may only look.
+- **Stop:** the bar in the panel (`web/desktopstop.js`, `POST /api/one/machines/local/computer-stop`) kills the running
+  program. Steps are refused until a user message newer than the Stop.
+- **Privacy:** typed text goes through stdin; logs have the step and its outcome only. The program's saved windows
+  (names, no values) are in `$UPA_HOME/.one/desktop-control` (`0700`), removed on Stop and after 10 idle minutes.
+- **Not in the Beta:** screenshots, x / y, right or double clicks, clicks that need the real mouse, and joined Mac and
+  Windows computers: the program is neither installed nor checked there, so a flag for such a machine opens nothing.
+  A key or mouse move by the user does not stop it: only Stop does.
+- **Tests:** `tools/desktop/test/beta-test.mjs`, `test/desktopdriver.test.ts`, `test/desktopstop-browser.test.ts`, with
+  `tools/desktop/test/fake-agent-desktop.mjs` answering in the released program's shapes.
+
 ### Computer control per machine (0.4.7, item B4): no terminal, no Kriya Desktop
 
 Settings → Devices → Machines shows **Computer control: on/off** on each joined machine (`web/one/cards/machines.js`,
