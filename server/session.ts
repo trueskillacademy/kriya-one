@@ -18,6 +18,8 @@ import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, Scre
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
+import { linksEnded, SERVER_ID } from './buildrestart.ts';
+import { TOOL_MCP_PATH } from './toolbroker.ts';
 import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, recoverStaleCwd, sendKeys, STALE_CWD_RE } from './tmux.ts';
 import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
 import { CLAUDE_SLIM_ENV, claudeEssentialAllow, claudeToolNames, claudeToolsArg, slim, type Resolved } from './toolset.ts';
@@ -558,7 +560,9 @@ export class Session {
       const cmd = `${this.startPrefix()}${guard.wrapArgv(args).map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
       await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, path.join(this.dir, 'env'));
     }
+    const linked = JSON.stringify(claudeMcpServers(spec)).includes(TOOL_MCP_PATH);
     store.update(() => {
+      rec.server = linked ? SERVER_ID : null;
       rec.configHash = hash;
       rec.build = config.build; // NAT-UPG5
     });
@@ -633,6 +637,8 @@ export class Session {
         tail = new Tail(transcriptPath(spec.cwd, rec.sessionId, this.configDir), rec.turn.transcriptOffset);
       } else {
         if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
+        // Kriya restarted since: the session's tools ended with it. Started again, the conversation goes on.
+        if (linksEnded(this.record)) await killSession(this.tmuxName);
         await this.ensure(spec);
         let screen = await this.waitReady();
         if (screen.status === 'exited' && (await this.startedInDeletedCwd())) {

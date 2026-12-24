@@ -4,6 +4,15 @@
 // server runs another build, the master loop restarts the session between turns: never mid-turn, never while it asks
 // the user something. The conversation is resumed (--resume), so nothing is lost but the old processes.
 
+// 0.5.9: a plain restart of Kriya does it too. In the native guard the session's tools are linked through the server
+// (toolbroker.ts), and every link ends with it: the session would go on without its browser, mail or desktop control.
+import crypto from 'node:crypto';
+
+/** This server process, as a session it starts writes it down (SessionRecord.server). */
+export const SERVER_ID = crypto.randomBytes(6).toString('hex');
+/** Were the session's tools linked through a Kriya server that is gone? (No links, or a session from before 0.5.9: no.) */
+export const linksEnded = (r: { server?: string | null }, current = SERVER_ID) => !!r.server && r.server !== current;
+
 /** What the master loop does about the build its session was started under. */
 export type BuildRestartAction = 'none' | 'wait' | 'restart';
 
@@ -18,12 +27,14 @@ export interface BuildRestartInput {
   status: string;
   /** The server is running or waiting for a turn on it (Session.isBusy, a turn in flight in the record). */
   busy: boolean;
+  /** Its tools' links ended with the server before (linksEnded). */
+  unlinked?: boolean;
 }
 
 export function buildRestartPlan(i: BuildRestartInput): { action: BuildRestartAction; why: string } {
-  if (!i.current || !i.exists) return { action: 'none', why: '' };
-  if (i.recorded === i.current) return { action: 'none', why: '' };
-  const why = `the master session runs build ${i.recorded || '(older than 0.5.1)'}, this server is ${i.current}`;
+  const newBuild = !!i.current && i.recorded !== i.current;
+  if (!i.exists || (!newBuild && !i.unlinked)) return { action: 'none', why: '' };
+  const why = !newBuild ? 'its tools were linked through the Kriya server before this one' : `the master session runs build ${i.recorded || '(older than 0.5.1)'}, this server is ${i.current}`;
   // Only an idle (or exited) session: a turn, a question to the user, or a start in progress waits.
   if (i.busy || !['idle', 'exited'].includes(i.status)) return { action: 'wait', why: `${why}; it is ${i.busy ? 'in a turn' : i.status}` };
   return { action: 'restart', why };
@@ -32,7 +43,7 @@ export function buildRestartPlan(i: BuildRestartInput): { action: BuildRestartAc
 export interface BuildRestartSession {
   read(): Promise<{ exists: boolean; status: string }>;
   readonly isBusy: boolean;
-  readonly record: { build?: string | null; turn: unknown };
+  readonly record: { build?: string | null; server?: string | null; turn: unknown };
   kill(): Promise<void>;
 }
 
@@ -40,11 +51,11 @@ export interface BuildRestartSession {
  * One look from the master loop (between turns). Resolves 'restart' after it ended the session (the loop starts it
  * again on this build), 'wait' (look again later), or 'none' (nothing to do, for this server's life).
  */
-export async function restartForNewBuild(s: BuildRestartSession, current: string | null, log: (l: string) => void = console.log): Promise<BuildRestartAction> {
+export async function restartForNewBuild(s: BuildRestartSession, current: string | null, log: (l: string) => void = console.log, server = SERVER_ID): Promise<BuildRestartAction> {
   const r = await s.read();
-  const plan = buildRestartPlan({ current, recorded: s.record.build, exists: r.exists, status: r.status, busy: s.isBusy || !!s.record.turn });
+  const plan = buildRestartPlan({ current, recorded: s.record.build, exists: r.exists, status: r.status, busy: s.isBusy || !!s.record.turn, unlinked: linksEnded(s.record, server) });
   if (plan.action === 'restart') {
-    log(`master: ${plan.why}: restarting it (idle) so it and its tools run the new build (NAT-UPG5)`);
+    log(`master: ${plan.why}: restarting it (idle) so it and its tools run with this server (NAT-UPG5)`);
     await s.kill();
   } else if (plan.action === 'wait') log(`master: ${plan.why}: restarting it once it is idle (NAT-UPG5)`);
   return plan.action;

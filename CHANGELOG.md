@@ -53,6 +53,9 @@ without a download, **Update now** works on Linux, and Desktop control arrives a
 
 - **Update now on Linux** (NAT-LINUXUPD1), for a Kriya One installed with the one-line installer: the download is
   checked, Kriya restarts, and the page says how it ended. A new version that doesn't start is replaced by the one before.
+- **After a restart of Kriya the assistant keeps its tools**: on Linux its running session went on without the browser,
+  mail and other tools until it was started again. It is now started again by itself as soon as it is idle, and the
+  conversation goes on.
 - **A Kriya Host update that is cut off** (HOST-UPD1) (sleep, no network, power) ends finished or on the previous version, and
   is reported; the row says **Waiting for** meanwhile. On Windows it also goes back when its logon task can't be installed.
 - **The browser check really starts the browser** (NAT-BRHEALTH1, NAT-BRRETRY1): when system libraries are missing on

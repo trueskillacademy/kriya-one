@@ -22,13 +22,13 @@ const { buildRestartPlan, restartForNewBuild } = await import('../server/buildre
 const OLD = '0.5.0+e3285d9b8a33.20261213T053719Z';
 const NEW = '0.5.1+d81be7f00000.20261214T090000Z';
 
-function fakeSession(o: { exists?: boolean; status?: string; busy?: boolean; build?: string | null; turn?: unknown; kill?: () => Promise<void> } = {}) {
+function fakeSession(o: { server?: string | null; exists?: boolean; status?: string; busy?: boolean; build?: string | null; turn?: unknown; kill?: () => Promise<void> } = {}) {
   const s = {
     kills: 0,
     exists: o.exists ?? true,
     status: o.status ?? 'idle',
     isBusy: o.busy ?? false,
-    record: { build: o.build, turn: o.turn ?? null } as { build?: string | null; turn: unknown },
+    record: { build: o.build, server: o.server, turn: o.turn ?? null } as { build?: string | null; server?: string | null; turn: unknown },
     async read() {
       return { exists: s.exists, status: s.status };
     },
@@ -82,6 +82,28 @@ describe('NAT-UPG5 restartForNewBuild: one look from the master loop', () => {
     const s = fakeSession({ build: NEW });
     assert.equal(await restartForNewBuild(s, NEW, () => {}), 'none');
     assert.equal(s.kills, 0);
+  });
+});
+
+// 0.5.9: in the native guard the tools are linked through the Kriya server (toolbroker.ts), so a plain restart of Kriya, on
+// the same build, ended every link: the session went on with no browser, mail or desktop control until something restarted it.
+describe('a restart of Kriya on the same build: the session whose tools were linked through the server before restarts, idle', () => {
+  test('idle → restarted once, and it says why; mid-turn → waits', async () => {
+    const s = fakeSession({ build: NEW, server: 'before' });
+    const log: string[] = [];
+    assert.equal(await restartForNewBuild(s, NEW, (l) => log.push(l), 'now'), 'restart');
+    assert.equal(s.kills, 1);
+    assert.match(log.join(), /its tools were linked through the Kriya server before this one/);
+    assert.equal(await restartForNewBuild(fakeSession({ build: NEW, server: 'before', status: 'working' }), NEW, () => {}, 'now'), 'wait');
+    assert.equal(await restartForNewBuild(fakeSession({ server: 'before' }), null, () => {}, 'now'), 'restart', 'a source checkout as well');
+  });
+  test('started by this server, or its tools are its own children (no links) → left alone', async () => {
+    for (const server of ['now', null, undefined]) assert.equal(await restartForNewBuild(fakeSession({ build: NEW, server }), NEW, () => {}, 'now'), 'none', String(server));
+  });
+  test('Session: ensure() writes down the server; a turn (a worker\'s too) starts a session with ended links again', () => {
+    const src = fs.readFileSync(path.join(REPO, 'server/session.ts'), 'utf8');
+    assert.match(src, /rec\.server = linked \? SERVER_ID : null;/);
+    assert.match(src, /if \(linksEnded\(this\.record\)\) await killSession\(this\.tmuxName\);\s*\n\s*await this\.ensure\(spec\);/);
   });
 });
 
