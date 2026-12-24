@@ -9,7 +9,7 @@
 // to <state>/browser-install.json for Setup and /healthz, and an automatic attempt is not repeated for FAIL_RETRY_MS
 // (Retry forces one). One install at a time: in this process (a shared promise) and across processes (the state's
 // live pid: the others wait for it).
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { browserLabel } from './browserfind.mjs';
@@ -35,6 +35,12 @@ function writeStatus(stateDir, s) {
     fs.renameSync(`${f}.${process.pid}.tmp`, f);
   } catch {}
   return s;
+}
+
+/** Record that a browser started cleanly so any earlier failed status is cleared immediately. */
+export function recordBrowserReady(stateDir, browser, now = Date.now) {
+  if (!stateDir || !browser?.path) return null;
+  return writeStatus(stateDir, { state: 'ready', browser, label: browserLabel(browser), installed: false, at: now() });
 }
 
 const pidAlive = (pid) => {
@@ -87,12 +93,12 @@ export function runInstaller({ cmd, args, env = process.env, log = () => {}, tim
 /** Does the browser start at all (`--version`)? A missing system library shows here, not at the download. */
 export async function verifyBrowser(exe, platform = process.platform) {
   if (platform === 'win32') return { ok: true }; // chrome.exe --version opens a window there
-  try {
-    execFileSync(exe, ['--version'], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, why: String(e.stderr || e.message).trim().split('\n').slice(-2).join(' ').slice(0, 300) };
-  }
+  return new Promise((resolve) => {
+    execFile(exe, ['--version'], { encoding: 'utf8', timeout: 15000, windowsHide: true }, (e, _out, stderr) => {
+      if (!e) return resolve({ ok: true });
+      resolve({ ok: false, why: String(stderr || e.message).trim().split('\n').slice(-2).join(' ').slice(0, 300) });
+    });
+  });
 }
 
 const inFlight = new Map();
@@ -110,9 +116,14 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
   if (inFlight.has(key)) return inFlight.get(key);
   const run = (async () => {
     const ready = (browser, installed) => writeStatus(stateDir, { state: 'ready', browser, label: browserLabel(browser), installed, at: now() });
-    const have = find();
-    if (have) return { ...ready(have, false), installed: false };
     const prev = readStatus(stateDir);
+    const have = find();
+    if (have) {
+      const v = await verify(have.path);
+      if (v.ok) return { ...ready(have, false), installed: false };
+      const why = `${browserLabel(have)} is installed but does not start (${v.why}): ${LINUX_DEPS}`;
+      return { ...writeStatus(stateDir, { state: 'failed', browser: have, why, at: now() }), installed: false };
+    }
     // Another process installs right now: wait for it.
     if (prev?.state === 'installing' && prev.pid !== process.pid && alive(prev.pid) && now() - (prev.at ?? 0) < STALE_MS) {
       log('Browser: Kriya is already installing its own Chromium; waiting for it…');
@@ -126,9 +137,15 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
       }
       return { state: 'installing', why: 'still installing', installed: false };
     }
-    if (!force && prev?.state === 'failed' && now() - (prev.at ?? 0) < FAIL_RETRY_MS) return { ...prev, installed: false };
+    if (!force && prev?.state === 'failed' && now() - (prev.at ?? 0) < FAIL_RETRY_MS) {
+      const waitMin = Math.max(1, Math.ceil((FAIL_RETRY_MS - (now() - (prev.at ?? 0))) / 60_000));
+      const baseWhy = prev.why || 'previous install failed';
+      const why = `${baseWhy} (no new attempt was made; automatic retry waits ${waitMin} min, or press Retry to try now)`;
+      return { ...prev, why, cachedFailure: true, installed: false };
+    }
     writeStatus(stateDir, { state: 'installing', pid: process.pid, at: now() });
     let why;
+    let failedBrowser;
     try {
       await install({ log });
       const b = find();
@@ -136,12 +153,13 @@ export function ensureBrowserInstalled({ stateDir, find, install, verify = async
       else {
         const v = await verify(b.path);
         if (v.ok) return { ...ready(b, true), installed: true };
+        failedBrowser = b;
         why = `Kriya’s own Chromium was downloaded but does not start (${v.why}): ${LINUX_DEPS}`;
       }
     } catch (e) {
       why = String(e?.message || e).slice(0, 400);
     }
-    return { ...writeStatus(stateDir, { state: 'failed', why, at: now() }), installed: false };
+    return { ...writeStatus(stateDir, { state: 'failed', ...(failedBrowser ? { browser: failedBrowser } : {}), why, at: now() }), installed: false };
   })().finally(() => inFlight.delete(key));
   inFlight.set(key, run);
   return run;

@@ -10,6 +10,14 @@ let token = '';
     m.remove();
   }
 }
+let pageBootId = '';
+{
+  const b = document.querySelector('meta[name="upa-boot"]');
+  if (b) {
+    pageBootId = b.getAttribute('content') || '';
+    b.remove();
+  }
+}
 
 // A top-level page without a token but under a service worker: an older worker served it with its own fetch(), which
 // the server doesn't count as a navigation (Kriya One before navigation preload). The new worker takes over at once
@@ -56,35 +64,43 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
     if (!loop) location.href = '/login';
   }
   // The server no longer knows this page's token (it restarted, or the page is a day old): load the page again for a
-  // new one, once; the change is made again after (the note says so).
-  if (r.status === 403 && j.code === 'panel-token' && renewToken('Your last change was not saved: make it again.')) await new Promise(() => {});
+  // new one, once; only show the "restarted" banner if the server's boot ID actually changed.
+  if (r.status === 403 && j.code === 'panel-token') {
+    const serverBoot = r.headers.get('x-upa-boot') || '';
+    const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
+    if (renewToken(restarted ? 'Your last change was not saved: make it again.' : '', restarted)) await new Promise(() => {});
+  }
   if (!r.ok) throw new Error(j.error || `failed (${r.status})`);
   return j;
 }
 
 // The panel token lives in the server's memory only (server/panelauth.ts): a restart (an upgrade, a new engine, the
 // firewall) forgets it while this page stays open (the installed app's window). The page then loads itself again,
-// a real navigation that gets a new token, and says why. Never twice within 20 s (no reload loop).
+// a real navigation that gets a new token, and says why ONLY when the server actually restarted. Never twice within 20 s.
 const RENEW_AT = 'kriya-one-renew-at';
 const RENEW_NOTE = 'kriya-one-renew-note';
-function renewToken(note) {
+function renewToken(note, restarted = false) {
   if (!token) return false; // a framed page has no token by design: nothing to renew
   try {
     if (Date.now() - Number(sessionStorage.getItem(RENEW_AT) || 0) < 20_000) return false;
     sessionStorage.setItem(RENEW_AT, String(Date.now()));
-    sessionStorage.setItem(RENEW_NOTE, note || ' ');
+    if (restarted) sessionStorage.setItem(RENEW_NOTE, note || ' ');
+    else sessionStorage.removeItem(RENEW_NOTE);
   } catch {
     return false;
   }
   location.reload();
   return true;
 }
-/** The note renewToken left for the page it then loaded again ('' when there is none). Read once: it is removed. */
+/** The note renewToken left for the page it then loaded again ('' when there is none or it is stale). Read once. */
 export function takeRenewNote() {
   let note = '';
   try {
-    note = sessionStorage.getItem(RENEW_NOTE) || '';
+    const at = Number(sessionStorage.getItem(RENEW_AT) || 0);
+    const raw = sessionStorage.getItem(RENEW_NOTE) || '';
     sessionStorage.removeItem(RENEW_NOTE);
+    // Ignore stale notes older than 60 s (e.g. an interrupted earlier navigation).
+    if (raw && (!at || Date.now() - at <= 60_000)) note = raw;
   } catch {}
   return note;
 }
@@ -96,8 +112,12 @@ async function checkToken() {
   lastCheck = Date.now();
   try {
     // While pending the answer is 409 'pending': not ok, so nothing happens (and nativeFetch never navigates).
-    const r = await nativeFetch('/api/one/panel', { headers: { 'x-upa-panel': token }, credentials: 'same-origin' }); // pending-calls: allow (409 ignored)
-    if (r.ok && (await r.json()).panel === false) renewToken('');
+    const r = await nativeFetch('/api/one/panel', { headers: { 'x-upa-panel': token }, credentials: 'same-origin', cache: 'no-store' }); // pending-calls: allow (409 ignored)
+    if (r.ok && (await r.json()).panel === false) {
+      const serverBoot = r.headers.get('x-upa-boot') || '';
+      const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
+      renewToken('', restarted);
+    }
   } catch {
     // the server is away: the next look asks again
   }

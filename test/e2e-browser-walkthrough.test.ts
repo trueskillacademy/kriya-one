@@ -17,14 +17,15 @@ const w = await import(SCRIPT);
 
 test('the prompt and the reply check are the release’s: example.com → IANA', () => {
   assert.match(w.PROMPT, /https:\/\/example\.com/);
-  assert.match(w.PROMPT, /More information/);
+  assert.match(w.PROMPT, /Learn more/);
+  assert.doesNotMatch(w.PROMPT, /More information/);
   assert.deepEqual(w.ENGINES, ['claude', 'codex', 'agy']);
   for (const ok of ['The page title is "IANA-managed Reserved Domains"', 'Example Domains is the first heading']) assert.match(ok, w.REPLY_RE);
   assert.doesNotMatch('I could not open the browser: EPERM', w.REPLY_RE);
 });
 
 test('the turn passes only with browser_open and a click that did not fail, whatever the engine calls the tools', () => {
-  const claude = [{ tool: 'mcp__web-browser__browser_open', text: 'example.com' }, { tool: 'mcp__web-browser__browser_act', text: 'click More information' }];
+  const claude = [{ tool: 'mcp__web-browser__browser_open', text: 'example.com' }, { tool: 'mcp__web-browser__browser_act', text: 'click Learn more' }];
   assert.deepEqual([w.judgeSteps(claude).opened, w.judgeSteps(claude).clicked, w.judgeSteps(claude).failed.length], [true, true, 0]);
   // Antigravity, as its activity names Kriya's tools since ACT1 (0.5.0 RC3), and its older mcp_<server>_<tool>.
   const agy = [{ tool: 'mcp__web-browser__browser_open', text: 'web-browser.browser_open · {"url":"https://example.com"}' }, { tool: 'mcp_web-browser_browser_act', text: '' }];
@@ -128,6 +129,24 @@ test('--list with no instance prints the plan and changes nothing; with no insta
 test('it is a release step on every OS, for every signed-in engine (docs/RELEASING.md)', () => {
   const doc = fs.readFileSync(path.join(REPO, 'docs', 'RELEASING.md'), 'utf8');
   assert.match(doc, /scripts\/e2e-browser-walkthrough\.mjs/);
+  assert.match(doc, /Learn more/);
+  assert.match(doc, /--auto/);
   assert.match(doc, /macOS, Windows and Linux/);
   assert.match(doc, /test\/nat-td1-tool-data\.test\.ts/);
+});
+
+test('NAT-E2EWALK2: discoverDefaultInstance finds Mac/Windows native installs and --help prints copy-paste commands', () => {
+  assert.equal(typeof w.discoverDefaultInstance, 'function', 'discoverDefaultInstance must be exported');
+  const fakeHome = tmpDir('kriya-e2e-auto-');
+  const inst = path.join(fakeHome, 'Kriya', 'assistant');
+  fs.mkdirSync(inst, { recursive: true });
+  fs.writeFileSync(path.join(inst, 'kriya-one.env'), 'KRIYA_ONE_PORT=8810\n');
+  assert.equal(w.discoverDefaultInstance({ homedir: fakeHome, platform: 'darwin', env: {} }), inst);
+  assert.equal(w.discoverDefaultInstance({ homedir: fakeHome, platform: 'win32', env: {} }), inst);
+
+  const h = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } });
+  assert.equal(h.status, 0, h.stderr);
+  assert.match(h.stdout, /--auto/);
+  assert.match(h.stdout, /macOS/i);
+  assert.match(h.stdout, /Windows/i);
 });

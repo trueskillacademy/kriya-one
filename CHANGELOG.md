@@ -21,8 +21,10 @@ Claude Code offers, here and on joined machines.
   without a Kriya update. "Opus", "Sonnet" and "Haiku" mean the newest; earlier ones are under **Older models**. When
   Claude Code doesn't answer, only those names are offered. Opus 5.6 needs Claude Code 2.1.354 or later: the copy Kriya
   installed updates itself; your own updates with `claude update`.
-- **The default model is the newest Opus** (CLAUDE-MODELS2): it was fixed to Opus 5.5, now it is Claude Code's `opus`. A
-  model you picked in Settings or in the header's menu stays. To stay on Opus 5.5, pick it under **Older models**.
+- **The default model is the newest Opus** (CLAUDE-MODELS2): it was fixed to Opus 5.5, now it is Claude Code's `opus`.
+  Other models you picked in Settings or in the header's menu stay; if you had picked Opus 5.5 in 0.5.7's Settings
+  (which stored it as the default), you move to the newest Opus too. To stay on Opus 5.5, pick it under **Older
+  models**.
 - **Joined machines report their own models** (CLAUDE-MODELS3): Kriya Host asks that machine's Claude Code the same way,
   and Settings → Devices → Machines and the assistant's machine list name them. An older Kriya Host keeps working: it
   gives only the names (opus, sonnet, haiku, fable).

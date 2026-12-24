@@ -14,15 +14,28 @@ const TITLE = {
   missing: 'One more step: install Kriya’s safety sandbox',
 };
 
+const verifiedWhere = new Set();
+
+/** Show "✓ Sandbox works" right after Check again succeeds (instead of the card simply disappearing). */
+export function sandboxVerifiedCard({ where = 'setup' } = {}) {
+  if (!verifiedWhere.has(where)) return null;
+  return h(
+    'section',
+    { class: 'card sb-ok', 'data-sandbox-ok': '', 'data-sandbox-where': where, role: 'status' },
+    h('div', { class: 'sb-head' }, chip('✓ Sandbox works', 'ok'), h('span', { class: 'muted small' }, 'Kriya’s safety sandbox is active. Chats can start.')),
+  );
+}
+
 /** The step for a diagnosis `d` ({state, why, command, stillWorks, sysctl, bwrap, profile, probeError}). */
 export function sandboxStep(d, { where = 'setup' } = {}) {
+  verifiedWhere.delete(where);
   const $m = msg();
   $m.setAttribute('data-sandbox-msg', '');
   const check = async () => {
     try {
       const r = await api('/api/one/guard/check', {});
       if (r.available) {
-        say($m, 'The sandbox works now. Chats can start.', 'ok');
+        verifiedWhere.add(where);
         await reload();
         render();
         return;

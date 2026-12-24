@@ -2,7 +2,7 @@
 // Chromium, or Kriya's own Chromium), or "Browser: not installed — <why> — Retry" when this computer has none and the
 // install could not get Kriya's own (S.browser from /api/one/state: server/browserinstall.ts). Retry →
 // POST /api/one/browser/install; while it installs, the card looks again every few seconds.
-import { chip } from '../../kit/kit.js';
+import { chip, copyButton } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render } from '../state.js';
 import { busy, h, msg, say } from '../ui.js';
@@ -24,6 +24,8 @@ let poll = null;
 /** The step when there is no browser (b.state: failed | missing | installing). */
 export function browserStep(b, { where = 'setup' } = {}) {
   const $m = msg();
+  const fixCmd = b.fixCmd || (/install-deps/i.test(b.why || '') ? 'sudo npx playwright-core install-deps chromium' : null);
+  const heading = b.state === 'failed' && (fixCmd || b.path) ? 'Browser: cannot start' : (HEAD[b.state] ?? HEAD.failed);
   const retry = h('button', { type: 'button', class: 'primary', 'data-act': 'browser-retry', onclick: (ev) => busy(ev.currentTarget, async () => {
     try {
       await api('/api/one/browser/install', {});
@@ -44,10 +46,18 @@ export function browserStep(b, { where = 'setup' } = {}) {
   return h(
     'section',
     { class: 'card br-step', 'data-browser-step': b.state, 'data-browser-where': where, 'aria-labelledby': `br-title-${where}` },
-    h('div', { class: 'sb-head' }, chip(b.state === 'installing' ? 'Downloading' : 'No browser', b.state === 'installing' ? 'info' : 'warn', { dot: true }), h('h2', { id: `br-title-${where}` }, HEAD[b.state] ?? HEAD.failed)),
+    h('div', { class: 'sb-head' }, chip(b.state === 'installing' ? 'Downloading' : fixCmd ? 'Missing libraries' : 'No browser', b.state === 'installing' ? 'info' : 'warn', { dot: true }), h('h2', { id: `br-title-${where}` }, heading)),
     h('p', { 'data-browser-why': '' }, b.state === 'installing'
       ? `No Chrome, Chromium, Edge or Brave was found on this computer, so Kriya is downloading its own Chromium (about 300 MB, once) for the assistant’s web browser.`
       : cap(b.why || 'No browser was found on this computer.')),
+    b.state === 'failed' && fixCmd
+      ? h(
+          'div',
+          { class: 'sb-how', 'data-browser-fix': '' },
+          h('p', { class: 'small' }, 'Run this in a Terminal, then press Retry:'),
+          h('div', { class: 'sb-cmd' }, h('code', { 'data-browser-fix-cmd': '' }, fixCmd), copyButton({ text: fixCmd, attrs: { 'data-act': 'browser-copy-fix' } })),
+        )
+      : null,
     b.state === 'installing' ? null : h('p', { class: 'muted small' }, 'Everything else works. Install Google Chrome, Microsoft Edge or Brave and Kriya uses it, or let Kriya download its own Chromium (about 300 MB).'),
     b.state === 'installing' ? null : h('div', { class: 'row' }, retry),
     $m,

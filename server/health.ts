@@ -106,13 +106,29 @@ export function writeStallReport(opts: {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const stamp = at.replace(/[:.]/g, '-');
-    const target = path.join(dir, `kriya-stall-${stamp}-${process.pid}.json`);
-    const writer = opts.writeReportFn ?? ((f?: string) => process.report.writeReport(f));
-    const written = writer(target) || target;
+    const basename = `kriya-stall-${stamp}-${process.pid}.json`;
+    let written = '';
+    if (opts.writeReportFn) {
+      written = opts.writeReportFn(basename) || '';
+    } else {
+      // Node's process.report.writeReport(filename) joins process.report.directory + filename;
+      // passing an absolute path when directory is set opens <dir>/<dir>/file (errno 2).
+      const prevDir = process.report.directory;
+      process.report.directory = dir;
+      try {
+        written = process.report.writeReport(basename) || '';
+      } finally {
+        process.report.directory = prevDir;
+      }
+    }
+    if (!written) {
+      return { ok: false, file: null, dir, reason, stallMs, at, error: 'process.report.writeReport returned empty path' };
+    }
+    const fullPath = path.isAbsolute(written) ? written : path.join(dir, written);
     lastReportAt = now;
-    lastReportFile = written;
+    lastReportFile = fullPath;
     pruneOldReports(dir, opts.maxReports ?? DEFAULT_MAX_REPORTS);
-    return { ok: true, file: written, dir, reason, stallMs, at };
+    return { ok: true, file: fullPath, dir, reason, stallMs, at };
   } catch (e) {
     return { ok: false, file: null, dir, reason, stallMs, at, error: (e as Error).message };
   }

@@ -17,6 +17,8 @@ export interface BrowserView {
   name: string | null;
   path: string | null;
   why: string | null;
+  /** Terminal command to fix missing system libraries when the browser binary cannot start, or null. */
+  fixCmd: string | null;
   at: number | null;
   /** Where Kriya's own Chromium goes. */
   dir: string;
@@ -28,6 +30,14 @@ export interface Deps {
   install: (o: { log: (l: string) => void }) => Promise<void>;
   verify: (exe: string) => Promise<{ ok: boolean; why?: string }>;
 }
+
+export const PROBE_TTL_MS = 60_000;
+const INSTALL_DEPS_CMD = 'sudo npx playwright-core install-deps chromium';
+
+const extractFixCmd = (why: string | null | undefined): string | null =>
+  why && /install-deps|shared libraries|system libraries/i.test(why) ? INSTALL_DEPS_CMD : null;
+
+const probeKey = (stateDir: string, exePath: string) => `${path.resolve(stateDir)}::${exePath}`;
 
 const toolEnv = (): NodeJS.ProcessEnv => ({ ...process.env, KRIYA_RUNTIME: process.env.KRIYA_RUNTIME || 'native' });
 export const defaultDeps = (): Deps => {
@@ -43,17 +53,69 @@ export const defaultDeps = (): Deps => {
 
 let running: Promise<BrowserInstallResult> | null = null;
 let cache: { at: number; view: BrowserView } | null = null;
+const probeCache = new Map<string, { ok: boolean; why?: string; at: number }>();
+const probeInFlight = new Map<string, Promise<{ ok: boolean; why?: string }>>();
 
-/** Which browser, or why none (a few stat calls; kept 5 s for /healthz). */
+export function _resetBrowserCaches(): void {
+  cache = null;
+  probeCache.clear();
+  probeInFlight.clear();
+}
+
+/** Run the real start check (`verify`) for the found browser and cache the result for PROBE_TTL_MS. */
+export async function probeBrowser(deps: Deps = defaultDeps(), now = Date.now()): Promise<{ ok: boolean; why?: string } | null> {
+  const b = deps.find();
+  if (!b) return null;
+  const key = probeKey(deps.stateDir, b.path);
+  const existing = probeInFlight.get(key);
+  if (existing) return existing;
+  const p = Promise.resolve()
+    .then(() => deps.verify(b.path))
+    .then((res) => {
+      const why = res.ok
+        ? undefined
+        : `${browserLabel(b)} is installed but does not start (${res.why || 'launch failed'}): its system libraries are missing: run \`${INSTALL_DEPS_CMD}\`, or install Google Chrome or Chromium`;
+      const entry = { ok: res.ok, why, at: now };
+      probeCache.set(key, entry);
+      cache = null;
+      return { ok: entry.ok, why: entry.why };
+    })
+    .finally(() => probeInFlight.delete(key));
+  probeInFlight.set(key, p);
+  return p;
+}
+
+/** Which browser, or why none (uses cached launch probe + install state; fast for /healthz). */
 export function browserView(deps: Deps = defaultDeps(), now = Date.now()): BrowserView {
   const b = deps.find();
   const s = readStatus(deps.stateDir);
   const dir = kriyaBrowserDir(toolEnv());
   let view: BrowserView;
-  if (b) view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, at: s?.at ?? null, dir };
-  else if (running || s?.state === 'installing') view = { state: 'installing', label: 'none', kind: null, name: null, path: null, why: 'Kriya is installing its own Chromium', at: s?.at ?? null, dir };
-  else if (s?.state === 'failed') view = { state: 'failed', label: 'none', kind: null, name: null, path: null, why: s.why ?? 'the install failed', at: s.at ?? null, dir };
-  else view = { state: 'missing', label: 'none', kind: null, name: null, path: null, why: 'no Chrome, Chromium, Edge or Brave on this computer, and Kriya’s own Chromium is not installed yet', at: null, dir };
+  if (running || s?.state === 'installing') {
+    view = { state: 'installing', label: 'none', kind: null, name: null, path: null, why: 'Kriya is installing its own Chromium', fixCmd: null, at: s?.at ?? null, dir };
+  } else if (b) {
+    const key = probeKey(deps.stateDir, b.path);
+    const probed = probeCache.get(key);
+    const fresh = probed && now - probed.at < PROBE_TTL_MS;
+    if (!fresh && !probeInFlight.has(key)) void probeBrowser(deps, now).catch(() => {});
+    const failedStatusForThis = s?.state === 'failed' && (!s.browser?.path || s.browser.path === b.path || b.kind === 'kriya');
+    if (probed && !probed.ok) {
+      const why = probed.why || 'the browser cannot start';
+      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, why, fixCmd: extractFixCmd(why), at: probed.at, dir };
+    } else if (probed && probed.ok) {
+      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, fixCmd: null, at: s?.at ?? probed.at, dir };
+    } else if (failedStatusForThis) {
+      const why = s.why ?? 'the install failed';
+      view = { state: 'failed', label: 'none', kind: null, name: null, path: b.path, why, fixCmd: extractFixCmd(why), at: s.at ?? null, dir };
+    } else {
+      view = { state: 'ready', label: browserLabel(b), kind: b.kind, name: b.name, path: b.path, why: null, fixCmd: null, at: s?.at ?? null, dir };
+    }
+  } else if (s?.state === 'failed') {
+    const why = s.why ?? 'the install failed';
+    view = { state: 'failed', label: 'none', kind: null, name: null, path: null, why, fixCmd: extractFixCmd(why), at: s.at ?? null, dir };
+  } else {
+    view = { state: 'missing', label: 'none', kind: null, name: null, path: null, why: 'no Chrome, Chromium, Edge or Brave on this computer, and Kriya’s own Chromium is not installed yet', fixCmd: null, at: null, dir };
+  }
   cache = { at: now, view };
   return view;
 }
@@ -66,10 +128,21 @@ export function browserHealth(): Pick<BrowserView, 'state' | 'label' | 'kind' | 
 
 /** Install Kriya's own Chromium when there is no browser (one at a time); `force`: Setup's Retry. */
 export function installBrowser({ force = false, deps = defaultDeps() }: { force?: boolean; deps?: Deps } = {}): Promise<BrowserInstallResult> {
-  running ??= ensureBrowserInstalled({ ...deps, force, log: (l) => console.log(`[browser] ${l}`) }).finally(() => {
-    running = null;
-    cache = null;
-  });
+  const prefix = `${path.resolve(deps.stateDir)}::`;
+  for (const k of probeCache.keys()) if (k.startsWith(prefix)) probeCache.delete(k);
+  running ??= ensureBrowserInstalled({ ...deps, force, log: (l) => console.log(`[browser] ${l}`) })
+    .then((res) => {
+      if (res.browser?.path) {
+        const key = probeKey(deps.stateDir, res.browser.path);
+        if (res.state === 'ready') probeCache.set(key, { ok: true, at: Date.now() });
+        else if (res.state === 'failed') probeCache.set(key, { ok: false, why: res.why, at: Date.now() });
+      }
+      return res;
+    })
+    .finally(() => {
+      running = null;
+      cache = null;
+    });
   cache = null;
   return running;
 }

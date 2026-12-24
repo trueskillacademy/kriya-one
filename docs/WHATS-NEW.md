@@ -22,7 +22,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Workers & engines
 
 - **Claude's newest models show by themselves**: the model menus list what your Claude Code offers, so Opus 5.6, Sonnet 5.6 and later ones appear without a Kriya update. Codex's own models are in the header's menu and in setup too.
-- **The default is the newest Opus**: if you never picked a model, the assistant moves to Opus 5.6; a model you picked stays, and earlier ones are under Older models.
+- **The default is the newest Opus**: if you never picked a model — or picked Opus 5.5 in 0.5.7's Settings, which stored it as the default — the assistant moves to Opus 5.6; other models you picked stay, and earlier ones are under Older models.
 - **Joined machines too**: each machine joined with Kriya Host reports the models its own Claude Code offers.
 - **Works at once on a new Linux computer**: when Kriya installs Claude Code itself, the assistant now starts on it.
 

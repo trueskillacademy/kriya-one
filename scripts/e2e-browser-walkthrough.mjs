@@ -3,7 +3,7 @@
 // Kriya One, for each master engine signed in there (claude, codex, agy; "SKIP: not signed in" otherwise), it:
 //   switches the master to that engine (POST /api/one/engine, and POST /api/one/restart when the panel would),
 //   starts a fresh conversation (POST /api/master/clear), asks in plain words
-//     "Open https://example.com in the web browser, click the 'More information' link, and tell me the page title and
+//     "Open https://example.com in the web browser, click the 'Learn more' link, and tell me the page title and
 //      the first heading."
 //   and waits (3 min at most) for the reply. PASS when the turn shows web-browser tool calls, browser_open and a
 //   click (browser_act), none of them failed; the reply names the IANA page (/IANA|Example Domains/i); and the tool
@@ -13,9 +13,13 @@
 // The master engine that was chosen before is put back at the end. Results: e2e-browser-<time>.json and .md in --out;
 // on a FAIL also the turn's tool steps, the error events, the console tail and the engine's own tool errors.
 //
+//   node scripts/e2e-browser-walkthrough.mjs --auto [--list] [--yes] [--engines claude,codex,agy] [--out DIR]
 //   node scripts/e2e-browser-walkthrough.mjs --instance ~/Kriya/assistant [--engines claude,codex,agy] [--out DIR]
 //   node scripts/e2e-browser-walkthrough.mjs --url http://127.0.0.1:8810 --password … --home ~/Kriya/assistant/agent
-//   node scripts/e2e-browser-walkthrough.mjs --list [--instance …]      the plan and the engines' sign-in, changes nothing
+//   node scripts/e2e-browser-walkthrough.mjs --list [--instance … | --auto]   the plan and the engines' sign-in, changes nothing
+//   node scripts/e2e-browser-walkthrough.mjs --help                           copy-pasteable Mac and Windows commands
+//
+// --auto             find the default Kriya One native install on this Mac, Windows or Linux computer (~/Kriya/assistant)
 //
 // --instance DIR     a native install's folder (kriya-one.env: KRIYA_ONE_PORT or UPA_PORT, else 8810; UPA_HOME; CRLF on
 //                    Windows is fine, e.g. --instance %USERPROFILE%\Kriya\assistant); the sign-in cookie is made from
@@ -31,7 +35,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-export const PROMPT = "Open https://example.com in the web browser, click the 'More information' link, and tell me the page title and the first heading.";
+export const PROMPT = "Open https://example.com in the web browser, click the 'Learn more' link, and tell me the page title and the first heading.";
 export const ENGINES = ['claude', 'codex', 'agy'];
 export const REPLY_RE = /IANA|Example Domains/i;
 const OPEN_RE = /^browser_open$/;
@@ -129,14 +133,30 @@ export function resolveTarget(o = {}) {
   return { url: url.replace(/\/$/, ''), home, key, password: o.password || '', cookiePort };
 }
 
-const targetFromArgs = () =>
-  resolveTarget({
-    instance: arg('--instance', process.env.KRIYA_INSTANCE || ''),
+/** Discover the default Kriya One native install directory on macOS, Windows, or Linux (or '' if none found). */
+export function discoverDefaultInstance({ homedir = os.homedir(), platform = process.platform, env = process.env, exists = fs.existsSync } = {}) {
+  const candidates = [path.join(homedir, 'Kriya', 'assistant')];
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(homedir, 'AppData', 'Local');
+    candidates.push(path.join(local, 'Kriya', 'assistant'));
+  }
+  for (const dir of candidates) {
+    if (exists(path.join(dir, 'kriya-one.env')) || exists(path.join(dir, 'agent', '.one', 'one.json'))) return dir;
+  }
+  return '';
+}
+
+const targetFromArgs = () => {
+  const explicit = arg('--instance', process.env.KRIYA_INSTANCE || '');
+  const instance = explicit || (has('--auto') ? discoverDefaultInstance() : '');
+  return resolveTarget({
+    instance,
     url: arg('--url', process.env.KRIYA_URL || ''),
     home: arg('--home', process.env.KRIYA_AGENT_HOME || ''),
     key: arg('--key', process.env.KRIYA_SETTINGS_KEY || ''),
     password: arg('--password', process.env.KRIYA_PASSWORD || ''),
   });
+};
 
 class Kriya {
   constructor(t) {
@@ -343,6 +363,32 @@ function writeReport(out, report) {
 }
 
 async function main() {
+  if (has('--help') || has('-h')) {
+    say(`Kriya One · Real-device browser walkthrough (NAT-E2EWALK2)
+
+Runs against a running, signed-in Kriya One install on macOS, Windows or Linux.
+For each signed-in engine (claude, codex, agy), it opens https://example.com,
+clicks 'Learn more', checks the IANA reply and verifies tool-data/web-browser writes.
+
+Quick start (macOS / Linux):
+  node scripts/e2e-browser-walkthrough.mjs --auto --list
+  node scripts/e2e-browser-walkthrough.mjs --auto --yes --out ./e2e-browser-out
+
+Quick start (Windows PowerShell / Command Prompt):
+  node scripts\\e2e-browser-walkthrough.mjs --auto --list
+  node scripts\\e2e-browser-walkthrough.mjs --auto --yes --out .\\e2e-browser-out
+
+Options:
+  --auto              Auto-detect ~/Kriya/assistant (or %USERPROFILE%\\Kriya\\assistant)
+  --instance DIR      Use a specific native install folder (e.g. ~/Kriya/relcheck)
+  --url URL           Target a server URL directly (with --password or --key and --home)
+  --engines LIST      Comma-separated engines (default: claude,codex,agy)
+  --list              Show which engines are signed in and exit without changing anything
+  --yes               Skip the 5 s countdown before clearing the conversation
+  --timeout S         Seconds per engine (default: 180)
+  --out DIR           Report output folder (default: e2e-browser-out)`);
+    return;
+  }
   const t = targetFromArgs();
   const list = has('--list');
   const wanted = arg('--engines', ENGINES.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
@@ -352,8 +398,8 @@ async function main() {
   say(`  prompt: ${PROMPT}`);
   say(`  pass: browser_open + browser_act ok, no tool error, the reply matches ${REPLY_RE}, ${t.home ? path.join(t.home, 'tool-data', 'web-browser') : '<agent>/tool-data/web-browser'} written`);
   if (!t.url) {
-    if (list) return say('  (no instance given: --instance DIR or --url; nothing else to list)');
-    throw new Error('which Kriya? --instance DIR, or --url with --password / --key');
+    if (list) return say('  (no instance given: --auto, --instance DIR or --url; nothing else to list)');
+    throw new Error('which Kriya? Pass --auto (auto-detect ~/Kriya/assistant), --instance DIR, or --url with --password / --key');
   }
   const k = new Kriya(t);
   await k.login();

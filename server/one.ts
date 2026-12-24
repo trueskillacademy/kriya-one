@@ -2274,6 +2274,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // route past this line needs a sign-in nobody can have yet. It is answered 409 with code 'pending', never 401, so
     // no page (web/one/core.js api) ever goes to /login, which the pending server sends back to /setup: the
     // /setup ↔ /login cycle can't be built, whatever a pending page calls. Only the routes above stay open.
+    res.setHeader('x-upa-boot', panelAuth.BOOT_ID);
     if (!s.password && p !== '/api/one/setup/password') return ctx.json(res, 409, { error: 'Kriya One is not set up yet: create the password first', code: 'pending' }), true;
     if (method !== 'GET' && !panelAuth.fromPanel(req)) throw panelAuth.hasPanelHeader(req) ? new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token') : new OneError(panelAuth.SETTINGS_REFUSED, 403, 'panel-none');
     if (p === '/api/one/setup/password' && method === 'POST') {
@@ -2533,7 +2534,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // NAT-BROWSER1: Setup's Retry: install Kriya's own Chromium now (in the background; the page reloads the state).
     if (p === '/api/one/browser/install' && method === 'POST') {
       const b = await import('./browserinstall.ts');
-      if (b.browserView().state !== 'ready') void b.installBrowser({ force: true }).catch(() => {});
+      void b.installBrowser({ force: true }).catch(() => {});
       return ctx.json(res, 200, { ok: true, browser: b.browserView() }), true;
     }
     // NAT-TOOLS1: programming tools inventory, on-demand install (Python via uv, Windows MinGit, macOS CLT), and removal.
