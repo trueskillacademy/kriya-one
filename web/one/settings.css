@@ -648,6 +648,12 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 #coach .coach-code .gap { display: inline-block; width: 0.5em; }
 #coach .pairbox ol { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 4px; }
 #coach .coach-main { display: grid; gap: 2px; }
+#coach .coach-engine { display: grid; gap: 10px; max-width: 460px; }
+#coach .coach-engine-more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#coach .coach-engine-more:not(:has(> :not([hidden]))) { display: none; }
+#coach .coach-engine .k-input { width: 100%; }
+#coach .coach-engine-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ts-warning); }
+#coach .coach-engine [hidden] { display: none; }
 #coach li.coach-open { display: block; background: var(--ts-bg); }
 #coach .coach-session h4 { margin: 4px 0 6px; font-size: 13px; }
 #coach .coach-note { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 0 0 8px; }

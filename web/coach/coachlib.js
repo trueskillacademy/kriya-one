@@ -1,5 +1,6 @@
 // NAT-MEETPACK1 · the Meeting Coach window's pure logic (no DOM, so node --test runs it: test/meetpack-desktop.test.ts).
 //   names / deidentify / restore   the names the user lists are sent as [Person A], [Person B]… and put back on screen
+//   People                         those names during a session: a name keeps its tag when the list changes
 //   Lines                          the lines heard since the last push, numbered pushes (seq), "Suggest now"
 //   isSilent                       a recorded piece whose loudest moment is below the room's floor is not transcribed
 //   mmss                           a clock
@@ -39,6 +40,37 @@ export function restore(text, map) {
   return s;
 }
 
+/**
+ * The names to hide of one session. The list may change in the meeting: a name keeps the tag it got (Kriya knows it by
+ * that tag), a new one gets the next, and a removed one is no longer hidden but still shown where its tag comes back.
+ */
+export class People {
+  constructor() {
+    this.all = []; // [{ key, name, tag }], every name of the session
+    this.active = new Map(); // name → tag, the list now
+  }
+  set(list) {
+    this.active = new Map();
+    for (const name of list) {
+      const key = name.toLowerCase();
+      let p = this.all.find((x) => x.key === key);
+      if (!p) this.all.push((p = { key, tag: tagOf(this.all.length) }));
+      p.name = name;
+      this.active.set(name, p.tag);
+    }
+    return this;
+  }
+  hide() {
+    return [...this.active].map(([name, tag]) => ({ name, tag }));
+  }
+  out(text) {
+    return deidentify(text, this.active);
+  }
+  back(text) {
+    return restore(text, new Map(this.all.map((p) => [p.name, p.tag])));
+  }
+}
+
 /** The lines heard since the last push, and the next push's number. */
 export class Lines {
   constructor() {
@@ -50,6 +82,10 @@ export class Lines {
     if (!text) return false;
     this.pending.push({ t: Math.max(0, Math.round(Number(line.t) * 10) / 10 || 0), speaker: line.speaker === 'me' ? 'me' : 'them', text });
     return true;
+  }
+  /** Every waiting line's text through fn (a name hidden after it was heard). */
+  map(fn) {
+    for (const l of this.pending) l.text = fn(l.text);
   }
   /** The next push (null when there is nothing to send and it isn't a "Suggest now"). */
   take(sessionId, { now = false, fromSec, toSec } = {}) {

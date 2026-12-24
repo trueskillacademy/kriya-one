@@ -5,10 +5,18 @@
 // can read nudges aloud with Kriya's voice (POST /api/voice/tts). The only thing to choose per meeting is the context
 // pack (made in the chat with the assistant). The coach may ask the master for what the pack doesn't say: those
 // questions and answers show here too. Protocol: docs/kriya-one/MEETING-COACH.md.
+// MEET-CARDS1 (0.5.9): three or four cards the coach fills (cards.js: the cards and a card's details page), chosen in
+// the editor (editor.js), side by side or stacked; an AI model of their own for meetings (engine.js). What arrives from
+// the meeting only ever changes the cards: never the details page being read, the editor, a field or the focus.
 import { button, chip, copyButton, disclosure, field, segmented, toast, toggle } from '../kit/kit.js';
 import { h } from '../kit/dom.js';
+import { keyed } from '../kit/live.js';
 import { panelFetch, panelQuery } from '../panelauth.js';
-import { addMasterAnswer, addMasterAsked, DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, PIECE_MS, deidentify, restore, tagMap } from './coachlib.js';
+import { createDeck, createDetail } from './cards.js';
+import { applyCards, changedCards, cleanLayout, defaultLayout, eachText, popupSize } from './cardslib.js';
+import { addMasterAnswer, addMasterAsked, DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, People, PIECE_MS } from './coachlib.js';
+import { createEditor } from './editor.js';
+import { enginePicker } from './engine.js';
 
 const $root = document.getElementById('coach');
 const desk = window.kriyaDesktop ?? null;
@@ -22,7 +30,7 @@ const saved = (() => {
 })();
 const keep = () => {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ packId: S.packId, interval: S.interval, source: S.source, speak: S.speak, onTop: S.onTop }));
+    localStorage.setItem(KEY, JSON.stringify({ packId: S.packId, interval: S.interval, source: S.source, speak: S.speak, onTop: S.onTop, orientation: S.orientation }));
   } catch {}
 };
 
@@ -34,8 +42,17 @@ const S = {
   source: saved.source === 'both' ? 'both' : 'mic',
   speak: !!saved.speak,
   onTop: saved.onTop !== false,
+  orientation: saved.orientation === 'landscape' ? 'landscape' : 'portrait',
   namesText: '',
-  map: new Map(),
+  people: new People(), // the names to hide, and their tags
+  layouts: [{ id: 'default', name: 'Default', layout: defaultLayout() }],
+  layoutId: 'default',
+  layout: defaultLayout(), // the cards in use (a saved layout, or one used without saving)
+  engine: null, // the model for meetings; null: same as Kriya
+  view: 'home', // home | detail | editor
+  cards: {}, // id → what applyCards made of the last update
+  layoutDue: false, // the cards or names changed while the session was starting
+  changed: new Set(), // cards edited in the meeting, until their next update
   connected: false,
   phase: 'setup', // setup | starting | live | paused | stopping | ended
   coach: 'idle', // the server's status: thinking | idle | paused | stopped
@@ -45,8 +62,21 @@ const S = {
   heard: [],
   note: '',
   error: '',
+  errorEngine: false, // the error is the chosen engine's: offer "Same as Kriya"
 };
 const lines = new Lines();
+const running = () => ['starting', 'live', 'paused'].includes(S.phase);
+/** The chosen engine could not start it: Kriya may not have this session, so everything waits for "Use Same as Kriya". */
+const refused = () => S.phase === 'starting' && S.errorEngine;
+const back = (text) => S.people.back(text);
+
+/** JSON from this Kriya, or an Error with its words (and .status). */
+async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+  const r = await panelFetch(path, { method, cache: 'no-store', ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `Kriya answered ${r.status}`), { status: r.status });
+  return j;
+}
 
 // ---------------------------------------------------------------- the WebSocket (no pairing: the panel's own)
 
@@ -79,11 +109,13 @@ function onMessage(m) {
       S.connected = true;
       wsRetry = 0;
       // After a reconnect, the running session carries on (session.start with its id resumes it).
-      if (S.sessionId && ['starting', 'live', 'paused'].includes(S.phase)) send(startMsg());
+      if (S.sessionId && running()) send(startMsg());
       return paintTop();
     case 'session.ready':
       if (m.sessionId !== S.sessionId) return;
       if (S.phase === 'starting') S.phase = 'live';
+      if (S.layoutDue) sendLayout();
+      if (S.errorEngine) fail('');
       return paintLive();
     case 'status':
       if (m.sessionId !== S.sessionId) return;
@@ -93,29 +125,69 @@ function onMessage(m) {
     case 'nudges':
       if (m.sessionId !== S.sessionId || !m.items?.length) return;
       for (const n of S.nudges) n.old = true;
-      S.nudges.unshift(...m.items.map((n) => ({ ...n, text: restore(n.text, S.map), why: n.why ? restore(n.why, S.map) : '', at: elapsed(), now: !!m.now, master: !!m.master })));
+      S.nudges.unshift(...m.items.map((n) => ({ ...n, text: back(n.text), why: n.why ? back(n.why) : '', at: elapsed(), now: !!m.now, master: !!m.master })));
       S.nudges = S.nudges.slice(0, 30);
-      speakTop(m.items);
+      speakTop(m.items.find((n) => n.priority === 1) ?? m.items[0], m.seq);
       return paintLive();
+    case 'cards':
+      if (m.sessionId !== S.sessionId || !Array.isArray(m.cards)) return;
+      return onCards(m);
+    case 'layout': // the assistant changed or picked the cards, asked in the chat
+      if (m.sessionId !== S.sessionId || !m.layout) return;
+      api('/api/coach/layouts').then((l) => ((S.layouts = l.layouts), paintSetup())).catch(() => {});
+      return useLayout(cleanLayout(eachText(m.layout, back)), m.layoutId, false);
     case 'master.asked':
-      S.nudges = addMasterAsked(S.nudges, { text: restore(m.question, S.map), at: elapsed() }).slice(0, 30);
+      S.nudges = addMasterAsked(S.nudges, { text: back(m.question), at: elapsed() }).slice(0, 30);
       return paintLive();
     case 'master.answer':
-      S.nudges = addMasterAnswer(S.nudges, { text: restore(m.text, S.map), at: elapsed() }).slice(0, 30); // question first
+      S.nudges = addMasterAnswer(S.nudges, { text: back(m.text), at: elapsed() }).slice(0, 30); // question first
       return paintLive();
     case 'note.draft':
-      S.note = restore(m.text, S.map);
+      S.note = back(m.text);
       return paintLive();
     case 'error':
+      if (m.sessionId && m.sessionId !== S.sessionId) return; // of a session that is over here: its own reason stays on screen
       if (m.code === 'rate-limited') return toast(m.message, { status: 'warn' });
+      if (m.code === 'engine') return fail(m.message, true); // the session stays
       if (S.phase === 'starting') backToSetup();
+      if (S.phase === 'stopping') endSession(), paintLive(); // it has ended there already
       return fail(m.message);
   }
 }
 
-function fail(text) {
+function fail(text, engine = false) {
   S.error = text;
+  S.errorEngine = engine;
   paintTop();
+}
+
+/** The chosen engine doesn't work: this session, and the next ones, run on Kriya's own. The page stays as it is. */
+async function useKriyaEngine() {
+  fail('');
+  S.engine = null;
+  $engine.set(null);
+  if (S.sessionId && running()) send({ ...startMsg(), engine: null });
+  $live.querySelector('[data-act=now]')?.focus();
+  try {
+    await api('/api/coach/prefs', { engine: null }, 'PUT');
+  } catch (e) {
+    toast(`Only for this meeting: the choice was not saved (${e.message}).`, { status: 'warn' });
+  }
+}
+
+/** New content for some of the cards: the others, the details page being read and the editor stay as they are. */
+function onCards(m) {
+  const before = S.cards;
+  S.cards = applyCards(S.cards, m, { restore: back });
+  const got = S.layout.cards.filter((c) => S.cards[c.id] !== before[c.id]);
+  for (const c of got) S.changed.delete(c.id);
+  if (S.view === 'detail' && got.some((c) => c.id === S.detailId)) $detail.offer(S.cards[S.detailId]);
+  const fresh = got.filter((c) => S.cards[c.id].items.some((i) => i.fresh));
+  if (fresh.length) $say.textContent = `New: ${fresh.map((c) => c.title).join(', ')}`;
+  // Read aloud: the first new line of the first card that has one (once per update, speakTop).
+  const top = fresh[0] && S.cards[fresh[0].id].items.find((i) => i.fresh);
+  if (top) speakTop(top, m.seq);
+  paintDeck();
 }
 
 // ---------------------------------------------------------------- listening: the mic (and the computer's sound)
@@ -197,7 +269,7 @@ async function transcribe(blob, t, speaker) {
     const said = String(j.text ?? '').trim();
     if (!said) return;
     S.error = '';
-    lines.add({ t, speaker, text: deidentify(said, S.map) });
+    lines.add({ t, speaker, text: S.people.out(said) });
     S.heard.push({ t, speaker, text: said });
     paintHeard();
   } catch (e) {
@@ -220,11 +292,49 @@ function stopAudio() {
 
 // ---------------------------------------------------------------- the session
 
-const startMsg = () => ({ type: 'session.start', sessionId: S.sessionId, title: S.title, intervalSec: S.interval, packId: S.packId || null });
+const sentLayout = () => eachText(S.layout, (t) => S.people.out(t));
+const startMsg = () => ({ type: 'session.start', sessionId: S.sessionId, title: S.people.out(S.title), intervalSec: S.interval, packId: S.packId || null, layout: sentLayout(), ...(S.engine ? { engine: S.engine } : {}), hide: S.people.hide() });
+/** The cards or the names to hide changed in the meeting: Kriya uses them from the next update on. */
+function sendLayout() {
+  if (!S.sessionId || !running()) return;
+  S.layoutDue = S.phase === 'starting'; // Kriya has no session to change yet: it goes once it has (session.ready)
+  if (!S.layoutDue) send({ type: 'layout.update', sessionId: S.sessionId, layout: sentLayout(), hide: S.people.hide() });
+}
+
+/** The names to hide, before or during a meeting: also for what was heard and not sent yet. */
+function setNames(text) {
+  S.namesText = text;
+  if (!running()) return;
+  S.people.set(names(text));
+  lines.map((t) => S.people.out(t));
+  sendLayout();
+}
+
+/** Other cards: from the editor (id null: used without saving), picked in the form, or (tell: false) from Kriya. */
+function useLayout(layout, id, tell = true) {
+  for (const c of changedCards(S.layout, layout)) {
+    delete S.cards[c];
+    S.changed.add(c);
+  }
+  for (const c of Object.keys(S.cards)) if (!layout.cards.some((x) => x.id === c)) delete S.cards[c];
+  S.layout = layout;
+  $engine.refresh();
+  if (tell) sendLayout();
+  if (id && !tell) S.layoutId = id;
+  else if (id) {
+    S.layoutId = id;
+    api('/api/coach/prefs', { layoutId: id }, 'PUT').catch((e) => e.status !== 404 && toast(`The choice of layout was not saved: ${e.message}`, { status: 'warn' }));
+  }
+  paintLive();
+}
 
 async function start() {
   S.error = '';
-  S.map = tagMap(names(S.namesText));
+  S.errorEngine = false;
+  S.layoutDue = false;
+  S.people = new People().set(names(S.namesText));
+  S.cards = {};
+  S.changed.clear();
   S.sessionId = crypto.randomUUID();
   S.nudges = [];
   S.heard = [];
@@ -235,6 +345,7 @@ async function start() {
   S.phase = 'starting';
   S.startedAt = Date.now();
   paintAll();
+  $deck.querySelector('button')?.focus(); // the form is gone, and the focus with it
   try {
     await startAudio();
   } catch (e) {
@@ -247,7 +358,7 @@ async function start() {
 }
 
 function push(now) {
-  if (!S.sessionId || S.phase === 'paused') return;
+  if (!S.sessionId || S.phase === 'paused' || refused()) return;
   const m = lines.take(S.sessionId, { now, toSec: Math.round(elapsed()) });
   if (m) send(m);
 }
@@ -267,6 +378,7 @@ function resume() {
 
 function stop() {
   if (!S.sessionId) return;
+  if (refused()) return send({ type: 'session.stop', sessionId: S.sessionId }), endSession(), paintLive(); // nothing to wait for
   S.phase = 'stopping';
   stopAudio();
   push(false);
@@ -291,19 +403,19 @@ function endSession() {
 
 // A window closed in a meeting: the session ends here (its note draft is in Settings → Meeting Coach → Sessions).
 addEventListener('pagehide', () => {
-  if (S.sessionId && ['starting', 'live', 'paused'].includes(S.phase)) {
+  if (S.sessionId && running()) {
     push(false);
     send({ type: 'session.stop', sessionId: S.sessionId });
   }
 });
 
 let audioEl = null;
-async function speakTop(items) {
-  if (!S.speak) return;
-  const top = items.find((n) => n.priority === 1) ?? items[0];
-  if (!top) return;
+let spoken = null; // the update last read aloud: one line per update, however it comes (nudges or cards)
+async function speakTop(top, seq) {
+  if (!S.speak || !top || (seq && spoken === `${S.sessionId} ${seq}`)) return;
+  spoken = `${S.sessionId} ${seq}`;
   try {
-    const r = await panelFetch('/api/voice/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: restore(top.text, S.map) }) });
+    const r = await panelFetch('/api/voice/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: back(top.text) }) });
     if (!r.ok) return;
     audioEl?.pause();
     audioEl = new Audio(URL.createObjectURL(await r.blob()));
@@ -311,7 +423,21 @@ async function speakTop(items) {
   } catch {}
 }
 
-// ---------------------------------------------------------------- the packs (made in the chat)
+// ---------------------------------------------------------------- the packs (made in the chat), the saved choices
+
+/** The layouts, the model for meetings and the shape saved in this Kriya (an older one has none: the defaults stay). */
+async function loadChoices() {
+  const [layouts, prefs] = await Promise.all([api('/api/coach/layouts').catch(() => null), $engine.load().catch(() => null)]);
+  if (layouts?.layouts?.length) {
+    S.layouts = layouts.layouts;
+    const id = prefs?.layoutId ?? layouts.current;
+    const l = S.layouts.find((x) => x.id === id) ?? S.layouts.find((x) => x.id === 'default') ?? S.layouts[0];
+    if (S.phase === 'setup' && S.view === 'home') (S.layoutId = l.id), (S.layout = cleanLayout(l.layout));
+  }
+  S.engine = prefs?.engine ?? null;
+  if (!saved.orientation && prefs?.orientation === 'landscape') shape('landscape', false);
+  paintSetup();
+}
 
 async function loadPacks() {
   try {
@@ -326,48 +452,147 @@ async function loadPacks() {
   paintSetup();
 }
 
-// ---------------------------------------------------------------- the page
+// ---------------------------------------------------------------- the page: made once, changed in place
 
-const $top = h('header', { class: 'coach-top' });
-const $err = h('p', { class: 'coach-err', role: 'alert', hidden: true });
-const $setup = h('section', { class: 'coach-form', 'data-coach-setup': '' });
-const $live = h('section', { class: 'coach-live', 'data-coach-live': '' });
-const $level = h('div', { class: 'coach-level', 'aria-hidden': 'true' }, h('span'));
+const $say = h('p', { class: 'k-sr', role: 'status' }); // read out by a screen reader: which cards are new
+const $err = h('p', { class: 'coach-err coach-wide', role: 'alert', hidden: true });
+const $setup = h('section', { class: 'coach-form coach-wide', 'data-coach-setup': '' });
+const $level = h('div', { class: 'coach-level coach-wide', 'aria-hidden': 'true' }, h('span'));
 const $clock = h('span', { class: 'coach-clock', 'data-coach-clock': '' }, '00:00');
 const $heard = h('ul', { class: 'coach-lines', 'data-coach-heard': '' });
-$root.replaceChildren($top, $err, $setup, $live);
+const $engine = enginePicker({ api, onChange: (e) => (S.engine = e), usesFiles: () => S.layout.cards.some((c) => c.sources.some((s) => s.path)) });
+const $deck = createDeck({ onOpen: (id) => show('detail', id) });
+const $detail = createDetail({ onBack: () => show('home') });
+const $editor = createEditor({ api, filesWhy: () => $engine.filesWhy(), onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
+for (const el of [$deck, $detail, $editor]) el.classList.add('coach-wide');
+
+// The top: the name, the connection, the shape, the cards, the pin.
+const $conn = h('span', { class: 'coach-conn' });
+const $shape = segmented({ label: 'Window shape', name: 'orientation', size: 'sm', value: S.orientation, options: [{ value: 'landscape', title: 'Landscape: cards side by side', icon: 'columns-3' }, { value: 'portrait', title: 'Portrait: cards stacked', icon: 'rows-3' }], onChange: (o) => shape(o) });
+const $edit = button({ label: 'Edit cards', variant: 'icon', size: 'sm', icon: 'pencil', attrs: { 'data-act': 'edit-cards' }, onClick: () => show('editor') });
+const $pin = desk?.coachOnTop ? button({ label: 'Keep on top', variant: 'icon', size: 'sm', icon: 'pin', attrs: { 'data-act': 'on-top' }, onClick: () => ((S.onTop = !S.onTop), keep(), desk.coachOnTop(S.onTop), paintTop()) }) : null;
+const $top = h('header', { class: 'coach-top' }, h('h1', {}, 'Meeting Coach'), $conn, h('span', { class: 'grow' }), $shape, $edit, $pin);
+
+// The session: its state and buttons.
+const $state = h('span', { class: 'coach-state' });
+const act = (label, name, onClick, more = {}) => button({ label, size: 'sm', attrs: { 'data-act': name }, onClick, ...more });
+const $now = act('Suggest now', 'now', () => push(true), { variant: 'primary', icon: 'sparkles' });
+const $pause = act('Pause', 'pause', () => pause(), { icon: 'mic-off' });
+const $resume = act('Resume', 'pause', () => resume(), { icon: 'play' });
+const $stop = act('Stop', 'stop', () => stop(), { variant: 'danger-quiet', icon: 'circle-stop' });
+const $bar = h('div', { class: 'coach-bar' }, $state, $clock, h('span', { class: 'grow' }), $now, $pause, $resume, $stop);
+
+// Under the cards: the note draft, the nudges with the questions to Kriya, what was heard, the names to hide.
+const $note = h('div', { class: 'coach-wide', 'data-coach-note': '', hidden: true });
+const $nudgeList = h('ul', { class: 'coach-nudges' });
+const $nudges = h('section', { class: 'coach-wide coach-more', hidden: true }, h('h2', {}, 'Suggestions and answers from Kriya'), $nudgeList);
+const $heardNone = h('p', { class: 'coach-empty' }, 'Nothing yet.');
+const $heardBox = disclosure({ summary: 'What it heard', attrs: { class: 'coach-wide' } }, $heard, $heardNone);
+const HIDE_HINT = 'Kriya gets [Person A], [Person B]… instead, also for names inside your files and context pack. The names show only here.';
+const $liveNames = h('input', { class: 'k-input', type: 'text', maxlength: '600', name: 'live-names', placeholder: 'Names, with commas between them', onchange: (e) => (setNames(e.target.value), toast('Names to hide changed.')) });
+const $namesBox = disclosure({ summary: 'Names to hide', attrs: { class: 'coach-wide' } }, field({ label: 'Names to hide', hint: HIDE_HINT, control: $liveNames }));
+
+const $live = h('section', { class: 'coach-live', 'data-coach-live': '' }, $bar, $level, $note, $deck, $nudges, $heardBox, $namesBox);
+$root.replaceChildren($top, $err, $live, $detail, $editor, $setup, $say);
+
+const swapText = (el, node) => el.firstChild?.isEqualNode(node) || el.replaceChildren(node);
 
 function paintTop() {
-  const state = S.connected ? chip('Connected to Kriya', 'ok', { dot: true }) : chip('Connecting…', 'off', { dot: true });
-  state.dataset.coachConn = S.connected ? 'on' : 'off';
-  const pin = desk?.coachOnTop
-    ? button({ label: S.onTop ? 'Stop keeping on top' : 'Keep on top', variant: 'icon', icon: 'pin', attrs: { 'aria-pressed': String(S.onTop), 'data-act': 'on-top' }, onClick: () => ((S.onTop = !S.onTop), keep(), desk.coachOnTop(S.onTop), paintTop()) })
-    : null;
-  $top.replaceChildren(...[h('h1', {}, 'Meeting Coach'), state, pin].filter(Boolean));
-  $err.textContent = S.error;
+  const c = S.connected ? chip('Connected to Kriya', 'ok', { dot: true }) : chip('Connecting…', 'off', { dot: true });
+  c.dataset.coachConn = S.connected ? 'on' : 'off';
+  swapText($conn, c);
+  if ($pin) {
+    $pin.setAttribute('aria-pressed', String(S.onTop));
+    $pin.title = S.onTop ? 'Stop keeping on top' : 'Keep on top';
+    $pin.setAttribute('aria-label', $pin.title);
+  }
+  if (($err.dataset.text ?? '') === `${S.errorEngine} ${S.error}`) return;
+  $err.dataset.text = `${S.errorEngine} ${S.error}`;
   $err.hidden = !S.error;
+  $err.replaceChildren(...[S.error, S.errorEngine ? button({ label: 'Use Same as Kriya', size: 'sm', attrs: { 'data-act': 'engine-same' }, onClick: useKriyaEngine }) : null].filter(Boolean));
 }
 
+/** Landscape (cards side by side) or portrait (stacked): the page, the desktop app's window or the pop-up, and saved. */
+function shape(o, save = true) {
+  S.orientation = o;
+  $shape.value = o;
+  document.body.dataset.orientation = o;
+  if (desk?.coachOrientation) desk.coachOrientation(o);
+  else if (save && !desk && window.name === 'kriya-meeting-coach') {
+    const { width, height } = popupSize(o);
+    window.resizeTo(width + (window.outerWidth - window.innerWidth), height + (window.outerHeight - window.innerHeight));
+    // Keep it on the screen: a strip opened where the narrow window was would run off the right edge.
+    window.moveTo(Math.max(0, Math.min(window.screenX, screen.availWidth - width)), Math.max(0, Math.min(window.screenY, screen.availHeight - height)));
+  }
+  if (!save) return;
+  keep();
+  api('/api/coach/prefs', { orientation: o }, 'PUT').catch(() => {}); // this window remembers it by itself too
+}
+
+let homeScroll = 0;
+let editFrom = null;
+/** The cards (home), one card's details, or the editor. The focus goes along, and comes back to where it was. */
+function show(view, id) {
+  const from = S.view;
+  if (view === from && view !== 'home') return;
+  if (from === 'home') homeScroll = scrollY;
+  if (view === 'editor') editFrom = document.activeElement; // before its button hides
+  S.view = view;
+  paintLive();
+  if (view === 'detail') {
+    S.detailId = id;
+    $detail.show(S.layout.cards.find((c) => c.id === id), S.cards[id], { on: running(), changed: S.changed.has(id) });
+    scrollTo(0, 0);
+    return $detail.focusBack();
+  }
+  if (view === 'editor') {
+    scrollTo(0, 0);
+    return $editor.open({ layouts: S.layouts, id: S.layoutId, layout: S.layout });
+  }
+  scrollTo(0, homeScroll);
+  if (from === 'detail') $detail.close(), $deck.focus(S.detailId);
+  if (from === 'editor') (editFrom?.isConnected && editFrom.checkVisibility() ? editFrom : $edit).focus();
+}
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.view === 'detail' && !e.defaultPrevented && !document.querySelector('dialog[open]')) show('home');
+});
+
+let setupKey = '';
 function paintSetup() {
-  $setup.hidden = S.phase !== 'setup' && S.phase !== 'ended';
+  $setup.hidden = S.view !== 'home' || (S.phase !== 'setup' && S.phase !== 'ended');
   if ($setup.hidden) return;
-  const sel = h('select', { class: 'k-input', 'data-coach-pack': '', onchange: (e) => ((S.packId = e.target.value), keep()) },
+  // Drawn again only when what it lists changed: something that arrives late never takes a field's focus.
+  const key = JSON.stringify([S.phase, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
+  if (key === setupKey) return;
+  setupKey = key;
+  const at = $setup.contains(document.activeElement) ? document.activeElement.name || document.activeElement.dataset.act : null;
+  const sel = h('select', { class: 'k-input', name: 'pack', 'data-coach-pack': '', onchange: (e) => ((S.packId = e.target.value), keep()) },
     h('option', { value: '' }, 'No context pack'),
     S.packs.map((p) => h('option', { value: p.id, selected: p.id === S.packId }, `${p.name}${p.meetingType ? ` · ${p.meetingType}` : ''}`)));
   const refresh = button({ label: 'Refresh the packs', variant: 'icon', icon: 'refresh-cw', attrs: { 'data-act': 'refresh-packs' }, onClick: () => loadPacks().then(() => toast(`${S.packs.length} context pack${S.packs.length === 1 ? '' : 's'}`)) });
-  const title = h('input', { class: 'k-input', type: 'text', maxlength: '80', placeholder: 'e.g. Acme renewal call', value: S.title, oninput: (e) => (S.title = e.target.value) });
-  const who = h('input', { class: 'k-input', type: 'text', maxlength: '600', placeholder: 'e.g. Asha, Ravi Kumar, Acme', value: S.namesText, oninput: (e) => (S.namesText = e.target.value) });
+  const title = h('input', { class: 'k-input', type: 'text', name: 'title', maxlength: '80', placeholder: 'e.g. Acme renewal call', value: S.title, oninput: (e) => (S.title = e.target.value) });
+  const who = h('input', { class: 'k-input', type: 'text', name: 'names', maxlength: '600', placeholder: 'e.g. Asha, Ravi Kumar, Acme', value: S.namesText, oninput: (e) => setNames(e.target.value) });
+  const own = !S.layouts.some((l) => l.id === S.layoutId && JSON.stringify(cleanLayout(l.layout)) === JSON.stringify(S.layout));
+  const cards = h('select', { class: 'k-input', name: 'layout', 'data-coach-layout': '', onchange: (e) => {
+    const l = S.layouts.find((x) => x.id === e.target.value);
+    if (l) useLayout(cleanLayout(l.layout), l.id);
+  } },
+    own ? h('option', { value: '', selected: true }, 'Not saved: this time only') : null,
+    S.layouts.map((l) => h('option', { value: l.id, selected: !own && l.id === S.layoutId }, l.id === 'default' ? 'Default' : l.name)));
   $setup.replaceChildren(...[
-    S.phase === 'ended' ? null : h('p', { class: 'coach-hint' }, 'A coach beside you in any meeting: it listens with Kriya’s speech-to-text and suggests what to ask or say, and which talking point to use.'),
+    S.phase === 'ended' ? null : h('p', { class: 'coach-hint coach-wide' }, 'Listens to your meeting and keeps a few cards up to date: what to ask, terms explained, what to be careful about.'),
     field({ label: 'Context pack', hint: 'Make one in the chat: “I’m meeting a client tomorrow… make a context pack”.', control: h('div', { class: 'coach-pack-row' }, sel, refresh) }),
+    field({ label: 'Cards', hint: S.layout.cards.map((c) => c.title).join(' · '), control: h('div', { class: 'coach-pack-row' }, cards, button({ label: 'Edit', icon: 'pencil', attrs: { 'data-act': 'setup-edit-cards' }, onClick: () => show('editor') })) }),
     field({ label: 'Meeting', optional: true, control: title }),
     field({ label: 'Listen to', control: segmented({ label: 'Listen to', name: 'source', value: S.source, options: [{ value: 'mic', label: 'Microphone' }, { value: 'both', label: 'Mic + call sound' }], onChange: (v) => ((S.source = v), keep()) }), hint: 'Mic + call sound: for an online call, your microphone is “Me” and the computer’s sound is “Them”.' }),
-    field({ label: 'Suggestions every', control: segmented({ label: 'Suggestions every', name: 'interval', value: S.interval, options: INTERVALS.map((s) => ({ value: s, label: `${s / 60} min` })), onChange: (v) => ((S.interval = v), keep()) }) }),
+    field({ label: 'Update every', control: segmented({ label: 'Update every', name: 'interval', value: S.interval, options: INTERVALS.map((s) => ({ value: s, label: `${s / 60} min` })), onChange: (v) => ((S.interval = v), keep()) }) }),
+    $engine,
     disclosure({ summary: 'Privacy and voice' },
-      field({ label: 'Names to hide', optional: true, hint: 'Sent to the coach as [Person A], [Person B]…; shown as names only here.', control: who }),
-      toggle({ label: 'Read the top suggestion aloud (headphones)', checked: S.speak, name: 'speak', onChange: (v) => ((S.speak = v), keep()) })),
-    button({ label: S.phase === 'ended' ? 'Start another session' : 'Start the coach', variant: 'primary', icon: 'mic', attrs: { 'data-act': 'start' }, onClick: start }),
+      field({ label: 'Names to hide', optional: true, hint: HIDE_HINT, control: who }),
+      toggle({ label: 'Read the newest suggestion aloud (headphones)', checked: S.speak, name: 'speak', onChange: (v) => ((S.speak = v), keep()) })),
+    h('div', { class: 'coach-start coach-wide' }, button({ label: S.phase === 'ended' ? 'Start another session' : 'Start the coach', variant: 'primary', icon: 'mic', attrs: { 'data-act': 'start' }, onClick: start })),
   ].filter(Boolean));
+  if (at) ($setup.querySelector(`[name="${at}"]`) ?? $setup.querySelector(`[data-act="${at}"]`))?.focus();
 }
 
 function paintClock() {
@@ -378,11 +603,12 @@ function paintLevel(rms) {
 }
 
 function paintHeard() {
+  const end = $heard.scrollHeight - $heard.scrollTop - $heard.clientHeight < 24; // reading further up: it stays there
   $heard.replaceChildren(...S.heard.slice(-40).map((l) => h('li', {}, h('span', { class: 'who' }, `${mmss(l.t)} ${l.speaker === 'me' ? 'Me' : 'Them'}`), l.text)));
-  $heard.scrollTop = $heard.scrollHeight;
+  $heardNone.hidden = !!S.heard.length;
+  if (end) $heard.scrollTop = $heard.scrollHeight;
 }
 
-let heardOpen = false;
 const KIND = { ask: ['Ask', 'info'], technique: ['Technique', 'ok'], reflect: ['Reflect', 'neutral'], caution: ['Careful', 'warn'] };
 function nudgeEl(n) {
   if (n.kind === 'asked') return h('li', { class: 'coach-master', 'data-coach-asked': '' }, h('b', {}, 'Asked Kriya: '), n.text);
@@ -394,24 +620,47 @@ function nudgeEl(n) {
     n.why ? h('div', { class: 'coach-nudge-why' }, n.why) : null);
 }
 
+function paintDeck() {
+  $deck.paint(S.layout, S.cards, { on: running(), changed: S.changed });
+}
+
+let drawnNote = '';
 function paintLive() {
   paintSetup();
+  document.body.dataset.view = S.view;
+  $detail.hidden = S.view !== 'detail';
+  $editor.hidden = S.view !== 'editor';
+  $edit.hidden = S.view === 'editor';
+  const on = running();
+  document.body.dataset.session = S.phase === 'setup' ? 'off' : on ? 'on' : 'over';
   $live.hidden = S.phase === 'setup';
   if ($live.hidden) return;
-  const on = ['starting', 'live', 'paused'].includes(S.phase);
-  const words = { starting: 'Starting the coach…', live: S.coach === 'thinking' ? 'Listening · the coach is thinking…' : 'Listening', paused: 'Paused: not listening', stopping: 'Writing the note draft…', ended: 'Session ended' }[S.phase];
-  const bar = h('div', { class: 'coach-bar' },
-    chip(words, S.phase === 'live' ? 'ok' : S.phase === 'paused' ? 'warn' : 'neutral', { dot: on }), $clock, h('span', { class: 'grow' }),
-    on ? button({ label: 'Suggest now', variant: 'primary', size: 'sm', icon: 'sparkles', disabled: S.phase !== 'live', attrs: { 'data-act': 'now' }, onClick: () => push(true) }) : null,
-    on ? button({ label: S.phase === 'paused' ? 'Resume' : 'Pause', size: 'sm', icon: S.phase === 'paused' ? 'play' : 'mic-off', disabled: S.phase === 'starting', attrs: { 'data-act': 'pause' }, onClick: () => (S.phase === 'paused' ? resume() : pause()) }) : null,
-    on ? button({ label: 'Stop', variant: 'danger-quiet', size: 'sm', icon: 'circle-stop', attrs: { 'data-act': 'stop' }, onClick: stop }) : null);
-  $live.replaceChildren(...[
-    bar,
-    on ? $level : null,
-    S.note ? h('div', { 'data-coach-note': '' }, h('div', { class: 'coach-bar' }, h('b', { class: 'grow' }, 'Note draft'), copyButton({ text: S.note })), h('pre', { class: 'coach-note' }, S.note)) : null,
-    S.nudges.length ? h('ul', { class: 'coach-nudges' }, S.nudges.map(nudgeEl)) : h('p', { class: 'coach-empty' }, S.phase === 'starting' ? 'The coach is reading your context pack…' : `Suggestions come every ${S.interval / 60} min, or at once with Suggest now.`),
-    disclosure({ summary: 'What it heard', hint: S.heard.length ? `${S.heard.length} line${S.heard.length === 1 ? '' : 's'}` : '', open: heardOpen, onToggle: (o) => (heardOpen = o) }, $heard, S.heard.length ? null : h('p', { class: 'coach-empty' }, 'Nothing yet.')),
-  ].filter(Boolean));
+  const [words, tone] = { starting: ['Starting…', 'neutral'], live: S.coach === 'thinking' ? ['Updating…', 'ok'] : ['Listening', 'ok'], paused: ['Paused', 'warn'], stopping: ['Writing the note draft…', 'neutral'], ended: ['Session ended', 'neutral'] }[S.phase];
+  swapText($state, chip(words, tone, { dot: on }));
+  const had = document.activeElement;
+  $now.hidden = $stop.hidden = !on;
+  $now.disabled = S.phase !== 'live';
+  $pause.hidden = !on || S.phase === 'paused';
+  $pause.disabled = S.phase === 'starting';
+  $resume.hidden = S.phase !== 'paused';
+  if (had === $pause && $pause.hidden && on) $resume.focus();
+  if (had === $resume && $resume.hidden && on) $pause.focus();
+  $level.hidden = !on;
+  const home = S.view === 'home';
+  $deck.hidden = !home;
+  $note.hidden = !home || !S.note;
+  if (S.note !== drawnNote) {
+    drawnNote = S.note;
+    $note.replaceChildren(h('div', { class: 'coach-row' }, h('h2', { class: 'grow', tabindex: '-1' }, 'Note draft'), copyButton({ text: S.note })), h('pre', { class: 'coach-note' }, S.note));
+  }
+  $nudges.hidden = !home || !S.nudges.length;
+  S.nudges.forEach((n) => (n.key ??= crypto.randomUUID()));
+  keyed($nudgeList, S.nudges, { key: (n) => n.key, create: nudgeEl, update: (el, n) => void el.classList.toggle('old', !!n.old) });
+  if (S.phase === 'ended' && home && document.activeElement === document.body) (S.note ? $note.querySelector('h2') : $deck.querySelector('button'))?.focus();
+  $heardBox.hidden = !home;
+  $namesBox.hidden = !home || !on;
+  if (document.activeElement !== $liveNames) $liveNames.value = S.namesText;
+  if (home) paintDeck();
   paintHeard();
 }
 
@@ -420,7 +669,10 @@ function paintAll() {
   paintLive();
 }
 
+shape(S.orientation, false);
 paintAll();
 connect();
 loadPacks();
+loadChoices();
+setInterval(() => ($deck.tick(), S.view === 'detail' && $detail.tick()), 10_000);
 if (desk?.coachOnTop) desk.coachOnTop(S.onTop);

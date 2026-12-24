@@ -26,7 +26,7 @@ already (the panel's cookie), knows its Kriya (its own origin), and uses Kriya's
   microphone is "Me" and the computer's sound "Them"; with the microphone only, every line is "Them" (it hears the room).
 - **Voice**: optionally the top nudge is read aloud with `POST /api/voice/tts` (headphones).
 - **Names to hide**: names the user lists are sent as `[Person A]`, `[Person B]`… and shown as names on this screen
-  only (the transcript, the nudges, the note).
+  only (the transcript, the cards, the nudges, the note).
 - The only per-meeting choice is the **context pack** (made in the chat, below) and, optionally, a title and the push
   interval (1, 2 or 5 minutes; Suggest now any time).
 
@@ -126,6 +126,28 @@ attached to it (as in "रामने") is another word and is not found. Kept 
 **In the chat** ("in my meeting app, make the right card show what I should avoid"): `coach_layout_list`,
 `coach_layout_get`, `coach_layout_save` (all the cards; a change to the built-in one is saved under a new name) and
 `coach_layout_choose`. The assistant only, no approval; a meeting going on takes it at its next update.
+
+## The window's cards (MEET-CARDS1, 0.5.9)
+
+During a meeting the window shows **three or four cards** (icon, title, up to four short lines), filled by the coach.
+Code: `web/coach/` (`coach.js` the session and the page, `cards.js` the cards and the details page, `editor.js` the card
+editor, `filepick.js` the file picker, `engine.js` the model for meetings, also in Settings, `cardslib.js` and
+`coachlib.js` the logic without a DOM), `desktop/coachwin.mjs` (the desktop window's shapes).
+
+- **Nothing moves.** A card's place and size come from the window, never from its text: lines that don't fit are counted
+  ("+2 more") and are on the details page. New lines have a bar and the card says **New** until its next update.
+- **A card's states**: waiting for the first update; nothing to show right now; a source problem (the reason, and under
+  it what the card showed before); "Updated 3 min ago". After an edit in the meeting: "Your change shows at the next update".
+- **Details**: a tap on a card. Back or Esc returns to the cards. An update that comes meanwhile waits behind **Show the
+  update**. The Markdown of the details shows raw HTML as text, loads no pictures and has no clickable links.
+- **Shape**: landscape (cards side by side) or portrait (stacked). In the desktop app the switch also resizes the
+  window: a wide strip at the top of the screen, or the narrow window at the right edge. Each shape keeps the place the
+  user gave it (`coach-window.json` in the shell's folder) and is brought back inside a smaller screen. The pin is not touched.
+- **Edit cards**, before or during a meeting: 3 or 4 cards, order, title, icon, what it shows (with examples), where it
+  may look (context pack, files, folders, ask Kriya), how often. Save under a name, use without saving, reset to default.
+- **AI model for meetings**: Same as Kriya, or an engine, model and effort only for meetings. When the chosen one stops,
+  the window says so and offers **Use Same as Kriya**; the transcript, the cards and the open details page stay.
+- **Names to hide** can change during the meeting. A name keeps its tag for the whole session.
 
 ## Pairing (the older Mac app)
 
