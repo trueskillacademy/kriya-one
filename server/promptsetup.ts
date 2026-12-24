@@ -1,4 +1,5 @@
 import { config, platformSecret } from './config.ts';
+import * as local from './desktopdriver.ts';
 import * as computer from './onecomputer.ts';
 import { oneHostLink } from './onehostlink.ts';
 import { pairedNames } from './onephones.ts';
@@ -43,7 +44,7 @@ export function setup(): Setup | null {
   const gmailEntry = entries.some((e) => /gmail|e-?mail|mail/i.test(e.name) && e.domains.some((d) => gmailHosts.some((h) => h === d || h.endsWith(`.${d}`))));
   return {
     machines: machines.map((m) => m.label || m.id),
-    computer: machines.filter((m) => safe(() => computer.isOn(m.id), false)).map((m) => m.label || m.id),
+    computer: [...(local.isOn() ? [local.LOCAL_LABEL] : []), ...machines.filter((m) => safe(() => computer.isOn(m.id), false)).map((m) => m.label || m.id)],
     phones: safe(pairedNames, []),
     vault: entries.length,
     otp: !!otp && (otp.email.on || otp.totp.on),

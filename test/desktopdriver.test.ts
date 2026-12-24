@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { before, beforeEach, test } from 'node:test';
+
+// Desktop control (Beta) on the computer Kriya runs on (server/desktopdriver.ts, machine "local"), through the verb the
+// tool uses (desktop_link) and a real child process (tools/desktop/test/fake-agent-desktop.mjs, the released program's
+// answers): the flag, the approvals against the real store, untrusted workers, the child's environment, Stop, the lock.
+
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-desktopdriver-'));
+process.env.UPA_HOME = HOME;
+process.env.KRIYA_MODE = 'one';
+process.env.KRIYA_RUNTIME = 'native';
+process.env.UPA_DESKTOP_CALLS_PER_MIN = '100000';
+process.env.UPA_SECRET_FOR_TEST = 'never passed on';
+delete process.env.UPA_LAUNCHPAD_URL;
+
+const FAKE = path.resolve(import.meta.dirname, '../tools/desktop/test/fake-agent-desktop.mjs');
+const STATE = path.join(HOME, '.one', 'desktop-control');
+const session = { session: 'master', role: 'master' as const, workerId: null };
+let dd: typeof import('../server/desktopdriver.ts');
+let link: typeof import('../server/desktoplink.ts');
+let oc: typeof import('../server/onecomputer.ts');
+let store: typeof import('../server/store.ts')['store'];
+let bus: typeof import('../server/bus.ts')['bus'];
+let on = true;
+let locked: boolean | null = false;
+
+before(async () => {
+  dd = await import('../server/desktopdriver.ts');
+  link = await import('../server/desktoplink.ts');
+  oc = await import('../server/onecomputer.ts');
+  ({ store } = await import('../server/store.ts'));
+  ({ bus } = await import('../server/bus.ts'));
+});
+beforeEach(() => {
+  on = true;
+  locked = false;
+  fs.rmSync(STATE, { recursive: true, force: true });
+  dd._test({ bin: { resolveAgentDesktop: () => ({ path: FAKE, version: '1.4.1', ok: true, why: null }), isDesktopBetaOn: (m) => on && m === 'local' }, locked: async () => locked, settleMs: 0 });
+});
+const step = (op: string, args: Record<string, unknown> = {}, who: any = session) => link.DESKTOP_VERBS.desktop_link.run({ action: 'call', machine: 'local', op, args }, who) as Promise<any>;
+const fake = () => JSON.parse(fs.readFileSync(path.join(STATE, 'fake.json'), 'utf8'));
+const ran = () => (fs.existsSync(path.join(STATE, 'fake.json')) ? fake().calls.map((c: any) => c.argv.join(' ')) : []);
+const did = () => ran().filter((c: string) => /^(--headed )?(click|type|set-value|press|launch|focus-window)/.test(c));
+const n = (r: any, name: string) => (r.nodes ?? r.after.nodes).find((x: any) => x.name === name)?.n;
+let seq = 0;
+const approval = (status: string, outward: Record<string, unknown>) => {
+  const id = `ap_dd${++seq}`;
+  store.state.approvals.push({ id, status, title: 't', details: 'd', createdAt: new Date().toISOString(), outward } as any);
+  return id;
+};
+
+test('the flag off (the default): not listed, every step refused, the program never started', async () => {
+  on = false;
+  const l = await link.oneDesktops({ action: 'list' });
+  assert.equal(l.code, 'no_desktop');
+  for (const op of ['status', 'read', 'click', 'type', 'key', 'scroll', 'open', 'windows', 'focus', 'screenshot']) {
+    const r = await step(op, { id: 5, text: 'x', keys: 'a', name: 'x', app: 'x', beta: true, enabled: true });
+    assert.equal(r.code, 'disabled', op);
+    assert.match(r.error, /only the user turns it on/);
+  }
+  assert.deepEqual(ran(), []);
+  on = true;
+  assert.deepEqual(((await link.oneDesktops({ action: 'list' })).desktops as any[]).map((d) => [d.id, d.driver, d.enabled, d.beta]), [['local', 'agent-desktop', true, true]]);
+});
+
+test('read, click, type through a real child process; the text on stdin; none of the server\'s secrets in its environment', async () => {
+  const r = await step('read');
+  assert.equal(r.window.app, 'Notes');
+  assert.equal((await step('click', { id: n(r, 'Save') })).verified, true);
+  const t = await step('type', { id: n(r, 'Title'), text: 'Groceries' });
+  assert.equal(t.verified, true);
+  assert.ok(!ran().join('\n').includes('Groceries'));
+  const env: string[] = fake().envKeys;
+  assert.ok(env.includes('PATH') && env.includes('AGENT_DESKTOP_HOME'));
+  assert.deepEqual(env.filter((k) => /UPA|KRIYA|TOKEN|SECRET|KEY/i.test(k)), []);
+  assert.equal(fs.statSync(STATE).mode & 0o777, 0o700);
+});
+
+test('approvals are checked by the server: what the tool claims counts for nothing', async () => {
+  const r = await step('read');
+  const id = n(r, 'Send');
+  for (const claim of [{}, { approved: ['desktop.send'] }, { approved: true, kind: '' }, { expect_name: 'Save' }]) {
+    const x = await step('click', { id, ...claim });
+    assert.deepEqual([x.ok, x.code, x.app], [false, 'needs_approval', 'Notes'], JSON.stringify(claim));
+  }
+  const bad = [approval('pending', { action: 'desktop.send', target: 'Notes' }), approval('rejected', { action: 'desktop.send', target: 'Notes' }), approval('approved', { action: 'desktop.delete', target: 'Notes' }), approval('approved', { action: 'desktop.send', target: 'Mail' }), 'ap_none'];
+  for (const approval_id of bad) assert.equal((await step('click', { id, approval_id })).ok, false, approval_id);
+  assert.deepEqual(did(), []);
+  assert.equal((await step('click', { id, approval_id: approval('approved', { action: 'desktop.send', target: 'Notes' }) })).ok, true);
+  assert.equal(did().length, 1);
+});
+
+test('an untrusted worker, or no session at all, may look but not act', async () => {
+  store.state.workers.push({ id: 'ddu1', name: 'u', untrusted: true, folder: '/x' } as any);
+  const guard = await import('../server/guard.ts');
+  const name = 'worker-ddu1';
+  assert.ok(guard.isUntrustedSession(name));
+  for (const who of [{ session: name, role: 'worker', workerId: 'ddu1' }, undefined]) {
+    const r = await step('read', {}, who);
+    assert.equal(r.ok, true);
+    for (const op of ['click', 'type', 'key', 'open', 'focus', 'scroll']) assert.equal((await step(op, { id: 5, text: 'x', keys: 'a', app: 'Notes', name: 'Notes' }, who)).code, 'refused', op);
+  }
+  assert.deepEqual(did(), []);
+});
+
+test('the lock screen, per system; not known is not "unlocked"', async () => {
+  const said = (o: string | null) => async () => o;
+  assert.equal(await dd.screenLocked('darwin', said('"IOConsoleUsers" = ({"CGSSessionScreenIsLocked"=Yes})')), true);
+  assert.equal(await dd.screenLocked('darwin', said('"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes})')), false);
+  assert.equal(await dd.screenLocked('win32', said('"LogonUI.exe","1234","Console","1","50,000 K"')), true);
+  assert.equal(await dd.screenLocked('win32', said('INFO: No tasks are running which match the specified criteria.')), false);
+  assert.equal(await dd.screenLocked('linux', async (c) => (c === 'gdbus' ? '(true,)' : null)), true);
+  assert.equal(await dd.screenLocked('linux', async (c) => (c === 'gdbus' ? '(false,)' : null)), false);
+  for (const p of ['darwin', 'win32', 'linux', 'freebsd'] as const) assert.equal(await dd.screenLocked(p, said(null)), null, p);
+  for (const l of [true, null]) {
+    locked = l;
+    assert.match((await step('read')).code, /^locked/);
+    assert.match((await step('key', { keys: 'a' })).code, /^locked/);
+  }
+  assert.deepEqual(ran(), []);
+});
+
+test('Stop from the panel: the running program is killed at once, and only the user\'s next message lets it go on', async () => {
+  const events: any[] = [];
+  const hear = (e: any) => void (e.type === 'desktop' && events.push(e));
+  bus.on('event', hear);
+  const r = await step('read');
+  fs.writeFileSync(path.join(STATE, 'fake.json'), JSON.stringify({ ...fake(), hang: 'type' }));
+  const typing = step('type', { id: n(r, 'Title'), text: 'hello', enter: true });
+  const mark = path.join(STATE, 'fake.json.hanging');
+  for (let i = 0; i < 200 && !fs.existsSync(mark); i++) await new Promise((f) => setTimeout(f, 25));
+  const pid = Number(fs.readFileSync(mark, 'utf8'));
+  const t0 = Date.now();
+  assert.deepEqual(await oc.stop(null, 'local'), { ok: true, id: 'local', wasDriving: true });
+  const x = await typing;
+  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
+  assert.equal(x.code, 'user_control');
+  await new Promise((f) => setTimeout(f, 400));
+  assert.throws(() => process.kill(pid, 0), 'the program is gone');
+  assert.deepEqual(did(), []);
+  assert.deepEqual(events.map((e) => e.driving), [true, false]);
+  for (const op of ['read', 'click', 'key', 'open']) assert.equal((await step(op, { id: 1, keys: 'a', app: 'Notes' })).code, 'user_control', op);
+  // the assistant's own words, or an event, are not the user's
+  store.postChat('assistant', 'carrying on');
+  store.postChat('event', 'x');
+  assert.equal((await step('read')).code, 'user_control');
+  await new Promise((f) => setTimeout(f, 5));
+  store.postChat('user', 'go on');
+  assert.equal((await step('read')).ok, true);
+  bus.off('event', hear);
+});
+
+test('not installed: said, and nothing runs', async () => {
+  dd._test({ bin: { resolveAgentDesktop: () => ({ path: null, version: null, ok: false, why: 'Turn it on in Settings to download it.' }), isDesktopBetaOn: () => true } });
+  const r = await step('read');
+  assert.deepEqual([r.code, r.error], ['disabled', 'Turn it on in Settings to download it.']);
+});

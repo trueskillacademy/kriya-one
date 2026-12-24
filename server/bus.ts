@@ -34,6 +34,8 @@ export type UpaEvent =
   | { type: 'help'; link: string }
   // PUB1: per-app publish choices/status changed (publish.ts): refresh the per-app Publish / Status panel.
   | { type: 'publish' }
+  // Desktop control (Beta): the assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
+  | { type: 'desktop'; driving: boolean; op?: string }
   // NAT-PROG1: live download progress for engines, CLI tools, voice models/runtime, and VS Code (server/downloads.ts).
   | { type: 'downloads'; items: unknown[] };
 
