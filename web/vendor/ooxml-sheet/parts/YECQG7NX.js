@@ -1,0 +1,1 @@
+import{I as t}from"./NT2HYNJG.js";var u={average:101,countNums:102,count:103,max:104,min:105,stdDev:107,sum:109,var:110},i=o=>o!==""&&o.trim()===""?`[[${t(o)}]]`:`[${t(o)}]`;function m(o,e,c){let r=Object.hasOwn(u,o)?u[o]:void 0;return r===void 0?void 0:`SUBTOTAL(${r},${e}${i(c)})`}export{m as a};

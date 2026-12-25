@@ -1,0 +1,1 @@
+import{a as i,b as n,c as o}from"./WVJDESD3.js";import"./Y7QWONCA.js";import"./5C7XULRA.js";import"./HPT6BBQU.js";import"./GTXINLME.js";export{i as INK_ERASER_RADIUS,n as OfficeUiInkCanvas,o as defineInkCanvas};
