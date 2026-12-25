@@ -8,9 +8,10 @@
 import { cueSettings } from '../cue.js';
 import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
-import { handsFree, handsFreeState, hushListening, isSpeaking, micError, micTrack, onHandsFree, onListenChunk, onSpeaking, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, speak, startListening, stopListening, stopSpeaking, voice } from '../voice.js';
-import { keepDrop } from '../voicekeep.js';
-import { countdown, createEar, effortFor, effortLabel, isWorking, meaning, silenceWatch, startFrom, view } from './companionlib.js';
+import { handsFree, recalibrateHandsFree, stopSpeaking } from '../voice.js';
+import { countdown, effortFor, effortLabel, isWorking, meaning, startFrom, view } from './companionlib.js';
+import { wireListening } from './listening.js';
+import { wirePicks } from './startstep.js';
 
 const $ = (id) => document.getElementById(id);
 const shell = window.kriyaCompanion ?? null; // the desktop app around it; none in a browser tab
@@ -42,7 +43,6 @@ let S = null; // the server's state
 let count = null;
 let askAt = 0; // when the question on screen was drawn, and which
 let askShown = null;
-let began = 0; // when the sentence being heard began
 let changedAt = 0; // when the lower box last changed its buttons
 
 // ---------------------------------------------------------------- the server
@@ -183,93 +183,16 @@ async function again() {
   holdStart();
 }
 
-// ---------------------------------------------------------------- listening
+// ---------------------------------------------------------------- listening (listening.js)
 
-const mic = {
-  async open({ calibrate }) {
-    await setHandsFree(true, startTake, { calibrate });
-    return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
-  },
-  /** At once, at the source: a sentence being recorded or written down is dropped with it. */
-  shut() {
-    if (voice.state !== 'idle') void stopListening(false);
-    releaseMic();
-  },
-};
-const PROBLEM = { NotAllowedError: 'refused', SecurityError: 'refused', NotFoundError: 'missing', OverconstrainedError: 'missing' };
-const ear = createEar({
-  mic,
-  onChange() {
-    const p = ear.problem;
-    L.mic = p ? PROBLEM[p] ?? 'failed' : ear.state === 'opening' ? 'opening' : ear.state === 'open' ? handsFreeState().phase : 'off';
-    if (ear.state === 'open') watchTrack();
-    else {
-      silence.reset();
-      L.live = '';
-      L.gotIt = false;
-    }
-    paint();
-  },
-});
-
-function watchTrack() {
-  const t = micTrack();
-  if (!t || t.companion) return;
-  t.companion = true;
-  L.micLabel = t.label;
-  t.addEventListener('ended', () => t === micTrack() && ear.lost('NotFoundError'));
-}
-navigator.mediaDevices?.addEventListener?.('devicechange', () => ['missing', 'failed'].includes(L.mic) && ear.retry());
-
-const silence = silenceWatch();
-const bars = [...$('meter').children];
-let bar = 0;
-let drew = 0;
-onListenChunk((chunk, rate) => {
-  const silent = silence.feed(chunk, rate);
-  if (silent !== (L.mic === 'silent') && ear.state === 'open') {
-    L.mic = silent ? 'silent' : handsFreeState().phase;
-    paint();
-  }
-  const at = performance.now();
-  if (at - drew < 90) return;
-  drew = at;
-  let sum = 0;
-  for (const v of chunk) sum += v * v;
-  bars[bar++ % bars.length].style.setProperty('--l', (1 + Math.min(3, Math.sqrt(sum / chunk.length) * 24)).toFixed(2));
-});
-onHandsFree((h) => {
-  if (ear.state !== 'open' || L.mic === 'silent' || h.phase === 'off') return;
-  L.mic = h.phase;
-  paint();
-});
-
-function startTake() {
-  if (!ear.listening || heardOthers.size) return;
-  began = performance.now();
-  L.note = '';
-  void startListening({ label: 'Companion', kind: 'companion', deliver: sentence });
-}
-onVoice((v) => {
-  const live = v.state === 'rec' ? v.live : '';
-  const got = v.state === 'busy';
-  if (live === L.live && got === L.gotIt) return;
-  L.live = live;
-  if (got !== L.gotIt && got) L.heard = '';
-  L.gotIt = got;
-  paint();
-});
-onTake((what, info) => {
-  if (what !== 'failed') return;
-  if (info?.id) void keepDrop(info.id);
-  note('I couldn’t write that down. Say it again.');
-});
+const { ear, silence, say, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: 'Companion', kind: 'companion', meter: $('meter') });
+const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
 let gotT = 0;
 /** One sentence, written down. */
 async function sentence(text) {
   if (!ear.listening) return ''; // muted, locked or closed meanwhile
-  const m = meaning(text, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began, phase: S?.phase, waiting: S?.waiting });
+  const m = meaning(text, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began: began(), phase: S?.phase, waiting: S?.waiting });
   if (m.do === 'note') return m.text && note(m.text), '';
   L.heard = text;
   L.note = '';
@@ -309,42 +232,6 @@ function note(text) {
   clearTimeout(noteT);
   noteT = setTimeout(() => ((L.note = ''), paint()), 7000);
   paint();
-}
-
-// ---- Kriya's own voice: this page's, and what another window of this Kriya says (web/voice.js claims each line on this
-// channel, this page's too).
-const heardOthers = new Map(); // who → when their claim lapses
-const others = new BroadcastChannel('upa-voice');
-function hush() {
-  for (const [k, until] of heardOthers) if (until < Date.now()) heardOthers.delete(k);
-  const on = heardOthers.size > 0 || isSpeaking();
-  // Kriya began while a sentence was being recorded: it would be in it, so that sentence is dropped.
-  if (on && voice.state === 'rec') void stopListening(false);
-  hushListening(on);
-}
-others.onmessage = (e) => {
-  const { tab, on } = e.data ?? {};
-  if (typeof tab !== 'string') return;
-  if (on) heardOthers.set(tab, Date.now() + 15_000);
-  else heardOthers.delete(tab);
-  hush();
-};
-setInterval(() => heardOthers.size && hush(), 2000);
-onSpeaking((on) => {
-  if (!on) L.speaking = '';
-  hush();
-  paint();
-});
-/** Read aloud, when "Spoken replies" is on (the ⋯ menu's switch). */
-function say(text) {
-  try {
-    if (localStorage.getItem('upa.speak') === '0' || L.away || L.hold === 'meeting') return;
-  } catch {}
-  L.speaking = text;
-  void speak(text).finally(() => {
-    if (L.speaking === text) L.speaking = '';
-    paint();
-  });
 }
 
 // ---------------------------------------------------------------- the desktop app around it
@@ -561,107 +448,6 @@ function drawNext(items) {
 }
 const focusIfLost = () => document.activeElement === document.body && document.hasFocus() && focusFirst();
 
-// ---- the two lists of the start step
-
-const modelOf = (id) => L.options?.models.find((m) => m.id === id);
-const modelLabel = () => modelOf(L.start.model)?.label ?? '';
-let openPick = null; // { name, at }
-const picks = {
-  model: { label: 'Model', value: () => L.start.model, name: modelLabel, items: () => L.options.models.map((m) => ({ id: m.id, label: m.label, group: m.engineLabel })), set: (id) => Object.assign(L.start, { model: id, effort: effortFor(modelOf(id), L.start.effort) }) },
-  effort: { label: 'Effort', value: () => L.start.effort, name: () => effortLabel(L.start.effort) || 'None', items: () => (modelOf(L.start.model)?.efforts ?? []).map((e) => ({ id: e, label: effortLabel(e) })), set: (id) => (L.start.effort = id) },
-};
-function pickOpen(name, on = true) {
-  holdStart();
-  const p = picks[name];
-  openPick = on && p.items().length ? { name, at: Math.max(0, p.items().findIndex((x) => x.id === p.value())) } : null;
-  if (L.start.why && on) L.start.why = '';
-  paint();
-}
-function choose(i) {
-  const { name } = openPick;
-  picks[name].set(picks[name].items()[i].id);
-  pickOpen(name, false);
-}
-let startKey = '';
-function drawStart(st) {
-  text($('s-line'), st.line);
-  $('start').querySelectorAll('.pick').forEach((x) => (x.hidden = st.mode === 'none'));
-  const k = JSON.stringify([st.model, st.effort, openPick, L.options.models.length]);
-  if (k === startKey) return;
-  startKey = k;
-  $('list')?.remove();
-  for (const [name, p] of Object.entries(picks)) {
-    const box = $(`pick-${name}`);
-    if (!box.firstChild) {
-      const l = document.createElement('span');
-      l.id = `l-${name}`;
-      l.textContent = p.label;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.id = `b-${name}`;
-      b.setAttribute('role', 'combobox');
-      b.setAttribute('aria-haspopup', 'listbox');
-      b.setAttribute('aria-labelledby', `l-${name}`);
-      b.append(document.createElement('span'), icon('chevron-down'));
-      b.onfocus = () => b.matches(':focus-visible') && holdStart();
-      b.onclick = () => pickOpen(name, openPick?.name !== name);
-      b.onkeydown = (e) => pickKey(e, name);
-      b.onblur = () => openPick?.name === name && document.hasFocus() && setTimeout(() => openPick?.name === name && document.activeElement !== b && pickOpen(name, false));
-      box.append(l, b);
-    }
-    const b = $(`b-${name}`);
-    const on = openPick?.name === name;
-    text(b.firstChild, p.name());
-    b.setAttribute('aria-expanded', String(on));
-    b.removeAttribute('aria-activedescendant');
-    if (!on) continue;
-    const list = document.createElement('ul');
-    list.id = 'list';
-    list.className = 'pick-list';
-    list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-labelledby', `l-${name}`);
-    list.onpointerdown = (e) => e.preventDefault(); // the focus stays on the button
-    let group = null;
-    p.items().forEach((x, i) => {
-      if (x.group && x.group !== group) {
-        const g = document.createElement('li');
-        g.className = 'group';
-        g.setAttribute('role', 'presentation');
-        g.textContent = group = x.group;
-        list.append(g);
-      }
-      const o = document.createElement('li');
-      o.id = `o-${i}`;
-      o.setAttribute('role', 'option');
-      o.setAttribute('aria-selected', String(x.id === p.value()));
-      o.classList.toggle('at', i === openPick.at);
-      o.textContent = x.label;
-      o.onclick = () => choose(i);
-      list.append(o);
-    });
-    b.setAttribute('aria-controls', 'list');
-    b.setAttribute('aria-activedescendant', `o-${openPick.at}`);
-    $('s-line').before(list);
-    list.querySelector('.at')?.scrollIntoView({ block: 'nearest' });
-  }
-}
-function pickKey(e, name) {
-  const on = openPick?.name === name;
-  const n = picks[name].items().length;
-  if (e.key === 'Tab' || !n) return;
-  if (!on) {
-    if (['ArrowDown', 'ArrowUp'].includes(e.key)) (e.preventDefault(), pickOpen(name));
-    return;
-  }
-  const to = { ArrowDown: Math.min(n - 1, openPick.at + 1), ArrowUp: Math.max(0, openPick.at - 1), Home: 0, End: n - 1 }[e.key];
-  if (to !== undefined) openPick.at = to;
-  else if (e.key === 'Enter' || e.key === ' ') return e.preventDefault(), choose(openPick.at);
-  else if (e.key === 'Escape') return e.preventDefault(), e.stopPropagation(), pickOpen(name, false);
-  else return;
-  e.preventDefault();
-  paint();
-}
-
 // ---------------------------------------------------------------- the window's own controls
 
 $('b-open').append(icon('maximize'));
@@ -706,24 +492,7 @@ if (shell) {
   $('drag').title = info.shortcut ? `${keys} brings the keyboard here, and back` : `${keys} is taken by another app: the keyboard can’t be brought here with it`;
   new ResizeObserver(() => void shell.call('size', Math.ceil($('cmp').getBoundingClientRect().height + (info.floating ? 16 : 0)))).observe($('cmp'));
 }
-// One listener in a whole browser too, where no desktop app keeps the windows apart: the page that holds this lock listens
-// (the browser gives it on when that page is gone); the panel is quiet meanwhile (web/app/companion.js).
-const ONE = 'kriya-companion';
-const tellPanel = new BroadcastChannel(ONE);
-const keepIt = () => (tellPanel.postMessage('open'), new Promise(() => {}));
-if (navigator.locks) {
-  const mine = await new Promise((r) => void navigator.locks.request(ONE, { ifAvailable: true }, (l) => (r(!!l), l ? keepIt() : undefined)));
-  if (!mine) {
-    L.other = true;
-    ear.set('other', true);
-    void navigator.locks.request(ONE, () => {
-      L.other = false;
-      ear.set('other', false);
-      paint();
-      return keepIt();
-    });
-  }
-}
+await oneListener();
 if (was.muted) ear.set('muted', (L.muted = true));
 paint();
 connect();
