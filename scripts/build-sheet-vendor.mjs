@@ -54,7 +54,7 @@ const DROP = [
   /ooxml-core\/dist\/xlsx\/chunks\/vba-[A-Z0-9]{8}\.mjs/, // runs macros; Sheet opens no files with macros
   // Left out because it is not clear that they may be shipped under an open licence:
   /ooxml-core\/dist\/diagram\/builtin\//, // Microsoft's own SmartArt layout, style and colour definitions
-  /drawingml\/chunks\/(theme-gallery|theme-package)-[A-Z0-9]{8}\.mjs/, // the themes of Office
+  /(drawingml|xlsx)\/chunks\/(theme-gallery|theme-package|theme-effect-presets)-[A-Z0-9]{8}\.mjs/, // the themes of Office
   /node_modules\/emf-converter\//, // draws EMF, WMF, TIFF and CMYK pictures with tables measured from Windows
 ];
 const dropped = new Set();
@@ -120,6 +120,9 @@ for (const o of Object.values(built.metafile.outputs))
     for (const [, name] of fs.readFileSync(f, 'utf8').matchAll(/^\/\/ .*node_modules\/\.bun\/([^/]+)\//gm)) inside.add(name);
   }
 if ([...inside, ...used].some((n) => n.startsWith('mtx-decompressor'))) (console.error('mtx-decompressor (MPL-2.0) is in the files: leave it out, or add its notice and source offer'), process.exit(1));
+// The same for what was left out as doubtful: none of its marks may be in any file.
+const marks = ['Ion Boardroom', 'urn:diagrams.loki3.com', 'officeart/2005/8/layout/architecture', 'H4sIAAAAAAACCt1ZXXPaOhD9', '<dgm:colorsDef xmlns:dgm'];
+for (const [n, b] of files) for (const m of marks) if (b.includes(m)) (console.error(`${n} has “${m}” in it: a part that was left out came back`), process.exit(1));
 const texts = [];
 const packages = {};
 for (const p of [...used].sort()) {
