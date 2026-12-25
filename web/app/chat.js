@@ -35,7 +35,7 @@ function renderMessage(m) {
         : meta.telegram ? from('send', 'telegram', m.ts, meta.forwarded ? 'forwarded' : null)
         // Said or typed in Companion's window (server/companion.ts): its own worker's, not the assistant's.
         : meta.companion ? from(meta.companion.via === 'voice' ? 'mic' : 'user', 'you, in Companion', m.ts, meta.companion.notRequest ? 'not a request' : null)
-        : meta.universe ? from(meta.universe.via === 'voice' ? 'mic' : 'user', `you, in ${S.config?.universe?.name ?? 'the apps'}`, m.ts)
+        : meta.universe ? from(meta.universe.via === 'voice' ? 'mic' : 'user', `you, in ${S.config?.universe?.name ?? 'the apps'}`, m.ts, meta.universe.notRequest ? 'not a request' : null)
         : from(meta.voice ? 'mic' : 'user', meta.voice ? 'spoken' : 'you', m.ts),
       h('div', { class: 'body' }, m.text),
       meta.attachments ? h('div', {}, meta.attachments.map((a) => h('a', { class: 'att', href: fileLink(a.path), target: '_blank' }, isImage(a.path) ? h('img', { src: fileUrl(a.path) }) : [icon('paperclip'), a.name]))) : null,

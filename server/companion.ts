@@ -72,6 +72,8 @@ interface Item {
   adds?: string[];
   /** The answer to its question: what the worker is told instead of the text. */
   answer?: string;
+  /** Just heard: it may be room talk, until its first step or its answer. */
+  unsure?: boolean;
   chatId?: string;
 }
 interface Saved {
@@ -367,12 +369,8 @@ async function say(b: any) {
   // In Kriya's chat, as the user's own words: also what lets the desktop go on after a Stop. Not marked as spoken there
   // (meta.voice): the assistant may take a spoken message as the answer to one of its own questions.
   const m = chat('user', text, { via, id });
-  const item: Item = { id, text, via, at: m.ts, kind: 'next', held: false, chatId: m.id };
+  const item: Item = { id, text, via, at: m.ts, kind: 'next', held: false, unsure: true, chatId: m.id };
   closing = closing && !conns.size;
-  // Moved on after a Stop or a failure: what was cut off is dropped (the conversation still knows it).
-  f.waiting = f.waiting.filter((x) => !(x.kind === 'unfinished' && (x.why === 'stop' || x.why === 'error')));
-  f.stopped = false;
-  f.error = null;
   const cur = f.current;
   if (cur && sess?.steer) {
     const e = epoch;
@@ -391,6 +389,15 @@ async function say(b: any) {
   pump(); // a request that starts now is told once, as working
   if (how === 'next') changed();
   return { accepted: true, how };
+}
+
+const cutOff = (x: Item) => x.kind === 'unfinished' && x.held && (x.why === 'stop' || x.why === 'error');
+/** It is a request, not room talk: they moved on, and what a Stop or a failure cut off is dropped (the conversation still knows it). */
+function meant(x: Item) {
+  if (!x.unsure) return;
+  x.unsure = false;
+  f.waiting = f.waiting.filter((i) => !cutOff(i));
+  f.stopped = false;
 }
 
 const CUT: Record<Why, string> = { stop: 'the user pressed Stop', error: 'it failed', restart: 'Kriya was restarted', locked: 'the screen was locked', sleep: 'the computer went to sleep', closed: 'the window was closed' };
@@ -421,6 +428,7 @@ async function run(x: Item) {
   f.waiting = f.waiting.filter((i) => i !== x);
   f.current = x;
   const shown = f.result;
+  const trouble = f.error;
   if (!x.answer) f.lastRequest = { id: x.id, text: x.text, via: x.via, at: x.at };
   f.result = null;
   f.error = null;
@@ -451,7 +459,11 @@ async function run(x: Item) {
   const limit = (w.harness ?? 'claude') === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), process.env.TZ || 'UTC');
   if (r.ok && !limit) {
     f.notes = [];
-    if (!done(x, r.text)) f.result = shown; // room talk: what was to read before it is there again
+    if (!done(x, r.text)) {
+      // Room talk: what was to read before it is there again, a failure with its "Carry on" too.
+      f.result = shown;
+      if (f.waiting.some((i) => cutOff(i) && i.why === 'error')) f.error = trouble;
+    }
   } else {
     if (r.sent) f.notes = [];
     failed(x, limit ? 'The plan’s limit is reached. Say carry on when it is free again.' : plainError(r));
@@ -479,6 +491,7 @@ function done(x: Item, reply: string): boolean {
     if (m) store.updateChat(m.id, { meta: { ...m.meta, companion: { ...(m.meta!.companion as object), notRequest: true } } });
     return false;
   }
+  meant(x);
   const text = knownRedactor()(p.text).slice(0, 4000);
   f.result = { text, file: p.path ? baseName(p.path) : null, at: now() };
   chat('event', text, { requestId: x.id, ...(p.path ? { file: baseName(p.path), path: p.path } : {}) });
@@ -487,7 +500,10 @@ function done(x: Item, reply: string): boolean {
 
 function failed(x: Item, why: string) {
   f.error = why;
-  f.waiting.unshift({ ...x, kind: 'unfinished', held: true, why: 'error' });
+  const cut: Item = { ...x, kind: 'unfinished', held: true, why: 'error' };
+  // It failed before anyone could tell whether it was a request: earlier work stays first, and a talking room doesn't pile up.
+  if (x.unsure && f.waiting.some(cutOff)) f.waiting = [...f.waiting.filter((i) => !(cutOff(i) && i.unsure && i !== f.waiting.find(cutOff))), cut];
+  else f.waiting.unshift(cut);
   chat('event', why, { requestId: x.id }, { error: true });
 }
 
@@ -496,6 +512,7 @@ function step(w: Worker, ev: TranscriptEvent) {
     bus.publish({ type: 'activity', who: `worker:${w.name}`, text: ev.summary, tool: ev.name });
     const text = plainStep(ev);
     if (!text) return;
+    if (f.current) meant(f.current);
     steps = [...steps, { id: ev.id, text: knownRedactor()(text), state: 'running' as const }].slice(-40);
   } else if (ev.kind === 'tool_result') {
     if (!steps.some((t) => t.id === ev.id)) return;
@@ -585,6 +602,7 @@ function remove(b: any) {
   const x = f.waiting.find((i) => i.id === b?.id && (i.held || !i.answer));
   if (!x) throw new CompanionError(404, 'not_found', 'That request is not waiting any more.');
   f.waiting = f.waiting.filter((i) => i !== x);
+  if (!f.waiting.some((i) => cutOff(i) && i.why === 'error')) f.error = null;
   changed();
   return { removed: true };
 }

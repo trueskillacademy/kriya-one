@@ -591,6 +591,47 @@ test('an engine that fails: said plainly, and it can be asked to go on', async (
   assert.equal(p.state.job.goOn, true);
 });
 
+test('room talk: nothing is shown for it, and what was on show is there again: a failure with "Go on", or a result', async () => {
+  const p = await desk('cards');
+  const talk = () => call('say', { text: 'so then she told him about the car', via: 'voice', id: `m${++n}` });
+  await begin();
+  await say('Add one');
+  (await turnOf('cards')).end('', { ok: false, reason: 'exited' });
+  await until(() => p.state.phase === 'failed');
+  await talk();
+  (await turnOf('cards', 1)).end('NO_REQUEST');
+  await until(() => p.state.phase === 'failed');
+  assert.deepEqual([p.state.heard, p.state.job.title, p.state.job.goOn], ['Add one', 'The engine ended by itself.', true]);
+  assert.equal((store.chatMessages(1)[0]!.meta!.universe as any).notRequest, true);
+  // The engine still fails: the failed request is not lost to the talk.
+  await talk();
+  (await turnOf('cards', 2)).end('', { ok: false, reason: 'timeout' });
+  await until(() => p.state.phase === 'failed');
+  assert.deepEqual([p.state.heard, p.state.job.title, p.state.job.goOn], ['Add one', 'It took too long and was ended.', true]);
+  await call('go-on');
+  const t = await turnOf('cards', 3);
+  assert.match(t.prompt, /go on[\s\S]*Add one/);
+  t.end('Added.');
+  await until(() => p.state.phase === 'done');
+  await talk();
+  (await turnOf('cards', 4)).end('NO_REQUEST.');
+  await until(() => p.state.phase === 'done' && p.state.heard === 'Add one');
+  assert.equal(p.state.job.title, 'Added.');
+  // A real new request takes its place.
+  await say('Add two');
+  (await turnOf('cards', 5)).end('Two.');
+  await until(() => p.state.job?.title === 'Two.');
+});
+
+test('room talk as the very first thing: the desk is as it was', async () => {
+  const p = await desk('cards');
+  await begin();
+  await call('say', { text: 'so then she told him', via: 'voice', id: `m${++n}` });
+  (await turnOf('cards')).end('NO_REQUEST');
+  await until(() => p.state.phase === 'idle');
+  assert.equal(p.state.job, null);
+});
+
 test('a worker gets ready when its app opens and goes when it closes; a new model gives new workers; only offered engines', async () => {
   const p = await desk('cards');
   assert.equal(universe._test.hands().size, 0, 'none before Start');

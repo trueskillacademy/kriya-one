@@ -293,6 +293,7 @@ test('Stop during a desktop step: the program is killed, the turn too, at once; 
   // A word to Companion lets Companion go on, not what the assistant was doing on the screen.
   await say('Now look at the window');
   await running(2);
+  turns[1]!.ev({ kind: 'tool', id: 't2', name: 'mcp__desktop__desktop_read', summary: 'read' });
   assert.equal((await step('read')).ok, true);
   assert.equal((await step('read', {}, { session: 'master', role: 'master', workerId: null })).code, 'user_control');
   store.postChat('user', 'go on');
@@ -437,6 +438,92 @@ test('a turn that failed: said in plain words, kept for "carry on"', async () =>
   await call('carry-on');
   await running(2);
   turns[1]!.end('Done.');
+});
+
+const failJob = async () => {
+  await begin();
+  await say('a job');
+  await running(1);
+  turns[0]!.end('', { ok: false, reason: 'exited' });
+  await until(() => companion.state().phase === 'error');
+};
+const old = () => companion.state().waiting.map((w) => [w.text, w.kind, w.held]);
+
+test('room talk after a failure: the error and "Carry on" are there again, as often as it happens', async () => {
+  await failJob();
+  for (const n of [2, 3]) {
+    await say('so then she told him about the car');
+    await running(n);
+    assert.deepEqual(old(), [['a job', 'unfinished', true]], 'not dropped before it is known to be a request');
+    turns[n - 1]!.end('NO_REQUEST');
+    await until(() => companion.state().phase === 'error');
+    assert.equal(companion.state().error, 'The engine ended by itself.');
+  }
+  await call('carry-on');
+  await running(4);
+  assert.match(turns[3]!.prompt, /cut off because it failed[\s\S]*a job/);
+  turns[3]!.end('Done.');
+  await until(() => companion.state().phase === 'idle');
+  assert.deepEqual(old(), []);
+});
+
+test('after a failure: a real request takes the error away, at its first step or its answer; so does "Leave it"', async () => {
+  await failJob();
+  await say('Make a budget');
+  await running(2);
+  turns[1]!.ev({ kind: 'tool', id: 't1', name: 'Read', summary: 'Read x', path: '/a/x' });
+  assert.deepEqual(old(), []);
+  turns[1]!.end('', { ok: false, reason: 'exited' });
+  await until(() => companion.state().phase === 'error');
+  assert.deepEqual(old(), [['Make a budget', 'unfinished', true]]);
+  await say('What is two and two?');
+  await running(3);
+  turns[2]!.end('Four.');
+  await until(() => companion.state().phase === 'idle');
+  assert.deepEqual([old(), companion.state().result!.text], [[], 'Four.']);
+
+  await say('another job');
+  await running(4);
+  turns[3]!.end('', { ok: false, reason: 'exited' });
+  await until(() => companion.state().phase === 'error');
+  await call('remove', { id: companion.state().waiting[0]!.id });
+  assert.deepEqual([companion.state().phase, companion.state().error], ['idle', null]);
+});
+
+test('room talk while the engine still fails: the failed work is not lost, and the talk does not pile up', async () => {
+  await failJob();
+  for (let n = 2; n < 8; n++) {
+    await say(`so then ${n}`);
+    await running(n);
+    turns[n - 1]!.end('', { ok: false, reason: 'exited' });
+    await until(() => companion.state().phase === 'error');
+  }
+  assert.equal(old()[0]![0], 'a job');
+  assert.equal(old().length, 2);
+});
+
+test('carry on, said while room talk is still being looked at, takes the failed work up again', async () => {
+  await failJob();
+  await say('so then she told him about the car');
+  await running(2);
+  assert.equal((await say('carry on')).how, 'carried-on');
+  turns[1]!.end('NO_REQUEST');
+  await running(3);
+  assert.match(turns[2]!.prompt, /a job/);
+  turns[2]!.end('Done.');
+  await until(() => companion.state().phase === 'idle');
+});
+
+test('room talk after a Stop: "Stopped" and "Go on" are there again', async () => {
+  await begin();
+  await say('a job');
+  await running(1);
+  await call('stop');
+  await say('so then she told him about the car');
+  await running(2);
+  turns[1]!.end('NO_REQUEST');
+  await until(() => companion.state().phase === 'stopped');
+  assert.deepEqual(old(), [['a job', 'unfinished', true]]);
 });
 
 // ---------------------------------------------------------------- the model

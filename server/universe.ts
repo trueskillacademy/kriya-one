@@ -8,7 +8,7 @@ import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { knownEngines } from './coach.ts';
 import { choices, chosen, CompanionError, endProgram, engineWhy, offers } from './companion.ts';
-import { isSpokenYes, voiceAllowed } from './companionrules.ts';
+import { isNoRequest, isSpokenYes, voiceAllowed } from './companionrules.ts';
 import { paths } from './config.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as guard from './guard.ts';
@@ -70,6 +70,7 @@ interface Job {
   at: number;
   first: number | null;
   total: number | null;
+  chatId?: string;
 }
 interface Saved {
   on: boolean;
@@ -116,6 +117,8 @@ let job: Job | null = null; // the one on show: running, or the last one
 let queue: { id: string; said: string; via: Via }[] = [];
 let jobs: Job[] = []; // what Undo can take back, the newest last
 let undone: Job[] = [];
+/** What was on show when the last request came: there again if that was only room talk. */
+let before: { job: Job | null; undone: Job[]; note: typeof note } | null = null;
 let epoch = 0;
 let note: { icon: string; title: string; sub?: string; error?: boolean } | null = null;
 let asking: { approval: string; decide: (yes: boolean) => void } | null = null;
@@ -341,8 +344,9 @@ function need() {
 }
 
 function begin(said: string, via: Via, id = newId('u')) {
-  chat('user', said, { via, id });
-  job = { id, said, via, name: said.length > 40 ? `${said.slice(0, 38).trimEnd()}…` : said, state: 'running', parts: [], steps: [], direct: null, title: '', lead: null, at: Date.now(), first: null, total: null };
+  before = { job, undone, note };
+  const m = chat('user', said, { via, id });
+  job = { chatId: m.id, id, said, via, name: said.length > 40 ? `${said.slice(0, 38).trimEnd()}…` : said, state: 'running', parts: [], steps: [], direct: null, title: '', lead: null, at: Date.now(), first: null, total: null };
   undone = [];
   void run(job, '');
 }
@@ -381,13 +385,27 @@ async function run(j: Job, again: string) {
   }
 }
 
+/** Room talk, or heard and failed before anyone could tell: the failed request stays on show, with its "Go on". */
+function putBack(j: Job, state: 'done' | 'failed', text: string): boolean {
+  const b = before;
+  if (!b || j.steps.length) return false;
+  const talk = state === 'done' && isNoRequest(text);
+  if (!talk && !(state === 'failed' && j.via === 'voice' && b.job?.state === 'failed')) return false;
+  ({ job, undone, note } = b);
+  if (!talk) job!.title = text;
+  const m = talk ? store.chatMessages(400).find((c) => c.id === j.chatId) : null;
+  if (m) store.updateChat(m.id, { meta: { ...m.meta, universe: { ...(m.meta!.universe as object), notRequest: true } } });
+  return true;
+}
 function finish(j: Job, state: 'done' | 'failed', text: string) {
   j.state = state;
   j.total = Date.now() - j.at;
-  j.title = text.slice(0, 1200);
+  j.title = (isNoRequest(text) ? 'Done.' : text).slice(0, 1200);
   f.running = null;
   if (j.steps.length && !jobs.includes(j)) jobs = [...jobs, j].slice(-20);
-  chat('event', j.title, { requestId: j.id, ...(state === 'failed' ? { error: true } : {}) });
+  const back = putBack(j, state, text);
+  before = null;
+  if (!back || state === 'failed') chat('event', j.title, { requestId: j.id, ...(state === 'failed' ? { error: true } : {}) });
   console.log(`universe: ${j.parts.length} app(s), ${j.steps.length} step(s), first change ${j.first === null ? '-' : `${(j.first / 1000).toFixed(1)} s`}, ${state} ${(j.total / 1000).toFixed(1)} s`);
   settleApps();
   changed();
@@ -626,6 +644,7 @@ function goOn() {
   if (!canGoOn()) throw new UniverseError(409, 'nothing', 'There is nothing to go on with.');
   const j = job!;
   chat('user', 'Go on', { goOn: true });
+  before = null;
   jobs = jobs.filter((x) => x !== j); // it is one request again, with one Undo
   const did = j.steps.length ? `Finished steps, still there: ${j.steps.map((s) => `${nameOf(s.app)}: ${s.label}`).join('; ')}.` : 'No step was finished.';
   const parts = j.parts.length ? ` Parts: ${j.parts.map((p) => `${p.app} ${p.s === 'done' ? `done (${p.said})` : 'not done'}`).join('; ')}.` : '';
@@ -903,6 +922,7 @@ export const _test = {
     undone = [];
     queue = [];
     note = null;
+    before = null;
     asking = null;
     started = false;
     since.clear();

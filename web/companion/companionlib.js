@@ -246,7 +246,7 @@ function workView(s, l) {
     return { icon: 'clock', title: PAUSED[s.pausedBy] ?? 'Paused', sub: w ? short(w.text) : '', acts: [['carry-on', 'Carry on', 'go'], ['leave', 'Leave it', '']] };
   }
   if (s.phase === 'stopped') return { icon: 'circle-stop', title: 'Stopped', sub: 'It may be half done. Ask me to undo it or go on.', acts: [['undo', 'Undo it', ''], ...(s.waiting.length ? [['carry-on', 'Go on', '']] : [])] };
-  if (s.phase === 'error') return { icon: 'triangle-alert', title: 'That didn’t work', sub: s.error ?? '', alert: true, acts: s.waiting.length ? [['carry-on', 'Carry on', '']] : [] };
+  if (s.phase === 'error') return { icon: 'triangle-alert', title: 'That didn’t work', sub: s.error ?? '', alert: true, acts: s.waiting.length ? [['carry-on', 'Carry on', ''], ['leave', 'Leave it', '']] : [] };
   if (s.phase === 'notready') return { icon: 'triangle-alert', title: 'Kriya can’t work right now', sub: s.error ?? '', alert: true, acts: [['again', 'Choose a model', 'go']] };
   if (s.result) {
     const asks = /\?["”')]*$/.test(s.result.text.trim());

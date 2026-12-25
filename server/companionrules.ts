@@ -5,6 +5,7 @@ import type { Approval } from './store.ts';
 
 /** Said by the worker when what it heard was no request: nothing is shown. */
 export const NO_REQUEST = 'NO_REQUEST';
+export const isNoRequest = (reply: string) => reply.replace(/[`.\s]/g, '') === NO_REQUEST;
 
 // ---------------------------------------------------------------- approvals
 
@@ -28,7 +29,7 @@ export const isCarryOn = (said: unknown) => /^(kriya )?carry on( please)?$/.test
 export function parseReply(reply: string): { text: string; path: string | null } | null {
   const file = reply.match(/^\s*FILE:\s*(.+?)\s*$/m);
   const text = reply.replace(/^\s*FILE:.*$/gm, '').trim();
-  if (!text.replace(/[`.\s]/g, '') || text.replace(/[`.\s]/g, '') === NO_REQUEST) return null;
+  if (!text.replace(/[`.\s]/g, '') || isNoRequest(text)) return null;
   return { text, path: file ? file[1]!.replace(/^`|`$/g, '') : null };
 }
 

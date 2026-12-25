@@ -286,6 +286,7 @@ describe('COMPANION1 what is shown', () => {
     assert.deepEqual(acts(p), ['carry-on', 'leave']);
     assert.deepEqual(acts(cl.view(S({ phase: 'stopped', waiting }), L())), ['undo', 'carry-on']);
     assert.equal(cl.view(S({ phase: 'error', error: 'It is open elsewhere.' }), L()).work.sub, 'It is open elsewhere.');
+    assert.deepEqual(acts(cl.view(S({ phase: 'error', error: 'x', waiting }), L())), ['carry-on', 'leave']);
     assert.equal(cl.view(S({ result: { text: 'Done.', file: 'a.xlsx', at: '' } }), L()).work.sub, 'a.xlsx');
     assert.equal(cl.view(S(), L()).work, null, 'idle: nothing below');
     const c = cl.view(S({ phase: 'working', steps: [run('1', 'x')] }), L({ closing: true }));
