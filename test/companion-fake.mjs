@@ -17,6 +17,7 @@ const MODELS = [
   { id: 'claude/opus', label: 'Opus', engine: 'claude', engineLabel: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'codex/', label: 'Codex’s own default', engine: 'codex', engineLabel: 'Codex', efforts: ['low', 'medium', 'high'] },
 ];
+const SPOKEN_YES = /^(kriya )?(approve|yes approve|yes send it)( please)?$/i;
 
 export function fake({ stepMs = 1200 } = {}) {
   const boot = crypto.randomBytes(4).toString('hex');
@@ -39,9 +40,9 @@ export function fake({ stepMs = 1200 } = {}) {
   const on = () => ({ sessionId: st.sessionId ?? id('w'), model: st.model ?? 'claude/sonnet', modelLabel: st.modelLabel ?? 'Sonnet', effort: st.effort ?? 'medium' });
   const step = (text, state = 'running') => ({ id: id('t'), text, state });
   const ASKS = {
-    send: { question: 'Send the mail to Asha?', detail: 'Subject: Budget. One file: Budget.xlsx', voiceAllowed: true },
-    delete: { question: 'Delete Old budget.xlsx?', detail: 'It is 24 KB, last changed in March.', voiceAllowed: false },
-    pay: { question: 'Pay 1,200 to City Power?', detail: 'From the account ending in 42.', voiceAllowed: false },
+    send: { question: 'Send the mail to Asha?', detail: 'Subject: Budget. One file: Budget.xlsx', action: 'mail.send', target: 'Mail', recipients: ['asha@example.com'], voiceAllowed: true },
+    delete: { question: 'Delete Old budget.xlsx?', detail: 'It is 24 KB, last changed in March.', action: 'files.delete', target: 'Old budget.xlsx', recipients: [], voiceAllowed: false },
+    pay: { question: 'Pay 1,200 to City Power?', detail: 'From the account ending in 42.', action: 'desktop.pay', target: 'Bank', recipients: ['City Power'], voiceAllowed: false },
   };
   const ask = (k) => ({ id: id('a'), warnings: [], ...ASKS[k] });
 
@@ -120,6 +121,7 @@ export function fake({ stepMs = 1200 } = {}) {
     answer(b) {
       if (!st.ask || st.ask.id !== b.id) throw no(409, 'stale', 'That question is not the one showing any more.');
       if (b.yes && b.via !== 'click' && !st.ask.voiceAllowed) throw no(403, 'click_needed', 'This one needs a click.');
+      if (b.yes && b.via !== 'click' && !SPOKEN_YES.test(String(b.said ?? '').replace(/[^a-z]+/gi, ' ').trim())) throw no(400, 'not_a_yes', 'Say “approve” or “yes, send it”, or click.');
       push({ ask: null, phase: 'working' });
       later(1, () => finish(b.yes ? {} : { result: { text: 'All right, I left it.', file: null, at: new Date().toISOString() } }));
       return { done: true };
