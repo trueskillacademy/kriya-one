@@ -1,5 +1,5 @@
 // What the person sees: Kriya's short bar, the editor's grid (without its ribbon), the sheets, and Kriya's marks.
-import { createGridMetrics, displayText, cellInputText, usedRange } from '../../../vendor/ooxml-sheet/core.js';
+import { cellInputText, createGridMetrics, usedRange } from '../../../vendor/ooxml-sheet/core.js';
 import { defineXlsxEditor } from '../../../vendor/ooxml-sheet/grid.js';
 import { cellName, colsOf, overlaps, rangeName, rowsOf, size } from './refs.js';
 import { valueText } from './look.js';
@@ -33,6 +33,9 @@ export class SheetView {
     this.firstBtn.hidden = true;
     this.pdfBtn = button('Make a PDF, one page wide', 'PDF', () => on.pdf(), 'sheet-word');
     this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum()), this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
+    this.copyBtn = button('Keep what you see as a new Excel file', 'Save a copy', () => on.copy(), 'sheet-word');
+    this.copyBtn.hidden = true;
+    this.saved.after(this.copyBtn);
     this.box = h('div', { className: 'sheet-grid' });
     this.tabs = h('div', { className: 'sheet-tabs' });
     this.tabs.setAttribute('role', 'tablist');
@@ -50,6 +53,10 @@ export class SheetView {
     ctx.onRemoteSelectionsChange = (f) => (this.markListeners.add(f), () => this.markListeners.delete(f));
     this.theme(host.theme);
     this.box.append(ed);
+    // The grid draws in its own shadow, where sheet.css does not reach.
+    const inside = new CSSStyleSheet();
+    inside.replaceSync('.xg-obj.xg-chart { filter: var(--sheet-chart, none); border-radius: 8px; overflow: hidden; }');
+    if (ed.shadowRoot) ed.shadowRoot.adoptedStyleSheets = [...ed.shadowRoot.adoptedStyleSheets, inside];
     ed.addEventListener('selection-change', () => this.selected());
     ed.addEventListener('sheet-change', () => (this.drawTabs(), this.selected()));
     this.fx.addEventListener('focus', () => (this.fxAt = this.at()));
@@ -136,7 +143,7 @@ export class SheetView {
       for (const w of p.writes ?? []) {
         const last = list.at(-1);
         if (last && last.sheet === p.s && overlaps(last.range, w)) continue;
-        list.push({ clientId: list.length + 1, userName: list.length ? '' : 'Kriya', userColor: getComputedStyle(this.el).getPropertyValue('--sheet-mark').trim() || '#E8930C', sheet: p.s, range: w });
+        list.push({ clientId: list.length + 1, userName: '', userColor: getComputedStyle(this.el).getPropertyValue('--sheet-mark').trim() || '#E8930C', sheet: p.s, range: w });
       }
     if (list.length) this.mark(list.slice(0, 30));
   };
@@ -190,6 +197,13 @@ export class SheetView {
     this.stat.textContent = n > 1 ? `${n} numbers selected · Sum ${Number(sum.toPrecision(12)).toLocaleString('en-US')}` : '';
   }
 
+  /** One short line in the bar. */
+  say(text, bad = false) {
+    this.saved.textContent = text;
+    this.saved.title = text;
+    this.saved.classList.toggle('sheet-bad', bad);
+  }
+
   drawTabs() {
     const sheets = this.session?.workbook.sheets ?? [];
     const seen = sheets.map((x, i) => ({ x, i })).filter(({ x }) => x.state === 'visible');
@@ -237,4 +251,3 @@ export class SheetView {
     return { label, ...(text.length ? { text: text.join(', ').slice(0, 200) } : {}) };
   }
 }
-export { displayText };

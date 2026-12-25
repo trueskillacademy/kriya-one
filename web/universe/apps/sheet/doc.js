@@ -2,7 +2,7 @@
 // Needs no window: the tests run it in Node, view.js puts the grid around the same session.
 import { usedRange } from '../../../vendor/ooxml-sheet/core.js';
 import { MAX_CELLS, checkLine, planAll } from './commands.js';
-import { areasOf, inverse, moved, takeBack } from './history.js';
+import { areasOf, inverse, takeBack } from './history.js';
 import { look, summary, valueText } from './look.js';
 import { cellName, fail, one, overlaps, rangeName, resolveRef } from './refs.js';
 
@@ -140,6 +140,7 @@ export class SheetDoc {
   conflicts(plans, rev) {
     const out = new Set();
     const typing = this.ui.typingAt?.();
+    if (rev < (this.replaced ?? 0)) return ['the person went back to another version of the file: look again'];
     const hits = (p, range) => p.writes?.some((w) => overlaps(w, range));
     if (typing)
       for (const p of plans)
@@ -156,17 +157,13 @@ export class SheetDoc {
           if (p.s !== s) continue;
           if (a.what === 'shift') out.add(`the person ${a.spec.shift.count > 0 ? 'inserted' : 'deleted'} ${a.spec.shift.axis === 'row' ? 'rows' : 'columns'} on ${this.workbook.sheets[s].name}: cells have moved, look again`);
           else if (a.what === 'cells') {
-            const now = a.range && this.follow(a, change.rev);
-            if (now && hits(p, now)) out.add(this.told(s, now));
+            if (a.range && hits(p, a.range)) out.add(this.told(s, a.range));
           } else if (a.what === 'drawings' && p.drawing) out.add(`${p.drawing}: the person changed a chart or picture`);
           else if ((a.what === 'columns' && p.part === 'widths') || (a.what === 'autoFilter' && p.part === 'filter') || (a.what === 'view' && p.part === 'freeze')) out.add(`the person changed the ${p.part}`);
         }
       }
     }
     return [...out].slice(0, 10);
-  }
-  follow(a) {
-    return a.range;
   }
   told(s, range) {
     const { row, col } = range.start;
@@ -302,4 +299,3 @@ export class SheetDoc {
     return summary(this);
   }
 }
-export { moved };

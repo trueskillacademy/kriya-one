@@ -1,6 +1,6 @@
 // The commands of Sheet's `do`. Each is read and checked first (`plan`), which changes nothing and says where it will
 // write; only when all of them are fine does any run.
-import { FUNCTION_CATALOG, columnIndex, columnLabel, formulaPolicyIssue, isCellError, styleAt, usedRange, validateSheetName } from '../../../vendor/ooxml-sheet/core.js';
+import { FUNCTION_CATALOG, columnIndex, formulaPolicyIssue, isCellError, styleAt, usedRange, validateSheetName } from '../../../vendor/ooxml-sheet/core.js';
 import { MAX_COL, MAX_ROW, SheetError, absolute, cellName, colsOf, fail, intersect, one, rangeName, resolveRef, rowsOf, sheetIndex, size, splitRef } from './refs.js';
 
 export const MAX_CELLS = 10_000;
@@ -414,4 +414,3 @@ export function checkLine(workbook, plans, extra, valueText) {
   out.push(...extra.filter(Boolean));
   return out.join('; ') || 'done';
 }
-export { columnLabel };

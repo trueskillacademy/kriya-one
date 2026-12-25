@@ -54,7 +54,7 @@ export function serve(folder, port = 0) {
         if (what === 'read' || what === 'first') {
           const from = what === 'first' && fs.existsSync(firstOf(f)) ? firstOf(f) : f;
           const b = fs.readFileSync(from);
-          return answer(res, 200, { path: f, name: path.basename(f), stamp: stampOf(fs.readFileSync(f)) }, b);
+          return answer(res, 200, { path: f, name: path.basename(f), stamp: stampOf(fs.readFileSync(f)), first: fs.existsSync(firstOf(f)) }, b);
         }
         const now = fs.readFileSync(f);
         if (stampOf(now) !== url.searchParams.get('stamp')) return answer(res, 409, { error: 'The file was changed by another program', code: 'changed' });
