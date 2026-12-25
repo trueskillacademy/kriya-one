@@ -12,6 +12,8 @@ export function migrateHandsFreeSetting(opts?: {
   serverStatus?: { browser?: { autoStop?: boolean; handsFree?: boolean }; native?: { autoStop?: boolean; handsFree?: boolean }; engine?: string } | null;
 }): boolean;
 
+/** A 16 kHz take cut nearer to its words, or null when there is no sound in it. */
+export function closeCut(pcm: Float32Array, o: { thresholdDb?: number; before: number; after: number }): Float32Array<ArrayBuffer> | null;
 export class HandsFreeDetector {
   pauseSec: number;
   calibrateMs: number;
@@ -28,9 +30,13 @@ export class HandsFreeDetector {
     minThresholdDb?: number;
     initialThresholdDb?: number | null;
     skipCalibration?: boolean;
-    onStart?: (() => void) | null;
+    /** A take with less speech than this (300) doesn't end at the pause: it waits for more. */
+    minSpeechMs?: number;
+    /** Somebody may talk while the room is measured: onStart is then told how many ms ago the sentence began. */
+    keepHeard?: boolean;
+    onStart?: ((agoMs?: number) => void) | null;
     onEnd?: (() => void) | null;
-    onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number }) => void) | null;
+    onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number; clean: boolean }) => void) | null;
   });
   setPauseSec(sec: number): void;
   setMinDb(db: number): void;

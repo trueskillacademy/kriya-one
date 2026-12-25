@@ -8,7 +8,7 @@
 
 import * as browser from './browservoice.js';
 import { playListening } from './cue.js';
-import { CALIBRATE_MS_DEFAULT, DEFAULT_THRESHOLD_DB, HandsFreeDetector } from './handsfree.js';
+import { CALIBRATE_MS_DEFAULT, closeCut, DEFAULT_THRESHOLD_DB, HandsFreeDetector } from './handsfree.js';
 import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
@@ -68,6 +68,9 @@ export function setUploadFormat(f) {
   } catch {}
 }
 
+// Changed in another window of this browser (Companion's stays open while Settings are in the main one).
+globalThis.addEventListener?.('storage', (e) => e.key === 'upa.voiceFormat' && (format = e.newValue === 'wav' ? 'wav' : 'compressed'));
+
 export const micAvailable = () => window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
 
 let httpsUrl = null;
@@ -106,6 +109,15 @@ export function voiceStatusSeen(j) {
   if (!j || typeof j !== 'object') return;
   applyStatus(j);
   statusAsked ??= Promise.resolve();
+}
+/**
+ * For a page without the main panel's status chip (Companion, COMPANION1): which voice it is, asked before the first take
+ * and again as the main panel does, so that take goes up in the right format; the models in this browser load now too.
+ */
+export async function askVoice() {
+  const j = await fetch('/api/voice/status').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  voiceStatusSeen(j);
+  if (j?.engine === 'browser') void warmVoice({ lazyAsr: true });
 }
 async function httpsHint() {
   if (httpsUrl === null) await voiceStatus();
@@ -488,6 +500,8 @@ export async function startListening(target, hint) {
         pauseSec: handsFreePauseSec(),
         initialThresholdDb: thresh,
         skipCalibration: true,
+        // Companion: a word that was long enough to start a take is one (“Stop.”). It must not wait for the next sentence.
+        ...(listen.keepHeard && fromVad ? { minSpeechMs: 200 } : {}),
         onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause'),
       });
       rec.vad.setTtsPlaying(speaking);
@@ -495,7 +509,8 @@ export async function startListening(target, hint) {
     rec.an = rec.ctx.createAnalyser();
     rec.an.fftSize = 512;
     // A hands-free take records the listener's delayed copy of the mic, so the compressed upload has the pre-roll too.
-    startRecorder(takeId, { delayed: fromVad ? (listen.pre ?? null) : undefined });
+    // One that began while the room was measured reaches further back than that copy: WAV, from the ring.
+    startRecorder(takeId, { delayed: fromVad ? (fromVad.late ? null : (listen.pre ?? null)) : undefined });
     // Kept on this device from the first second (item 65): a failed send can be sent again without recording again.
     // Set before the capture starts, so the kept copy has the pre-roll too.
     rec.keepId = takeId;
@@ -593,6 +608,22 @@ function teardown() {
   }, 90_000);
 }
 
+// Speech-to-text sometimes gives no text for a take with clear words in it, and gives it for the same take cut a little
+// nearer to them (Moonshine, a short word like "Stop" above all). Only for a target that asks for it: `nothing` is then
+// called when there still is no text (Companion, COMPANION1: a small window that must not lose a word silently).
+const CLOSER = [{ before: 0.3, after: 0.5 }, { before: 0.2, after: 0.25 }];
+async function heardAgain(audio) {
+  const wav = await blobToWav16k(audio);
+  if (!isWavBlob(wav)) return '';
+  const pcm = Float32Array.from(new Int16Array(await wav.slice(44).arrayBuffer()), (v) => v / 32768);
+  for (const cut of CLOSER) {
+    const x = closeCut(pcm, { thresholdDb: listen.thresholdDb ?? undefined, ...cut });
+    const text = x && (await transcribe(encodeWav([x], 16000)));
+    if (text) return text;
+  }
+  return '';
+}
+
 let waitAsr = null; // the status listener while a take waits for speech recognition to load
 /** Stop recording. accept=true transcribes and delivers to the target; false drops it. why='limit': the take limit. */
 export async function stopListening(accept, why) {
@@ -650,6 +681,11 @@ export async function stopListening(accept, why) {
     waitAsr?.();
     waitAsr = null;
     if (gone()) return;
+    if (!text && target.nothing) {
+      text = await heardAgain(audio).catch(() => '');
+      if (gone()) return;
+      if (!text) target.nothing();
+    }
     take('text');
     if (!text) return (id && void keepDrop(id), flash('Heard nothing', 'Try again closer to the mic', 2200));
     set({ live: text });
@@ -703,7 +739,7 @@ function fallbackNotice() {
 // nothing else is going on. When you start talking, a take starts by itself (with the second before it, so the
 // first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance.
 // Detection is muted while Kriya's own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
-const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null };
+const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null, keepHeard: false, redo: 0 };
 const hfListeners = new Set();
 const emitHf = () => {
   const snap = handsFreeState();
@@ -736,6 +772,8 @@ export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(
 export const PREROLL_S = 1.0;
 // The ring keeps more than the pre-roll: it is read when the take's capture begins, a little after the VAD fired.
 const RING_S = PREROLL_S + 1;
+// Where words said while the room is measured are kept (keepHeard), it goes back over the measuring too.
+const RING_KEEP_S = RING_S + CALIBRATE_MS_DEFAULT / 1000 + 0.5;
 // After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs:
 // with the default 1.2 s pause it keeps 0.45 s after the last loud frame (a soft word ending under the VAD's
 // threshold), and the take is sent 0.25 s later than a WAV one. The Opus upload is no longer than before: the same
@@ -797,8 +835,12 @@ export function recalibrateHandsFree() {
   return true;
 }
 
-/** Turn hands-free listening on (start: what a take is, e.g. talking to the assistant) or off. */
-export async function setHandsFree(on, start, { calibrate = true } = {}) {
+/**
+ * Turn hands-free listening on (start: what a take is, e.g. talking to the assistant) or off.
+ * keepHeard (Companion, COMPANION1): its user presses Start and speaks, so somebody may talk while the room is measured
+ * (web/handsfree.js). That sentence is kept, and the room is measured again, unseen, once it is over.
+ */
+export async function setHandsFree(on, start, { calibrate = true, keepHeard = false } = {}) {
   if (!on || !micAvailable()) return void stopHandsFree();
   listen.start = start;
   if (listen.on) {
@@ -806,6 +848,7 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
     return;
   }
   listen.on = true;
+  Object.assign(listen, { keepHeard, redo: 0 });
   const doCalibrate = calibrate || listen.thresholdDb === null;
   listen.phase = doCalibrate ? 'calibrating' : 'listening';
   micFailed = '';
@@ -824,17 +867,19 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
       calibrateMs: CALIBRATE_MS_DEFAULT,
       initialThresholdDb: listen.thresholdDb ?? micMinDb() ?? DEFAULT_THRESHOLD_DB,
       skipCalibration: !doCalibrate,
+      keepHeard,
       onCalibrated: (info) => {
         if (!listen.on) return;
+        listen.redo = keepHeard && !info.clean ? listen.redo + 1 : 0;
         listen.thresholdDb = info.thresholdDb;
         listen.noiseFloorDb = info.noiseFloorDb;
         listen.phase = 'listening';
         emitHf();
       },
-      onStart: () => {
+      onStart: (agoMs = 0) => {
         if (!listen.on || voice.state !== 'idle' || speaking || hushed || !panelShown()) return;
         // Where the VAD fired: the take reads the ring from PREROLL_S before it once its own capture begins.
-        rec.fromVad = { rate, at: listen.ringEnd };
+        rec.fromVad = { rate, at: listen.ringEnd - Math.round((agoMs * rate) / 1000), late: agoMs > 0 };
         listen.start?.();
         if (voice.state === 'idle') rec.fromVad = null; // no take started (e.g. voice still setting up)
       },
@@ -849,7 +894,7 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
       listen.ring.push(c);
       listen.ringN += c.length;
       listen.ringEnd += c.length;
-      while (listen.ringN - listen.ring[0].length > RING_S * rate) listen.ringN -= listen.ring.shift().length;
+      while (listen.ringN - listen.ring[0].length > (keepHeard ? RING_KEEP_S : RING_S) * rate) listen.ringN -= listen.ring.shift().length;
       // A hands-free take records from here: first the pre-roll (the ring, this chunk included), then each chunk.
       const tap = rec.tap;
       if (tap && voice.state === 'rec') {
@@ -861,6 +906,8 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
         if (listen.vad?.speaking) listen.vad.reset();
         return;
       }
+      // Somebody talked while the room was measured: once more, a few times at most. Nothing said meanwhile is lost.
+      if (listen.redo > 0 && listen.redo <= 3 && listen.vad?.state === 'listening' && !listen.vad.speaking) listen.vad.recalibrate();
       listen.vad?.feed(c, rate);
     };
     listen.src.connect(listen.node);
@@ -936,6 +983,7 @@ export const onSpeaking = (f) => (speakingListeners.add(f), () => speakingListen
 function setSpeaking(on) {
   if (speaking === on) return;
   speaking = on;
+  if (current) channel?.postMessage({ tab: TAB, on: true, sound: on }); // COMPANION1: its window is deaf only while it sounds
   listen.vad?.setTtsPlaying(on || hushed);
   rec.vad?.setTtsPlaying(on || hushed);
   speakingListeners.forEach((f) => f(on));
@@ -1053,7 +1101,7 @@ async function releaseHeld() {
 
 /** speakNow, remembered as the line playing until it ends; the other tabs hear the claim, renewed while it plays. */
 function play(text, voiceId, tag = null) {
-  const claim = () => channel?.postMessage({ tab: TAB, on: true });
+  const claim = () => channel?.postMessage({ tab: TAB, on: true, sound: speaking });
   claim();
   const beat = setInterval(claim, CLAIM_BEAT_MS);
   const p = speakNow(text, voiceId);

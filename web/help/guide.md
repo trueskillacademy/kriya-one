@@ -847,7 +847,10 @@ Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
   it starts by itself in 3 seconds, unless you press **Don't start yet**.
 - **Talk:** just say what you want; there is no wake word. You can add to it while it works. What it hears as a sentence
   is also in Kriya's chat, marked "not a request" when it was none.
-- **Mute mic** turns the microphone off at once. The work goes on.
+- **Answers** are text in the window; Companion never speaks. The last one stays until your next request. When it asks you
+  something, its box gets a thick edge.
+- **Mute mic** turns the microphone off at once. The work goes on. After you turn it on again, speak when it says
+  **Listening**.
 - **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
   locked screen or sleep, unfinished work waits until you say "carry on".
 - **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
@@ -871,18 +874,20 @@ A full screen of apps that Kriya works in: **Sheet**, **Canvas** and **Workers**
 - **Turn it on:** Settings → Devices → Machines → **Kriya Universe (Beta)**. Then open it from Kriya's top bar, the ⋯ menu or the tray. **Back
   to Kriya** takes you back. In the desktop app the work goes on meanwhile; in a browser going back stops it.
 - **Kriya's window** floats on top. Type there, or unmute and say what you want. What Kriya has to say is short text; it
-  does not talk back. Drag it by its title, or fold it.
+  does not talk back. Drag it by its title. The button at its top makes it small and round; it still shows the microphone,
+  work and new results, with **Stop work** beside it. Click it to get the window back.
 - **Stop work** ends everything at once. A half-done step is taken back; finished steps stay. **Undo** takes back the
   whole request and leaves what you changed yourself.
 - **Questions:** you can say yes to sending something. Deleting and paying need a click.
 - **Sheet** opens .xlsx and .csv files: "Open sales.xlsx and add totals and a chart." You can type at the same time. It saves by itself.
   **First copy** brings back the file as it was; **PDF** makes each sheet one page wide. A .csv keeps only values, so
   choose **Save a copy** to keep charts and formulas. Boxes to tick inside cells become TRUE or FALSE. Keep a copy of important files.
-- **Canvas** shows the pages open on Kriya's canvas, one tab each. Closing a page or choosing a version there does the same in Kriya's window.
+- **Canvas** shows the pages open on Kriya's canvas, one tab each. Closing a page there closes it in Kriya's window too.
+  Under the tabs are that page's versions, the newest first; looking at an older one changes nothing.
 - **Workers** shows the live screen of every worker, on this computer and on joined ones. It is only for watching. **Show its
   steps** lists what a worker did, also when it has finished.
-- **Keyboard:** Ctrl+Alt+H goes to the bar of apps, Ctrl+Alt+J to the next app, Ctrl+Alt+K to Kriya. Arrow keys go
-  through the tabs; Delete closes a canvas tab.
+- **Keyboard:** Ctrl+Alt+H goes to the bar of apps, Ctrl+Alt+J to the next app, Ctrl+Alt+K to Kriya, and from there to the
+  small button. Arrow keys go through the tabs; Delete closes a canvas tab.
 
 ### Open Kriya from other devices
 

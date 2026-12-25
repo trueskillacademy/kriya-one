@@ -113,6 +113,143 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await panel.context().close();
   });
 
+  test('nothing is spoken, whatever the panel’s “Spoken replies” says: a result is text and stays, and the ear stays open', async () => {
+    const p = await open('idle');
+    const spoken: string[] = [];
+    p.on('request', (r) => r.url().includes('/api/voice/tts') && spoken.push(r.url()));
+    await p.evaluate(() => localStorage.setItem('upa.speak', '1'));
+    await p.waitForSelector('[data-do="start"]');
+    await p.waitForTimeout(450);
+    await p.click('[data-do="start"]');
+    await say(p, 'ear-title', /Listening/);
+    await go('result');
+    await say(p, 'work-title', /the total is 2,450/);
+    await go('asking-send');
+    await say(p, 'work-title', /Send the mail/);
+    assert.equal(await p.getAttribute('#work', 'data-asks'), '');
+    await go('result');
+    await p.waitForTimeout(1500);
+    assert.match((await p.textContent('#work-title'))!, /the total is 2,450/);
+    assert.equal(await p.getAttribute('#work', 'data-asks'), null);
+    assert.match((await p.textContent('#ear-title'))!, /Listening/);
+    assert.deepEqual(spoken, []);
+    await p.context().close();
+  });
+
+  // A microphone of our own: a tone, or a quiet room, from the moment it is opened (webaudio, as in the pre-roll test).
+  const TONE = (segs: [number, number][]) => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ac = new AudioContext();
+      await ac.resume();
+      const [osc, gain, dest] = [ac.createOscillator(), ac.createGain(), ac.createMediaStreamDestination()];
+      osc.frequency.value = 300;
+      osc.connect(gain).connect(dest);
+      (window as any).__say = (list: [number, number][]) => {
+        let t = ac.currentTime + 0.02;
+        for (const [amp, secs] of list) (gain.gain.setValueAtTime(Math.max(amp, 0.001), t), (t += secs));
+        gain.gain.setValueAtTime(0.001, t);
+      };
+      gain.gain.value = 0.001;
+      osc.start();
+      (window as any).__say(segs);
+      return dest.stream;
+    };
+  };
+  /** Companion, started; `segs` is heard as soon as its microphone is open. What it sends to speech-to-text: loud runs. */
+  async function hear(segs: [number, number][], answer: (n: number) => string = () => 'open my notes') {
+    await go('idle');
+    calls.length = 0;
+    const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 382, height: 600 } });
+    await ctx.addInitScript(TONE, segs);
+    const takes: { type: string; secs: number; runs: { at: number; len: number }[] }[] = [];
+    await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
+    await ctx.route('**/api/voice/transcribe', async (r) => {
+      const wav = r.request().postDataBuffer()!;
+      const x = new Int16Array(wav.buffer.slice(wav.byteOffset + 44, wav.byteOffset + wav.length - ((wav.length - 44) % 2)));
+      const runs: { at: number; len: number }[] = [];
+      for (let i = 0, on = -1; i <= x.length; i += 160) {
+        const loud = i + 160 <= x.length && x.subarray(i, i + 160).some((v) => Math.abs(v) > 1500);
+        if (loud && on < 0) on = i;
+        if (!loud && on >= 0) (runs.push({ at: on / 16000, len: (i - on) / 16000 }), (on = -1));
+      }
+      const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
+      if (whole) takes.push({ type: r.request().headers()['content-type']!, secs: x.length / 16000, runs });
+      await r.fulfill({ json: { text: whole ? answer(takes.length) : '' } });
+    });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(String(e)));
+    p.on('request', (r) => r.method() === 'POST' && r.url().includes('/api/companion/') && calls.push([r.url().split('/').at(-1)!, r.postDataJSON()]));
+    await p.goto(`${base}/companion`);
+    await p.waitForSelector('[data-do="start"]');
+    await p.waitForTimeout(450);
+    await p.click('[data-do="start"]');
+    return { p, takes };
+  }
+
+  test('someone who talks right after Start is heard from the first word, and a softer sentence later too', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 0.15], [0.3, 0.25], [0.001, 0.2], [0.3, 1.8]]);
+    await until(async () => takes.length > 0, 'the first sentence');
+    const { runs, type } = takes[0]!;
+    assert.match(type, /wav/, 'the format the built-in speech-to-text takes, from the first sentence on');
+    assert.equal(runs.length, 2, JSON.stringify(runs));
+    assert.ok(Math.abs(runs[0]!.len - 0.25) < 0.05, `the first word is whole: ${JSON.stringify(runs)}`);
+    assert.ok(runs[1]!.len > 1.7, JSON.stringify(runs));
+    await until(async () => (await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state)) === 'idle', 'idle again');
+    await p.waitForTimeout(2200); // the room, measured again by itself
+    await p.evaluate(() => (window as any).__say([[0.06, 1.5]]));
+    await until(async () => takes.length > 1, 'the softer sentence');
+    assert.ok(takes[1]!.runs.at(-1)!.len > 1.4, JSON.stringify(takes[1]));
+    await p.context().close();
+  });
+
+  test('speech-to-text gives no text: asked again with a closer cut; still none, and the window says so', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 2.5], [0.3, 0.5]], (n) => (n === 2 ? 'Stop.' : ''));
+    await until(async () => calls.some((c) => c[0] === 'stop'), 'the word that came back only the second time');
+    const long = (t: (typeof takes)[0]) => t.secs;
+    assert.equal(takes.length, 2);
+    assert.ok(long(takes[1]!) < long(takes[0]!) - 0.5, JSON.stringify(takes));
+    assert.ok(takes[1]!.runs[0]!.len > 0.45, 'the word itself is whole');
+    await p.waitForTimeout(800);
+    calls.length = 0;
+    await p.evaluate(() => (window as any).__say([[0.3, 0.5]]));
+    await until(async () => takes.length >= 5, 'two more tries');
+    await say(p, 'heard', /couldn’t make out the words. Say it again/);
+    assert.deepEqual(calls, [], 'nothing was sent on');
+    await p.waitForTimeout(700);
+    assert.equal(takes.length, 5, 'and no more than two');
+    assert.match((await p.textContent('#ear-title'))!, /Listening/);
+    await p.context().close();
+  });
+
+  test('a word as short as “Stop.” is sent after the pause, not kept until something else is said', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 2.5], [0.3, 0.26]], () => 'Stop.');
+    await until(async () => calls.some((c) => c[0] === 'stop'), 'the short word', 9000);
+    assert.equal(takes.length, 1);
+    await p.context().close();
+  });
+
+  test('another window of Kriya: deaf only while it really sounds, not while its voice is still being made', async () => {
+    const { p, takes } = await hear([[0.001, 0.1]]);
+    await say(p, 'ear-title', /Listening/);
+    await p.waitForTimeout(600);
+    const claim = (o: object) => p.evaluate((m) => new BroadcastChannel('upa-voice').postMessage({ tab: 'other', ...m }), o);
+    await claim({ on: true, sound: false });
+    await p.waitForTimeout(100);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await until(async () => takes.length === 1, 'heard while the other window only waits');
+    await until(async () => (await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state)) === 'idle', 'idle again');
+    await claim({ on: true, sound: true });
+    await p.waitForTimeout(100);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await p.waitForTimeout(3200);
+    assert.equal(takes.length, 1, 'Kriya’s own voice is not a request');
+    await claim({ on: false });
+    await p.waitForTimeout(500);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await until(async () => takes.length === 2, 'heard again after it');
+    await p.context().close();
+  });
+
   test('an approval: a script’s click decides nothing, the user’s does; closing with work running asks first', async () => {
     const p = await open('idle');
     await p.waitForSelector('[data-do="start"]');

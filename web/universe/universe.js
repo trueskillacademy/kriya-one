@@ -9,7 +9,7 @@ import { cueSettings } from '../cue.js';
 import { hydrateIcons, icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
 import { countdown, effortFor, effortLabel, meaning, startFrom } from '../companion/companionlib.js';
-import { wireListening } from '../companion/listening.js';
+import { UNCLEAR, wireListening } from '../companion/listening.js';
 import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
@@ -67,6 +67,7 @@ function take(st) {
   if (S && st.boot === S.boot && st.rev < S.rev) return;
   const before = S;
   S = st;
+  if (S.ask?.id !== before?.ask?.id) L.note = ''; // it was about the question before
   if (L.step === 'session' && !S.started) return void again(); // Kriya was restarted
   if (S.job?.id !== before?.job?.id) (kAt = null), (sawLast = false);
   if (S.phase === 'working' && before?.phase !== 'working') sawLast = false;
@@ -571,7 +572,7 @@ const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint()
 async function sentence(said) {
   if (!ear.listening) return '';
   const m = meaning(said, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began: began(), phase: S?.phase, waiting: [] });
-  if (m.do === 'note') return m.text && note(m.text), '';
+  if (m.do === 'note') return note(m.text || UNCLEAR), '';
   L.heard = said;
   L.note = '';
   if (m.do === 'stop') void stopWork();
@@ -582,6 +583,7 @@ async function sentence(said) {
 }
 /** Sent once, however often it has to be tried: the server counts an id once. */
 async function send(said, via) {
+  L.note = '';
   const id = crypto.randomUUID();
   for (let i = 0; i < 4; i++) {
     try {
@@ -606,14 +608,13 @@ function act(a) {
   else if (a.do === 'close' && (a.app ?? front)) void closeWin(a.app ?? front);
 }
 async function stopWork() {
+  L.note = '';
   const r = await ask('stop');
   if (r && !r.stopped) note('Nothing was running.');
 }
-let noteT = 0;
+/** One line under the microphone's state. It is told nowhere else, so it stays until the next request, button or question. */
 function note(t) {
   L.note = t;
-  clearTimeout(noteT);
-  noteT = setTimeout(() => ((L.note = ''), paint()), 7000);
   paint();
 }
 $('ask').onsubmit = (e) => {
@@ -660,7 +661,11 @@ function drawActs($el, acts, key, context) {
     b.dataset.do = id;
     b.textContent = label;
     // A button that has only just come under the pointer was not what the person meant to press.
-    b.onclick = (e) => void (!trusted(e) || (e.detail > 0 && performance.now() - changedAt < 400) || DO[id]());
+    b.onclick = (e) => {
+      if (!trusted(e) || (e.detail > 0 && performance.now() - changedAt < 400)) return;
+      L.note = '';
+      void DO[id]();
+    };
     return b;
   }));
   changedAt = performance.now();
@@ -769,6 +774,7 @@ function paint() {
   $('undo').disabled = !u.on;
 
   $('work').hidden = !w;
+  $('work').toggleAttribute('data-asks', !!w?.asks); // no sound tells of a question: its box has to be noticed
   $('start').hidden = !v.start;
   if (w) {
     setIcon($('work-ico'), w.icon);
@@ -876,7 +882,7 @@ function drawSmall(v) {
     if (had) refocus();
   }
   if (!on) seen = resultKey(v);
-  const m = smallView(v, need, seen);
+  const m = smallView(v, need, seen, L.note);
   $('mini').dataset.look = m.look;
   setIcon($('mini-ear'), L.step === 'session' ? v.icon : null);
   setIcon($('mini-say'), m.icon || null);

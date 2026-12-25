@@ -44,15 +44,17 @@ export function standAt({ at, size, desk, cell }) {
 /** What makes the small window open by itself: a question that waits for the person. Its name, or null. */
 export const needs = (s, l) => (s?.phase === 'asking' && s.ask ? `ask:${s.ask.id}` : l.step === 'start' && l.start?.mode !== 'soon' ? `start:${l.start?.mode}` : null);
 
-/** The small round button: { icon, look: '' | 'ask' | 'busy' | 'new', stop, label }. v: view(); seen: the result the person has seen. */
-export function small(v, need, seen) {
+/** The small round button: { icon, look: '' | 'ask' | 'busy' | 'new', stop, label }. v: view(); seen: the result the person has seen;
+    note: one line that is told nowhere else ("I couldn't make out the words"). */
+export function small(v, need, seen, note = '') {
   const w = v.work;
   const title = w?.title ?? '';
   const [look, icon, says] = need ? ['ask', 'circle-help', `has a question${title ? `: ${title}` : ''}`]
     : w?.stop || w?.icon === 'spin' ? ['busy', '', `works${title ? `: ${title}` : ''}`]
+    : note ? ['new', 'circle-help', note]
     : w && title && resultKey(v) !== seen ? ['new', w.icon || 'check', title]
     : ['', '', ''];
-  return { look, icon, stop: !!w?.stop, label: ['Kriya', says, v.title].filter(Boolean).join('. ') };
+  return { look, icon, stop: !!w?.stop, label: ['Kriya', says.replace(/\.$/, ''), v.title].filter(Boolean).join('. ') };
 }
 export const resultKey = (v) => (v.work && !v.work.stop ? `${v.work.icon}|${v.work.title}|${v.work.sub ?? ''}` : '');
 
@@ -75,7 +77,7 @@ function workView(s, l) {
     const to = s.ask.recipients.filter((r) => !told.includes(r.toLowerCase()));
     const about = !to.length && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}.` : '';
     return {
-      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings, alert: true, stop: true, next,
+      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings, alert: true, asks: true, stop: true, next,
       acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'No', '']],
       fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold && !l.other ? 'Or say “Yes, send it”.' : '',
     };

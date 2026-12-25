@@ -200,6 +200,51 @@ describe('Kriya Universe’s page', () => {
     await q.close();
   });
 
+  test('listening is Companion’s (web/companion/listening.js): no text is tried again and then said, also on the small button; a short “Stop.” stops', { timeout: 60_000 }, async () => {
+    await ctx.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ac = new AudioContext();
+        await ac.resume();
+        const [osc, gain, dest] = [ac.createOscillator(), ac.createGain(), ac.createMediaStreamDestination()];
+        osc.frequency.value = 300;
+        osc.connect(gain).connect(dest);
+        gain.gain.value = 0.001;
+        osc.start();
+        (window as any).__say = (secs: number) => (gain.gain.setValueAtTime(0.3, ac.currentTime + 0.02), gain.gain.setValueAtTime(0.001, ac.currentTime + 0.02 + secs));
+        return dest.stream;
+      };
+    });
+    let words = '';
+    let takes = 0;
+    const spoken: string[] = [];
+    p.on('request', (r) => r.url().includes('/api/voice/tts') && spoken.push(r.url()));
+    await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
+    await ctx.route('**/api/voice/transcribe', async (r) => {
+      const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
+      if (whole) takes++;
+      await r.fulfill({ json: { text: whole ? words : '' } });
+    });
+    await p.reload();
+    await started();
+    await p.click('#b-mute');
+    await says('ear-title', /^Listening/);
+    await p.click('#b-small');
+    await p.evaluate(() => (window as any).__say(0.5));
+    await p.waitForSelector('.mini[data-look="new"]', { timeout: 15_000 });
+    assert.match((await p.getAttribute('#b-open', 'aria-label'))!, /couldn’t make out the words\. Say it again/);
+    assert.equal(takes, 3, 'tried twice more');
+    await p.click('#b-open');
+    assert.match((await p.textContent('#heard'))!, /couldn’t make out the words/);
+    d.play(SCENE(3));
+    await tell('Put in the sales and write a summary');
+    await says('many', /Test Table/);
+    assert.doesNotMatch((await p.textContent('#heard'))!, /make out/, 'gone with the next request');
+    words = 'Stop.';
+    await p.evaluate(() => (window as any).__say(0.26));
+    await says('work-sub', /What was finished|Nothing was changed/, 15_000);
+    assert.deepEqual(spoken, []);
+  });
+
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
     await p.setViewportSize({ width: 390, height: 780 });
     await started();

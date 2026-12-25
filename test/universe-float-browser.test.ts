@@ -30,7 +30,7 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
   const box = (sel: string) => p.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
   const until = async (f: () => Promise<boolean>, what: string) => {
     for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 60))) if (await f().catch(() => false)) return;
-    assert.fail(`never: ${what}`);
+    assert.fail(`never: ${what}; Kriya's window: ${JSON.stringify([await box('#float'), await p.evaluate(() => localStorage.getItem('kriya-universe-window'))])}`);
   };
   const isSmall = () => p.locator('#mini').isVisible();
   const full = async (sel: string, what: string) => {

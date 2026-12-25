@@ -212,6 +212,22 @@ test('no request: nothing is shown or said, and it doesnâ€™t count as the userâ€
   assert.deepEqual([m.role, (m.meta!.companion as any).notRequest], ['user', true]);
 });
 
+test('room talk after a result: the result is there again, it can be read nowhere else in the window', async () => {
+  await begin();
+  await say('Make a budget');
+  await running(1);
+  turns[0]!.end('Done. The total is 2,450.');
+  await until(() => companion.state().phase === 'idle');
+  await say('so then she told him about the car');
+  await running(2);
+  turns[1]!.end('NO_REQUEST');
+  await until(() => companion.state().phase === 'idle');
+  assert.equal(companion.state().result?.text, 'Done. The total is 2,450.');
+  await say('Now add the rent');
+  await running(3);
+  assert.equal(companion.state().result, null, 'the next request takes it away');
+});
+
 test('a request during work goes into the running turn; where the engine takes none it waits, and can be removed', async () => {
   await begin();
   await say('Make a budget');

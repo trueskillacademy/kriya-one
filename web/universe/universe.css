@@ -75,6 +75,8 @@
 .cmp-in .heard:empty { padding: 0 0 8px !important; }
 .cmp-in .btn.small { min-height: 28px; padding: 0 10px; font-size: 12px !important; }
 /* small: a round button with the microphone's state, and a mark for work, a question or a result; Stop beside it */
+/* placed by its real size at once: the kit's rule for reduced motion would let size and place arrive a frame late */
+#float { transition: none !important; }
 .cmp-in.is-small { width: 52px; }
 .cmp-in :is(.cmp, .mini, .mini-say, .mini .btn)[hidden] { display: none; }
 .mini { position: relative; height: 52px; }

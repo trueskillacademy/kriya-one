@@ -51,6 +51,7 @@ describe('where the screen goes', () => {
     const done = { title: 'Muted', work: { title: 'The totals are in', icon: 'check' } };
     assert.equal(small(done, null, '').look, 'new');
     assert.equal(small(done, null, resultKey(done)).look, '', 'seen');
+    assert.deepEqual(small(done, null, resultKey(done), 'Say it again.').label, 'Kriya. Say it again. Muted');
     assert.equal(small({ title: 'Muted', work: { title: 'Send it?', stop: true } }, 'ask:q1', '').look, 'ask');
   });
 });

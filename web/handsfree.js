@@ -14,6 +14,34 @@ const FRAME_SAMPLES = 512; // 32 ms at 16 kHz (matches VadGate's frameMs)
 const FRAME_MS = 32;
 const HYSTERESIS_DB = 4;
 
+// A room's own noise, a loud fan too, stays within a few dB. A voice goes up and down, and its pauses are the room.
+const TALK_SPREAD_DB = 15; // a voice with pauses in it, from the quiet end to the loud end
+const TALK_ONLY_DB = 6; // a voice without any pause, when all of it is loud
+const TALK_ONLY_FROM_DB = -30;
+const UNDER_VOICE_DB = 12; // then the threshold stays this far under it
+/** The levels of a room (sorted) in which somebody talked: { room: its quiet moments, voice: its middle }, else null. */
+function talkedOver(sorted) {
+  const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+  const spread = at(0.95) - at(0.1);
+  const talked = (at(0.95) >= DEFAULT_THRESHOLD_DB && spread >= TALK_SPREAD_DB) || (at(0.1) >= TALK_ONLY_FROM_DB && spread >= TALK_ONLY_DB);
+  return talked ? { room: sorted.slice(0, Math.max(1, Math.ceil(sorted.length * 0.1))), voice: at(0.5) } : null;
+}
+
+/**
+ * COMPANION1: a take (16 kHz mono) cut nearer to its words: from `before` s ahead of the first sound to `after` s behind the
+ * last, where a sound is what the detector counts as one. null: there is none in it.
+ */
+export function closeCut(pcm, { thresholdDb = DEFAULT_THRESHOLD_DB, before, after }) {
+  let first = -1;
+  let last = 0;
+  for (let i = 0; i + FRAME_SAMPLES <= pcm.length; i += FRAME_SAMPLES) {
+    if (dbfs(pcm.subarray(i, i + FRAME_SAMPLES)) < thresholdDb - HYSTERESIS_DB) continue;
+    if (first < 0) first = i;
+    last = i + FRAME_SAMPLES;
+  }
+  return first < 0 ? null : pcm.slice(Math.max(0, first - Math.round(before * 16000)), Math.min(pcm.length, last + Math.round(after * 16000)));
+}
+
 /** Clamp a pause-before-sending value (seconds) to [0.8, 3.0], rounded to 0.1 s. */
 export function clampPauseSec(v) {
   if (v === null || v === undefined || v === '') return PAUSE_SEC_DEFAULT;
@@ -41,6 +69,8 @@ export function migrateHandsFreeSetting({ savedNew = null, savedLegacy = null, s
  * Local hands-free detector:
  *   1. Calibrates room background noise for `calibrateMs` (~1.5 s) and sets speech threshold above it.
  *   2. Detects speech start and silence-based end via VadGate (configurable `pauseSec` in seconds).
+ *      keepHeard (only Companion asks for it, COMPANION1): someone may already talk while the room is measured. Then the
+ *      quiet moments between the words are the room, and what was said meanwhile starts a take, told how long ago.
  *   3. Mutes detection completely while Kriya's own TTS is playing (+ a short echo tail guard).
  */
 export class HandsFreeDetector {
@@ -51,6 +81,8 @@ export class HandsFreeDetector {
     minThresholdDb = -55,
     initialThresholdDb = null,
     skipCalibration = false,
+    keepHeard = false,
+    minSpeechMs = 300, // a take with less speech than this waits for more before it ends
     onStart = null,
     onEnd = null,
     onCalibrated = null,
@@ -58,6 +90,7 @@ export class HandsFreeDetector {
     this.pauseSec = clampPauseSec(pauseSec);
     this.calibrateMs = Math.max(300, Number(calibrateMs) || CALIBRATE_MS_DEFAULT);
     this.marginDb = marginDb;
+    this.keepHeard = keepHeard;
     this.minThresholdDb = minThresholdDb;
     this.onStart = onStart;
     this.onEnd = onEnd;
@@ -75,7 +108,7 @@ export class HandsFreeDetector {
       off: 0.35,
       startFrames: 3,
       silenceMs: Math.round(this.pauseSec * 1000),
-      minSpeechMs: 300,
+      minSpeechMs,
       frameMs: FRAME_MS,
       minDb: this.thresholdDb,
     });
@@ -159,19 +192,29 @@ export class HandsFreeDetector {
       if (this._calLevels.length * FRAME_MS >= this.calibrateMs) {
         const sorted = [...this._calLevels].sort((a, b) => a - b);
         const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? DEFAULT_THRESHOLD_DB;
-        const cal = calibrateMicDb(this._calLevels, this.marginDb);
+        const heard = this.keepHeard ? this._calLevels : [];
+        const talk = heard.length ? talkedOver(sorted) : null;
+        const cal = talk ? Math.min(calibrateMicDb(talk.room, this.marginDb), Math.round(Math.max(talk.voice, TALK_ONLY_FROM_DB) - UNDER_VOICE_DB)) : calibrateMicDb(this._calLevels, this.marginDb);
         this.noiseFloorDb = Math.round(p50);
         this.thresholdDb = Math.max(this.minThresholdDb, cal ?? DEFAULT_THRESHOLD_DB);
         this.gate.setMinDb(this.thresholdDb);
         this._calLevels = [];
         this.state = 'listening';
-        this.onCalibrated?.({ thresholdDb: this.thresholdDb, noiseFloorDb: this.noiseFloorDb });
+        this.onCalibrated?.({ thresholdDb: this.thresholdDb, noiseFloorDb: this.noiseFloorDb, clean: !talk });
+        for (let i = 0; i < heard.length; i++) {
+          if (this._gate(heard[i]) !== 'start') continue;
+          this.onStart?.((heard.length - 1 - i) * FRAME_MS);
+          break;
+        }
       }
       return;
     }
-    const p = db >= this.thresholdDb ? 1 : db >= this.thresholdDb - HYSTERESIS_DB ? 0.4 : 0;
-    const what = this.gate.step(p, db);
+    const what = this._gate(db);
     if (what === 'start') this.onStart?.();
     if (what === 'end') this.onEnd?.();
+  }
+
+  _gate(db) {
+    return this.gate.step(db >= this.thresholdDb ? 1 : db >= this.thresholdDb - HYSTERESIS_DB ? 0.4 : 0, db);
   }
 }

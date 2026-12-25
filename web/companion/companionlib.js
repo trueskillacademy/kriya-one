@@ -190,15 +190,14 @@ export function earView(l) {
   if (l.muted) return { ear: 'off', icon: 'mic-off', title: 'Muted', heard: l.working ? 'Kriya can’t hear you. The work goes on.' : 'Kriya can’t hear you.', mute: true };
   if (l.hold) return { ear: 'wait', icon: l.hold === 'meeting' ? 'users' : 'keyboard', title: 'Not listening', heard: l.hold === 'meeting' ? 'Meeting Coach is using the microphone. I listen again when the meeting ends.' : 'You are dictating. I listen again after that.', mute: true };
   if (l.other) return { ear: 'wait', icon: 'mic-off', title: 'Not listening', heard: l.otherSays ?? 'Companion is open in another window and listens there.', mute: true };
-  if (l.speaking) return { ear: 'wait', icon: 'volume-2', title: 'Kriya is speaking', heard: `“${short(l.speaking, 160)}”`, mute: true };
   if (l.mic === 'refused') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'This computer does not let Kriya use the microphone.', mute: false };
   if (l.mic === 'missing') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'I can’t find a microphone. Plug one in, then try again.', mute: false };
   if (l.mic === 'failed') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'The microphone did not start. Another app may be using it.', mute: false };
   if (l.mic === 'silent') return { ear: 'bad', icon: 'mic', title: 'I hear nothing', heard: 'The microphone is on, but no sound comes in.', mute: true };
-  if (l.mic === 'opening' || l.mic === 'calibrating') return { ear: 'cal', icon: 'mic', title: 'Calibrating to the room', heard: 'Stay quiet for a moment.', mute: true };
-  if (l.note) return { ear: 'on', icon: 'mic', title: 'Listening', heard: l.note, mute: true };
+  if (l.mic === 'opening') return { ear: 'on', icon: 'mic', title: 'Turning the microphone on', heard: 'Speak when it says Listening.', mute: true };
+  if (l.mic === 'calibrating') return { ear: 'cal', icon: 'mic', title: 'Calibrating to the room', heard: 'Stay quiet for a moment.', mute: true };
   if (l.gotIt) return { ear: 'on', icon: 'mic', title: 'Got it', heard: l.heard ? says : 'Writing it down…', mute: true };
-  return { ear: 'on', icon: 'mic', title: 'Listening', heard: l.live ? `“${l.live}”` : says, mute: true };
+  return { ear: 'on', icon: 'mic', title: 'Listening', heard: l.live ? `“${l.live}”` : l.note || says, mute: true };
 }
 
 const PAUSED = { locked: 'Paused while the screen was locked', sleep: 'Paused while the computer was asleep', restart: 'Paused: Kriya was restarted', closed: 'Paused when Companion was closed' };
@@ -207,13 +206,16 @@ export const isWorking = (s) => !!s && (s.phase === 'working' || s.phase === 'as
 
 /** The microphone's trouble comes first in the lower box: { title, acts } or null. */
 export function micTrouble(l) {
-  if (l.muted || l.hold || l.other || l.away || l.closing || l.speaking) return null;
+  if (l.muted || l.hold || l.other || l.away || l.closing) return null;
   if (['refused', 'missing', 'failed'].includes(l.mic)) return { acts: [...(l.soundSettings ? [['sound', 'Open sound settings', 'go']] : []), ['retry', 'Try again', l.soundSettings ? '' : 'go']] };
   if (l.mic === 'silent') return { title: l.micLabel ? `Using: ${l.micLabel}` : '', acts: [['retry', 'Calibrate again', 'go'], ...(l.soundSettings ? [['sound', 'Open sound settings', '']] : [])] };
   return null;
 }
 
-/** The work's box: { icon ('spin' for going on), title, sub, stop, many, next, acts: [[id, label, look]], fine } or null. */
+/**
+ * The work's box: { icon ('spin' for going on), title, sub, stop, many, next, acts: [[id, label, look]], fine } or null.
+ * asks: it waits for the user's answer. Nothing is ever spoken, so the box itself has to be noticed (companion.css).
+ */
 function workView(s, l) {
   const steps = s.steps ?? [];
   const running = steps.filter((x) => x.state === 'running');
@@ -228,7 +230,7 @@ function workView(s, l) {
     // So is what a click would delete or pay: the worker's own title may not say it.
     const about = !voice && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}.` : '';
     return {
-      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, stop: canStop(s), next,
+      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, asks: true, stop: canStop(s), next,
       acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'No', '']],
       fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold && !l.other ? 'Or say “Yes, send it”.' : '',
     };
@@ -245,7 +247,10 @@ function workView(s, l) {
   if (s.phase === 'stopped') return { icon: 'circle-stop', title: 'Stopped', sub: 'It may be half done. Ask me to undo it or go on.', acts: [['undo', 'Undo it', ''], ...(s.waiting.length ? [['carry-on', 'Go on', '']] : [])] };
   if (s.phase === 'error') return { icon: 'triangle-alert', title: 'That didn’t work', sub: s.error ?? '', alert: true, acts: s.waiting.length ? [['carry-on', 'Carry on', '']] : [] };
   if (s.phase === 'notready') return { icon: 'triangle-alert', title: 'Kriya can’t work right now', sub: s.error ?? '', alert: true, acts: [['again', 'Choose a model', 'go']] };
-  if (s.result) return { icon: 'check', title: short(s.result.text, 220), sub: s.result.file ?? '', next };
+  if (s.result) {
+    const asks = /\?["”')]*$/.test(s.result.text.trim());
+    return { icon: asks ? 'circle-help' : 'check', title: short(s.result.text, 600), sub: s.result.file ?? '', next, ...(asks ? { alert: true, asks } : {}) };
+  }
   return null;
 }
 

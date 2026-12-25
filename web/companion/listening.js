@@ -1,17 +1,19 @@
 // Companion's listening, shared by the windows that listen all the time (web/companion/companion.js, Kriya Universe's
 // web/universe/universe.js): the microphone open or shut at its source, its level and its troubles, one sentence at a
 // time, Kriya's own voice never heard, and one listener in a whole browser. The rules are companionlib.js createEar.
-//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, note, speaking, other.
+//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other.
 //   o: { paint(), note(text), sentence(text) → Promise, label, kind, meter: the element with the bars }
-import { handsFree, handsFreeState, hushListening, isSpeaking, micError, micTrack, onHandsFree, onListenChunk, onSpeaking, onTake, onVoice, releaseMic, setHandsFree, speak, startListening, stopListening, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { createEar, silenceWatch } from './companionlib.js';
+
+export const UNCLEAR = 'I heard you, but couldn’t make out the words. Say it again.';
 
 export function wireListening(L, { paint, note, sentence, label, kind, meter }) {
   let began = 0; // when the sentence being heard began
   const mic = {
     async open({ calibrate }) {
-      await setHandsFree(true, startTake, { calibrate });
+      await setHandsFree(true, startTake, { calibrate, keepHeard: true });
       return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
     },
     /** At once, at the source: a sentence being recorded or written down is dropped with it. */
@@ -71,8 +73,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
   function startTake() {
     if (!ear.listening || heardOthers.size) return;
     began = performance.now();
-    L.note = '';
-    void startListening({ label, kind, deliver: sentence });
+    void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR) });
   }
   onVoice((v) => {
     const live = v.state === 'rec' ? v.live : '';
@@ -89,41 +90,29 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
     note('I couldn’t write that down. Say it again.');
   });
 
-  // ---- Kriya's own voice: this page's, and what another window of this Kriya says (web/voice.js claims each line on this
-  // channel, this page's too).
+  // ---- Kriya's own voice, from another window of this Kriya (web/voice.js claims each line on this channel).
   const heardOthers = new Map(); // who → when their claim lapses
   const others = new BroadcastChannel('upa-voice');
   function hush() {
     for (const [k, until] of heardOthers) if (until < Date.now()) heardOthers.delete(k);
-    const on = heardOthers.size > 0 || isSpeaking();
+    const on = heardOthers.size > 0;
     // Kriya began while a sentence was being recorded: it would be in it, so that sentence is dropped.
-    if (on && voice.state === 'rec') void stopListening(false);
+    if (on && voice.state === 'rec') void stopListening(false), note('Kriya spoke in another window just then. Say it again.');
     hushListening(on);
   }
   others.onmessage = (e) => {
-    const { tab, on } = e.data ?? {};
+    const { tab, on, sound } = e.data ?? {};
     if (typeof tab !== 'string') return;
-    if (on) heardOthers.set(tab, Date.now() + 15_000);
+    // Its claim comes as soon as it wants to speak, long before the first sound: deaf only while it sounds (told every 5 s).
+    if (on && sound) heardOthers.set(tab, Date.now() + 7_000);
     else heardOthers.delete(tab);
     hush();
   };
   setInterval(() => heardOthers.size && hush(), 2000);
-  onSpeaking((on) => {
-    if (!on) L.speaking = '';
-    hush();
-    paint();
-  });
-  /** Read aloud, when "Spoken replies" is on (the ⋯ menu's switch). */
-  function say(text) {
-    try {
-      if (localStorage.getItem('upa.speak') === '0' || L.away || L.hold === 'meeting') return;
-    } catch {}
-    L.speaking = text;
-    void speak(text).finally(() => {
-      if (L.speaking === text) L.speaking = '';
-      paint();
-    });
-  }
+
+  // Which speech-to-text is in use, known before the first sentence and when it changes, as in the main panel.
+  void askVoice();
+  setInterval(askVoice, 60_000);
 
   /** One listener in a whole browser too. Resolves once it is known whether this window is the one. */
   async function oneListener() {
@@ -146,5 +135,5 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
       }
     }
   }
-  return { ear, silence, say, oneListener, began: () => began };
+  return { ear, silence, oneListener, began: () => began };
 }
