@@ -149,10 +149,16 @@ export class FakeDesktop {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const file = path.join(process.env.AGENT_DESKTOP_HOME, 'fake.json');
   const f = new FakeDesktop();
-  try { Object.assign(f, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch {}
   const argv = process.argv.slice(2);
   let stdin = '';
   if (argv.includes('--stdin') || argv.includes('mcp')) for await (const c of process.stdin) stdin += c;
+  // The driver looks with several programs at the same time: one at a time at the state file. A killed one's lock ends.
+  const lock = `${file}.lock`;
+  for (const t0 = Date.now(); ; await new Promise((r) => setTimeout(r, 2))) {
+    try { fs.mkdirSync(lock); break; } catch { if (Date.now() - t0 > 1000) break; }
+  }
+  process.on('exit', () => fs.rmSync(lock, { recursive: true, force: true }));
+  try { Object.assign(f, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch {}
   if (f.hang === argv.find((a) => a !== '--headed')) { fs.writeFileSync(`${file}.hanging`, String(process.pid)); await new Promise((r) => setTimeout(r, 60_000)); }
   const calls = argv.includes('mcp') ? stdin.trim().split('\n').map((l) => JSON.parse(l)).find((x) => x.id === 2).params.arguments : null;
   const r = await f.exec(argv, calls ? { batch: JSON.parse(calls.commands_json) } : { stdin });

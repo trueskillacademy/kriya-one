@@ -806,7 +806,10 @@ openSUSE) it can't run guarded host workers, so they are refused there with a me
 open window, click buttons, type text and open apps on this computer when you ask. It is off by default and can only
 be turned on by you in Settings (neither your assistant nor its helpers can switch it on). It will never read or type
 passwords, and it will never send, pay or delete anything without asking you first. One yes covers the same kind of
-step in the same app. Kriya reads English buttons: when the words on a button are in another language, it asks you
+step in the same app. For sheets, documents and slides it makes the file and opens it
+in your app, which is much faster than typing. When it changes a file you still have open, it saves a new version beside
+it (`squares-2.csv`) and leaves your window alone: it never closes a window with unsaved work without asking you.
+Kriya reads English buttons: when the words on a button are in another language, it asks you
 before pressing that button.
 
 While it works, a bar at the top of Kriya says **Kriya is using the computer**. Press **Stop** there to end it at once:
@@ -819,8 +822,10 @@ under Machines.
 Turning it on downloads the pinned `agent-desktop` 1.4.1 program into Kriya's data folder and verifies its SHA-256
 checksum before use. Use **Check again** at any time to confirm it is installed and has permission:
 
-- **macOS:** open **System Settings → Privacy & Security → Accessibility**, turn on **Kriya One** (or the terminal
-  running it), and click **Check again**. On first run, if macOS warns about an unidentified developer, open
+- **macOS:** open **System Settings → Privacy & Security → Accessibility** and turn on **node**. That is the program
+  inside Kriya One that does the work; turning on "Kriya One" is not enough. If **node** is not in the list, press
+  **+**, then Shift + Command + G, and paste the path that the card shows (it has a **Copy** button). Then press
+  **Check again**: no restart is needed. On first run, if macOS warns about an unidentified developer, open
   **System Settings → Privacy & Security** and choose **Open Anyway**.
 - **Windows:** no extra permission is needed for regular apps. On first run, Windows SmartScreen may ask once because
   `agent-desktop.exe` is unsigned — choose **More info → Run anyway**. Apps running as Administrator cannot be

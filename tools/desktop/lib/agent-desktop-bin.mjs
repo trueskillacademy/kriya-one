@@ -421,6 +421,12 @@ export async function installAgentDesktop(opts = {}) {
 /**
  * Run a non-prompting probe of the installed agent-desktop binary (`--version` and `permissions`).
  */
+const PERMISSION_HELP = {
+  darwin: 'Your Mac has not allowed it yet. Turn on “node” in System Settings → Privacy & Security → Accessibility (the steps are below), then press Check again. No restart is needed.',
+  linux: 'This desktop does not let other programs read its windows yet. Turn on Settings → Accessibility, then press Check again.',
+  other: 'This computer has not allowed it yet. Follow the steps below, then press Check again.',
+};
+
 export async function probeAgentDesktop(opts = {}) {
   const resolved = resolveAgentDesktop(opts);
   const at = new Date().toISOString();
@@ -466,9 +472,8 @@ export async function probeAgentDesktop(opts = {}) {
     const scrState = String(data?.screen_recording?.state ?? 'unknown').toLowerCase();
     accessibility = ['granted', 'denied', 'unknown'].includes(a11yState) ? a11yState : 'unknown';
     screenRecording = ['granted', 'denied', 'unknown'].includes(scrState) ? scrState : 'unknown';
-    if (typeof data?.accessibility?.suggestion === 'string' && data.accessibility.suggestion.trim()) {
-      suggestion = data.accessibility.suggestion.trim();
-    }
+    // Its own advice is for people at a terminal ("Run agent-desktop permissions --guide …"): Kriya says it in its words.
+    if (accessibility === 'denied') suggestion = PERMISSION_HELP[opts.platform ?? process.platform] ?? PERMISSION_HELP.other;
   } catch {
     // Some environments or non-desktop sessions may fail permissions probe; report version + unknown permission.
   }

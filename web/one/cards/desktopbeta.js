@@ -2,7 +2,7 @@
 // Uses pinned agent-desktop 1.4.1 downloaded on demand only when the signed-in user turns the switch on.
 import { button, chip } from '../../kit/kit.js';
 import { api } from '../core.js';
-import { busy, h } from '../ui.js';
+import { busy, copyBtn, h } from '../ui.js';
 
 const OS_STEPS = [
   {
@@ -10,7 +10,14 @@ const OS_STEPS = [
     label: 'macOS (Accessibility permission)',
     steps: [
       'Open System Settings → Privacy & Security → Accessibility.',
-      'Turn on Kriya One (or the terminal running it), then click Check again.',
+      (db) => `Turn on “${db?.permission?.entry ?? 'node'}”. That is the program inside Kriya One that does the work. Turning on “Kriya One” is not enough.`,
+      (db) => [
+        `Is “${db?.permission?.entry ?? 'node'}” not in the list? Press +, then Shift + Command + G, paste this path and press Open:`,
+        db?.permission?.path
+          ? h('div', { class: 'row db-path' }, h('code', { class: 'grow', 'data-desktop-beta-node': '' }, db.permission.path), nodeCopy(db.permission.path))
+          : ' (the path is shown here when Kriya runs on that Mac)',
+      ],
+      'Press Check again. No restart is needed.',
       'First run: if macOS warns about an unidentified developer, open System Settings → Privacy & Security and click Open Anyway.',
     ],
   },
@@ -33,6 +40,12 @@ const OS_STEPS = [
     ],
   },
 ];
+
+function nodeCopy(path) {
+  const b = copyBtn(path);
+  b.setAttribute('aria-label', 'Copy the path of node');
+  return b;
+}
 
 function statusChipOf(db) {
   if (!db) return chip('Loading', 'neutral');
@@ -202,7 +215,7 @@ export function desktopBetaSection(db, { refresh, tell }) {
           'details',
           { class: 'db-os', 'data-os': os.id, open: currentOs === os.id || (!currentOs && os.id === 'darwin') },
           h('summary', { class: 'small' }, os.label),
-          h('ol', { class: 'db-os-list small muted' }, ...os.steps.map((s) => h('li', {}, s))),
+          h('ol', { class: 'db-os-list small muted' }, ...os.steps.map((s) => h('li', {}, typeof s === 'function' ? s(db) : s))),
         ),
       ),
     ),

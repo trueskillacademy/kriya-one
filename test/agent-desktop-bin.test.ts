@@ -329,3 +329,21 @@ test('only the computer Kriya runs on can be switched on; a joined one never', a
   }
 });
 
+
+test('the permission check speaks in Kriya\'s words, not in the program\'s; a Mac names the node that runs Kriya', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-ad-words-'));
+  const exe = path.join(dir, 'agent-desktop');
+  const raw = 'Run `agent-desktop permissions --guide` to allow Terminal, iTerm, or Codex';
+  fs.writeFileSync(exe, `#!/bin/sh\n[ "$1" = --version ] && echo "agent-desktop 1.4.1" || echo '${JSON.stringify({ ok: true, data: { accessibility: { state: 'denied', suggestion: raw } } })}'\n`, { mode: 0o755 });
+  const bin = await import('../tools/desktop/lib/agent-desktop-bin.mjs');
+  for (const [platform, want] of [['darwin', /Turn on “node”[^]*No restart is needed/], ['linux', /Settings → Accessibility/], ['win32', /Follow the steps below/]] as const) {
+    const r = await bin.probeAgentDesktop({ platform, env: { ...process.env, KRIYA_AGENT_DESKTOP_BIN: exe } } as any);
+    assert.equal(r.accessibility, 'denied');
+    assert.match(String(r.suggestion), want);
+    assert.doesNotMatch(JSON.stringify(r), /--guide|iTerm|Codex/);
+  }
+  const ad = await import('../server/agentdesktop.ts');
+  assert.deepEqual(ad.desktopBetaView({ platform: 'darwin', arch: 'arm64' }).permission, { entry: path.basename(fs.realpathSync(process.execPath)), path: fs.realpathSync(process.execPath) });
+  assert.equal(ad.desktopBetaView({ platform: 'linux' }).permission, null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

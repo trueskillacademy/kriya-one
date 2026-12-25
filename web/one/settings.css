@@ -546,6 +546,8 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .db-steps-label { font-weight: 600; }
 .db-os { border: 1px solid var(--ts-border); border-radius: 8px; padding: 6px 10px; background: var(--ts-bg); }
 .db-os > summary { cursor: pointer; font-weight: 500; color: var(--ts-text); }
+.db-path { gap: 8px; align-items: center; margin-top: 4px; }
+.db-path code { min-width: 0; overflow-wrap: anywhere; padding: 6px 8px; border: 1px solid var(--ts-border); border-radius: 6px; background: var(--ts-surface, var(--ts-bg)); color: var(--ts-text); }
 .db-os-list { margin: 6px 0 2px; padding-left: 18px; display: grid; gap: 4px; }
 .mc-kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; padding: 12px 14px; margin: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); }
 .mc-kv-item { display: grid; gap: 2px; min-width: 0; }
