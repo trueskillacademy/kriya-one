@@ -23,7 +23,7 @@ export class DesktopError extends Error {
 }
 
 // Answers, not failures: the agent tells the user or asks them.
-export const ANSWERS = new Set(['needs_approval', 'user_control', 'locked', 'password', 'portal_denied', 'disabled', 'no_window', 'not_started', 'no_session', 'pointer_miss', 'no_screen_size', 'no_web', 'locked_unknown', 'system_prompt', 'own_window', 'no_tree', 'web_page', 'not_in_beta', 'permission', 'no_app', 'no_field', 'ambiguous', 'refused']);
+export const ANSWERS = new Set(['needs_approval', 'user_control', 'locked', 'password', 'portal_denied', 'disabled', 'no_window', 'not_started', 'no_session', 'pointer_miss', 'no_screen_size', 'no_web', 'locked_unknown', 'system_prompt', 'own_window', 'no_tree', 'web_page', 'not_in_beta', 'permission', 'no_app', 'no_field', 'ambiguous', 'refused', 'changed', 'no_file']);
 
 const HOW = 'the user turns computer control on for that computer (Kriya One: Settings → Devices → Machines → Computer control; with the launchpad: `kriya-host desktop enable` on the PC)';
 const clip = (s, n = 200) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
@@ -277,9 +277,10 @@ export class Desktop {
 
   // replace: true or false, or left out: Kriya Host replaces only a single-line field's text; a multi-line text area or
   // a document gets it at its caret (S1, 0.4.7). r.mode says which happened.
-  async type({ text, into, replace, enter, approval_id, machine } = {}) {
+  async type({ text, table, into, replace, enter, approval_id, machine } = {}) {
     const m = await this.machine(machine);
-    if (m.driver === 'agent-desktop') return this.beta.type(m, { text, into, replace, enter, approval_id });
+    if (m.driver === 'agent-desktop') return this.beta.type(m, { text, table, into, replace, enter, approval_id });
+    if (table != null) throw new DesktopError('not_in_beta', 'tables are typed only on the computer Kriya itself runs on: write a file instead');
     if (typeof text !== 'string' || !text) throw new DesktopError('bad_args', 'text');
     const w = this.web.get(m.id);
     const wel = into ? (webNum(into) != null || !this.ref(m, into) ? this.webRef(m, into) : null) : null;
@@ -315,6 +316,13 @@ export class Desktop {
     return `${line}.`;
   }
 
+  /** Several steps in one call: only where Kriya's server runs them itself (the computer it runs on). */
+  async steps({ steps, approval_id, machine } = {}) {
+    const m = await this.machine(machine);
+    if (m.driver !== 'agent-desktop') throw new DesktopError('not_in_beta', 'several steps in one call work only on the computer Kriya itself runs on: take them one by one here');
+    return this.beta.steps(m, { steps, approval_id });
+  }
+
   async key({ keys, approval_id, machine } = {}) {
     const m = await this.machine(machine);
     if (m.driver === 'agent-desktop') return this.beta.key(m, { keys, approval_id });
@@ -331,9 +339,11 @@ export class Desktop {
     return `scrolled ${r.dy ? `${Math.abs(r.dy)} steps ${r.dy > 0 ? 'down' : 'up'}` : ''}${r.dx ? ` ${Math.abs(r.dx)} steps ${r.dx > 0 ? 'right' : 'left'}` : ''} via ${r.via}.`;
   }
 
-  async open({ app, url, new: fresh, machine } = {}) {
+  async open({ app, url, file, new_version, new: fresh, machine } = {}) {
     const m = await this.machine(machine);
-    if (m.driver === 'agent-desktop') return this.beta.open(m, { app, url });
+    if (m.driver === 'agent-desktop') return this.beta.open(m, { app, url, file, new_version });
+    if (file != null || new_version != null) throw new DesktopError('not_in_beta', 'files open this way only on the computer Kriya itself runs on');
+    if (!app) throw new DesktopError('bad_args', 'app: the name of the app');
     const r = await this.call(m, 'open', { app, ...(url ? { url } : {}), ...(fresh ? { new: true } : {}) });
     const web = r.web ? " (Kriya's own Chrome: desktop_read numbers its page [wN] for exact clicks)" : '';
     if (r.already) return `${r.opened} is already open${r.window ? ` (“${clip(r.window, 60)}”)` : ''}${url && r.web ? `: ${clip(url, 80)} opened in a new tab` : ': not started again'}${web}. → desktop_focus({name: "${clip(r.opened, 40)}"}) to bring it to the front, then desktop_read`;

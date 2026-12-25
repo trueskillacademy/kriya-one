@@ -66,7 +66,7 @@ function installStubBinary(a11yState: 'granted' | 'denied') {
   assert.ok(asset, `expected supported platform ${process.platform}/${process.arch}`);
   fs.mkdirSync(AD_DIR, { recursive: true });
   const exe = path.join(AD_DIR, asset.exe);
-  const suggestion = a11yState === 'denied' ? 'Open System Settings → Privacy & Security → Accessibility and enable Kriya One.' : '';
+  const suggestion = a11yState === 'denied' ? 'Run `agent-desktop permissions --guide` and allow Terminal, iTerm, or Codex.' : '';
   const permJson = JSON.stringify({
     version: '2.7',
     ok: true,
@@ -259,7 +259,36 @@ describe('Settings → Devices → Machines → Desktop control (Beta)', { skip 
     assert.equal(await sw.isChecked(), true);
     assert.match(await card.innerText(), /Needs permission/);
     assert.match(await resBox.innerText(), /Accessibility permission is not granted yet/);
+    assert.doesNotMatch(await card.innerText(), /agent-desktop permissions|iTerm|Codex/, "the program's own advice is not shown");
     await snap('03-needs-permission');
+
+    // 6b. The same on a Mac: "node" is the entry that counts, with the path of this install's own node to copy
+    const node = '/Applications/Kriya One.app/Contents/Resources/node/bin/node';
+    const mac = async (route: import('playwright-core').Route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const r = await route.fetch();
+      const j = await r.json().catch(() => null);
+      if (!j?.desktopBeta) return route.fulfill({ response: r });
+      const db = j.desktopBeta;
+      const suggestion = 'Your Mac has not allowed it yet. Turn on “node” in System Settings → Privacy & Security → Accessibility (the steps are below), then press Check again. No restart is needed.';
+      await route.fulfill({ response: r, json: { ...j, desktopBeta: { ...db, platform: 'darwin', permission: { entry: 'node', path: node }, check: db.check && { ...db.check, suggestion } } } });
+    };
+    await page.route('**/api/one/**', mac);
+    await page.reload();
+    await card.waitFor();
+    const steps = card.locator('[data-os=darwin]');
+    await until('the Mac steps', async () => /Turn on “node”/.test(await steps.innerText()));
+    assert.match(await steps.innerText(), /Turning on “Kriya One” is not enough[^]*Shift \+ Command \+ G[^]*No restart is needed/);
+    assert.equal(await steps.locator('[data-desktop-beta-node]').innerText(), node);
+    assert.equal(await steps.getByRole('button', { name: 'Copy the path of node' }).isVisible(), true);
+    await snap('06-mac');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await snap('07-mac-phone');
+    assert.ok(await card.evaluate((c) => c.scrollWidth <= c.clientWidth + 1), 'the path wraps on a phone');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.reload();
+    await card.waitFor();
 
     // 7. Accessibility granted -> Check again shows Ready
     installStubBinary('granted');

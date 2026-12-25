@@ -27,7 +27,9 @@ const LOOKS = new Set(['status', 'read', 'windows']);
 
 type Resolved = { path: string | null; version: string | null; ok: boolean; why: string | null };
 type Bin = { resolveAgentDesktop: () => Resolved; isDesktopBetaOn: (machine?: string) => boolean };
-type ExecOpts = { stdin?: string; timeoutMs?: number; signal?: AbortSignal };
+type Command = { command: string; args: Record<string, unknown> };
+type ExecOpts = { stdin?: string; batch?: Command[]; timeoutMs?: number; signal?: AbortSignal };
+type Opener = { cmd: string; args: string[]; verbatim?: boolean };
 type Step = { op: string; args?: Record<string, unknown> };
 
 // The packaging stream's file: the pinned program and the flag. Missing or broken = not installed and off.
@@ -63,8 +65,18 @@ export const cleanState = () => fs.rmSync(path.join(stateDir(), 'snapshots'), { 
 const ENV = /^(PATH|PATHEXT|HOME|USER|USERNAME|USERPROFILE|USERDOMAIN|LOGNAME|LANG|LANGUAGE|LC_\w+|TZ|TMPDIR|TMP|TEMP|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|AT_SPI_BUS_ADDRESS|DESKTOP_SESSION|GDK_BACKEND|SESSIONNAME|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES.*|COMMONPROGRAMFILES.*|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|HOMEDRIVE|HOMEPATH|PUBLIC|__CF_USER_TEXT_ENCODING)$/i;
 export const childEnv = (env: NodeJS.ProcessEnv = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => ENV.test(k))), AGENT_DESKTOP_HOME: stateDir() });
 
+// Several commands in one run (typing as keys). Its own "batch" takes them on the command line, where other programs of the
+// computer can read what is typed; the same command through its mcp mode takes them from stdin, and ends with it.
+const batchLines = (cmds: Command[]) =>
+  [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'kriya', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'desktop_batch', arguments: { commands_json: JSON.stringify(cmds), stop_on_error: true } } },
+  ].map((x) => `${JSON.stringify(x)}\n`).join('');
+const batchAnswer = (out: string) => JSON.parse(out.trim().split('\n').map((l) => JSON.parse(l)).find((x) => x.id === 2).result.content[0].text);
+
 /** One run of agent-desktop: its JSON answer. An abort (Stop) ends the program and its children at once. */
-export function runProgram(argv: string[], { stdin, timeoutMs = 20_000, signal }: ExecOpts = {}): Promise<any> {
+export function runProgram(argv: string[], { stdin, batch, timeoutMs = 20_000, signal }: ExecOpts = {}): Promise<any> {
   const r = safe(() => bin.resolveAgentDesktop(), NO_BIN.resolveAgentDesktop());
   if (!r.ok || !r.path) return Promise.reject(new AdError('disabled', String(r.why || 'agent-desktop is not installed')));
   fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
@@ -101,14 +113,38 @@ export function runProgram(argv: string[], { stdin, timeoutMs = 20_000, signal }
     child.on('error', (e) => end(() => reject(new AdError('error', `agent-desktop did not start (${(e as NodeJS.ErrnoException).code ?? 'error'})`, { sent: false }))));
     child.on('close', () => end(() => {
       try {
-        resolve(JSON.parse(out));
+        resolve(batch ? batchAnswer(out) : JSON.parse(out));
       } catch {
         reject(new AdError('error', 'agent-desktop gave no answer', { sent: true }));
       }
     }));
     child.stdin.on('error', () => {});
-    child.stdin.end(stdin ?? '');
+    child.stdin.end(batch ? batchLines(batch) : stdin ?? '');
   });
+}
+
+/** The computer's own "open this file" (never a shell): did it end well? The app it starts lives on by itself. */
+export function startOpener({ cmd, args, verbatim }: Opener, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const { AGENT_DESKTOP_HOME: _own, ...env } = childEnv();
+    const child = spawn(cmd, args, { env, stdio: 'ignore', windowsHide: true, detached: true, shell: false, windowsVerbatimArguments: verbatim === true });
+    const end = (f: () => void) => (clearTimeout(timer), signal?.removeEventListener('abort', stop), f());
+    const stop = () => (child.kill(), end(() => reject(new Error('stopped'))));
+    // Some openers stay with the app they started: its window is what counts then.
+    const timer = setTimeout(() => (child.unref(), end(() => resolve(true))), 10_000);
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    child.on('error', () => end(() => resolve(false)));
+    // explorer.exe answers 1 when all went well
+    child.on('exit', (code) => end(() => resolve(code === 0 || process.platform === 'win32')));
+  });
+}
+
+/** Where this session's own documents are: the assistant's folders or the worker's, and the shared folder. */
+export function documentRoots(session: string | null): string[] {
+  const w = store.state.workers.find((x) => `w-${x.id}` === session);
+  const own = session === 'master' ? [paths.master, paths.workspaces] : w && !w.untrusted && w.folder ? [w.folder] : [];
+  return own.length && config.sharedDir ? [...own, config.sharedDir] : own;
 }
 
 // ---------------------------------------------------------------- the lock screen
@@ -140,7 +176,7 @@ export async function screenLocked(platform: NodeJS.Platform = process.platform,
 let driver: AdDriver | null = null;
 let quiet: NodeJS.Timeout | null = null;
 let idle: NodeJS.Timeout | null = null;
-let deps: { exec?: typeof runProgram; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
+let deps: { exec?: typeof runProgram; start?: typeof startOpener; fileMs?: number; sameMs?: number; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
 
 /** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
 const lastUserAt = () => {
@@ -159,10 +195,13 @@ const theDriver = () =>
   (driver ??= new AdDriver({
     exec: (argv: string[], o: ExecOpts) => (deps.exec ?? runProgram)(argv, o),
     locked: () => (deps.locked ?? screenLocked)(),
+    start: (o: Opener, signal?: AbortSignal) => (deps.start ?? startOpener)(o, signal),
     enabled: why,
     carryOn: (at: number) => lastUserAt() > at,
     names: [...new Set(['kriya', process.env.UPA_AGENT_NAME ?? ''].filter(Boolean))],
     ...(deps.settleMs != null ? { settleMs: deps.settleMs } : {}),
+    ...(deps.sameMs != null ? { sameMs: deps.sameMs } : {}),
+    ...(deps.fileMs != null ? { fileMs: deps.fileMs } : {}),
     onDrive: (op: string) => driving(true, op),
   }));
 
@@ -187,7 +226,7 @@ export async function step(session: string | null, { op, args = {} }: Step): Pro
     if (!o?.action || !o.target) throw new AdError('needs_approval', `${kind}|${what}`, { app });
     guard.outwardCheck(session!, { approval_id, action: `desktop.${kind}`, tool: 'desktop', target: app });
   };
-  const r = await theDriver().run(op, rest, { approve });
+  const r = await theDriver().run(op, rest, { approve, roots: documentRoots(session) });
   if (idle) clearTimeout(idle);
   idle = setTimeout(() => safe(cleanState, undefined), IDLE_CLEAN_MS);
   idle.unref();

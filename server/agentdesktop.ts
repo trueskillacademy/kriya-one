@@ -50,6 +50,8 @@ export type DesktopBetaView = {
     total?: number | null;
   };
   check: DesktopBetaCheck | null;
+  /** macOS: the program its Accessibility list has to allow: the one that runs Kriya's server, not the app around it. */
+  permission: { entry: string; path: string } | null;
   flags: Record<string, boolean>;
 };
 
@@ -144,6 +146,14 @@ export function _resetForTest() {
   }
 }
 
+function serverProgram() {
+  let file = process.execPath;
+  try {
+    file = fs.realpathSync(file);
+  } catch {}
+  return { entry: path.basename(file), path: file };
+}
+
 export function desktopBetaView(opts: DesktopBetaOpts = {}): DesktopBetaView {
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
@@ -190,6 +200,7 @@ export function desktopBetaView(opts: DesktopBetaOpts = {}): DesktopBetaView {
     asset: asset ? { name: asset.name, url: asset.url, sha256: asset.sha256 } : null,
     install,
     check: lastCheck,
+    permission: platform === 'darwin' ? serverProgram() : null,
     flags,
   };
 }

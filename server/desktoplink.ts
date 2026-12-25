@@ -24,7 +24,7 @@ import type { Caller } from './verbs.ts';
 const isOne = () => config.mode === 'one';
 const enabled = () => isOne();
 
-const OPS = new Set(['status', 'read', 'click', 'type', 'key', 'scroll', 'open', 'windows', 'focus', 'screenshot']);
+const OPS = new Set(['status', 'read', 'click', 'type', 'key', 'scroll', 'open', 'windows', 'focus', 'screenshot', 'steps']);
 const TIMEOUT: Record<string, number> = { click: 210_000, type: 210_000, key: 210_000, scroll: 210_000, focus: 210_000, screenshot: 70_000, read: 30_000, open: 30_000 };
 const CALLS_PER_MINUTE = Number(process.env.UPA_DESKTOP_CALLS_PER_MIN ?? 240);
 const NO_HOSTS = { ok: false, code: 'no_desktop', error: 'no computer is joined to Kriya One yet: Settings → Devices → Machines → Add machine, then turn Computer control on for it there' };
@@ -34,18 +34,19 @@ let recent: number[] = [];
 /** Tests only. */
 export const _resetOne = () => void (recent = []);
 
-function tooFast() {
+function tooFast(steps = 1) {
   const now = Date.now();
   recent = recent.filter((t) => now - t < 60_000);
   if (recent.length >= CALLS_PER_MINUTE) return { ok: false, code: 'rate_limited', error: `${CALLS_PER_MINUTE} desktop steps a minute at most: slow down` };
-  recent.push(now);
+  for (let i = 0; i < steps; i++) recent.push(now);
   return null;
 }
 
 /** One step on the computer this Kriya runs on. The log says the step and how it went, never what was read or typed. */
 async function localStep(a: { op?: string; args?: Record<string, unknown> }, caller?: Caller): Promise<Record<string, unknown>> {
   if (!a.op || !OPS.has(a.op)) return { ok: false, code: 'bad_args', error: 'give op: one of the desktop steps' };
-  const slow = tooFast();
+  const list = a.op === 'steps' && Array.isArray(a.args?.steps) ? a.args.steps.length : 1;
+  const slow = tooFast(Math.min(list, 50)); // a list counts as its steps
   if (slow) return slow;
   const t0 = Date.now();
   const r = await local.step(caller?.session ?? null, { op: a.op, args: a.args ?? {} });

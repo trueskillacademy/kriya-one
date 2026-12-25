@@ -90,12 +90,46 @@ export class BetaDesktop {
     return this.result(m, `clicked ${r.n ? `[${r.n}] ` : ''}${r.what ?? ''}.`, r);
   }
 
-  async type(m, { text, into, replace, enter, approval_id }) {
-    if (typeof text !== 'string' || !text) throw this.fail('bad_args', 'text');
-    const r = await this.step(m, 'type', { text, ...this.pick(into), ...(typeof replace === 'boolean' ? { replace } : {}), ...(enter ? { enter: true } : {}), ...(approval_id ? { approval_id } : {}) });
+  async type(m, { text, table, into, replace, enter, approval_id }) {
+    if (table == null && (typeof text !== 'string' || !text)) throw this.fail('bad_args', 'text');
+    const r = await this.step(m, 'type', { ...(table != null ? { table } : { text }), ...this.pick(into), ...(typeof replace === 'boolean' ? { replace } : {}), ...(enter ? { enter: true } : {}), ...(approval_id ? { approval_id } : {}) });
+    if (r.via === 'keys') return this.result(m, this.typedKeys(r), r);
     const how = { replace: ' (its text replaced)', caret: ' (added to its text)' }[r.mode] ?? '';
     const said = `typed ${r.chars ?? [...text].length} characters into ${r.n ? `[${r.n}] ` : ''}${r.what}${how}${r.enter ? ', then Enter' : ''}.${enter && !r.enter ? ' Enter was NOT pressed, because the text was not seen in the field.' : ''}`;
     return this.result(m, said, r);
+  }
+
+  /** Keys in a sheet: how many, and whether what is in the cells could be read back. */
+  typedKeys(r) {
+    if (r.cut) return `typed only ${r.chars} of ${r.total} keys into ${r.what}, then stopped: ${r.cut}. Look which cells are filled before you go on.`;
+    return `typed ${r.chars} keys into ${r.what}.${r.readBack ? ' The window shows them.' : " This app does not tell what its cells hold, so this could not be checked: say so, don't type it again."}`;
+  }
+
+  /** {key} | {type, into?, replace?, enter?} | {table} | {click} | {scroll} → the server's step. */
+  async steps(m, { steps, approval_id }) {
+    if (!Array.isArray(steps) || !steps.length) throw this.fail('bad_args', 'steps: a list');
+    const list = steps.map((s, i) => {
+      const kinds = ['key', 'type', 'table', 'click', 'scroll'].filter((k) => s?.[k] != null);
+      if (kinds.length !== 1) throw this.fail('bad_args', `step ${i + 1}: exactly one of key, type, table, click, scroll`);
+      if (kinds[0] === 'key') return { op: 'key', args: { keys: s.key } };
+      if (kinds[0] === 'click') return { op: 'click', args: this.pick(s.click) };
+      if (kinds[0] === 'scroll') return { op: 'scroll', args: { dy: s.scroll } };
+      return { op: 'type', args: { ...(kinds[0] === 'table' ? { table: s.table } : { text: s.type }), ...this.pick(s.into), ...(typeof s.replace === 'boolean' ? { replace: s.replace } : {}), ...(s.enter ? { enter: true } : {}) } };
+    });
+    const r = await this.step(m, 'steps', { steps: list, ...(approval_id ? { approval_id } : {}) });
+    const n = r.done;
+    const at = r.end?.after ? n : n + 1;
+    const what = (i) => { const [k] = ['key', 'click'].filter((x) => steps[i - 1]?.[x]); return `step ${i}${k ? ` (${k} ${clip(steps[i - 1][k], 30)})` : ''}`; };
+    let said = `${n === r.total ? `all ${n} steps done` : `${n} of ${r.total} steps done`}.`;
+    if (r.end) {
+      const { code, error, app } = r.end;
+      const [kind, ask] = String(error ?? '').split('|');
+      const why = code === 'needs_approval' ? askLine(kind, ask, app) : code === 'locked' ? 'the screen is locked: only the user unlocks it' : code === 'password' ? `${error}. Kriya never types those: ask the user to do it themselves` : error;
+      said += r.end.after ? ` Stopped after ${what(at)}: ${why}.` : ` Stopped at ${what(at)}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`;
+      if (r.end.after && r.end.maybe) said += ` No effect of step ${at} was seen.`;
+      if (n < r.total) said += r.end.maybe && !r.end.after ? ` Step ${at} may have happened in part: check below.` : ` Not done: step${n + 1 === r.total ? '' : 's'} ${n + 1 === r.total ? r.total : `${n + 1} to ${r.total}`}. Never repeat the steps that are done.`;
+    }
+    return this.result(m, said, { ...r, verified: true });
   }
 
   async key(m, { keys, approval_id }) {
@@ -108,9 +142,26 @@ export class BetaDesktop {
     return this.result(m, `scrolled ${r.dy ? (r.dy > 0 ? 'down' : 'up') : r.dx > 0 ? 'right' : 'left'}${r.via ? ` (${r.via})` : ''}.`, r);
   }
 
-  async open(m, { app, url }) {
-    const r = await this.step(m, 'open', { app, ...(url ? { url } : {}) });
+  async open(m, { app, url, file, new_version }) {
+    const r = await this.step(m, 'open', { ...(app ? { app } : {}), ...(url ? { url } : {}), ...(file != null ? { file } : {}), ...(new_version != null ? { new_version } : {}) });
+    if (file != null || new_version != null) return this.opened(m, r);
     return `${r.already ? `${r.opened} was already open: brought to the front` : `opened ${r.opened}`}. → desktop_read`;
+  }
+
+  /** What came of opening a document: where the file is now, its window, and what an older window may still hold. */
+  async opened(m, r) {
+    const WHY = { open: 'it is still open in an app, so it was not written over', changed: 'someone else changed the first one, so that was left as it is', unknown: 'the first one was not opened by you before, so it was left as it is' };
+    const said = [
+      r.kept ? `saved as ${r.file} (${WHY[r.kept]}): this is the file to change next time.` : '',
+      r.outdated
+        ? `NOT shown again: ${r.app} brought back the window it already had, and it may still show the old content. Write the new content to a file with another name and call desktop_open({file, new_version}).`
+        : r.seen
+          ? `${r.already ? 'already open, now in front' : 'opened'}: ${r.file} in ${r.app}.`
+          : `${r.file} was handed over, and a new window came up in ${r.app}, but its title does not name the file: check below.`,
+      r.after && (r.after.surface || r.after.window?.title !== r.window) ? 'Something is in front of it first (below): the content may only show once that is answered.' : '',
+      r.older?.length ? `${r.older.length === 1 ? 'An older window is' : `${r.older.length} older windows are`} still open and out of date${r.older.some((w) => w.unsaved) ? ', WITH UNSAVED CHANGES' : ''}: tell the user. Don't close ${r.older.length === 1 ? 'it' : 'them'} without their yes: their own changes may be in there.` : '',
+    ].filter(Boolean).join(' ');
+    return this.result(m, said, { ...r, verified: true });
   }
 
   async windows(m) {
