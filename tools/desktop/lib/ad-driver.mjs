@@ -12,7 +12,7 @@
 import path from 'node:path';
 import { FileError, Shown, documentAt, namesFile, opener, unsaved } from './ad-files.mjs';
 import { commandKind } from './guard.mjs';
-import { blockedKeys, clickKind, focusOf, grantsAccess, isBrowser, isCanvas, isField, isFiles, isOwnWindow, isSecret, isSheet, isSystemPrompt, keyKind, parseKeys, secretFocus, typeKinds } from './ad-guard.mjs';
+import { blockedKeys, clickKind, dropButton, dropsWork, focusOf, grantsAccess, isBrowser, isCanvas, isField, isFiles, isOwnWindow, isSecret, isSheet, isSystemPrompt, keyKind, parseKeys, secretFocus, typeKinds } from './ad-guard.mjs';
 
 export class AdError extends Error {
   constructor(code, message, extra = {}) {
@@ -30,7 +30,8 @@ const LIST_MAX = 50; // steps in one call
 const LIST_MS = 45_000; // no step starts after that: the call itself may take two minutes
 const KEYS_MAX = 500;
 const KEYS_MS = 75_000; // no more keys after that, for the same reason
-const CHUNK = 40; // keys sent before the window is looked at again
+// Keys sent before the window is looked at again: a word with the Tab after it, a space with the word after it, or an Enter.
+const PIECE = /\n| ?[^ \t\n]{0,40}\t{0,20}/g;
 const CONTROL = ['user_control', 'disabled'];
 const line = (s, n = 200) => {
   const t = String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -51,6 +52,7 @@ export function flatten(tree, { browser = false } = {}) {
   const inner = (n, out = []) => {
     for (const c of n.children ?? []) {
       if (c.ref_id && (c.available_actions ?? []).includes('Click')) continue;
+      if (isSecret({ role: String(c.role ?? '').toLowerCase(), name: c.name, description: c.description, states: c.states })) continue; // never its text
       if (c.name || (c.role === 'statictext' && c.value)) out.push(line(c.name || c.value, 80));
       inner(c, out);
     }
@@ -122,6 +124,7 @@ export class AdDriver {
     this.stoppedAt = 0;
     this.running = new Set(); // what Stop ends
     this.lockOk = 0; // when the screen was last seen unlocked
+    this.listed = 0; // its steps that are done
     this.list = false; // in a list of steps: one look for the agent, at the end
     this.big = null; // a window too large to read whole
     this.queue = Promise.resolve();
@@ -438,10 +441,11 @@ export class AdDriver {
     throw new AdError('not_found', `nothing in this window is called ${quote(name, 40)}. desktop_read shows what is there`);
   }
 
-  /** The approval, checked by the server; what: the step in words; on: the button or key it covers when its words are unknown. */
-  async approve(kind, what, ctx, on = '') {
+  /** The approval, checked by the server; what: the step in words; on: the button or key it covers when its words are unknown,
+   * or (named) when a yes for the same kind of step in this app would be too much. */
+  async approve(kind, what, ctx, on = '', named = false) {
     const name = line(this.obs?.window?.app, 40) || 'the desktop';
-    const app = (kind === 'unknown' && on ? `${line(on, 40)} in ${name}` : name).replace(/"/g, "'");
+    const app = ((kind === 'unknown' || named) && on ? `${line(on, 40)} in ${name}` : name).replace(/"/g, "'");
     if (!ctx.approve) throw new AdError('needs_approval', `${kind}|${line(what, 80)}`, { app });
     await ctx.approve(kind, line(what, 80), app);
     this.gate(); // Stop may have been pressed meanwhile
@@ -470,7 +474,7 @@ export class AdDriver {
     const kind = clickKind(n, prev);
     const [now, real] = await Promise.allSettled([this.still(), this.fresh(n)]);
     if (now.status === 'rejected') throw now.reason;
-    if (kind) await this.approve(kind, `clicking ${quote(label)}`, ctx, label);
+    if (kind) await this.approve(kind, `clicking ${quote(label)}`, ctx, label, dropsWork(n, prev));
     if (real.status === 'rejected') throw real.reason;
     const cmd = n.actions.includes('Click') || !n.actions.includes('Select') ? 'click' : 'select';
     try {
@@ -509,7 +513,7 @@ export class AdDriver {
       const f = focusOf(this.obs);
       if (table && !isSheet(this.obs)) throw new AdError('refused', 'the focus is not in a spreadsheet, so no table was typed. Write a file and open it with desktop_open instead');
       // A cell or a drawing area is no field: real keys. In a sheet also when it edits the cell in a field of its own.
-      if (table || (isSheet(this.obs) && (!f || !isField(f) || /[\t\n]/.test(text))) || (!isField(f) && isCanvas(this.obs) && !f.actions.some((x) => x === 'TypeText' || x === 'SetValue'))) return this.typeKeys(text + (a.enter === true && !text.endsWith('\n') ? '\n' : ''), ctx);
+      if (table || (isSheet(this.obs) && (!isField(f) || /[\t\n]/.test(text))) || (!isField(f) && isCanvas(this.obs) && !f.actions.some((x) => x === 'TypeText' || x === 'SetValue'))) return this.typeKeys(text + (a.enter === true && !text.endsWith('\n') ? '\n' : ''), ctx);
     } else if (table) throw new AdError('bad_args', 'a table goes to the cell that has the focus: read the window and select the first cell');
     const n = this.target(a);
     const prev = this.obs;
@@ -562,52 +566,74 @@ export class AdDriver {
   }
 
   /**
+   * Is the window still as typing found it (base)? A cheaper look than a whole one: it is in front, no dialog or menu is
+   * open over it, and the focus is still where text may go. "" or why not. What can't be seen counts as "not".
+   */
+  async glance(base, sheet) {
+    await this.preflight();
+    const id = base.window.id;
+    const [wins, s, f] = await Promise.all([this.wins(), this.ok(['list-surfaces', '--window-id', id]), this.ok(['find', '--window-id', id, '--state', 'focused', '--limit', '10', '--timeout-ms', '8000'], { timeoutMs: 25_000 })]);
+    const w = wins.find((x) => x.id === id);
+    if (!w || w.instance !== base.window.instance || !w.active) return 'another window came to the front';
+    // An overlay that is a window of its own, and not the one in front, does not get the keys.
+    if ((s.surfaces ?? []).some((x) => OVERLAYS.includes(x.type) && (String(x.id) === id || !wins.some((y) => y.id === String(x.id))))) return 'a dialog or a menu came up';
+    const found = f.matches ?? [];
+    const now = { ...base, window: w, blind: !found.length || f.truncated !== false, nodes: [...base.nodes.map((n) => ({ ...n, states: n.states.filter((x) => x !== 'focused') })), ...flatten({ role: 'window', children: found }).nodes] };
+    return !secretFocus(now) && (sheet ? isSheet(now) : isCanvas(now)) ? '' : 'something else has the focus now';
+  }
+
+  /**
    * Text as real keys, for a cell or a drawing area: Tab and Enter are keys too, and only a sheet gets them (elsewhere
-   * they could leave the field, press a button or send). Before every Enter, and after CHUNK keys at most, the window
-   * is looked at again: the same window, no dialog, and the focus still where text may go. So an Enter never answers a
-   * dialog that came up while the row was typed. The text goes through stdin, never the command line.
+   * they could leave the field, press a button or send). The window comes to the front first; then there is a look before
+   * every cell, every space and every Enter, and the first that is not as it was ends it. So nothing that a finished cell
+   * brings up gets a key, and no space or Enter answers what came up in the middle of one. The keys name the window: where
+   * the program can tell (X11), it refuses each one while a dialog has the focus. The text goes through stdin, never the
+   * command line.
    */
   async typeKeys(text, ctx) {
     if (!/^[\x20-\x7e\t\n]*$/.test(text)) throw new AdError('refused', 'only plain letters, digits and signs can be typed here as keys. Nothing was typed. Write a file and open it with desktop_open instead');
     if (text.length > KEYS_MAX) throw new AdError('refused', `that is ${text.length} keys, and at most ${KEYS_MAX} are typed at once. Nothing was typed. Write a file and open it with desktop_open instead: it is much faster`);
+    const kind = commandKind(text);
+    if (kind) await this.approve(kind, `typing ${quote(text, 40)}`, ctx);
+    if (secretFocus(this.obs)) throw new AdError('password', 'the focus is in a password field');
+    await this.front(this.obs.window);
     const first = await this.sameFocus();
     const sheet = isSheet(first);
     if (secretFocus(first)) throw new AdError('password', 'the focus is in a password field');
     if (!sheet && /[\t\n]/.test(text)) throw new AdError('refused', 'tabs and line breaks are only typed into a spreadsheet. Nothing was typed');
-    if (!sheet && !isCanvas(first)) throw new AdError('refused', 'the focus is not where text goes. Nothing was typed');
-    const kind = commandKind(text);
-    if (kind) await this.approve(kind, `typing ${quote(text, 40)}`, ctx);
-    const keys = [...text].map((c) => ({ ' ': 'space', '\t': 'tab', '\n': 'return', '+': 'plus' })[c] ?? c);
-    const out = { what: sheet ? 'the sheet' : 'the window', via: 'keys', total: keys.length };
-    let obs = first;
+    if (!first.window.active || (!sheet && !isCanvas(first))) throw new AdError('refused', 'the focus is not where text goes. Nothing was typed');
+    const pieces = text.match(PIECE).filter(Boolean);
+    const out = { what: sheet ? 'the sheet' : 'the window', via: 'keys', total: text.length };
+    const cut = async (chars, why) => ({ ...out, chars, cut: line(why, 200), verified: false, ...(this.list ? {} : await this.look()) });
+    let at = 0;
     let r;
     const t0 = this.now();
-    for (let at = 0; at < keys.length;) {
-      if (at) {
-        const why = this.now() - t0 > KEYS_MS ? 'the time for one call is over' : await this.preflight().then(() => this.sameFocus()).then((o) => ((obs = o), !o.surface && !secretFocus(o) && (sheet ? isSheet(o) : isCanvas(o)) ? '' : 'something else has the focus now'), (e) => { if (CONTROL.includes(e.code)) throw e; return e.message; });
-        if (why) return { ...out, chars: at, cut: line(why, 200), verified: false, ...this.told({ obs: this.obs }) };
+    for (const [i, piece] of pieces.entries()) {
+      if (i) {
+        const why = this.now() - t0 > KEYS_MS ? 'the time for one call is over' : await this.glance(first, sheet).catch((e) => { if (CONTROL.includes(e.code) || !(e instanceof AdError)) throw e; return e.message; });
+        if (why) return cut(at, why);
       }
-      const enter = text.indexOf('\n', at + 1);
-      const to = Math.min(keys.length, at + CHUNK, enter < 0 ? keys.length : enter);
-      const part = keys.slice(at, to);
-      const last = to === keys.length;
+      const keys = [...piece].map((c) => ({ ' ': 'space', '\t': 'tab', '\n': 'return', '+': 'plus' })[c] ?? c);
       const send = async () => {
-        const b = await this.ok(['--headed', 'mcp'], { batch: part.map((combo) => ({ command: 'press', args: { combo, window_id: obs.window.id } })), timeoutMs: 30_000 });
-        const done = b.completed_entries ?? 0;
-        if (done < part.length || b.results?.some((x) => x.ok !== true)) throw new AdError('error', 'not every key was taken', { sent: true, done: b.results?.filter((x) => x.ok === true).length ?? done });
-        return {};
+        const b = await this.ok(['--headed', 'mcp'], { batch: keys.map((combo) => ({ command: 'press', args: { combo, window_id: first.window.id } })), timeoutMs: 30_000 });
+        const done = b.results?.filter((x) => x.ok === true).length ?? b.completed_entries ?? 0;
+        if (done >= keys.length && !b.results?.some((x) => x.ok !== true)) return {};
+        // Its own words for the dialog are the app's: not repeated here.
+        const dialog = b.results?.some((x) => x.error?.details?.cause === 'blocked_by_modal_dialog');
+        throw new AdError(dialog ? 'dialog' : 'error', dialog ? 'a dialog came up' : 'not every key was taken', { sent: true, done });
       };
       try {
-        if (last) r = await this.act(first, send, {}, { whole: true });
+        if (i === pieces.length - 1) r = await this.act(first, send, {}, { whole: true });
         else await send();
       } catch (e) {
         if (!(e instanceof AdError) || CONTROL.includes(e.code) || (!e.sent && !at)) throw e;
+        if (e.code === 'dialog') return cut(at + e.done, e.message);
         return { ...out, ...(await this.sentOr(first, Object.assign(e, { sent: true }), out.what)), chars: at + (e.done ?? 0), cut: line(e.message, 200) };
       }
-      at = to;
+      at += piece.length;
     }
     const shows = (r.obs?.nodes ?? []).flatMap((n) => [n.name, n.value]);
-    return { ...out, chars: keys.length, ...this.told(r), readBack: text.split(/[\t\n]/).filter(Boolean).every((x) => shows.includes(x)), verified: true };
+    return { ...out, chars: text.length, ...this.told(r), readBack: text.split(/[\t\n]/).filter(Boolean).every((x) => shows.includes(x)), verified: true };
   }
 
   /** Several steps in one call. Each has all the checks it has alone; the first that is not plainly done ends the list. */
@@ -626,6 +652,7 @@ export class AdDriver {
     try {
       for (const s of list) {
         const before = this.obs;
+        this.listed = done;
         if (this.now() - t0 > LIST_MS) end = { code: 'time', error: 'the time for one call is over' };
         else {
           try {
@@ -673,7 +700,8 @@ export class AdDriver {
     if (prev.pageFocused && ((plain && !['escape', 'pagedown', 'pageup', 'home', 'end', 'up', 'down', 'tab'].includes(k.key)) || k.key === 'return')) throw this.webPage();
     if (['return', 'space'].includes(k.key)) for (const n of prev.nodes) if (/button/.test(n.role) && (n === f || k.key === 'return') && grantsAccess(n.name, prev)) throw new AdError('system_prompt', 'this window asks for a permission: only the user answers that');
     const kind = keyKind(k, prev);
-    if (kind) await this.approve(kind, `pressing ${k.combo}`, ctx, k.key === 'return' ? 'Enter' : k.combo);
+    const drop = kind === 'delete' && dropButton(prev);
+    if (kind) await this.approve(kind, `pressing ${k.combo}`, ctx, drop ? drop.name : k.key === 'return' ? 'Enter' : k.combo, !!drop);
     try {
       return await this.press(k, prev);
     } catch (e) {
@@ -688,6 +716,7 @@ export class AdDriver {
     const obs = this.usable(await this.observe({ windowId: was.window.id }));
     if (obs.window.instance !== was.window.instance) throw new AdError('stale', 'the window changed since it was read');
     if (this.list && obs.surface !== was.surface && ['alert', 'sheet'].includes(obs.surface)) throw new AdError('dialog', 'a dialog came up');
+    if (this.list && this.listed && was.window.active && !obs.window.active) throw new AdError('other_window', 'another window came to the front');
     return obs;
   }
 
@@ -744,14 +773,18 @@ export class AdDriver {
   async openFile({ file: want, version, app }, ctx) {
     if (!this.start) throw new AdError('not_in_beta', 'files are not opened this way on this computer');
     const roots = ctx.roots ?? [];
-    const asked = documentAt(want, roots, { platform: this.platform });
+    const at = (f) => documentAt(f, roots, { platform: this.platform });
     const before = await this.wins();
+    // From here to the start of the program there is no waiting: what is checked is what is opened.
+    const asked = at(want);
+    opener(asked, app || null, { platform: this.platform }); // refused before anything is written
     const shows = (f) => (w) => !isFiles(w) && namesFile(w.title, f);
     let file = asked;
     let kept = null;
-    if (version != null) ({ file, kept } = this.files.replace(asked, documentAt(version, roots, { platform: this.platform }), { open: before.some(shows(asked)) }));
+    if (version != null) ({ file, kept } = this.files.replace(asked, at(version), { open: before.some(shows(asked)) }));
     const how = opener(file, app || null, { platform: this.platform });
     const edited = this.files.opened(file);
+    if (at(file) !== file) throw new FileError('refused', 'that file was swapped for another one');
     this.obs = null;
     if (how.launch) await this.ok(['--headed', 'launch', how.launch, '--arg', file, '--timeout', String(this.launchMs)], { timeoutMs: this.launchMs + 10_000 });
     else if (!(await this.during((signal) => this.start(how, signal)))) throw new AdError('no_app', `the computer did not open ${quote(path.basename(file))}${app ? ` with ${quote(app)}: is that app installed?` : ': no app is set for this type of file. Name one with app'}`);

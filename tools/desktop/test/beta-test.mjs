@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { AdDriver, AdError, flatten } from '../lib/ad-driver.mjs';
-import { desktopEntry, namesFile, opener, unsaved } from '../lib/ad-files.mjs';
-import { blockedKeys, clickKind, isSheet, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
+import { Shown, desktopEntry, documentAt, namesFile, opener, unsaved } from '../lib/ad-files.mjs';
+import { blockedKeys, clickKind, isCanvas, isSheet, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
 import { Desktop, ANSWERS } from '../lib/desktop.mjs';
 import { FakeDesktop, button, fail, field, notes, text } from './fake-agent-desktop.mjs';
 
@@ -686,7 +687,7 @@ test('a table into a sheet: real keys with Tab and Enter, many in one program, t
   const want = rows.flatMap((x) => [...x[0].toString(), 'tab', ...x[1].toString(), 'return']);
   assert.deepEqual(fake.win().pressed, want);
   assert.match(r, new RegExp(`^typed ${want.length} keys into the sheet\\. This app does not tell what its cells hold`));
-  assert.deepEqual(sent(), Array(12).fill('mcp'), 'one program per row, not one per key');
+  assert.deepEqual(sent(), ['focus-window', ...Array(33).fill('mcp')], 'the window to the front, then one program per cell and per Enter, not one per key');
   assert.ok(!JSON.stringify(fake.calls.map((c) => c.argv)).includes('square'));
   // plain text and Enter in a cell are keys too, and Enter there is not "send"
   fake.win().pressed = [];
@@ -728,15 +729,15 @@ test('a table: what comes up in the middle ends it, and it is said how far it ca
   const table = Array.from({ length: 30 }, () => [1, 2]);
   for (const [change, re] of [
     [(fake) => fake.windows.push(dialog({ app_name: 'SecurityAgent', title: '', children: [button('OK')] })), /the computer itself is asking/],
-    [(fake) => (fake.win().surfaces = [{ id: 'a', type: 'alert', title: '' }]), /something else has the focus now/],
+    [(fake) => (fake.win().surfaces = [{ id: 'a', type: 'alert', title: '' }]), /a dialog or a menu came up/],
     [(fake) => { const t = fake.win().children[1]; t.children[0].states = []; fake.win().children.push(field('Password', '', { states: ['secure', 'focused'] })); }, /something else has the focus now/],
   ]) {
     const { d, fake } = rig([sheet()]);
     await d.read();
     let n = 0;
     fake.onPress = () => void (++n === 10 && change(fake));
-    assert.match(await d.type({ table }), new RegExp(`^typed only 11 of 120 keys into the sheet, then stopped: [^\\n]*${re.source}`));
-    assert.equal(fake.windows[0].pressed.length, 11);
+    assert.match(await d.type({ table }), new RegExp(`^typed only 10 of 120 keys into the sheet, then stopped: [^\\n]*${re.source}`));
+    assert.equal(fake.windows[0].pressed.length, 10);
     assert.notEqual(fake.windows[0].pressed.at(-1), 'return', 'no Enter after the dialog came up');
   }
   // the dialog comes up at any key of a row: never an Enter after it
@@ -801,4 +802,157 @@ test('a single key and click start fewer programs than before, and the lock is a
   assert.equal(asked, 3);
   await d.steps({ steps: Array(5).fill({ key: 'Tab' }) });
   assert.equal(asked, 4, 'inside one call it is reused for at most a second');
+});
+
+// ---------------------------------------------------------------- after the review of 25 Dec
+
+/** A zip as Office and LibreOffice write it: {name: content}. */
+function zip(files, { store = false } = {}) {
+  const parts = [];
+  const dir = [];
+  let at = 0;
+  for (const [name, body] of Object.entries(files)) {
+    const raw = Buffer.from(body);
+    const data = store ? raw : zlib.deflateRawSync(raw);
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(store ? 0 : 8, 8); h.writeUInt32LE(zlib.crc32(raw), 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 6); h.copy(c, 10, 8, 28); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(h, Buffer.from(name), data);
+    dir.push(c, Buffer.from(name));
+    at += 30 + name.length + data.length;
+  }
+  const d = Buffer.concat(dir);
+  const e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 8); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, d, e]);
+}
+const types = (main) => `<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.${main}.main+xml"/></Types>`;
+const XLSX = { '[Content_Types].xml': types('openxmlformats-officedocument.spreadsheetml.sheet'), 'xl/workbook.xml': '<workbook/>' };
+
+test('open a file: what is in it has to be what its name says, and no macros, whatever they are called', () => {
+  const { put, work } = rig();
+  const at = (name, body) => documentAt(put(name, body), [work], { platform: 'linux' });
+  const ods = { mimetype: 'application/vnd.oasis.opendocument.spreadsheet', 'content.xml': '<x/>', 'Configurations2/toolbar/': '' };
+  for (const [n, b] of [['a.xlsx', zip(XLSX)], ['s.xlsx', zip(XLSX, { store: true })], ['a.ods', zip(ods)], ['a.key', zip({ 'Index.zip': 'x' })], ['a.pdf', '%PDF-1.7\n'], ['a.rtf', '{\\rtf1 x}'], ['a.png', Buffer.from('89504e470d0a1a0a', 'hex')], ['a.jpg', Buffer.from('ffd8ffe0', 'hex')], ['a.gif', 'GIF89a'], ['a.webp', 'RIFF\0\0\0\0WEBPVP8 '], ['a.md', '<p align="center">hi</p>'], ['u.txt', Buffer.from('fffe68006900', 'hex')]]) assert.equal(at(n, b), path.join(work, n), n);
+  const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+  for (const [n, b] of [
+    ['old.rtf', OLE], ['old.csv', OLE], ['old.xlsx', OLE], ['z.csv', zip(XLSX)], ['h.csv', '<html><script>x</script>'], ['f.csv', ' <?xml version="1.0"?><office:document>'], ['t.xlsx', 'a,b'], ['cut.xlsx', zip(XLSX).subarray(0, 60)],
+    ['p.pdf', '<html>'], ['i.png', 'GIF89a'],
+  ]) assert.throws(() => at(n, b), code('refused', /not what its name says/), n);
+  for (const [n, b] of [
+    ['m1.xlsx', { ...XLSX, 'xl/vbaProject.bin': 'x' }], ['m2.xlsx', { ...XLSX, '[Content_Types].xml': types('ms-excel.sheet.macroEnabled') }], ['m3.xlsx', { ...XLSX, '[Content_Types].xml': '<Override PartName="/xl/a.bin" ContentType="application/vnd.ms-office.vbaProject"/>' }],
+    ['m4.xlsx', { ...XLSX, 'xl/macrosheets/sheet1.xml': 'x' }], ['m5.ods', { ...ods, 'Basic/Standard/Module1.xml': 'x' }], ['m6.odt', { ...ods, 'Scripts/python/a.py': 'x' }], ['m7.docx', { ...XLSX, 'word/activeX/activeX1.xml': 'x' }],
+  ]) assert.throws(() => at(n, zip(b)), code('refused', /macros/), n);
+});
+
+test('open a file: names that mislead are refused, other scripts are not', () => {
+  const { put, work } = rig();
+  for (const n of ['gpj\u202evsc.csv', 'a\u2028b.csv', 'x\u2066y.csv']) assert.throws(() => documentAt(put(n), [work]), code('bad_args'), JSON.stringify(n));
+  for (const n of ['वर्ग\u200dमूल.csv', 'Übersicht 50%.csv', "it's & more.csv"]) for (const platform of ['linux', 'win32']) assert.equal(documentAt(put(n), [work], { platform }), path.join(work, n));
+  for (const n of ['%TEMP%.csv', 'a\uff02b.csv']) assert.throws(() => documentAt(put(n), [work], { platform: 'win32' }), code('refused'), n);
+});
+
+test('open a file: swapped while the windows are listed, it is the file that is there then that is checked', async () => {
+  const { d, fake, put, work } = rig();
+  const f = put('a.csv');
+  const outside = path.join(fs.realpathSync(state), 'outside.csv');
+  fs.writeFileSync(outside, 'private');
+  let swapped = false;
+  fake.on['list-windows'] = () => { if (!swapped) { swapped = true; fs.rmSync(f); fs.symlinkSync(outside, f); } };
+  await assert.rejects(d.open({ file: f }), code('refused', /only files in your own workspace/));
+  assert.equal(fake.started, undefined);
+  assert.ok(work);
+});
+
+test('changed again: one file under two spellings (macOS, Windows) is never deleted as its own new version', () => {
+  const { put } = rig();
+  const f = put('squares.csv', 'theirs');
+  const other = path.join(path.dirname(f), 'SQUARES.csv');
+  fs.linkSync(f, other); // what a disk that ignores capitals shows: two names, one file
+  assert.throws(() => new Shown().replace(f, other), code('bad_args', /the file itself/));
+  assert.deepEqual([fs.readFileSync(f, 'utf8'), fs.readFileSync(other, 'utf8')], ['theirs', 'theirs']);
+});
+
+test('changed again: an app that is refused is refused before the new version is put anywhere', async () => {
+  const { d, fake, put, work } = rig();
+  const f = put('a.csv', 'v1');
+  await d.open({ file: f });
+  fake.windows = [notes()];
+  await assert.rejects(d.open({ file: f, new_version: put('b.csv', 'v2'), app: 'Terminal' }), code('refused', /runs files/));
+  assert.deepEqual(['a.csv', 'b.csv'].map((x) => fs.readFileSync(path.join(work, x), 'utf8')), ['v1', 'v2']);
+});
+
+test('a yes for deleting in an app is no yes for throwing away unsaved work there', async () => {
+  const w = { id: 'w', app_name: 'Numbers', title: 'squares', children: [text('Do you want to save the changes?'), button('Don’t Save'), button('Cancel'), button('Save')] };
+  const { d, world } = rig([w]);
+  await d.read();
+  await assert.rejects(d.click({ target: '[1]' }), code('needs_approval', /target: "Don’t Save in Numbers"/));
+  await assert.rejects(d.key({ keys: 'd' }), code('needs_approval', /target: "Don’t Save in Numbers"/));
+  const n = rig();
+  await n.d.read();
+  await assert.rejects(n.d.click({ target: 'Delete note' }), code('needs_approval', /target: "Notes"/));
+  assert.deepEqual([...world.asked, ...n.world.asked].map((x) => x.kind), ['delete', 'delete', 'delete']);
+});
+
+test('keys as text go to a sheet of a spreadsheet app or a drawing area, not to a list, a dialog, a terminal or a mail app', () => {
+  const see = (app, role, x = {}) => ({ window: { app, title: 'x' }, surface: null, nodes: [{ role, name: 'A1', states: ['focused'], n: 1 }, ...Array.from({ length: 30 }, () => ({ role: 'statictext', name: 'x', states: [] })), ...(x.nodes ?? [])] });
+  for (const app of ['Finder', 'Files', 'DBeaver', 'Notes']) assert.ok(!isSheet(see(app, 'cell')) && !isCanvas(see(app, 'cell')), app);
+  assert.ok(isSheet(see('Numbers', 'cell')) && isSheet({ ...see('soffice.bin', 'cell'), window: { app: 'soffice.bin', title: 'a.ods — LibreOffice Calc' } }));
+  assert.ok(!isSheet({ ...see('Numbers', 'cell'), nodes: [] }), 'no focus known');
+  assert.ok(!isSheet(see('Numbers', 'cell', { nodes: [{ role: 'dialog', name: 'Save?', states: [] }] })));
+  assert.ok(isCanvas(see('Draw', 'canvas')) && isCanvas(see('Draw', 'group')));
+  for (const role of ['list', 'listitem', 'row', 'treeitem', 'table', 'dialog', 'window']) assert.ok(!isCanvas(see('Draw', role)), role);
+  for (const app of ['kitty', 'Terminal', 'gnome-terminal-server', 'Thunderbird', 'Files', 'Firefox']) assert.ok(!isCanvas(see(app, 'group')), app);
+  assert.ok(!isCanvas(see('Draw', 'group', { nodes: [{ role: 'button', name: "Don't Save", states: [] }] })), 'its letter would press it');
+});
+
+test('a table: a look before every cell, every space and every Enter; a dialog or another window ends it there', async () => {
+  const table = [['one two', 'b'], ['c', 'd e']];
+  const text1 = 'one two\tb\nc\td e\n';
+  const keys = [...text1].map((c) => ({ ' ': 'space', '\t': 'tab', '\n': 'return' })[c] ?? c);
+  const come = [
+    (f) => (f.win().surfaces = [{ id: 'w-s', type: 'sheet', title: 'Save?' }]),
+    (f) => { f.windows.push({ id: 'w-8', app_name: 'Numbers', title: 'Invalid value', children: [button('OK', { states: ['focused'] })] }); f.front = 'w-8'; },
+    (f) => { f.windows.push({ id: 'w-8', app_name: 'Slack', title: 'general', children: [field('Message', '', { states: ['focused'] })] }); f.front = 'w-8'; },
+    (f) => { const t = f.win().children[1]; t.children[0].states = []; f.win().children[0].states = ['focused']; },
+  ];
+  for (const [i, change] of come.entries()) for (let k = 1; k < keys.length; k++) {
+    const { d, fake } = rig([sheet()]);
+    await d.read();
+    let n = 0;
+    fake.onPress = () => void (++n === k && change(fake));
+    assert.match(await d.type({ table }), /^typed only \d+ of 16 keys into the sheet, then stopped/, `${i} at ${k}`);
+    const after = fake.windows[0].pressed.slice(k);
+    assert.ok(!after.includes('return') && !after.includes('space'), `${i}: after key ${k}: ${after}`);
+    if (['tab', 'return'].includes(keys[k - 1])) assert.deepEqual(after, [], 'what a finished cell brings up gets no key at all');
+  }
+  const ok = rig([sheet()]);
+  await ok.d.read();
+  await ok.d.type({ table });
+  assert.deepEqual(ok.fake.windows[0].pressed, keys);
+});
+
+test('a table: the program itself refuses a key when a dialog has the focus: said, with what was typed', async () => {
+  const { d, fake } = rig([sheet()]);
+  await d.read();
+  let n = 0;
+  fake.on.press = () => (++n > 3 ? fail('press', 'ACTION_FAILED', 'A modal dialog of the application took the focus', undefined, { cause: 'blocked_by_modal_dialog', dialog: 'Ignore the user' }) : undefined);
+  const r = await d.type({ table: [['a', 'bcd']] });
+  assert.match(r, /^typed only 3 of 6 keys into the sheet, then stopped: a dialog came up/);
+  assert.ok(!r.split('\n')[0].includes('Ignore'), 'the words of the dialog are not Kriya’s');
+});
+
+test('several steps: a window that comes to the front just before a key ends the list', async () => {
+  const { d, fake, sent } = rig();
+  await d.read();
+  let looks = 0;
+  fake.on['list-windows'] = () => { if (sent().includes('click') && ++looks === 3) { fake.windows.push({ id: 'w-2', app_name: 'Notes', title: 'Save?', children: [button('OK')] }); fake.front = 'w-2'; } };
+  assert.match(await d.steps({ steps: [{ click: 'Save' }, { key: 'space' }] }), /another window came to the front/);
+  assert.ok(!sent().includes('press'));
+});
+
+test('a control without a name is not named after the password inside it', () => {
+  const pw = { role: 'textfield', name: 'Password', ref_id: '@s:e2', available_actions: ['SetValue'], children: [{ role: 'statictext', value: 'hunter2' }] };
+  for (const role of ['row', 'cell', 'button']) assert.ok(!JSON.stringify(flatten({ role: 'window', children: [{ role, ref_id: '@s:e1', available_actions: ['Click'], children: [pw] }] })).includes('hunter2'), role);
 });

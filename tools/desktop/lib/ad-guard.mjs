@@ -51,19 +51,34 @@ const focusedOnes = (obs) => obs.nodes.filter((n) => (n.states ?? []).includes('
 export const focusOf = (obs) => focusedOnes(obs).find((n) => CELL.test(n.role ?? '')) ?? focusedOnes(obs)[0];
 export const secretFocus = (obs) => focusedOnes(obs).some(isSecret);
 
-/** Do keys go to the cells of a spreadsheet now, so that Tab and Enter only move on? Never in a dialog, a chat or a page. */
+const TERMINAL = /terminal|iterm|warp|ghostty|kitty|alacritty|wezterm|hyper|konsole|xterm|console|powershell|^(cmd|foot|tilix|terminator|st)(\.exe)?$/i;
+const ITEM = /^(list|listbox|listitem|row|tablerow|cell|gridcell|tablecell|table|grid|tree|treeitem|outline|outlineitem|dialog|alert|sheet|window)$/i;
+const asks = (obs) => !!obs.surface || obs.nodes.some((n) => /^(alert|dialog|sheet)$/.test(n.role));
+
+/** Do keys go to the cells of a spreadsheet now, so that Tab and Enter only move on? Only in an app known for it (a cell in a
+ * file manager or a database is not one), with the focus seen in it; never in a dialog, a chat or a page. */
 export function isSheet(obs) {
   const w = obs.window;
   if (!w || obs.surface || obs.page || obs.blind || isMessaging(w) || isBrowser(w) || secretFocus(obs)) return false;
   const f = focusOf(obs);
-  if (f && CELL.test(f.role ?? '')) return true;
   const app = SHEET_APP.test(bare(w.app)) || (/^soffice(\.bin|\.exe)?$/i.test(bare(w.app)) && /calc/i.test(w.title ?? ''));
-  if (!app || isDialog(obs)) return false;
+  if (!app || !f || asks(obs)) return false;
+  if (CELL.test(f.role ?? '')) return true;
+  if (isDialog(obs)) return false;
   // Numbers and Excel edit a cell in a text box of their own; a search box is not one.
-  return !f || (!PRESSED.test(f.role ?? '') && !/search|find|filter|name box/i.test(`${f.role} ${f.name ?? ''} ${f.description ?? ''}`));
+  return !PRESSED.test(f.role ?? '') && !/search|find|filter|name box/i.test(`${f.role} ${f.name ?? ''} ${f.description ?? ''}`);
 }
-/** A drawing area or another place without a field of its own: plain text may go there as keys. */
-export const isCanvas = (obs) => { const f = focusOf(obs); return !!f && !isField(f) && !PRESSED.test(f.role ?? '') && !obs.pageFocused && !obs.blind && !secretFocus(obs); };
+/** A drawing area or another place without a field of its own: plain text may go there as keys. Not where single letters are
+ * commands: a list, a dialog, a file manager, a mail app, a terminal. */
+export function isCanvas(obs) {
+  const f = focusOf(obs);
+  const w = obs.window;
+  if (!f || isField(f) || PRESSED.test(f.role ?? '') || ITEM.test(f.role ?? '') || obs.pageFocused || obs.blind || asks(obs) || secretFocus(obs)) return false;
+  return !isMessaging(w) && !isBrowser(w) && !isFiles(w) && !TERMINAL.test(bare(w?.app)) && !dropButton(obs);
+}
+/** The button in this window that throws away unsaved work. A plain "Delete" is one only beside a "Save". */
+export const dropButton = (obs) => obs.nodes.find((n) => /button/.test(n.role) && dropsWork(n, obs));
+export const dropsWork = (n, obs) => DROPS.test(bare(n.name)) && (!/^delete$/i.test(bare(n.name)) || obs.nodes.some((x) => /button/.test(x.role) && /^save\b/i.test(bare(x.name))));
 
 const texts = (nodes) => nodes.map((n) => bare(n.name)).filter(Boolean);
 /** Does this window look like one question (a dialog), so that its plain text says what "OK" means? */

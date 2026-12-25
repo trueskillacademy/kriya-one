@@ -74,7 +74,7 @@ export class FakeDesktop {
       const n = this.calls.length;
       const r = await this.exec(['--headed', c.command, c.args.combo, '--window-id', c.args.window_id], { signal });
       this.calls.length = n;
-      results.push({ command: c.command, ok: r.ok });
+      results.push({ command: c.command, ok: r.ok, ...(r.ok ? {} : { error: r.error }) });
       if (!r.ok) break;
     }
     return env('batch', { completed_entries: results.length, results });

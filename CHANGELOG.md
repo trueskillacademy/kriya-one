@@ -48,6 +48,12 @@ without a download, **Update now** works on Linux, and Desktop control arrives a
   before a button whose words it can't read. It never types passwords and does nothing on a locked screen. A bar shows
   while it works; **Stop** ends it at once. One approval covers the same kind of step in the same app. Computers you
   joined under Machines are not part of this Beta.
+- **Files first**: it makes sheets and documents as files and opens them in your app, instead of typing them in. Files with
+  macros, and files that are not what their name says, are not opened.
+- It never writes over a file you changed or still have open: it saves a new version beside it.
+- **Faster**: a key or click takes about half the time, and it can do several steps in one go; it stops at the first surprise.
+- Closing a window without saving asks for that by name: a yes for deleting something else does not cover it.
+- The Mac permission steps are correct now: turn on "node".
 
 ### Updates and install
 

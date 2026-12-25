@@ -55,15 +55,19 @@ desktop tool (lib/beta.mjs: words only) ── desktop_link ── server/deskto
   stale element is not used: the window is read again and shown.
 - **File first** (`lib/ad-files.mjs`): what lives in a file is made as a file and shown with `desktop_open({file})`. It
   answers when a window with that name is there, or says what came up instead. Only documents, only from the assistant's
-  own folders (the real path counts, so a link out of them is refused); no programs, scripts, pages or macro files. A
+  own folders (the real path counts, so a link out of them is refused); no programs, scripts or pages, nothing that holds
+  macros, and nothing whose content is not what its name says. A
   changed one is given as `new_version`: it takes the file's place only when nobody changed it since and no app has it
   open; else it is kept beside it (`squares-2.xlsx`) or refused with `changed`. No window is closed.
 - **Several steps in one call** (`desktop_steps`, up to 50): each step runs through the same checks as alone, with one
-  approval id for all. It ends at the first step that fails, has no visible effect or needs an approval, or when a dialog
+  approval id for all (it covers the same kind of step in the same app; throwing away unsaved work needs one that names
+  that button). It ends at the first step that fails, has no visible effect or needs an approval, or when a dialog
   or another window comes up, and says which were done. Inside one call the lock screen's answer is used for at most one
   second. Each step counts for the limit per minute.
-- **Tables as keys** (`desktop_type({table})`): only while a cell of a known spreadsheet app has the focus; at most 500
-  keys, and a look before every Enter (and after 40 keys), so that an Enter never answers a dialog that just came up. The keys go to the program's `mcp` mode on stdin, never on its command line.
+- **Tables as keys** (`desktop_type({table})`): only while the focus is seen in the sheet of a known spreadsheet app; at most 500
+  keys, and a look before every cell, space and Enter. It ends when the sheet is no longer in front, a dialog or menu is
+  open, or something else has the focus. The keys name the window, and on X11 the program refuses them while a dialog has
+  the focus. What remains: a dialog that comes up within one word may get the rest of that word's letters. The keys go to the program's `mcp` mode on stdin, never on its command line.
 - **Speed:** the window's parts are read at the same time, and the look after a step starts while the program that acts is
   still ending.
 - **Checked on the server, for every program call:** the flag, Stop, the lock screen (not known counts as locked).
