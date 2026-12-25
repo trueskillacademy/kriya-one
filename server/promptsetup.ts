@@ -58,7 +58,7 @@ export function setup(): Setup | null {
 /** Which tools need something set up first, and where the user does it (Kriya One). */
 export const SETUP_TOOLS: Record<string, { ok: (s: Setup) => boolean; how: string }> = {
   'android-device': { ok: (s) => s.phones.length > 0, how: 'a phone paired in Settings → Devices → Phones' },
-  desktop: { ok: (s) => s.computer.length > 0, how: 'Companion (Beta) or a machine’s Computer control set up in Settings → Devices → Machines' },
+  desktop: { ok: (s) => s.computer.length > 0, how: 'Companion or Computer control set up in Settings → Devices → Machines' },
   gmail: { ok: (s) => s.gmail, how: 'a Gmail app password in the vault (entry for gmail.com with Email and App password)' },
 };
 
