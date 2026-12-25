@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, session, shell, systemPreferences } from 'electron';
+import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
 import { createCoachWindows, displayMediaHandler, readCoachState } from './coachwin.mjs';
+import { installCompanion } from './companionwin.mjs';
 import { beforeReady as dictationBeforeReady, hasCommand, installDictation, runQuiet } from './dictation.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
@@ -78,8 +79,12 @@ let shellConfig = lib.readShellConfig(inst.shellConfigFile) || { mode: null, ser
 // NAT-MEETPACK1: the Meeting Coach's window (desktop/coachwin.mjs), from the tray even when the main window is hidden.
 const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...windowOptions(), title: `Meeting Coach · ${TITLE}` }), workArea: (b) => (b ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay()).workArea, load: () => readCoachState(coachStateFile), save: (s) => lib.saveWindowState(coachStateFile, s), log: (t) => slog(t) });
 
+/** COMPANION1: Companion's small see-through window (desktop/companionwin.mjs), once the app is ready. @type {ReturnType<typeof installCompanion> | null} */
+let companion = null;
+
 function showMain(hash = '') {
   if (!mainWindow) return;
+  companion?.mainShown(); // one or the other: Companion closes, its work goes on
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -412,6 +417,7 @@ function setSplash(text, detail = '') {
 async function openModePicker({ switching = false } = {}) {
   bootSeq++;
   coach.close();
+  companion?.off();
   stopWatch();
   activeMode = 'picker';
   activeTarget = { mode: 'picker' };
@@ -479,6 +485,7 @@ async function bootRemote(server) {
   const target = lib.remoteTarget(server?.url);
   if (!target) return openModePicker({ switching: true });
   coach.close();
+  companion?.off();
   const seq = ++bootSeq;
   stopWatch();
   activeMode = 'remote';
@@ -595,9 +602,11 @@ function updateTrayMenu() {
       lib.buildTrayTemplate({
         mode: activeMode,
         serverName: activeServer?.name || '',
+        companion: !!companion?.on,
         handlers: {
           open: () => showMain(),
           coach: () => coach.open(activeTarget),
+          companion: () => companion?.open(),
           settings: () => showMain('/setup#settings'),
           restart: () => restartBackend(),
           switchMode: () => openModePicker({ switching: true }),
@@ -671,6 +680,7 @@ function createWindow() {
   const later = () => (clearTimeout(t), (t = setTimeout(saveState, 500)));
   mainWindow.on('resize', later);
   mainWindow.on('move', later);
+  mainWindow.on('restore', () => companion?.mainShown()); // from the taskbar or the Dock
 }
 
 function saveState() {
@@ -814,6 +824,10 @@ app.whenReady().then(() => {
       slog(`appimage: menu entry failed: ${e}`);
     }
   }
+  companion = installCompanion(
+    { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
+    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog },
+  );
   createTray();
   createWindow();
   boot();
@@ -827,5 +841,5 @@ app.whenReady().then(() => {
   tellRolledBack().then(tellUnsigned).catch((e) => slog(`first-launch notes: ${e}`));
   // NAT-DICTATE1: dictation in any app (Settings → Voice → Dictation; off by default): desktop/dictation.mjs.
   const pillUrl = () => (activeTarget.mode === 'picker' || !activeTarget.base ? '' : new URL('/ui/dictatepill.html', activeTarget.base).href);
-  installDictation({ app, BrowserWindow, globalShortcut, clipboard, ipcMain, screen, shell, systemPreferences, Notification }, { file: path.join(inst.instDir, 'dictation.json'), preload: path.join(SHELL_DIR, 'preload.cjs'), log: slog, run: runQuiet, has: hasCommand, pillUrl, allowed: fromActivePanel });
+  installDictation({ app, BrowserWindow, globalShortcut, clipboard, ipcMain, screen, shell, systemPreferences, Notification }, { file: path.join(inst.instDir, 'dictation.json'), preload: path.join(SHELL_DIR, 'preload.cjs'), log: slog, run: runQuiet, has: hasCommand, pillUrl, allowed: fromActivePanel, onListening: (on) => void companion?.hold('dictation', on) });
 });

@@ -1,0 +1,36 @@
+// COMPANION1: Companion in the main window: the ⋯ menu's item (only in the desktop app, only while "Companion (Beta)" is
+// on), the shell told of that switch for its tray entry, and this window quiet while Companion's own is open. Quiet is
+// what a panel hidden by the launchpad already is (web/onscreen.js): no hands-free, no take, no talk key, nothing read
+// aloud, the microphone let go of. So only one window of Kriya ever listens.
+import { setShown } from '/ui/onscreen.js';
+import { S } from '/ui/app/state.js';
+
+const desk = window.kriyaDesktop?.companion ?? null;
+let on = null;
+let isOpen = false;
+const wakers = new Set();
+
+/** Companion's window is open: this one doesn't listen. */
+export const companionOpen = () => isOpen;
+/** f() when Companion closes. */
+export const onCompanionClosed = (f) => void wakers.add(f);
+
+function opened(now) {
+  if (isOpen === now) return;
+  isOpen = now;
+  setShown(!now);
+  if (!now) for (const f of wakers) f();
+}
+
+/** After every load of the panel's state, and when the setting changes: the shell shows or hides its tray entry. */
+export async function companionSetting(want = S.config?.companion === true) {
+  if (!desk || want === on) return;
+  on = want;
+  opened(!!(await desk.on(want).catch(() => null))?.open);
+}
+
+/** The ⋯ menu's item, or null. */
+export const companionItem = () =>
+  desk && on ? { id: 'companion', icon: 'laptop', label: 'Companion', sub: 'small window, hands-free, works in your apps', action: true, run: () => void desk.open() } : null;
+
+desk?.onOpen(opened);
