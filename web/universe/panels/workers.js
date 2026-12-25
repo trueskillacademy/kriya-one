@@ -36,7 +36,7 @@ export async function mount(el, ctx) {
   let live = null;
   let shown = false;
   let pane = null; // { id, host, over, box, tx, steps }
-  const tabs = tabRow({ label: 'Workers', find: 'Find a worker', pick: (id) => ((at = id), draw()) });
+  const tabs = tabRow({ label: 'Workers', find: 'Find a worker', many: 'workers', pick: (id) => ((at = id), draw()) });
   const line = document.createElement('div');
   line.className = 'item-line';
   const body = document.createElement('div');

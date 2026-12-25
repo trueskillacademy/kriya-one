@@ -1,4 +1,4 @@
-.wrap { height: 100%; overflow-y: auto; padding: 24px calc(var(--room-r) + 24px) calc(var(--dock) + 16px) calc(var(--room-l) + 24px); }
+.wrap { height: 100%; overflow-y: auto; padding: 24px 24px calc(var(--dock) + 16px); }
 .wrap ol { max-width: 640px; margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 6px; }
 .wrap li { display: flex; gap: 6px; padding: 3px; border-radius: var(--ts-radius-sm); }
 .wrap li.marked { background: color-mix(in srgb, var(--ts-accent) 25%, var(--ts-surface)); }

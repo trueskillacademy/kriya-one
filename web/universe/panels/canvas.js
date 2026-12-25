@@ -21,9 +21,9 @@ export async function mount(el, ctx) {
   let at = null;
   let live = null;
   const frames = new Map(); // item → { el, url }
-  const tabs = tabRow({ label: 'Canvas', find: 'Find a tab', pick: (id) => ((at = id), draw()), close: (id) => void api(`/api/canvas/${id}/close`, {}).catch((e) => say(e.message)) });
+  const tabs = tabRow({ label: 'Canvas', find: 'Find a tab', many: 'tabs', pick: (id) => ((at = id), draw()), close: (id) => void api(`/api/canvas/${id}/close`, {}).catch((e) => say(e.message)) });
   const bar = make('div', { className: 'item-line' });
-  const body = make('div', { className: 'tab-body' });
+  const body = make('div', { className: 'tab-body pages' });
   const root = make('div', { className: 'tabbed' }, tabs.el, bar, body);
   root.classList.add('with-line');
   el.replaceChildren(root);

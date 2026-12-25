@@ -27,7 +27,7 @@
 .s-app.busy .busy-tag { display: block; }
 
 /* the bar of apps */
-.dock { position: absolute; z-index: 950; left: 50%; bottom: 8px; translate: -50% 0; max-width: calc(100% - 12px); padding: 6px 8px; border: 1px solid var(--ts-border-strong); border-radius: 18px; background: color-mix(in srgb, var(--ts-surface-raised) 90%, transparent); box-shadow: var(--ts-shadow-3); }
+.dock { position: absolute; z-index: 950; left: 50%; bottom: 8px; translate: -50% 0; max-width: calc(100% - 12px); padding: 6px 8px; border: 1px solid var(--ts-border-strong); border-radius: 18px; background: var(--ts-surface-raised); box-shadow: var(--ts-shadow-3); }
 .dock ul { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .dock li.gap { width: 1px; height: 32px; margin: 0 4px; background: var(--ts-border-strong); }
 .dock button { position: relative; display: block; padding: 0 2px 7px; border: 0; border-radius: 12px; background: none; }
@@ -69,7 +69,7 @@
 
 /* ---------- what is added to Companion's window ---------- */
 .cmp-in.cmp-page { position: absolute; z-index: 1000; top: 50px; right: 12px; width: 324px; max-width: calc(100% - 24px); padding: 0; overflow: visible; }
-.cmp-in .cmp { max-height: calc(100dvh - 44px - var(--dock) - 58px); overflow-y: auto; box-shadow: 0 10px 30px rgb(6 13 40 / .28); }
+.cmp-in .cmp { max-height: calc(100dvh - 44px - var(--dock) - 58px); overflow-y: auto; background: var(--ts-surface); box-shadow: 0 10px 30px rgb(6 13 40 / .28); }
 .cmp-in h2 { margin-left: 8px; font: 600 13px/1 var(--ts-font-sans); }
 .cmp-in .heard { padding: 8px 14px 10px !important; }
 .cmp-in .heard:empty { padding: 0 0 8px !important; }
@@ -99,13 +99,24 @@
 .ask-leave p { margin: 8px 0 16px; }
 .ask-leave::backdrop { background: rgb(6 13 40 / .45); }
 
-/* the tabs of Canvas and Workers */
-.tabbed { display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; padding: 0 var(--room-r, 0) var(--dock) var(--room-l, 0); background: var(--ts-surface); }
-.tabbar { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 8px; border-bottom: 1px solid var(--ts-border); }
-.tabs { display: flex; flex: 1; gap: 2px; min-width: 0; margin: 0; padding: 4px 2px 0; overflow-x: auto; scrollbar-width: thin; align-self: end; }
+/* the tabs of Canvas and Workers. Both fill the whole area: Kriya's window and the bar of apps float on top. The two rows
+   of controls keep clear of Kriya's window; what scrolls can be scrolled clear of the bar of apps. */
+.tabbed { display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; background: var(--ts-surface); }
+.tabbar { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 calc(var(--room-r, 0px) + 8px) 0 calc(var(--room-l, 0px) + 8px); border-bottom: 1px solid var(--ts-border); }
+.tabs { display: flex; flex: 1; gap: 2px; min-width: 0; margin: 0; padding: 4px 2px 0; overflow-x: auto; scrollbar-width: none; align-self: end; }
+/* more tabs that way: an arrow, and the row fades out towards it */
+.tabs.more-l { mask-image: linear-gradient(90deg, transparent, #000 40px); }
+.tabs.more-r { mask-image: linear-gradient(270deg, transparent, #000 40px); }
+.tabs.more-l.more-r { mask-image: linear-gradient(90deg, transparent, #000 40px calc(100% - 40px), transparent); }
+.tabbar .turn { display: grid; flex: none; place-items: center; width: 28px; height: 30px; padding: 0; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); }
+.tabbar .turn:disabled { cursor: default; border-color: transparent; background: none; }
+.tabbar .turn:disabled .icon { opacity: .35; }
+.tabbar .turn:not(:disabled):hover { background: var(--ts-surface-sunken); }
+.tabbar .turn .icon { width: 16px; height: 16px; }
 .tabbar .tab { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; max-width: 220px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: none; font-size: 13px; }
 .tabbar .tab:hover { background: var(--ts-surface-sunken); }
 .tabbar .tab[aria-selected="true"] { border-color: var(--ts-border-strong); background: var(--ts-primary-tint); font-weight: 600; }
+.tabbar .tab:focus-visible { outline-offset: -3px; }
 .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ts-text); }
 .tab .dot.on { border-color: var(--mark); background: var(--mark); }
@@ -113,13 +124,16 @@
 .tabbar .find::placeholder { color: var(--ts-text); opacity: 1; }
 .tabbar .many-n { flex: none; font-size: 13px; }
 .tab-body { grid-row: 3; position: relative; min-height: 0; overflow: hidden; }
+/* a page's last lines: at its end the wheel moves the page itself up, clear of the bar of apps */
+.tab-body.pages { overflow-y: auto; scrollbar-width: none; }
+.tab-body.pages:has(> iframe)::after { content: ""; position: absolute; top: 100%; width: 1px; height: var(--dock); }
 .tab-body > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 .tab-body > iframe.off { visibility: hidden; }
 .tabbed[hidden] { display: none !important; }
 .tab-body > :is(.none, .site-card) { padding: 24px; font-size: 15px; }
 
 /* the line under the tabs: a version, a question; a worker's name, status, engine and machine */
-.item-line { display: none; align-items: center; gap: 10px; min-height: 40px; padding: 4px 12px; border-bottom: 1px solid var(--ts-border); font-size: 13px; }
+.item-line { display: none; align-items: center; gap: 10px; min-height: 40px; padding: 4px calc(var(--room-r, 0px) + 12px) 4px calc(var(--room-l, 0px) + 12px); border-bottom: 1px solid var(--ts-border); font-size: 13px; }
 .with-line .item-line { display: flex; }
 .empty-tabs :is(.item-line, .tabbar) { display: none; }
 .item-line select { min-height: 30px; max-width: 260px; padding: 0 6px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); color: inherit; font: inherit; }
@@ -137,13 +151,14 @@
 /* a worker's screen and its steps, as in the main window (web/style.css .term, .wk-tx) */
 .tab-body > .term-box { height: 100%; }
 .tab-body > [hidden], .wk-tx-pane [hidden] { display: none !important; }
-.term { flex: 1; min-height: 0; margin: 0; padding: 12px 16px; overflow: auto; border: 0; background: #0D1017; color: #D6DBE5; font: 13px/1.45 var(--ts-font-mono); white-space: pre; }
+.term { flex: 1; min-height: 0; margin: 0; padding: 12px 16px calc(var(--dock) + 12px); overflow: auto; border: 0; background: #0D1017; color: #D6DBE5; font: 13px/1.45 var(--ts-font-mono); white-space: pre; }
 .term:focus-visible { outline-offset: -3px !important; }
-.wk-tx-pane { display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 8px; height: 100%; padding: 10px 14px; font-size: 13px; }
+.wk-tx-pane { display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 8px; height: 100%; padding: 10px 0 0; font-size: 13px; }
+.wk-tx-pane > :not(.wk-tx) { margin: 0 calc(var(--room-r, 0px) + 14px) 0 calc(var(--room-l, 0px) + 14px); }
 .wk-tx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .wk-tx-counts { flex: 1; min-width: 12em; font-variant-numeric: tabular-nums; }
 .wk-tx-pane .ghost { min-height: 30px; padding: 0 12px; border: 1px solid var(--ts-border-strong); border-radius: 99px; background: var(--ts-surface); }
-.wk-tx { margin: 0; padding: 0; overflow: auto; list-style: none; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); }
+.wk-tx { margin: 0; padding: 0 0 var(--dock); overflow: auto; list-style: none; border-top: 1px solid var(--ts-border); }
 .wk-tx-step { display: grid; grid-template-columns: 48px 74px minmax(0, 1fr); gap: 8px; padding: 6px 10px; border-left: 3px solid var(--ts-border); border-bottom: 1px solid var(--ts-border); }
 .wk-tx-step:is([data-kind="denied"], [data-kind="error"]) { border-left-color: var(--ts-danger); }
 .wk-tx-kind { font-weight: 600; }

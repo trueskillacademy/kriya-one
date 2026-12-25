@@ -12,7 +12,7 @@ import { agentPorts, freePort, killTracked, tmpDir } from './harness.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const worker = (id: string, name: string, o: object) => ({ id, name, task: 'x', approach: '', verification: '', folder: '/tmp', model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'ok', verification: 'ok', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: '2026-12-01T10:00:00.000Z', finishedAt: '2026-12-01T11:00:00.000Z', ...o });
 
-export async function kriyaOne({ on, engine = false, pace = 1 }: { on: boolean; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number }) {
+export async function kriyaOne({ on, engine = false, pace = 1, testApps = true }: { on: boolean; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number; testApps?: boolean }) {
   const home = tmpDir('universe-panel');
   const port = await freePort(2);
   const base = `http://localhost:${port}`;
@@ -35,6 +35,7 @@ export async function kriyaOne({ on, engine = false, pace = 1 }: { on: boolean; 
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_HOME: home, ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   let out = '';
+  if (!testApps) delete env.KRIYA_UNIVERSE_TEST;
   if (engine) {
     const cfg = path.join(home, 'claude');
     fs.mkdirSync(cfg);
@@ -67,6 +68,8 @@ export async function kriyaOne({ on, engine = false, pace = 1 }: { on: boolean; 
       return p;
     },
     agent: async (verb: string, args: unknown) => (await fetch(`${base}/api/agent/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(home, 'state', 'state.json'), 'utf8')).sessions['w-wtax1'].token}`, 'content-type': 'application/json' }, body: JSON.stringify(args) })).json() as Promise<any>,
+    /** As Kriya's own session: its token, read when it is needed. */
+    master: async (verb: string, args: unknown) => (await fetch(`${base}/api/agent/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(home, 'state', 'state.json'), 'utf8')).sessions.master.token}`, 'content-type': 'application/json' }, body: JSON.stringify(args) })).json() as Promise<any>,
     async close() {
       await browser.close().catch(() => {});
       await killTracked(server);

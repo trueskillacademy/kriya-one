@@ -5,8 +5,8 @@ import { plain } from '../universelib.js';
 
 const MANY = 8;
 
-/** o: { label, find: the field's words, pick(id), close?(id) } → { el, draw(items, at), show(id) }. items: { id, name, title, on } */
-export function tabRow({ label, find, pick, close }) {
+/** o: { label, find: the field's words, many: what they are called, pick(id), close?(id) } → { el, draw(items, at), show(id) }. items: { id, name, title, on } */
+export function tabRow({ label, find, many, pick, close }) {
   const el = document.createElement('div');
   el.className = 'tabbar';
   const list = document.createElement('div');
@@ -19,7 +19,30 @@ export function tabRow({ label, find, pick, close }) {
   const count = document.createElement('span');
   count.className = 'many-n';
   count.setAttribute('role', 'status');
-  el.append(list, field, count);
+  // Not all of them fit: an arrow on the side where more are. For the pointer; the keyboard has the arrow keys.
+  const turn = (side, by) => {
+    const b = document.createElement('button');
+    Object.assign(b, { type: 'button', className: 'turn', tabIndex: -1, title: side === 'left' ? 'Tabs before these' : 'More tabs', hidden: true });
+    b.setAttribute('aria-hidden', 'true');
+    b.append(icon(`chevron-${side}`));
+    b.onclick = () => list.scrollBy({ left: by * list.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    return b;
+  };
+  const before = turn('left', -1);
+  const after = turn('right', 1);
+  function ends() {
+    const l = list.scrollLeft > 2;
+    const r = list.scrollLeft + list.clientWidth < list.scrollWidth - 2;
+    before.hidden = !l && !r;
+    after.hidden = before.hidden;
+    before.disabled = !l;
+    after.disabled = !r;
+    list.classList.toggle('more-l', l);
+    list.classList.toggle('more-r', r);
+  }
+  list.onscroll = ends;
+  new ResizeObserver(() => (nodes.get(at)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), ends())).observe(list);
+  el.append(before, list, after, field, count);
   const nodes = new Map();
   let items = [];
   let at = null;
@@ -66,8 +89,9 @@ export function tabRow({ label, find, pick, close }) {
     }
     field.hidden = items.length <= MANY && !field.value;
     count.hidden = field.hidden;
-    count.textContent = field.value ? `${shown.length} of ${items.length}` : String(items.length);
+    count.textContent = field.value ? `${shown.length} of ${items.length} ${many}` : `${items.length} ${many}`;
     if (moved) nodes.get(now)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    ends();
   }
   field.oninput = () => draw(items, at);
   field.onkeydown = (e) => {

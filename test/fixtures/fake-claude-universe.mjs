@@ -52,6 +52,16 @@ function tui() {
       await call('app_work', { name: 'sales table and notes', facts: String(a?.results?.[0]?.from_the_worker ?? ''), parts: [{ app: 'test', task: 'Mark the best region' }, { app: 'test2', task: 'Write a short summary' }] });
       return 'The table is filled in, the best region is marked, and the summary is in the notes.';
     }
+    if (tools.includes('finish')) {
+      // An ordinary worker at work, for something to watch in the Workers app.
+      const files = ['src/checkout.ts', 'src/cart.ts', 'test/checkout.test.ts', 'src/prices.ts'];
+      for (let i = 0; i < 240; i++) {
+        const f = files[i % 4];
+        process.stdout.write([`● Read(${f})\n  ⎿ Read ${120 + i * 7} lines\n\n`, `● Update(${f})\n  ⎿ Updated ${f} with ${3 + i} additions\n     ${40 + i} -  const total = items.reduce((a, x) => a + x.price, 0);\n     ${40 + i} +  const total = round(items.reduce((a, x) => a + x.price * x.count, 0));\n\n`, `● Bash(node --test ${f})\n  ⎿ ✔ adds up the prices of all items (${2 + i} ms)\n    ✔ rounds to two places\n\n`][i % 3]);
+        await sleep(400);
+      }
+      return 'Done.';
+    }
     const act = async (label, commands, ms = 500) => (await sleep(ms), await call('do', { rev: 999, label, commands }));
     if (/sales by region/.test(prompt)) {
       await act('Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }]);

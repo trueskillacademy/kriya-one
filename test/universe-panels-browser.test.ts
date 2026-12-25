@@ -116,13 +116,57 @@ describe('Kriya Universe: Canvas and Workers', () => {
     await d.locator('.wk-tx-pane:visible').waitFor();
     await shot(d, '9-workers-finished');
     // Watching only.
-    assert.deepEqual(await d.locator('#win-workers').evaluate((el) => [...el.querySelectorAll('button, input, textarea, select')].map((b) => (b.textContent || b.getAttribute('placeholder'))!.trim()).filter((t) => /stop|send|message|start|type/i.test(t))), []);
+    assert.deepEqual(await d.locator('#win-workers').evaluate((el) => [...el.querySelectorAll('button, input, textarea, select')].map((b) => (b.textContent || b.getAttribute('placeholder') || b.getAttribute('title') || '').trim()).filter((t) => /stop|send|message|start|type/i.test(t))), []);
     // Not on the screen: nothing is fetched.
     await d.click('.dock [data-id="canvas"]');
     asked.length = 0;
     await d.waitForTimeout(2200);
     assert.deepEqual(asked.filter((x) => /workers/.test(x)), []);
     await d.close();
+  });
+
+  test('both fill the screen; controls stay clear of Kriya’s window, the last line can be scrolled clear of the bar of apps', async () => {
+    await k.agent('canvas_show', { title: 'Long', html: '<!doctype html><title>Long</title><body style="margin:0">' + '<p>line</p>'.repeat(80) + '<p id="end">the end</p>' });
+    for (const [width, height] of [[1280, 800], [1920, 1080]] as const) {
+      const d = await desk();
+      await d.setViewportSize({ width, height });
+      const box = (sel: string) => d.locator(sel).first().boundingBox().then((b) => b!);
+      const clear = async (sel: string) => {
+        const [b, w] = [await box(sel), await box('#float')];
+        assert.ok(b.x + b.width <= w.x || b.x >= w.x + w.width || b.y + b.height <= w.y || b.y >= w.y + w.height, `${sel} is under Kriya's window at ${width}`);
+      };
+      await d.click('.dock [data-id="workers"]');
+      await d.locator('.tab', { hasText: 'Tax research' }).click();
+      await d.locator('.term', { hasText: /reading page \d{2,}/ }).waitFor();
+      const area = await box('#area');
+      const term = await box('#win-workers .term');
+      assert.deepEqual([term.x, Math.round(term.width), Math.round(term.y + term.height)], [0, width, height], `the terminal fills the screen: ${JSON.stringify(area)}`);
+      for (const c of ['#win-workers .find', '#win-workers .many-n', '#win-workers .item-line .btn', '#win-workers .turn:last-of-type']) await clear(c);
+      assert.match((await d.locator('#win-workers .many-n').textContent())!, /^24 workers$/);
+      assert.ok(await d.locator('#win-workers .tabs.more-r').count(), 'a sign that there are more tabs');
+      const end = await d.locator('#win-workers .term').evaluate((el: any) => ((el.scrollTop = el.scrollHeight), parseFloat(getComputedStyle(el).paddingBottom)));
+      const dock = await box('.dock');
+      assert.ok(term.y + term.height - end <= dock.y, 'the last line is above the bar');
+      await d.click('.dock [data-id="canvas"]');
+      await d.locator('#win-canvas .tab', { hasText: 'Long' }).click();
+      const last = d.frameLocator('#win-canvas .tab-body > iframe:not([hidden])').locator('#end');
+      await last.waitFor();
+      const page = await box('#win-canvas .tab-body > iframe:not([hidden])');
+      assert.deepEqual([page.x, page.width, Math.round(page.y + page.height)], [0, width, height]);
+      await d.mouse.move(300, 400);
+      for (let i = 0; i < 12; i++) await d.mouse.wheel(0, 900), await d.waitForTimeout(60);
+      await until(async () => { const b = (await last.boundingBox())!; return b.y + b.height <= dock.y; }, `the page's end is above the bar at ${width}`);
+      // Kriya's window folds and moves.
+      await d.click('#b-fold');
+      await until(async () => (await box('#float')).height < 60, 'folded');
+      const w = await box('#drag');
+      await d.mouse.move(w.x + 120, w.y + 12);
+      await d.mouse.down();
+      await d.mouse.move(400, 500, { steps: 4 });
+      await d.mouse.up();
+      await until(async () => { const m = await box('#float'); return Math.abs(m.x - 280) < 6 && Math.abs(m.y - 488) < 6; }, `moved at ${width}`);
+      await d.close();
+    }
   });
 
   test('“show me the worker for …” is a small thing: straight to that tab', async () => {
