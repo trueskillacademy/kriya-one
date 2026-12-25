@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCarryOn, isSpokenYes, isStop, parseReply, plainStep, voiceAllowed } from '../server/companionrules.ts';
+import { INSTRUCTIONS, isCarryOn, isSpokenYes, isStop, parseReply, plainStep, voiceAllowed } from '../server/companionrules.ts';
 
 const ask = (action: string, title = 'Send the mail to Asha?', details = '') => ({ title, details, outward: { action, target: 'Mail' } });
 
@@ -42,4 +42,9 @@ test('steps in plain words; the helper calls are left out', () => {
   assert.equal(t('mcp__web-browser__browser_open', 'x'), 'Using the web browser');
   for (const n of ['TodoWrite', 'ToolSearch', 'mcp__upa__request_approval', 'mcp__upa__progress']) assert.equal(t(n, 'x'), null, n);
   assert.equal(t('SomethingNew', 'x'), 'Working');
+});
+
+test('the worker writes for a small window: nothing is read aloud', () => {
+  assert.doesNotMatch(INSTRUCTIONS, /aloud|as you would say|spoken repl/i);
+  assert.match(INSTRUCTIONS, /only shown as text/);
 });

@@ -113,6 +113,29 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await panel.context().close();
   });
 
+  test('nothing is spoken, whatever the panel’s “Spoken replies” says: a result is text and stays, and the ear stays open', async () => {
+    const p = await open('idle');
+    const spoken: string[] = [];
+    p.on('request', (r) => r.url().includes('/api/voice/tts') && spoken.push(r.url()));
+    await p.evaluate(() => localStorage.setItem('upa.speak', '1'));
+    await p.waitForSelector('[data-do="start"]');
+    await p.waitForTimeout(450);
+    await p.click('[data-do="start"]');
+    await say(p, 'ear-title', /Listening/);
+    await go('result');
+    await say(p, 'work-title', /the total is 2,450/);
+    await go('asking-send');
+    await say(p, 'work-title', /Send the mail/);
+    assert.equal(await p.getAttribute('#work', 'data-asks'), '');
+    await go('result');
+    await p.waitForTimeout(1500);
+    assert.match((await p.textContent('#work-title'))!, /the total is 2,450/);
+    assert.equal(await p.getAttribute('#work', 'data-asks'), null);
+    assert.match((await p.textContent('#ear-title'))!, /Listening/);
+    assert.deepEqual(spoken, []);
+    await p.context().close();
+  });
+
   test('an approval: a script’s click decides nothing, the user’s does; closing with work running asks first', async () => {
     const p = await open('idle');
     await p.waitForSelector('[data-do="start"]');

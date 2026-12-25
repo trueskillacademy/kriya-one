@@ -409,6 +409,7 @@ async function run(x: Item) {
   const w = need();
   f.waiting = f.waiting.filter((i) => i !== x);
   f.current = x;
+  const shown = f.result;
   if (!x.answer) f.lastRequest = { id: x.id, text: x.text, via: x.via, at: x.at };
   f.result = null;
   f.error = null;
@@ -439,7 +440,7 @@ async function run(x: Item) {
   const limit = (w.harness ?? 'claude') === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), process.env.TZ || 'UTC');
   if (r.ok && !limit) {
     f.notes = [];
-    done(x, r.text);
+    if (!done(x, r.text)) f.result = shown; // room talk: what was to read before it is there again
   } else {
     if (r.sent) f.notes = [];
     failed(x, limit ? 'The plan’s limit is reached. Say carry on when it is free again.' : plainError(r));
@@ -456,17 +457,19 @@ function plainError(r: { reason: string; error?: string; text: string }): string
   return knownRedactor()(String(r.error || r.text || 'It did not work.')).slice(0, 400);
 }
 
-function done(x: Item, reply: string) {
+/** False: it was no request. */
+function done(x: Item, reply: string): boolean {
   const p = parseReply(reply);
   if (!p) {
     // Not meant for Kriya: marked in the chat, where it then counts for nothing (desktopdriver.ts).
     const m = x.chatId && !x.adds?.length ? store.chatMessages(400).find((c) => c.id === x.chatId) : null;
     if (m) store.updateChat(m.id, { meta: { ...m.meta, companion: { ...(m.meta!.companion as object), notRequest: true } } });
-    return;
+    return false;
   }
   const text = knownRedactor()(p.text).slice(0, 4000);
   f.result = { text, file: p.path ? baseName(p.path) : null, at: now() };
   chat('event', text, { requestId: x.id, ...(p.path ? { file: baseName(p.path), path: p.path } : {}) });
+  return true;
 }
 
 function failed(x: Item, why: string) {
