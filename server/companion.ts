@@ -365,8 +365,8 @@ async function say(b: any) {
   }
   f.waiting.push(item);
   const how = f.current || item.held || f.waiting.some((x) => x !== item && !x.held) ? 'next' : 'started';
-  changed();
-  pump();
+  pump(); // a request that starts now is told once, as working
+  if (how === 'next') changed();
   return { accepted: true, how };
 }
 
@@ -737,7 +737,7 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer,
   c.on('close', () => {
     clearInterval(keep);
     conns.delete(c);
-    if (!conns.size) sleepSoon(graceMs());
+    if (!conns.size) sleepSoon(closing ? 0 : graceMs());
   });
   c.on('text', (t: string) => /"type"\s*:\s*"ping"/.test(t) && c.send('{"type":"pong"}'));
   c.send(JSON.stringify({ type: 'state', ...state() }));

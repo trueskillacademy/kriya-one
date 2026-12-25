@@ -11,7 +11,7 @@ import { after, before, beforeEach, test } from 'node:test';
 // The real engine side (a message mid-turn, an end that leaves nothing running) is test/companionsession.test.ts.
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-companion-'));
-Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', UPA_DESKTOP_CALLS_PER_MIN: '100000', KRIYA_COMPANION_GRACE_MS: '40', UPA_TMUX_SOCKET: `upa-test-companion-${process.pid}` });
+Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', UPA_DESKTOP_CALLS_PER_MIN: '100000', KRIYA_COMPANION_GRACE_MS: '60000', UPA_TMUX_SOCKET: `upa-test-companion-${process.pid}` });
 delete process.env.UPA_LAUNCHPAD_URL;
 const OWN = path.join(HOME, '.one');
 fs.mkdirSync(OWN, { recursive: true });
@@ -372,6 +372,17 @@ test('close and open again: the engine sleeps, the conversation stays; never asl
   await running(3);
   await call('close', { work: 'stop' });
   assert.deepEqual([turns[2]!.over, companion.state().phase, companion.state().pausedBy], [true, 'paused', 'closed']);
+  // Closed with nothing running, its socket gone in the same moment: asleep at once, not after the minute's grace.
+  for (const x of companion.state().waiting) await call('remove', { id: x.id });
+  await say('four');
+  await running(4);
+  turns[3]!.end('Done four.');
+  await until(() => companion.state().phase === 'idle');
+  const d = new WebSocket(`${BASE.replace('http', 'ws')}/api/companion/ws`);
+  await new Promise((r) => (d.onmessage = r));
+  const k = kills;
+  void call('close', { work: 'finish' }).then(() => d.close());
+  await until(() => kills > k);
 });
 
 test('locked or asleep: the work pauses and waits; pausing with nothing to do changes nothing', async () => {
