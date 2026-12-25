@@ -39,7 +39,7 @@ export function companionUrl(target) {
 /**
  * What this desktop allows. floating: see-through, on top, placed by us. keyboard: how the window gets the keyboard only
  * when asked: 'switch' (macOS, Windows: setFocusable), 'dock' (X11: a dock window, which window managers never focus by
- * a click, but do when it asks), 'normal' (Wayland: the desktop decides).
+ * a click, but do when it asks; one that does so anyway gets it back after the click: calls.pressed), 'normal' (Wayland: the desktop decides).
  */
 export function windowKind({ platform, env = {}, ozone = '' }) {
   if (platform !== 'linux') return { floating: true, keyboard: 'switch' };
@@ -131,6 +131,7 @@ export function createCompanion(d) {
   let closing = null; // the timer of a close the page was asked about
   let stopLock = null;
   let shortcutOk = false;
+  let asked = false; // the keyboard is here because the user asked for it
   let micFree = []; // who waits for the page to have let go of the microphone
   const holds = new Set(); // 'meeting' | 'dictation': who uses the microphone instead
   const away = new Set(); // 'locked' | 'sleep'
@@ -162,11 +163,13 @@ export function createCompanion(d) {
       win.setFocusable(true);
       win.setSkipTaskbar(true); // Windows puts a focusable window in the taskbar
     }
+    asked = true;
     win.focus();
     tell({ type: 'keyboard', on: true });
   }
   /** The keyboard goes back to the app it came from. */
   function giveBack() {
+    asked = false;
     if (!live() || !win.isFocused()) return;
     win.blur();
     if (d.kind.keyboard === 'switch') win.setFocusable(false);
@@ -190,6 +193,7 @@ export function createCompanion(d) {
 
   function gone() {
     win = null;
+    asked = false;
     clearTimeout(closing);
     closing = null;
     aside = false;
@@ -248,6 +252,7 @@ export function createCompanion(d) {
       tell({ type: 'close-asked' });
       closing = later(() => shut(), LIMITS.closeMs);
     });
+    win.on('blur', () => (asked = false));
     win.on('closed', gone);
     win.webContents.on('render-process-gone', (_e, x) => {
       log(`companion: the page stopped (${x?.reason})`);
@@ -307,6 +312,8 @@ export function createCompanion(d) {
       put();
     },
     keyboard: (on) => (on ? take() : giveBack()),
+    /** A press of the pointer in the window is over: if that alone brought the keyboard here, it goes back. */
+    pressed: () => d.kind.keyboard === 'dock' && !asked && giveBack(),
     /** Kriya must click inside `target`: { moved } once the window is out of the way; null: back again. */
     aside: (target) => {
       if (!target) {

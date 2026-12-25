@@ -63,8 +63,8 @@ describe('COMPANION1 what a sentence means', () => {
   });
 
   test('sending: only "yes, send it" and "approve" are a yes', () => {
-    for (const t of ['Yes, send it.', 'yes send it', 'Approve', 'Approve.', 'Yes, please send it', 'Yes, approve it']) assert.deepEqual(cl.meaning(t, on(send)), { do: 'answer', yes: true, id: 'a1' }, t);
-    for (const t of ['Yes', 'ok', 'Sure.', 'go ahead', 'approved', 'send it', 'yeah okay']) assert.equal(cl.meaning(t, on(send)).do, 'note', t);
+    for (const t of ['Yes, send it.', 'yes send it', 'Approve', 'Approve.', 'Kriya, approve', 'Yes, approve', 'Yes, send it, please']) assert.deepEqual(cl.meaning(t, on(send)), { do: 'answer', yes: true, id: 'a1' }, t);
+    for (const t of ['Yes', 'ok', 'Sure.', 'go ahead', 'approved', 'send it', 'yeah okay', 'Yes, please send it', 'Yes, approve it']) assert.equal(cl.meaning(t, on(send)).do, 'note', t);
     for (const t of ['Approve the budget in the sheet', 'Yes, send it to Asha as well', 'I approve of that plan', 'He said yes send it tomorrow']) assert.equal(cl.meaning(t, on(send)).do, 'say', t);
   });
 
@@ -226,6 +226,13 @@ describe('COMPANION1 what is shown', () => {
     const v = cl.view(S({ phase: 'asking', ask: { ...ask, voiceAllowed: false } }), L());
     assert.match(v.work.fine, /needs a click/);
     assert.deepEqual(acts(v), ['yes', 'no']);
+  });
+
+  test('a question names everyone it goes to, once', () => {
+    const ask = { id: 'a', question: 'Send the mail to Asha?', detail: 'One file.', recipients: ['asha', 'ravi@example.com'], voiceAllowed: true, warnings: ['New recipient'] };
+    const w = cl.view(S({ phase: 'asking', ask }), L()).work;
+    assert.equal(w.sub, 'To ravi@example.com. One file.');
+    assert.deepEqual(w.warnings, ['New recipient']);
   });
 
   test('paused, stopped, failed, done, closing', () => {

@@ -29,7 +29,7 @@ const dictation = Object.freeze({ get: () => ipcRenderer.invoke('kriya:dictation
 // COMPANION1: Companion's window (desktop/companionwin.mjs) gets its own few calls, nothing else. The other pages get
 // what they need of it: open it, say whether it is on, hear when it opens and closes; Meeting Coach its microphone word.
 const isCompanion = isHttp && location.pathname === '/companion' && (() => { try { return ipcRenderer.sendSync('kriya:companion-role') === true; } catch { return false; } })();
-const COMPANION_CALLS = ['info', 'size', 'drag', 'keyboard', 'aside', 'mic-closed', 'closing', 'close', 'open-kriya', 'sound-settings'];
+const COMPANION_CALLS = ['info', 'size', 'drag', 'keyboard', 'pressed', 'aside', 'mic-closed', 'closing', 'close', 'open-kriya', 'sound-settings'];
 const companion = Object.freeze({
   open: () => ipcRenderer.invoke('kriya:companion-open'),
   on: (on) => ipcRenderer.invoke('kriya:companion-on', on === true),

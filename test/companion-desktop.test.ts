@@ -108,6 +108,17 @@ describe('COMPANION1 opening and closing', () => {
     assert.equal(w.focused, true);
     assert.equal(s.made.length, 1);
   });
+  test('X11: a window manager that focuses it by a click: the keyboard goes back after the click, not when it was asked for', () => {
+    const { s, open, ctl } = rig({ platform: 'linux', kind: cw.windowKind({ platform: 'linux', env: {} }) });
+    const w = open();
+    w.focused = true;
+    ctl.call(w.webContents, 'pressed');
+    assert.equal(w.focused, false);
+    assert.deepEqual(s.log.slice(-3), ['blur', 'hide', 'showInactive']);
+    s.keys[cw.SHORTCUT]();
+    ctl.call(w.webContents, 'pressed');
+    assert.equal(w.focused, true);
+  });
   test('X11: a dock window, which a click never focuses; Wayland: a normal window', () => {
     const x = rig({ platform: 'linux', kind: cw.windowKind({ platform: 'linux', env: {} }) }).open();
     assert.deepEqual([x.o.type, x.o.focusable], ['dock', undefined]);

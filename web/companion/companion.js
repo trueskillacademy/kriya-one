@@ -693,6 +693,7 @@ $('drag').onpointerdown = (e) => {
 };
 
 if (shell) {
+  addEventListener('pointerup', () => setTimeout(() => void shell.call('pressed'), 0), true); // after its click
   shell.onEvent((m) => void onShell(m));
   const info = await shell.call('info');
   document.body.classList.toggle('plain', !info.floating);

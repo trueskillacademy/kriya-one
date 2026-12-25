@@ -34,3 +34,5 @@ export const companionItem = () =>
   desk && on ? { id: 'companion', icon: 'laptop', label: 'Companion', sub: 'small window, hands-free, works in your apps', action: true, run: () => void desk.open() } : null;
 
 desk?.onOpen(opened);
+// Switched on or off in Settings while this page is open (server event `companion`, passed on by web/app/boot.js).
+addEventListener('kriya:companion', (e) => void companionSetting(e.detail?.on === true));

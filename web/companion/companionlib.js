@@ -55,8 +55,9 @@ const plain = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/['
 const STOP = /^(?:(?:kriya|please) )*stop(?: (?:stop|it|now|please|kriya))*$/;
 const CARRY_ON = /^(?:(?:yes|kriya|please) )*(?:carry on|go on|continue)(?: please)?$/;
 // Stricter than the main panel's (web/voiceapprove.js): the microphone is always open here, so only these words are a yes.
-const YES = /^(?:yes (?:please )?send it|(?:yes )?approve(?: it)?)(?: please)?$/;
-const NEARLY_YES = /^(?:(?:yes|yeah|yep|ok|okay|sure|alright|please|approved?|accept|confirm|go ahead|do it|(?:send|delete|pay|remove)(?: (?:it|them|that))?) ?)+$/;
+// The server takes the same ones and no others (server/companionrules.ts isSpokenYes).
+const YES = /^(?:kriya )?(?:(?:yes )?approve|yes send it)(?: please)?$/;
+const NEARLY_YES = /^(?:(?:it|yes|yeah|yep|ok|okay|sure|alright|please|approved?|accept|confirm|go ahead|do it|(?:send|delete|pay|remove)(?: (?:it|them|that))?) ?)+$/;
 const NO = /^(?:no|nope|cancel|(?:no )?(?:dont|do not)(?: (?:do|send|delete|pay|remove))?(?: (?:it|them|that))?|no thank(?:s| you))(?: please)?$/;
 
 export const isStop = (text) => STOP.test(plain(text));
@@ -182,7 +183,7 @@ function earView(l) {
   const says = l.heard ? `“${l.heard}”` : HINT;
   if (l.step !== 'session') return { ear: 'wait', icon: 'mic-off', title: 'Microphone off', heard: l.step === 'start' ? 'It turns on when you start.' : '', mute: false };
   if (l.closing) return { ear: 'off', icon: 'mic-off', title: 'Microphone off', heard: 'Kriya is still working.', mute: false };
-  if (l.away) return { ear: 'wait', icon: 'lock', title: 'Microphone off', heard: l.away === 'sleep' ? 'The computer was asleep.' : 'The screen is locked.', mute: false };
+  if (l.away) return { ear: 'wait', icon: 'mic-off', title: 'Microphone off', heard: l.away === 'sleep' ? 'The computer was asleep.' : 'The screen is locked.', mute: false };
   if (l.muted) return { ear: 'off', icon: 'mic-off', title: 'Muted', heard: l.working ? 'Kriya can’t hear you. The work goes on.' : 'Kriya can’t hear you.', mute: true };
   if (l.hold) return { ear: 'wait', icon: l.hold === 'meeting' ? 'users' : 'keyboard', title: 'Not listening', heard: l.hold === 'meeting' ? 'Meeting Coach is using the microphone. I listen again when the meeting ends.' : 'You are dictating. I listen again after that.', mute: true };
   if (l.speaking) return { ear: 'wait', icon: 'volume-2', title: 'Kriya is speaking', heard: `“${short(l.speaking, 160)}”`, mute: true };
@@ -217,8 +218,11 @@ function workView(s, l) {
   if (l.closing) return { icon: 'spin', title: running[0]?.text ?? 'Working on it', sub: '', acts: [['close-finish', 'Finish, then close', 'go'], ['close-stop', 'Stop and close', ''], ['close-keep', 'Keep open', '']] };
   if (s.phase === 'asking' && s.ask) {
     const voice = s.ask.voiceAllowed;
+    // Everyone it goes to is named, whatever the worker wrote into its question.
+    const told = `${s.ask.question} ${s.ask.detail}`.toLowerCase();
+    const to = (s.ask.recipients ?? []).filter((r) => !told.includes(r.toLowerCase()));
     return {
-      icon: 'circle-help', title: s.ask.question, sub: s.ask.detail, warnings: s.ask.warnings ?? [], alert: true, stop: canStop(s), next,
+      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, stop: canStop(s), next,
       acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'No', '']],
       fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold ? 'Or say “Yes, send it”.' : '',
     };
@@ -230,7 +234,7 @@ function workView(s, l) {
   }
   if (s.phase === 'paused') {
     const w = s.waiting.find((x) => x.kind === 'unfinished') ?? s.waiting[0];
-    return { icon: s.pausedBy === 'locked' ? 'lock' : 'clock', title: PAUSED[s.pausedBy] ?? 'Paused', sub: w ? short(w.text) : '', acts: [['carry-on', 'Carry on', 'go'], ['leave', 'Leave it', '']] };
+    return { icon: 'clock', title: PAUSED[s.pausedBy] ?? 'Paused', sub: w ? short(w.text) : '', acts: [['carry-on', 'Carry on', 'go'], ['leave', 'Leave it', '']] };
   }
   if (s.phase === 'stopped') return { icon: 'circle-stop', title: 'Stopped', sub: 'It may be half done. Ask me to undo it or go on.', acts: [['undo', 'Undo it', ''], ...(s.waiting.length ? [['carry-on', 'Go on', '']] : [])] };
   if (s.phase === 'error') return { icon: 'triangle-alert', title: 'That didn’t work', sub: s.error ?? '', alert: true, acts: s.waiting.length ? [['carry-on', 'Carry on', '']] : [] };
