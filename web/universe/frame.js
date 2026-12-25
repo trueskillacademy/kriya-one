@@ -77,7 +77,7 @@ port.onmessage = ({ data: m }) => {
   if (m.t === 'look') return look(m);
   if (m.t === 'shown') return tell('shown', { on: m.on });
   if (m.t === 'working') return void ((host.working = m.on), tell('working', { on: m.on }));
-  if (m.t === 'focus') return window.focus(), void (document.querySelector('[data-first]') ?? document.querySelector('button, input, [tabindex="0"], [contenteditable]'))?.focus({ preventScroll: true });
+  if (m.t === 'focus') return document.hasFocus() ? takeFocus() : void (wanted = true);
   if (m.t === 'file') {
     const f = files.get(m.id);
     files.delete(m.id);
@@ -91,13 +91,22 @@ port.onmessage = ({ data: m }) => {
   if (m.method === 'stop') void go();
   else chain = chain.then(go);
 };
+// The desk gives this frame the keyboard and says so; the two may arrive in either order. The frame never takes the keyboard
+// itself: the person may have gone on to Kriya's line meanwhile, and what they type belongs there.
+let wanted = false;
+function takeFocus() {
+  wanted = false;
+  (document.querySelector('[data-first]') ?? document.querySelector('button, input, [tabindex="0"], [contenteditable]'))?.focus({ preventScroll: true });
+}
+addEventListener('focus', () => wanted && takeFocus());
+addEventListener('blur', () => (wanted = false));
 // The desk's keys work from inside an app too.
 addEventListener('keydown', (e) => {
   if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
   e.preventDefault();
   port.postMessage({ t: 'key', code: e.code, shift: e.shiftKey });
 }, true);
-addEventListener('pointerdown', () => port.postMessage({ t: 'pressed' }), true);
+addEventListener('pointerdown', () => ((wanted = false), port.postMessage({ t: 'pressed' })), true);
 setInterval(() => void fetch('frame.css', { method: 'HEAD' }).catch(() => {}), 10 * 60_000); // keeps this page's token
 
 try {
