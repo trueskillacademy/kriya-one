@@ -91,6 +91,8 @@ export interface Verb {
    * MCP tool, so it costs no prompt tokens and changes no MCP toolset.
    */
   cliOnly?: boolean;
+  /** It changes nothing at all, here or elsewhere: Claude Code runs such calls at the same time, any other one by one (mcp.ts). Checked verb by verb. */
+  readOnly?: boolean;
   run: (args: any, caller: Caller, ctx?: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
@@ -620,6 +622,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'The company task board: cards you may see (your company\'s shared inbox and kanban: Inbox, To do, Doing, Review, Done). scope "mine" = assigned to or made by you (your owner), "inbox" = assigned to you and not done; status filters one column.',
     input: { scope: z.enum(['all', 'mine', 'inbox']).optional(), status: z.string().optional().describe('Inbox, To do, Doing, Review or Done') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => board.taskList(a),
   },
@@ -627,6 +630,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Cards on the company board assigned to you (your owner) that are not done yet.',
     input: {},
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: () => board.myInbox(),
   },
@@ -634,6 +638,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'One card in full: description, /shared links, comments, who it is assigned to.',
     input: { id: z.string().describe('The card id, t_…') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => board.taskGet(a.id),
   },
@@ -686,6 +691,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Site playbooks: proven steps for a web task on a site (yours and the company\'s). Look before a web task: by url or domain (subdomains match), category (Income tax, Email, Banking, …) or query (words in the title or steps). Returns id, title, scope, inputs, success count; playbook_get for the steps.',
     input: { url: z.string().optional(), domain: z.string().optional(), query: z.string().optional(), category: z.string().optional() },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => playbooks.playbookFind(a),
   },
@@ -693,6 +699,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'One playbook in full: the steps (markdown: browser_act instructions in order, with gotchas), the inputs it needs, its success record.',
     input: { id: z.string().describe('pb_…') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => playbooks.playbookGet(a.id),
   },
@@ -739,6 +746,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Your skills (skills/<name>/SKILL.md in the home folder): name, description, source (learned, user, bundled, workflow-migrated), last updated, whether it is on (the user turns skills on and off in Settings), and whether it passes skill_check.',
     input: {},
     roles: everyone,
+    readOnly: true,
     run: () => ({
       autolearn: skills.prefs().autolearn,
       skills: skills.listSkills().map((s) => ({ name: s.name, description: s.description, source: s.source, updated: s.updated, enabled: s.enabled, ok: s.ok, ...(s.errors.length ? { errors: s.errors } : {}), path: s.path })),

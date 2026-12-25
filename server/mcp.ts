@@ -8,7 +8,7 @@ import { callVerb, verbsFor, type Caller } from './verbs.ts';
 function buildServer(caller: Caller) {
   const server = new McpServer({ name: 'upa', version: '0.1.0' });
   for (const [name, v] of verbsFor(caller.role, caller)) {
-    server.registerTool(name, { description: v.description, inputSchema: v.input }, async (args: unknown) => {
+    server.registerTool(name, { description: v.description, inputSchema: v.input, ...(v.readOnly ? { annotations: { readOnlyHint: true } } : {}) }, async (args: unknown) => {
       try {
         const result = await callVerb(name, args, caller, 'mcp');
         return { content: [{ type: 'text' as const, text: JSON.stringify(result ?? { ok: true }, null, 2) }] };

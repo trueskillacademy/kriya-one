@@ -7,6 +7,7 @@ import { config, paths } from './config.ts';
 import * as githubAccount from './githubaccount.ts';
 import { audit as guardAudit } from './guard.ts';
 import * as computer from './onecomputer.ts';
+import * as companion from './companion.ts';
 import * as agentDesktop from './agentdesktop.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setOneHostLink } from './onehostlink.ts';
@@ -266,6 +267,7 @@ export async function machinesView(req: http.IncomingMessage) {
     // update (KH1): its Kriya Host version, the latest, and where its update stands (hosts/hostupdate.ts)
     machines: m.hostlink.views(jobsOn).filter((x) => !x.revokedAt).map((x) => ({ ...x, computer: computer.view(x), update: m.hostUpdate.view(m.hostlink.find(x.id)!) })),
     desktopBeta: agentDesktop.desktopBetaView(),
+    companion: companion.isOn(),
     updates: m.hostUpdate.rolloutView(),
     codes: st,
     base: baseFor(req),

@@ -222,6 +222,11 @@ function connect() {
       case 'publish':
         void refreshPublishApps();
         break;
+      case 'companion':
+        // Companion (Beta) switched on or off: whoever shows an entry for it listens on the window.
+        if (S.config) S.config.companion = e.on;
+        window.dispatchEvent(new CustomEvent('kriya:companion', { detail: { on: e.on } }));
+        break;
       case 'downloads':
         applyDownloads(e.items ?? []);
         break;
