@@ -359,6 +359,11 @@ export class Session {
   private age = new ScreenAge();
   // NAT-UPG1: the tmux server was ended once already because this session's pane started in a deleted folder.
   private staleCwdRetried = false;
+  // Companion (steer): the turn takes messages now, those Claude Code has not taken in yet, and since when a message
+  // that came too late for the turn runs as one of its own (that turn's Stop counts, not the one before).
+  private open = false;
+  private owed: string[] = [];
+  private stopAfter = 0;
 
   constructor(name: string) {
     this.name = name;
@@ -626,6 +631,8 @@ export class Session {
     if (this.busy) return { ok: false, sent: false, text: '', reason: 'error', error: 'session busy' };
     this.busy = true;
     this.cancelled = false;
+    this.owed = [];
+    this.stopAfter = 0;
     const rec = this.record;
     let sent = false;
     try {
@@ -657,6 +664,8 @@ export class Session {
         if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
         // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
         if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };
+        // Stopped while it started: the prompt must not go in any more.
+        if (this.cancelled) return { ok: false, sent, text: '', reason: 'cancelled' };
         const file = transcriptPath(spec.cwd, rec.sessionId, this.configDir);
         const offset = fileExists(file) ? fs.statSync(file).size : 0;
         tail = new Tail(file, offset);
@@ -666,6 +675,7 @@ export class Session {
         store.flush();
         sent = true;
         await pasteAndSubmit(this.tmuxName, prompt);
+        this.open = !this.cancelled;
         await sleep(1500);
         if (promptStillPending(await capturePane(this.tmuxName, 60))) await sendKeys(this.tmuxName, 'Enter');
       }
@@ -679,15 +689,22 @@ export class Session {
       // Item 93: an API error on an idle screen, no Stop hook: the turn is over once it has stayed there a moment.
       let apiSince = 0;
       let apiError = '';
+      let idleSince = 0;
+      this.open = !this.cancelled;
       while (true) {
         // A resumed conversation may continue in a new transcript file; the status line knows which.
         const live = this.status()?.transcript_path;
         if (live && live !== tail.file && !fileExists(tail.file!)) tail = new Tail(live, 0);
-        for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
+        for (const line of await tail.read()) {
+          this.taken(line);
+          for (const e of parser.feed(line)) opts.onEvent?.(e);
+        }
         const s = this.stopFile();
         if (s && s.mtimeMs >= sentAt - 500) {
           stop = s.data;
-          break;
+          // A message still owed, or taken as a turn of its own: Claude Code goes on by itself, so this isn't the end.
+          if (!this.owed.length && s.mtimeMs >= this.stopAfter) break;
+          fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
         }
         if (this.cancelled) {
           reason = 'cancelled';
@@ -702,6 +719,9 @@ export class Session {
             reason = 'api-error';
             break;
           }
+          // It said it goes on, and doesn't: over, with what it said last.
+          idleSince = stop && now.status === 'idle' ? idleSince || Date.now() : 0;
+          if (idleSince && Date.now() - idleSince >= 8000) break;
           if (now.status === 'exited') {
             reason = 'exited';
             break;
@@ -719,6 +739,7 @@ export class Session {
         }
         await sleep(400);
       }
+      this.open = false;
       // Let the transcript and status line catch up.
       await sleep(600);
       for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
@@ -739,8 +760,38 @@ export class Session {
       return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };
     } finally {
       store.update(() => (rec.turn = null));
+      this.open = false;
       this.busy = false;
     }
+  }
+
+  /**
+   * Hand a message to the turn that is running: Claude Code gives it to the model between two steps, or, when the turn
+   * ends first, runs it as a turn of its own (runTurn waits for that one too). False: no turn takes it now.
+   */
+  async steer(text: string): Promise<boolean> {
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (!this.open || this.cancelled || !t) return false;
+    this.owed.push(t);
+    await pasteAndSubmit(this.tmuxName, t);
+    return true;
+  }
+
+  /** A transcript line that shows a message handed over by steer() was taken in. */
+  private taken(line: string) {
+    if (!this.owed.length) return;
+    let ev: any;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const c = ev.message?.content;
+    const inTurn = ev.type === 'attachment' && ev.attachment?.type === 'queued_command' ? String(ev.attachment.prompt ?? '') : '';
+    const own = ev.type === 'user' ? (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: any) => (x.type === 'text' ? x.text : '')).join('\n') : '') : '';
+    const left = this.owed.filter((t) => inTurn.replace(/\s+/g, ' ').trim() !== t && own.replace(/\s+/g, ' ').trim() !== t);
+    if (own && left.length < this.owed.length) this.stopAfter = Date.parse(ev.timestamp) || Date.now();
+    this.owed = left;
   }
 
   /** Stop the turn in progress (Esc in the TUI). */

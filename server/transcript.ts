@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 
 export type TranscriptEvent =
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; id: string; name: string; summary: string }
+  | { kind: 'tool'; id: string; name: string; summary: string; /** The whole path of a file call (the summary is cut). */ path?: string }
   | { kind: 'tool_result'; id: string; name: string; ok: boolean; summary: string };
 
 /** mcp__upa__canvas_show → upa.canvas_show ; Bash → Bash */
@@ -82,7 +82,8 @@ export class TranscriptParser {
           out.push({ kind: 'text', text: c.text });
         } else if (c.type === 'tool_use') {
           this.names.set(c.id, c.name);
-          out.push({ kind: 'tool', id: c.id, name: c.name, summary: summarizeTool(c.name, c.input) });
+          const file = c.input?.file_path ?? c.input?.notebook_path;
+          out.push({ kind: 'tool', id: c.id, name: c.name, summary: summarizeTool(c.name, c.input), ...(typeof file === 'string' ? { path: file } : {}) });
         }
       }
     } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
