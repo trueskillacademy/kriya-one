@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet: try it</title>
+<link rel="stylesheet" href="try.css">
+</head>
+<body>
+<header class="try-top">
+  <b class="try-name">Sheet</b>
+  <span id="file" class="try-file"></span>
+  <span class="try-space"></span>
+  <button type="button" id="open">Open a file</button>
+  <button type="button" id="sample">Sample</button>
+  <button type="button" id="kriya">Totals and chart</button>
+  <button type="button" id="undo" disabled>Undo Kriya’s work</button>
+  <button type="button" id="look" aria-pressed="false">Dark</button>
+  <input type="file" id="pick" accept=".xlsx,.csv" hidden>
+</header>
+<main id="app"></main>
+<p id="say" class="try-say" role="status"></p>
+<script type="module" src="try.js"></script>
+</body>
+</html>

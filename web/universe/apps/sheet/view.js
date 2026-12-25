@@ -1,0 +1,240 @@
+// What the person sees: Kriya's short bar, the editor's grid (without its ribbon), the sheets, and Kriya's marks.
+import { createGridMetrics, displayText, cellInputText, usedRange } from '../../../vendor/ooxml-sheet/core.js';
+import { defineXlsxEditor } from '../../../vendor/ooxml-sheet/grid.js';
+import { cellName, colsOf, overlaps, rangeName, rowsOf, size } from './refs.js';
+import { valueText } from './look.js';
+
+const h = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const MARK_MS = 1400;
+
+export class SheetView {
+  /** `on`: { bold, sum, pdf, first, edited } … what the bar's buttons do (app.js). */
+  constructor(el, host, on) {
+    Object.assign(this, { el, host, on, marks: [], markListeners: new Set() });
+    defineXlsxEditor();
+    el.classList.add('sheet-app');
+    const button = (label, text, f, cls = '') => {
+      const b = h('button', { type: 'button', className: cls, title: label, onclick: f });
+      b.setAttribute('aria-label', label);
+      b.append(text);
+      return b;
+    };
+    this.boldBtn = button('Bold', h('b', { textContent: 'B' }), () => on.bold());
+    this.where = h('b', { className: 'sheet-where', textContent: 'A1' });
+    this.fx = h('input', { type: 'text', spellcheck: false, autocomplete: 'off' });
+    this.fx.setAttribute('aria-label', 'What is in the cell');
+    this.saved = h('span', { className: 'sheet-saved' });
+    this.saved.setAttribute('role', 'status');
+    this.firstBtn = button('Go back to the file as it was when you first opened it', 'First copy', () => on.first(), 'sheet-word');
+    this.firstBtn.hidden = true;
+    this.pdfBtn = button('Make a PDF, one page wide', 'PDF', () => on.pdf(), 'sheet-word');
+    this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum()), this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
+    this.box = h('div', { className: 'sheet-grid' });
+    this.tabs = h('div', { className: 'sheet-tabs' });
+    this.tabs.setAttribute('role', 'tablist');
+    this.tabs.setAttribute('aria-label', 'Sheets');
+    this.stat = h('div', { className: 'sheet-status' });
+    el.replaceChildren(this.bar, this.box, this.tabs, this.stat);
+
+    const ed = (this.ed = document.createElement('xlsx-editor'));
+    ed.surfaceOnly = true;
+    ed.googleFonts = false;
+    ed.theme = 'light';
+    // Kriya's marks use the grid's own way of showing where somebody else is.
+    const { ctx } = ed.core;
+    ctx.remoteSelections = () => this.marks;
+    ctx.onRemoteSelectionsChange = (f) => (this.markListeners.add(f), () => this.markListeners.delete(f));
+    this.theme(host.theme);
+    this.box.append(ed);
+    ed.addEventListener('selection-change', () => this.selected());
+    ed.addEventListener('sheet-change', () => (this.drawTabs(), this.selected()));
+    this.fx.addEventListener('focus', () => (this.fxAt = this.at()));
+    this.fx.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.typeFx();
+      else if (e.key === 'Escape') this.selected(true);
+      else return;
+      e.preventDefault();
+      ed.focusGrid();
+    });
+    this.fx.addEventListener('blur', () => this.typeFx());
+  }
+
+  get core() {
+    return this.ed.core;
+  }
+  get session() {
+    return this.ed.core.session;
+  }
+
+  // ---------------------------------------------------------------- what the document asks (doc.js `ui`)
+
+  activeSheet = () => this.core.activeSheet;
+  selection = () => {
+    const x = this.core.selection.get();
+    return { s: x.sheet, range: x.ranges[0] ?? { start: x.active, end: x.active }, ranges: x.ranges, drawing: x.drawing };
+  };
+  at() {
+    const x = this.core.selection.get();
+    return { s: x.sheet, ...x.active };
+  }
+  typingAt = () => {
+    const grid = this.core.ctx.grid();
+    if (grid?.isEditing()) return this.at();
+    if (this.fxAt && this.fxDirty()) return { s: this.fxAt.s, row: this.fxAt.row, col: this.fxAt.col };
+    return null;
+  };
+  commitTyping = () => {
+    this.typeFx();
+    if (this.core.ctx.grid()?.isEditing()) this.ed.commitEdit();
+  };
+  measure = (text, style) => this.core.ctx.grid()?.measureText(text, `${style.font?.italic ? 'italic ' : ''}${style.font?.bold ? 'bold ' : ''}${((style.font?.size ?? 11) * 4) / 3}px "${style.font?.name ?? 'Calibri'}", Carlito, sans-serif`) ?? text.length * 7;
+  painted = () => new Promise((r) => {
+    const end = () => (clearTimeout(t), r());
+    const t = setTimeout(end, 200); // a page in the background paints nothing
+    requestAnimationFrame(() => requestAnimationFrame(end));
+  });
+
+  /** Beside the table when there is room left of Kriya's window, else under it; never over cells or another chart. */
+  placeChart = (s, w, ht, area) => {
+    const sheet = this.session.workbook.sheets[s];
+    const m = createGridMetrics(sheet, { zoom: 100 });
+    const used = usedRange(sheet) ?? area;
+    const right = m.colLeft(used.end.col + 1);
+    const bottom = m.rowTop(used.end.row + 1);
+    const zoom = (this.ed.zoom || 100) / 100;
+    const room = (this.box.clientWidth - (this.host.room?.right ?? 0)) / zoom - 40;
+    let x = right + 13;
+    let y = m.rowTop(Math.min(area?.start.row ?? 0, used.start.row)) + 10;
+    if (x + w > room && this.box.clientWidth) [x, y] = [10, bottom + 16];
+    const others = sheet.drawings.filter((d) => d.anchor?.from).map((d) => {
+      const a = d.anchor;
+      const l = m.colLeft(a.from.col) + a.from.colOffset / 9525;
+      const t = m.rowTop(a.from.row) + a.from.rowOffset / 9525;
+      const [r, b] = a.to ? [m.colLeft(a.to.col) + a.to.colOffset / 9525, m.rowTop(a.to.row) + a.to.rowOffset / 9525] : [l + (a.ext?.cx ?? 0) / 9525, t + (a.ext?.cy ?? 0) / 9525];
+      return { l, t, r, b };
+    });
+    for (let again = true, n = 0; again && n < 50; n++) {
+      again = false;
+      for (const o of others)
+        if (x < o.r && o.l < x + w && y < o.b && o.t < y + ht) {
+          y = o.b + 12;
+          again = true;
+        }
+    }
+    const cell = { row: m.rowAt(y), col: m.colAt(x) };
+    return { cell, dx: x - m.colLeft(cell.col), dy: y - m.rowTop(cell.row) };
+  };
+
+  /** A short orange frame on what Kriya just changed. */
+  landed = (plans) => {
+    const list = [];
+    for (const p of plans)
+      for (const w of p.writes ?? []) {
+        const last = list.at(-1);
+        if (last && last.sheet === p.s && overlaps(last.range, w)) continue;
+        list.push({ clientId: list.length + 1, userName: list.length ? '' : 'Kriya', userColor: getComputedStyle(this.el).getPropertyValue('--sheet-mark').trim() || '#E8930C', sheet: p.s, range: w });
+      }
+    if (list.length) this.mark(list.slice(0, 30));
+  };
+  mark(list) {
+    clearTimeout(this.markTimer);
+    this.marks = list;
+    for (const f of this.markListeners) f();
+    if (list.length) this.markTimer = setTimeout(() => this.mark([]), MARK_MS);
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  theme(name) {
+    const dark = name === 'dark';
+    this.ed.theme = dark ? 'dark' : 'light';
+    this.ed.themeColors = {
+      background: 'var(--sheet-bg)', foreground: 'var(--sheet-ink)', sheetBg: 'var(--sheet-bg)', gridLine: 'var(--sheet-line)', headerBg: 'var(--sheet-head)', headerFg: 'var(--sheet-ink)',
+      headerActiveBg: 'var(--sheet-head-on)', selection: 'var(--sheet-sel)', selectionBorder: 'var(--sheet-focus)', primary: 'var(--sheet-focus)', primaryInk: 'var(--sheet-focus)', ring: 'var(--sheet-focus)', border: 'var(--sheet-line)',
+    };
+  }
+
+  selected(force) {
+    if (!this.session) return;
+    const { workbook } = this.session;
+    const { s, row, col } = this.at();
+    const { range, ranges } = this.selection();
+    this.where.textContent = size(range) > 1 ? rangeName(range) : cellName(row, col);
+    if (force || document.activeElement !== this.fx) {
+      this.fx.value = cellInputText(workbook, s, row, col);
+      this.fxAt = null;
+    }
+    const st = workbook.styles[workbook.sheets[s]?.rows.get(row)?.get(col)?.styleId ?? 0];
+    this.boldBtn.setAttribute('aria-pressed', String(!!st?.font?.bold));
+    this.drawStatus(s, ranges ?? [range]);
+    this.on.selected?.();
+  }
+
+  drawStatus(s, ranges) {
+    let n = 0;
+    let sum = 0;
+    let looked = 0;
+    const sheet = this.session.workbook.sheets[s];
+    const used = usedRange(sheet);
+    if (used && ranges.some((r) => size(r) > 1))
+      for (const r of ranges)
+        for (let row = Math.max(r.start.row, used.start.row); row <= Math.min(r.end.row, used.end.row) && looked < 200_000; row++) {
+          const line = sheet.rows.get(row);
+          if (!line) continue;
+          for (const [c, cell] of line) if (++looked && c >= r.start.col && c <= r.end.col && typeof cell.value === 'number') (n++, (sum += cell.value));
+        }
+    this.stat.textContent = n > 1 ? `${n} numbers selected · Sum ${Number(sum.toPrecision(12)).toLocaleString('en-US')}` : '';
+  }
+
+  drawTabs() {
+    const sheets = this.session?.workbook.sheets ?? [];
+    const seen = sheets.map((x, i) => ({ x, i })).filter(({ x }) => x.state === 'visible');
+    this.tabs.hidden = seen.length < 2;
+    this.tabs.replaceChildren(...seen.map(({ x, i }) => {
+      const b = h('button', { type: 'button', textContent: x.name, onclick: () => this.ed.setActiveSheet(i) });
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(i === this.core.activeSheet));
+      return b;
+    }));
+  }
+
+  /** After any change: the line with the cell's content, the sheets, the sum. */
+  refresh() {
+    this.drawTabs();
+    this.selected();
+  }
+
+  fxDirty() {
+    if (!this.fxAt) return false;
+    const { s, row, col } = this.fxAt;
+    return this.fx.value !== cellInputText(this.session.workbook, s, row, col);
+  }
+  typeFx() {
+    const at = this.fxAt;
+    if (!at) return;
+    const dirty = this.fxDirty();
+    this.fxAt = null;
+    if (dirty) this.session.setCellInput(at.s, at.row, at.col, this.fx.value);
+    this.selected();
+  }
+
+  /** What is selected, for Kriya's window: { label, text }. */
+  held() {
+    const { s, range, drawing } = this.selection();
+    const sheet = this.session.workbook.sheets[s];
+    if (drawing !== undefined) return { label: sheet.drawings[drawing]?.title || 'a chart' };
+    const label = size(range) === 1 ? cellName(range.start.row, range.start.col) : rowsOf(range) > 1e5 || colsOf(range) > 1e4 ? rangeName(range) : `${cellName(range.start.row, range.start.col)} to ${cellName(range.end.row, range.end.col)}`;
+    const text = [];
+    for (let r = range.start.row; r <= Math.min(range.end.row, range.start.row + 9); r++)
+      for (let c = range.start.col; c <= Math.min(range.end.col, range.start.col + 9); c++) {
+        const v = valueText(this.session.workbook, sheet.rows.get(r)?.get(c));
+        if (v) text.push(v);
+      }
+    return { label, ...(text.length ? { text: text.join(', ').slice(0, 200) } : {}) };
+  }
+}
+export { displayText };

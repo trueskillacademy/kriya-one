@@ -1,0 +1,12 @@
+{
+  "name": "kriya-sheet-vendor",
+  "private": true,
+  "type": "module",
+  "description": "What web/vendor/ooxml-sheet/ is built from (scripts/build-sheet-vendor.mjs). Exact versions; package-lock.json holds the checksums.",
+  "dependencies": {
+    "esbuild": "0.28.0",
+    "ooxml-core": "3.5.0",
+    "ooxml-ui": "3.5.0",
+    "xlsx-vanilla-viewer": "2.6.0"
+  }
+}

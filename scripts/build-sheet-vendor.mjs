@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Rebuild web/vendor/ooxml-sheet/: our own fixed copy of the ooxml suite's spreadsheet (github.com/ChristopherVR/ooxml,
+// Apache-2.0), only the parts Sheet uses, with our few patches (scripts/sheet-vendor/patches.mjs).
+//   node scripts/build-sheet-vendor.mjs            needs network for npm the first time
+//   node scripts/build-sheet-vendor.mjs --check    builds and compares with what is in the repository, writes nothing
+//   --from <folder>                                 a folder where `npm ci` of scripts/sheet-vendor/ was already done
+// The versions are exact and package-lock.json holds npm's checksums, so the same input gives the same files.
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PATCHES } from './sheet-vendor/patches.mjs';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SRC = path.join(REPO, 'scripts', 'sheet-vendor');
+const OUT = path.join(REPO, 'web', 'vendor', 'ooxml-sheet');
+const check = process.argv.includes('--check');
+const from = process.argv.includes('--from') ? path.resolve(process.argv[process.argv.indexOf('--from') + 1]) : null;
+const KEEP = new Set(['README.md', 'fonts']); // written by hand, or by another script
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sheet-vendor-')));
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
+if (from) fs.cpSync(path.join(from, 'node_modules'), path.join(tmp, 'node_modules'), { recursive: true });
+for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(SRC, f), path.join(tmp, f));
+// --ignore-scripts: nothing that was downloaded runs, except esbuild when it is called below.
+if (!from) execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: tmp, stdio: 'inherit' });
+const mod = (p) => path.join(tmp, 'node_modules', p);
+const lock = JSON.parse(fs.readFileSync(path.join(tmp, 'package-lock.json'), 'utf8')).packages;
+for (const [p, v] of Object.entries(JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8')).dependencies)) {
+  const got = JSON.parse(fs.readFileSync(mod(`${p}/package.json`), 'utf8')).version;
+  if (got !== v) throw new Error(`${p}: ${got} is installed, ${v} is wanted`);
+}
+
+for (const { id, file, find, put } of PATCHES) {
+  const f = mod(file);
+  const s = fs.readFileSync(f, 'utf8');
+  const n = s.split(find).length - 1;
+  if (n !== 1) throw new Error(`patch ${id}: its place is there ${n} times in ${file}, not once`);
+  fs.writeFileSync(f, s.replace(find, () => put));
+}
+
+// Left out: other programs of the suite, macros, working together over a server, add-ins, languages, older formats and
+// dialogs of the suite's ribbon. Each is loaded on demand in the original; here that load fails with a plain message.
+const DROP = [
+  /ooxml-core\/dist\/(automation|vba|collab|visio|docx|pptx)\//,
+  /xlsx\/(collab|ods|xlsb)\//,
+  /xlsx\/ui\/locales\//,
+  /opc\/(sign-package|vba)\.mjs/,
+  /ooxml-ui\/dist\/(docx|pptx|visio|vba|teams|suite)\//,
+  /ooxml-ui\/dist\/(session|live-session|vba-host|add-ins?-[a-z-]+|help-dialogs|share-dialog-translations|connections-pane|edit-links|refresh-all|get-data|options-dialog|local-model-object|equation|proofing-tools|spelling|indexed-db-recovery|webfont-request|conflict-resolution|word-art-picker|chart-format-locales)-[A-Z0-9]{8}\.js/,
+];
+const dropped = new Set();
+const leaveOut = {
+  name: 'leave-out',
+  setup(b) {
+    b.onResolve({ filter: /.*/ }, async (a) => {
+      if (a.pluginData === 'again' || a.kind !== 'dynamic-import') return undefined;
+      const r = await b.resolve(a.path, { kind: a.kind, importer: a.importer, resolveDir: a.resolveDir, pluginData: 'again' });
+      if (r.errors.length || !DROP.some((d) => d.test(r.path))) return r;
+      dropped.add(path.relative(path.join(tmp, 'node_modules'), r.path));
+      return { path: path.relative(tmp, r.path), namespace: 'left-out' };
+    });
+    b.onLoad({ filter: /.*/, namespace: 'left-out' }, () => ({ contents: 'throw new Error("This is not part of Kriya\'s Sheet.");\nexport default {};', loader: 'js' }));
+  },
+};
+
+// core.js needs no window (the adapter's tests run it in Node); grid.js is what is drawn; pdf.js loads on the first PDF.
+fs.writeFileSync(path.join(tmp, 'grid.js'), "export { defineXlsxEditor } from 'ooxml-ui/xlsx';\n");
+fs.writeFileSync(path.join(tmp, 'core.js'), `export {
+  createEditSession, createWorkbook, displayText, parseRange, formatRange, columnLabel, columnIndex, quoteSheetName, usedRange, styleAt,
+  parseFormula, formulaPolicyIssue, cellInputText, isCellError, formatValue, FUNCTION_CATALOG, validateSheetName, validateDefinedName, prepareXlsxChartEngine,
+  shiftFormula, isDateFormat, createGridMetrics,
+} from 'ooxml-core/xlsx';
+export { loadWorkbook, saveWorkbook, csvToWorkbook, sheetToCsv, detectWorkbookFormat } from 'ooxml-core/xlsx/load';
+`);
+fs.writeFileSync(path.join(tmp, 'pdf.js'), "export { exportXlsxPdf } from 'ooxml-core/xlsx/pdf-export';\n");
+
+const esbuild = createRequire(pathToFileURL(path.join(tmp, 'package.json')).href)('esbuild');
+const built = await esbuild.build({
+  absWorkingDir: tmp,
+  entryPoints: { core: 'core.js', grid: 'grid.js', pdf: 'pdf.js' },
+  bundle: true,
+  splitting: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2023',
+  minify: true,
+  legalComments: 'none', // LICENSES.txt has them in full
+  chunkNames: 'parts/[hash]',
+  outdir: 'out',
+  metafile: true,
+  write: false,
+  plugins: [leaveOut],
+  logLevel: 'error',
+});
+const files = new Map(built.outputFiles.map((f) => [path.relative(path.join(tmp, 'out'), f.path), Buffer.from(f.contents)]));
+
+// Every package that ended up in the files, with its licence text.
+const used = new Set();
+for (const o of Object.values(built.metafile.outputs))
+  for (const [i, { bytesInOutput }] of Object.entries(o.inputs)) {
+    const m = bytesInOutput && i.match(/(?:^|:)node_modules\/((?:@[^/]+\/)?[^/]+)\//);
+    if (m) used.add(m[1]);
+  }
+const texts = [];
+const packages = {};
+for (const p of [...used].sort()) {
+  const j = JSON.parse(fs.readFileSync(mod(`${p}/package.json`), 'utf8'));
+  packages[p] = { version: j.version, license: j.license, integrity: lock[`node_modules/${p}`].integrity };
+  const own = fs.readdirSync(mod(p)).filter((f) => /^(licen[cs]e|notice|copying|third[-_]party)/i.test(f)).sort();
+  texts.push(`==== ${p} ${j.version} (${j.license})\n\n${own.length ? own.map((f) => `---- ${f}\n\n${fs.readFileSync(path.join(mod(p), f), 'utf8').trim()}`).join('\n\n') : `The package has no licence file of its own. Its package.json says: ${j.license}. ${j.repository?.url ?? j.homepage ?? ''}`}`);
+}
+files.set('LICENSES.txt', Buffer.from(`Licences and notices of everything in this folder's .js files (fonts/ has its own).\nBuilt by scripts/build-sheet-vendor.mjs.\n\n${texts.join('\n\n\n')}\n`));
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+files.set('VERSIONS.json', Buffer.from(JSON.stringify({
+  packages,
+  esbuild: esbuild.version,
+  patches: PATCHES.map(({ id, file }) => ({ id, file })),
+  leftOut: [...dropped].sort(),
+  sha256: Object.fromEntries([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, b]) => [n, sha(b)])),
+}, null, 2) + '\n'));
+
+if (check) {
+  const bad = [...files].filter(([n, b]) => !fs.existsSync(path.join(OUT, n)) || !fs.readFileSync(path.join(OUT, n)).equals(b)).map(([n]) => n);
+  if (bad.length) (console.error(`not the same as in the repository: ${bad.slice(0, 10).join(', ')} (${bad.length})`), process.exit(1));
+  console.log(`web/vendor/ooxml-sheet: the same ${files.size} files again`);
+  process.exit(0);
+}
+fs.mkdirSync(OUT, { recursive: true });
+for (const f of fs.readdirSync(OUT)) if (!KEEP.has(f)) fs.rmSync(path.join(OUT, f), { recursive: true });
+for (const [n, b] of files) {
+  fs.mkdirSync(path.dirname(path.join(OUT, n)), { recursive: true });
+  fs.writeFileSync(path.join(OUT, n), b);
+}
+console.log(`web/vendor/ooxml-sheet: ${files.size} files, ${(built.outputFiles.reduce((s, f) => s + f.contents.length, 0) / 1e6).toFixed(1)} MB; ${used.size} packages; ${dropped.size} parts left out`);

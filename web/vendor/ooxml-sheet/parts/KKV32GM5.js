@@ -1,0 +1,1 @@
+var e=[{role:"filter",label:"Report filter",command:"chart.pivot-field-buttons-filter"},{role:"axis",label:"Axis field",command:"chart.pivot-field-buttons-axis"},{role:"legend",label:"Legend field",command:"chart.pivot-field-buttons-legend"},{role:"value",label:"Value field",command:"chart.pivot-field-buttons-value"}];export{e as a};
