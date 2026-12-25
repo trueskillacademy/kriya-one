@@ -245,7 +245,7 @@ describe('NAT-UPG3 main.mjs wiring', () => {
   test('the single-instance lock carries the build; a second launch and the Dock icon check for a replaced app first', () => {
     assert.match(main, /app\.requestSingleInstanceLock\(\{ build: lib\.appIdentity\(paths\.appRoot\)\?\.build \|\| '', version: app\.getVersion\(\) \}\)/);
     assert.match(main, /app\.on\('second-instance', \(_ev, _argv, _cwd, data\) => \{[\s\S]*?checkReplaced\('second-instance', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| showMain\(\)\)/);
-    assert.match(main, /app\.on\('activate', \(\) => checkReplaced\('activate', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| showMain\(\)\)\)/);
+    assert.match(main, /app\.on\('activate', \(\) => checkReplaced\('activate', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| \(universe\?\.shown \? universe\.open\(\) : showMain\(\)\)\)\)/, 'Universe while it is on the screen, else the main window');
     assert.match(main, /setInterval\(\(\) => checkReplaced\('timer'\), lib\.REPLACE_LIMITS\.checkMs\)/);
     assert.match(main, /app\.on\('browser-window-focus', \(\) => checkReplaced\('focus', \{ show: true \}\)\)/);
   });
