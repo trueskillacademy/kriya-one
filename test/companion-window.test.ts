@@ -241,6 +241,31 @@ describe('COMPANION1 what is shown', () => {
     assert.deepEqual(acts(v), ['yes', 'no']);
   });
 
+  test('nothing is spoken: a result is text, and it stays while the next sentence is heard', () => {
+    const s = S({ result: { text: 'Done. The total is 2,450.', file: null, at: '' } });
+    const v = cl.view(s, L({ speaking: 'Done. The total is 2,450.' }));
+    assert.equal(v.title, 'Listening', 'there is no “Kriya is speaking” any more');
+    assert.equal(v.work.title, 'Done. The total is 2,450.');
+    assert.equal(cl.view(s, L({ live: 'and then' })).work.title, 'Done. The total is 2,450.');
+    const long = `${'The rent is in the sheet now. '.repeat(12)}Is that right?`;
+    assert.equal(cl.view(S({ result: { text: long, file: null, at: '' } }), L()).work.title, long, 'not cut off: it is said nowhere else');
+  });
+
+  test('a question stands out without a sound: an approval, and a result that asks something', () => {
+    const ask = { id: 'a', question: 'Send?', detail: 'd', voiceAllowed: true, warnings: [] };
+    assert.equal(cl.view(S({ phase: 'asking', ask }), L()).work.asks, true);
+    const q = cl.view(S({ result: { text: 'I found two budgets. Which one do you mean?', file: null, at: '' } }), L()).work;
+    assert.deepEqual([q.asks, q.icon, q.alert], [true, 'circle-help', true]);
+    assert.ok(!cl.view(S({ result: { text: 'Done.', file: null, at: '' } }), L()).work.asks);
+  });
+
+  test('a note gives way to the words being heard, and is there again after them', () => {
+    const note = 'That did not reach Kriya. Say it again.';
+    assert.equal(cl.view(S(), L({ note })).heard, note);
+    assert.equal(cl.view(S(), L({ note, live: 'add the' })).heard, '“add the”');
+    assert.equal(cl.view(S(), L({ note, gotIt: true })).title, 'Got it');
+  });
+
   test('a question names everyone it goes to, once', () => {
     const ask = { id: 'a', question: 'Send the mail to Asha?', detail: 'One file.', recipients: ['asha', 'ravi@example.com'], voiceAllowed: true, warnings: ['New recipient'] };
     const w = cl.view(S({ phase: 'asking', ask }), L()).work;
@@ -277,6 +302,13 @@ describe('COMPANION1 what is shown', () => {
     const v = cl.view(S({ phase: 'working', steps: [run('1', 'x')] }), L({ mic: 'refused' }));
     assert.equal(v.work.stop, true);
     assert.equal(v.acts[0][0], 'retry');
+  });
+
+  test('the microphone is coming on again after Mute: not “calibrating”, and it says when to speak', () => {
+    const v = cl.view(S(), L({ mic: 'opening' }));
+    assert.equal(v.title, 'Turning the microphone on');
+    assert.match(v.heard, /when it says Listening/);
+    assert.equal(cl.view(S(), L({ mic: 'calibrating' })).title, 'Calibrating to the room');
   });
 
   test('a meeting or dictation has the microphone: said on screen', () => {

@@ -7,6 +7,7 @@ import {
   PAUSE_SEC_MAX,
   PAUSE_SEC_MIN,
   clampPauseSec,
+  closeCut,
   migrateHandsFreeSetting,
 } from '../web/handsfree.js';
 
@@ -204,4 +205,74 @@ describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { browser: { handsFree: true } } }), true);
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { engine: 'servers' } }), false);
   });
+});
+
+describe('COMPANION1: someone already talks while the room is measured (keepHeard, only Companion asks for it)', () => {
+  const run = (keepHeard: boolean, talkFrom: number, talkMs: number, room = 0.002) => {
+    const starts: number[] = [];
+    const cal: any[] = [];
+    const det: any = new HandsFreeDetector({ keepHeard, onStart: (ago?: number) => void starts.push(ago ?? 0), onCalibrated: (i: any) => void cal.push(i) } as any);
+    const talk = (i: number) => i * 32 >= talkFrom && i * 32 < talkFrom + talkMs;
+    feedMs(det, 3000, (i) => (talk(i) ? speechFrame(i % 8 < 5 ? 0.3 : 0.1, i) : noiseFrame(room, i)));
+    return { det, starts, cal };
+  };
+  test('without it, as Kriya’s own hands-free is: the threshold goes far up, and what was said meanwhile is gone', () => {
+    const { det, starts } = run(false, 100, 1700);
+    assert.ok(det.thresholdDb >= -20, String(det.thresholdDb));
+    assert.deepEqual(starts.filter((ago) => ago > 0), []);
+  });
+  test('with it: the room is measured between the words, and the sentence starts a take, told how long ago it began', () => {
+    const { det, starts, cal } = run(true, 250, 1700);
+    assert.ok(det.thresholdDb <= -40, String(det.thresholdDb));
+    assert.equal(cal[0].clean, false);
+    assert.equal(starts.length, 1);
+    // Talk from 250 ms, seven loud frames to be sure, measured until 1504 ms.
+    assert.ok(Math.abs(starts[0]! - 1024) <= 64, `${starts[0]} ms ago`);
+  });
+  test('one word that was over before the measuring was: it starts a take too', () => {
+    assert.equal(run(true, 200, 400).starts.length, 1);
+  });
+  test('talk without any gap: the threshold stays under the voice', () => {
+    const { det, starts } = run(true, 0, 3000);
+    assert.ok(det.thresholdDb <= -25, String(det.thresholdDb));
+    assert.equal(starts.length, 1);
+  });
+  test('a quiet, a noisy and a very loud steady room, nobody talking: the same threshold with and without it, no take', () => {
+    for (const room of [0.002, 0.03, 0.12]) {
+      const [a, b] = [run(false, 9e9, 0, room), run(true, 9e9, 0, room)];
+      assert.equal(a.det.thresholdDb, b.det.thresholdDb);
+      assert.equal(b.cal[0].clean, true);
+      assert.deepEqual(b.starts, []);
+    }
+  });
+});
+
+describe('COMPANION1: closeCut, the same take nearer to its words', () => {
+  const take = (lead: number, talk: number, end: number, amp = 0.2) => {
+    const x = new Float32Array(Math.round((lead + talk + end) * SR));
+    for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * 1.7) * 0.001;
+    for (let i = Math.round(lead * SR); i < (lead + talk) * SR; i++) x[i] = Math.sin(i / 8) * amp;
+    return x;
+  };
+  test('0.3 s before the first sound and 0.5 s after the last; soft sound just under the threshold counts too', () => {
+    const cut = closeCut(take(0.8, 0.4, 1.2), { thresholdDb: -45, before: 0.3, after: 0.5 })!;
+    assert.ok(Math.abs(cut.length / SR - 1.2) < 0.07, String(cut.length / SR));
+    assert.ok(closeCut(take(0.8, 0.4, 1.2, 0.0068), { thresholdDb: -45, before: 0.3, after: 0.5 }), 'about -46 dB');
+  });
+  test('never longer than the take; nothing loud in it: null', () => {
+    const x = take(0.1, 0.4, 0.1);
+    assert.equal(closeCut(x, { thresholdDb: -45, before: 0.3, after: 0.5 })!.length, x.length);
+    assert.equal(closeCut(take(1, 0, 1), { thresholdDb: -45, before: 0.3, after: 0.5 }), null);
+  });
+});
+
+describe('COMPANION1: a word just long enough to start a take (“Stop.”)', () => {
+  const ends = (o: object) => {
+    let n = 0;
+    const det = new HandsFreeDetector({ skipCalibration: true, initialThresholdDb: -45, onEnd: () => void n++, ...o } as any);
+    feedMs(det, 4000, (i) => (i >= 10 && i < 18 ? speechFrame(0.25, i) : noiseFrame(0.001, i)));
+    return n;
+  };
+  test('Kriya’s own hands-free, unchanged: that take waits for more speech', () => assert.equal(ends({}), 0));
+  test('Companion’s: it ends after the pause like any other', () => assert.equal(ends({ minSpeechMs: 200 }), 1));
 });

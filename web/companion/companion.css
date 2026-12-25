@@ -61,12 +61,15 @@ html:has(> .cmp-page) { background: transparent; }
 
 /* the hands: the work, with Stop. Only while there is something to show. */
 .work { display: grid; gap: 10px; margin: 0 8px 8px; padding: 10px; border-radius: 10px; background: var(--ts-surface); border: 1px solid var(--ts-border); }
+/* a question: there is no sound to tell of it, so its box has a thick edge and swells twice when it comes. */
+.work[data-asks] { border: 2px solid var(--ts-primary); padding: 9px; animation: asks .9s ease-in-out 2; }
+@keyframes asks { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--ts-primary) 45%, transparent); } }
 .work-row { display: flex; align-items: flex-start; gap: 10px; }
 .work-ico { display: grid; place-items: center; width: 20px; height: 20px; flex: none; }
 .work-ico.spin { border: 2.5px solid var(--ts-border); border-top-color: var(--ts-primary-text); border-radius: 50%; animation: spin 1s linear infinite; width: 18px; height: 18px; margin: 1px; }
 @keyframes spin { to { rotate: 1turn; } }
 .work-txt { flex: 1; min-width: 0; display: grid; gap: 2px; line-height: 1.4; overflow-wrap: anywhere; }
-.work-txt strong { font-weight: 600; }
+.work-txt strong { font-weight: 600; max-height: 14em; overflow-y: auto; }
 .work-txt span { font-size: 13px; }
 .work-txt span:empty, .acts:empty { display: none; }
 .cmp-page .stop { min-height: 36px; border: 0; border-radius: var(--ts-radius-sm); background: var(--ts-danger); color: var(--ts-white); }
@@ -103,4 +106,4 @@ html:has(> .cmp-page) { background: transparent; }
 .pick-list li:is(.at, [role="option"]:hover) { background: var(--ts-primary); color: var(--ts-text-on-brand); }
 
 @media (forced-colors: active) { .cmp { background: Canvas; } .meter i, .stop-sq { background: CanvasText; } }
-@media (prefers-reduced-motion: reduce) { .work-ico.spin { animation-duration: 4s; } .meter i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .work[data-asks] { animation: none; } .work-ico.spin { animation-duration: 4s; } .meter i { transition: none; } }

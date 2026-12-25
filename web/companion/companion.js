@@ -3,12 +3,13 @@
 // standing worker (server/companion.ts; its socket sends the whole state after every change) and shows what goes on.
 // The rules (what a sentence means, when the microphone may be open, what each state looks like) are companionlib.js.
 //   - the microphone is off until Start, and shut at its source by Mute, lock, sleep, a meeting or dictation, and closing;
-//   - Kriya's own voice, from this window or another of this Kriya, is never heard (hushListening);
+//   - it never speaks: what it has to say is text here, until the next request. What another window of this Kriya says
+//     aloud is never heard (hushListening);
 //   - nothing that was said is kept here: a take that fails is dropped, not offered in the chat again.
 import { cueSettings } from '../cue.js';
 import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
-import { handsFree, handsFreeState, hushListening, isSpeaking, micError, micTrack, onHandsFree, onListenChunk, onSpeaking, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, speak, startListening, stopListening, stopSpeaking, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { createSetup } from './setup.js';
 import { countdown, createEar, effortFor, effortLabel, isWorking, meaning, silenceWatch, startFrom, view } from './companionlib.js';
@@ -29,7 +30,6 @@ const L = {
   hold: null, // 'meeting' | 'dictation'
   other: false, // Companion is open, and listens, in another window of this browser
   away: null, // 'locked' | 'sleep'
-  speaking: '',
   heard: '',
   live: '',
   gotIt: false,
@@ -65,8 +65,7 @@ function take(st) {
   S = st;
   if (L.step === 'session') {
     if (S.phase === 'notready' && !S.sessionId) return void again(); // Kriya forgot this conversation
-    if (before && S.result?.at && S.result.at !== before.result?.at) say(S.result.text);
-    if (S.ask && S.ask.id !== before?.ask?.id) say(S.ask.question);
+    if (S.ask?.id !== before?.ask?.id) L.note = ''; // it was about the question before
   }
   if (L.closing && !isWorking(S)) return void leave('finish'); // done while the question was up
   paint();
@@ -181,7 +180,6 @@ async function begin() {
 async function again() {
   ear.set('start', true);
   remember({ started: false });
-  stopSpeaking();
   await load();
   holdStart();
 }
@@ -190,7 +188,7 @@ async function again() {
 
 const mic = {
   async open({ calibrate }) {
-    await setHandsFree(true, startTake, { calibrate });
+    await setHandsFree(true, startTake, { calibrate, keepHeard: true });
     return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
   },
   /** At once, at the source: a sentence being recorded or written down is dropped with it. */
@@ -247,11 +245,11 @@ onHandsFree((h) => {
   paint();
 });
 
+const UNCLEAR = 'I heard you, but couldn’t make out the words. Say it again.';
 function startTake() {
   if (!ear.listening || heardOthers.size) return;
   began = performance.now();
-  L.note = '';
-  void startListening({ label: 'Companion', kind: 'companion', deliver: sentence });
+  void startListening({ label: 'Companion', kind: 'companion', deliver: sentence, nothing: () => note(UNCLEAR) });
 }
 onVoice((v) => {
   const live = v.state === 'rec' ? v.live : '';
@@ -273,7 +271,7 @@ let gotT = 0;
 async function sentence(text) {
   if (!ear.listening) return ''; // muted, locked or closed meanwhile
   const m = meaning(text, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began, phase: S?.phase, waiting: S?.waiting });
-  if (m.do === 'note') return m.text && note(m.text), '';
+  if (m.do === 'note') return note(m.text || UNCLEAR), '';
   L.heard = text;
   L.note = '';
   if (m.do === 'stop') void stopWork();
@@ -301,54 +299,36 @@ async function send(text, via) {
   note('That did not reach Kriya. Say it again.');
 }
 async function stopWork() {
-  stopSpeaking();
+  L.note = '';
   const r = await ask('stop');
   if (r && !r.stopped) note('Nothing was running.');
 }
 
-let noteT = 0;
+/** One line under “Listening”. It is told nowhere else, so it stays until the next request, button or question. */
 function note(text) {
   L.note = text;
-  clearTimeout(noteT);
-  noteT = setTimeout(() => ((L.note = ''), paint()), 7000);
   paint();
 }
 
-// ---- Kriya's own voice: this page's, and what another window of this Kriya says (web/voice.js claims each line on this
-// channel, this page's too).
+// ---- Kriya's own voice, from another window of this Kriya (web/voice.js claims each line on this channel).
 const heardOthers = new Map(); // who → when their claim lapses
 const others = new BroadcastChannel('upa-voice');
 function hush() {
   for (const [k, until] of heardOthers) if (until < Date.now()) heardOthers.delete(k);
-  const on = heardOthers.size > 0 || isSpeaking();
+  const on = heardOthers.size > 0;
   // Kriya began while a sentence was being recorded: it would be in it, so that sentence is dropped.
-  if (on && voice.state === 'rec') void stopListening(false);
+  if (on && voice.state === 'rec') void stopListening(false), note('Kriya spoke in another window just then. Say it again.');
   hushListening(on);
 }
 others.onmessage = (e) => {
-  const { tab, on } = e.data ?? {};
+  const { tab, on, sound } = e.data ?? {};
   if (typeof tab !== 'string') return;
-  if (on) heardOthers.set(tab, Date.now() + 15_000);
+  // Its claim comes as soon as it wants to speak, long before the first sound: deaf only while it sounds (told every 5 s).
+  if (on && sound) heardOthers.set(tab, Date.now() + 7_000);
   else heardOthers.delete(tab);
   hush();
 };
 setInterval(() => heardOthers.size && hush(), 2000);
-onSpeaking((on) => {
-  if (!on) L.speaking = '';
-  hush();
-  paint();
-});
-/** Read aloud, when "Spoken replies" is on (the ⋯ menu's switch). */
-function say(text) {
-  try {
-    if (localStorage.getItem('upa.speak') === '0' || L.away || L.hold === 'meeting') return;
-  } catch {}
-  L.speaking = text;
-  void speak(text).finally(() => {
-    if (L.speaking === text) L.speaking = '';
-    paint();
-  });
-}
 
 // ---------------------------------------------------------------- the desktop app around it
 
@@ -356,7 +336,6 @@ function setAway(why, was) {
   const before = L.away;
   L.away = why;
   ear.set('away', !!why);
-  if (why) stopSpeaking();
   // Told now, and once more when it is over: before sleep the message may not get out in time.
   if (L.step === 'session' && (why || before)) void api('pause', { reason: why ?? was }).catch(() => {});
   if (why) holdStart();
@@ -365,7 +344,6 @@ function setAway(why, was) {
 async function onShell(m) {
   if (m.type === 'hold') {
     L.hold = m.who;
-    if (m.who === 'meeting') stopSpeaking();
     ear.set('hold', !!m.who);
     if (m.who) await shell.call('mic-closed');
   } else if (m.type === 'away') setAway(m.why, m.was);
@@ -384,7 +362,6 @@ function focusFirst() {
 function askClose() {
   if (L.closing) return;
   ear.set('closing', true);
-  stopSpeaking();
   count?.stop();
   if (L.step !== 'session' || !isWorking(S)) return void leave('finish');
   L.closing = true;
@@ -393,7 +370,6 @@ function askClose() {
 }
 async function leave(work, to = 'close') {
   ear.set('closing', true);
-  stopSpeaking();
   if (L.step === 'session') await Promise.race([api('close', { work }).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   if (shell) await shell.call(to);
   else location.href = '/';
@@ -466,6 +442,7 @@ function drawActs($el, acts, key, context) {
     b.onclick = (e) => {
       // A button that has only just come under the pointer was not what the user meant to press.
       if (!trusted(e) || (e.detail > 0 && performance.now() - changedAt < 400)) return;
+      L.note = '';
       void DO[id]();
     };
     return b;
@@ -513,6 +490,7 @@ function paint() {
   earKey = drawActs($('ear-acts'), v.acts ?? [], earKey, '');
   $('work').hidden = !w;
   $('start').hidden = !v.start;
+  $('work').toggleAttribute('data-asks', !!w?.asks);
   if (w) {
     setIcon($('work-ico'), w.icon);
     $('work-ico').hidden = !w.icon;
@@ -744,4 +722,6 @@ if (navigator.locks) {
 if (was.muted) ear.set('muted', (L.muted = true));
 paint();
 connect();
+void askVoice();
+setInterval(askVoice, 60_000);
 void load();
