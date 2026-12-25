@@ -108,9 +108,26 @@ export class BetaDesktop {
     return this.result(m, `scrolled ${r.dy ? (r.dy > 0 ? 'down' : 'up') : r.dx > 0 ? 'right' : 'left'}${r.via ? ` (${r.via})` : ''}.`, r);
   }
 
-  async open(m, { app, url }) {
-    const r = await this.step(m, 'open', { app, ...(url ? { url } : {}) });
+  async open(m, { app, url, file, new_version }) {
+    const r = await this.step(m, 'open', { ...(app ? { app } : {}), ...(url ? { url } : {}), ...(file != null ? { file } : {}), ...(new_version != null ? { new_version } : {}) });
+    if (file != null || new_version != null) return this.opened(m, r);
     return `${r.already ? `${r.opened} was already open: brought to the front` : `opened ${r.opened}`}. → desktop_read`;
+  }
+
+  /** What came of opening a document: where the file is now, its window, and what an older window may still hold. */
+  async opened(m, r) {
+    const WHY = { open: 'it is still open in an app, so it was not written over', changed: 'someone else changed the first one, so that was left as it is', unknown: 'the first one was not opened by you before, so it was left as it is' };
+    const said = [
+      r.kept ? `saved as ${r.file} (${WHY[r.kept]}): this is the file to change next time.` : '',
+      r.outdated
+        ? `NOT shown again: ${r.app} brought back the window it already had, and it may still show the old content. Write the new content to a file with another name and call desktop_open({file, new_version}).`
+        : r.seen
+          ? `${r.already ? 'already open, now in front' : 'opened'}: ${r.file} in ${r.app}.`
+          : `${r.file} was handed over, and a new window came up in ${r.app}, but its title does not name the file: check below.`,
+      r.after && (r.after.surface || r.after.window?.title !== r.window) ? 'Something is in front of it first (below): the content may only show once that is answered.' : '',
+      r.older?.length ? `${r.older.length === 1 ? 'An older window is' : `${r.older.length} older windows are`} still open and out of date${r.older.some((w) => w.unsaved) ? ', WITH UNSAVED CHANGES' : ''}: tell the user. Don't close ${r.older.length === 1 ? 'it' : 'them'} without their yes: their own changes may be in there.` : '',
+    ].filter(Boolean).join(' ');
+    return this.result(m, said, { ...r, verified: true });
   }
 
   async windows(m) {

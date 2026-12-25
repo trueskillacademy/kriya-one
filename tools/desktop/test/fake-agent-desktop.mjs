@@ -42,6 +42,24 @@ export class FakeDesktop {
     return n && (n.role !== r[2] || (n.name ?? '') !== r[3]) ? null : n;
   }
 
+  /** What the computer's "open" does: the app of this fake shows the file in a new window, unless a test says otherwise. */
+  start = async ({ cmd, args, verbatim }) => {
+    const file = args.at(-1).replace(/^"|"$/g, '');
+    this.started = [...(this.started ?? []), { cmd, args, verbatim }];
+    if (this.onStart) return this.onStart(file);
+    const had = this.windows.find((w) => w.file === file);
+    if (had) this.front = had.id;
+    else this.sheet(file);
+    return true;
+  };
+
+  sheet(file, title = `${path.basename(file)} — Calc`) {
+    const w = { id: `f-${this.windows.length + 1}`, file, app_name: 'Calc', title, children: [button('Bold'), ...Array.from({ length: 30 }, (_, i) => text(`x${i}`))] };
+    this.windows.push(w);
+    this.front = w.id;
+    return w;
+  }
+
   focused(w = this.win()) {
     const find = (l) => { for (const n of l ?? []) { if (n.states?.includes('focused')) return n; const d = find(n.children); if (d) return d; } return null; };
     return find(w?.children);

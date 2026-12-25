@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AdDriver, AdError, flatten } from '../lib/ad-driver.mjs';
+import { desktopEntry, namesFile, opener, unsaved } from '../lib/ad-files.mjs';
 import { blockedKeys, clickKind, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
 import { Desktop, ANSWERS } from '../lib/desktop.mjs';
 import { FakeDesktop, button, fail, field, notes, text } from './fake-agent-desktop.mjs';
@@ -18,7 +19,8 @@ const dialog = (o) => ({ id: 'w-9', ...o });
 function rig(windows, o = {}) {
   const fake = new FakeDesktop(windows);
   const world = { locked: false, off: '', wrote: 0, asked: [], drives: [] };
-  const driver = new AdDriver({ exec: (a, x) => fake.exec(a, x), locked: async () => world.locked, enabled: () => world.off, carryOn: (at) => world.wrote > at, platform: 'linux', settleMs: 0, onDrive: (op) => world.drives.push(op), ...o });
+  const work = fs.mkdtempSync(path.join(fs.realpathSync(state), 'work-'));
+  const driver = new AdDriver({ exec: (a, x) => fake.exec(a, x), start: (x) => fake.start(x), lookMs: 1, sameMs: 12, fileMs: 80, locked: async () => world.locked, enabled: () => world.off, carryOn: (at) => world.wrote > at, platform: 'linux', settleMs: 0, onDrive: (op) => world.drives.push(op), ...o });
   const wrapped = [];
   const upa = async (verb, a) => {
     if (verb === 'untrusted_wrap') return wrapped.push(a.text), { text: `<untrusted ${a.source}>\n${a.text}\n</untrusted>` };
@@ -28,11 +30,12 @@ function rig(windows, o = {}) {
     return driver.run(a.op, args, { approve: async (kind, what, app) => {
       world.asked.push({ kind, what, app });
       if (approval_id !== 'ap_ok') throw new AdError('needs_approval', `${kind}|${what}`, { app });
-    } });
+    }, roots: [work] });
   };
   const d = new Desktop({ upa, state, env: {} });
   const sent = () => fake.calls.map((c) => c.argv.filter((x) => x !== '--headed')[0]).filter((c) => !['list-windows', 'list-surfaces', 'snapshot', 'get', 'status'].includes(c));
-  return { fake, driver, world, d, sent, wrapped };
+  const put = (name, body = 'n,square\n1,1\n', mode = 0o644) => { const f = path.join(work, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body, { mode }); return f; };
+  return { fake, driver, world, d, sent, wrapped, work, put };
 }
 const code = (c, re) => (e) => e.code === c && (!re || re.test(e.message));
 /** What an MCP caller gets: an answer, or an error line. */
@@ -408,4 +411,166 @@ test('the step log has no text and no values', async () => {
   const log = fs.readFileSync(path.join(state, 'steps.log'), 'utf8');
   assert.match(log, /"op":"type"/);
   assert.ok(!/private|Title|line one/.test(log));
+});
+
+// ---------------------------------------------------------------- files
+
+test('open a file: its window is waited for and shown; no Open dialog, no shell', async () => {
+  const { d, fake, put, sent, world } = rig();
+  const f = put('squares.csv');
+  const r = await d.open({ file: f });
+  assert.match(r, new RegExp(`^opened: ${f} in Calc\\.\\n<untrusted[^]*Window: Calc — squares\\.csv — Calc`));
+  assert.deepEqual(fake.started, [{ cmd: 'gio', args: ['open', f], verbatim: undefined }]);
+  assert.deepEqual([sent(), world.drives], [[], ['open']]);
+  assert.match(await d.open({ file: f }), /^already open, now in front: /);
+  // a window that is slow, and a dialog of the app's own in front of it
+  const g = put('slow.csv');
+  fake.onStart = (file) => (setTimeout(() => { fake.sheet(file, ''); setTimeout(() => (fake.win().title = 'slow'), 8); }, 8), true);
+  assert.match(await d.open({ file: g }), /^opened: [^\n]*slow\.csv/);
+});
+
+test('open a file: a question of the app in front of it (a CSV import) is not called shown', async () => {
+  const { d, fake, put } = rig();
+  fake.onStart = (file) => (Object.assign(fake.sheet(file, 'Text Import - [squares.csv]'), { surfaces: [{ id: 's', type: 'sheet', title: '' }] }), true);
+  assert.match(await d.open({ file: put('squares.csv') }), /^opened: [^\n]*Something is in front of it first \(below\)/);
+});
+
+test('open a file: what did not work is said as it is', async () => {
+  const { d, fake, put } = rig();
+  const f = put('a.csv');
+  fake.onStart = () => true;
+  await assert.rejects(d.open({ file: f }), code('no_window', /no window came up/));
+  fake.onStart = () => false;
+  await assert.rejects(d.open({ file: f }), code('no_app', /no app is set for this type/));
+  fake.onStart = (file) => (fake.sheet(file, 'Untitled 3'), true);
+  assert.match(await d.open({ file: f }), /its title does not name the file: check below/);
+  fake.onStart = () => (fake.windows.push(dialog({ app_name: 'SecurityAgent', title: '', children: [button('OK')] })), true);
+  await assert.rejects(d.open({ file: f }), code('system_prompt'));
+});
+
+test('open a file: only documents, only from the own folders, after every link is followed', async () => {
+  const { d, fake, put, work } = rig();
+  const no = (file, c = 'refused', re) => assert.rejects(d.open({ file }), code(c, re), file);
+  const outside = path.join(fs.realpathSync(state), 'private.csv');
+  fs.writeFileSync(outside, 'secret');
+  await no(outside, 'refused', /only files in your own workspace/);
+  await no(path.join(work, '..', 'private.csv'));
+  await no(path.join(path.dirname(outside), 'not-there.csv'), 'refused', /only files in your own workspace/); // no way to find out what exists
+  await no(path.join(work, 'nope.csv'), 'no_file');
+  await no('squares.csv', 'bad_args');
+  fs.symlinkSync(outside, path.join(work, 'link.csv'));
+  await no(path.join(work, 'link.csv'), 'refused', /only files in your own workspace/);
+  fs.symlinkSync(path.dirname(outside), path.join(work, 'dir'));
+  await no(path.join(work, 'dir', 'private.csv'));
+  fs.linkSync(outside, path.join(work, 'hard.csv'));
+  await no(path.join(work, 'hard.csv'), 'refused', /second name/);
+  fs.symlinkSync(put('run.sh', 'x'), path.join(work, 'looks.csv'));
+  await no(path.join(work, 'looks.csv'), 'refused', /only documents/);
+  for (const x of ['a.sh', 'a.exe', 'a.app', 'a.command', 'a.desktop', 'a.lnk', 'a.url', 'a.webloc', 'a.pkg', 'a.dmg', 'a.msi', 'a.scpt', 'a.workflow', 'a.html', 'a.svg', 'a.xlsm', 'a.docm', 'a.py', 'a', 'a.csv.sh', '.csv']) await no(put(x), 'refused', /only documents/);
+  for (const [i, x] of ['#!/bin/sh\nrm', '\n #!/bin/sh', 'MZ\u0090', '\u007fELF', '[Desktop Entry]\nExec=x', '[InternetShortcut]\nURL=x'].entries()) await no(put(`p${i}.csv`, x), 'refused', /program or a script/);
+  await no(put('mach.csv', Buffer.from('cffaedfe07', 'hex')), 'refused', /program or a script/);
+  await no(put('mode.csv', 'x', 0o755), 'refused', /marked as a program/);
+  await no(put('empty.csv', ''), 'refused', /empty/);
+  await no(put('.hidden/a.csv'), 'refused', /hidden/);
+  fs.mkdirSync(path.join(work, 'folder.numbers'));
+  await no(path.join(work, 'folder.numbers'), 'refused', /not a single file/);
+  await assert.rejects(d.open({ file: put('ok.csv'), app: 'Terminal' }), code('refused', /runs files/));
+  await assert.rejects(d.open({ file: put('ok.csv'), app: '../x' }), code('bad_args'));
+  await assert.rejects(d.open({ file: put('ok.csv'), app: 'Kriya' }), code('refused'));
+  assert.equal(fake.started, undefined, 'nothing was started');
+});
+
+test('the program for a file, per system: never a shell; on Linux only an app that says it opens the type', () => {
+  assert.deepEqual(opener('/w/a b.csv', 'Numbers', { platform: 'darwin' }), { cmd: '/usr/bin/open', args: ['-a', 'Numbers', '/w/a b.csv'] });
+  assert.deepEqual(opener('/w/a.csv', null, { platform: 'darwin' }), { cmd: '/usr/bin/open', args: ['/w/a.csv'] });
+  assert.deepEqual(opener('C:\\w\\a,b.csv', null, { platform: 'win32', env: { SystemRoot: 'C:\\Windows' } }), { cmd: 'C:\\Windows\\explorer.exe', args: ['"C:\\w\\a,b.csv"'], verbatim: true });
+  assert.deepEqual(opener('C:\\w\\a.csv', 'Excel', { platform: 'win32' }), { launch: 'excel' });
+  assert.throws(() => opener('C:\\w\\a.csv', 'mytool', { platform: 'win32' }), code('no_app'));
+  for (const p of ['darwin', 'win32', 'linux']) for (const app of ['Terminal', 'iTerm2', 'PowerShell', 'cmd', 'bash', 'Script Editor', 'python3.12', 'node', 'Installer']) assert.throws(() => opener('/w/a.txt', app, { platform: p, env: {} }), code('refused'), app);
+  const dir = fs.mkdtempSync(path.join(state, 'apps-'));
+  const entry = (f, o) => fs.writeFileSync(path.join(dir, `${f}.desktop`), `[Desktop Entry]\n${Object.entries(o).map(([k, v]) => `${k}=${v}`).join('\n')}\n[Desktop Action new]\nName=New\nMimeType=text/csv;\n`);
+  entry('libreoffice-calc', { Name: 'LibreOffice Calc', MimeType: 'text/csv;application/pdf;' });
+  entry('runner', { Name: 'Runner', MimeType: 'text/x-python;' });
+  entry('tty', { Name: 'Tty', MimeType: 'text/csv;', Terminal: 'true' });
+  for (const n of ['LibreOffice Calc', 'libreoffice-calc', 'calc']) assert.equal(desktopEntry(n, 'csv', [dir]), path.join(dir, 'libreoffice-calc.desktop'), n);
+  assert.deepEqual([desktopEntry('Runner', 'csv', [dir]), desktopEntry('Tty', 'csv', [dir]), desktopEntry('python3', 'csv', [dir])], [null, null, undefined]);
+});
+
+test('a window belongs to a file by its title', () => {
+  for (const t of ['squares', 'squares.csv', 'squares.csv — Calc', 'Squares — Edited', 'Text Import - [squares.csv]', '*squares.csv - Editor']) assert.ok(namesFile(t, '/w/squares.csv'), t);
+  for (const t of ['squares-2.csv — Calc', 'squares-2', 'my squares2', 'mysquares.csv', 'squares.csv.bak', '', 'Untitled', 'squares.new.csv']) assert.ok(!namesFile(t, '/w/squares.csv'), t);
+  for (const [t, y] of [['squares — Edited', true], ['*a.txt - Editor', true], ['a.txt ●', true], ['squares', false], ['Edited volume', false]]) assert.equal(unsaved(t), y, t);
+});
+
+test('changed again: the new version takes the place of a file nobody holds; an open one keeps its own', async () => {
+  const { d, fake, put, work } = rig();
+  const f = put('squares.csv');
+  await d.open({ file: f });
+  // still open: saved beside, the first stays
+  const r = await d.open({ file: f, new_version: put('squares.new.csv', 'n,square,cube\n') });
+  assert.match(r, /^saved as [^\n]*squares-2\.csv \(it is still open in an app, so it was not written over\)[^\n]*opened: [^\n]*An older window is still open and out of date: tell the user\. Don't close it without their yes/);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'n,square\n1,1\n');
+  assert.equal(fs.readFileSync(path.join(work, 'squares-2.csv'), 'utf8'), 'n,square,cube\n');
+  assert.ok(!fs.existsSync(path.join(work, 'squares.new.csv')));
+  fake.windows.at(-1).title += ' *';
+  assert.match(await d.open({ file: path.join(work, 'squares-2.csv'), new_version: put('v3.csv', 'v3') }), /squares-3\.csv[^\n]*WITH UNSAVED CHANGES/);
+  // nobody holds it any more: in its place
+  fake.windows = [notes()];
+  const s = await d.open({ file: path.join(work, 'squares-3.csv'), new_version: put('v4.csv', 'v4') });
+  assert.match(s, /^opened: [^\n]*squares-3\.csv/);
+  assert.equal(fs.readFileSync(path.join(work, 'squares-3.csv'), 'utf8'), 'v4');
+  // a lock file of the app counts as open, whatever the windows are called
+  fake.windows = [notes()];
+  put('.~lock.squares-3.csv#', 'x');
+  assert.match(await d.open({ file: path.join(work, 'squares-3.csv'), new_version: put('v5.csv', 'v5') }), /squares-4\.csv/);
+  await assert.rejects(d.open({ file: f, new_version: put('x.txt') }), code('bad_args', /same type/));
+  await assert.rejects(d.open({ file: f, new_version: f }), code('bad_args'));
+});
+
+test('changed again: what someone else changed in between is never written over, however often it is tried', async () => {
+  const { d, fake, put, work } = rig();
+  const f = put('squares.csv');
+  await d.open({ file: f });
+  fake.windows = [notes()];
+  put('squares.csv', 'n,square\n1,1\nmine,too\n');
+  const mine = () => assert.equal(fs.readFileSync(f, 'utf8'), 'n,square\n1,1\nmine,too\n');
+  await assert.rejects(d.open({ file: f, new_version: put('new.csv', 'v2') }), code('changed', /changed by someone else[^]*Nothing was written/));
+  assert.ok(fs.existsSync(path.join(work, 'new.csv')), 'nor is the new version lost');
+  mine();
+  // opening it does not make it known; the second try goes beside it
+  await d.open({ file: f });
+  fake.windows = [notes()];
+  assert.match(await d.open({ file: f, new_version: path.join(work, 'new.csv') }), /squares-2\.csv \(someone else changed the first one/);
+  mine();
+  // a file never opened here, and a name that is taken
+  const g = put('theirs.csv', 'theirs');
+  put('theirs-2.csv', 'also theirs');
+  assert.match(await d.open({ file: g, new_version: put('n2.csv', 'v2') }), /theirs-3\.csv \(the first one was not opened by you before/);
+  assert.deepEqual(['theirs.csv', 'theirs-2.csv', 'theirs-3.csv'].map((x) => fs.readFileSync(path.join(work, x), 'utf8')), ['theirs', 'also theirs', 'v2']);
+});
+
+test('changed directly and opened again: a window that still shows the old content is not called a success', async () => {
+  const { d, put } = rig();
+  const f = put('squares.csv');
+  await d.open({ file: f });
+  put('squares.csv', 'new');
+  assert.match(await d.open({ file: f }), /^NOT shown again: Calc brought back the window it already had/);
+});
+
+test('closing without saving asks first: the button, and the keys it has', async () => {
+  const w = { id: 'w', app_name: 'Numbers', title: 'squares', children: [text('Do you want to save the changes?'), button("Don’t Save"), button('Cancel'), button('Save', { states: ['focused'] })] };
+  const { d, sent } = rig([w]);
+  await d.read();
+  await assert.rejects(d.click({ target: '[1]' }), code('needs_approval', /desktop\.delete/));
+  for (const keys of ['d', 'ctrl+d', 'alt+n', 'ctrl+backspace']) await assert.rejects(d.key({ keys }), code('needs_approval', /desktop\.delete/), keys);
+  assert.deepEqual(sent(), []);
+  await d.key({ keys: 'Escape' });
+});
+
+test('Stop while a file opens: nothing more is done', async () => {
+  const { d, driver, fake, put } = rig([notes()], { fileMs: 5000, lookMs: 5 });
+  fake.onStart = () => (setTimeout(() => driver.stop(), 20), true);
+  const t = Date.now();
+  await assert.rejects(d.open({ file: put('a.csv') }), code('user_control'));
+  assert.ok(Date.now() - t < 1000);
 });

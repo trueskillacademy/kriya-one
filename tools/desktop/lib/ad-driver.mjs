@@ -9,7 +9,9 @@
 // agent-desktop itself would type into a password field and answer a dialog when asked to: the checks here come first.
 // Every action is tied to the last observation; an element that is gone means "read again", never a guess or a repeat.
 // What is typed goes through stdin (never the command line) and is not logged.
-import { blockedKeys, clickKind, grantsAccess, isBrowser, isField, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from './ad-guard.mjs';
+import path from 'node:path';
+import { FileError, Shown, documentAt, namesFile, opener, unsaved } from './ad-files.mjs';
+import { blockedKeys, clickKind, grantsAccess, isBrowser, isField, isFiles, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from './ad-guard.mjs';
 
 export class AdError extends Error {
   constructor(code, message, extra = {}) {
@@ -90,13 +92,15 @@ export function diff(a, b) {
 export class AdDriver {
   /**
    * exec(argv, {stdin, timeoutMs, signal}) → the program's JSON answer. locked() → true | false | null (unknown).
+   * start({cmd, args, verbatim}, signal) → did the program that opens a file end well (desktop_open({file})).
    * enabled() → "" or why not. carryOn(at) → has the user written since `at`? names: Kriya's own window names.
    */
-  constructor({ exec, locked, enabled = () => '', carryOn = () => false, platform = process.platform, names = ['kriya'], now = Date.now, settleMs = 250, launchMs = 10_000, onDrive = () => {} }) {
-    Object.assign(this, { exec, locked, enabled, carryOn, platform, names, now, settleMs, launchMs, onDrive });
+  constructor({ exec, locked, enabled = () => '', carryOn = () => false, start = null, platform = process.platform, names = ['kriya'], now = Date.now, settleMs = 250, launchMs = 10_000, lookMs = 150, sameMs = 2500, fileMs = 25_000, onDrive = () => {} }) {
+    Object.assign(this, { exec, locked, enabled, carryOn, start, platform, names, now, settleMs, launchMs, lookMs, sameMs, fileMs, onDrive });
     this.obs = null; // the last observation: what an action is checked against
     this.seen = null; // the last one the agent was shown: what "changed" is measured from
     this.next = 1; // a number is never given to a second element
+    this.files = new Shown(); // the documents opened here, and what they were like
     this.stoppedAt = 0;
     this.abort = null;
     this.queue = Promise.resolve();
@@ -123,12 +127,21 @@ export class AdDriver {
     }
   }
 
-  async call(argv, { stdin, timeoutMs = 20_000 } = {}) {
+  call(argv, { stdin, timeoutMs = 20_000 } = {}) {
+    return this.during((signal) => this.exec(argv, { stdin, timeoutMs, signal }));
+  }
+
+  sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  /** Whatever runs, Stop ends it. */
+  async during(f) {
     this.gate();
     const ac = new AbortController();
     this.abort = ac;
     try {
-      const r = await this.exec(argv, { stdin, timeoutMs, signal: ac.signal });
+      const r = await f(ac.signal);
       if (ac.signal.aborted) throw new AdError('user_control', '');
       return r;
     } catch (e) {
@@ -261,7 +274,8 @@ export class AdDriver {
       }
       if (!['status', 'read', 'windows'].includes(op)) this.onDrive(op);
       return { ok: true, driver: 'agent-desktop', ms: this.now() - t0, ...(await f.call(this, a, ctx)) };
-    } catch (e) {
+    } catch (err) {
+      const e = err instanceof FileError ? new AdError(err.code, err.message) : err;
       if (!(e instanceof AdError)) return { ok: false, code: 'error', error: line(e?.message ?? e, 200) };
       const out = { ok: false, code: e.code, error: e.message, ...(e.app ? { app: e.app } : {}) };
       // Stale: look again at once, so the agent picks from what is there now. Never act again by itself.
@@ -477,12 +491,13 @@ export class AdDriver {
     return { ...r, dy, dx: 0, via: 'the Page key' };
   }
 
-  async open(a) {
+  async open(a, ctx) {
     const app = String(a.app ?? '').trim();
     if (a.url) throw new AdError('web_page', "web pages open in Kriya's browser tool; desktop_open here opens apps");
     // A name only: never a path, a command line or a flag. Windows package ids look like Family_id!App.
-    if (!/^[\p{L}\p{N}][\p{L}\p{N} .&'()+_-]{0,79}(![\w.-]{1,60})?$/u.test(app)) throw new AdError('bad_args', "app: the app's name, like \"Notes\"");
+    if ((app || a.file == null) && !/^[\p{L}\p{N}][\p{L}\p{N} .&'()+_-]{0,79}(![\w.-]{1,60})?$/u.test(app)) throw new AdError('bad_args', "app: the app's name, like \"Notes\"");
     if (isSystemPrompt({ app }) || isOwnWindow({ app }, this.names)) throw new AdError('refused', `${quote(app)} is the user's own to open`);
+    if (a.file != null || a.new_version != null) return this.openFile({ file: a.file, version: a.new_version, app }, ctx);
     const name = (this.platform === 'win32' && WIN_APPS[app.toLowerCase()]) || app;
     await this.wins();
     this.obs = null;
@@ -498,6 +513,64 @@ export class AdDriver {
     if (!d.window) throw new AdError('no_window', `${quote(app)} started, but no window appeared yet. Check with desktop_windows; don't open it again`);
     if (already && d.window.is_focused !== true) await this.front({ id: String(d.window.id) });
     return { opened: line(d.app ?? app, 60), window: line(d.window.title, 80), already };
+  }
+
+  /**
+   * Shows a document from the assistant's own folders: done when a window whose title names it is seen, else it is said
+   * what came up. No Open dialog. version: the assistant's new version of a file opened before (Shown.replace says
+   * where it goes). A window that was open before is never closed or typed into here: there may be unsaved work in it.
+   */
+  async openFile({ file: want, version, app }, ctx) {
+    if (!this.start) throw new AdError('not_in_beta', 'files are not opened this way on this computer');
+    const roots = ctx.roots ?? [];
+    const asked = documentAt(want, roots, { platform: this.platform });
+    const before = await this.wins();
+    const shows = (f) => (w) => !isFiles(w) && namesFile(w.title, f);
+    let file = asked;
+    let kept = null;
+    if (version != null) ({ file, kept } = this.files.replace(asked, documentAt(version, roots, { platform: this.platform }), { open: before.some(shows(asked)) }));
+    const how = opener(file, app || null, { platform: this.platform });
+    const edited = this.files.opened(file);
+    this.obs = null;
+    if (how.launch) await this.ok(['--headed', 'launch', how.launch, '--arg', file, '--timeout', String(this.launchMs)], { timeoutMs: this.launchMs + 10_000 });
+    else if (!(await this.during((signal) => this.start(how, signal)))) throw new AdError('no_app', `the computer did not open ${quote(path.basename(file))}${app ? ` with ${quote(app)}: is that app installed?` : ': no app is set for this type of file. Name one with app'}`);
+    const old = new Set(before.map((w) => w.id));
+    const t0 = this.now();
+    let now = before;
+    let hit = null;
+    let calm = t0; // since when the windows have been the same
+    for (;;) {
+      const list = await this.wins();
+      if (JSON.stringify(list) !== JSON.stringify(now)) calm = this.now();
+      now = list;
+      hit = now.find((w) => !old.has(w.id) && shows(file)(w));
+      const had = now.find(shows(file));
+      const quiet = this.now() - calm;
+      if (hit ? quiet >= this.lookMs : had ? quiet >= this.sameMs : now.some((w) => !old.has(w.id)) && quiet >= this.sameMs * 2) break;
+      if (this.now() - t0 > this.fileMs) break;
+      await this.sleep(this.lookMs);
+    }
+    const already = !hit && now.find(shows(file));
+    const other = !hit && !already && now.find((w) => !old.has(w.id));
+    const w = hit || already || other;
+    if (!w) throw new AdError('no_window', `${quote(path.basename(file))} was handed to ${app ? quote(app) : 'its app'}, but no window came up. Check with desktop_windows; don't open it again at once`);
+    if (already && !already.active) await this.front(already);
+    const older = now.filter((x) => x.id !== w.id && (shows(file)(x) || shows(asked)(x)));
+    const look = await this.look();
+    return {
+      file, kept, app: w.app, window: w.title, seen: !other, already: !!already, outdated: !!already && edited,
+      older: older.map((x) => ({ title: x.title, unsaved: unsaved(x.title) })), ...look,
+    };
+  }
+
+  /** The window in front as it is now, for the answer. Not being able to look is said, not thrown. */
+  async look() {
+    try {
+      return { after: this.view(await this.observe()) };
+    } catch (e) {
+      if (['user_control', 'disabled'].includes(e.code)) throw e;
+      return { afterError: line(e.message, 200) };
+    }
   }
 
   async windows() {

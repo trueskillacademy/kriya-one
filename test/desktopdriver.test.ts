@@ -13,6 +13,7 @@ process.env.UPA_HOME = HOME;
 process.env.KRIYA_MODE = 'one';
 process.env.KRIYA_RUNTIME = 'native';
 process.env.UPA_DESKTOP_CALLS_PER_MIN = '100000';
+process.env.UPA_SHARED_DIR = path.join(HOME, 'shared');
 process.env.UPA_SECRET_FOR_TEST = 'never passed on';
 delete process.env.UPA_LAUNCHPAD_URL;
 
@@ -201,6 +202,46 @@ test('the real flag file and program file: only "local" in it opens the driver',
   assert.equal((await step('read')).code, 'disabled', 'off again at once');
   assert.equal(((await link.oneDesktops({ action: 'call', machine: 'this-computer', op: 'read' }, session as any)) as any).ok, false, 'its other name is no way in');
   assert.equal(ran().length, before);
+});
+
+test('files: the assistant\'s own folders and the shared one, a worker\'s own folder, nothing for an untrusted worker', async () => {
+  const started: string[] = [];
+  dd._test({ bin: { resolveAgentDesktop: () => ({ path: FAKE, version: '1.4.1', ok: true, why: null }), isDesktopBetaOn: () => on }, locked: async () => locked, settleMs: 0, sameMs: 10, fileMs: 50, start: async (o) => (started.push(o.args.at(-1)!), true) });
+  const put = (dir: string, name: string) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), 'a,b');
+    return fs.realpathSync(path.join(dir, name));
+  };
+  const wf = path.join(HOME, 'elsewhere', 'w1');
+  store.state.workers.push({ id: 'ddw1', name: 'w', folder: wf } as any, { id: 'ddu2', name: 'u2', untrusted: true, folder: wf } as any);
+  const mine = put(path.join(HOME, 'workspaces', 'x'), 'a.csv');
+  const shared = put(path.join(HOME, 'shared'), 'b.csv');
+  const theirs = put(wf, 'c.csv');
+  const state = put(path.join(HOME, 'state'), 'd.csv');
+  const w = { session: 'w-ddw1', role: 'worker', workerId: 'ddw1' };
+  const go = async (file: string, who: any = session) => (await step('open', { file, roots: ['/'], approved: true }, who)).code;
+  // allowed: handed over (this stand-in shows no window for it, which is said)
+  for (const [f, who] of [[mine, session], [shared, session], [theirs, w], [shared, w]] as const) assert.equal(await go(f, who), 'no_window', f);
+  assert.deepEqual(started.splice(0), [mine, shared, theirs, shared]);
+  for (const [f, who] of [[theirs, session], [state, session], [mine, w], [state, w], [theirs, { session: 'w-ddu2', role: 'worker', workerId: 'ddu2' }], [shared, null]] as const) assert.equal(await go(f, who), 'refused', f);
+  locked = true;
+  assert.equal(await go(mine), 'locked');
+  locked = false;
+  on = false;
+  assert.equal(await go(mine), 'disabled');
+  assert.deepEqual(started, []);
+});
+
+test('the opener is a program of its own: no server secrets, its failure is told, Stop ends it', async () => {
+  const out = path.join(HOME, 'env.json');
+  assert.equal(await dd.startOpener({ cmd: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env)))`] }), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')).filter((k: string) => /UPA|KRIYA|TOKEN|SECRET/i.test(k)), []);
+  assert.equal(await dd.startOpener({ cmd: process.execPath, args: ['-e', 'process.exit(3)'] }), false);
+  assert.equal(await dd.startOpener({ cmd: '/no/such/program', args: [] }), false);
+  const ac = new AbortController();
+  const p = dd.startOpener({ cmd: process.execPath, args: ['-e', 'setTimeout(() => {}, 9000)'] }, ac.signal);
+  setTimeout(() => ac.abort(), 50);
+  await assert.rejects(p, /stopped/);
 });
 
 test('not installed: said, and nothing runs', async () => {

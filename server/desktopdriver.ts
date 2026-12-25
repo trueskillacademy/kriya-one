@@ -28,6 +28,7 @@ const LOOKS = new Set(['status', 'read', 'windows']);
 type Resolved = { path: string | null; version: string | null; ok: boolean; why: string | null };
 type Bin = { resolveAgentDesktop: () => Resolved; isDesktopBetaOn: (machine?: string) => boolean };
 type ExecOpts = { stdin?: string; timeoutMs?: number; signal?: AbortSignal };
+type Opener = { cmd: string; args: string[]; verbatim?: boolean };
 type Step = { op: string; args?: Record<string, unknown> };
 
 // The packaging stream's file: the pinned program and the flag. Missing or broken = not installed and off.
@@ -111,6 +112,30 @@ export function runProgram(argv: string[], { stdin, timeoutMs = 20_000, signal }
   });
 }
 
+/** The computer's own "open this file" (never a shell): did it end well? The app it starts lives on by itself. */
+export function startOpener({ cmd, args, verbatim }: Opener, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const { AGENT_DESKTOP_HOME: _own, ...env } = childEnv();
+    const child = spawn(cmd, args, { env, stdio: 'ignore', windowsHide: true, detached: true, shell: false, windowsVerbatimArguments: verbatim === true });
+    const end = (f: () => void) => (clearTimeout(timer), signal?.removeEventListener('abort', stop), f());
+    const stop = () => (child.kill(), end(() => reject(new Error('stopped'))));
+    // Some openers stay with the app they started: its window is what counts then.
+    const timer = setTimeout(() => (child.unref(), end(() => resolve(true))), 10_000);
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    child.on('error', () => end(() => resolve(false)));
+    // explorer.exe answers 1 when all went well
+    child.on('exit', (code) => end(() => resolve(code === 0 || process.platform === 'win32')));
+  });
+}
+
+/** Where this session's own documents are: the assistant's folders or the worker's, and the shared folder. */
+export function documentRoots(session: string | null): string[] {
+  const w = store.state.workers.find((x) => `w-${x.id}` === session);
+  const own = session === 'master' ? [paths.master, paths.workspaces] : w && !w.untrusted && w.folder ? [w.folder] : [];
+  return own.length && config.sharedDir ? [...own, config.sharedDir] : own;
+}
+
 // ---------------------------------------------------------------- the lock screen
 
 const ask = (cmd: string, args: string[]) => new Promise<string | null>((r) => execFile(cmd, args, { timeout: 4000, windowsHide: true, env: childEnv(), maxBuffer: 4 << 20 }, (e, out) => r(e ? null : String(out))));
@@ -140,7 +165,7 @@ export async function screenLocked(platform: NodeJS.Platform = process.platform,
 let driver: AdDriver | null = null;
 let quiet: NodeJS.Timeout | null = null;
 let idle: NodeJS.Timeout | null = null;
-let deps: { exec?: typeof runProgram; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
+let deps: { exec?: typeof runProgram; start?: typeof startOpener; fileMs?: number; sameMs?: number; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
 
 /** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
 const lastUserAt = () => {
@@ -159,10 +184,13 @@ const theDriver = () =>
   (driver ??= new AdDriver({
     exec: (argv: string[], o: ExecOpts) => (deps.exec ?? runProgram)(argv, o),
     locked: () => (deps.locked ?? screenLocked)(),
+    start: (o: Opener, signal?: AbortSignal) => (deps.start ?? startOpener)(o, signal),
     enabled: why,
     carryOn: (at: number) => lastUserAt() > at,
     names: [...new Set(['kriya', process.env.UPA_AGENT_NAME ?? ''].filter(Boolean))],
     ...(deps.settleMs != null ? { settleMs: deps.settleMs } : {}),
+    ...(deps.sameMs != null ? { sameMs: deps.sameMs } : {}),
+    ...(deps.fileMs != null ? { fileMs: deps.fileMs } : {}),
     onDrive: (op: string) => driving(true, op),
   }));
 
@@ -187,7 +215,7 @@ export async function step(session: string | null, { op, args = {} }: Step): Pro
     if (!o?.action || !o.target) throw new AdError('needs_approval', `${kind}|${what}`, { app });
     guard.outwardCheck(session!, { approval_id, action: `desktop.${kind}`, tool: 'desktop', target: app });
   };
-  const r = await theDriver().run(op, rest, { approve });
+  const r = await theDriver().run(op, rest, { approve, roots: documentRoots(session) });
   if (idle) clearTimeout(idle);
   idle = setTimeout(() => safe(cleanState, undefined), IDLE_CLEAN_MS);
   idle.unref();
