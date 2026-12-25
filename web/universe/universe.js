@@ -920,6 +920,7 @@ function draggable(t, moved) {
     const dy = e.clientY - r.top;
     const from = [e.clientX, e.clientY];
     t.setPointerCapture(e.pointerId);
+    a.classList.add('pulling'); // the apps' frames let the pointer pass, else it is lost over them
     t.onpointermove = (m) => {
       if (!dragging && Math.hypot(m.clientX - from[0], m.clientY - from[1]) < 5) return;
       dragging = true;
@@ -930,8 +931,9 @@ function draggable(t, moved) {
       Object.assign(float.style, { left: `${x}px`, top: `${y}px`, right: 'auto' });
       kept[isSmall ? 'button' : 'open'] = { right: Math.round(a.clientWidth - float.offsetWidth - x), top: Math.round(y) };
     };
-    t.onpointerup = t.onpointercancel = () => {
-      t.onpointermove = t.onpointerup = t.onpointercancel = null;
+    t.onpointerup = t.onpointercancel = t.onlostpointercapture = () => {
+      t.onpointermove = t.onpointerup = t.onpointercancel = t.onlostpointercapture = null;
+      a.classList.remove('pulling');
       t.classList.remove('dragging');
       if (!dragging) return;
       dragging = false;
@@ -945,7 +947,7 @@ function draggable(t, moved) {
   });
 }
 draggable($('drag'));
-let pulled = 0;
+let pulled = -1000;
 draggable($('b-open'), () => (pulled = performance.now()));
 $('b-open').onclick = (e) => {
   if (e.detail > 0 && performance.now() - pulled < 300) return;

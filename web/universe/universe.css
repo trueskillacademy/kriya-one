@@ -77,6 +77,7 @@
 /* small: a round button with the microphone's state, and a mark for work, a question or a result; Stop beside it */
 /* placed by its real size at once: the kit's rule for reduced motion would let size and place arrive a frame late */
 #float { transition: none !important; }
+.pulling iframe { pointer-events: none; }
 .cmp-in.is-small { width: 52px; }
 .cmp-in :is(.cmp, .mini, .mini-say, .mini .btn)[hidden] { display: none; }
 .mini { position: relative; height: 52px; }

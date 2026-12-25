@@ -19,14 +19,16 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true }
   const socket = `upa-test-uni-${port}`;
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
   fs.mkdirSync(path.join(home, '.one'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'jobs'), { recursive: true });
   if (on) fs.writeFileSync(path.join(home, '.one', 'universe.json'), JSON.stringify({ on: true }));
   fs.writeFileSync(path.join(home, 'state', 'state.json'), JSON.stringify({
     sessions: { 'w-wtax1': { sessionId: '00000000-0000-4000-8000-000000000000', token: 'replaced-at-start', configHash: null, turn: null } }, // it puts things on the canvas
+    // A folder of its own for each: Kriya looks for a named file in its workers' folders, and other tests run beside this one.
     workers: [
       ...Array.from({ length: 22 }, (_, i) => worker(`wdone${i}`, `Old job ${i + 1}`, { finishedAt: `2026-12-01T11:${String(i).padStart(2, '0')}:00.000Z` })),
       worker('wtax1', 'Tax research', { status: 'idle', finishedAt: null, result: null }),
       worker('wcode1', 'Build the site', { status: 'idle', finishedAt: null, result: null, harness: 'agy' }),
-    ],
+    ].map((w) => ({ ...w, folder: path.join(home, 'jobs') })),
   }));
   for (const [id, line] of [['wtax1', 'reading page']]) {
     const r = spawnSync('tmux', ['-L', socket, 'new-session', '-d', '-s', `upa-w-${id}`, '-x', '120', '-y', '30', `i=0; while :; do i=$((i+1)); echo "${line} $i"; sleep 0.3; done`]);

@@ -15,17 +15,19 @@ describe('Kriya Universe: Sheet in the desk', () => {
   let p: Page;
   let files = '';
   const outside: string[] = [];
+  const wrote: string[] = [];
   before(async () => {
     k = await kriyaOne({ on: true, engine: true, testApps: false });
     files = path.join(k.home, 'universe', 'files');
     fs.mkdirSync(files, { recursive: true });
     fs.writeFileSync(path.join(files, 'sales-q4.csv'), CSV);
     p = await k.page('/universe');
+    p.on('response', (r) => { if (/universe\/files/.test(r.url())) wrote.push(`${Date.now() % 1e6} ${r.status()} ${r.url().split('/files/')[1]!.replace(/path=[^&]*/, '')}`); });
     p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
     try {
       await p.waitForSelector('[data-do="start"]', { timeout: 30_000 });
     } catch (e) {
-      throw new Error(`${(e as Error).message}\n${await p.locator('#cmp').innerText()}`);
+      throw new Error(`${(e as Error).message}\n${await p.locator('#cmp').innerText()}; ${wrote.join(' | ')}`);
     }
     await p.waitForTimeout(450);
     await p.click('[data-do="start"]');
@@ -66,7 +68,7 @@ describe('Kriya Universe: Sheet in the desk', () => {
     await p.locator('#work-title', { hasText: /^Undone/ }).waitFor();
     assert.equal(await look(), 0);
     for (let i = 0; i < 80 && fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8') !== CSV; i++) await p.waitForTimeout(100);
-    assert.equal(fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8').trim(), CSV.trim(), 'the file is as it was');
+    assert.equal(fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8').trim(), CSV.trim(), `the file is as it was; Sheet says: ${await f.locator('.sheet-bar').innerText()}; ${wrote.join(' | ')}`);
     assert.deepEqual([k.errors, outside], [[], []]);
   });
 });

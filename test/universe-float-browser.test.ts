@@ -111,12 +111,13 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
       await p.mouse.up();
       await p.waitForTimeout(200);
     };
+    await p.evaluate(() => { for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'gotpointercapture', 'lostpointercapture', 'blur']) addEventListener(t, (e: any) => ((window as any).ev ??= []).push([t, e.target?.id || e.target?.className || e.target?.tagName, e.button, Math.round(e.clientX), Math.round(e.clientY)]), true); });
     await drag('#drag', 3000, 3000);
     await until(async () => (await box('#float')).y > 300, 'dragged down');
     const w = await box('#float');
     assert.ok(w.x + w.width <= 1280 && w.y + w.height <= 800 - 74 + 1, JSON.stringify(w));
     await drag('#drag', 200, 300);
-    await until(async () => Math.abs((await box('#float')).x - 180) < 4, 'dragged left');
+    await until(async () => Math.abs((await box('#float')).x - 180) < 4, 'dragged left').catch(async (e) => assert.fail(`${e.message} ${await p.evaluate(() => JSON.stringify([(window as any).ev, innerWidth]))}`));
     const open = await box('#float');
     await p.click('#b-small');
     await until(isSmall, 'small');
