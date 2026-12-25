@@ -232,6 +232,8 @@ export class AdDriver {
     // as a window of the same app in the list, is this window read without it.
     if (p.elsewhere?.some((t) => !t || !wins.some((x) => x.id !== w.id && x.app === w.app && line(x.title) === t))) throw new AdError('stale', 'the window changed since it was read');
     const f = flatten(p.tree, { browser: isBrowser(w) });
+    // Not all of it was read, and what has the focus is not in what was: it is looked for, since keys go there.
+    if ((p.partial || f.truncated) && !p.focused && !f.pageFocused && !f.nodes.some((n) => n.states.includes('focused'))) Object.assign(p, await this.focusIn(w.id, p.surface));
     for (const n of flatten({ role: 'window', children: p.focused ?? [] }).nodes) if (!f.nodes.some((x) => x.role === n.role && x.name === n.name && x.states.includes('focused'))) f.nodes.push(n);
     const prev = this.obs?.window?.id === w.id && this.obs.window.instance === w.instance && this.obs.surface === p.surface ? this.obs : null;
     const obs = { window: w, surface: p.surface, nodes: f.nodes, page: f.page, pageFocused: f.pageFocused || (f.page && !f.nodes.some((n) => n.states.includes('focused'))), partial: p.partial || f.truncated, blind: p.blind === true };
@@ -273,10 +275,16 @@ export class AdDriver {
     // A spreadsheet: the outline of the window, and what has the focus, looked for in all of it.
     const [d, f] = await Promise.all([
       this.ok(['snapshot', ...at, '--skeleton', '--timeout-ms', '8000'], { timeoutMs: 25_000 }),
-      this.ok(['find', '--window-id', id, '--state', 'focused', '--limit', '10', '--timeout-ms', '8000'], { timeoutMs: 25_000 }).catch((e) => { if (CONTROL.includes(e.code)) throw e; return {}; }),
+      this.focusIn(id),
     ]);
+    return { tree: d.tree, partial: true, ...f };
+  }
+
+  /** What has the focus, looked for in all of the window. blind: it could not be seen, so no key is pressed. */
+  async focusIn(id, surface = null) {
+    const f = await this.ok(['find', '--window-id', id, ...(surface ? ['--surface', surface] : []), '--state', 'focused', '--limit', '10', '--timeout-ms', '8000'], { timeoutMs: 25_000 }).catch((e) => { if (CONTROL.includes(e.code)) throw e; return {}; });
     const focused = f.matches ?? [];
-    return { tree: d.tree, focused, partial: true, blind: !focused.length || f.truncated !== false };
+    return { focused, blind: !focused.length || f.truncated !== false };
   }
 
   /** Numbers for the targets: the same element keeps its number; twins keep theirs only while nothing around changed. */

@@ -956,3 +956,23 @@ test('a control without a name is not named after the password inside it', () =>
   const pw = { role: 'textfield', name: 'Password', ref_id: '@s:e2', available_actions: ['SetValue'], children: [{ role: 'statictext', value: 'hunter2' }] };
   for (const role of ['row', 'cell', 'button']) assert.ok(!JSON.stringify(flatten({ role: 'window', children: [{ role, ref_id: '@s:e1', available_actions: ['Click'], children: [pw] }] })).includes('hunter2'), role);
 });
+
+test('a window with more elements than are read: what has the focus is looked for, and no key goes when it is not seen', async () => {
+  const many = Array.from({ length: 700 }, (_, i) => text(`m${i}`));
+  const w = (last) => ({ id: 'w', app_name: 'Numbers', title: 'x', children: [button('Bold'), ...many, last] });
+  const pw = rig([w(field('Password', '', { states: ['secure', 'focused'] }))]);
+  await pw.d.read();
+  await assert.rejects(pw.d.key({ keys: 'a' }), code('password'));
+  await assert.rejects(pw.d.type({ table: [[1]] }), code('refused'));
+  const del = rig([w(button('Delete', { states: ['focused'] }))]);
+  await del.d.read();
+  await assert.rejects(del.d.key({ keys: 'space' }), code('needs_approval', /desktop\.delete/));
+  const none = rig([w(button('Bold'))]);
+  await none.d.read();
+  await assert.rejects(none.d.key({ keys: 'a' }), code('no_field', /could not see what has the focus/));
+  for (const r of [pw, del, none]) assert.deepEqual(r.sent(), []);
+  const ok = rig([w(cell('A1', { states: ['focused'] }))]);
+  await ok.d.read();
+  await ok.d.type({ table: [[1, 2]] });
+  assert.deepEqual(ok.fake.win().pressed, ['1', 'tab', '2', 'return']);
+});
