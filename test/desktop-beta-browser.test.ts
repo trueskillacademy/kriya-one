@@ -307,4 +307,41 @@ describe('Settings → Devices → Machines → Desktop control (Beta)', { skip 
     await until('switched off', async () => (await card.getAttribute('data-desktop-beta')) === 'off');
     assert.equal((await api('/api/one/desktop-beta')).body.on, false);
   });
+
+  test('Companion (Beta) below it: off by default, only for the signed-in user, switched with the keyboard, told to the panel', { timeout: 60_000 }, async () => {
+    assert.deepEqual((await api('/api/one/companion')).body, { on: false });
+    assert.equal((await api('/api/one/companion', { on: true }, { 'x-upa-panel': '' })).status, 403);
+    assert.equal((await api('/api/one/companion', { on: true }, { authorization: `Bearer ${MASTER}` })).status, 403);
+    assert.equal((await api('/api/companion/options')).body.code, 'off');
+    assert.equal((await api('/api/state')).body.config.companion, false);
+    const ctl = new AbortController();
+    const events = await fetch(`${BASE}/api/events`, { headers: { cookie }, signal: ctl.signal });
+    let heard = '';
+    void (async () => { for await (const d of events.body as any) heard += Buffer.from(d).toString(); })().catch(() => {});
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
+    await page.reload();
+    const box = page.locator('input[name="companion-beta"]');
+    await box.waitFor();
+    assert.equal(await box.isChecked(), false);
+    await box.focus();
+    await page.keyboard.press('Space');
+    await page.locator('[data-companion-beta="on"]').waitFor();
+    assert.equal((await api('/api/state')).body.config.companion, true);
+    await until('the change event', () => heard.includes('{"type":"companion","on":true}'));
+    ctl.abort();
+    const card = page.locator('[data-companion-beta]');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const wide = await card.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      assert.ok(wide[0]! <= wide[1]!, `nothing cut off at ${width}`);
+      for (const mode of ['light', 'dark'] as const) {
+        await setTheme(mode);
+        if (process.env.KRIYA_DESKTOP_BETA_SHOTS) await card.screenshot({ path: path.join(process.env.KRIYA_DESKTOP_BETA_SHOTS, `companion-${width}-${mode}.png`) });
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setTheme('light');
+    await box.click();
+    await page.locator('[data-companion-beta="off"]').waitFor();
+  });
 });

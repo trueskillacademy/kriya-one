@@ -96,7 +96,7 @@ export interface Deps {
   engines: (waitMs: number) => Promise<engineRegistry.EngineRecord[]>;
 }
 /** The registry's last check; before the first one ends, that check, for `waitMs` at most. */
-async function knownEngines(waitMs: number) {
+export async function knownEngines(waitMs: number) {
   const l = engineRegistry.list();
   if (l.length) return l;
   return Promise.race([engineRegistry.refresh('meeting app'), new Promise<engineRegistry.EngineRecord[]>((ok) => setTimeout(() => ok(engineRegistry.list()), waitMs).unref())]);

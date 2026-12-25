@@ -179,8 +179,8 @@ let idle: NodeJS.Timeout | null = null;
 let deps: { exec?: typeof runProgram; start?: typeof startOpener; fileMs?: number; sameMs?: number; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
 
 /** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
-const lastUserAt = () => {
-  const m = store.chatMessages(400).findLast((x) => x.role === 'user' && x.meta?.kind !== 'canvas' && !x.meta?.fromPage);
+const lastUserAt = (companion = true) => {
+  const m = store.chatMessages(400).findLast((x) => x.role === 'user' && x.meta?.kind !== 'canvas' && !x.meta?.fromPage && (!x.meta?.companion || (companion && !(x.meta.companion as { notRequest?: boolean }).notRequest)));
   return m ? Date.parse(m.ts) : 0;
 };
 
@@ -212,12 +212,18 @@ export async function listed() {
   return { id: LOCAL_ID, label: LOCAL_LABEL, driver: 'agent-desktop', beta: true, online: true, enabled: why() === '', computerControl: true, supported: true, input: 'accessibility', granted: true, session: null, os: `${process.platform}/${process.arch}`, health: null };
 }
 
+export { why as whyNot };
+
+let stopAt = 0; // the last Stop
+
 /** One step on this computer, for the session that asked. */
 export async function step(session: string | null, { op, args = {} }: Step): Promise<Record<string, unknown>> {
   await binLoaded;
   const off = why();
   if (off) return { ok: false, code: 'disabled', error: off };
   if (!LOOKS.has(op) && (!session || guard.isUntrustedSession(session))) return { ok: false, code: 'refused', error: 'this worker may only look at the desktop, not act on it' };
+  // What was said to Companion lets only Companion go on after a Stop, not the assistant's own work.
+  if (stopAt && lastUserAt(false) <= stopAt && lastUserAt() > stopAt && !store.state.workers.some((w) => w.companion && `w-${w.id}` === session)) return { ok: false, code: 'user_control', error: 'not done: the user pressed Stop. Do nothing more on this computer until they ask you to carry on, then read the window again' };
   const { approval_id, approved: _never, ...rest } = args as Record<string, unknown> & { approval_id?: unknown; approved?: unknown };
   const approve = async (kind: string, what: string, app: string) => {
     if (typeof approval_id !== 'string' || !approval_id) throw new AdError('needs_approval', `${kind}|${what}`, { app });
@@ -235,6 +241,7 @@ export async function step(session: string | null, { op, args = {} }: Step): Pro
 
 /** Stop, from the panel: at once, whatever runs. */
 export function stop() {
+  stopAt = Date.now();
   const wasDriving = driver?.stop() === true || quiet !== null;
   if (!driver) theDriver().stop(); // nothing ran yet: a step already on its way is refused too
   driving(false);
@@ -248,6 +255,7 @@ export function _test(o: { bin?: Bin } & typeof deps = {}) {
   if (b) bin = b;
   deps = d;
   driver = null;
+  stopAt = 0;
   if (quiet) clearTimeout(quiet);
   if (idle) clearTimeout(idle);
   quiet = idle = null;

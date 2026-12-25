@@ -36,6 +36,7 @@ server.registerTool(
       folder: z.string().max(1000).optional().describe('Only files under this folder'),
       kind: z.enum(KINDS).optional().describe('Only files of this kind'),
     },
+    annotations: { readOnlyHint: true }, // changes nothing: several run at the same time
   },
   wrap(async (a) => {
     const r = await upa('file_search_query', a);
@@ -43,7 +44,7 @@ server.registerTool(
     return r.results.map((h, i) => `${i + 1}. ${h.path}${h.line ? `:${h.line}` : ''}  (${h.score})\n   ${h.snippet}`).join('\n');
   }),
 );
-server.registerTool('file_index_status', { description: 'File search: on or off, the embedding service and model, the folders indexed, files and chunks, the last pass and files that failed.', inputSchema: {} }, wrap(async () => JSON.stringify(await upa('file_search_status', {}), null, 1)));
+server.registerTool('file_index_status', { description: 'File search: on or off, the embedding service and model, the folders indexed, files and chunks, the last pass and files that failed.', inputSchema: {}, annotations: { readOnlyHint: true } }, wrap(async () => JSON.stringify(await upa('file_search_status', {}), null, 1)));
 server.registerTool(
   'file_reindex',
   { description: 'Start an index pass now (it is incremental: only new and changed files are embedded; normally one runs every 30 minutes). folder: only that folder. Returns at once; file_index_status shows the progress.', inputSchema: { folder: z.string().max(1000).optional() } },

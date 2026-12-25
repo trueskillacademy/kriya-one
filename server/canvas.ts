@@ -9,6 +9,7 @@ import { enqueue, turnOrigin } from './inbox.ts';
 import { newId, now, store, type Approval, type CanvasItem, type CanvasVersion, type HostWorkerSpec } from './store.ts';
 import { afterNewVersion } from './canvasprune.ts';
 import { classifyCanvasLifecycle, isCanvasLifecycle, resolveItemLifecycle, type CanvasLifecycle } from './canvaslifecycle.ts';
+import { voiceAllowed } from './companionrules.ts';
 import { supersededIds } from './approvalsupersede.ts';
 import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
 import { getTool, readSecrets } from './tools.ts';
@@ -623,7 +624,7 @@ export function versionDir(id: string, n: number) {
 /** The most items one list approval shows (vocab_suggest's words). */
 export const MAX_LIST = 200;
 
-export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[]; list?: Approval['list'] }) {
+export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[]; list?: Approval['list']; companion?: boolean }) {
   const item = a.item_id ? getItem(a.item_id) : null;
   const approval: Approval = {
     id: newId('a'),
@@ -638,6 +639,7 @@ export function requestApproval(a: { title: string; details?: string; item_id?: 
     ...(a.hostWorker ? { hostWorker: a.hostWorker } : {}),
     ...(a.desk ? { desk: a.desk } : {}),
     ...(a.outward ? { outward: a.outward } : {}),
+    ...(a.companion ? { companion: true } : {}),
     ...(a.warnings?.length ? { warnings: a.warnings } : {}),
     ...(a.list?.length ? { list: a.list.slice(0, MAX_LIST) } : {}),
   };
@@ -660,7 +662,7 @@ export function requestApproval(a: { title: string; details?: string; item_id?: 
 }
 
 /** Cancel these pending approvals: the state, their chat cards, and an approval event each (the panel drops them). */
-function cancelApprovals(ids: string[]): string[] {
+export function cancelApprovals(ids: string[]): string[] {
   const gone = store.state.approvals.filter((x) => ids.includes(x.id) && x.status === 'pending');
   if (!gone.length) return [];
   store.update(() => gone.forEach((x) => ((x.status = 'cancelled'), (x.decidedAt = now()))));
@@ -695,9 +697,14 @@ function checkUnticked(a: Approval, raw: unknown): number[] {
   return out.sort((x, y) => x - y);
 }
 
+/** companion.ts: told when a question of the Companion worker's is decided (the assistant isn't). */
+export const companionHook: { decided: ((a: Approval) => void) | null } = { decided: null };
+
 export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via'], unticked?: unknown) {
   const a = getApproval(id);
   if (a.status !== 'pending') throw new CanvasError(`approval ${id} is already ${a.status}`);
+  // Whoever sends it: a question of Companion's is approved by voice only for sending, and never by the assistant.
+  if (a.companion && decision === 'approve' && (spoken || via) && (via === 'voice-chat' || !voiceAllowed(a))) throw new CanvasError('this one needs a click on its card');
   const left = decision === 'approve' ? checkUnticked(a, unticked) : [];
   store.update(() => {
     a.status = decision === 'approve' ? 'approved' : 'changes';
@@ -709,6 +716,7 @@ export function decide(id: string, decision: 'approve' | 'changes', comment: str
   if (a.chatId) store.updateChat(a.chatId, { meta: { kind: 'approval', approval: a } });
   bus.publish({ type: 'approval', approval: a });
   publishCanvas();
+  if (a.companion && companionHook.decided) return companionHook.decided(a), a;
   const item = a.itemId ? store.state.canvas.items.find((i) => i.id === a.itemId) : null;
   const what = item ? ` for canvas item ${item.id} "${item.title}" v${a.version}` : '';
   // The agent decided it itself (decideByVoiceInChat): it knows; nothing to tell it.

@@ -458,6 +458,25 @@ export function renderCoach(b: Brand = loadBrand()): string {
   return fillTemplate('coach/index.html', values);
 }
 
+/** web/companion/index.html, Companion's window (/companion, http.ts): the coach page's values and the logo; null while it isn't there. */
+export function renderCompanion(b: Brand = loadBrand()): string | null {
+  if (!fs.existsSync(path.join(paths.web, 'companion', 'index.html'))) return null;
+  const href = (n: string | null) => assetUrl(b, n);
+  const values: Values = {
+    title: { v: `Companion · ${withInstance(b.name === 'Kriya' || b.name === 'Kriya One' ? 'Kriya One' : `${b.name} · Kriya One`)}` },
+    themeColorLight: { v: b.themeColor.light },
+    themeColorDark: { v: b.themeColor.dark },
+    favicon: { v: href(b.favicon) },
+    fontsLink: { v: fontsLink(b.fontsCss), raw: true },
+    tokensHref: { v: href(b.tokens) },
+    kitHref: { v: href(b.kitCss) },
+    accentHref: { v: href(b.accentCss) },
+    savedTheme: savedTheme(),
+    logoHtml: { v: logoHtml(b), raw: true },
+  };
+  return fillTemplate('companion/index.html', values);
+}
+
 /** web/kit/gallery.html: the kit's building blocks (web/kit/kit.js), wearing the brand; /kit, signed in (http.ts). */
 export function renderKit(b: Brand = loadBrand()): string {
   const href = (n: string | null) => assetUrl(b, n);

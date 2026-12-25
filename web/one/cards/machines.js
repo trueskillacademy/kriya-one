@@ -14,6 +14,7 @@ import { healthChip } from './machinehealth.js';
 import { updateChip, updatesSection } from './machineupdate.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
+import { companionSection } from './companionbeta.js';
 import { desktopBetaSection } from './desktopbeta.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
@@ -311,6 +312,7 @@ export function machinesCard() {
       h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, installed tools, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). The machine connects out to this Kriya One; nothing is opened on it. Click a machine to open its settings, or its Guard button to change the folders its workers get.'),
       M.machines.length ? h('ul', { class: 'mc-rows', 'aria-label': 'Joined machines' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       desktopBetaSection(M.desktopBeta, { refresh, tell: sayCard }),
+      companionSection(M.companion === true, { refresh, tell: sayCard }),
       h('h3', {}, 'Add a machine'),
       $fields,
       /^(localhost|127\.|\[::1\])/.test(location.hostname) ? h('p', { class: 'note' }, 'localhost works for this computer only. For another computer, put an address of this one that it can reach (e.g. its LAN or Tailscale address); Kriya One must listen there too (by default it listens on this computer only).') : '',

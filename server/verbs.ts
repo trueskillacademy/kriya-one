@@ -3,6 +3,7 @@ import * as audioRender from './audiorender.ts';
 import { AUTOMATION_VERBS } from './automationverbs.ts';
 import { PackError } from './coachpacks.ts';
 import { COACH_VERBS } from './coachverbs.ts';
+import * as companion from './companion.ts';
 import { MAIL_VERBS } from './mailbox.ts';
 import { PHONE_VERBS } from './phonelink.ts';
 import { PHONE_ACTION_VERBS } from './phoneaction.ts';
@@ -90,6 +91,8 @@ export interface Verb {
    * MCP tool, so it costs no prompt tokens and changes no MCP toolset.
    */
   cliOnly?: boolean;
+  /** It changes nothing at all, here or elsewhere: Claude Code runs such calls at the same time, any other one by one (mcp.ts). Checked verb by verb. */
+  readOnly?: boolean;
   run: (args: any, caller: Caller, ctx?: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
@@ -373,7 +376,8 @@ export const VERBS: Record<string, Verb> = {
       recipients: z.array(z.string().max(200)).max(50).optional().describe('With action: every recipient (email address, login); a new one must be named here'),
     },
     roles: masterOnly,
-    run: (a, c) => canvas.requestApproval({ ...a, ...guard.approvalExtras(c.session, a) }),
+    // A worker gets here only when it is the one Companion worker (allowed()): its own narrow way (companion.ts).
+    run: (a, c) => (c.role === 'worker' ? companion.requestApproval(a, c) : canvas.requestApproval({ ...a, ...guard.approvalExtras(c.session, a) })),
   },
   decide_approval_by_voice: {
     description:
@@ -618,6 +622,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'The company task board: cards you may see (your company\'s shared inbox and kanban: Inbox, To do, Doing, Review, Done). scope "mine" = assigned to or made by you (your owner), "inbox" = assigned to you and not done; status filters one column.',
     input: { scope: z.enum(['all', 'mine', 'inbox']).optional(), status: z.string().optional().describe('Inbox, To do, Doing, Review or Done') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => board.taskList(a),
   },
@@ -625,6 +630,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Cards on the company board assigned to you (your owner) that are not done yet.',
     input: {},
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: () => board.myInbox(),
   },
@@ -632,6 +638,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'One card in full: description, /shared links, comments, who it is assigned to.',
     input: { id: z.string().describe('The card id, t_…') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => board.taskGet(a.id),
   },
@@ -684,6 +691,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Site playbooks: proven steps for a web task on a site (yours and the company\'s). Look before a web task: by url or domain (subdomains match), category (Income tax, Email, Banking, …) or query (words in the title or steps). Returns id, title, scope, inputs, success count; playbook_get for the steps.',
     input: { url: z.string().optional(), domain: z.string().optional(), query: z.string().optional(), category: z.string().optional() },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => playbooks.playbookFind(a),
   },
@@ -691,6 +699,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'One playbook in full: the steps (markdown: browser_act instructions in order, with gotchas), the inputs it needs, its success record.',
     input: { id: z.string().describe('pb_…') },
     roles: everyone,
+    readOnly: true,
     enabled: workEnabled,
     run: (a) => playbooks.playbookGet(a.id),
   },
@@ -737,6 +746,7 @@ export const VERBS: Record<string, Verb> = {
     description: 'Your skills (skills/<name>/SKILL.md in the home folder): name, description, source (learned, user, bundled, workflow-migrated), last updated, whether it is on (the user turns skills on and off in Settings), and whether it passes skill_check.',
     input: {},
     roles: everyone,
+    readOnly: true,
     run: () => ({
       autolearn: skills.prefs().autolearn,
       skills: skills.listSkills().map((s) => ({ name: s.name, description: s.description, source: s.source, updated: s.updated, enabled: s.enabled, ok: s.ok, ...(s.errors.length ? { errors: s.errors } : {}), path: s.path })),
@@ -1114,12 +1124,16 @@ function isSlimWorker(caller?: Caller): boolean {
   return !!w && slimToolset(workers.workerToolset(w));
 }
 
+/** The role's verbs; the standing Companion worker (by the server's record) may also ask for an approval, and has nobody to report to. */
+const allowed = (name: string, v: Verb, caller?: Pick<Caller, 'role' | 'workerId'>) =>
+  caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
+
 /** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
   // The meeting app's coach only answers coach.ts: it has no verb (guard.ts gateVerb refuses them too).
   if (caller?.workerId && store.state.workers.find((w) => w.id === caller.workerId)?.coach) return [];
   const onlyEssentials = isSlimWorker(caller);
-  return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
+  return Object.entries(VERBS).filter(([name, v]) => allowed(name, v, caller ?? { role, workerId: null }) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
 };
 
 /**
@@ -1163,7 +1177,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   const v = VERBS[name];
   if (!v) throw new VerbError(`unknown verb ${name}`, 404);
   if (v.cliOnly && via === 'mcp') throw new VerbError(`unknown verb ${name}`, 404);
-  if (!v.roles.includes(caller.role) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
+  if (!allowed(name, v, caller) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
   if (via === 'mcp' && isSlimWorker(caller) && !(ESSENTIALS as readonly string[]).includes(name)) throw new VerbError(`${name} isn't available in this worker's toolset (only ${ESSENTIALS.join(', ')})`, 403);
   try {
     guard.gateVerb(name, caller); // an untrusted worker only reads and reports
@@ -1189,7 +1203,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
     if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
     if (e instanceof vscode.VsCodeError || e instanceof PackError) throw new VerbError(e.message, e.status);
-    if (e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
+    if (e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
     throw e;
   } finally {
     if (timer) clearTimeout(timer);

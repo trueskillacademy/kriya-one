@@ -87,3 +87,27 @@ export function killTreeSync(
 
   return killTree(pid, signal, opts);
 }
+
+/**
+ * Everything started below `pid`, ended at once, parents first so that none starts another: a session's running commands
+ * too, which have process groups of their own and outlive their terminal. On Windows killTree does this (taskkill /T).
+ */
+export async function killBelow(pid: number | undefined | null, opts: { ps?: () => Promise<string>; kill?: (pid: number) => void } = {}): Promise<number[]> {
+  if (!pid || pid <= 1 || (process.platform === 'win32' && !opts.ps)) return [];
+  const ps = opts.ps ?? (() => new Promise<string>((ok) => execFile('ps', ['-eo', 'pid=,ppid='], { timeout: 3000, maxBuffer: 4 << 20 }, (_e, out) => ok(String(out ?? '')))));
+  const kids = new Map<number, number[]>();
+  for (const l of (await ps()).split('\n')) {
+    const [p, pp] = l.trim().split(/\s+/).map(Number);
+    if (p && pp) kids.set(pp, [...(kids.get(pp) ?? []), p]);
+  }
+  const all: number[] = [];
+  for (let next = kids.get(pid) ?? []; next.length; next = next.flatMap((p) => kids.get(p) ?? [])) all.push(...next);
+  for (const p of all) {
+    try {
+      (opts.kill ?? ((x) => process.kill(x, 'SIGKILL')))(p);
+    } catch {
+      /* ended meanwhile */
+    }
+  }
+  return all;
+}

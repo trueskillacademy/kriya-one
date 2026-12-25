@@ -33,6 +33,7 @@ import * as oneBackup from './onebackup.ts';
 import * as oneShares from './oneshares.ts';
 import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
+import * as companion from './companion.ts';
 import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
@@ -470,6 +471,7 @@ export function init() {
   // Settings → Meeting Coach (coach.ts, MC1): paired Macs in .one/coach.json, packs and sessions in .one/coach/.
   coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
+  companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
   telegram.init({ read: readOwn, write: writeOwn });
   // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
   // who is signed in in .one/github.json; never a token in a view.
@@ -2797,6 +2799,22 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         return ctx.json(res, 200, await ad.setDesktopBeta(machine, b.on)), true;
       } catch (e) {
         if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
+    // Companion (Beta): on and off, by the signed-in user in Settings only, as Desktop control.
+    if (p === '/api/one/companion' && method === 'GET') return ctx.json(res, 200, { on: companion.isOn() }), true;
+    if (p === '/api/one/companion' && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+      } catch {
+        throw new OneError('Companion (Beta) can only be changed by the signed-in user in Settings.', 403);
+      }
+      try {
+        return ctx.json(res, 200, await companion.setOn((await ctx.readJson(req)).on)), true;
+      } catch (e) {
+        if (e instanceof companion.CompanionError) throw new OneError(e.message, e.status);
         throw e;
       }
     }
