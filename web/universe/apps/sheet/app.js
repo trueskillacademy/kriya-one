@@ -218,6 +218,8 @@ export async function mount(el, host) {
           await write(); // the file before is safe first; when it is not, it stays open and this says why
         }
         const got = await host.files.read(want.path);
+        // The file that is open already, and nobody else changed it: it stays, with every step that can be undone.
+        if (doc && file?.path === got.path && file.stamp === got.stamp) return { docId: doc.docId, rev: doc.rev, summary: doc.summary() };
         const { workbook, csv } = await read(got);
         file = { path: got.path, name: got.name, stamp: got.stamp, first: !!got.first, ...(csv ? { csv } : {}) };
         mine = null;

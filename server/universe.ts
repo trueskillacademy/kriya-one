@@ -672,6 +672,8 @@ export const undo = () =>
     }
     let left = 0;
     const lost = new Set<string>();
+    const did = new Set<string>();
+    const kept = new Set<string>(); // another file is open there by now: what was done in the one before stays
     for (const s of [...j.steps].reverse()) {
       if (view.inst[s.app] !== s.inst) {
         lost.add(s.app); // the app was closed or loaded again: its history went with it
@@ -680,19 +682,20 @@ export const undo = () =>
       try {
         const r = await bridge.call(s.app, 'undo', s.id);
         left += r.left;
-        if (!r.undone && !r.left) left++;
+        (r.undone || r.left ? did : kept).add(s.app);
       } catch {
         lost.add(s.app);
       }
     }
     jobs = jobs.filter((x) => x !== j);
-    const where = [...new Set(j.steps.map((s) => s.app))].filter((a) => !lost.has(a));
+    const where = [...new Set(j.steps.map((s) => s.app))].filter((a) => did.has(a) && !lost.has(a));
     if (where.length) undone.push(j);
     if (job === j) j.state = 'undone';
     const gone = lost.size ? `${list([...lost])} was closed or loaded again since, so its part could not be taken back.` : '';
+    const still = kept.size ? `Some of the work in ${list([...kept])} is still there: another file was opened, or the first copy brought back, since.` : '';
     note = {
       icon: 'rotate-ccw', title: where.length ? `Undone: ${j.name}` : 'This can’t be undone any more',
-      sub: [left ? `I left ${left === 1 ? '1 thing' : `${left} things`}, as you changed ${left === 1 ? 'it' : 'them'}.` : where.length ? `Taken back in ${list(where)}. What you typed yourself is still there.` : '', gone].filter(Boolean).join(' '),
+      sub: [left ? `I left ${left === 1 ? '1 thing' : `${left} things`}, as you changed ${left === 1 ? 'it' : 'them'}.` : where.length ? `Taken back in ${list(where)}. What you typed yourself is still there.` : '', gone, still].filter(Boolean).join(' '),
     };
     chat('event', note.title, { requestId: j.id });
     changed();

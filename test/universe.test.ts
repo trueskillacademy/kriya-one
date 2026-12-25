@@ -563,6 +563,21 @@ test('an app that was loaded again since: Undo says what it could not take back'
   assert.match(p.state.note.sub, /Cards was closed or loaded again/);
 });
 
+test('a step the app no longer knows (another file was opened there): Undo says it is still there, not that the person changed it', async () => {
+  const p = await desk('cards');
+  await begin();
+  await say('Add one');
+  const c = await turnOf('cards');
+  await add('cards', 'one');
+  c.end('Done.');
+  await until(() => p.state.phase === 'done');
+  p.handler = (m) => (m.method === 'undo' ? { rev: 9, undone: false, left: 0 } : undefined);
+  assert.equal((await call('undo')).undone, false);
+  assert.match(p.state.note.title, /can’t be undone/);
+  assert.match(p.state.note.sub, /still there: another file was opened/);
+  assert.doesNotMatch(p.state.note.sub, /as you changed/);
+});
+
 test('files: refused until the file part is there; then a name is looked up by it', async () => {
   const p = await desk();
   await begin();

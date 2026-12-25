@@ -120,6 +120,25 @@ test('saves by itself, First copy and My version', { skip }, async () => {
   clean();
 });
 
+test('the open file named again: it stays as it is, with its steps to undo; changed by another program: read anew', { skip }, async () => {
+  const page = await open('again.csv');
+  const { rev, docId } = await app(page, 'look', {}).then(async (l) => ({ ...l, docId: (await app(page, 'open', null)).docId }));
+  const step = await app(page, 'do', { rev, label: 'Totals', commands: [{ op: 'set', at: 'A5', value: 'Total' }] });
+  assert.ok(step.stepId, JSON.stringify(step));
+  const o = await app(page, 'open', { path: docId, name: 'again.csv' });
+  assert.deepEqual([o.docId, o.rev], [docId, step.rev], 'not loaded again');
+  await fileIs('again.csv', /Total/);
+  const u = await app(page, 'undo', step.stepId);
+  assert.deepEqual([u.undone, u.left], [true, 0]);
+  assert.doesNotMatch((await app(page, 'look', { what: 'A1:C6' })).text, /Total/);
+  await fileIs('again.csv', /East,295,318\n$/);
+  fs.writeFileSync(path.join(dir, 'again.csv'), 'theirs\n');
+  await app(page, 'open', { path: docId, name: 'again.csv' });
+  assert.match((await app(page, 'look', { what: 'A1:C6' })).text, /theirs/);
+  await page.close();
+  clean();
+});
+
 test('changed by another program: not written over, and a copy can be kept', { skip }, async () => {
   const page = await open('other.csv');
   fs.writeFileSync(path.join(dir, 'other.csv'), 'theirs\n');
