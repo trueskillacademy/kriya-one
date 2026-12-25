@@ -847,7 +847,10 @@ Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
   it starts by itself in 3 seconds, unless you press **Don't start yet**.
 - **Talk:** just say what you want; there is no wake word. You can add to it while it works. What it hears as a sentence
   is also in Kriya's chat, marked "not a request" when it was none.
-- **Mute mic** turns the microphone off at once. The work goes on.
+- **Answers** are text in the window; Companion never speaks. The last one stays until your next request. When it asks you
+  something, its box gets a thick edge.
+- **Mute mic** turns the microphone off at once. The work goes on. After you turn it on again, speak when it says
+  **Listening**.
 - **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
   locked screen or sleep, unfinished work waits until you say "carry on".
 - **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a

@@ -304,6 +304,13 @@ describe('COMPANION1 what is shown', () => {
     assert.equal(v.acts[0][0], 'retry');
   });
 
+  test('the microphone is coming on again after Mute: not “calibrating”, and it says when to speak', () => {
+    const v = cl.view(S(), L({ mic: 'opening' }));
+    assert.equal(v.title, 'Turning the microphone on');
+    assert.match(v.heard, /when it says Listening/);
+    assert.equal(cl.view(S(), L({ mic: 'calibrating' })).title, 'Calibrating to the room');
+  });
+
   test('a meeting or dictation has the microphone: said on screen', () => {
     assert.match(cl.view(S(), L({ hold: 'meeting', mic: 'off' })).heard, /Meeting Coach/);
     assert.match(cl.view(S(), L({ hold: 'dictation', mic: 'off' })).heard, /dictating/);

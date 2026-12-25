@@ -136,6 +136,93 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await p.context().close();
   });
 
+  // A microphone of our own: a tone, or a quiet room, from the moment it is opened (webaudio, as in the pre-roll test).
+  const TONE = (segs: [number, number][]) => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ac = new AudioContext();
+      await ac.resume();
+      const [osc, gain, dest] = [ac.createOscillator(), ac.createGain(), ac.createMediaStreamDestination()];
+      osc.frequency.value = 300;
+      osc.connect(gain).connect(dest);
+      (window as any).__say = (list: [number, number][]) => {
+        let t = ac.currentTime + 0.02;
+        for (const [amp, secs] of list) (gain.gain.setValueAtTime(Math.max(amp, 0.001), t), (t += secs));
+        gain.gain.setValueAtTime(0.001, t);
+      };
+      gain.gain.value = 0.001;
+      osc.start();
+      (window as any).__say(segs);
+      return dest.stream;
+    };
+  };
+  /** Companion, started; `segs` is heard as soon as its microphone is open. What it sends to speech-to-text: loud runs. */
+  async function hear(segs: [number, number][]) {
+    await go('idle');
+    calls.length = 0;
+    const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 382, height: 600 } });
+    await ctx.addInitScript(TONE, segs);
+    const takes: { type: string; runs: { at: number; len: number }[] }[] = [];
+    await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
+    await ctx.route('**/api/voice/transcribe', async (r) => {
+      const wav = r.request().postDataBuffer()!;
+      const x = new Int16Array(wav.buffer.slice(wav.byteOffset + 44, wav.byteOffset + wav.length - ((wav.length - 44) % 2)));
+      const runs: { at: number; len: number }[] = [];
+      for (let i = 0, on = -1; i <= x.length; i += 160) {
+        const loud = i + 160 <= x.length && x.subarray(i, i + 160).some((v) => Math.abs(v) > 1500);
+        if (loud && on < 0) on = i;
+        if (!loud && on >= 0) (runs.push({ at: on / 16000, len: (i - on) / 16000 }), (on = -1));
+      }
+      const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
+      if (whole) takes.push({ type: r.request().headers()['content-type']!, runs });
+      await r.fulfill({ json: { text: whole ? 'open my notes' : '' } });
+    });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(String(e)));
+    await p.goto(`${base}/companion`);
+    await p.waitForSelector('[data-do="start"]');
+    await p.waitForTimeout(450);
+    await p.click('[data-do="start"]');
+    return { p, takes };
+  }
+
+  test('someone who talks right after Start is heard from the first word, and a softer sentence later too', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 0.15], [0.3, 0.25], [0.001, 0.2], [0.3, 1.8]]);
+    await until(async () => takes.length > 0, 'the first sentence');
+    const { runs, type } = takes[0]!;
+    assert.match(type, /wav/, 'the format the built-in speech-to-text takes, from the first sentence on');
+    assert.equal(runs.length, 2, JSON.stringify(runs));
+    assert.ok(Math.abs(runs[0]!.len - 0.25) < 0.05, `the first word is whole: ${JSON.stringify(runs)}`);
+    assert.ok(runs[1]!.len > 1.7, JSON.stringify(runs));
+    await until(async () => (await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state)) === 'idle', 'idle again');
+    await p.waitForTimeout(2200); // the room, measured again by itself
+    await p.evaluate(() => (window as any).__say([[0.06, 1.5]]));
+    await until(async () => takes.length > 1, 'the softer sentence');
+    assert.ok(takes[1]!.runs.at(-1)!.len > 1.4, JSON.stringify(takes[1]));
+    await p.context().close();
+  });
+
+  test('another window of Kriya: deaf only while it really sounds, not while its voice is still being made', async () => {
+    const { p, takes } = await hear([[0.001, 0.1]]);
+    await say(p, 'ear-title', /Listening/);
+    await p.waitForTimeout(600);
+    const claim = (o: object) => p.evaluate((m) => new BroadcastChannel('upa-voice').postMessage({ tab: 'other', ...m }), o);
+    await claim({ on: true, sound: false });
+    await p.waitForTimeout(100);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await until(async () => takes.length === 1, 'heard while the other window only waits');
+    await until(async () => (await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state)) === 'idle', 'idle again');
+    await claim({ on: true, sound: true });
+    await p.waitForTimeout(100);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await p.waitForTimeout(3200);
+    assert.equal(takes.length, 1, 'Kriya’s own voice is not a request');
+    await claim({ on: false });
+    await p.waitForTimeout(500);
+    await p.evaluate(() => (window as any).__say([[0.3, 1]]));
+    await until(async () => takes.length === 2, 'heard again after it');
+    await p.context().close();
+  });
+
   test('an approval: a script’s click decides nothing, the user’s does; closing with work running asks first', async () => {
     const p = await open('idle');
     await p.waitForSelector('[data-do="start"]');

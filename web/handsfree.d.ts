@@ -28,9 +28,11 @@ export class HandsFreeDetector {
     minThresholdDb?: number;
     initialThresholdDb?: number | null;
     skipCalibration?: boolean;
-    onStart?: (() => void) | null;
+    /** Somebody may talk while the room is measured: onStart is then told how many ms ago the sentence began. */
+    keepHeard?: boolean;
+    onStart?: ((agoMs?: number) => void) | null;
     onEnd?: (() => void) | null;
-    onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number }) => void) | null;
+    onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number; clean: boolean }) => void) | null;
   });
   setPauseSec(sec: number): void;
   setMinDb(db: number): void;

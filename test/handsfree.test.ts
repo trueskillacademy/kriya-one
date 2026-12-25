@@ -205,3 +205,43 @@ describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { engine: 'servers' } }), false);
   });
 });
+
+describe('COMPANION1: someone already talks while the room is measured (keepHeard, only Companion asks for it)', () => {
+  const run = (keepHeard: boolean, talkFrom: number, talkMs: number, room = 0.002) => {
+    const starts: number[] = [];
+    const cal: any[] = [];
+    const det: any = new HandsFreeDetector({ keepHeard, onStart: (ago?: number) => void starts.push(ago ?? 0), onCalibrated: (i: any) => void cal.push(i) } as any);
+    const talk = (i: number) => i * 32 >= talkFrom && i * 32 < talkFrom + talkMs;
+    feedMs(det, 3000, (i) => (talk(i) ? speechFrame(i % 8 < 5 ? 0.3 : 0.1, i) : noiseFrame(room, i)));
+    return { det, starts, cal };
+  };
+  test('without it, as Kriya’s own hands-free is: the threshold goes far up, and what was said meanwhile is gone', () => {
+    const { det, starts } = run(false, 100, 1700);
+    assert.ok(det.thresholdDb >= -20, String(det.thresholdDb));
+    assert.deepEqual(starts.filter((ago) => ago > 0), []);
+  });
+  test('with it: the room is measured between the words, and the sentence starts a take, told how long ago it began', () => {
+    const { det, starts, cal } = run(true, 250, 1700);
+    assert.ok(det.thresholdDb <= -40, String(det.thresholdDb));
+    assert.equal(cal[0].clean, false);
+    assert.equal(starts.length, 1);
+    // Talk from 250 ms, seven loud frames to be sure, measured until 1504 ms.
+    assert.ok(Math.abs(starts[0]! - 1024) <= 64, `${starts[0]} ms ago`);
+  });
+  test('one word that was over before the measuring was: it starts a take too', () => {
+    assert.equal(run(true, 200, 400).starts.length, 1);
+  });
+  test('talk without any gap: the threshold stays under the voice', () => {
+    const { det, starts } = run(true, 0, 3000);
+    assert.ok(det.thresholdDb <= -25, String(det.thresholdDb));
+    assert.equal(starts.length, 1);
+  });
+  test('a quiet, a noisy and a very loud steady room, nobody talking: the same threshold with and without it, no take', () => {
+    for (const room of [0.002, 0.03, 0.12]) {
+      const [a, b] = [run(false, 9e9, 0, room), run(true, 9e9, 0, room)];
+      assert.equal(a.det.thresholdDb, b.det.thresholdDb);
+      assert.equal(b.cal[0].clean, true);
+      assert.deepEqual(b.starts, []);
+    }
+  });
+});

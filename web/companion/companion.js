@@ -9,7 +9,7 @@
 import { cueSettings } from '../cue.js';
 import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
-import { handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { countdown, createEar, effortFor, effortLabel, isWorking, meaning, silenceWatch, startFrom, view } from './companionlib.js';
 
@@ -185,7 +185,7 @@ async function again() {
 
 const mic = {
   async open({ calibrate }) {
-    await setHandsFree(true, startTake, { calibrate });
+    await setHandsFree(true, startTake, { calibrate, keepHeard: true });
     return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
   },
   /** At once, at the source: a sentence being recorded or written down is dropped with it. */
@@ -313,13 +313,14 @@ function hush() {
   for (const [k, until] of heardOthers) if (until < Date.now()) heardOthers.delete(k);
   const on = heardOthers.size > 0;
   // Kriya began while a sentence was being recorded: it would be in it, so that sentence is dropped.
-  if (on && voice.state === 'rec') void stopListening(false);
+  if (on && voice.state === 'rec') void stopListening(false), note('Kriya spoke in another window just then. Say it again.');
   hushListening(on);
 }
 others.onmessage = (e) => {
-  const { tab, on } = e.data ?? {};
+  const { tab, on, sound } = e.data ?? {};
   if (typeof tab !== 'string') return;
-  if (on) heardOthers.set(tab, Date.now() + 15_000);
+  // Its claim comes as soon as it wants to speak, long before the first sound: deaf only while it sounds (told every 5 s).
+  if (on && sound) heardOthers.set(tab, Date.now() + 7_000);
   else heardOthers.delete(tab);
   hush();
 };
@@ -703,4 +704,6 @@ if (navigator.locks) {
 if (was.muted) ear.set('muted', (L.muted = true));
 paint();
 connect();
+void askVoice();
+setInterval(askVoice, 60_000);
 void load();
