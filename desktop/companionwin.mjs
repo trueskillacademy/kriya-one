@@ -373,7 +373,7 @@ export function createCompanion(d) {
 /**
  * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, globalShortcut, ipcMain, powerMonitor,
  * screen, shell }. o: { file, windowOptions(), title, main(), showMain(), coachWindow(), target() → the active Kriya,
- * allowed(ev) → the IPC came from its panel, ozone, quitting(), menuChanged(), save(file, state), log }.
+ * allowed(ev) → the IPC came from its panel, onOpen(open), alsoHold(who, on) (Kriya Universe's window), ozone, quitting(), menuChanged(), save(file, state), log }.
  */
 export function installCompanion(e, o) {
   const platform = process.platform;
@@ -397,6 +397,7 @@ export function installCompanion(e, o) {
     log: o.log,
     quitting: o.quitting,
     onOpen: (open) => {
+      o.onOpen?.(open);
       const m = o.main();
       if (m && !m.isDestroyed()) m.webContents.send('kriya:companion-open', open);
     },
@@ -428,13 +429,13 @@ export function installCompanion(e, o) {
     }
     return { open: !!ctl.window };
   });
-  const ended = () => void ctl.hold('meeting', false);
+  const ended = () => (void ctl.hold('meeting', false), void o.alsoHold?.('meeting', false));
   e.ipcMain.handle('kriya:coach-mic', async (ev, using) => {
     const w = o.coachWindow();
     if (!o.allowed(ev) || !w || ev.sender !== w.webContents) return { ok: false };
     w.off('closed', ended);
     if (using === true) w.once('closed', ended);
-    await ctl.hold('meeting', using === true);
+    await Promise.all([ctl.hold('meeting', using === true), o.alsoHold?.('meeting', using === true)]);
     return { ok: true };
   });
   e.ipcMain.handle('kriya:companion-call', (ev, name, arg) => (o.allowed(ev) ? ctl.call(ev.sender, String(name), arg) : undefined));

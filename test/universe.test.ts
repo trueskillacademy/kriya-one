@@ -482,6 +482,9 @@ test('what counts as a small thing', () => {
   assert.deepEqual(m('Put it back'), { do: 'redo' });
   assert.deepEqual(m('show me the canvas'), { do: 'open', app: 'canvas' });
   assert.equal(m('open the mail'), null, 'coming: not opened');
+  assert.deepEqual(reg.smallThing('Show me the worker for Cards', [...APPS, app('workers', { kind: 'panel' })], null), { do: 'open', app: 'workers', tab: 'cards' });
+  assert.deepEqual(reg.smallThing('show the tax research worker', [...APPS, app('workers', { kind: 'panel' })], null), { do: 'open', app: 'workers', tab: 'tax research' });
+  assert.deepEqual(m('show me the budget on the canvas'), { do: 'open', app: 'canvas', tab: 'budget' });
   assert.equal(m('undo the second card and add a new one'), null);
   assert.equal(m('stop using red'), null);
   assert.equal(m('clear marks', 'notes'), null, 'only the app on the screen');
@@ -496,7 +499,8 @@ test('app.json is checked; test apps only show while there is nothing else, or w
   assert.equal(reg.parseApp('x1', { id: 'other', name: 'X', status: 'coming' }), null);
   assert.ok(reg.parseApp('x1', { id: 'x1', name: 'X', status: 'test', module: '../test/app.js' }));
   const t = app('aa', { status: 'test' });
-  assert.deepEqual(reg.shown([t, APPS[3]!], false).map((a) => a.id), ['aa', 'canvas']);
+  assert.deepEqual(reg.shown([t, APPS[3]!], false).map((a) => a.id), ['canvas']);
+  assert.deepEqual(reg.shown([{ ...APPS[0]!, status: 'coming' }], true), [], 'an app that is not there yet is not shown');
   assert.deepEqual(reg.shown([t, APPS[0]!], false).map((a) => a.id), ['cards']);
   assert.deepEqual(reg.shown([t, APPS[0]!], true).map((a) => a.id), ['aa', 'cards']);
 });

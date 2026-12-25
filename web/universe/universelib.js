@@ -32,6 +32,9 @@ export function roomFor({ width, left, w, folded }) {
   return { left: onRight ? 0 : need, right: onRight ? need : 0, bottom: DOCK };
 }
 
+/** Words to compare names by (as server/universeapps.ts plain). */
+export const plain = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[’'`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 const short = (s, n = 90) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const ICON = { working: 'spin', starting: 'spin', done: 'check', stopped: 'circle-stop', failed: 'triangle-alert', waiting: 'clock' };
 

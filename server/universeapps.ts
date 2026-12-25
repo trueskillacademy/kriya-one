@@ -66,10 +66,9 @@ export function loadApps(dir = path.join(paths.web, 'universe', 'apps')): App[] 
   return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
-/** What the desk offers: test apps only when asked for, or while no app with a worker is ready. */
+/** What the desk offers: only what works. Test apps only when asked for (the tests do); an app that is not there yet never. */
 export function shown(apps: App[], test = process.env.KRIYA_UNIVERSE_TEST === '1'): App[] {
-  const none = !apps.some((a) => a.kind === 'app' && a.status === 'ready');
-  return apps.filter((a) => a.status !== 'test' || test || none);
+  return apps.filter((a) => a.status === 'ready' || (a.status === 'test' && test));
 }
 
 // ---------------------------------------------------------------- sentences that need no model
@@ -79,7 +78,7 @@ const core = (s: unknown) => plain(s).replace(/^(?:(?:kriya|please|now) )+/, '')
 
 export type Meaning =
   | { do: 'stop' | 'undo' | 'redo' | 'go-on' }
-  | { do: 'open'; app: string }
+  | { do: 'open'; app: string; tab?: string }
   | { do: 'close'; app: string | null }
   | { do: 'next'; by: 1 | -1 }
   | { do: 'app'; app: string; label: string; commands: Record<string, unknown>[] }
@@ -97,6 +96,15 @@ export function smallThing(said: unknown, apps: App[], front: string | null): Me
   if (/^(?:go to )?(?:the )?(?:previous|last) app$/.test(t)) return { do: 'next', by: -1 };
   const usable = apps.filter((a) => a.status !== 'coming');
   const named = (w: string) => usable.find((a) => plain(a.name) === w || a.id === w)?.id ?? null;
+  // One tab of Canvas or Workers, by name: the page looks it up.
+  const has = (id: string) => usable.some((a) => a.id === id);
+  const worker = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(?:worker (?:for|of|called|named|in) (?:the )?(.+)|(.+) worker)$/);
+  if (worker && has('workers')) {
+    const w = (worker[1] ?? worker[2])!;
+    return { do: 'open', app: 'workers', tab: named(w) ?? w };
+  }
+  const page = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(.+?) (?:on|in) (?:the )?canvas$/);
+  if (page && has('canvas')) return { do: 'open', app: 'canvas', tab: page[1]! };
   const open = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(.+?)(?: app)?$/);
   if (open && named(open[1]!)) return { do: 'open', app: named(open[1]!)! };
   if (/^close (?:this|this app|the app|it)$/.test(t)) return { do: 'close', app: null };

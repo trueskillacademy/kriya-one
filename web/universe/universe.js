@@ -12,7 +12,7 @@ import { countdown, effortFor, effortLabel, meaning, startFrom } from '../compan
 import { wireListening } from '../companion/listening.js';
 import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
-import { handsFree, recalibrateHandsFree, stopSpeaking } from '../voice.js';
+import { handsFree, recalibrateHandsFree } from '../voice.js';
 import { appIcon } from './icons.js';
 import { DOCK, elsewhere, follows, nextApp, roomFor, undoView, view } from './universelib.js';
 
@@ -42,7 +42,7 @@ function remember(patch) {
 const L = {
   step: 'loading', why: '', options: null, start: null, left: 0,
   mic: 'off', micLabel: '', muted: was.muted !== false, hold: null, other: false, away: null,
-  speaking: '', heard: '', live: '', gotIt: false, note: '', closing: false, lost: false, soundSettings: false,
+  heard: '', live: '', gotIt: false, note: '', closing: false, lost: false, soundSettings: false,
   front: null, nameOf: (id) => apps.get(id)?.name ?? id,
 };
 let S = null; // the server's state
@@ -68,10 +68,6 @@ function take(st) {
   const before = S;
   S = st;
   if (L.step === 'session' && !S.started) return void again(); // Kriya was restarted
-  if (L.step === 'session' && before && !L.muted) {
-    if (S.job && S.job.state === 'done' && before.job?.state === 'running') say(S.job.title);
-    if (S.ask && S.ask.id !== before.ask?.id) say(S.ask.question);
-  }
   if (S.job?.id !== before?.job?.id) (kAt = null), (sawLast = false);
   if (S.phase === 'working' && before?.phase !== 'working') sawLast = false;
   L.heard = S.heard ?? L.heard;
@@ -118,7 +114,6 @@ async function renew() {
 function moved() {
   leaving = true;
   ear.set('closing', true);
-  stopSpeaking();
   $('gone').hidden = false;
   $('gone-here').focus();
 }
@@ -340,7 +335,7 @@ function show(id, tab, { focus = true } = {}) {
   w.on = true;
   setFront(id, first);
   if (S?.job?.sent.at(-1)?.app === id) sawLast = true;
-  if (tab) void w.ready.then(() => w.panel?.tab(tab)).catch(() => {});
+  if (tab) void w.ready.then(() => w.panel && !w.panel.tab(tab) && note(`I can’t find “${tab}” in ${app.name}.`)).catch(() => {});
   if (focus) void focusApp(id);
   drawDock();
   tellView();
@@ -561,14 +556,14 @@ async function begin() {
 async function again() {
   ear.set('start', true);
   remember({ started: false });
-  stopSpeaking();
   await load();
   holdStart();
 }
 
 // ---------------------------------------------------------------- talking and typing to Kriya
 
-const { ear, silence, say, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: document.body.dataset.name, kind: 'companion', meter: $('meter') });
+// It never talks back: what Kriya has to say is short text in its window.
+const { ear, silence, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: document.body.dataset.name, kind: 'companion', meter: $('meter') });
 const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
 async function sentence(said) {
@@ -609,7 +604,6 @@ function act(a) {
   else if (a.do === 'close' && (a.app ?? front)) void closeWin(a.app ?? front);
 }
 async function stopWork() {
-  stopSpeaking();
   const r = await ask('stop');
   if (r && !r.stopped) note('Nothing was running.');
 }
@@ -822,7 +816,7 @@ $('away-go').onclick = () => {
 $('b-stop').onclick = () => void stopWork();
 $('b-mute').onclick = () => {
   L.muted = !L.muted;
-  if (L.muted) (L.live = ''), (L.note = ''), stopSpeaking();
+  if (L.muted) (L.live = ''), (L.note = '');
   ear.set('muted', L.muted);
   remember({ muted: L.muted });
   paint();
@@ -905,7 +899,6 @@ async function back() {
 async function leave() {
   leaving = true;
   ear.set('closing', true);
-  stopSpeaking();
   const save = open().map((id) => wins.get(id)).filter((w) => w.call).map((w) => w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})));
   await Promise.race([Promise.allSettled([api('leave', {}), ...save]), new Promise((r) => setTimeout(r, 3000))]);
   remember({ again: null });
@@ -920,20 +913,18 @@ addEventListener('beforeunload', (e) => !leaving && !shell && (S?.phase === 'wor
 function setAway(why) {
   L.away = why;
   ear.set('away', !!why);
-  if (why) stopSpeaking(), holdStart();
+  if (why) holdStart();
   paint();
 }
 if (shell) {
   shell.onEvent((m) => {
     if (m.type === 'hold') {
       L.hold = m.who;
-      if (m.who === 'meeting') stopSpeaking();
       ear.set('hold', !!m.who);
       if (m.who) void shell.call('mic-closed');
     } else if (m.type === 'away') setAway(m.why);
     else if (m.type === 'shown') {
       ear.set('hidden', !m.on); // behind Kriya's own window it does not listen: that one does
-      if (!m.on) stopSpeaking();
     } else if (m.type === 'leave') void leave();
     paint();
   });

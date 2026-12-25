@@ -58,7 +58,7 @@ before(async () => {
     server.on('exit', (c) => reject(new Error(`server exited ${c}`)));
   });
   // A page around the panel (as an app shell would embed it): the panel in an iframe that delegates the canvas's list, on another origin.
-  outer = http.createServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Outer</title><style>body{margin:0}iframe{border:0;width:100vw;height:100vh}</style><iframe id="agent" src="${PANEL}/" allow="${allowOf('web/app/canvas.js')}; gamepad"></iframe>`));
+  outer = http.createServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Outer</title><style>body{margin:0}iframe{border:0;width:100vw;height:100vh}</style><iframe id="agent" src="${PANEL}/" allow="${allowOf('web/app/framed.js')}; gamepad"></iframe>`));
   await new Promise<void>((r) => outer.listen(0, 'localhost', r));
   OUTER = `http://localhost:${(outer.address() as { port: number }).port}`;
   const { chromium } = await import('playwright-core');
@@ -74,7 +74,7 @@ after(async () => {
 
 describe('frame permissions', { skip }, () => {
   test('the panel canvas iframe allows the broad list', () => {
-    const panel = allowOf('web/app/canvas.js');
+    const panel = allowOf('web/app/framed.js');
     for (const f of NEEDED) assert.ok(panel.split(/;\s*/).includes(f), `panel canvas: ${f}`);
     // Plus gamepad (item 98): the panel reads the game controller itself (web/gamepad.js) and doesn't hand it on.
     assert.ok(!panel.split(/;\s*/).includes('gamepad'), 'canvas pages never get the gamepad');

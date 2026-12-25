@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
 import { createCoachWindows, displayMediaHandler, readCoachState } from './coachwin.mjs';
 import { installCompanion } from './companionwin.mjs';
+import { installUniverse } from './universewin.mjs';
 import { beforeReady as dictationBeforeReady, hasCommand, installDictation, runQuiet } from './dictation.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
@@ -81,10 +82,13 @@ const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...win
 
 /** COMPANION1: Companion's small see-through window (desktop/companionwin.mjs), once the app is ready. @type {ReturnType<typeof installCompanion> | null} */
 let companion = null;
+/** Kriya Universe's full-screen window (desktop/universewin.mjs), once the app is ready. @type {ReturnType<typeof installUniverse> | null} */
+let universe = null;
 
 function showMain(hash = '') {
   if (!mainWindow) return;
   companion?.mainShown(); // one or the other: Companion closes, its work goes on
+  universe?.hide(); // and the full screen of Kriya Universe makes way, its work goes on
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -98,7 +102,8 @@ app.on('second-instance', (_ev, _argv, _cwd, data) => {
 });
 // macOS: clicking the Dock icon (or opening the app again in Finder) brings the window back, or, if the app was
 // replaced meanwhile, the new version.
-app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || showMain()));
+// While Kriya Universe is on the screen, that window is the one to bring forward.
+app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || (universe?.shown ? universe.open() : showMain())));
 
 // ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
 const replaceWatch = lib.replaceWatcher({ root: app.isPackaged || process.env.KRIYA_DESKTOP_WATCH_INSTALL === '1' ? lib.installRoot({ appRoot: paths.appRoot }) : '' });
@@ -418,6 +423,7 @@ async function openModePicker({ switching = false } = {}) {
   bootSeq++;
   coach.close();
   companion?.off();
+  universe?.off();
   stopWatch();
   activeMode = 'picker';
   activeTarget = { mode: 'picker' };
@@ -486,6 +492,7 @@ async function bootRemote(server) {
   if (!target) return openModePicker({ switching: true });
   coach.close();
   companion?.off();
+  universe?.off();
   const seq = ++bootSeq;
   stopWatch();
   activeMode = 'remote';
@@ -603,10 +610,12 @@ function updateTrayMenu() {
         mode: activeMode,
         serverName: activeServer?.name || '',
         companion: !!companion?.on,
+        universe: universe?.name ?? '',
         handlers: {
           open: () => showMain(),
           coach: () => coach.open(activeTarget),
           companion: () => companion?.open(),
+          universe: () => universe?.open(),
           settings: () => showMain('/setup#settings'),
           restart: () => restartBackend(),
           switchMode: () => openModePicker({ switching: true }),
@@ -826,7 +835,11 @@ app.whenReady().then(() => {
   }
   companion = installCompanion(
     { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
-    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog },
+    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog, onOpen: (open) => open && universe?.hide(), alsoHold: (who, on) => universe?.hold(who, on) },
+  );
+  universe = installUniverse(
+    { BrowserWindow, ipcMain, powerMonitor, screen, shell },
+    { windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), target: () => activeTarget, allowed: fromActivePanel, quitting: () => isQuitting, menuChanged: updateTrayMenu, log: slog },
   );
   createTray();
   createWindow();
@@ -841,5 +854,5 @@ app.whenReady().then(() => {
   tellRolledBack().then(tellUnsigned).catch((e) => slog(`first-launch notes: ${e}`));
   // NAT-DICTATE1: dictation in any app (Settings → Voice → Dictation; off by default): desktop/dictation.mjs.
   const pillUrl = () => (activeTarget.mode === 'picker' || !activeTarget.base ? '' : new URL('/ui/dictatepill.html', activeTarget.base).href);
-  installDictation({ app, BrowserWindow, globalShortcut, clipboard, ipcMain, screen, shell, systemPreferences, Notification }, { file: path.join(inst.instDir, 'dictation.json'), preload: path.join(SHELL_DIR, 'preload.cjs'), log: slog, run: runQuiet, has: hasCommand, pillUrl, allowed: fromActivePanel, onListening: (on) => void companion?.hold('dictation', on) });
+  installDictation({ app, BrowserWindow, globalShortcut, clipboard, ipcMain, screen, shell, systemPreferences, Notification }, { file: path.join(inst.instDir, 'dictation.json'), preload: path.join(SHELL_DIR, 'preload.cjs'), log: slog, run: runQuiet, has: hasCommand, pillUrl, allowed: fromActivePanel, onListening: (on) => (void companion?.hold('dictation', on), void universe?.hold('dictation', on)) });
 });

@@ -35,10 +35,20 @@ const companion = Object.freeze({
   on: (on) => ipcRenderer.invoke('kriya:companion-on', on === true),
   onOpen: (f) => void ipcRenderer.on('kriya:companion-open', (_e, open) => f(open === true)),
 });
+// Kriya Universe's window (desktop/universewin.mjs): the same, for the desk's page.
+const isUniverse = isHttp && location.pathname === '/universe' && (() => { try { return ipcRenderer.sendSync('kriya:universe-role') === true; } catch { return false; } })();
+const UNIVERSE_CALLS = ['info', 'back', 'left', 'close', 'mic-closed', 'sound-settings'];
+const universe = Object.freeze({
+  open: () => ipcRenderer.invoke('kriya:universe-open'),
+  on: (on, name) => ipcRenderer.invoke('kriya:universe-on', on === true, String(name ?? '')),
+  onOpen: (f) => void ipcRenderer.on('kriya:universe-open', (_e, open) => f(open === true)),
+});
 const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
 
 if (isCompanion) {
   contextBridge.exposeInMainWorld('kriyaCompanion', Object.freeze({ onEvent: (f) => void ipcRenderer.on('kriya:companion-event', (_e, m) => f(m)), call: (name, arg) => (COMPANION_CALLS.includes(name) ? ipcRenderer.invoke('kriya:companion-call', name, arg) : Promise.resolve()) }));
+} else if (isUniverse) {
+  contextBridge.exposeInMainWorld('kriyaUniverse', Object.freeze({ onEvent: (f) => void ipcRenderer.on('kriya:universe-event', (_e, m) => f(m)), call: (name) => (UNIVERSE_CALLS.includes(name) ? ipcRenderer.invoke('kriya:universe-call', name) : Promise.resolve()) }));
 } else if (isPill) {
   contextBridge.exposeInMainWorld('kriyaPill', Object.freeze({ onCommand: (f) => void ipcRenderer.on('kriya:dictation-cmd', (_e, m) => f(m)), done: (m) => ipcRenderer.invoke('kriya:dictation-done', { text: m?.text, error: m?.error }), cancel: () => ipcRenderer.invoke('kriya:dictation-cancel'), silence: () => ipcRenderer.invoke('kriya:dictation-silence') }));
 } else if (info.role === 'welcome' && isWelcome) {
@@ -74,6 +84,7 @@ if (isCompanion) {
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       coachMic,
       companion,
+      universe,
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
@@ -99,6 +110,7 @@ if (isCompanion) {
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       coachMic,
       companion,
+      universe,
       dictation,
     }),
   );
