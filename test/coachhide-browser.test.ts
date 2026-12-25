@@ -50,7 +50,7 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
     fs.mkdirSync(CLAUDE_DIR, { recursive: true });
     const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: path.join(ROOT, 'agent'), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: CLAUDE_DIR, UPA_TMUX_SOCKET: SOCKET };
     for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
-    server = spawn('node', [path.join(import.meta.dirname, '..', 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn('node', [path.join(import.meta.dirname, '..', 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); // its own process group: all of it ends in after()
     server.stderr!.on('data', (d) => (out += d));
     await new Promise<void>((resolve, reject) => {
       server!.stdout!.on('data', (d) => ((out += d), String(out).includes('upa: http') && resolve()));
@@ -63,13 +63,17 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
   });
   after(async () => {
     await browser?.close().catch(() => {});
-    if (server) await new Promise<void>((r) => (server!.once('exit', () => r()), server!.kill()));
+    // A server that already ended sends no 'exit' again: waiting for one would never return.
+    if (server && server.exitCode === null && server.signalCode === null) await new Promise<void>((r) => (server!.once('exit', () => r()), process.kill(-server!.pid!)));
+    try {
+      if (server?.pid) process.kill(-server.pid, 'SIGKILL'); // whatever it started and left behind
+    } catch {}
     spawnSync('tmux', ['-L', SOCKET, 'kill-server']);
     fs.rmSync(ROOT, { recursive: true, force: true });
   });
 
   /** A coach page in the desktop app on `platform` (null: a plain browser; 'old': a shell without the call). */
-  async function open(platform: string | null, o: { scheme?: 'light' | 'dark'; refuse?: boolean; size?: { width: number; height: number } } = {}) {
+  async function open(platform: string | null, o: { scheme?: 'light' | 'dark'; refuse?: boolean; noStart?: boolean; size?: { width: number; height: number } } = {}) {
     const ctx = await browser.newContext({ viewport: o.size ?? { width: 420, height: 860 }, colorScheme: o.scheme ?? 'light', permissions: ['microphone'] });
     const p = await ctx.newPage();
     const errors: string[] = [];
@@ -108,12 +112,24 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
         ...(platform === 'old' ? {} : { coachHide: async (v?: boolean) => (w.asked.push(v ?? null), typeof v === 'boolean' && (on = v), { ok: true, supported, on: supported && on }) }),
       };
     }, { platform, refuse: !!o.refuse });
+    // The meeting API's socket, faked: a session starts, or is refused. No AI engine is here.
+    await ctx.routeWebSocket(/\/api\/coach\/ws/, (sock) => {
+      sock.send(JSON.stringify({ type: 'auth.ok', deviceId: 'mlocal', local: true }));
+      sock.onMessage((raw) => {
+        const m = JSON.parse(String(raw));
+        if (m.type !== 'session.start') return;
+        const say = (x: object) => sock.send(JSON.stringify({ sessionId: m.sessionId, ...x }));
+        if (o.noStart) return say({ type: 'error', message: 'Kriya could not start the meeting.' });
+        say({ type: 'session.ready', workerId: 'w1' });
+        say({ type: 'status', state: 'idle' });
+      });
+    });
     await p.goto(`${BASE}/coach`);
     await p.waitForSelector('[data-coach-setup] [name=pack]');
     return { ctx, p, errors };
   }
   const shot = async (p: any, name: string) => {
-    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+    if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `${name}.png`), animations: 'disabled' });
   };
   const words = async (p: any) => ((await p.textContent('[data-coach-share]')) ?? '').replace(/\s+/g, ' ');
   const sw = '[data-coach-share] [role=switch]';
@@ -142,6 +158,17 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
       assert.deepEqual(errors, []);
       await ctx.close();
     }
+  });
+
+  test('a meeting that could not start: the form has the switch again', { timeout: 40_000 }, async () => {
+    const { ctx, p, errors } = await open('darwin', { noStart: true });
+    await p.waitForSelector(sw);
+    await p.click('[data-act=start]');
+    await p.waitForSelector('.coach-err:has-text("could not start")');
+    await p.waitForSelector(`[data-coach-setup] ${sw}`);
+    assert.equal(await p.locator(sw).count(), 1);
+    assert.deepEqual(errors, []);
+    await ctx.close();
   });
 
   test('“Check it”: a video-only preview that stops when closed; what it does not check is said', { timeout: 60_000 }, async () => {

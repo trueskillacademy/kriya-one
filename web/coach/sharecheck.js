@@ -17,7 +17,6 @@ async function check(err, btn) {
     btn.disabled = false; // the focus comes back to it
     await dialog({
       title: 'What a capture of your screen shows',
-      size: 'lg',
       body: [h('div', { class: 'coach-share-check' },
         h('p', {}, h('b', {}, 'If you can see this Meeting Coach window in the picture, it is not hidden.')),
         video,

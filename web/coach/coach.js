@@ -579,7 +579,7 @@ function paintSetup() {
   $setup.hidden = S.view !== 'home' || (S.phase !== 'setup' && S.phase !== 'ended');
   if ($setup.hidden) return;
   // Drawn again only when what it lists changed: something that arrives late never takes a field's focus.
-  const key = JSON.stringify([S.phase, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
+  const key = JSON.stringify([S.phase, $share.parentElement === $setup, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
   if (key === setupKey) return;
   setupKey = key;
   const at = $setup.contains(document.activeElement) ? document.activeElement.name || document.activeElement.dataset.act : null;
