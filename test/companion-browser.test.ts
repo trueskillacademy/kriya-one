@@ -170,7 +170,13 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
       for (let i = 0, on = -1; i <= x.length; i += 160) {
         const loud = i + 160 <= x.length && x.subarray(i, i + 160).some((v) => Math.abs(v) > 1500);
         if (loud && on < 0) on = i;
-        if (!loud && on >= 0) (runs.push({ at: on / 16000, len: (i - on) / 16000 }), (on = -1));
+        if (loud || on < 0) continue;
+        // Chromium itself puts one 10 ms hole of silence into a sound made in one AudioContext and heard in another (seen
+        // without any of Kriya's code). A word stays one word then; a cut one is still too short.
+        const last = runs.at(-1);
+        if (last && on / 16000 - last.at - last.len < 0.02) last.len = i / 16000 - last.at;
+        else runs.push({ at: on / 16000, len: (i - on) / 16000 });
+        on = -1;
       }
       const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
       if (whole) takes.push({ type: r.request().headers()['content-type']!, secs: x.length / 16000, runs });
@@ -272,6 +278,30 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     assert.equal(await mic(p), 'off');
     await say(p, 'acts', /Finish, then close/);
     assert.ok(!calls.some((c) => c[0] === 'close'));
+    await p.context().close();
+    assert.deepEqual(errors, []);
+  });
+
+  test('the set-up for the apps: by the user’s click only, with its progress; it fails in words; the Mac’s permission; ready', async () => {
+    const p = await open('setup-fails');
+    const posts: string[] = [];
+    p.on('request', (r) => r.method() === 'POST' && r.url().includes('/api/one/') && posts.push(new URL(r.url()).pathname));
+    await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) });
+    await p.reload();
+    await say(p, 'work-title', /set that up once/);
+    assert.match((await p.textContent('#work-sub'))!, /work on files/);
+    assert.deepEqual(posts, [], 'nothing is downloaded before the click');
+    const click = async (d: string) => (await p.locator(`[data-do="${d}"]`).waitFor(), await p.waitForTimeout(450), p.click(`[data-do="${d}"]`));
+    await click('desktop-setup');
+    await say(p, 'work-title', /Getting the program/);
+    await say(p, 'work-title', /didn’t work/);
+    assert.match((await p.textContent('#work-sub'))!, /reach the internet/);
+    await click('desktop-setup');
+    await say(p, 'work-title', /allow “node”/);
+    await click('desktop-check');
+    await say(p, 'heard', /I can use your apps now/);
+    assert.equal(await p.isVisible('#work'), false);
+    assert.deepEqual(posts, ['/api/one/desktop-beta', '/api/one/desktop-beta', '/api/one/desktop-beta/check']);
     await p.context().close();
     assert.deepEqual(errors, []);
   });

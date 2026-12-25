@@ -7,7 +7,7 @@ import { config, paths } from './config.ts';
 import * as guard from './guard.ts';
 import { store } from './store.ts';
 
-// Desktop control (Beta, NAT-DESKCTL1): the computer Kriya itself runs on, driven through agent-desktop. This is the
+// Working in the user's apps, a part of Companion (Beta; NAT-DESKCTL1): the computer Kriya itself runs on, driven through agent-desktop. This is the
 // server's side: it starts the program and holds what the tool's process must not decide.
 //   - the flag "desktop.beta" (Settings → Devices → Machines, off by default) is read before every single call;
 //   - an approval id is checked here, against the kind of step and the app the server itself saw; what the tool says
@@ -50,7 +50,7 @@ export const isOn = () => config.runtime === 'native' && safe(() => bin.isDeskto
 /** "" when a step may run, else what is missing, for the user. */
 function why(): string {
   if (config.runtime !== 'native') return 'this kind of Kriya install can’t use this computer’s apps';
-  if (!isOn()) return 'desktop control (Beta) is off for this computer: only the user turns it on, in Settings → Devices → Machines → Desktop control';
+  if (!isOn()) return 'using the apps of this computer is not switched on: only the user turns it on, with “Set it up” in Companion’s window or in Settings → Devices → Machines → Companion (Beta)';
   const r = safe(() => bin.resolveAgentDesktop(), NO_BIN.resolveAgentDesktop());
   return r.ok && r.path ? '' : String(r.why || 'agent-desktop is not installed');
 }

@@ -2790,11 +2790,11 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
-    // NAT-DESKCTL1 (0.5.9): Desktop control (Beta) — pinned agent-desktop 1.4.1 & per-machine "desktop.beta" flag.
-    // Changed only by the signed-in user in Settings (panel cookie + x-upa-panel token; never assistant/worker).
+    // Companion's work in the user's apps: the pinned agent-desktop 1.4.1 & per-machine "desktop.beta" flag, changed only
+    // by the signed-in user (panel cookie + x-upa-panel token; never assistant/worker), and set up only while Companion is on.
     if (p === '/api/one/desktop-beta' && method === 'GET') {
       const ad = await import('./agentdesktop.ts');
-      return ctx.json(res, 200, ad.desktopBetaView()), true;
+      return ctx.json(res, 200, { ...ad.desktopBetaView(), setup: await ad.desktopSetup({ maxAgeMs: 5000 }) }), true;
     }
     if (p === '/api/one/desktop-beta' && method === 'POST') {
       const ad = await import('./agentdesktop.ts');
@@ -2802,13 +2802,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         ad.assertSettingsUser(req);
         const b = await ctx.readJson(req);
         const machine = typeof b.machine === 'string' && b.machine.trim() ? b.machine.trim() : 'local';
-        return ctx.json(res, 200, await ad.setDesktopBeta(machine, b.on)), true;
+        if (b.on === true && !companion.isOn()) throw new OneError('Companion (Beta) is off. Switch it on first.', 409);
+        return ctx.json(res, 200, { ...(await ad.setDesktopBeta(machine, b.on)), setup: await ad.desktopSetup({ maxAgeMs: 5000 }) }), true;
       } catch (e) {
         if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
         throw e;
       }
     }
-    // Companion (Beta): on and off, by the signed-in user in Settings only, as Desktop control.
+    // Companion (Beta): on and off, by the signed-in user in Settings only.
     if (p === '/api/one/companion' && method === 'GET') return ctx.json(res, 200, { on: companion.isOn() }), true;
     if (p === '/api/one/companion' && method === 'POST') {
       const ad = await import('./agentdesktop.ts');
@@ -2844,7 +2845,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const ad = await import('./agentdesktop.ts');
       try {
         ad.assertSettingsUser(req);
-        return ctx.json(res, 200, await ad.checkDesktopBeta()), true;
+        return ctx.json(res, 200, { ...(await ad.checkDesktopBeta()), setup: await ad.desktopSetup({ maxAgeMs: 5000 }) }), true;
       } catch (e) {
         if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
         throw e;

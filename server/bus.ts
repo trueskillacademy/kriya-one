@@ -34,7 +34,7 @@ export type UpaEvent =
   | { type: 'help'; link: string }
   // PUB1: per-app publish choices/status changed (publish.ts): refresh the per-app Publish / Status panel.
   | { type: 'publish' }
-  // Desktop control (Beta): the assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
+  // The assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
   | { type: 'desktop'; driving: boolean; op?: string }
   // Companion (Beta) was turned on or off (companion.ts): its menu and tray entries come and go.
   | { type: 'companion'; on: boolean }

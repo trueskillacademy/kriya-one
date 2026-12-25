@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import * as agentDesktop from './agentdesktop.ts';
 import { compactWorkerIfDue } from './autocompact.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
@@ -40,7 +41,9 @@ import { forgetSession, knownRedactor, workerHooks, workersView } from './worker
 //     after a Stop only once the user wrote again. The assistant is not prompted by them.
 //   - Approvals: request_approval, for this one worker, one open question at a time, in the assistant's own store with
 //     the same checks (guard.ts). It can ask, never answer. By voice only sending (companionrules.ts, canvas.ts decide).
-//   - Off until the user turns it on (Settings); every call is the signed-in panel's only.
+//   - On unless the user switched it off (Settings): its menu entries are there, and nothing starts before they open it and
+//     it starts. Off also ends what the chat does in the user's apps, and keeps it off (agentdesktop.ts followCompanion).
+//   - Every call is the signed-in panel's only.
 
 export class CompanionError extends Error {
   status: number;
@@ -146,7 +149,7 @@ const BOOT = crypto.randomBytes(6).toString('hex');
 let rev = 0;
 
 function blank(): Saved {
-  return { on: false, choice: null, workerId: null, current: null, waiting: [], asking: null, seen: [], spent: [], notes: [], pausedBy: null, stopped: false, lastRequest: null, result: null, error: null };
+  return { on: true, choice: null, workerId: null, current: null, waiting: [], asking: null, seen: [], spent: [], notes: [], pausedBy: null, stopped: false, lastRequest: null, result: null, error: null };
 }
 const save = () => io?.write(FILE, f);
 
@@ -154,6 +157,7 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   io = o;
   deps = { ...deps, ...d };
   f = { ...blank(), ...(io.read<Saved>(FILE) ?? {}) };
+  if (typeof f.on !== 'boolean') f.on = true; // never touched
   workerHooks.companionStop = stopFromList;
   canvas.companionHook.decided = decided;
   // An engine signed in or out: "notready" comes and goes.
@@ -211,11 +215,11 @@ export const offered = (l: engineRegistry.EngineRecord[]) =>
   l.filter((e) => !engineWhy(e)).flatMap((e) => e.models.map((m) => ({ id: `${e.id}/${m.id}`, label: m.label, engine: e.id as string, engineLabel: e.label, efforts: e.efforts })));
 
 async function options() {
-  const [l] = await Promise.all([deps.engines(3000), desktop.listed()]);
+  const [l, setup] = await Promise.all([deps.engines(3000), agentDesktop.desktopSetup(), desktop.listed()]);
   const no = desktop.whyNot();
   return {
     ...choices(l, f.choice),
-    desktop: { ready: !no, ...(no ? { why: `${no[0]!.toUpperCase()}${no.slice(1)}.`.replace(/\.\.$/, '.') } : {}) },
+    desktop: { ...setup, ready: !no && setup.state !== 'permission', why: setup.why ?? (no || null) },
     session: worker() ? { id: f.workerId!, phase: phase() } : null,
   };
 }
@@ -461,6 +465,8 @@ function plainError(r: { reason: string; error?: string; text: string }): string
   if (r.reason === 'timeout') return 'It took too long and was ended.';
   if (r.reason === 'exited') return 'The engine ended by itself.';
   if (r.reason === 'api-error') return `The model’s service had an error (${String(r.error ?? '').slice(0, 160)}). Say carry on to try again.`;
+  const asks = /^session not ready \(attention: (.*)\)$/s.exec(r.error ?? '')?.[1];
+  if (asks) return knownRedactor()(`The engine asks something Kriya can’t answer: “${asks.slice(0, 200)}” Open it once in a terminal and answer there. Then say carry on.`);
   return knownRedactor()(String(r.error || r.text || 'It did not work.')).slice(0, 400);
 }
 
@@ -727,8 +733,10 @@ export async function setOn(on: unknown) {
   if (typeof on !== 'boolean') throw new CompanionError(400, 'bad_request', 'on: true or false');
   if (on !== f.on) {
     f.on = on;
+    agentDesktop.followCompanion(on);
     if (!on) {
       if (f.current) stopScreens();
+      else desktop.stop(); // a step the chat asked for
       halt('closed', true);
       for (const c of [...conns]) c.close(4403, 'Companion is off');
     }

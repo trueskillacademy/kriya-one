@@ -533,7 +533,7 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .mc-ov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mc-ov-card-title { font: 600 13px/1.3 var(--ts-font-sans); color: var(--ts-text); }
 
-/* NAT-DESKCTL1 (0.5.9): Desktop control (Beta) panel inside Settings → Devices → Machines */
+/* Companion (Beta): its card inside Settings → Devices → Machines */
 .db-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface, var(--ts-bg)); }
 .db-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .db-title-wrap { display: inline-flex; align-items: center; gap: 8px; }

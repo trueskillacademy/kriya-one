@@ -16,7 +16,6 @@ import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 import { companionSection } from './companionbeta.js';
 import { universeSection } from './universebeta.js';
-import { desktopBetaSection } from './desktopbeta.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
 // the card in place (web/kit/live.js): the rows are keyed, the fields and the message line are made once.
@@ -312,8 +311,7 @@ export function machinesCard() {
       h('div', { class: 'row mc-card-head' }, h('h2', {}, 'Machines'), M.machines.length ? h('span', { class: 'mc-summary-stats' }, chip(`${online} of ${M.machines.length} online`, online ? 'ok' : 'neutral', { dot: true }), workers ? chip(`${workers} ${workers === 1 ? 'worker' : 'workers'} running`, 'info', { dot: true }) : null) : null),
       h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, installed tools, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). The machine connects out to this Kriya One; nothing is opened on it. Click a machine to open its settings, or its Guard button to change the folders its workers get.'),
       M.machines.length ? h('ul', { class: 'mc-rows', 'aria-label': 'Joined machines' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
-      desktopBetaSection(M.desktopBeta, { refresh, tell: sayCard }),
-      companionSection(M.companion === true, { refresh, tell: sayCard }),
+      companionSection(M.companion === true, M.desktopSetup, { refresh, tell: sayCard }),
       M.universe ? universeSection(M.universe, { refresh, tell: sayCard }) : null,
       h('h3', {}, 'Add a machine'),
       $fields,

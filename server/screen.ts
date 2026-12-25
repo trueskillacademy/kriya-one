@@ -10,6 +10,9 @@ import { isPlanText } from './claudeplan.ts';
 export type ScreenStatus = 'starting' | 'working' | 'attention' | 'idle' | 'exited';
 
 export const TRUST = /Do you trust|trust (this|the files in this) folder|Is this a project you/i;
+// Asked for each --add-dir folder it doesn't know (2.1.358). Its folder is on the lines up to "This session hasn't…";
+// "No" is selected, and Escape ends Claude Code.
+const ADD_DIR = /^\s*Adding a new directory:\s*\n([\s\S]*?)\n\s*This session hasn['’]t worked here/m;
 const IMPORTS = /Allow external CLAUDE\.md file imports/i;
 // A question in a dialog (permission prompt, selection list).
 const ASK = /Do you want to|Would you like to|^[\s│]*[❯>]\s*1\.\s/m;
@@ -47,6 +50,8 @@ export interface ScreenRead {
   // The spinner line while working ("✻ Rendering carousel…").
   activity: string | null;
   trustPrompt?: boolean;
+  // The added folder it asks about ("Adding a new directory").
+  addDirPrompt?: string;
   // "Allow external CLAUDE.md file imports?": Escape declines them.
   importsPrompt?: boolean;
   // Claude Code has no login: a turn would get "Not logged in" back and never finish (no Stop hook).
@@ -111,6 +116,8 @@ export function readScreen(text: string, claudeRunning: boolean): ScreenRead {
   const box = lastInputBox(lines);
   const ask = dialog(lines, box);
   if (ask && TRUST.test(ask)) return { status: 'attention', waitingFor: 'Folder trust prompt', activity: null, trustPrompt: true };
+  const added = ask && ADD_DIR.exec(ask);
+  if (added) return { status: 'attention', waitingFor: 'Added folder prompt', activity: null, addDirPrompt: added[1]!.split('\n').map((l) => l.trim()).join('') };
   if (ask && IMPORTS.test(ask)) return { status: 'attention', waitingFor: 'External CLAUDE.md imports prompt', activity: null, importsPrompt: true };
   if (ask) return { status: 'attention', waitingFor: firstMatchLine(ask, ASK) ?? firstMatchLine(ask, /\S/), activity: null };
   if (box === -1) return { status: 'starting', waitingFor: null, activity: null };

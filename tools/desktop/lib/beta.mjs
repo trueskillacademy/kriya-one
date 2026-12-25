@@ -176,7 +176,7 @@ export class BetaDesktop {
   }
 
   async status(r) {
-    const access = r.access === 'granted' ? '' : r.access === 'denied' ? ', not allowed by this computer yet (Settings → Devices → Machines → Desktop control)' : '';
-    return `Desktop control (Beta)${access}${r.driving ? ', the agent is driving' : ''}${r.handback ? `, the user took control (${r.handback})` : ''}${r.helper?.locked ? ', locked' : ''}`;
+    const access = r.access === 'granted' ? '' : r.access === 'denied' ? ', not allowed by this computer yet (Settings → Devices → Machines → Companion (Beta))' : '';
+    return `This computer’s apps (Beta)${access}${r.driving ? ', the agent is driving' : ''}${r.handback ? `, the user took control (${r.handback})` : ''}${r.helper?.locked ? ', locked' : ''}`;
   }
 }

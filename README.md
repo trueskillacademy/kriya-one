@@ -34,9 +34,9 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
 - **Changing the voice doesn't interrupt you**: a new voice model downloads first while the one before keeps working, and switching or restarting the voice engine no longer breaks what you are saying.
 - **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
-- **Desktop control (Beta)**: let your assistant use ordinary apps on the computer Kriya runs on. It is off until you turn it on in Settings → Devices → Machines. It asks before it sends, pays or deletes, never types passwords, and Stop ends it at once.
+- **Companion (Beta)**: a small window that listens while it is open and works on your computer. It is in the ⋯ menu and in the tray or menu bar. Say what you want, add to it while it works, or say stop; it answers in short text. To let it use your apps, press Set it up once. It asks before it sends, pays or deletes, and never types passwords. You can switch it off in Settings → Devices → Machines.
+- **Desktop control is now a part of Companion**: if you had it on, it keeps working. If you had switched it off, Companion asks first.
 - **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
-- **Update now on Linux**: from this version on, the button in Settings → Updates works for installs made with the one-line installer. From 0.5.8, run the installer command once more to get here.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 

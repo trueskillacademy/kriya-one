@@ -1,7 +1,7 @@
 // Desktop MCP server (docs/DESKTOP-CONTROL.md, item 79): the agent drives the user's own Linux PC (the desk: GNOME on
 // Wayland) through that machine's Kriya Host. The verbs are in lib/desktop.mjs; this file registers them. Results are
 // one short line; screen text is untrusted; send / pay / delete / install need an approved approval.
-// The computer Kriya itself runs on (id "local", Desktop control (Beta)): the same verbs through agent-desktop.
+// The computer Kriya itself runs on (id "local", Beta): the same verbs through agent-desktop.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Desktop, DesktopError, ANSWERS } from './lib/desktop.mjs';

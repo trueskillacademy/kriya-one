@@ -268,7 +268,7 @@ export async function machinesView(req: http.IncomingMessage) {
     // computer: Kriya One's Computer control switch and what the machine says (server/onecomputer.ts, item B4)
     // update (KH1): its Kriya Host version, the latest, and where its update stands (hosts/hostupdate.ts)
     machines: m.hostlink.views(jobsOn).filter((x) => !x.revokedAt).map((x) => ({ ...x, computer: computer.view(x), update: m.hostUpdate.view(m.hostlink.find(x.id)!) })),
-    desktopBeta: agentDesktop.desktopBetaView(),
+    desktopSetup: await agentDesktop.desktopSetup({ maxAgeMs: 60_000 }),
     companion: companion.isOn(),
     universe: { on: universe.isOn(), name: UNIVERSE_NAME },
     updates: m.hostUpdate.rolloutView(),

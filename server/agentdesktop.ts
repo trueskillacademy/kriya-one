@@ -1,7 +1,8 @@
-// NAT-DESKCTL1 (0.5.9, stream desktop-setup):
+// Companion's part "work in my apps" (server/companion.ts; before it a switch of its own, Desktop control):
 // - Per-machine "desktop.beta" flag (default OFF), persisted in $UPA_HOME/.one/hosts/desktop-beta.json (0600).
-// - Changed ONLY by the signed-in user in Settings (panel cookie + x-upa-panel token; never by assistant/worker).
-// - Downloads pinned agent-desktop 1.4.1 on demand when turned on, verifies SHA-256 before unpack, and probes status.
+// - Changed ONLY by the signed-in user (panel cookie + x-upa-panel token; never by assistant/worker): "Set it up" in
+//   Companion's window or its card in Settings. Companion switched off takes it along, and brings back only that.
+// - Downloads pinned agent-desktop 1.4.1 on that click, verifies SHA-256 before unpack, and probes status.
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import {
   probeAgentDesktop,
   resolveAgentDesktop,
 } from '../tools/desktop/lib/agent-desktop-bin.mjs';
-import { paths } from './config.ts';
+import { config, paths } from './config.ts';
 import { downloads } from './downloads.ts';
 import * as panelAuth from './panelauth.ts';
 import { setupChanged } from './setupevents.ts';
@@ -68,7 +69,8 @@ export type DesktopBetaOpts = {
 const MACHINE_ID = /^(local|[\w.-]{1,64})$/;
 const flagFile = () => path.join(paths.home, '.one', 'hosts', 'desktop-beta.json');
 
-type FlagRecord = { 'desktop.beta': true; updatedAt: string };
+/** withCompanion: off only because Companion is, not because the user said no to it. */
+type FlagRecord = { 'desktop.beta': boolean; withCompanion?: true; updatedAt: string };
 type Store = { flags: Record<string, FlagRecord> };
 
 function readStore(): Store {
@@ -76,8 +78,9 @@ function readStore(): Store {
     const j = JSON.parse(fs.readFileSync(flagFile(), 'utf8'));
     const flags: Record<string, FlagRecord> = {};
     for (const [k, v] of Object.entries(j?.flags ?? {})) {
-      if (MACHINE_ID.test(k) && v && typeof v === 'object' && (v as any)['desktop.beta'] === true) {
-        flags[k] = { 'desktop.beta': true, updatedAt: String((v as any).updatedAt ?? '') };
+      const on = (v as any)?.['desktop.beta'];
+      if (MACHINE_ID.test(k) && typeof on === 'boolean') {
+        flags[k] = { 'desktop.beta': on, ...(!on && (v as any).withCompanion === true ? { withCompanion: true as const } : {}), updatedAt: String((v as any).updatedAt ?? '') };
       }
     }
     return { flags };
@@ -93,7 +96,7 @@ function writeStore(store: Store) {
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2) + '\n', { mode: 0o600 });
   if (process.platform !== 'win32') fs.chmodSync(tmp, 0o600);
   fs.renameSync(tmp, f);
-  setupChanged('desktop control');
+  setupChanged('working in the apps of this computer');
 }
 
 export function isDesktopBetaOn(machineId = 'local'): boolean {
@@ -103,8 +106,28 @@ export function isDesktopBetaOn(machineId = 'local'): boolean {
 
 export function allDesktopBetaFlags(): Record<string, boolean> {
   const out: Record<string, boolean> = {};
-  for (const k of Object.keys(readStore().flags)) out[k] = true;
+  for (const [k, v] of Object.entries(readStore().flags)) if (v['desktop.beta']) out[k] = true;
   return out;
+}
+
+/** What the user last said about it: nothing yet, yes, no; 'paused': yes, and Companion is off. Earlier builds of 0.5.9 took the record away for a no. */
+export function desktopChoice(): 'new' | 'on' | 'off' | 'paused' {
+  const r = readStore().flags.local;
+  if (r) return r['desktop.beta'] ? 'on' : r.withCompanion ? 'paused' : 'off';
+  return fs.existsSync(flagFile()) ? 'off' : 'new';
+}
+
+function setLocal(on: boolean, withCompanion = false) {
+  const store = readStore();
+  store.flags.local = { 'desktop.beta': on, ...(withCompanion ? { withCompanion: true as const } : {}), updatedAt: new Date().toISOString() };
+  writeStore(store);
+}
+
+/** Companion was switched off or on (companion.ts): off takes this along, on brings back what that took, never a no. */
+export function followCompanion(on: boolean) {
+  const was = desktopChoice();
+  if (!on) offs++; // a download still on its way must not switch it on
+  if (on ? was === 'paused' : was === 'on') setLocal(on, !on);
 }
 
 export function forgetDesktopBeta(machineId: string) {
@@ -121,10 +144,10 @@ export function forgetDesktopBeta(machineId: string) {
  */
 export function assertSettingsUser(req: http.IncomingMessage) {
   if (req.headers.authorization) {
-    throw new AgentDesktopError('Desktop control (Beta) can only be changed by the signed-in user in Settings.', 403);
+    throw new AgentDesktopError('Only the signed-in user can change this, in Settings or in Companion’s window.', 403);
   }
   if (!panelAuth.fromPanel(req)) {
-    throw new AgentDesktopError('Desktop control (Beta) can only be changed by the signed-in user in Settings.', 403);
+    throw new AgentDesktopError('Only the signed-in user can change this, in Settings or in Companion’s window.', 403);
   }
 }
 
@@ -215,13 +238,12 @@ export async function setDesktopBeta(machineId: string, on: unknown, opts: Deskt
 
   if (!on) {
     offs++;
-    const store = readStore();
-    delete store.flags[machineId];
-    writeStore(store);
+    if (machineId === 'local') setLocal(false);
+    else forgetDesktopBeta(machineId);
     return desktopBetaView(opts);
   }
 
-  if (machineId !== 'local') throw new AgentDesktopError('Desktop control (Beta) only works on the computer Kriya runs on, not on a joined one.', 409);
+  if (machineId !== 'local') throw new AgentDesktopError('Companion works in the apps of the computer Kriya runs on, not on a joined one.', 409);
   const before = offs;
 
   const platform = opts.platform ?? process.platform;
@@ -280,11 +302,47 @@ export async function setDesktopBeta(machineId: string, on: unknown, opts: Deskt
   }
 
   if (offs !== before) return desktopBetaView(opts);
-  const store = readStore();
-  store.flags.local = { 'desktop.beta': true, updatedAt: new Date().toISOString() };
-  writeStore(store);
+  setLocal(true);
   lastCheck = (await probeAgentDesktop({ ...opts, platform, arch, env })) as DesktopBetaCheck;
   return desktopBetaView(opts);
+}
+
+export type DesktopSetup = {
+  /** new: never set up; off: the user said no to it; missing: on, but its program is gone; permission: the system refuses it. */
+  state: 'ready' | 'new' | 'off' | 'downloading' | 'failed' | 'missing' | 'permission' | 'unsupported';
+  why: string | null;
+  /** Of the download, 0 to 100. */
+  percent: number | null;
+  platform: string;
+  permission: DesktopBetaView['permission'];
+};
+
+/** Where the set-up stands, for Companion's window and its card in Settings. The system is asked again unless its last answer is younger than maxAgeMs. */
+export async function desktopSetup({ maxAgeMs = 0 } = {}): Promise<DesktopSetup> {
+  let v = desktopBetaView();
+  const on = v.on && v.install.state === 'installed';
+  if (on && !(lastCheck && Date.now() - Date.parse(lastCheck.at) < maxAgeMs)) {
+    const seen = await Promise.race([probeAgentDesktop().catch(() => null), new Promise<null>((r) => setTimeout(r, 3000, null).unref())]);
+    if (seen) lastCheck = seen as DesktopBetaCheck;
+    v = desktopBetaView();
+  }
+  const { install, check } = v;
+  const said = desktopChoice();
+  const state = config.runtime !== 'native' || install.state === 'unsupported' ? 'unsupported'
+    : install.state === 'downloading' ? 'downloading'
+      : install.state === 'failed' ? 'failed'
+        : said === 'off' ? 'off'
+          : said !== 'on' ? 'new'
+            : install.state !== 'installed' ? 'missing'
+              : check?.accessibility === 'denied' ? 'permission'
+                : 'ready';
+  return {
+    state,
+    why: config.runtime !== 'native' ? 'This kind of Kriya install can’t use this computer’s apps.' : state === 'permission' ? check!.suggestion : state === 'ready' ? null : install.why,
+    percent: install.state === 'downloading' && install.total ? Math.min(100, Math.round(((install.loaded ?? 0) / install.total) * 100)) : null,
+    platform: v.platform,
+    permission: v.permission,
+  };
 }
 
 /** Always runs a fresh check and returns a visible result for the "Check again" button. */
@@ -320,8 +378,8 @@ export async function checkDesktopBeta(opts: DesktopBetaOpts = {}): Promise<Desk
       accessibility: 'not_checked',
       screenRecording: 'not_checked',
       summary: on
-        ? `agent-desktop ${AGENT_DESKTOP_VERSION} is not installed yet. Turn the switch off and back on to download it.`
-        : `Desktop control (Beta) is off. Turn the switch on to download agent-desktop ${AGENT_DESKTOP_VERSION} and check permissions.`,
+        ? `The program for it (agent-desktop ${AGENT_DESKTOP_VERSION}) is not here. Press “Set it up” to download it.`
+        : 'This is not set up yet. Press “Set it up”.',
       suggestion: null,
     };
     return desktopBetaView(opts);

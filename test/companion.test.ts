@@ -149,10 +149,8 @@ test('signed out, or not the panel’s own page: refused everywhere, the socket 
   assert.equal(rec(), undefined);
 });
 
-test('off by default; switching it is told on the bus, and off ends the work', async () => {
-  fs.rmSync(path.join(OWN, 'companion.json'));
-  init();
-  assert.equal(companion.isOn(), false);
+test('switching it is told on the bus, and off ends the work', async () => {
+  await companion.setOn(false);
   const heard: boolean[] = [];
   const hear = (e: any) => void (e.type === 'companion' && heard.push(e.on));
   bus.on('event', hear);
@@ -463,7 +461,9 @@ test('options: Kriya’s own lists, the engines that are signed in; the last cho
   o = await options();
   assert.deepEqual([o.checking, o.last.available], [true, false]);
   dd._test({ bin: { resolveAgentDesktop: () => ({ path: null, version: null, ok: false, why: null }), isDesktopBetaOn: () => false } });
-  assert.match((await options()).desktop.why, /Desktop control \(Beta\) is off/i);
+  o = await options();
+  assert.deepEqual([o.desktop.ready, o.desktop.state], [false, 'new']);
+  assert.ok(o.desktop.why);
 });
 
 test('only engines whose commands Kriya checks first: Codex and Antigravity are refused though the page asks, and a saved one waits', async () => {

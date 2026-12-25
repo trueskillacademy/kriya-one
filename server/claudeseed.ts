@@ -14,6 +14,16 @@ export interface SeedClaudeOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** The folder's names Claude Code may look for: as written and, behind a link (/tmp on a Mac, a folder on another disk), the real one. */
+function namesOf(folder: string): string[] {
+  const written = path.resolve(folder);
+  try {
+    return [...new Set([written, fs.realpathSync(written)])];
+  } catch {
+    return [written]; // not there yet
+  }
+}
+
 export function claudeStateFile(opts: SeedClaudeOptions = {}): string {
   const env = opts.env ?? process.env;
   const dir = opts.configDir || env.CLAUDE_CONFIG_DIR || (process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
@@ -56,9 +66,7 @@ export function seedClaudeOnboarding(
     changed = true;
   }
 
-  for (const rawFolder of folders) {
-    if (!rawFolder) continue;
-    const resolved = path.resolve(rawFolder);
+  for (const resolved of folders.filter(Boolean).flatMap(namesOf)) {
     if (projects[resolved]?.hasTrustDialogAccepted === true) continue;
     projects[resolved] = { ...(projects[resolved] && typeof projects[resolved] === 'object' ? projects[resolved] : {}), hasTrustDialogAccepted: true };
     changed = true;
