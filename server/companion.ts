@@ -457,6 +457,8 @@ function plainError(r: { reason: string; error?: string; text: string }): string
   if (r.reason === 'timeout') return 'It took too long and was ended.';
   if (r.reason === 'exited') return 'The engine ended by itself.';
   if (r.reason === 'api-error') return `The model’s service had an error (${String(r.error ?? '').slice(0, 160)}). Say carry on to try again.`;
+  const asks = /^session not ready \(attention: (.*)\)$/s.exec(r.error ?? '')?.[1];
+  if (asks) return knownRedactor()(`The engine asks something Kriya can’t answer: “${asks.slice(0, 200)}” Open it once in a terminal and answer there. Then say carry on.`);
   return knownRedactor()(String(r.error || r.text || 'It did not work.')).slice(0, 400);
 }
 

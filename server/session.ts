@@ -310,6 +310,9 @@ export function sessionJailed(name: string, native = isNative(), guardAvailable 
   return name !== 'master' && native && guardAvailable;
 }
 
+/** Claude Code still asks about a folder after Kriya noted it as trusted. */
+export const askedForFolder = (folder: string) => `Claude Code asks if it may use the folder ${folder}, and Kriya could not settle that. Open a terminal in that folder, run claude once and choose to trust it. Then ask again.`;
+
 /** The claude command line of a session (its settings and MCP config in `dir`). */
 export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
   const restrictSources = Boolean(o.jailed) && o.name !== 'master';
@@ -357,6 +360,7 @@ export class Session {
   readonly dir: string;
   private busy = false;
   private cancelled = false;
+  private companion = false; // its turn is Companion's
   // When ensure() last started Claude: until it is up, the pane shows only the shell (read as "exited").
   private startedAt = 0;
   private age = new ScreenAge();
@@ -593,11 +597,13 @@ export class Session {
     return recoverStaleCwd();
   }
 
-  /** Wait for an idle input box, accepting the folder trust prompt on the way. */
+  /** Wait for an idle input box, accepting the folder trust prompt on the way. A question about an added folder is the caller's. */
   async waitReady(timeoutMs = 90_000): Promise<ScreenRead & { exists: boolean }> {
     const until = Date.now() + timeoutMs;
+    let asked = 0;
     let r = await this.read();
     while (Date.now() < until && !this.cancelled) {
+      if (r.addDirPrompt) return r; // Escape would end Claude Code
       if (r.trustPrompt) {
         // The master chose this folder. The default option may be "No, exit", so move to the "Yes" line first.
         const selected = (await capturePane(this.tmuxName, 40)).split('\n').findLast((l) => /^\s*❯\s*\S/.test(l)) ?? '';
@@ -615,6 +621,7 @@ export class Session {
         return r;
       } else if (r.status === 'attention') {
         // Something unexpected is asking (e.g. a resume picker). Escape usually backs out to the input box.
+        if (this.companion && ++asked > 8) return r; // someone waits in front of its window: told soon
         await sendKeys(this.tmuxName, 'Escape');
         await sleep(1000);
       } else {
@@ -637,6 +644,7 @@ export class Session {
     if (this.busy) return { ok: false, sent: false, text: '', reason: 'error', error: 'session busy' };
     this.busy = true;
     this.cancelled = false;
+    this.companion = spec.companion === true;
     this.owed = [];
     this.stopAfter = 0;
     const rec = this.record;
@@ -657,6 +665,17 @@ export class Session {
         if (screen.status === 'exited' && (await this.startedInDeletedCwd())) {
           await this.ensure(spec);
           screen = await this.waitReady();
+        }
+        // It asks about a folder ensure() has noted as trusted: the note was lost (another Claude Code saved its own copy
+        // of that file). Prepared once more; still asked, the request says so, and the next one starts afresh.
+        if (screen.addDirPrompt && !this.cancelled) {
+          await killSession(this.tmuxName);
+          await this.ensure(spec);
+          screen = await this.waitReady();
+          if (screen.addDirPrompt) {
+            await killSession(this.tmuxName);
+            return { ok: false, sent, text: '', reason: 'error', error: askedForFolder(screen.addDirPrompt) };
+          }
         }
         if (screen.status === 'exited') {
           // NAT-PLAN1: never a bare "exited": what Claude Code said as it quit (a plan without Claude Code / the model).
