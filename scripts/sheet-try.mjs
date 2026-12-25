@@ -90,6 +90,6 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const port = i >= 0 ? Number(args.splice(i, 2)[1]) : 19850;
   const [folder, file] = args;
   if (!folder) (console.error('node scripts/sheet-try.mjs <folder> [file.xlsx] [--port 19850]'), process.exit(2));
-  const got = await serve(folder, port);
+  const got = await serve(folder, port).catch((e) => (e.code === 'EADDRINUSE' ? serve(folder, 0) : Promise.reject(e))); // taken: any free one
   console.log(`Sheet: http://127.0.0.1:${got.port}/${file ? `universe/apps/sheet/try.html?file=${encodeURIComponent(path.basename(file))}` : ''}`);
 }
