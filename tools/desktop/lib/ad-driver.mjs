@@ -224,6 +224,9 @@ export class AdDriver {
       throw new AdError('own_window', `Kriya's own window is in front, and the assistant does not use that one. Bring another to the front with desktop_focus: ${wins.filter((x) => !isOwnWindow(x, this.names)).slice(0, 12).map((x) => quote(x.title || x.app, 40)).join(', ') || 'none is open'}`);
     }
     const p = w.id === guess ? (await early)() : await this.parts(w.id);
+    // Some apps name a dialog on every window they have, though it stands beside this one. Only when it is really there,
+    // as a window of the same app in the list, is this window read without it.
+    if (p.elsewhere?.some((t) => !t || !wins.some((x) => x.id !== w.id && x.app === w.app && line(x.title) === t))) throw new AdError('stale', 'the window changed since it was read');
     const f = flatten(p.tree, { browser: isBrowser(w) });
     for (const n of flatten({ role: 'window', children: p.focused ?? [] }).nodes) if (!f.nodes.some((x) => x.role === n.role && x.name === n.name && x.states.includes('focused'))) f.nodes.push(n);
     const prev = this.obs?.window?.id === w.id && this.obs.window.instance === w.instance && this.obs.surface === p.surface ? this.obs : null;
@@ -238,8 +241,18 @@ export class AdDriver {
       this.ok(['list-surfaces', '--window-id', id]).catch((e) => { if (CONTROL.includes(e.code)) throw e; return {}; }),
       this.tree(id).then((t) => () => t, (e) => () => { throw e; }),
     ]);
-    const surface = OVERLAYS.find((t) => (s.surfaces ?? []).some((x) => x.type === t)) ?? null;
-    return { surface, ...(surface ? await this.tree(id, surface) : whole()) };
+    const elsewhere = [];
+    for (const surface of OVERLAYS) {
+      const open = (s.surfaces ?? []).filter((x) => x.type === surface);
+      if (!open.length) continue;
+      try {
+        return { surface, ...(await this.tree(id, surface)) };
+      } catch (e) {
+        if (e.ad !== 'ELEMENT_NOT_FOUND') throw e;
+        elsewhere.push(...open.map((x) => line(x.title ?? '')));
+      }
+    }
+    return { surface: null, ...whole(), elsewhere };
   }
 
   async tree(id, surface = null) {
@@ -758,7 +771,7 @@ export class AdDriver {
     const already = !hit && now.find(shows(file));
     const other = !hit && !already && now.find((w) => !old.has(w.id));
     const w = hit || already || other;
-    if (!w) throw new AdError('no_window', `${quote(path.basename(file))} was handed to ${app ? quote(app) : 'its app'}, but no window came up. Check with desktop_windows; don't open it again at once`);
+    if (!w) throw new AdError('no_window', `${quote(path.basename(file))} was handed to ${app ? quote(app) : 'its app'}, but no window came up. An app that waits for an answer opens nothing: check with desktop_windows, and don't open it again at once`);
     if (already && !already.active) await this.front(already);
     const older = now.filter((x) => x.id !== w.id && (shows(file)(x) || shows(asked)(x)));
     const look = await this.look();

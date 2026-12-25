@@ -14,6 +14,8 @@ tool (mcp.mjs, lib/desktop.mjs) → upa verb desktop_link → launchpad /agent-a
   `desktop_open(app)`, `desktop_windows`, `desktop_focus(name)`, `desktop_screenshot`, `desktop_status`.
 - Kriya's own Chrome (`desktop_open({app: "Chrome", url})`, item 87): its page joins `desktop_read` as `[w1]`, `[w2]`…
   (lib/web.mjs) and is clicked / typed into through CDP on the PC (exact, no screenshot); `desktop_web_goto(url)`.
+- Beta computer: `desktop_open({file, new_version?})` shows a document, `desktop_steps` does up to 50 steps in one call,
+  `desktop_type({table})` fills cells of a sheet. How to use them: [notes.md](notes.md).
 - `desktop_open` waits for the app's window, says honestly when none came up, and never starts an app twice.
 - Every step is timed: `steps.log` in the tool's state folder (and Kriya Host's own in `~/.kriya-host/desktop/`).
 - Not in the tree (games, canvases): `desktop_click({target: "<text>"})` finds it on a half-size screenshot with the

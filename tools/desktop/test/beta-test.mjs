@@ -429,6 +429,20 @@ test('open a file: its window is waited for and shown; no Open dialog, no shell'
   assert.match(await d.open({ file: g }), /^opened: [^\n]*slow\.csv/);
 });
 
+test('a dialog that an app names on every window: read without it only when it is really another window of that app', async () => {
+  const tip = { type: 'sheet', title: 'Tip of the Day', id: 't' };
+  const missing = () => fail('snapshot', 'ELEMENT_NOT_FOUND', 'The window does not present a sheet surface');
+  const make = (...more) => {
+    const r = rig([{ id: 'w-1', app_name: 'Calc', title: 'a.xlsx', children: [button('Bold')] }, ...more]);
+    r.fake.front = 'w-1';
+    r.fake.on['list-surfaces'] = () => ({ ok: true, data: { surfaces: [tip] } });
+    r.fake.on.snapshot = (argv) => (argv.includes('--surface') ? missing() : undefined);
+    return r;
+  };
+  assert.match(await make({ id: 'w-2', app_name: 'Calc', title: 'Tip of the Day', children: [button('OK')] }).d.read(), /button "Bold"/);
+  for (const more of [[], [{ id: 'w-2', app_name: 'Other', title: 'Tip of the Day', children: [] }], [{ id: 'w-2', app_name: 'Calc', title: 'b.xlsx', children: [] }]]) await assert.rejects(make(...more).d.read(), code('stale'));
+});
+
 test('open a file: a question of the app in front of it (a CSV import) is not called shown', async () => {
   const { d, fake, put } = rig();
   fake.onStart = (file) => (Object.assign(fake.sheet(file, 'Text Import - [squares.csv]'), { surfaces: [{ id: 's', type: 'sheet', title: '' }] }), true);

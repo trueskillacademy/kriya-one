@@ -53,6 +53,19 @@ desktop tool (lib/beta.mjs: words only) ── desktop_link ── server/deskto
   brings the window to the front when it must. The element's name is read again just before. After each step the window
   is read and the answer says what changed, "no effect was seen" or "not certain". Nothing is repeated by itself. A
   stale element is not used: the window is read again and shown.
+- **File first** (`lib/ad-files.mjs`): what lives in a file is made as a file and shown with `desktop_open({file})`. It
+  answers when a window with that name is there, or says what came up instead. Only documents, only from the assistant's
+  own folders (the real path counts, so a link out of them is refused); no programs, scripts, pages or macro files. A
+  changed one is given as `new_version`: it takes the file's place only when nobody changed it since and no app has it
+  open; else it is kept beside it (`squares-2.xlsx`) or refused with `changed`. No window is closed.
+- **Several steps in one call** (`desktop_steps`, up to 50): each step runs through the same checks as alone, with one
+  approval id for all. It ends at the first step that fails, has no visible effect or needs an approval, or when a dialog
+  or another window comes up, and says which were done. Inside one call the lock screen's answer is used for at most one
+  second. Each step counts for the limit per minute.
+- **Tables as keys** (`desktop_type({table})`): only while a cell of a known spreadsheet app has the focus; at most 500
+  keys, 40 per program, with a look between. The keys go to the program's `mcp` mode on stdin, never on its command line.
+- **Speed:** the window's parts are read at the same time, and the look after a step starts while the program that acts is
+  still ending.
 - **Checked on the server, for every program call:** the flag, Stop, the lock screen (not known counts as locked).
   Then: an approval of the matching kind and app for send, pay, delete and install (it must have been asked for with
   that action and target); an approval naming the button (`desktop.unknown`, "Senden in Mail") when its words are not
