@@ -37,7 +37,7 @@ const CANVAS = `http://127.0.0.1:${PORT + 1}`;
 const PBASE = `http://127.0.0.1:${PROXY}`;
 const PCANVAS = `http://127.0.0.1:${PROXY + 1}`;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
-const FRAME_ALLOW = fs.readFileSync(path.join(REPO, 'web', 'app', 'canvas.js'), 'utf8').match(/const FRAME_ALLOW = '([^']+)'/)![1];
+const FRAME_ALLOW = fs.readFileSync(path.join(REPO, 'web', 'app', 'framed.js'), 'utf8').match(/const FRAME_ALLOW = '([^']+)'/)![1];
 
 let server: ChildProcess;
 let browser: Browser;
