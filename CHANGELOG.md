@@ -2,16 +2,10 @@
 
 ## Unreleased
 
-- **Companion (Beta).** A small see-through window that listens hands-free and works on your computer while you work in
-  your own apps. Switch it on in **Settings → Devices → Machines**, then choose **Companion** in the ⋯ menu or the tray.
-  Say what you want, add to it while it works, or say "stop". It asks before it sends, pays or deletes; paying and
-  deleting always need a click. Only one part of Kriya listens at a time. Off until you turn it on.
-- Kriya can run several file searches at the same time.
-
 ## 0.5.9 (2026-12-24)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
-without a download, **Update now** works on Linux, and Desktop control arrives as a Beta.
+without a download, **Update now** works on Linux, and Companion arrives as a Beta.
 
 **On Linux with 0.5.8:** run the installer command once more to get 0.5.9
 (`curl -fsSL https://getkriya.in/install.sh | sh`). From 0.5.9 on, the **Update now** button does it.
@@ -46,23 +40,34 @@ without a download, **Update now** works on Linux, and Desktop control arrives a
 - "Session already disposed" (NAT-VOICEDISP1): switching, stopping or restarting the voice engine no longer cuts off a
   request that is running. If the engine crashes, that recording is kept with **Resend** and hands-free goes on.
 
-### Desktop control (Beta)
+### Companion (Beta)
 
-- **Your assistant can use ordinary apps** (NAT-DESKCTL1) on the computer Kriya runs on: read the open window, click,
-  type, press keys, scroll, open an app. **Off until you turn it on** in Settings → Devices → Machines, which downloads
-  the pinned `agent-desktop` 1.4.1 (Apache-2.0, SHA-256 checked). It asks before it sends, pays, deletes or installs, and
-  before a button whose words it can't read. It never types passwords and does nothing on a locked screen. A bar shows
-  while it works; **Stop** ends it at once. One approval covers the same kind of step in the same app. Computers you
-  joined under Machines are not part of this Beta.
+- **A small window that works on your computer** while you work in your own apps. It listens while it is open and answers
+  in short text. It is in the ⋯ menu and in the tray or menu bar; nothing runs, listens or downloads before you open it
+  and it starts. Say what you want, add to it while it works, or say "stop". You can switch it off in
+  **Settings → Devices → Machines**.
+- **It can use ordinary apps** (NAT-DESKCTL1) on the computer Kriya runs on: read the open window, click, type, press
+  keys, scroll, open an app. Press **Set it up** once: that downloads the pinned `agent-desktop` 1.4.1 (Apache-2.0,
+  SHA-256 checked). Your assistant can then use them from the chat too. Computers you joined under Machines are not part
+  of this Beta.
+- **It asks** before it sends, pays, deletes or installs, and before a button whose words it can't read. You can say yes to
+  sending; paying and deleting need a click. A shell command that deletes outside its own folder waits for that click.
+  It never types passwords and does nothing on a locked screen. **Stop** ends it at once.
+- It works with Claude Code and your local models.
+- **Desktop control is now a part of Companion.** If you had it on in an earlier build, it keeps working. If you had
+  switched it off, Companion asks first.
 - **Files first**: it makes sheets and documents as files and opens them in your app, instead of typing them in. Files with
   macros, and files that are not what their name says, are not opened.
 - It never writes over a file you changed or still have open: it saves a new version beside it.
-- **Faster**: a key or click takes about half the time, and it can do several steps in one go; it stops at the first surprise.
+- **Faster**: a key or click takes about half the time, and it can do several steps in one go; it stops at the first surprise. Several file
+  searches can run at the same time.
 - Closing a window without saving asks for that by name: a yes for deleting something else does not cover it.
 - The Mac permission steps are correct now: turn on "node".
 
 ### Updates and install
 
+- **The first request on a new install** no longer fails when Claude Code asks about a folder Kriya added: Kriya prepares
+  its folders again, also those behind a link. If the question stays, Kriya names the folder and says what to do.
 - **Update now on Linux** (NAT-LINUXUPD1), for a Kriya One installed with the one-line installer: the download is
   checked, Kriya restarts, and the page says how it ended. A new version that doesn't start is replaced by the one before.
 - **After a restart of Kriya the assistant keeps its tools**: on Linux its running session went on without the browser,
