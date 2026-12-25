@@ -852,8 +852,12 @@ Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
   locked screen or sleep, unfinished work waits until you say "carry on".
 - **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
   click.
-- **Deleting:** a command that deletes files outside Companion's own folder is held until you click. Kriya can't see what
-  a script or another program deletes by itself; there Companion only has its instructions to ask you.
+- **Deleting:** before Companion runs a command, Kriya checks whether it deletes something. Outside Companion's own
+  folder it is held until you click, and one click lets that one command run once. The check can't see everything: a
+  script or program that deletes by itself, a file name that is only put together while the command runs, or a file that
+  is written over. There Companion only has its instructions to ask you first.
+- **Models:** Companion offers Claude Code and your local models. Codex and Antigravity are not offered yet, because
+  Kriya can't check their commands before they run.
 - **Keyboard:** Ctrl+Alt+K (Cmd+Option+K on a Mac) brings the keyboard to Companion. Press it again, or Escape, to go
   back.
 - **Meetings:** while Meeting Coach or dictation uses the microphone, Companion waits and says so. Kriya's main window

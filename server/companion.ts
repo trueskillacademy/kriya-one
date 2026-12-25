@@ -107,7 +107,14 @@ export interface Deps {
 
 const FILE = 'companion.json';
 const TOOLS = ['desktop', 'web-browser', 'file-search'];
-const ENGINES = ['claude', 'codex', 'agy', 'local'];
+/**
+ * The engines Companion offers, the one list: only those where Kriya checks every shell command before it runs, so that
+ * deleting needs the user's click (session.ts PreToolUse → checkCommand). Claude Code, and the local models, which run
+ * through it. Codex and Antigravity have no such check yet: add one here once it has.
+ */
+const ENGINES = ['claude', 'local'];
+const NOT_OFFERED = 'This model is no longer offered. Choose another one.';
+const offers = (harness: string) => ENGINES.includes(harness);
 const TEXT_MAX = 4000;
 const TURN_MS = 4 * 60 * 60_000;
 /** How long after the last window went without a word its engine is put to sleep. */
@@ -193,7 +200,7 @@ function spec(): SessionSpec {
 // ---------------------------------------------------------------- the models
 
 const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
-  !e ? 'This engine is not on this computer any more.'
+  e && !offers(e.id) ? NOT_OFFERED : !e ? 'This engine is not on this computer any more.'
     : !e.available ? e.why || `${e.label} is not installed here.`
       : e.signedIn === true ? null
         : e.id === 'local' ? 'No local model is set up (Settings → Models & services).'
@@ -201,14 +208,14 @@ const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
 
 /** Kriya's own lists (engineregistry.ts), the engines that are signed in. */
 const offered = (l: engineRegistry.EngineRecord[]) =>
-  l.filter((e) => ENGINES.includes(e.id) && !engineWhy(e)).flatMap((e) => e.models.map((m) => ({ id: `${e.id}/${m.id}`, label: m.label, engine: e.id as string, engineLabel: e.label, efforts: e.efforts })));
+  l.filter((e) => !engineWhy(e)).flatMap((e) => e.models.map((m) => ({ id: `${e.id}/${m.id}`, label: m.label, engine: e.id as string, engineLabel: e.label, efforts: e.efforts })));
 
 async function options() {
   const [l] = await Promise.all([deps.engines(3000), desktop.listed()]);
   const models = offered(l);
   const c = f.choice;
   const there = c && models.find((m) => m.id === c.model);
-  const why = !c || there ? null : !l.length ? 'Kriya is still checking which models are here.' : engineWhy(l.find((e) => e.id === c.model.split('/')[0])) ?? 'This model is no longer offered. Choose another one.';
+  const why = !c || there ? null : !l.length ? 'Kriya is still checking which models are here.' : engineWhy(l.find((e) => e.id === c.model.split('/')[0])) ?? NOT_OFFERED;
   const no = desktop.whyNot();
   return {
     models,
@@ -226,8 +233,8 @@ async function start(b: any) {
   if (!m) {
     const e = l.find((x) => x.id === id.split('/')[0]);
     if (!l.length) throw new CompanionError(503, 'not_ready', 'Kriya has just started and is still checking which models are here. Try again in a moment.');
-    if (e && engineWhy(e)) throw new CompanionError(503, 'not_ready', engineWhy(e)!);
-    throw new CompanionError(409, 'model_gone', 'This model is no longer offered. Choose another one.');
+    if (e && offers(e.id) && engineWhy(e)) throw new CompanionError(503, 'not_ready', engineWhy(e)!);
+    throw new CompanionError(409, 'model_gone', NOT_OFFERED);
   }
   const effort = String(b?.effort ?? '');
   if (m.efforts.length ? !m.efforts.includes(effort) : effort) throw new CompanionError(400, 'bad_request', `Effort is one of ${m.efforts.join(', ') || 'none for this model'}.`);
@@ -332,6 +339,7 @@ const chat = (role: 'user' | 'event', text: string, meta: Record<string, unknown
 function need(): Worker {
   const w = worker();
   if (!w) throw new CompanionError(409, 'not_started', 'Choose a model and press Start first.');
+  if (!offers(w.harness ?? 'claude')) throw new CompanionError(409, 'model_gone', NOT_OFFERED); // saved before its engine was left out
   return w;
 }
 
@@ -546,6 +554,7 @@ async function stopFromList() {
 
 function carryOn() {
   if (!f.waiting.some((x) => x.held)) return { carriedOn: false };
+  need();
   chat('user', 'Carry on', { carryOn: true });
   f.waiting = f.waiting.map((x) => ({ ...x, held: false }));
   f.pausedBy = null;
@@ -690,6 +699,8 @@ export function restore() {
   store.update(() => (s.record.turn = null));
   // The engine's program outlives the server in tmux: it must not go on unseen.
   ending = ending.then(() => endProgram(s));
+  const q = question();
+  if (q) halt('restart', true); // cancelled, not approved; what it belongs to waits
   if (f.current || f.waiting.length) {
     const cur = f.current;
     f.waiting = [...(cur ? [{ ...cur, kind: 'unfinished' as const, why: 'restart' as const }] : []), ...f.waiting].map((x) => ({ ...x, held: true, why: x.why ?? 'restart' }));

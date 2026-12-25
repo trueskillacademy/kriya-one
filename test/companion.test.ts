@@ -120,7 +120,7 @@ beforeEach(async () => {
   companion._test.crash();
   who = { owner: true, panel: true };
   steers = true;
-  engines = [engine('claude', [model('', 'Opus (default)'), model('sonnet', 'Sonnet')]), engine('codex', [model('', 'Codex’s default')]), engine('agy', [model('')], { signedIn: false })];
+  engines = [engine('claude', [model('', 'Opus (default)'), model('sonnet', 'Sonnet')]), engine('codex', [model('', 'Codex’s default')]), engine('agy', [model('')]), engine('local', [model('', 'Local')])];
   store.update((s) => ((s.workers = []), (s.approvals = []), (s.sessions = {})));
   fs.rmSync(path.join(OWN, 'companion.json'), { force: true });
   fs.rmSync(DESK, { recursive: true, force: true });
@@ -223,7 +223,7 @@ test('a request during work goes into the running turn; where the engine takes n
   turns[0]!.end('Done.');
   await until(() => companion.state().phase === 'idle');
 
-  await call('start', { model: 'codex/', effort: 'low' });
+  await call('start', { model: 'local/', effort: 'low' });
   await say('one');
   await running(2);
   const two = await say('two', 'typed', 'two');
@@ -429,7 +429,7 @@ test('a turn that failed: said in plain words, kept for "carry on"', async () =>
 
 test('options: Kriya’s own lists, the engines that are signed in; the last choice, and when it is gone', async () => {
   let o = await options();
-  assert.deepEqual(o.models.map((m: any) => m.id), ['claude/', 'claude/sonnet', 'codex/']);
+  assert.deepEqual(o.models.map((m: any) => m.id), ['claude/', 'claude/sonnet', 'local/']);
   assert.deepEqual([o.last, o.session, o.desktop.ready], [null, null, true]);
   await begin();
   o = await options();
@@ -450,6 +450,29 @@ test('options: Kriya’s own lists, the engines that are signed in; the last cho
   assert.match((await options()).desktop.why, /Desktop control \(Beta\) is off/i);
 });
 
+test('only engines whose commands Kriya checks first: Codex and Antigravity are refused though the page asks, and a saved one waits', async () => {
+  for (const m of ['codex/', 'agy/']) {
+    const r = await call('start', { model: m, effort: 'low' });
+    assert.deepEqual([r.status, r.code, r.error], [409, 'model_gone', 'This model is no longer offered. Choose another one.'], m);
+  }
+  assert.equal(rec(), undefined);
+  // Saved while such an engine was still offered: nothing runs on it, and nothing starts by itself.
+  await begin();
+  await say('a job');
+  await running(1);
+  await call('stop');
+  store.update(() => (rec().harness = 'codex'));
+  companion._test.saved().choice = { model: 'codex/', label: 'Codex', effort: 'low' };
+  const o = await options();
+  assert.deepEqual([o.last.available, o.last.why], [false, 'This model is no longer offered. Choose another one.']);
+  assert.equal(companion.state().phase, 'notready');
+  assert.deepEqual([(await say('go')).code, (await call('carry-on')).code, turns.length], ['model_gone', 'model_gone', 1]);
+  await begin();
+  await say('go');
+  await running(2);
+  turns[1]!.end('Done.');
+});
+
 test('another model goes on in the same conversation; another engine starts a new one with a recap', async () => {
   await begin();
   await say('Make a budget');
@@ -458,7 +481,7 @@ test('another model goes on in the same conversation; another engine starts a ne
   await until(() => companion.state().phase === 'idle');
   await call('start', { model: 'claude/', effort: 'high' });
   assert.equal(resets, 0);
-  const r = await call('start', { model: 'codex/', effort: 'low' });
+  const r = await call('start', { model: 'local/', effort: 'low' });
   assert.deepEqual([resets, r.state.fresh, r.sessionId], [1, true, rec().id]);
   await say('add the rent');
   await running(2);
@@ -594,12 +617,35 @@ test('a delete command: held until the user clicks, by voice never; then exactly
   await running(2);
   await assert.rejects(check('rm /home/x/new.xlsx'), /needs the user's click/, 'another file');
   canvas.cancelApprovals([companion.state().ask!.id]);
+  for (const other of ['rm /home/x/old.xlsx /home/x/new.xlsx', 'rm -rf /home/x/old.xlsx /home/x', 'rm /home/x/old.xlsx; rm /home/x/new.xlsx', 'rm  /home/x/old.xlsx']) {
+    await assert.rejects(check(other), /needs the user's click/, `changed after the click: ${other}`);
+    canvas.cancelApprovals([companion.state().ask!.id]);
+  }
   await assert.rejects(check(cmd, '/home/y'), /needs the user's click/, 'the same words elsewhere');
   canvas.cancelApprovals([companion.state().ask!.id]);
   assert.equal((await check(cmd)).ok, true);
   await assert.rejects(check(cmd), /needs the user's click/, 'once');
   await call('stop');
   await assert.rejects(check(cmd), /No request is running/, 'after Stop nothing is asked, and nothing deleted');
+});
+
+test('Stop, close and restart cancel a delete question: the command stays refused, a late click too', async () => {
+  await begin();
+  for (const [name, end] of [['stop', () => call('stop')], ['close', () => call('close', { work: 'stop' })], ['close, finish', () => call('close', { work: 'finish' })], ['restart', restart]] as [string, () => Promise<unknown>][]) {
+    const n = turns.length;
+    await say(`tidy ${n}`);
+    await running(n + 1);
+    await assert.rejects(check('rm /home/x/a'), /click/);
+    const id = companion.state().ask!.id;
+    turns[n]!.end('Asked.');
+    await until(() => !companion._test.saved().current);
+    await end();
+    assert.equal(canvas.getApproval(id).status, 'cancelled', name);
+    assert.equal((await call('answer', { id, yes: true, via: 'click' })).code, 'stale', name);
+    await assert.rejects(check('rm /home/x/a'), /No request is running/, name);
+    assert.ok(companion.state().waiting.some((w) => w.text === `tidy ${n}` && w.held), name);
+    for (const w of companion.state().waiting) await call('remove', { id: w.id });
+  }
 });
 
 test('a no holds; an approval the worker asked for itself covers that one path; nobody else has this check', async () => {
@@ -648,7 +694,7 @@ test('Stop, close and a new session cancel the open question: it was not approve
     ['stop', () => call('stop')],
     ['close, finish', () => call('close', { work: 'finish' })],
     ['close, stop', () => call('close', { work: 'stop' })],
-    ['another engine', () => call('start', { model: 'codex/', effort: 'low' })],
+    ['another engine', () => call('start', { model: 'local/', effort: 'low' })],
   ];
   for (const [name, end] of ends) {
     const n = turns.length;

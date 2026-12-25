@@ -15,7 +15,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const MODELS = [
   { id: 'claude/sonnet', label: 'Sonnet', engine: 'claude', engineLabel: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'claude/opus', label: 'Opus', engine: 'claude', engineLabel: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { id: 'codex/', label: 'Codex’s own default', engine: 'codex', engineLabel: 'Codex', efforts: ['low', 'medium', 'high'] },
+  { id: 'local/qwen', label: 'Qwen', engine: 'local', engineLabel: 'Local model', efforts: ['low', 'medium', 'high'] },
 ];
 const SPOKEN_YES = /^(kriya )?(approve|yes approve|yes send it)( please)?$/i;
 
