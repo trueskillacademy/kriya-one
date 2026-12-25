@@ -180,7 +180,7 @@ let deps: { exec?: typeof runProgram; start?: typeof startOpener; fileMs?: numbe
 
 /** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
 const lastUserAt = (companion = true) => {
-  const m = store.chatMessages(400).findLast((x) => x.role === 'user' && x.meta?.kind !== 'canvas' && !x.meta?.fromPage && (!x.meta?.companion || (companion && !(x.meta.companion as { notRequest?: boolean }).notRequest)));
+  const m = store.chatMessages(400).findLast((x) => x.role === 'user' && x.meta?.kind !== 'canvas' && !x.meta?.fromPage && !x.meta?.universe && (!x.meta?.companion || (companion && !(x.meta.companion as { notRequest?: boolean }).notRequest)));
   return m ? Date.parse(m.ts) : 0;
 };
 

@@ -4,6 +4,8 @@ import { AUTOMATION_VERBS } from './automationverbs.ts';
 import { PackError } from './coachpacks.ts';
 import { COACH_VERBS } from './coachverbs.ts';
 import * as companion from './companion.ts';
+import * as universe from './universe.ts';
+import { UniverseError } from './universebridge.ts';
 import { MAIL_VERBS } from './mailbox.ts';
 import { PHONE_VERBS } from './phonelink.ts';
 import { PHONE_ACTION_VERBS } from './phoneaction.ts';
@@ -1095,6 +1097,44 @@ export const VERBS: Record<string, Verb> = {
     roles: workerOnly,
     run: (a, c) => workers.finish(c.workerId!, a),
   },
+  // ---- Kriya Universe (universe.ts): only for its own workers (allowed()).
+  app_work: {
+    description: 'Hand parts of the request to app workers. Parts in one call run at the same time; the answer has every result. Call it again for parts that need these results.',
+    input: {
+      name: z.string().min(1).max(80).describe('2 to 5 words for the whole request, on the Undo button'),
+      facts: z.string().max(6000).optional().describe('What every part must agree on: numbers, names, the message, the order'),
+      parts: z.array(z.object({ app: z.string().max(20).describe('The app’s id'), task: z.string().min(1).max(4000).describe('What the person should get, in plain words'), file: z.string().max(1000).optional().describe('A file to open in it, by name or path') })).min(1).max(6),
+    },
+    roles: [],
+    timeoutMs: universe.WORK_MS,
+    run: (a, c) => universe.appWork(a, c.workerId),
+  },
+  app_show: {
+    description: 'Bring an app to the screen.',
+    input: { app: z.string().max(20), tab: z.string().max(200).optional().describe('Canvas or Workers: the item or worker, by name or id') },
+    roles: [],
+    run: (a, c) => universe.appShow(a, c.workerId),
+  },
+  open: {
+    description: 'Open your app, or a file in it. Gives the app’s guide (once), a short summary and rev.',
+    input: { file: z.string().max(1000).optional() },
+    roles: [],
+    run: (a, c) => universe.appCall('open', a, c.workerId),
+  },
+  look: {
+    description: 'Read a part of what is open; the guide says what `what` can be. Short unless you give max.',
+    input: { what: z.string().max(500).optional(), max: z.number().int().min(200).max(12_000).optional().describe('Characters') },
+    roles: [],
+    readOnly: true,
+    run: (a, c) => universe.appCall('look', a, c.workerId),
+  },
+  do: {
+    description: 'Many changes at once, all or none, as one undo step. The guide has the commands.',
+    input: { rev: z.number().int().describe('The newest rev you were given'), label: z.string().min(1).max(80).describe('2 to 5 plain words the person sees'), commands: z.array(z.record(z.string(), z.unknown())).min(1).max(2000) },
+    roles: [],
+    timeoutMs: universe.ASK_MS + 60_000,
+    run: (a, c) => universe.appCall('do', a, c.workerId),
+  },
 };
 
 export class VerbError extends Error {
@@ -1125,8 +1165,14 @@ function isSlimWorker(caller?: Caller): boolean {
 }
 
 /** The role's verbs; the standing Companion worker (by the server's record) may also ask for an approval, and has nobody to report to. */
+const UNIVERSE_VERBS: Record<string, 'kriya' | 'app'> = { app_work: 'kriya', app_show: 'kriya', open: 'app', look: 'app', do: 'app' };
+const universeKind = (workerId: string | null) => {
+  const k = universe.deskWorker(workerId);
+  return k === 'kriya' ? 'kriya' : k ? 'app' : null;
+};
 const allowed = (name: string, v: Verb, caller?: Pick<Caller, 'role' | 'workerId'>) =>
-  caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
+  // Kriya Universe's own workers get their few calls and nothing else; nobody else gets those (universe.ts checks again).
+  UNIVERSE_VERBS[name] ? caller?.role === 'worker' && UNIVERSE_VERBS[name] === universeKind(caller.workerId) : caller?.role === 'worker' && universeKind(caller.workerId) ? false : caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
 
 /** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
@@ -1203,7 +1249,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
     if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
     if (e instanceof vscode.VsCodeError || e instanceof PackError) throw new VerbError(e.message, e.status);
-    if (e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
+    if (e instanceof UniverseError || e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
     throw e;
   } finally {
     if (timer) clearTimeout(timer);

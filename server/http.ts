@@ -6,7 +6,7 @@ import { aboutView } from './about.ts';
 import * as memlog from './memlog.ts';
 import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
-import { brandRoute, renderCoach, renderCompanion, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
+import { brandRoute, renderCoach, renderCompanion, renderUniverse, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
 import * as help from './help.ts';
 import * as one from './one.ts';
@@ -31,6 +31,8 @@ import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as universe from './universe.ts';
+import { NAME as UNIVERSE_NAME } from './universeapps.ts';
 import { allowedFile, saveUpload, UploadError, withFiles } from './files.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -326,7 +328,7 @@ async function uiState() {
     watchdog: watchdog.watchdogView(),
     downloads: downloads.snapshot(),
     mode: config.mode,
-    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: modelChoices(), companion: one.isOne() && companion.isOn(), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
+    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: modelChoices(), companion: one.isOne() && companion.isOn(), universe: one.isOne() && universe.isOn() ? { name: UNIVERSE_NAME } : null, ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
   };
 }
 
@@ -475,6 +477,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Kriya One, Companion (companion.ts): its window's calls, the signed-in panel's only; its WebSocket is in attachUpgrades.
   if (side === 'panel' && !entered && one.isOne() && (await companion.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
 
+  // Kriya One, Kriya Universe (universe.ts): the same for its page.
+  if (side === 'panel' && !entered && one.isOne() && (await universe.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
+
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
 
@@ -604,11 +609,19 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const page = panelAuth.panelPage(req, html);
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
+  // Kriya Universe (web/universe/, universe.ts): the same, off until it is turned on.
+  if (p === '/universe' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
+    if (!universe.isOn()) throw new HttpError(404, `${UNIVERSE_NAME} (Beta) is off. Turn it on in Settings.`);
+    const page = panelAuth.panelPage(req, renderUniverse(UNIVERSE_NAME, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null })));
+    return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
+  }
   if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP + panelAuth.frameAncestors() }).end(renderKit());
   if (p.startsWith('/ui/')) {
     const f = inside(paths.web, p.slice(4));
     if (!f) throw new HttpError(404, 'not found');
     // The bundled pdf.js (web/pdfview/pdfjs-<version>/) never changes under its versioned path.
+    // An app of Kriya Universe runs in this page only: cut off from the panel, however it is opened (docs/PROMPT-INJECTION.md).
+    if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', canvasOrigin.SANDBOX_CSP);
     return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
   }
   if (p === '/vendor/marked.js') return sendFile(req, res, path.join(REPO, 'node_modules', 'marked', 'lib', 'marked.esm.js'));
@@ -1161,6 +1174,7 @@ export function attachUpgrades(server: http.Server) {
       // Kriya (/coach): the signed-in panel's own cookie and panel token, no pairing.
       if (one.isOne() && coach.upgrade(req, socket, head, canvasOrigin.cookieAllowed(req) && authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       if (one.isOne() && companion.upgrade(req, socket, head, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')) })) return;
+      if (one.isOne() && universe.upgrade(req, socket, head, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')) })) return;
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: the developer terminal (devterm.ts), the owner's own panel only (cookie, panel token, its Origin).
       if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;

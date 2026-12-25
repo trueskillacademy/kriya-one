@@ -55,7 +55,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
  * report over: the master gets no "worker finished / stalled" item for that worker.
  */
-export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void> } = { end: [] };
+export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void> } = { end: [] };
 const claimed = (w: Worker, how: 'finished' | 'stalled', detail: string) => workerHooks.end.some((h) => h(w, how, detail));
 
 const TERMINAL: Worker['status'][] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -140,6 +140,7 @@ export function workerView(w: Worker, redact: (s: string) => string = knownRedac
     taskLine: taskLine(w.task),
     approach: w.approach,
     verification: w.verification,
+    ...(w.universe ? { universe: w.universe } : {}),
     ...(w.kind ? { kind: w.kind } : {}),
     // LRN1: the notes from earlier workers put into its brief.
     learnings: w.learnings ?? [],
@@ -240,7 +241,7 @@ export const workersView = () => {
   const redact = knownRedactor();
   // The standing Companion worker stays in the list however many came after it.
   const last = store.state.workers.slice(-50);
-  return [...store.state.workers.filter((w) => w.companion && !last.includes(w)), ...last].reverse().map((w) => workerView(w, redact));
+  return [...store.state.workers.filter((w) => (w.companion || w.universe) && !last.includes(w)), ...last].reverse().map((w) => workerView(w, redact));
 };
 const publish = () => bus.publish({ type: 'workers', workers: workersView() });
 
@@ -627,7 +628,7 @@ async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
   // MC1: a Meeting Coach worker is driven by coach.ts (its turns are the Mac's pushes), not by briefs and nudges.
   // Nor is the Companion worker (companion.ts).
-  if (store.state.workers.find((w) => w.id === id && (w.coach || w.companion))) return;
+  if (store.state.workers.find((w) => w.id === id && (w.coach || w.companion || w.universe))) return;
   pumping.add(id);
   try {
     const ix = indexing.get(id);
@@ -893,6 +894,7 @@ export function awaitAnswer(id: string) {
 
 export function messageWorker(idOrName: string, text: string, from = 'master') {
   const w = getWorker(idOrName);
+  if (w.universe) throw new WorkerError('The workers of Kriya Universe take work only from its own window');
   if (w.companion) throw new WorkerError('Companion takes requests only from the user, in its own window');
   if (w.status === 'stopped') throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
   awaitingAnswer.delete(w.id);
@@ -917,6 +919,7 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
 
 export async function stopWorker(idOrName: string) {
   const w = getWorker(idOrName);
+  if (w.universe && workerHooks.universeStop) return await workerHooks.universeStop(), { ok: true };
   if (w.companion && workerHooks.companionStop) return await workerHooks.companionStop(), { ok: true };
   startupRetried.delete(w.id);
   store.update(() => (w.limitWait = null));
@@ -938,7 +941,7 @@ export function workerForSession(name: string) {
 /** After a server restart: pick up turns in flight and messages waiting. */
 export function resumeWorkers() {
   for (const w of store.state.workers) {
-    if (w.coach || w.companion) continue; // MC1: coach.ts ends them at start-up; companion.ts restore()
+    if (w.coach || w.companion || w.universe) continue; // MC1: coach.ts ends them at start-up; companion.ts restore()
     if (TERMINAL.includes(w.status) && !w.pending.length) continue;
     if (w.status === 'stopped') continue;
     if (w.limitWait) {

@@ -41,6 +41,7 @@ import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as universe from './universe.ts';
 import * as oneHosts from './onehosts.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -128,6 +129,8 @@ for (const t of one.takeNotices()) store.postChat('event', t, { kind: 'notice' }
 if (one.isOne()) coach.endStaleSessions();
 // Companion: what ran when the last server ended waits for "carry on" (companion.ts restore).
 if (one.isOne()) companion.restore();
+// Kriya Universe: its workers of the last server are ended (universe.ts restore).
+if (one.isOne()) universe.restore();
 // 0.4.14 (responsiveness, docs/RESPONSIVE.md) & L8 (cross-OS diagnostics): configure process.report cleanly across
 // Linux, macOS, and Windows (writes to <instDir>/logs/ via process.report.writeReport(); SIGUSR2 enabled only off Windows).
 lag.setJobsProbe(jobs.running);

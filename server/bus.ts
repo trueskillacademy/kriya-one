@@ -38,6 +38,8 @@ export type UpaEvent =
   | { type: 'desktop'; driving: boolean; op?: string }
   // Companion (Beta) was turned on or off (companion.ts): its menu and tray entries come and go.
   | { type: 'companion'; on: boolean }
+  // Kriya Universe (Beta) was turned on or off (universe.ts): the same; `name` is its visible name.
+  | { type: 'universe'; on: boolean; name: string }
   // NAT-PROG1: live download progress for engines, CLI tools, voice models/runtime, and VS Code (server/downloads.ts).
   | { type: 'downloads'; items: unknown[] };
 

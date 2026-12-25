@@ -477,6 +477,26 @@ export function renderCompanion(b: Brand = loadBrand()): string | null {
   return fillTemplate('companion/index.html', values);
 }
 
+/** web/universe/index.html, Kriya Universe (/universe, http.ts): the same values; `meta`: where the canvas origin is. */
+export function renderUniverse(name: string, meta: string, b: Brand = loadBrand()): string {
+  const href = (n: string | null) => assetUrl(b, n);
+  const values: Values = {
+    title: { v: `${name} · ${withInstance(b.name === 'Kriya' || b.name === 'Kriya One' ? 'Kriya One' : `${b.name} · Kriya One`)}` },
+    themeColorLight: { v: b.themeColor.light },
+    themeColorDark: { v: b.themeColor.dark },
+    favicon: { v: href(b.favicon) },
+    fontsLink: { v: fontsLink(b.fontsCss), raw: true },
+    tokensHref: { v: href(b.tokens) },
+    kitHref: { v: href(b.kitCss) },
+    accentHref: { v: href(b.accentCss) },
+    savedTheme: savedTheme(),
+    universe: { v: name },
+    brandName: { v: b.name },
+    canvasMeta: { v: meta, raw: true },
+  };
+  return fillTemplate('universe/index.html', values);
+}
+
 /** web/kit/gallery.html: the kit's building blocks (web/kit/kit.js), wearing the brand; /kit, signed in (http.ts). */
 export function renderKit(b: Brand = loadBrand()): string {
   const href = (n: string | null) => assetUrl(b, n);

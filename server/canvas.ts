@@ -624,7 +624,7 @@ export function versionDir(id: string, n: number) {
 /** The most items one list approval shows (vocab_suggest's words). */
 export const MAX_LIST = 200;
 
-export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[]; list?: Approval['list']; companion?: boolean }) {
+export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[]; list?: Approval['list']; companion?: boolean; universe?: boolean }) {
   const item = a.item_id ? getItem(a.item_id) : null;
   const approval: Approval = {
     id: newId('a'),
@@ -640,6 +640,7 @@ export function requestApproval(a: { title: string; details?: string; item_id?: 
     ...(a.desk ? { desk: a.desk } : {}),
     ...(a.outward ? { outward: a.outward } : {}),
     ...(a.companion ? { companion: true } : {}),
+    ...(a.universe ? { universe: true } : {}),
     ...(a.warnings?.length ? { warnings: a.warnings } : {}),
     ...(a.list?.length ? { list: a.list.slice(0, MAX_LIST) } : {}),
   };
@@ -699,6 +700,8 @@ function checkUnticked(a: Approval, raw: unknown): number[] {
 
 /** companion.ts: told when a question of the Companion worker's is decided (the assistant isn't). */
 export const companionHook: { decided: ((a: Approval) => void) | null } = { decided: null };
+/** universe.ts: the same for a question of an app of Kriya Universe. */
+export const universeHook: { decided: ((a: Approval) => void) | null } = { decided: null };
 
 export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via'], unticked?: unknown) {
   const a = getApproval(id);
@@ -706,6 +709,7 @@ export function decide(id: string, decision: 'approve' | 'changes', comment: str
   // A question of Companion's is approved by voice only in its own window (companion.ts answer: the exact words, said after
   // the question appeared) and only for sending; the main panel's looser words and the assistant can't.
   if (a.companion && decision === 'approve' && (spoken || via) && (via !== 'companion' || !voiceAllowed(a))) throw new CanvasError('this one needs a click on its card');
+  if (a.universe && decision === 'approve' && (spoken || via) && (via !== 'universe' || !voiceAllowed(a))) throw new CanvasError('this one needs a click on its card');
   const left = decision === 'approve' ? checkUnticked(a, unticked) : [];
   store.update(() => {
     a.status = decision === 'approve' ? 'approved' : 'changes';
@@ -717,6 +721,7 @@ export function decide(id: string, decision: 'approve' | 'changes', comment: str
   if (a.chatId) store.updateChat(a.chatId, { meta: { kind: 'approval', approval: a } });
   bus.publish({ type: 'approval', approval: a });
   publishCanvas();
+  if (a.universe && universeHook.decided) return universeHook.decided(a), a;
   if (a.companion && companionHook.decided) return companionHook.decided(a), a;
   const item = a.itemId ? store.state.canvas.items.find((i) => i.id === a.itemId) : null;
   const what = item ? ` for canvas item ${item.id} "${item.title}" v${a.version}` : '';

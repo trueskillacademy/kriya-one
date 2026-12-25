@@ -36,6 +36,8 @@ export interface HarnessSession {
   interrupt(): Promise<void>;
   /** Hand a message to the turn that is running (Claude Code only). False, or no such method: it waits for the next turn. */
   steer?(text: string): Promise<boolean>;
+  /** Start the program ahead of its first turn (Claude Code only; never at the same time as runTurn). */
+  warm?(spec: SessionSpec): Promise<void>;
   /** A fresh conversation next turn (compaction carries a summary). */
   reset(): Promise<void>;
   kill(): Promise<void>;

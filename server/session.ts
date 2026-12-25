@@ -58,6 +58,8 @@ export interface SessionSpec {
   // Companion's own session (companion.ts): every shell command is checked first (deleting needs the user's click), and
   // a turn stopped while it starts sends nothing any more. Absent for every other session: nothing changes there.
   companion?: boolean;
+  // Kriya Universe (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
+  quick?: boolean;
 }
 
 export interface StatusFile {
@@ -683,8 +685,12 @@ export class Session {
         sent = true;
         await pasteAndSubmit(this.tmuxName, prompt);
         this.open = !this.cancelled;
-        await sleep(1500);
-        if (promptStillPending(await capturePane(this.tmuxName, 60))) await sendKeys(this.tmuxName, 'Enter');
+        const enterAgain = async () => {
+          await sleep(1500);
+          if (this.busy && !this.cancelled && promptStillPending(await capturePane(this.tmuxName, 60))) await sendKeys(this.tmuxName, 'Enter');
+        };
+        if (spec.quick) void enterAgain().catch(() => {});
+        else await enterAgain();
       }
 
       const parser = new TranscriptParser();
@@ -744,11 +750,11 @@ export class Session {
           await sendKeys(this.tmuxName, 'Escape').catch(() => {});
           break;
         }
-        await sleep(400);
+        await sleep(spec.quick ? 120 : 400);
       }
       this.open = false;
       // Let the transcript and status line catch up.
-      await sleep(600);
+      await sleep(spec.quick ? 150 : 600);
       for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
       if (stop?.session_id && stop.session_id !== rec.sessionId) store.update(() => (rec.sessionId = stop!.session_id!));
       const text = (stop?.last_assistant_message ?? parser.lastText ?? '').trim();
@@ -799,6 +805,16 @@ export class Session {
     const left = this.owed.filter((t) => inTurn.replace(/\s+/g, ' ').trim() !== t && own.replace(/\s+/g, ' ').trim() !== t);
     if (own && left.length < this.owed.length) this.stopAfter = Date.parse(ev.timestamp) || Date.now();
     this.owed = left;
+  }
+
+  /** Kriya Universe: the program is up and waits for its first message, so that a turn starts without that wait. */
+  async warm(spec: SessionSpec): Promise<void> {
+    for (let i = 0; this.busy && i < 40; i++) await sleep(50); // a turn that was ended is still putting its things away
+    if (this.busy) return;
+    this.cancelled = false;
+    if (linksEnded(this.record)) await killSession(this.tmuxName);
+    await this.ensure(spec);
+    await this.waitReady(30_000);
   }
 
   /** Stop the turn in progress (Esc in the TUI). */

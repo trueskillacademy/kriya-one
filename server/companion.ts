@@ -114,7 +114,7 @@ const TOOLS = ['desktop', 'web-browser', 'file-search'];
  */
 const ENGINES = ['claude', 'local'];
 const NOT_OFFERED = 'This model is no longer offered. Choose another one.';
-const offers = (harness: string) => ENGINES.includes(harness);
+export const offers = (harness: string) => ENGINES.includes(harness);
 const TEXT_MAX = 4000;
 const TURN_MS = 4 * 60 * 60_000;
 /** How long after the last window went without a word its engine is put to sleep. */
@@ -199,7 +199,7 @@ function spec(): SessionSpec {
 
 // ---------------------------------------------------------------- the models
 
-const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
+export const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
   e && !offers(e.id) ? NOT_OFFERED : !e ? 'This engine is not on this computer any more.'
     : !e.available ? e.why || `${e.label} is not installed here.`
       : e.signedIn === true ? null
@@ -207,27 +207,21 @@ const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
           : `${e.label} is not signed in. Sign it in under Settings → AI engines.`;
 
 /** Kriya's own lists (engineregistry.ts), the engines that are signed in. */
-const offered = (l: engineRegistry.EngineRecord[]) =>
+export const offered = (l: engineRegistry.EngineRecord[]) =>
   l.filter((e) => !engineWhy(e)).flatMap((e) => e.models.map((m) => ({ id: `${e.id}/${m.id}`, label: m.label, engine: e.id as string, engineLabel: e.label, efforts: e.efforts })));
 
 async function options() {
   const [l] = await Promise.all([deps.engines(3000), desktop.listed()]);
-  const models = offered(l);
-  const c = f.choice;
-  const there = c && models.find((m) => m.id === c.model);
-  const why = !c || there ? null : !l.length ? 'Kriya is still checking which models are here.' : engineWhy(l.find((e) => e.id === c.model.split('/')[0])) ?? NOT_OFFERED;
   const no = desktop.whyNot();
   return {
-    models,
-    checking: !l.length,
-    last: c ? { ...c, ...(there ? { label: there.label } : {}), available: !!there, ...(why ? { why } : {}) } : null,
+    ...choices(l, f.choice),
     desktop: { ready: !no, ...(no ? { why: `${no[0]!.toUpperCase()}${no.slice(1)}.`.replace(/\.\.$/, '.') } : {}) },
     session: worker() ? { id: f.workerId!, phase: phase() } : null,
   };
 }
 
-async function start(b: any) {
-  const l = await deps.engines(20_000);
+/** The model and effort chosen in a start step (Companion's and Kriya Universe's), checked against what is here. */
+export function chosen(b: any, l: engineRegistry.EngineRecord[]) {
   const id = String(b?.model ?? '');
   const m = offered(l).find((x) => x.id === id);
   if (!m) {
@@ -242,6 +236,19 @@ async function start(b: any) {
   const picked = id.slice(harness.length + 1);
   const model = picked || (harness === 'claude' ? defaultClaudeModel() : '');
   const service = harness === 'local' ? oneServices.anthropicLlms().find((s) => s.model === model || (s.models ?? []).includes(model))?.id ?? '' : '';
+  return { id, label: m.label, effort, harness, model, service };
+}
+
+/** The models of the start step, and the last choice as it is now. */
+export function choices(l: engineRegistry.EngineRecord[], c: Saved['choice']) {
+  const models = offered(l);
+  const there = c && models.find((m) => m.id === c.model);
+  const why = !c || there ? null : !l.length ? 'Kriya is still checking which models are here.' : engineWhy(l.find((e) => e.id === c.model.split('/')[0])) ?? NOT_OFFERED;
+  return { models, checking: !l.length, last: c ? { ...c, ...(there ? { label: there.label } : {}), available: !!there, ...(why ? { why } : {}) } : null };
+}
+
+async function start(b: any) {
+  const { id, label, effort, harness, model, service } = chosen(b, await deps.engines(20_000));
   let w = worker();
   if (w && (w.harness ?? 'claude') !== harness) {
     // Another engine can't read this one's conversation: a new one, with what was said lately.
@@ -271,7 +278,7 @@ async function start(b: any) {
     forgetSession(w!.id);
   }
   fs.mkdirSync(w!.folder, { recursive: true });
-  f.choice = { model: id, label: m.label, effort };
+  f.choice = { model: id, label, effort };
   closing = false;
   if (w!.status === 'stopped') setStatus('idle');
   publishWorkers();
@@ -491,7 +498,7 @@ function step(w: Worker, ev: TranscriptEvent) {
 // ---------------------------------------------------------------- stop, pause, carry on
 
 /** The engine's program and every command it started, now. */
-async function endProgram(s: HarnessSession) {
+export async function endProgram(s: HarnessSession) {
   try {
     await killBelow((await paneInfo(s.tmuxName))?.pid);
   } catch {
