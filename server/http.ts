@@ -6,7 +6,7 @@ import { aboutView } from './about.ts';
 import * as memlog from './memlog.ts';
 import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
-import { brandRoute, renderCoach, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
+import { brandRoute, renderCoach, renderCompanion, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
 import * as help from './help.ts';
 import * as one from './one.ts';
@@ -30,6 +30,7 @@ import { refreshVocab, vocabTerms } from './vocab.ts';
 import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
 import * as coach from './coach.ts';
+import * as companion from './companion.ts';
 import { allowedFile, saveUpload, UploadError, withFiles } from './files.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -325,7 +326,7 @@ async function uiState() {
     watchdog: watchdog.watchdogView(),
     downloads: downloads.snapshot(),
     mode: config.mode,
-    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: modelChoices(), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
+    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: modelChoices(), companion: one.isOne() && companion.isOn(), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
   };
 }
 
@@ -471,6 +472,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Kriya One, Meeting Coach (coach.ts): a Mac pairs with a code (no cookie); its WebSocket is in attachUpgrades.
   if (side === 'panel' && !entered && one.isOne() && (await coach.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
 
+  // Kriya One, Companion (companion.ts): its window's calls, the signed-in panel's only; its WebSocket is in attachUpgrades.
+  if (side === 'panel' && !entered && one.isOne() && (await companion.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
+
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
 
@@ -591,6 +595,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // (its panel token opens the coach WebSocket as "This computer", coach.ts), the owner's own panel only.
   if (p === '/coach' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
     const page = panelAuth.panelPage(req, renderCoach());
+    return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
+  }
+  // Companion's window (web/companion/, companion.ts), as the Meeting Coach's; not there while the setting is off.
+  if (p === '/companion' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
+    const html = companion.isOn() ? renderCompanion() : null;
+    if (!html) throw new HttpError(404, 'Companion (Beta) is off. Turn it on in Settings.');
+    const page = panelAuth.panelPage(req, html);
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
   if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP + panelAuth.frameAncestors() }).end(renderKit());
@@ -1149,6 +1160,7 @@ export function attachUpgrades(server: http.Server) {
       // Kriya One: the Meeting Coach (/api/coach/ws): a paired Mac (its token), or NAT-MEETPACK1 the coach window inside
       // Kriya (/coach): the signed-in panel's own cookie and panel token, no pairing.
       if (one.isOne() && coach.upgrade(req, socket, head, canvasOrigin.cookieAllowed(req) && authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
+      if (one.isOne() && companion.upgrade(req, socket, head, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')) })) return;
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: the developer terminal (devterm.ts), the owner's own panel only (cookie, panel token, its Origin).
       if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;

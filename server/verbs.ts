@@ -3,6 +3,7 @@ import * as audioRender from './audiorender.ts';
 import { AUTOMATION_VERBS } from './automationverbs.ts';
 import { PackError } from './coachpacks.ts';
 import { COACH_VERBS } from './coachverbs.ts';
+import * as companion from './companion.ts';
 import { MAIL_VERBS } from './mailbox.ts';
 import { PHONE_VERBS } from './phonelink.ts';
 import { PHONE_ACTION_VERBS } from './phoneaction.ts';
@@ -373,7 +374,8 @@ export const VERBS: Record<string, Verb> = {
       recipients: z.array(z.string().max(200)).max(50).optional().describe('With action: every recipient (email address, login); a new one must be named here'),
     },
     roles: masterOnly,
-    run: (a, c) => canvas.requestApproval({ ...a, ...guard.approvalExtras(c.session, a) }),
+    // A worker gets here only when it is the one Companion worker (allowed()): its own narrow way (companion.ts).
+    run: (a, c) => (c.role === 'worker' ? companion.requestApproval(a, c) : canvas.requestApproval({ ...a, ...guard.approvalExtras(c.session, a) })),
   },
   decide_approval_by_voice: {
     description:
@@ -1114,12 +1116,16 @@ function isSlimWorker(caller?: Caller): boolean {
   return !!w && slimToolset(workers.workerToolset(w));
 }
 
+/** The role's verbs; the standing Companion worker (by the server's record) may also ask for an approval, and has nobody to report to. */
+const allowed = (name: string, v: Verb, caller?: Pick<Caller, 'role' | 'workerId'>) =>
+  caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
+
 /** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
   // The meeting app's coach only answers coach.ts: it has no verb (guard.ts gateVerb refuses them too).
   if (caller?.workerId && store.state.workers.find((w) => w.id === caller.workerId)?.coach) return [];
   const onlyEssentials = isSlimWorker(caller);
-  return Object.entries(VERBS).filter(([name, v]) => v.roles.includes(role) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
+  return Object.entries(VERBS).filter(([name, v]) => allowed(name, v, caller ?? { role, workerId: null }) && !v.cliOnly && (v.enabled?.() ?? true) && (!onlyEssentials || (ESSENTIALS as readonly string[]).includes(name)));
 };
 
 /**
@@ -1163,7 +1169,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   const v = VERBS[name];
   if (!v) throw new VerbError(`unknown verb ${name}`, 404);
   if (v.cliOnly && via === 'mcp') throw new VerbError(`unknown verb ${name}`, 404);
-  if (!v.roles.includes(caller.role) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
+  if (!allowed(name, v, caller) && !(via === 'rest' && v.forTools)) throw new VerbError(`${name} isn't available to a ${caller.role}`, 403);
   if (via === 'mcp' && isSlimWorker(caller) && !(ESSENTIALS as readonly string[]).includes(name)) throw new VerbError(`${name} isn't available in this worker's toolset (only ${ESSENTIALS.join(', ')})`, 403);
   try {
     guard.gateVerb(name, caller); // an untrusted worker only reads and reports
@@ -1189,7 +1195,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
     if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
     if (e instanceof vscode.VsCodeError || e instanceof PackError) throw new VerbError(e.message, e.status);
-    if (e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
+    if (e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
     throw e;
   } finally {
     if (timer) clearTimeout(timer);

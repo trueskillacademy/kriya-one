@@ -55,7 +55,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
  * report over: the master gets no "worker finished / stalled" item for that worker.
  */
-export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[] } = { end: [] };
+export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void> } = { end: [] };
 const claimed = (w: Worker, how: 'finished' | 'stalled', detail: string) => workerHooks.end.some((h) => h(w, how, detail));
 
 const TERMINAL: Worker['status'][] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -101,6 +101,9 @@ function session(w: Worker) {
 }
 
 const harnessOf = (w: Worker): HarnessName => w.harness ?? 'claude';
+
+/** The worker runs on another engine now (companion.ts): its session is made anew. */
+export const forgetSession = (id: string) => void sessions.delete(id);
 
 export function getWorker(idOrName: string): Worker {
   const w = store.state.workers.find((x) => x.id === idOrName) ?? store.state.workers.findLast((x) => x.name === idOrName);
@@ -235,7 +238,9 @@ function stepsNote(w: Worker): string | null {
 
 export const workersView = () => {
   const redact = knownRedactor();
-  return store.state.workers.slice(-50).reverse().map((w) => workerView(w, redact));
+  // The standing Companion worker stays in the list however many came after it.
+  const last = store.state.workers.slice(-50);
+  return [...store.state.workers.filter((w) => w.companion && !last.includes(w)), ...last].reverse().map((w) => workerView(w, redact));
 };
 const publish = () => bus.publish({ type: 'workers', workers: workersView() });
 
@@ -621,7 +626,8 @@ export function isStartupEmptyExit(
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
   // MC1: a Meeting Coach worker is driven by coach.ts (its turns are the Mac's pushes), not by briefs and nudges.
-  if (store.state.workers.find((w) => w.id === id)?.coach) return;
+  // Nor is the Companion worker (companion.ts).
+  if (store.state.workers.find((w) => w.id === id && (w.coach || w.companion))) return;
   pumping.add(id);
   try {
     const ix = indexing.get(id);
@@ -887,6 +893,7 @@ export function awaitAnswer(id: string) {
 
 export function messageWorker(idOrName: string, text: string, from = 'master') {
   const w = getWorker(idOrName);
+  if (w.companion) throw new WorkerError('Companion takes requests only from the user, in its own window');
   if (w.status === 'stopped') throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
   awaitingAnswer.delete(w.id);
   // NAT-SHELL1: its shell waits for this (`kriya ask`): it gets it there, now, not as a new prompt.
@@ -910,6 +917,7 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
 
 export async function stopWorker(idOrName: string) {
   const w = getWorker(idOrName);
+  if (w.companion && workerHooks.companionStop) return await workerHooks.companionStop(), { ok: true };
   startupRetried.delete(w.id);
   store.update(() => (w.limitWait = null));
   armWake(w);
@@ -930,7 +938,7 @@ export function workerForSession(name: string) {
 /** After a server restart: pick up turns in flight and messages waiting. */
 export function resumeWorkers() {
   for (const w of store.state.workers) {
-    if (w.coach) continue; // MC1: coach.ts ends them at start-up
+    if (w.coach || w.companion) continue; // MC1: coach.ts ends them at start-up; companion.ts restore()
     if (TERMINAL.includes(w.status) && !w.pending.length) continue;
     if (w.status === 'stopped') continue;
     if (w.limitWait) {

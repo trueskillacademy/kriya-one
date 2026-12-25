@@ -102,6 +102,8 @@ export interface Approval {
   deskUsedAt?: string;
   // An outward action (guard.ts): what was approved, which outward_check compares with what the tool does.
   outward?: { action: string; target?: string; recipients?: string[] };
+  // Asked by the Companion worker (companion.ts): the decision goes to it, and voice may only approve sending.
+  companion?: boolean;
   // Warning lines on the card (guard.ts): asked soon after an untrusted read, a new recipient.
   warnings?: string[];
   // A list approved in one go (vocab_suggest's words): the card shows each with a tick box; the user may untick some.
@@ -187,6 +189,8 @@ export interface Worker {
   learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];
   // MC1: a Meeting Coach session's worker (coach.ts drives it, one turn per transcript push; never pumped here).
   coach?: boolean;
+  // The one standing Companion worker (companion.ts drives it; never pumped, nudged or resumed here).
+  companion?: boolean;
   // NAT-SHELL1 (0.5.4/0.5.5, toolset.ts): the toolset requested/effective ("shell-web" | legacy "shell" or custom list; absent = full),
   // whether its model saw images at spawn, and the plain-language "Tools the model got" line for its card.
   toolset?: 'full' | 'shell-web' | 'shell' | string[];

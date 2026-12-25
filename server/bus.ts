@@ -36,6 +36,8 @@ export type UpaEvent =
   | { type: 'publish' }
   // Desktop control (Beta): the assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
   | { type: 'desktop'; driving: boolean; op?: string }
+  // Companion (Beta) was turned on or off (companion.ts): its menu and tray entries come and go.
+  | { type: 'companion'; on: boolean }
   // NAT-PROG1: live download progress for engines, CLI tools, voice models/runtime, and VS Code (server/downloads.ts).
   | { type: 'downloads'; items: unknown[] };
 
