@@ -1,6 +1,7 @@
 // COMPANION1 · Companion's rules, without a page (test/companion.test.ts runs them in node): the start step and its
 // countdown, what a spoken sentence means, when the microphone may be open, and what the window shows for each state.
 // The window itself is companion.js; the server's side is server/companion.ts.
+import { setupBox } from './setup.js';
 
 // ---------------------------------------------------------------- the start step
 
@@ -266,10 +267,7 @@ export function view(s, l) {
   let work = s ? workView(s, l) : null;
   if (trouble && !work) work = trouble;
   else if (trouble) ear.acts = trouble.acts;
-  if (!work && l.desktopWhy && !l.away) {
-    work = { icon: 'laptop', title: 'To use your apps, turn on Desktop control', sub: l.desktopWhy, acts: [['desktop', 'Set it up', 'go'], ['desktop-later', 'Not now', '']] };
-    if (!l.heard && ear.ear === 'on' && !l.live && !l.note && !l.gotIt) ear.heard = 'I can talk with you and work on files.';
-  }
+  if (!work && !l.away) work = setupBox(l.desktop, { access: l.accessSettings });
   if (l.lost) work = { ...(work ?? {}), fine: 'No connection to Kriya. Trying again…' };
   return { ...ear, work };
 }

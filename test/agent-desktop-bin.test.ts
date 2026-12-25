@@ -323,7 +323,7 @@ test('only the computer Kriya runs on can be switched on; a joined one never', a
   const srvMod = await import('../server/agentdesktop.ts');
   srvMod._resetForTest();
   for (const id of ['joined-mac', 'this-computer', 'desk-pc']) {
-    await assert.rejects(srvMod.setDesktopBeta(id, true), (e: any) => e.status === 409 && /only works on the computer Kriya runs on/.test(e.message), id);
+    await assert.rejects(srvMod.setDesktopBeta(id, true), (e: any) => e.status === 409 && /works in the apps of the computer Kriya runs on, not on a joined one/.test(e.message), id);
     assert.equal(srvMod.isDesktopBetaOn(id), false);
     assert.equal((await srvMod.setDesktopBeta(id, false)).on, false, 'off is always allowed');
   }

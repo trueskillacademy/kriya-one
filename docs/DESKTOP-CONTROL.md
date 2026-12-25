@@ -24,14 +24,20 @@ In `KRIYA_MODE=one`, `desktop_link` does not go through the launchpad. It uses t
 Kriya Desktop pairs with Kriya One through Kriya One settings → Kriya Desktop: a one-time code, `server/onedesktop.ts`
 (kriya-desktop `docs/PAIRING.md`). Its health goes to Kriya One's `POST /api/desk-health` and shows in desktop_status.
 
-### Desktop control (Beta) in 0.5.9 (NAT-DESKCTL1)
+### Working in the user's apps: a part of Companion (Beta) in 0.5.9 (NAT-DESKCTL1)
 
-Settings → Devices → Machines includes **Desktop control (Beta)** (`web/one/cards/desktopbeta.js`,
-`server/agentdesktop.ts`, `tools/desktop/lib/agent-desktop-bin.mjs`):
+It has no switch of its own. It is set up in Companion's window (`web/companion/setup.js`) or on Companion's card in
+Settings → Devices → Machines (`web/one/cards/companionbeta.js`); behind both are `server/agentdesktop.ts` and
+`tools/desktop/lib/agent-desktop-bin.mjs`. Companion itself is on unless the user switched it off (`server/companion.ts`).
+
+- **States** (`desktopSetup()`): new, off (the user said no: Companion asks first, never by itself), downloading, failed,
+  missing, permission, ready, unsupported.
+- **Companion off** also ends a running step and switches this off (`withCompanion` in the record); on again brings back
+  only that. An upgrade with this on and Companion off keeps it working in the chat.
 
 - **Flag:** per-machine `"desktop.beta"` in `$UPA_HOME/.one/hosts/desktop-beta.json` (`0600`), **OFF** by default.
   Only `local` can be turned on; a switch-off during the download wins.
-  Only the signed-in user in Settings (panel cookie + `x-upa-panel` token, no Bearer token) may change it; assistants
+  Only the signed-in user in Settings or Companion's window (panel cookie + `x-upa-panel` token, no Bearer token) may change it; assistants
   and workers are refused with HTTP `403`.
 - **Binary:** pinned `agent-desktop` 1.4.1 (Apache-2.0, `github.com/vercel-labs/agent-desktop`) downloaded from its
   official GitHub release archive only when turned on, SHA-256 verified before unpacking, stored in

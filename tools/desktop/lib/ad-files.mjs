@@ -1,4 +1,4 @@
-// Opening a document on the computer Kriya runs on (Desktop control (Beta), desktop_open({file})): which files may be
+// Opening a document on the computer Kriya runs on (desktop_open({file})): which files may be
 // opened, with which program and how, and how a changed file is shown again without losing anybody's work. Used by the
 // server only (server/desktopdriver.ts gives the folders and starts the program); nothing here goes through a shell.
 //   - documents only, by their type and what is in them: never a program, script, app bundle, installer or shortcut, nor

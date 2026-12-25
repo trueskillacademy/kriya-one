@@ -8,7 +8,7 @@ import type { Browser, Page } from 'playwright-core';
 import { AGENT_DESKTOP_VERSION, agentDesktopAsset } from '../tools/desktop/lib/agent-desktop-bin.mjs';
 import { freePort, tmpDir } from './harness.ts';
 
-// NAT-DESKCTL1 (0.5.9, stream desktop-setup): end-to-end Settings → Devices → Machines → Desktop control (Beta)
+// End-to-end Settings → Devices → Machines → Companion (Beta), with the set-up of working in the user's apps (NAT-DESKCTL1)
 // browser + HTTP auth test. Verifies:
 // - desktop.beta is OFF by default; assistant/worker sessions (Bearer token or missing panel token) get 403
 // - Beta label, what it can do, what it will never do, OS setup steps (macOS/Windows/Linux)
@@ -106,7 +106,7 @@ async function snap(name: string) {
   await page.evaluate(() => {
     for (const b of document.querySelectorAll('.k-toast button')) (b as HTMLButtonElement).click();
   });
-  const card = page.locator('[data-desktop-beta]');
+  const card = page.locator('[data-companion-beta]');
   await card.scrollIntoViewIfNeeded();
   await setTheme('light');
   await card.screenshot({ path: path.join(dir, `${name}-light.png`) });
@@ -193,155 +193,110 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-describe('Settings → Devices → Machines → Desktop control (Beta)', { skip }, () => {
-  test('off by default; refused for assistant/worker sessions; Check again; wrong hash refused; installed -> Ready & Needs permission', { timeout: 120_000 }, async () => {
-    // 1. Off by default
-    const st0 = await api('/api/one/desktop-beta');
-    assert.equal(st0.status, 200);
-    assert.equal(st0.body.on, false);
-    assert.equal(st0.body.flag, 'desktop.beta');
-    assert.equal(st0.body.install.state, 'not_installed');
+describe('Settings → Devices → Machines → Companion (Beta)', { skip }, () => {
+  const card = () => page.locator('[data-companion-beta]');
+  const state = (want: string) => until(`the set-up is ${want}`, async () => (await card().getAttribute('data-companion-setup')) === want);
+  const press = (name: string) => card().locator(`button[name=${name}]`).click();
 
-    // 2. Assistant or worker session (Bearer token or missing panel token) is refused with 403
-    const asst = await fetch(`${BASE}/api/one/desktop-beta`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${MASTER}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ on: true }),
-    });
-    assert.equal(asst.status, 403);
-    const cookieOnly = await fetch(`${BASE}/api/one/desktop-beta`, {
-      method: 'POST',
-      headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ on: true }),
-    });
-    assert.equal(cookieOnly.status, 403);
-    const withBearer = await api('/api/one/desktop-beta', { on: true }, { authorization: `Bearer ${MASTER}` });
-    assert.equal(withBearer.status, 403);
+  test('one card, on by default, nothing downloaded; set up by a click: a wrong download refused, the permission, ready, taken back', { timeout: 120_000 }, async () => {
+    const st0 = (await api('/api/one/desktop-beta')).body;
+    assert.deepEqual([st0.on, st0.install.state, st0.setup.state], [false, 'not_installed', 'new']);
+    assert.equal((await api('/api/state')).body.config.companion, true);
+
+    // The assistant and its helpers (Bearer token), or a page without the panel's token, are refused.
+    for (const p of ['desktop-beta', 'companion']) {
+      const post = (headers: Record<string, string>) => fetch(`${BASE}/api/one/${p}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ on: true }) });
+      assert.equal((await post({ authorization: `Bearer ${MASTER}` })).status, 403, p);
+      assert.equal((await post({ cookie })).status, 403, p);
+      assert.equal((await api(`/api/one/${p}`, { on: true }, { authorization: `Bearer ${MASTER}` })).status, 403, p);
+    }
     assert.equal((await api('/api/one/desktop-beta')).body.on, false);
 
-    // 3. Open Settings → Devices → Machines
     await page.goto(`${BASE}/setup#settings/devices/machines`);
-    const card = page.locator('[data-desktop-beta]');
-    await card.waitFor();
-    const text = await card.innerText();
-    assert.match(text, /Desktop control/);
-    assert.match(text, /Beta/);
-    assert.match(text, /read the open window, click buttons, type text and open apps/);
-    assert.match(text, /never read or type passwords/i);
-    assert.match(text, /send, pay or delete anything without asking/i);
-    assert.match(text, /macOS \(Accessibility permission\)/);
-    assert.match(text, /Windows/);
-    assert.match(text, /Linux/);
+    await card().waitFor();
+    assert.equal(await card().count(), 1);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Desktop control/, 'no longer a thing of its own');
+    const text = await card().innerText();
+    assert.match(text, /sends, pays or deletes/);
+    assert.match(text, /never reads or types passwords/);
+    assert.match(text, /does not use your apps when you ask in the chat either/);
+    assert.equal(await card().locator('input[name=companion-beta]').isChecked(), true);
+    assert.equal(fs.existsSync(AD_DIR), false, 'nothing is downloaded by itself');
+    await snap('01-new');
 
-    const sw = card.locator('input[name=desktop-beta]');
-    assert.equal(await sw.isChecked(), false);
-    await snap('01-off');
-
-    // 4. Check again always shows a result even while off
-    await card.locator('button[name=desktop-beta-check]').click();
-    const resBox = card.locator('[data-desktop-beta-result]');
-    await resBox.waitFor();
-    assert.match(await resBox.innerText(), /Desktop control \(Beta\) is off/);
-
-    // 5. Turning on with wrong-hash download fails cleanly, keeps switch OFF, shows Retry download
     mockMode = 'bad-hash';
-    await sw.check();
-    await until('failed state shown', async () => (await card.getAttribute('data-desktop-beta-state')) === 'failed');
-    assert.equal(await sw.isChecked(), false);
-    assert.match(await card.locator('[data-desktop-beta-status]').innerText(), /SHA-256 checksum/);
-    assert.equal(await card.locator('button[name=desktop-beta-retry]').isVisible(), true);
+    await press('companion-setup');
+    await state('failed');
+    assert.match(await card().innerText(), /SHA-256 checksum/);
     await snap('02-failed');
 
-    // 6. Installed binary with Accessibility denied -> Needs permission state
     installStubBinary('denied');
-    await card.locator('button[name=desktop-beta-retry]').click();
-    await until('needs permission state', async () => (await card.getAttribute('data-desktop-beta')) === 'on');
-    assert.equal(await sw.isChecked(), true);
-    assert.match(await card.innerText(), /Needs permission/);
-    assert.match(await resBox.innerText(), /Accessibility permission is not granted yet/);
-    assert.doesNotMatch(await card.innerText(), /agent-desktop permissions|iTerm|Codex/, "the program's own advice is not shown");
+    await press('companion-setup');
+    await state('permission');
+    assert.doesNotMatch(await card().innerText(), /agent-desktop permissions|iTerm|Codex/, "the program's own advice is not shown");
     await snap('03-needs-permission');
 
-    // 6b. The same on a Mac: "node" is the entry that counts, with the path of this install's own node to copy
+    // The same on a Mac: "node" is the entry that counts, with the path of this install's own node to copy
     const node = '/Applications/Kriya One.app/Contents/Resources/node/bin/node';
-    const mac = async (route: import('playwright-core').Route) => {
+    await page.route('**/api/one/**', async (route) => {
       if (route.request().method() !== 'GET') return route.continue();
       const r = await route.fetch();
       const j = await r.json().catch(() => null);
-      if (!j?.desktopBeta) return route.fulfill({ response: r });
-      const db = j.desktopBeta;
-      const suggestion = 'Your Mac has not allowed it yet. Turn on “node” in System Settings → Privacy & Security → Accessibility (the steps are below), then press Check again. No restart is needed.';
-      await route.fulfill({ response: r, json: { ...j, desktopBeta: { ...db, platform: 'darwin', permission: { entry: 'node', path: node }, check: db.check && { ...db.check, suggestion } } } });
-    };
-    await page.route('**/api/one/**', mac);
+      if (!j?.desktopSetup) return route.fulfill({ response: r });
+      const why = 'Your Mac has not allowed it yet. Turn on “node” in System Settings → Privacy & Security → Accessibility (the steps are below), then press Check again. No restart is needed.';
+      await route.fulfill({ response: r, json: { ...j, desktopSetup: { ...j.desktopSetup, why, platform: 'darwin', permission: { entry: 'node', path: node } } } });
+    });
     await page.reload();
-    await card.waitFor();
-    const steps = card.locator('[data-os=darwin]');
+    const steps = card().locator('[data-os=darwin]');
     await until('the Mac steps', async () => /Turn on “node”/.test(await steps.innerText()));
     assert.match(await steps.innerText(), /Turning on “Kriya One” is not enough[^]*Shift \+ Command \+ G[^]*No restart is needed/);
-    assert.equal(await steps.locator('[data-desktop-beta-node]').innerText(), node);
+    assert.equal(await steps.locator('[data-node-path]').innerText(), node);
     assert.equal(await steps.getByRole('button', { name: 'Copy the path of node' }).isVisible(), true);
     await snap('06-mac');
     await page.setViewportSize({ width: 390, height: 844 });
     await snap('07-mac-phone');
-    assert.ok(await card.evaluate((c) => c.scrollWidth <= c.clientWidth + 1), 'the path wraps on a phone');
+    assert.ok(await card().evaluate((c) => c.scrollWidth <= c.clientWidth + 1), 'the path wraps on a phone');
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.reload();
-    await card.waitFor();
+    await card().waitFor();
 
-    // 7. Accessibility granted -> Check again shows Ready
     installStubBinary('granted');
-    await card.locator('button[name=desktop-beta-check]').click();
-    await until('ready state', async () => /Ready/.test(await card.innerText()));
-    assert.match(await resBox.innerText(), /Accessibility permission is granted/);
+    await press('companion-check');
+    await state('ready');
+    assert.equal((await api('/api/one/desktop-beta')).body.on, true);
     await snap('04-ready');
 
-    // 8. Phone-width layout check (390x844)
-    await page.setViewportSize({ width: 390, height: 844 });
-    await snap('05-ready-phone');
-    await page.setViewportSize({ width: 1280, height: 900 });
-
-    // 9. Turn off -> switch unchecks and flag persists OFF
-    await sw.uncheck();
-    await until('switched off', async () => (await card.getAttribute('data-desktop-beta')) === 'off');
+    await press('companion-no-apps');
+    await state('off');
     assert.equal((await api('/api/one/desktop-beta')).body.on, false);
+    assert.equal(await card().getAttribute('data-companion-beta'), 'on', 'Companion stays');
+    await press('companion-setup');
+    await state('ready');
   });
 
-  test('Companion (Beta) below it: off by default, only for the signed-in user, switched with the keyboard, told to the panel', { timeout: 60_000 }, async () => {
-    assert.deepEqual((await api('/api/one/companion')).body, { on: false });
-    assert.equal((await api('/api/one/companion', { on: true }, { 'x-upa-panel': '' })).status, 403);
-    assert.equal((await api('/api/one/companion', { on: true }, { authorization: `Bearer ${MASTER}` })).status, 403);
-    assert.equal((await api('/api/companion/options')).body.code, 'off');
-    assert.equal((await api('/api/state')).body.config.companion, false);
+  test('off and on: with the keyboard, told to the panel; off takes the apps along, on brings them back', { timeout: 60_000 }, async () => {
     const ctl = new AbortController();
     const events = await fetch(`${BASE}/api/events`, { headers: { cookie }, signal: ctl.signal });
     let heard = '';
     void (async () => { for await (const d of events.body as any) heard += Buffer.from(d).toString(); })().catch(() => {});
-    await page.goto(`${BASE}/setup#settings/devices/machines`);
-    await page.reload();
     const box = page.locator('input[name="companion-beta"]');
-    await box.waitFor();
-    assert.equal(await box.isChecked(), false);
+    await box.focus();
+    await page.keyboard.press('Space');
+    await page.locator('[data-companion-beta="off"]').waitFor();
+    await until('the change event', () => heard.includes('{"type":"companion","on":false}'));
+    assert.deepEqual((await api('/api/one/companion')).body, { on: false });
+    assert.equal((await api('/api/state')).body.config.companion, false);
+    assert.equal((await api('/api/companion/options')).body.code, 'off');
+    assert.equal((await api('/api/one/desktop-beta')).body.on, false, 'the chat does not use the apps either');
+    assert.equal((await api('/api/one/desktop-beta', { on: true })).status, 409, 'not set up while Companion is off');
+    assert.equal(await card().locator('[data-companion-apps]').count(), 0);
+    await snap('08-off');
     await box.focus();
     await page.keyboard.press('Space');
     await page.locator('[data-companion-beta="on"]').waitFor();
-    assert.equal((await api('/api/state')).body.config.companion, true);
     await until('the change event', () => heard.includes('{"type":"companion","on":true}'));
+    assert.equal((await api('/api/one/desktop-beta')).body.on, true);
     ctl.abort();
-    const card = page.locator('[data-companion-beta]');
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      const wide = await card.evaluate((el) => [el.scrollWidth, el.clientWidth]);
-      assert.ok(wide[0]! <= wide[1]!, `nothing cut off at ${width}`);
-      for (const mode of ['light', 'dark'] as const) {
-        await setTheme(mode);
-        if (process.env.KRIYA_DESKTOP_BETA_SHOTS) await card.screenshot({ path: path.join(process.env.KRIYA_DESKTOP_BETA_SHOTS, `companion-${width}-${mode}.png`) });
-      }
-    }
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await setTheme('light');
-    await box.click();
-    await page.locator('[data-companion-beta="off"]').waitFor();
   });
 });

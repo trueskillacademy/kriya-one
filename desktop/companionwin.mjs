@@ -378,6 +378,7 @@ export function createCompanion(d) {
 export function installCompanion(e, o) {
   const platform = process.platform;
   const SOUND = { darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone', win32: 'ms-settings:privacy-microphone' }[platform];
+  const ACCESS = { darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility' }[platform];
   let on = false; // "Companion (Beta)", as the panel in the main window says
   const ctl = createCompanion({
     make: (b) => {
@@ -403,9 +404,10 @@ export function installCompanion(e, o) {
   });
   const { info, 'open-kriya': back } = ctl.calls;
   Object.assign(ctl.calls, {
-    info: () => ({ ...info(), soundSettings: !!SOUND }),
+    info: () => ({ ...info(), soundSettings: !!SOUND, accessSettings: !!ACCESS }),
     'sound-settings': () => SOUND && e.shell.openExternal(SOUND).catch(() => {}),
-    // 'desktop' ("Set it up"): Kriya's own Desktop control switch, in the main window.
+    'access-settings': () => ACCESS && e.shell.openExternal(ACCESS).catch(() => {}),
+    // 'desktop' ("Show me how"): Companion's card in Settings, in the main window.
     'open-kriya': (to) => {
       back();
       if (to === 'desktop') o.main()?.loadURL(new URL(DESKTOP_SETTINGS, o.target().base).toString()).catch(() => {});

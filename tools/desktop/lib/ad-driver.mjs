@@ -184,7 +184,7 @@ export class AdDriver {
     const sent = e.disposition?.delivery !== 'not_delivered';
     const ad = String(e.code ?? 'INTERNAL');
     const kind = e.details?.kind;
-    if (ad === 'PERM_DENIED') throw new AdError('permission', this.platform === 'win32' ? 'Windows does not let Kriya use this window: it belongs to a program run as administrator' : 'this computer has not allowed Kriya to control it yet: the user turns it on in Settings → Devices → Desktop control', { ad, sent });
+    if (ad === 'PERM_DENIED') throw new AdError('permission', this.platform === 'win32' ? 'Windows does not let Kriya use this window: it belongs to a program run as administrator' : 'this computer has not allowed Kriya to control it yet: the user turns it on in Settings → Devices → Machines → Companion (Beta)', { ad, sent });
     if (GONE.has(ad)) throw new AdError('stale', 'the window changed since it was read', { ad, sent });
     if (REFUSED.has(ad)) throw new AdError('refused', `the app does not take this (${ad}${kind ? `, ${line(kind, 40)}` : ''})`, { ad, sent });
     throw new AdError('error', `agent-desktop: ${ad}`, { ad, sent });
@@ -394,7 +394,7 @@ export class AdDriver {
     const t0 = this.now();
     try {
       const f = { read: this.read, click: this.click, type: this.type, key: this.key, scroll: this.scroll, open: this.open, windows: this.windows, focus: this.focus, status: this.status, steps: this.steps }[op];
-      if (!f) throw new AdError('not_in_beta', op === 'screenshot' ? 'screenshots are not part of desktop control (Beta) on this computer: use desktop_read' : `"${line(op, 20)}" is not part of desktop control (Beta)`);
+      if (!f) throw new AdError('not_in_beta', op === 'screenshot' ? 'screenshots can’t be taken on this computer yet (Beta): use desktop_read' : `"${line(op, 20)}" can’t be done on this computer yet (Beta)`);
       if (op !== 'status') await this.preflight();
       // An action on what was read: no question of the system's own is open, and the window is still that one.
       if (['type', 'scroll'].includes(op) && this.obs?.window) await this.still();
@@ -474,7 +474,7 @@ export class AdDriver {
 
   async click(a, ctx) {
     if (a.id == null && !a.name) throw new AdError('bad_args', 'on this computer desktop_click takes an element: "[3]" or its text from desktop_read (no x, y)');
-    if ((a.button && a.button !== 'left') || (a.clicks ?? 1) !== 1) throw new AdError('not_in_beta', 'only a single left click is part of desktop control (Beta)');
+    if ((a.button && a.button !== 'left') || (a.clicks ?? 1) !== 1) throw new AdError('not_in_beta', 'only a single left click works on this computer yet (Beta)');
     const n = this.node(a);
     const prev = this.obs;
     const label = n.name || n.description || n.role;
@@ -509,7 +509,7 @@ export class AdDriver {
   }
 
   webPage() {
-    return new AdError('web_page', "that is inside a web page: use Kriya's browser tool for web pages. desktop control works on the browser's own buttons and address bar");
+    return new AdError('web_page', "that is inside a web page: use Kriya's browser tool for web pages. The desktop tool works on the browser's own buttons and address bar");
   }
 
   async type(a, ctx) {

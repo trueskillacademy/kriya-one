@@ -138,7 +138,7 @@ export async function set(link: OneHostLink | null, id: string, on: unknown) {
 
 /** Stop now: control goes back to the user on that machine at once (the next steps are refused for a while). */
 export async function stop(link: OneHostLink | null, id: string) {
-  if (id === local.LOCAL_ID) return local.stop(); // Desktop control (Beta): the computer Kriya runs on
+  if (id === local.LOCAL_ID) return local.stop(); // the computer Kriya runs on
   const m = link?.machines().find((x) => x.id === id && !x.revokedAt);
   if (!link || !m) throw new ComputerError(`no machine ${id}`, 404);
   if (!link.online(id)) throw new ComputerError(`${m.label} is offline`, 409);

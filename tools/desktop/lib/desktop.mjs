@@ -49,7 +49,7 @@ export function desktopOsCapability(platform = process.platform, env = process.e
     localSupported: false,
     platform,
     desktop: osLabel,
-    message: `Kriya on this ${osLabel} computer can control it with Desktop control (Beta): Settings → Devices → Machines. A Linux GNOME computer can also be joined via Kriya Host. Web pages: use web-browser.`,
+    message: `Kriya on this ${osLabel} computer can use its apps once the user has set that up: Settings → Devices → Machines → Companion (Beta). A Linux GNOME computer can also be joined via Kriya Host. Web pages: use web-browser.`,
   };
 }
 
@@ -376,7 +376,7 @@ export class Desktop {
 
   async screenshot({ full, machine } = {}) {
     const m = await this.machine(machine);
-    if (m.driver === 'agent-desktop') throw new DesktopError('not_in_beta', 'screenshots are not part of desktop control (Beta) on this computer: use desktop_read');
+    if (m.driver === 'agent-desktop') throw new DesktopError('not_in_beta', 'screenshots can’t be taken on this computer yet (Beta): use desktop_read');
     const r = await this.call(m, 'screenshot', full ? { full: true } : {});
     const ext = r.mime === 'image/png' ? 'png' : 'jpg';
     fs.mkdirSync(this.state, { recursive: true });

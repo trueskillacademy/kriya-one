@@ -802,37 +802,6 @@ older one. It is safe to leave on:
 A Kriya Host older than 0.4.13 shows a warning: on Linux machines that guard with bubblewrap (Debian, Fedora, Arch,
 openSUSE) it can't run guarded host workers, so they are refused there with a message until you update it.
 
-**Desktop control (Beta).** Under **Machines**, the **Desktop control (Beta)** switch lets your assistant read the
-open window, click buttons, type text and open apps on this computer when you ask. It is off by default and can only
-be turned on by you in Settings (neither your assistant nor its helpers can switch it on). It will never read or type
-passwords, and it will never send, pay or delete anything without asking you first. One yes covers the same kind of
-step in the same app. For sheets, documents and slides it makes the file and opens it
-in your app, which is much faster than typing. When it changes a file you still have open, it saves a new version beside
-it (`squares-2.csv`) and leaves your window alone: it never closes a window with unsaved work without asking you.
-Kriya reads English buttons: when the words on a button are in another language, it asks you
-before pressing that button.
-
-While it works, a bar at the top of Kriya says **Kriya is using the computer**. Press **Stop** there to end it at once:
-nothing more happens until you write to your assistant again. Moving the mouse or typing does not stop it in this Beta,
-so use **Stop**. It does nothing while the screen is locked, and it never answers your computer's own permission
-questions. For web pages it uses Kriya's browser instead. Some apps show no buttons to other programs: it tells you it
-can't control those yet. The Beta works on the computer Kriya runs on, not yet on a Mac or Windows computer you joined
-under Machines.
-
-Turning it on downloads the pinned `agent-desktop` 1.4.1 program into Kriya's data folder and verifies its SHA-256
-checksum before use. Use **Check again** at any time to confirm it is installed and has permission:
-
-- **macOS:** open **System Settings → Privacy & Security → Accessibility** and turn on **node**. That is the program
-  inside Kriya One that does the work; turning on "Kriya One" is not enough. If **node** is not in the list, press
-  **+**, then Shift + Command + G, and paste the path that the card shows (it has a **Copy** button). Then press
-  **Check again**: no restart is needed. On first run, if macOS warns about an unidentified developer, open
-  **System Settings → Privacy & Security** and choose **Open Anyway**.
-- **Windows:** no extra permission is needed for regular apps. On first run, Windows SmartScreen may ask once because
-  `agent-desktop.exe` is unsigned — choose **More info → Run anyway**. Apps running as Administrator cannot be
-  controlled.
-- **Linux:** works inside a GNOME Wayland or X11 desktop session using Accessibility (AT-SPI) with no admin password.
-  On GNOME, turn on **Settings → Accessibility** if apps do not show their buttons.
-
 **Computer control** (Engines tab, Linux for now): switch it on and the assistant can use that computer itself:
 read what is on the screen, click, type and open apps, while you watch. **Stop now** takes control back at once, and
 so does moving the mouse or typing yourself. Typing into a document or a multi-line box adds to it at the cursor; it
@@ -840,8 +809,8 @@ never replaces the text there. Sending, paying, installing or deleting asks you 
 
 ### Companion (Beta)
 
-A small see-through window that listens while it is open and works on your computer. Turn it on in **Settings → Devices →
-Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
+A small see-through window that listens while it is open and works on your computer. It is in the ⋯ menu of the Kriya One
+app and in its tray or menu bar icon. Nothing runs, listens or downloads before you open it and it starts.
 
 - **Start:** choose **Companion** in the ⋯ menu or the tray. The first time, pick a model and press **Start**. After that
   it starts by itself in 3 seconds, unless you press **Don't start yet**.
@@ -863,6 +832,46 @@ Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
 - **Meetings:** while Meeting Coach or dictation uses the microphone, Companion waits and says so. Kriya's main window
   doesn't listen while Companion is open.
 - **Linux:** on a Wayland desktop Companion is a normal small window: it can't stay on top.
+- **Switch it off:** **Settings → Devices → Machines → Companion (Beta)**. That ends its work and any step in your apps, and
+  takes it out of the menus. Kriya then does not use your apps when you ask in the chat either. Switched on again, your
+  set-up is still there.
+
+#### Working in your apps
+
+Companion can read the open window, click buttons, type text and open apps on the computer Kriya runs on. So can your
+assistant when you ask in the chat, with the same rules. You set this up once:
+
+1. Press **Set it up**, in Companion's window or in **Settings → Devices → Machines → Companion (Beta)**. That downloads the
+   pinned `agent-desktop` 1.4.1 program into Kriya's data folder and checks its SHA-256. Until then Companion can still
+   talk with you and work on files.
+2. If your computer must allow it, Companion says so:
+   - **macOS:** open **System Settings → Privacy & Security → Accessibility** and turn on **node**. That is the program
+     inside Kriya One that does the work; turning on "Kriya One" is not enough. If **node** is not in the list, press
+     **+**, then Shift + Command + G, and paste the path that the card in Settings shows. Screen Recording is not needed.
+     If macOS warns about an unidentified developer, open **System Settings → Privacy & Security** and choose **Open
+     Anyway**.
+   - **Windows:** nothing for regular apps. SmartScreen may ask once because `agent-desktop.exe` is unsigned: choose
+     **More info → Run anyway**. Apps running as administrator can't be used.
+   - **Linux:** it works in a GNOME session (Wayland or X11) with no admin password. If apps do not show their buttons,
+     turn on **Settings → Accessibility**.
+3. Press **Check again**. No restart is needed.
+
+To take it back, press **Don't use my apps** on the card. Only you can change any of this: neither your assistant nor its
+helpers can.
+
+- **It asks first:** it never sends, pays or deletes anything without asking you, and it never reads or types passwords.
+  One yes covers the same kind of step in the same app. It reads English buttons: when the words on a button are in another
+  language, it asks before pressing it.
+- **Files first:** for sheets, documents and slides it makes the file and opens it in your app, which is much faster than
+  typing. When it changes a file you still have open, it saves a new version beside it (`squares-2.csv`) and leaves your
+  window alone: it never closes a window with unsaved work without asking you.
+- **Stop:** while it works for the chat, a bar at the top of Kriya says **Kriya is using the computer**. Press **Stop**
+  there to end it at once: nothing more happens until you write to your assistant again. Moving the mouse or typing does
+  not stop it, so use **Stop**. It does nothing while the screen is locked, and it never answers your computer's own
+  permission questions.
+- **Limits:** for web pages it uses Kriya's browser instead. Some apps show no buttons to other programs: it tells you it
+  can't use those yet. It works on the computer Kriya runs on, not yet on a Mac or Windows computer you joined under
+  Machines.
 
 ### Open Kriya from other devices
 
