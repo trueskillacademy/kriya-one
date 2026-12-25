@@ -46,7 +46,7 @@ const safe = <T>(f: () => T, or: T): T => {
 export const isOn = () => config.runtime === 'native' && safe(() => bin.isDesktopBetaOn(LOCAL_ID) === true, false);
 
 /** "" when a step may run, else what is missing, for the user. */
-export function whyNot(): string {
+function why(): string {
   if (config.runtime !== 'native') return 'this kind of Kriya install can’t use this computer’s apps';
   if (!isOn()) return 'desktop control (Beta) is off for this computer: only the user turns it on, in Settings → Devices → Machines → Desktop control';
   const r = safe(() => bin.resolveAgentDesktop(), NO_BIN.resolveAgentDesktop());
@@ -140,7 +140,6 @@ export async function screenLocked(platform: NodeJS.Platform = process.platform,
 let driver: AdDriver | null = null;
 let quiet: NodeJS.Timeout | null = null;
 let idle: NodeJS.Timeout | null = null;
-let stopAt = 0; // the last Stop: see step()
 let deps: { exec?: typeof runProgram; locked?: () => Promise<boolean | null>; settleMs?: number } = {};
 
 /** When the user last wrote. Not what a canvas page posts in their name: the assistant makes those pages (http.ts marks them). */
@@ -160,7 +159,7 @@ const theDriver = () =>
   (driver ??= new AdDriver({
     exec: (argv: string[], o: ExecOpts) => (deps.exec ?? runProgram)(argv, o),
     locked: () => (deps.locked ?? screenLocked)(),
-    enabled: whyNot,
+    enabled: why,
     carryOn: (at: number) => lastUserAt() > at,
     names: [...new Set(['kriya', process.env.UPA_AGENT_NAME ?? ''].filter(Boolean))],
     ...(deps.settleMs != null ? { settleMs: deps.settleMs } : {}),
@@ -171,13 +170,17 @@ const theDriver = () =>
 export async function listed() {
   await binLoaded;
   if (!isOn()) return null;
-  return { id: LOCAL_ID, label: LOCAL_LABEL, driver: 'agent-desktop', beta: true, online: true, enabled: whyNot() === '', computerControl: true, supported: true, input: 'accessibility', granted: true, session: null, os: `${process.platform}/${process.arch}`, health: null };
+  return { id: LOCAL_ID, label: LOCAL_LABEL, driver: 'agent-desktop', beta: true, online: true, enabled: why() === '', computerControl: true, supported: true, input: 'accessibility', granted: true, session: null, os: `${process.platform}/${process.arch}`, health: null };
 }
+
+export { why as whyNot };
+
+let stopAt = 0; // the last Stop
 
 /** One step on this computer, for the session that asked. */
 export async function step(session: string | null, { op, args = {} }: Step): Promise<Record<string, unknown>> {
   await binLoaded;
-  const off = whyNot();
+  const off = why();
   if (off) return { ok: false, code: 'disabled', error: off };
   if (!LOOKS.has(op) && (!session || guard.isUntrustedSession(session))) return { ok: false, code: 'refused', error: 'this worker may only look at the desktop, not act on it' };
   // What was said to Companion lets only Companion go on after a Stop, not the assistant's own work.
