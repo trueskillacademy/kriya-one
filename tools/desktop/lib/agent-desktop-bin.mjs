@@ -172,7 +172,7 @@ export function resolveAgentDesktop(opts = {}) {
       path: null,
       version: null,
       ok: false,
-      why: `Desktop control (Beta) is not installed yet. Turn it on in Settings → Devices → Machines to download agent-desktop ${AGENT_DESKTOP_VERSION}.`,
+      why: `The program for using this computer’s apps (agent-desktop ${AGENT_DESKTOP_VERSION}) is not installed yet: “Set it up” in Companion’s window or in Settings → Devices → Machines → Companion (Beta) downloads it.`,
     };
   }
 
@@ -180,7 +180,7 @@ export function resolveAgentDesktop(opts = {}) {
   try {
     manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   } catch {
-    return { path: null, version: null, ok: false, why: 'The agent-desktop install record is damaged. Turn Desktop control (Beta) on again in Settings to reinstall.' };
+    return { path: null, version: null, ok: false, why: 'The agent-desktop install record is damaged. Press “Set it up” for Companion (Beta) in Settings to reinstall it.' };
   }
 
   if (manifest?.version !== AGENT_DESKTOP_VERSION || String(manifest?.sha256 ?? '').toLowerCase() !== expectedHash) {
@@ -188,7 +188,7 @@ export function resolveAgentDesktop(opts = {}) {
       path: null,
       version: null,
       ok: false,
-      why: `Installed agent-desktop does not match pinned version ${AGENT_DESKTOP_VERSION}. Turn Desktop control (Beta) on again in Settings to reinstall.`,
+      why: `Installed agent-desktop does not match pinned version ${AGENT_DESKTOP_VERSION}. Press “Set it up” for Companion (Beta) in Settings to reinstall it.`,
     };
   }
 
@@ -197,7 +197,7 @@ export function resolveAgentDesktop(opts = {}) {
       path: null,
       version: null,
       ok: false,
-      why: `The agent-desktop program is missing from ${dir}. Turn Desktop control (Beta) on again in Settings to reinstall.`,
+      why: `The agent-desktop program is missing from ${dir}. Press “Set it up” for Companion (Beta) in Settings to reinstall it.`,
     };
   }
 

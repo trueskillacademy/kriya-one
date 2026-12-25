@@ -284,4 +284,24 @@ describe('COMPANION1 what is shown', () => {
     assert.match(cl.view(S(), L({ hold: 'dictation', mic: 'off' })).heard, /dictating/);
     assert.match(cl.view(S(), L({ other: true, mic: 'off' })).heard, /another window/);
   });
+
+  test('what working in the user’s apps still needs: a click starts it, never in the way of work or a result', () => {
+    const d = (state: string, o: object = {}) => ({ state, why: null, percent: null, platform: 'darwin', permission: { entry: 'node', path: '/x/node' }, ...o });
+    const box = (desktop: object | null, o: object = {}) => cl.view(S(), L({ desktop, ...o })).work;
+    assert.equal(box(null), null);
+    assert.equal(box(d('ready')), null);
+    for (const s of ['new', 'off', 'missing']) assert.deepEqual([box(d(s)).acts[0][0], box(d(s)).acts.at(-1)[0]], ['desktop-setup', 'desktop-later'], s);
+    assert.match(box(d('new')).sub, /answer you and work on files/);
+    assert.match(box(d('off')).title, /May Kriya use your apps\?/, 'switched off before: asked first');
+    assert.deepEqual([box(d('downloading', { percent: 40 })).sub, box(d('downloading')).acts], ['40%', []]);
+    assert.equal(box(d('failed', { why: 'No internet.' })).sub, 'No internet.');
+    const mac = box(d('permission'), { accessSettings: true });
+    assert.match(mac.title + mac.sub, /allow “node”.*Accessibility/);
+    assert.deepEqual(mac.acts.map((a: string[]) => a[0]), ['desktop-access', 'desktop-check', 'desktop', 'desktop-later']);
+    assert.doesNotMatch(JSON.stringify(box(d('permission', { platform: 'linux' }))), /node/);
+    assert.match(box(d('unsupported', { why: 'Not on this one.' })).sub, /Not on this one/);
+    assert.equal(cl.view(S({ phase: 'working', steps: [run('1', 'Changing b')] }), L({ desktop: d('new') })).work.title, 'Changing b');
+    assert.equal(cl.view(S({ result: { text: 'Done.', file: null, at: '' } }), L({ desktop: d('new') })).work.title, 'Done.');
+    for (const s of ['new', 'off', 'missing', 'failed', 'permission', 'unsupported']) assert.doesNotMatch(JSON.stringify(box(d(s))), /Desktop control/);
+  });
 });

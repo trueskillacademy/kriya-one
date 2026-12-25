@@ -74,11 +74,17 @@ export function fake({ stepMs = 1200 } = {}) {
     if (busy || (left.length && pausedBy)) push({ phase, pausedBy, waiting: left, ask: null, steps: st.steps.map((s) => (s.state === 'running' ? { ...s, state: 'failed' } : s)) });
     return busy;
   }
+  const setup = (state, o = {}) => ({ ready: state === 'ready', state, why: null, percent: null, platform: 'darwin', permission: { entry: 'node', path: '/Applications/Kriya One.app/Contents/Resources/node/bin/node' }, ...o });
+  let after = 'permission';
   const JUMPS = {
     notready: () => push({ ...blank(), rev: st.rev }),
     'first-time': () => ((last = null), JUMPS.notready()),
     'model-gone': () => ((last = { model: 'claude/old', label: 'An older model', effort: 'high', available: false, why: 'This model is no longer offered. Choose another one.' }), JUMPS.notready()),
-    'no-desktop': () => ((desktop = { ready: false, why: 'Desktop control (Beta) is off for this computer.' }), JUMPS.notready()),
+    'no-desktop': () => ((desktop = setup('new')), JUMPS.notready()),
+    'desktop-off': () => ((desktop = setup('off')), JUMPS.notready()),
+    'no-permission': () => ((desktop = setup('permission')), JUMPS.notready()),
+    // The next click on "Set it up" fails; or it works, and the system must allow it, as on a Mac.
+    'setup-fails': () => ((desktop = setup('new')), (after = 'failed'), JUMPS.notready()),
     idle: () => push({ ...on(), phase: 'idle', steps: [], result: null, ask: null, error: null, waiting: [], pausedBy: null }),
     working: () => push({ ...on(), phase: 'working', ask: null, error: null, result: null, lastRequest: req('Add the rent to my budget'), steps: [step('Reading Budget.xlsx', 'done'), step('Changing Budget.xlsx')] }),
     parallel: () => push({ ...on(), phase: 'working', ask: null, error: null, result: null, lastRequest: req('Compare the three offers'), steps: [step('Reading Offer A.pdf'), step('Reading Offer B.pdf'), step('Looking up the third company')] }),
@@ -161,6 +167,16 @@ export function fake({ stepMs = 1200 } = {}) {
       j();
       return json(res, 200, { state: st });
     }
+    if (p === '/api/one/desktop-beta') {
+      if (q.method === 'POST') {
+        desktop = setup('downloading', { percent: 40 });
+        await new Promise((r) => setTimeout(r, 1200));
+        desktop = setup(after, after === 'failed' ? { why: 'Kriya could not reach the internet.' } : {});
+        after = 'permission';
+      }
+      return json(res, 200, { setup: desktop });
+    }
+    if (p === '/api/one/desktop-beta/check') return json(res, 200, { setup: (desktop = setup('ready')) });
     if (p === '/api/one/companion') return json(res, 200, { on: true });
     if (p === '/api/companion/options') return json(res, 200, { models: MODELS, checking: false, last, desktop, session: st.sessionId ? { id: st.sessionId, phase: st.phase } : null });
     const call = p.startsWith('/api/companion/') && Object.hasOwn(CALLS, p.slice(15)) ? CALLS[p.slice(15)] : null;

@@ -27,7 +27,7 @@ const enabled = () => isOne();
 const OPS = new Set(['status', 'read', 'click', 'type', 'key', 'scroll', 'open', 'windows', 'focus', 'screenshot', 'steps']);
 const TIMEOUT: Record<string, number> = { click: 210_000, type: 210_000, key: 210_000, scroll: 210_000, focus: 210_000, screenshot: 70_000, read: 30_000, open: 30_000 };
 const CALLS_PER_MINUTE = Number(process.env.UPA_DESKTOP_CALLS_PER_MIN ?? 240);
-const NO_HOSTS = { ok: false, code: 'no_desktop', error: 'no computer is joined to Kriya One yet: Settings → Devices → Machines → Add machine, then turn Computer control on for it there' };
+const NO_HOSTS = { ok: false, code: 'no_desktop', error: 'no computer to use yet. This one: the user sets it up in Companion’s window or in Settings → Devices → Machines → Companion (Beta). Another one: Settings → Devices → Machines → Add machine, then turn Computer control on for it there' };
 
 const desktopOf = (m: OneMachine) => computer.desktopCaps(m);
 let recent: number[] = [];

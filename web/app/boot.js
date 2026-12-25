@@ -195,7 +195,7 @@ function connect() {
         onBrowserHandoff(e);
         break;
       case 'desktop':
-        // Desktop control (Beta): the assistant is using this computer now: the bar with Stop.
+        // The assistant is using this computer now: the bar with Stop.
         if (S.viewer?.role !== 'shared') onDesktopDriving(e, { stop: () => api('/api/one/machines/local/computer-stop', {}) });
         break;
       case 'watchdog':

@@ -10,6 +10,7 @@ import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
 import { handsFree, handsFreeState, hushListening, isSpeaking, micError, micTrack, onHandsFree, onListenChunk, onSpeaking, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, speak, startListening, stopListening, stopSpeaking, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
+import { createSetup } from './setup.js';
 import { countdown, createEar, effortFor, effortLabel, isWorking, meaning, silenceWatch, startFrom, view } from './companionlib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,7 +35,8 @@ const L = {
   gotIt: false,
   note: '',
   closing: false,
-  desktopWhy: '',
+  desktop: null, // what working in the user's apps still needs (setup.js)
+  accessSettings: false,
   lost: false,
   soundSettings: false,
 };
@@ -135,7 +137,8 @@ async function load() {
     return paint();
   }
   L.start = startFrom(L.options);
-  L.desktopWhy = L.options.desktop?.ready === false ? L.options.desktop.why || 'It is off until you turn it on.' : '';
+  L.desktop = L.options.desktop ?? null;
+  if (L.desktop?.state === 'downloading') void setup.follow();
   L.step = 'start';
   if (was.started && L.start.mode === 'soon') return begin(); // this page loaded again, in the middle of a session
   if (L.start.mode === 'soon') count = countdown({ tick: (n) => ((L.left = n), paint()), go: begin });
@@ -405,6 +408,16 @@ function stepAside() {
   void shell?.call('aside', S.aside ?? null);
 }
 
+const setup = createSetup({
+  async call(path, body) {
+    const r = await panelFetch(`/api/one/${path}`, { method: body ? 'POST' : 'GET', cache: 'no-store', ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || `Kriya answered ${r.status}`), { status: r.status });
+    return j;
+  },
+  changed: (d) => ((L.desktop = d), paint()),
+  done: () => note('Ready. I can use your apps now.'),
+});
 const DO = {
   start: begin,
   wait: holdStart,
@@ -419,8 +432,11 @@ const DO = {
     for (const w of S.waiting) await ask('remove', { id: w.id });
   },
   undo: () => ((L.heard = 'Undo what you just did'), send('Undo what you just did.', 'typed')),
-  desktop: () => shell?.call('open-kriya', 'desktop'),
-  'desktop-later': () => ((L.desktopWhy = ''), paint()),
+  desktop: () => (shell ? shell.call('open-kriya', 'desktop') : (location.href = '/setup#settings/devices/machines')),
+  'desktop-setup': () => setup.start(),
+  'desktop-check': () => setup.check(),
+  'desktop-access': () => shell?.call('access-settings'),
+  'desktop-later': () => ((L.desktop = null), paint()),
   'close-finish': () => leave('finish'),
   'close-stop': () => leave('stop'),
   'close-keep': () => {
@@ -699,6 +715,7 @@ if (shell) {
   const info = await shell.call('info');
   document.body.classList.toggle('plain', !info.floating);
   L.soundSettings = !!info.soundSettings;
+  L.accessSettings = !!info.accessSettings;
   L.hold = info.hold;
   ear.set('hold', !!info.hold);
   if (info.away) setAway(info.away, info.away);

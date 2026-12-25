@@ -3,7 +3,7 @@
 **1. Make the file, then open it.** A sheet, a document, a text or slides live in a file. Write that file with code,
 in your workspace or the shared folder, then show it: `desktop_open({app: "Numbers", file: "/…/squares.csv"})`. It
 opens the file in the app and answers when its window is there. Never type data into an app by hand and never use its
-Open dialog. This works on the computer Kriya itself runs on (Desktop control (Beta)).
+Open dialog. This works on the computer Kriya itself runs on (Beta).
 
 - CSV for plain rows. XLSX when there are formulas, formats or several sheets **and** something already installed can
   write it (check first, e.g. `python3 -c "import openpyxl"`). Don't install anything for it; else CSV, and say so.

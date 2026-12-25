@@ -1,4 +1,4 @@
-// Desktop control (Beta): while the assistant uses this computer, a bar over the panel says so and has Stop. The server
+// While the assistant (or Companion) uses this computer, a bar over the panel says so and has Stop. The server
 // (server/desktopdriver.ts) sends a `desktop` event with every step and one when it ends; Stop kills the running step
 // and nothing more runs there until the user writes again.
 const HOLD_MS = 25_000; // a missed end event never leaves the bar behind
