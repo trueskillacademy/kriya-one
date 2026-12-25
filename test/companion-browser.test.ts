@@ -221,6 +221,13 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await p.context().close();
   });
 
+  test('a word as short as “Stop.” is sent after the pause, not kept until something else is said', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 2.5], [0.3, 0.26]], () => 'Stop.');
+    await until(async () => calls.some((c) => c[0] === 'stop'), 'the short word', 9000);
+    assert.equal(takes.length, 1);
+    await p.context().close();
+  });
+
   test('another window of Kriya: deaf only while it really sounds, not while its voice is still being made', async () => {
     const { p, takes } = await hear([[0.001, 0.1]]);
     await say(p, 'ear-title', /Listening/);

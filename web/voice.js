@@ -500,6 +500,8 @@ export async function startListening(target, hint) {
         pauseSec: handsFreePauseSec(),
         initialThresholdDb: thresh,
         skipCalibration: true,
+        // Companion: a word that was long enough to start a take is one (“Stop.”). It must not wait for the next sentence.
+        ...(listen.keepHeard && fromVad ? { minSpeechMs: 200 } : {}),
         onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause'),
       });
       rec.vad.setTtsPlaying(speaking);

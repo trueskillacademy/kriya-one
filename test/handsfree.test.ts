@@ -265,3 +265,14 @@ describe('COMPANION1: closeCut, the same take nearer to its words', () => {
     assert.equal(closeCut(take(1, 0, 1), { thresholdDb: -45, before: 0.3, after: 0.5 }), null);
   });
 });
+
+describe('COMPANION1: a word just long enough to start a take (“Stop.”)', () => {
+  const ends = (o: object) => {
+    let n = 0;
+    const det = new HandsFreeDetector({ skipCalibration: true, initialThresholdDb: -45, onEnd: () => void n++, ...o } as any);
+    feedMs(det, 4000, (i) => (i >= 10 && i < 18 ? speechFrame(0.25, i) : noiseFrame(0.001, i)));
+    return n;
+  };
+  test('Kriya’s own hands-free, unchanged: that take waits for more speech', () => assert.equal(ends({}), 0));
+  test('Companion’s: it ends after the pause like any other', () => assert.equal(ends({ minSpeechMs: 200 }), 1));
+});

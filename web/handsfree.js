@@ -82,6 +82,7 @@ export class HandsFreeDetector {
     initialThresholdDb = null,
     skipCalibration = false,
     keepHeard = false,
+    minSpeechMs = 300, // a take with less speech than this waits for more before it ends
     onStart = null,
     onEnd = null,
     onCalibrated = null,
@@ -107,7 +108,7 @@ export class HandsFreeDetector {
       off: 0.35,
       startFrames: 3,
       silenceMs: Math.round(this.pauseSec * 1000),
-      minSpeechMs: 300,
+      minSpeechMs,
       frameMs: FRAME_MS,
       minDb: this.thresholdDb,
     });

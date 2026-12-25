@@ -30,6 +30,8 @@ export class HandsFreeDetector {
     minThresholdDb?: number;
     initialThresholdDb?: number | null;
     skipCalibration?: boolean;
+    /** A take with less speech than this (300) doesn't end at the pause: it waits for more. */
+    minSpeechMs?: number;
     /** Somebody may talk while the room is measured: onStart is then told how many ms ago the sentence began. */
     keepHeard?: boolean;
     onStart?: ((agoMs?: number) => void) | null;
