@@ -89,7 +89,7 @@ In a frame with the canvas sandbox (`allow-scripts …`, no `allow-same-origin`)
 | `host.app` | `{ id, name }` |
 | `host.emit(type, data)` | events, below |
 | `host.theme` | `'light'` or `'dark'`; the frame's `<html data-theme>` follows, with Kriya's tokens (`--ts-*`) loaded |
-| `host.room` | `{ left, right, bottom }` in px: where Kriya's window and the dock float. The app fills the whole frame; Kriya's window and the bar of apps float on top of it. Only fixed controls (toolbars, buttons, search) keep clear of them; what scrolls goes under them and has end padding of these sizes, so its last line can be scrolled clear. Also as CSS variables `--room-l`, `--room-r`, `--dock` on `<html>` |
+| `host.room` | `{ left, right, bottom, over }` in px. `left` and `right` are always 0: nothing is kept free for Kriya's window. `bottom`: the dock. `over`: `{ x, y, w, h }`, where Kriya's window (or its small button) is now, only so that something new is not put behind it. The app fills the whole frame; Kriya's window and the bar of apps float on top of it. Put toolbars in the top 90 px, where the window does not start; the person can move it or make it small. What scrolls goes under the dock and has end padding of `bottom`, so its last line can be scrolled clear. Also as the CSS variable `--dock` on `<html>` |
 | `host.on(type, f)` | `'theme'`, `'room'`, `'shown'` (`{ on }`: whether the app is on the screen) |
 | `host.files` | section 6 |
 | `host.working` | `true` while Kriya works in this app |
@@ -97,6 +97,7 @@ In a frame with the canvas sandbox (`allow-scripts …`, no `allow-same-origin`)
 Events (`host.emit`). They never interrupt a worker; they come with its next answer, and drive Kriya's window:
 - `selection` `{ label, text? }`, `null` for nothing: `label` is shown ("A2 to B6"), `text` at most 200 characters.
 - `personChanged` `{ where }`: "B4:C9". Joined, at most 10 places are told.
+- `caret` `{ x, y, w, h }` in the frame's px, `null` for none: the cell or line the person is in. Kriya's window steps aside for it. It stays on the page.
 - `saved` `{ name }`, `closed` `{}`, `title` `{ name }` (the file name in the top line).
 
 The desk draws around the app: the top line (app, file name, Undo), the orange frame while Kriya works, the dock. The app draws no title bar.

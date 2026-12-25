@@ -53,13 +53,14 @@ describe('Kriya Universe: Canvas and Workers', () => {
     assert.equal(await d.locator('.tab-body > iframe').count(), 2);
     // Kriya's window never reloaded its page because the desk opened.
     await panel.locator('#item-tabs button', { hasText: 'Budget' }).click();
-    // A new version, then back to the first from the desk: both follow.
+    // A new version shows in both. Looking at the first one is only for the desk.
     const two = await k.agent('canvas_show', { item_id: a.item_id, title: 'Budget', html: html('Budget two'), note: 'new' });
     assert.equal(two.version, 2, JSON.stringify(two));
     await inDesk(0).locator('h1', { hasText: 'Budget two' }).waitFor();
-    await d.locator('.item-line select').selectOption('1');
+    assert.deepEqual(await d.locator('.ver').allTextContents(), ['Version 2, newest', 'Version 1']);
+    await d.locator('.ver', { hasText: 'Version 1' }).click();
     await inDesk(0).locator('h1', { hasText: 'Budget one' }).waitFor();
-    await inPanel.locator('h1', { hasText: 'Budget one' }).waitFor();
+    await inPanel.locator('h1', { hasText: 'Budget two' }).waitFor();
     await shot(d, '7-canvas');
     // Closed on the desk (the keyboard): gone in Kriya; closed in Kriya: gone on the desk.
     await d.locator('.tab', { hasText: 'Plan' }).click();
@@ -125,7 +126,7 @@ describe('Kriya Universe: Canvas and Workers', () => {
     await d.close();
   });
 
-  test('both fill the screen; controls stay clear of Kriya’s window, the last line can be scrolled clear of the bar of apps', async () => {
+  test('both fill the screen; controls are clear of Kriya’s window where it first stands, the last line can be scrolled clear of the bar of apps', async () => {
     await k.agent('canvas_show', { title: 'Long', html: '<!doctype html><title>Long</title><body style="margin:0">' + '<p>line</p>'.repeat(80) + '<p id="end">the end</p>' });
     for (const [width, height] of [[1280, 800], [1920, 1080]] as const) {
       const d = await desk();
@@ -156,15 +157,13 @@ describe('Kriya Universe: Canvas and Workers', () => {
       await d.mouse.move(300, 400);
       for (let i = 0; i < 12; i++) await d.mouse.wheel(0, 900), await d.waitForTimeout(60);
       await until(async () => { const b = (await last.boundingBox())!; return b.y + b.height <= dock.y; }, `the page's end is above the bar at ${width}`);
-      // Kriya's window folds and moves.
-      await d.click('#b-fold');
-      await until(async () => (await box('#float')).height < 60, 'folded');
+      // Kriya's window moves.
       const w = await box('#drag');
       await d.mouse.move(w.x + 120, w.y + 12);
       await d.mouse.down();
       await d.mouse.move(400, 500, { steps: 4 });
       await d.mouse.up();
-      await until(async () => { const m = await box('#float'); return Math.abs(m.x - 280) < 6 && Math.abs(m.y - 488) < 6; }, `moved at ${width}`);
+      await until(async () => { const m = await box('#float'); return Math.abs(m.x - 280) < 6 && Math.abs(m.y - Math.min(488, height - 74 - m.height)) < 6; }, `moved at ${width}`);
       await d.close();
     }
   });

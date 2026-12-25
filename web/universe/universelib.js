@@ -24,13 +24,37 @@ export function nextApp(order, open, front, by) {
   return on[(i < 0 ? 0 : i + by + on.length) % on.length];
 }
 
-/** The side Kriya's window floats on is kept free, where there is room beside it: { left, right }. */
-export function roomFor({ width, left, w, folded }) {
-  const onRight = left + w / 2 > width / 2;
-  const side = onRight ? width - left : left + w;
-  const need = folded || width - side <= 440 ? 0 : Math.max(0, Math.round(side));
-  return { left: onRight ? 0 : need, right: onRight ? need : 0, bottom: DOCK };
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Where Kriya's window (or its small button) stands: { x, y }. at: { right, top }, where the person wants it; it stays inside
+    the desk, above the bar of apps. cell: the cell the person is in, or null: the window steps aside for it, and is back as
+    soon as the cell is somewhere else. No place beside it: hides is true. */
+export function standAt({ at, size, desk, cell }) {
+  const maxX = Math.max(0, desk.w - size.w);
+  const maxY = Math.max(0, desk.h - DOCK - size.h);
+  const fit = (x, y) => ({ x: Math.round(Math.max(0, Math.min(x, maxX))), y: Math.round(Math.max(0, Math.min(y, maxY))) });
+  const home = fit(desk.w - size.w - at.right, at.top);
+  const free = (p) => !cell || !hit({ ...p, ...size }, cell);
+  if (free(home)) return home;
+  const gap = 12;
+  const beside = [[cell.x - size.w - gap, home.y], [cell.x + cell.w + gap, home.y], [home.x, cell.y + cell.h + gap], [home.x, cell.y - size.h - gap]].map(([x, y]) => fit(x, y));
+  return beside.find(free) ?? { ...home, hides: true };
 }
+
+/** What makes the small window open by itself: a question that waits for the person. Its name, or null. */
+export const needs = (s, l) => (s?.phase === 'asking' && s.ask ? `ask:${s.ask.id}` : l.step === 'start' && l.start?.mode !== 'soon' ? `start:${l.start?.mode}` : null);
+
+/** The small round button: { icon, look: '' | 'ask' | 'busy' | 'new', stop, label }. v: view(); seen: the result the person has seen. */
+export function small(v, need, seen) {
+  const w = v.work;
+  const title = w?.title ?? '';
+  const [look, icon, says] = need ? ['ask', 'circle-help', `has a question${title ? `: ${title}` : ''}`]
+    : w?.stop || w?.icon === 'spin' ? ['busy', '', `works${title ? `: ${title}` : ''}`]
+    : w && title && resultKey(v) !== seen ? ['new', w.icon || 'check', title]
+    : ['', '', ''];
+  return { look, icon, stop: !!w?.stop, label: ['Kriya', says, v.title].filter(Boolean).join('. ') };
+}
+export const resultKey = (v) => (v.work && !v.work.stop ? `${v.work.icon}|${v.work.title}|${v.work.sub ?? ''}` : '');
 
 /** Words to compare names by (as server/universeapps.ts plain). */
 export const plain = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[’'`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

@@ -1,6 +1,7 @@
 // Canvas on the desk: the items that are open on Kriya's canvas, one tab each, through Kriya's own frame, address and
-// sandbox (web/canvasframe.js, web/app/framed.js). What is opened, closed, changed or set to another version here or in
-// the main window shows in both at once: both follow the same server events. A page is loaded when its tab is first
+// sandbox (web/canvasframe.js, web/app/framed.js). What is opened, closed or changed here or in the main
+// window shows in both at once: both follow the same server events. Under the tabs the page's versions, the newest first and
+// chosen; looking at an older one is only for this window and changes nothing. A page is loaded when its tab is first
 // shown, and stays loaded (not drawn) behind the others. The same item in both windows is two pages of one item, as two
 // tabs of Kriya are: they share its canvas state; what is only typed stays where it was typed.
 import { api } from '../../app/api.js';
@@ -22,9 +23,20 @@ export async function mount(el, ctx) {
   let live = null;
   const frames = new Map(); // item → { el, url }
   const tabs = tabRow({ label: 'Canvas', find: 'Find a tab', many: 'tabs', pick: (id) => ((at = id), draw()), close: (id) => void api(`/api/canvas/${id}/close`, {}).catch((e) => say(e.message)) });
+  const older = new Map(); // item → the older version the person looks at
+  const newest = (item) => item.versions.at(-1)?.n ?? item.current;
+  const chosen = (item) => (item.versions.some((v) => v.n === older.get(item.id)) ? older.get(item.id) : newest(item));
+  const look = (n) => {
+    const item = items().find((i) => i.id === at);
+    if (n === newest(item)) older.delete(at);
+    else older.set(at, n);
+    draw();
+  };
+  const vers = tabRow({ label: 'Versions of this page', find: '', many: '', cls: 'ver', head: 'Versions', pick: look });
+  vers.el.classList.add('versions');
   const bar = make('div', { className: 'item-line' });
   const body = make('div', { className: 'tab-body pages' });
-  const root = make('div', { className: 'tabbed' }, tabs.el, bar, body);
+  const root = make('div', { className: 'tabbed' }, tabs.el, vers.el, bar, body);
   root.classList.add('with-line');
   el.replaceChildren(root);
   const items = () => live?.state.canvas.items ?? [];
@@ -36,18 +48,21 @@ export async function mount(el, ctx) {
     const list = items();
     if (!list.some((i) => i.id === at)) at = list.find((i) => i.id === live.state.canvas.focus)?.id ?? list.at(-1)?.id ?? null;
     tabs.draw(list.map((i) => ({ id: i.id, name: i.title })), at);
-    for (const [id, f] of frames) if (!list.some((i) => i.id === id)) f.el.remove(), frames.delete(id);
+    for (const [id, f] of frames) if (!list.some((i) => i.id === id)) f.el.remove(), frames.delete(id), older.delete(id);
     const item = list.find((i) => i.id === at);
     body.querySelector('.none')?.remove();
     ctx.title(item?.title ?? '');
     root.classList.toggle('empty-tabs', !item);
+    const many = !!item && item.kind !== 'tool' && item.versions.length > 1;
+    vers.el.hidden = !many;
+    vers.draw(many ? item.versions.map((v) => ({ id: v.n, name: `Version ${v.n}${v.n === newest(item) ? ', newest' : ''}`, title: `Version ${v.n}${v.note ? `: ${v.note}` : ''}` })).reverse() : [], many ? chosen(item) : null);
     if (!item) return void body.append(make('p', { className: 'none', textContent: 'Nothing is open on the canvas. What Kriya puts there shows here too.' }));
     page(item);
     for (const [id, f] of frames) f.el.hidden = id !== at;
     line(item);
   }
   function page(item) {
-    const v = item.versions.find((x) => x.n === item.current);
+    const v = item.versions.find((x) => x.n === chosen(item));
     const url = viewable(v?.url ?? item.url);
     const blocked = item.kind === 'url' ? v?.frameBlocked : null;
     const key = blocked ? `blocked:${url}` : url;
@@ -74,17 +89,12 @@ export async function mount(el, ctx) {
   let lineKey = '';
   function line(item) {
     const a = item.approval?.status === 'pending' ? item.approval : null;
-    const many = item.kind !== 'tool' && item.versions.length > 1;
-    const key = JSON.stringify([item.id, item.current, item.versions.map((v) => [v.n, v.note]), a?.id]);
+    const old = chosen(item) !== newest(item);
+    const key = JSON.stringify([item.id, old, a?.id]);
     if (key === lineKey) return;
     lineKey = key;
     note.textContent = '';
     const kids = [];
-    if (many) {
-      const s = make('select', { onchange: () => void api(`/api/canvas/${item.id}/version`, { n: Number(s.value) }).catch((e) => say(e.message)) }, ...item.versions.map((v) => new Option(`Version ${v.n}${v.note ? `: ${v.note}` : ''}`, v.n, false, v.n === item.current)));
-      s.setAttribute('aria-label', 'Version');
-      kids.push(s);
-    }
     if (a) {
       const drawn = performance.now();
       const b = (label, decision, look) => make('button', {
@@ -92,7 +102,10 @@ export async function mount(el, ctx) {
         // Only the person's own click, and not one that was meant for what was there before.
         onclick: (e) => trusted(e) && performance.now() - drawn > 400 && void api(`/api/approvals/${a.id}`, { decision, comment: '' }).catch((x) => say(x.message)),
       });
-      kids.push(make('span', { className: 'q', textContent: `Approval needed: ${a.title}` }), b('Approve', 'approve', 'go'), b('Request changes', 'changes', ''));
+      kids.push(make('span', { className: 'q', textContent: `Approval needed: ${a.title}` }));
+      // Nobody approves the newest version while an older one is on the screen.
+      if (old) kids.push(make('button', { type: 'button', className: 'btn small go', textContent: 'Show the newest version', onclick: () => look(newest(item)) }));
+      else kids.push(b('Approve', 'approve', 'go'), b('Request changes', 'changes', ''));
     }
     bar.replaceChildren(...kids, note);
     root.classList.toggle('with-line', kids.length > 0);

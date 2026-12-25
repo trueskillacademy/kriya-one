@@ -14,7 +14,7 @@ import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
 import { appIcon } from './icons.js';
-import { DOCK, elsewhere, follows, nextApp, roomFor, undoView, view } from './universelib.js';
+import { DOCK, elsewhere, follows, needs, nextApp, resultKey, small as smallView, standAt, undoView, view } from './universelib.js';
 
 const $ = (id) => document.getElementById(id);
 const shell = window.kriyaUniverse ?? null; // the desktop app around it; none in a browser
@@ -127,7 +127,7 @@ let front = null;
 let recent = [];
 let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
-let room = { left: 0, right: 0, bottom: DOCK };
+let room = { left: 0, right: 0, bottom: DOCK, over: null };
 const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') };
 const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
 const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
@@ -221,6 +221,7 @@ async function frame(w) {
 }
 function appEvent(w, type, data) {
   if (type === 'title') (w.file = String(data?.name ?? '').slice(0, 200)), drawDock(), tellView();
+  else if (type === 'caret') (w.cell = cellOf(data)), front === w.app.id && place();
   else if (type === 'closed') closeWin(w.app.id);
   else if (['selection', 'personChanged', 'saved'].includes(type)) tellServer({ type: 'event', app: w.app.id, event: type, data });
 }
@@ -319,6 +320,7 @@ function setFront(id, first, still) {
   if (from === id) return;
   front = L.front = id;
   if (id) recent = [id, ...recent.filter((x) => x !== id)];
+  place();
   drawDock(); // first, so that the icon the app grows from is there
   swap(from, id, first, still);
   for (const k of [from, id]) {
@@ -662,7 +664,7 @@ function drawActs($el, acts, key, context) {
     return b;
   }));
   changedAt = performance.now();
-  if (had) requestAnimationFrame(focusKriya);
+  if (had) requestAnimationFrame(refocus);
   return k;
 }
 function setIcon($el, name, make = icon) {
@@ -776,12 +778,12 @@ function paint() {
     $('work-row').hidden = !w.title;
     const stopping = document.activeElement === $('b-stop') && !w.stop;
     $('b-stop').hidden = !w.stop;
-    if (stopping) requestAnimationFrame(focusKriya);
+    if (stopping) requestAnimationFrame(refocus);
     drawList($('warn'), w.warnings, (t) => [t]);
     drawList($('next'), w.next, (x) => {
       const t = document.createElement('span');
       t.textContent = x.text;
-      const b = small('Remove', `Remove: ${x.text}`, () => void ask('remove', { id: x.id }).then(() => document.activeElement === document.body && focusKriya()));
+      const b = small('Remove', `Remove: ${x.text}`, () => void ask('remove', { id: x.id }).then(() => document.activeElement === document.body && refocus()));
       b.className = 'link';
       return [t, b];
     });
@@ -794,19 +796,26 @@ function paint() {
   } else actsKey = drawActs($('acts'), [], actsKey, '');
   drawRows(w?.rows);
   if (v.start) drawStart(v.start);
-  if (hidMute) requestAnimationFrame(focusKriya);
+  if (hidMute) requestAnimationFrame(refocus);
   if ((S?.ask?.id ?? null) !== askShown) {
     askShown = S?.ask?.id ?? null;
     askAt = performance.now();
   }
+  drawSmall(v);
   tell(v);
-  keepIn();
+  place();
 }
-/** The keyboard comes to Kriya: to what is asked, else to the line to type in. */
-function focusKriya() {
-  if ($('cmp-body').hidden) fold(false);
+/** The keyboard comes to Kriya: to what is asked, else to the line to type in; small, to its button. */
+function refocus() {
+  if (isSmall) return void $('b-open').focus();
   const first = [...$('acts').children, ...(S?.phase === 'asking' ? [] : [$('ask-in')]), $('b-mute')].find((b) => b.getClientRects().length);
   (S?.phase === 'asking' || $('ask').hidden ? first : $('ask-in'))?.focus();
+}
+/** Ctrl+Alt+K: to Kriya, opening its window; from inside the window, small again. */
+function kriyaKey() {
+  if (!isSmall && $('cmp').contains(document.activeElement)) return shrink(true);
+  shrink(false);
+  refocus();
 }
 
 $('away-go').onclick = () => {
@@ -821,56 +830,121 @@ $('b-mute').onclick = () => {
   remember({ muted: L.muted });
   paint();
 };
-function fold(shut) {
-  $('cmp-body').hidden = shut;
-  const b = $('b-fold');
-  b.setAttribute('aria-expanded', String(!shut));
-  b.setAttribute('aria-label', shut ? 'Unfold Kriya' : 'Fold Kriya');
-  b.title = shut ? 'Unfold' : 'Fold';
-  setIcon(b, shut ? 'chevron-down' : 'chevron-up');
-  keepIn();
-  makeRoom();
-}
-$('b-fold').onclick = () => fold(!$('cmp-body').hidden);
 
-/** Kriya's window stays on the desk, above the bar, when it grows or the desk shrinks. */
+// ---- its place. The window is a card on top of the app, which always has the whole desk. One click makes it a small round
+// button; both stay where the person dragged them, also after the desk is opened again.
+const PLACE = 'kriya-universe-window';
+const FIRST = { small: false, open: { right: 12, top: 92 }, button: { right: 12, top: 92 } }; // under an app's own two rows of buttons
+const kept = (() => {
+  try {
+    const p = JSON.parse(localStorage.getItem(PLACE)) ?? {};
+    const spot = (x, d) => (Number.isFinite(x?.right) && Number.isFinite(x?.top) ? { right: x.right, top: x.top } : { ...d });
+    return { small: p.small === true, open: spot(p.open, FIRST.open), button: spot(p.button, FIRST.button) };
+  } catch {
+    return structuredClone(FIRST);
+  }
+})();
+const keep = () => {
+  try {
+    localStorage.setItem(PLACE, JSON.stringify(kept));
+  } catch {}
+};
 const float = $('float');
-function keepIn() {
-  if (!float.style.left) return;
-  const a = $('area');
-  float.style.left = `${Math.max(0, Math.min(parseFloat(float.style.left), a.clientWidth - float.offsetWidth))}px`;
-  float.style.top = `${Math.max(0, Math.min(parseFloat(float.style.top), a.clientHeight - DOCK - float.offsetHeight))}px`;
+let isSmall = null;
+let waved = ''; // the question the person made the window small for
+let seen = ''; // the result they have seen
+let dragging = false;
+
+function shrink(on) {
+  waved = on ? needs(S, L) ?? '' : '';
+  kept.small = on;
+  keep();
+  paint();
 }
-/** The app on the screen keeps the side free where Kriya's window floats. */
-function makeRoom() {
+/** Small or open. Only a question that waits opens it by itself; answered, it is small again. */
+function drawSmall(v) {
+  const need = needs(S, L);
+  const on = kept.small && !(need && need !== waved);
+  if (on !== isSmall) {
+    const had = float.contains(document.activeElement);
+    isSmall = on;
+    $('cmp').hidden = on;
+    $('mini').hidden = !on;
+    float.classList.toggle('is-small', on);
+    changedAt = performance.now(); // what opened by itself under the pointer was not meant to be pressed
+    place();
+    if (had) refocus();
+  }
+  if (!on) seen = resultKey(v);
+  const m = smallView(v, need, seen);
+  $('mini').dataset.look = m.look;
+  setIcon($('mini-ear'), L.step === 'session' ? v.icon : null);
+  setIcon($('mini-say'), m.icon || null);
+  $('mini-say').hidden = !m.icon;
+  if ($('b-open').title !== m.label) ($('b-open').title = m.label), $('b-open').setAttribute('aria-label', `${m.label}. Open Kriya’s window`);
+  if (document.activeElement === $('mini-stop') && !m.stop) $('b-open').focus();
+  $('mini-stop').hidden = !m.stop;
+}
+$('b-small').onclick = () => (shrink(true), $('b-open').focus());
+$('mini-stop').onclick = () => void stopWork();
+
+const cellOf = (d) => (d && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(d[k])) ? { x: d.x, y: d.y, w: d.w, h: d.h } : null);
+/** Put it where it belongs: where the person wants it, inside the desk, beside the cell they are in. */
+function place() {
   const a = $('area');
-  if (!a.clientWidth) return;
-  const next = roomFor({ width: a.clientWidth, left: float.offsetLeft, w: float.offsetWidth, folded: $('cmp-body').hidden });
-  if (JSON.stringify(next) === JSON.stringify(room)) return;
-  room = next;
-  a.style.setProperty('--room-l', `${room.left}px`);
-  a.style.setProperty('--room-r', `${room.right}px`);
+  if (dragging || !a.clientWidth || isSmall === null) return;
+  const size = { w: float.offsetWidth, h: float.offsetHeight };
+  const p = standAt({ at: isSmall ? kept.button : kept.open, size, desk: { w: a.clientWidth, h: a.clientHeight }, cell: front ? wins.get(front)?.cell : null });
+  Object.assign(float.style, { left: `${p.x}px`, top: `${p.y}px`, right: 'auto' });
+  float.classList.toggle('at-left', p.x < 120);
+  const over = { x: float.offsetLeft, y: float.offsetTop, ...size };
+  if (JSON.stringify(over) === JSON.stringify(room.over)) return;
+  room = { ...room, over };
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
 }
-new ResizeObserver(() => (keepIn(), makeRoom())).observe($('area'));
-$('drag').onpointerdown = (e) => {
-  if (e.button !== 0 || e.target.closest('button') || innerWidth <= 760) return;
-  const d = $('area').getBoundingClientRect();
-  const r = float.getBoundingClientRect();
-  const dx = e.clientX - r.left;
-  const dy = e.clientY - r.top;
-  const t = $('drag');
-  t.setPointerCapture(e.pointerId);
-  t.classList.add('dragging');
-  t.onpointermove = (m) => {
-    Object.assign(float.style, { left: `${m.clientX - d.left - dx}px`, top: `${m.clientY - d.top - dy}px`, right: 'auto' });
-    keepIn();
-  };
-  t.onpointerup = t.onpointercancel = () => {
-    t.onpointermove = t.onpointerup = t.onpointercancel = null;
-    t.classList.remove('dragging');
-    makeRoom();
-  };
+new ResizeObserver(place).observe($('area'));
+new ResizeObserver(place).observe(float);
+/** Drag by the title, or the small button itself; a press that did not move is a click. */
+function draggable(t, moved) {
+  t.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || (e.target.closest('button') && e.target.closest('button') !== t) || innerWidth <= 760) return;
+    const a = $('area');
+    const r = float.getBoundingClientRect();
+    const dx = e.clientX - r.left;
+    const dy = e.clientY - r.top;
+    const from = [e.clientX, e.clientY];
+    t.setPointerCapture(e.pointerId);
+    t.onpointermove = (m) => {
+      if (!dragging && Math.hypot(m.clientX - from[0], m.clientY - from[1]) < 5) return;
+      dragging = true;
+      t.classList.add('dragging');
+      const d = a.getBoundingClientRect();
+      const x = Math.max(0, Math.min(m.clientX - d.left - dx, a.clientWidth - float.offsetWidth));
+      const y = Math.max(0, Math.min(m.clientY - d.top - dy, a.clientHeight - DOCK - float.offsetHeight));
+      Object.assign(float.style, { left: `${x}px`, top: `${y}px`, right: 'auto' });
+      kept[isSmall ? 'button' : 'open'] = { right: Math.round(a.clientWidth - float.offsetWidth - x), top: Math.round(y) };
+    };
+    t.onpointerup = t.onpointercancel = () => {
+      t.onpointermove = t.onpointerup = t.onpointercancel = null;
+      t.classList.remove('dragging');
+      if (!dragging) return;
+      dragging = false;
+      moved?.();
+      keep();
+      // Put on the cell by hand, it stays there until the person goes to another cell.
+      const w = front && wins.get(front);
+      if (w) w.cell = null;
+      place();
+    };
+  });
+}
+draggable($('drag'));
+let pulled = 0;
+draggable($('b-open'), () => (pulled = performance.now()));
+$('b-open').onclick = (e) => {
+  if (e.detail > 0 && performance.now() - pulled < 300) return;
+  shrink(false);
+  refocus();
 };
 addEventListener('ts-themechange', () => {
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});
@@ -880,7 +954,7 @@ addEventListener('ts-themechange', () => {
 function keys(e) {
   if (e.code === 'KeyH') (dockBtn(front ?? 'all') ?? dockBtn('all')).focus();
   else if (e.code === 'KeyJ') step(e.shiftKey ? -1 : 1);
-  else if (e.code === 'KeyK') focusKriya();
+  else if (e.code === 'KeyK') kriyaKey();
 }
 addEventListener('keydown', (e) => {
   if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
@@ -934,7 +1008,6 @@ if (shell) {
   ear.set('hold', !!info.hold);
   if (info.away) setAway(info.away);
 }
-fold(false);
 await oneListener();
 ear.set('muted', L.muted);
 paint();

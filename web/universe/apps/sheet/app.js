@@ -48,6 +48,7 @@ export async function mount(el, host) {
     first: () => tell(goBack),
     copy: () => tell(saveCopy),
     selected: () => host.emit('selection', view.held()),
+    stands: (cell) => host.emit('caret', cell),
   });
   host.on?.('theme', (t) => view.theme(typeof t === 'string' ? t : t?.theme ?? host.theme));
 

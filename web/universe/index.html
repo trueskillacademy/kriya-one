@@ -35,10 +35,14 @@
     <p id="app-info" role="status"></p>
   </section>
   <div class="cmp-page cmp-in" id="float">
+    <div class="mini" id="mini" hidden>
+      <button type="button" class="mini-b" id="b-open"><img src="{{favicon}}" alt="" width="28" height="28" draggable="false"><span class="mini-ear" id="mini-ear" aria-hidden="true"></span><span class="mini-say" id="mini-say" aria-hidden="true" hidden></span></button>
+      <button type="button" class="btn stop" id="mini-stop" hidden><span class="stop-sq" aria-hidden="true"></span>Stop work</button>
+    </div>
     <section class="cmp" id="cmp" data-ear="wait" aria-label="Kriya">
       <header class="cmp-top" id="drag">
         <img class="mark" src="{{favicon}}" alt="" width="20" height="20"><h2>Kriya</h2><span class="in" id="crew" hidden></span><span class="sp"></span>
-        <button type="button" class="icon-btn" id="b-fold" aria-expanded="true" aria-controls="cmp-body"></button>
+        <button type="button" class="icon-btn" id="b-small" aria-label="Shrink Kriya’s window to a button" title="Shrink to a button (Ctrl+Alt+K)"><span data-icon="minimize-2"></span></button>
       </header>
       <div id="cmp-body">
         <div class="ear">

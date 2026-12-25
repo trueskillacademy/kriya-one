@@ -1,12 +1,12 @@
 // The row of tabs of Canvas and Workers: one tab each, with the keyboard too (arrows, Home, End; Delete closes where a
-// tab can be closed). With many of them the row scrolls to the one on the screen, and a field finds one by name.
+// tab can be closed); also the row of a canvas page's versions (cls, head). With many of them the row scrolls to the one on the screen, and a field finds one by name.
 import { icon } from '../../icons.js';
 import { plain } from '../universelib.js';
 
 const MANY = 8;
 
 /** o: { label, find: the field's words, many: what they are called, pick(id), close?(id) } → { el, draw(items, at), show(id) }. items: { id, name, title, on } */
-export function tabRow({ label, find, many, pick, close }) {
+export function tabRow({ label, find, many, pick, close, cls = 'tab', head = '' }) {
   const el = document.createElement('div');
   el.className = 'tabbar';
   const list = document.createElement('div');
@@ -43,6 +43,11 @@ export function tabRow({ label, find, many, pick, close }) {
   list.onscroll = ends;
   new ResizeObserver(() => (nodes.get(at)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), ends())).observe(list);
   el.append(before, list, after, field, count);
+  if (head) {
+    const h = document.createElement('span');
+    Object.assign(h, { className: 'row-name', textContent: head });
+    el.prepend(h);
+  }
   const nodes = new Map();
   let items = [];
   let at = null;
@@ -58,8 +63,8 @@ export function tabRow({ label, find, many, pick, close }) {
       let n = nodes.get(x.id);
       if (!n) {
         n = document.createElement('div');
-        n.className = 'tab';
-        n.id = `tab-${x.id}`;
+        n.className = cls;
+        n.id = `${cls}-${x.id}`;
         n.setAttribute('role', 'tab');
         const dot = document.createElement('i');
         dot.className = 'dot';

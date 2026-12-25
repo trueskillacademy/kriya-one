@@ -57,7 +57,8 @@ export class SheetView {
     const inside = new CSSStyleSheet();
     inside.replaceSync('.xg-obj.xg-chart { filter: var(--sheet-chart, none); border-radius: 8px; overflow: hidden; }');
     if (ed.shadowRoot) ed.shadowRoot.adoptedStyleSheets = [...ed.shadowRoot.adoptedStyleSheets, inside];
-    ed.addEventListener('selection-change', () => this.selected());
+    ed.addEventListener('selection-change', () => (this.selected(), this.stand(true)));
+    ed.shadowRoot?.addEventListener('scroll', () => this.stand(false), true);
     ed.addEventListener('sheet-change', () => (this.drawTabs(), this.selected()));
     this.fx.addEventListener('focus', () => (this.fxAt = this.at()));
     this.fx.addEventListener('keydown', (e) => {
@@ -113,9 +114,10 @@ export class SheetView {
     const right = m.colLeft(used.end.col + 1);
     const bottom = m.rowTop(used.end.row + 1);
     const zoom = (this.ed.zoom || 100) / 100;
-    const room = (this.box.clientWidth - (this.host.room?.right ?? 0)) / zoom - 40;
     let x = right + 13;
     let y = m.rowTop(Math.min(area?.start.row ?? 0, used.start.row)) + 10;
+    const over = this.host.room?.over; // Kriya's window: what is new does not start behind it
+    const room = (over && over.y < this.box.offsetTop + (y + ht) * zoom && over.x > this.box.clientWidth / 2 ? over.x : this.box.clientWidth) / zoom - 40;
     if (x + w > room && this.box.clientWidth) [x, y] = [10, bottom + 16];
     const others = sheet.drawings.filter((d) => d.anchor?.from).map((d) => {
       const a = d.anchor;
@@ -179,6 +181,26 @@ export class SheetView {
     this.boldBtn.setAttribute('aria-pressed', String(!!st?.font?.bold));
     this.drawStatus(s, ranges ?? [range]);
     this.on.selected?.();
+  }
+
+  /** Where the active cell is on the screen, for the desk: Kriya's window steps aside for it. Behind the bar of apps, the
+      table scrolls up. */
+  stand(scroll) {
+    if (this.standing) return void (this.standing.scroll ||= scroll);
+    const now = (this.standing = { scroll });
+    void this.painted().then(() => {
+      this.standing = null;
+      const root = this.ed.shadowRoot;
+      let r = null;
+      for (const el of root?.querySelectorAll('.xg-active, .xg-outline') ?? []) {
+        const b = el.getBoundingClientRect();
+        const q = el.closest('.xg-q')?.getBoundingClientRect();
+        if (b.width && q && b.right > q.left && b.left < q.right && b.bottom > q.top && b.top < q.bottom && (!r || el.className.includes('xg-active'))) r = b;
+      }
+      const under = r && r.height < innerHeight / 2 ? r.bottom - (innerHeight - (this.host.room?.bottom ?? 0)) : 0;
+      if (now.scroll && under > 0 && Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 170 + r.width / 2) return void root.querySelector('.xg-scroller')?.scrollBy(0, under + 8), void this.stand(false);
+      this.on.stands?.(r && r.width < innerWidth / 2 && r.height < innerHeight / 2 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null);
+    });
   }
 
   drawStatus(s, ranges) {

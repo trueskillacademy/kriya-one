@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const WEB = path.resolve(import.meta.dirname, '..', 'web', 'universe');
 const load = (f: string) => import(pathToFileURL(path.join(WEB, f)).href) as Promise<any>;
-const { follows, nextApp, roomFor, view, elsewhere, undoView } = await load('universelib.js');
+const { follows, needs, nextApp, resultKey, small, standAt, view, elsewhere, undoView } = await load('universelib.js');
 const { model } = await load('apps/test/model.js');
 
 describe('where the screen goes', () => {
@@ -28,11 +28,30 @@ describe('where the screen goes', () => {
     assert.equal(nextApp(o, ['b'], null, 1), 'b');
     assert.equal(nextApp(o, [], null, 1), null);
   });
-  test('Kriya’s window has its side kept free, where there is room; folded or narrow, none', () => {
-    assert.deepEqual(roomFor({ width: 1400, left: 1000, w: 380, folded: false }), { left: 0, right: 400, bottom: 74 });
-    assert.deepEqual(roomFor({ width: 1400, left: 20, w: 380, folded: false }), { left: 400, right: 0, bottom: 74 });
-    assert.equal(roomFor({ width: 1400, left: 1000, w: 380, folded: true }).right, 0);
-    assert.equal(roomFor({ width: 700, left: 300, w: 380, folded: false }).right, 0);
+  test('Kriya’s window stands where the person put it, inside the desk, and steps aside for the cell they are in', () => {
+    const desk = { w: 1280, h: 756 };
+    const size = { w: 324, h: 300 };
+    const at = { right: 12, top: 92 };
+    assert.deepEqual(standAt({ at, size, desk, cell: null }), { x: 944, y: 92 });
+    assert.deepEqual(standAt({ at, size, desk, cell: { x: 100, y: 100, w: 64, h: 20 } }), { x: 944, y: 92 }, 'a cell elsewhere');
+    const cell = { x: 1000, y: 200, w: 64, h: 20 };
+    assert.deepEqual(standAt({ at, size, desk, cell }), { x: 664, y: 92 }, 'beside the cell');
+    assert.deepEqual(standAt({ at: { right: 5000, top: 5000 }, size, desk, cell: null }), { x: 0, y: 382 }, 'inside, above the bar');
+    assert.deepEqual(standAt({ at, size, desk: { w: 700, h: 400 }, cell: null }), { x: 364, y: 26 }, 'a smaller desk');
+    assert.equal(standAt({ at, size, desk: { w: 330, h: 380 }, cell: { x: 0, y: 0, w: 330, h: 300 } }).hides, true);
+  });
+  test('small: only a question opens it; work, results and the microphone are marked on the button', () => {
+    assert.equal(needs({ phase: 'working' }, { step: 'session' }), null);
+    assert.equal(needs({ phase: 'done' }, { step: 'session' }), null);
+    assert.equal(needs({ phase: 'asking', ask: { id: 'q1' } }, { step: 'session' }), 'ask:q1');
+    assert.equal(needs(null, { step: 'start', start: { mode: 'soon' } }), null, 'it starts by itself');
+    assert.equal(needs(null, { step: 'start', start: { mode: 'first' } }), 'start:first');
+    const busy = small({ title: 'Listening', work: { title: 'Working in Sheet', stop: true, icon: 'spin' } }, null, '');
+    assert.deepEqual([busy.look, busy.stop, busy.label], ['busy', true, 'Kriya. works: Working in Sheet. Listening']);
+    const done = { title: 'Muted', work: { title: 'The totals are in', icon: 'check' } };
+    assert.equal(small(done, null, '').look, 'new');
+    assert.equal(small(done, null, resultKey(done)).look, '', 'seen');
+    assert.equal(small({ title: 'Muted', work: { title: 'Send it?', stop: true } }, 'ask:q1', '').look, 'ask');
   });
 });
 
