@@ -55,6 +55,9 @@ export interface SessionSpec {
   // slim env (CLAUDE_SLIM_ENV), and guarded commands keep the session's UPA_TOKEN for `kriya-tool` / `kriya`
   // (engineguard.ts shellToken). Pi and Qwen Code read it in their config (osssession.ts). Absent: full, as before.
   toolset?: Resolved | null;
+  // Companion's own session (companion.ts): every shell command is checked first (deleting needs the user's click), and
+  // a turn stopped while it starts sends nothing any more. Absent for every other session: nothing changes there.
+  companion?: boolean;
 }
 
 export interface StatusFile {
@@ -460,7 +463,10 @@ export class Session {
           { matcher: 'Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] },
           ...(spec.nudgeHook ? [{ matcher: '*', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook, ['nudge']), timeout: 5 }] }] : []),
         ],
-        PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] }],
+        PreToolUse: [
+          { matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] },
+          ...(spec.companion ? [{ matcher: 'Bash', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook, ['companion']), timeout: 15 }] }] : []),
+        ],
       },
     };
     const { mcpJson, settingsJson } = writeClaudeConf(this.dir, claudeMcpServers(spec), settings);
@@ -664,8 +670,9 @@ export class Session {
         if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
         // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
         if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };
-        // Stopped while it started: the prompt must not go in any more.
-        if (this.cancelled) return { ok: false, sent, text: '', reason: 'cancelled' };
+        // Stopped while it started: the prompt must not go in any more. Companion only: the assistant and the workers keep
+        // an unsent message and would send it again after the user stopped it.
+        if (spec.companion && this.cancelled) return { ok: false, sent, text: '', reason: 'cancelled' };
         const file = transcriptPath(spec.cwd, rec.sessionId, this.configDir);
         const offset = fileExists(file) ? fs.statSync(file).size : 0;
         tail = new Tail(file, offset);

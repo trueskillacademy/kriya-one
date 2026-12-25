@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Companion (Beta).** A small see-through window that listens hands-free and works on your computer while you work in
+  your own apps. Switch it on in **Settings → Devices → Machines**, then choose **Companion** in the ⋯ menu or the tray.
+  Say what you want, add to it while it works, or say "stop". It asks before it sends, pays or deletes; paying and
+  deleting always need a click. Only one part of Kriya listens at a time. Off until you turn it on.
+- Kriya can run several file searches at the same time.
+
 ## 0.5.9 (2026-12-24)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works

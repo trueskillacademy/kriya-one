@@ -92,7 +92,7 @@ export function meaning(text, { ask = null, askAt = 0, began = Infinity, phase =
 
 /**
  * Whether the microphone may be open now. Reasons to keep it shut: not started yet ('start'), 'muted', 'away' (locked or
- * asleep), 'hold' (a meeting or dictation uses it), 'closing'. mic: { open({ calibrate }) → Promise<'' | problem>,
+ * asleep), 'hold' (a meeting or dictation uses it), 'other' (Companion listens in another window), 'closing'. mic: { open({ calibrate }) → Promise<'' | problem>,
  * shut() }: shut() stops the recording at its source, at once. One open at a time, and an open that finishes after the
  * reason came is shut again. onChange() after every change.
  */
@@ -101,9 +101,11 @@ export function createEar({ mic, onChange = () => {} }) {
   let state = 'shut'; // shut | opening | open
   let problem = '';
   let calibrated = false;
+  let dropped = false; // shut while it was opening: what then comes back is not used
   async function settle() {
     if (why.size) {
-      if (state !== 'opening') state = 'shut';
+      if (state === 'opening') dropped = true;
+      else state = 'shut';
       mic.shut();
       return onChange();
     }
@@ -112,10 +114,11 @@ export function createEar({ mic, onChange = () => {} }) {
     problem = '';
     onChange();
     const p = await mic.open({ calibrate: !calibrated }).catch((e) => e?.name || 'Error');
-    if (why.size) {
+    if (why.size || dropped) {
+      dropped = false;
       state = 'shut';
       mic.shut();
-      return onChange();
+      return why.size ? onChange() : settle();
     }
     problem = p || '';
     state = p ? 'shut' : 'open';
@@ -186,6 +189,7 @@ function earView(l) {
   if (l.away) return { ear: 'wait', icon: 'mic-off', title: 'Microphone off', heard: l.away === 'sleep' ? 'The computer was asleep.' : 'The screen is locked.', mute: false };
   if (l.muted) return { ear: 'off', icon: 'mic-off', title: 'Muted', heard: l.working ? 'Kriya can’t hear you. The work goes on.' : 'Kriya can’t hear you.', mute: true };
   if (l.hold) return { ear: 'wait', icon: l.hold === 'meeting' ? 'users' : 'keyboard', title: 'Not listening', heard: l.hold === 'meeting' ? 'Meeting Coach is using the microphone. I listen again when the meeting ends.' : 'You are dictating. I listen again after that.', mute: true };
+  if (l.other) return { ear: 'wait', icon: 'mic-off', title: 'Not listening', heard: 'Companion is open in another window and listens there.', mute: true };
   if (l.speaking) return { ear: 'wait', icon: 'volume-2', title: 'Kriya is speaking', heard: `“${short(l.speaking, 160)}”`, mute: true };
   if (l.mic === 'refused') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'This computer does not let Kriya use the microphone.', mute: false };
   if (l.mic === 'missing') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'I can’t find a microphone. Plug one in, then try again.', mute: false };
@@ -203,7 +207,7 @@ export const isWorking = (s) => !!s && (s.phase === 'working' || s.phase === 'as
 
 /** The microphone's trouble comes first in the lower box: { title, acts } or null. */
 function micTrouble(l) {
-  if (l.muted || l.hold || l.away || l.closing || l.speaking) return null;
+  if (l.muted || l.hold || l.other || l.away || l.closing || l.speaking) return null;
   if (['refused', 'missing', 'failed'].includes(l.mic)) return { acts: [...(l.soundSettings ? [['sound', 'Open sound settings', 'go']] : []), ['retry', 'Try again', l.soundSettings ? '' : 'go']] };
   if (l.mic === 'silent') return { title: l.micLabel ? `Using: ${l.micLabel}` : '', acts: [['retry', 'Calibrate again', 'go'], ...(l.soundSettings ? [['sound', 'Open sound settings', '']] : [])] };
   return null;
@@ -221,10 +225,12 @@ function workView(s, l) {
     // Everyone it goes to is named, whatever the worker wrote into its question.
     const told = `${s.ask.question} ${s.ask.detail}`.toLowerCase();
     const to = (s.ask.recipients ?? []).filter((r) => !told.includes(r.toLowerCase()));
+    // So is what a click would delete or pay: the worker's own title may not say it.
+    const about = !voice && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}.` : '';
     return {
-      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, stop: canStop(s), next,
+      icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, stop: canStop(s), next,
       acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'No', '']],
-      fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold ? 'Or say “Yes, send it”.' : '',
+      fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold && !l.other ? 'Or say “Yes, send it”.' : '',
     };
   }
   if (s.phase === 'working') {

@@ -838,6 +838,28 @@ read what is on the screen, click, type and open apps, while you watch. **Stop n
 so does moving the mouse or typing yourself. Typing into a document or a multi-line box adds to it at the cursor; it
 never replaces the text there. Sending, paying, installing or deleting asks you first.
 
+### Companion (Beta)
+
+A small see-through window that listens while it is open and works on your computer. Turn it on in **Settings → Devices →
+Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
+
+- **Start:** choose **Companion** in the ⋯ menu or the tray. The first time, pick a model and press **Start**. After that
+  it starts by itself in 3 seconds, unless you press **Don't start yet**.
+- **Talk:** just say what you want; there is no wake word. You can add to it while it works. What it hears as a sentence
+  is also in Kriya's chat, marked "not a request" when it was none.
+- **Mute mic** turns the microphone off at once. The work goes on.
+- **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
+  locked screen or sleep, unfinished work waits until you say "carry on".
+- **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
+  click.
+- **Deleting:** a command that deletes files outside Companion's own folder is held until you click. Kriya can't see what
+  a script or another program deletes by itself; there Companion only has its instructions to ask you.
+- **Keyboard:** Ctrl+Alt+K (Cmd+Option+K on a Mac) brings the keyboard to Companion. Press it again, or Escape, to go
+  back.
+- **Meetings:** while Meeting Coach or dictation uses the microphone, Companion waits and says so. Kriya's main window
+  doesn't listen while Companion is open.
+- **Linux:** on a Wayland desktop Companion is a normal small window: it can't stay on top.
+
 ### Open Kriya from other devices
 
 Settings → **Phone & devices** → **Use Kriya on your phone** (in Advanced: **Remote access & network** → **Who can

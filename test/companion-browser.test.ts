@@ -80,6 +80,28 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     }
   });
 
+  test('one listener in a browser: a second Companion waits for the first, and Kriya’s panel is quiet meanwhile', async () => {
+    const p = await open('notready');
+    await p.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live', null, { timeout: 12_000 });
+    // The panel's part of it (web/app/companion.js) in a tab of the same browser, opened after Companion.
+    const panel = await p.context().newPage();
+    await panel.goto(`${base}/ui/companion/companion.css`);
+    const shown = (want: boolean) => panel.waitForFunction(async (w) => (await import('/ui/onscreen.js' as any)).panelShown() === w, want, { timeout: 8000 });
+    await panel.evaluate(() => import('/ui/app/companion.js' as any));
+    await shown(false);
+    const q = await p.context().newPage();
+    await q.goto(`${base}/companion`);
+    await say(q, 'heard', /another window/);
+    await q.waitForTimeout(500);
+    assert.equal(await mic(q), 'off');
+    await p.close();
+    await q.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live', null, { timeout: 12_000 });
+    await shown(false);
+    await q.close();
+    await shown(true);
+    await panel.context().close();
+  });
+
   test('an approval: a script’s click decides nothing, the user’s does; closing with work running asks first', async () => {
     const p = await open('idle');
     await p.waitForSelector('[data-do="start"]');

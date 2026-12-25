@@ -34,5 +34,21 @@ export const companionItem = () =>
   desk && on ? { id: 'companion', icon: 'laptop', label: 'Companion', sub: 'small window, hands-free, works in your apps', action: true, run: () => void desk.open() } : null;
 
 desk?.onOpen(opened);
+
+// In a browser there is no desktop app to say so: Companion's page holds a lock while it is open (web/companion/companion.js).
+const LOCK = 'kriya-companion';
+let watching = false;
+async function watchLock() {
+  if (desk || watching || !navigator.locks) return;
+  watching = true;
+  if ((await navigator.locks.query()).held.some((l) => l.name === LOCK)) {
+    opened(true);
+    await navigator.locks.request(LOCK, { mode: 'shared' }, () => {}); // given once that page is gone
+    opened(false);
+  }
+  watching = false;
+}
+new BroadcastChannel(LOCK).onmessage = () => void watchLock();
+void watchLock();
 // Switched on or off in Settings while this page is open (server event `companion`, passed on by web/app/boot.js).
 addEventListener('kriya:companion', (e) => void companionSetting(e.detail?.on === true));

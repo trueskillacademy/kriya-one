@@ -114,3 +114,31 @@ test('ended in the middle of a command: the command dies with it, though it has 
   await wait(3500);
   assert.equal(fs.existsSync(out), false, 'nothing was written afterwards');
 });
+
+test('stopped while it starts: Companion’s request is not sent; any other session’s is, as before (its caller would send it again)', async () => {
+  for (const companion of [true, undefined]) {
+    const s = new Session(companion ? 'startc' : 'starto');
+    const ready = s.waitReady.bind(s);
+    s.waitReady = async () => { // Stop comes just as Claude Code is up
+      const r = await ready();
+      await s.interrupt();
+      return r;
+    };
+    const t = s.runTurn({ ...spec(s.name), ...(companion ? { companion } : {}) }, 'essay', { timeoutMs: 40_000 });
+    const r = await t;
+    assert.deepEqual([r.reason, r.sent], ['cancelled', !companion], r.error);
+    await s.kill();
+  }
+});
+
+test('only Companion’s session has the check before each shell command', async () => {
+  for (const companion of [true, undefined]) {
+    const s = new Session(companion ? 'hookc' : 'hooko');
+    await s.ensure({ ...spec(s.name), ...(companion ? { companion } : {}) });
+    const file = fs.readdirSync(s.dir, { recursive: true }).map(String).find((x) => x.endsWith('settings.json'))!;
+    const hooks = JSON.parse(fs.readFileSync(path.join(s.dir, file), 'utf8')).hooks.PreToolUse;
+    assert.deepEqual(hooks.map((h: any) => h.matcher), companion ? ['WebFetch', 'Bash'] : ['WebFetch']);
+    if (companion) assert.match(hooks[1].hooks[0].command, /upa-guard-hook\.mjs['"]? companion$/);
+    await s.kill();
+  }
+});

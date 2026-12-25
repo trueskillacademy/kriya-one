@@ -141,6 +141,19 @@ describe('COMPANION1 the microphone', () => {
     assert.equal(s.open, 2);
   });
 
+  test('muted and unmuted again while it is still opening: opened anew, not left half open', async () => {
+    const { s, ear } = rig();
+    ear.set('start', false);
+    ear.set('muted', true);
+    ear.set('muted', false);
+    s.done[0]!();
+    await tick();
+    assert.equal(s.open, 2);
+    s.done[1]!();
+    await tick();
+    assert.deepEqual([ear.state, ear.problem, s.live], ['open', '', true]);
+  });
+
   test('every reason must be gone: locked, a meeting, muted', async () => {
     const { s, ear } = rig();
     ear.set('start', false);
@@ -235,6 +248,12 @@ describe('COMPANION1 what is shown', () => {
     assert.deepEqual(w.warnings, ['New recipient']);
   });
 
+  test('a question that needs a click names what it is about, whatever the worker wrote', () => {
+    const ask = { id: 'a', question: 'Tidy up?', detail: 'Old things.', target: '/home/x/Documents', recipients: [], voiceAllowed: false };
+    assert.equal(cl.view(S({ phase: 'asking', ask }), L()).work.sub, 'For: /home/x/Documents. Old things.');
+    assert.equal(cl.view(S({ phase: 'asking', ask: { ...ask, detail: 'All of /home/x/Documents' } }), L()).work.sub, 'All of /home/x/Documents');
+  });
+
   test('paused, stopped, failed, done, closing', () => {
     const waiting = [{ id: 'm', text: 'Add rent', kind: 'unfinished', held: true }];
     const p = cl.view(S({ phase: 'paused', pausedBy: 'locked', waiting }), L());
@@ -263,5 +282,6 @@ describe('COMPANION1 what is shown', () => {
   test('a meeting or dictation has the microphone: said on screen', () => {
     assert.match(cl.view(S(), L({ hold: 'meeting', mic: 'off' })).heard, /Meeting Coach/);
     assert.match(cl.view(S(), L({ hold: 'dictation', mic: 'off' })).heard, /dictating/);
+    assert.match(cl.view(S(), L({ other: true, mic: 'off' })).heard, /another window/);
   });
 });

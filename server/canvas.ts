@@ -703,8 +703,9 @@ export const companionHook: { decided: ((a: Approval) => void) | null } = { deci
 export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via'], unticked?: unknown) {
   const a = getApproval(id);
   if (a.status !== 'pending') throw new CanvasError(`approval ${id} is already ${a.status}`);
-  // Whoever sends it: a question of Companion's is approved by voice only for sending, and never by the assistant.
-  if (a.companion && decision === 'approve' && (spoken || via) && (via === 'voice-chat' || !voiceAllowed(a))) throw new CanvasError('this one needs a click on its card');
+  // A question of Companion's is approved by voice only in its own window (companion.ts answer: the exact words, said after
+  // the question appeared) and only for sending; the main panel's looser words and the assistant can't.
+  if (a.companion && decision === 'approve' && (spoken || via) && (via !== 'companion' || !voiceAllowed(a))) throw new CanvasError('this one needs a click on its card');
   const left = decision === 'approve' ? checkUnticked(a, unticked) : [];
   store.update(() => {
     a.status = decision === 'approve' ? 'approved' : 'changes';

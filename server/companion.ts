@@ -7,6 +7,7 @@ import { compactWorkerIfDue } from './autocompact.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { knownEngines } from './coach.ts';
+import { deletion } from './companiondelete.ts';
 import { baseName, INSTRUCTIONS, isCarryOn, isSpokenYes, isStop, parseReply, plainStep, voiceAllowed } from './companionrules.ts';
 import { config, defaultClaudeModel, paths } from './config.ts';
 import * as desktop from './desktopdriver.ts';
@@ -80,6 +81,8 @@ interface Saved {
   /** What the open question belongs to. */
   asking: Item | null;
   seen: string[];
+  /** Approvals of a delete command that were used: each is good for one run. */
+  spent: string[];
   /** Told to the worker with its next request (a question that was cancelled, a recap). */
   notes: string[];
   pausedBy: PausedBy | null;
@@ -136,7 +139,7 @@ const BOOT = crypto.randomBytes(6).toString('hex');
 let rev = 0;
 
 function blank(): Saved {
-  return { on: false, choice: null, workerId: null, current: null, waiting: [], asking: null, seen: [], notes: [], pausedBy: null, stopped: false, lastRequest: null, result: null, error: null };
+  return { on: false, choice: null, workerId: null, current: null, waiting: [], asking: null, seen: [], spent: [], notes: [], pausedBy: null, stopped: false, lastRequest: null, result: null, error: null };
 }
 const save = () => io?.write(FILE, f);
 
@@ -183,6 +186,7 @@ function spec(): SessionSpec {
     addDirs: [...new Set([...config.addDirs, ...config.fileRoots])].filter((d) => path.resolve(d) !== path.resolve(paths.home)),
     autoMemory: false,
     appendSystemPrompt: workerInstructions(h, INSTRUCTIONS, ''),
+    companion: true,
   };
 }
 
@@ -513,6 +517,12 @@ function halt(why: Why, cancelQuestion: boolean): boolean {
   return cut.length > 0;
 }
 
+/** The step on this computer, and on a joined one: ending the engine alone would let that one run to its end. */
+function stopScreens() {
+  desktop.stop();
+  deps.stopMachines();
+}
+
 /** Stop: the desktop's step first, then the turn. Never waits for the model. */
 export async function stop() {
   const drove = desktop.stop().wasDriving;
@@ -556,10 +566,7 @@ function remove(b: any) {
 
 async function pause(b: any) {
   if (!['locked', 'sleep', 'closed'].includes(b?.reason)) throw new CompanionError(400, 'bad_request', 'reason is locked, sleep or closed.');
-  if (f.current) {
-    desktop.stop();
-    deps.stopMachines();
-  }
+  if (f.current) stopScreens();
   if (f.current || f.waiting.some((x) => !x.held)) halt(b.reason, false);
   changed();
   await ending;
@@ -569,7 +576,7 @@ async function pause(b: any) {
 async function close(b: any) {
   if (b?.work !== 'stop' && b?.work !== 'finish') throw new CompanionError(400, 'bad_request', 'work is stop or finish.');
   if (b.work === 'stop') {
-    if (f.current) desktop.stop();
+    if (f.current) stopScreens();
     halt('closed', true);
   } else if (question()) {
     // Nobody is there to answer: that request waits, the others go on.
@@ -618,6 +625,36 @@ export function requestApproval(a: { title: string; details?: string; item_id?: 
   return { ...r, note: 'The user sees the question now. End your turn; the answer comes as your next message.' };
 }
 
+const APPROVAL_MS = 10 * 60_000;
+const COMMAND_MAX = 2000;
+
+/**
+ * companion_command_check, from the hook before each shell command of this one session: deleting outside its own folder
+ * is asked here, with the whole command, and runs once, exactly as shown, after the user's click.
+ */
+export function checkCommand(a: { command: string; cwd: string }, caller: { session: string; workerId: string | null }) {
+  if (!isCompanion(caller.workerId)) throw new CompanionError(403, 'refused', 'only for Companion’s own session');
+  const w = worker()!;
+  const d = deletion(a.command, { cwd: a.cwd || w.folder, own: w.folder });
+  if (!d || d.own) return { ok: true };
+  const target = `${a.command}\n(in ${a.cwd || w.folder})`;
+  const ok = store.state.approvals.find(
+    (x) => x.companion && x.status === 'approved' && !x.via && x.outward?.action === 'files.delete' && !f.spent.includes(x.id) && Date.now() - Date.parse(x.decidedAt ?? '') < APPROVAL_MS &&
+      // The command as it was shown, or the one path its own question named.
+      (x.outward.target === target || (d.targets?.length === 1 && x.outward.target === d.targets[0])),
+  );
+  if (ok) {
+    f.spent = [...f.spent, ok.id].slice(-100);
+    save();
+    return { ok: true };
+  }
+  if (a.command.length > COMMAND_MAX) throw new CompanionError(403, 'refused', 'Not run: it deletes, and it is too long for the user to check. Delete with a short, plain command of its own.');
+  const n = d.targets?.length ?? 0;
+  const title = !n ? 'Run a command that deletes?' : n === 1 ? `Delete ${baseName(d.targets![0]!)}?` : `Delete ${n} files or folders?`;
+  requestApproval({ title, details: `${n ? `${d.targets!.join('\n')}\n` : ''}Command: ${target}`, action: 'files.delete', target }, caller);
+  throw new CompanionError(403, 'refused', `Not run: deleting needs the user's click. They see the question now (“${title}”). End your turn. If they approve, run exactly the same command again, once.`);
+}
+
 function answer(b: any) {
   const a = question();
   if (!a || a.id !== b?.id) throw new CompanionError(409, 'stale', 'That question is not the one showing any more. Nothing was decided.');
@@ -627,7 +664,7 @@ function answer(b: any) {
     if (!voiceAllowed(a)) throw new CompanionError(403, 'click_needed', 'This one needs a click.');
     if (!isSpokenYes(b.said)) throw new CompanionError(400, 'not_a_yes', 'Say “approve” or “yes, send it”, or click.');
   }
-  canvas.decide(a.id, b.yes ? 'approve' : 'changes', null, spoken, spoken ? 'voice' : undefined);
+  canvas.decide(a.id, b.yes ? 'approve' : 'changes', null, spoken, spoken ? 'companion' : undefined);
   return { done: true };
 }
 
@@ -670,7 +707,7 @@ export async function setOn(on: unknown) {
   if (on !== f.on) {
     f.on = on;
     if (!on) {
-      if (f.current) desktop.stop();
+      if (f.current) stopScreens();
       halt('closed', true);
       for (const c of [...conns]) c.close(4403, 'Companion is off');
     }

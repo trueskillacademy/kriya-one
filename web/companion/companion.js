@@ -26,6 +26,7 @@ const L = {
   micLabel: '',
   muted: false,
   hold: null, // 'meeting' | 'dictation'
+  other: false, // Companion is open, and listens, in another window of this browser
   away: null, // 'locked' | 'sleep'
   speaking: '',
   heard: '',
@@ -704,6 +705,24 @@ if (shell) {
   const keys = info.platform === 'darwin' ? '⌘⌥K' : 'Ctrl+Alt+K';
   $('drag').title = info.shortcut ? `${keys} brings the keyboard here, and back` : `${keys} is taken by another app: the keyboard can’t be brought here with it`;
   new ResizeObserver(() => void shell.call('size', Math.ceil($('cmp').getBoundingClientRect().height + (info.floating ? 16 : 0)))).observe($('cmp'));
+}
+// One listener in a whole browser too, where no desktop app keeps the windows apart: the page that holds this lock listens
+// (the browser gives it on when that page is gone); the panel is quiet meanwhile (web/app/companion.js).
+const ONE = 'kriya-companion';
+const tellPanel = new BroadcastChannel(ONE);
+const keepIt = () => (tellPanel.postMessage('open'), new Promise(() => {}));
+if (navigator.locks) {
+  const mine = await new Promise((r) => void navigator.locks.request(ONE, { ifAvailable: true }, (l) => (r(!!l), l ? keepIt() : undefined)));
+  if (!mine) {
+    L.other = true;
+    ear.set('other', true);
+    void navigator.locks.request(ONE, () => {
+      L.other = false;
+      ear.set('other', false);
+      paint();
+      return keepIt();
+    });
+  }
 }
 if (was.muted) ear.set('muted', (L.muted = true));
 paint();

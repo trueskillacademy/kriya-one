@@ -98,7 +98,7 @@ export interface Approval {
   desk?: string;
   // How it was decided, when by voice: 'voice' (a take on the item or the clicker), 'chat' (a spoken message to the
   // assistant the panel recognised), 'voice-chat' (the agent, from the user's spoken chat message).
-  via?: 'voice' | 'chat' | 'voice-chat';
+  via?: 'voice' | 'chat' | 'voice-chat' | 'companion';
   deskUsedAt?: string;
   // An outward action (guard.ts): what was approved, which outward_check compares with what the tool does.
   outward?: { action: string; target?: string; recipients?: string[] };

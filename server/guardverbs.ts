@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DigestError, digestUntrusted } from './digest.ts';
+import { checkCommand } from './companion.ts';
 import * as guard from './guard.ts';
 import type { Verb } from './verbs.ts';
 
@@ -62,5 +63,12 @@ export const GUARD_VERBS: Record<string, Verb> = {
     roles: [],
     forTools: true,
     run: (a, c) => guard.toolEvent(c.session, a),
+  },
+  companion_command_check: {
+    description: "From the PreToolUse hook of Companion's own session: a shell command that deletes needs the user's click.",
+    input: { command: z.string().max(200_000), cwd: z.string().max(4000) },
+    roles: [],
+    forTools: true,
+    run: (a, c) => checkCommand(a, c),
   },
 };

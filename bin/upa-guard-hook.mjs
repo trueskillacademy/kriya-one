@@ -4,12 +4,18 @@
 // Write/Edit of memory/, skills/, workflows/ or playbooks (flagged in the audit when it comes soon after an untrusted read).
 // Before a WebFetch it asks url_check (a URL carrying data copied from untrusted content is denied).
 // Anything else, or no server, is a silent no-op: the hook never blocks or slows a tool beyond its short timeout.
+// `companion` (Companion's own session only): before every shell command it asks companion_command_check, since deleting
+// needs the user's click. Here no answer is a no.
 let raw = '';
 for await (const c of process.stdin) raw += c;
+const refuse = (why) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }));
+const forCompanion = process.argv[2] === 'companion';
+const UNCHECKED = 'Not run: Kriya could not check this command. Try it once more.';
 let ev;
 try {
   ev = JSON.parse(raw);
 } catch {
+  if (forCompanion) refuse(UNCHECKED);
   process.exit(0);
 }
 const tool = String(ev?.tool_name ?? '');
@@ -27,6 +33,15 @@ if (process.argv[2] === 'nudge') {
     const j = await (await api('turn_nudge', {})).json().catch(() => ({}));
     if (j?.context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: j.context } }));
   } catch {}
+  process.exit(0);
+}
+if (forCompanion) {
+  try {
+    const r = await api('companion_command_check', { command: String(ev?.tool_input?.command ?? ''), cwd: String(ev?.cwd ?? '') });
+    if (!r.ok) refuse(String((await r.json().catch(() => ({}))).error || UNCHECKED));
+  } catch {
+    refuse(UNCHECKED);
+  }
   process.exit(0);
 }
 // PreToolUse on WebFetch: the exfiltration check (url_check); a refusal denies the fetch with the reason.

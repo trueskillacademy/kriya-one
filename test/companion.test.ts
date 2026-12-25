@@ -58,7 +58,8 @@ const newSession = (harness: string, name: string) => {
 const model = (id: string, label = id) => ({ id, label });
 const engine = (id: string, models: any[], o: object = {}) => ({ id, label: id === 'claude' ? 'Claude Code' : id, available: true, signedIn: true, models, efforts: ['low', 'medium', 'high'], ...o }) as any;
 let engines: any[] = [];
-const init = () => companion.init(io, { engines: async () => engines, enginesNow: () => engines, session: newSession, stopMachines: () => {} });
+let machineStops = 0;
+const init = () => companion.init(io, { engines: async () => engines, enginesNow: () => engines, session: newSession, stopMachines: () => void machineStops++ });
 
 // ---------------------------------------------------------------- the server, the window
 
@@ -400,6 +401,18 @@ test('locked or asleep: the work pauses and waits; pausing with nothing to do ch
   assert.deepEqual(companion.state().waiting.map((w) => w.text), ['a job'], 'kept until carried on or removed');
 });
 
+test('every way of ending work ends a step on a joined computer too', async () => {
+  await begin();
+  for (const [name, end] of [['stop', () => call('stop')], ['pause', () => call('pause', { reason: 'locked' })], ['close', () => call('close', { work: 'stop' })], ['off', () => companion.setOn(false)]] as const) {
+    const n = turns.length;
+    await say(`job ${n}`);
+    await running(n + 1);
+    machineStops = 0;
+    await end();
+    assert.deepEqual([turns[n]!.over, machineStops], [true, 1], name);
+  }
+});
+
 test('a turn that failed: said in plain words, kept for "carry on"', async () => {
   await begin();
   await say('a job');
@@ -523,7 +536,7 @@ test('voice: "approve" and "yes, send it" for sending; refused by the server for
     for (const bad of [undefined, 'yes', 'yes, send it to Ravi', 'don’t approve']) assert.equal((await call('answer', { id, yes: true, via: 'voice', said: bad })).code, 'not_a_yes', String(bad));
     assert.equal(canvas.getApproval(id).status, 'pending');
     assert.equal((await call('answer', { id, yes: true, via: 'voice', said })).done, true);
-    assert.deepEqual([canvas.getApproval(id).status, canvas.getApproval(id).via], ['approved', 'voice']);
+    assert.deepEqual([canvas.getApproval(id).status, canvas.getApproval(id).via], ['approved', 'companion']);
     await until(() => turns.at(-1)!.over === false);
     turns.at(-1)!.end('Sent.');
     await until(() => companion.state().phase === 'idle');
@@ -545,6 +558,69 @@ test('voice: "approve" and "yes, send it" for sending; refused by the server for
   const id = canvas.requestApproval({ title: 'Delete it', outward: { action: 'files.delete', target: 'x' } }).approval_id;
   assert.equal(canvas.decide(id, 'approve', null, true, 'voice').status, 'approved');
   assert.equal(store.state.inbox.length, 1);
+});
+
+test('a spoken yes for sending counts only in Companion’s own window: the main panel’s looser words don’t; its click does', async () => {
+  await begin();
+  await say('Mail it');
+  await running(1);
+  const id = (await ask()).approval_id;
+  for (const via of ['voice', 'chat', 'voice-chat', undefined] as const) assert.throws(() => canvas.decide(id, 'approve', null, true, via), /needs a click/, String(via));
+  assert.equal(canvas.getApproval(id).status, 'pending');
+  assert.equal(canvas.decide(id, 'approve', null).status, 'approved');
+});
+
+// ---------------------------------------------------------------- deleting through the shell
+
+const check = (command: string, cwd = '/home/x', c: any = caller()) => callVerb('companion_command_check', { command, cwd }, c, 'rest') as Promise<any>;
+
+test('a delete command: held until the user clicks, by voice never; then exactly that one runs, once', async () => {
+  await begin();
+  await say('Delete the old budget');
+  await running(1);
+  assert.equal((await check('ls')).ok, true);
+  assert.equal((await check('rm -rf tmp', rec().folder)).ok, true, 'its own folder');
+  assert.equal(companion.state().ask, null);
+  const cmd = 'rm /home/x/old.xlsx';
+  await assert.rejects(check(cmd), /needs the user's click/);
+  const q = companion.state().ask!;
+  assert.deepEqual([q.question, q.action, q.voiceAllowed], ['Delete old.xlsx?', 'files.delete', false]);
+  assert.match(q.detail, /\/home\/x\/old\.xlsx\nCommand: rm \/home\/x\/old\.xlsx\n\(in \/home\/x\)/);
+  await assert.rejects(check(cmd), /open already/, 'still not');
+  turns[0]!.end('I have asked you.');
+  await until(() => !companion._test.saved().current);
+  assert.equal((await call('answer', { id: q.id, yes: true, via: 'voice', said: 'approve' })).code, 'click_needed');
+  assert.equal((await call('answer', { id: q.id, yes: true, via: 'click' })).done, true);
+  await running(2);
+  await assert.rejects(check('rm /home/x/new.xlsx'), /needs the user's click/, 'another file');
+  canvas.cancelApprovals([companion.state().ask!.id]);
+  await assert.rejects(check(cmd, '/home/y'), /needs the user's click/, 'the same words elsewhere');
+  canvas.cancelApprovals([companion.state().ask!.id]);
+  assert.equal((await check(cmd)).ok, true);
+  await assert.rejects(check(cmd), /needs the user's click/, 'once');
+  await call('stop');
+  await assert.rejects(check(cmd), /No request is running/, 'after Stop nothing is asked, and nothing deleted');
+});
+
+test('a no holds; an approval the worker asked for itself covers that one path; nobody else has this check', async () => {
+  await begin();
+  await say('Tidy up');
+  await running(1);
+  await assert.rejects(check('rm /home/x/a'), /click/);
+  turns[0]!.end('Asked.');
+  await until(() => !companion._test.saved().current);
+  await call('answer', { id: companion.state().ask!.id, yes: false, via: 'click' });
+  await running(2);
+  await assert.rejects(check('rm /home/x/a'), /click/);
+  canvas.cancelApprovals([companion.state().ask!.id]);
+  const id = (await ask({ title: 'Delete b?', action: 'files.delete', target: '/home/x/b', recipients: [] })).approval_id;
+  canvas.decide(id, 'approve', null);
+  await assert.rejects(check('rm /home/x/b /home/x/c'), /click/);
+  canvas.cancelApprovals([companion.state().ask!.id]);
+  assert.equal((await check('rm -f b')).ok, true);
+  await assert.rejects(check(`rm /home/x/${'a'.repeat(2100)}`), /too long/);
+  store.state.workers.push({ ...rec(), id: 'w9', companion: undefined } as any);
+  await assert.rejects(check('ls', '/', { session: 'w-w9', role: 'worker', workerId: 'w9' }), /only for Companion/);
 });
 
 test('an approval counts only for the question that is showing', async () => {
