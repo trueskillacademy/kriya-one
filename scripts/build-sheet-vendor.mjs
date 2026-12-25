@@ -105,6 +105,16 @@ for (const o of Object.values(built.metafile.outputs))
     const m = bytesInOutput && i.match(/(?:^|:)node_modules\/((?:@[^/]+\/)?[^/]+)\//);
     if (m) used.add(m[1]);
   }
+// The suite has other people's code built into some of its own files; each such piece starts with a comment naming it.
+// One of them, mtx-decompressor (fonts inside PowerPoint and Word files), is MPL-2.0 and not needed for Sheet.
+const inside = new Set();
+for (const o of Object.values(built.metafile.outputs))
+  for (const [i, { bytesInOutput }] of Object.entries(o.inputs)) {
+    const f = path.join(tmp, i.replace(/^[a-z-]+:/, ''));
+    if (!bytesInOutput || !fs.existsSync(f)) continue;
+    for (const [, name] of fs.readFileSync(f, 'utf8').matchAll(/^\/\/ .*node_modules\/\.bun\/([^/]+)\//gm)) inside.add(name);
+  }
+if ([...inside, ...used].some((n) => n.startsWith('mtx-decompressor'))) (console.error('mtx-decompressor (MPL-2.0) is in the files: leave it out, or add its notice and source offer'), process.exit(1));
 const texts = [];
 const packages = {};
 for (const p of [...used].sort()) {
@@ -117,6 +127,7 @@ files.set('LICENSES.txt', Buffer.from(`Licences and notices of everything in thi
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 files.set('VERSIONS.json', Buffer.from(JSON.stringify({
   packages,
+  builtIntoTheSuite: [...inside].sort(),
   esbuild: esbuild.version,
   patches: PATCHES.map(({ id, file }) => ({ id, file })),
   leftOut: [...dropped].sort(),

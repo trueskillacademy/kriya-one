@@ -56,6 +56,10 @@
       "integrity": "sha512-p2A4mxd3/chYyTKQGCVqnP3Vuud95BU/9iVgnWk30asx6PRoloCwIpdoh+jQpkkr//uQeDr2O9S2iK6/hNlzYA=="
     }
   },
+  "builtIntoTheSuite": [
+    "@christophervr+ole2@0.17.0",
+    "vba-interpreter@0.2.131"
+  ],
   "esbuild": "0.28.0",
   "patches": [
     {
