@@ -843,7 +843,7 @@ assistant when you ask in the chat, with the same rules. You set this up once:
 
 1. Press **Set it up**, in Companion's window or in **Settings → Devices → Machines → Companion (Beta)**. That downloads the
    pinned `agent-desktop` 1.4.1 program into Kriya's data folder and checks its SHA-256. Until then Companion can still
-   talk with you and work on files.
+   answer you in writing and work on files.
 2. If your computer must allow it, Companion says so:
    - **macOS:** open **System Settings → Privacy & Security → Accessibility** and turn on **node**. That is the program
      inside Kriya One that does the work; turning on "Kriya One" is not enough. If **node** is not in the list, press

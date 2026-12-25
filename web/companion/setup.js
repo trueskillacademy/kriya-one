@@ -4,7 +4,7 @@
 
 const LATER = ['desktop-later', 'Not now', ''];
 const GO = (label) => ['desktop-setup', label, 'go'];
-const UNTIL = 'Until then I can talk with you and work on files.';
+const UNTIL = 'Until then I can answer you and work on files.';
 
 /** The box for one state of the set-up ({ state, why, percent, platform, permission }), or null: nothing is missing. */
 export function setupBox(d, { access = false } = {}) {
@@ -30,7 +30,7 @@ export function setupBox(d, { access = false } = {}) {
       };
     }
     case 'unsupported':
-      return { icon: 'laptop', title: 'I can’t use the apps on this computer', sub: `${d.why ?? ''} I can still talk with you and work on files.`.trim(), acts: [['desktop-later', 'OK', '']] };
+      return { icon: 'laptop', title: 'I can’t use the apps on this computer', sub: `${d.why ?? ''} I can still answer you and work on files.`.trim(), acts: [['desktop-later', 'OK', '']] };
     default:
       return null;
   }

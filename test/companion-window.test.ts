@@ -291,7 +291,7 @@ describe('COMPANION1 what is shown', () => {
     assert.equal(box(null), null);
     assert.equal(box(d('ready')), null);
     for (const s of ['new', 'off', 'missing']) assert.deepEqual([box(d(s)).acts[0][0], box(d(s)).acts.at(-1)[0]], ['desktop-setup', 'desktop-later'], s);
-    assert.match(box(d('new')).sub, /talk with you and work on files/);
+    assert.match(box(d('new')).sub, /answer you and work on files/);
     assert.match(box(d('off')).title, /May Kriya use your apps\?/, 'switched off before: asked first');
     assert.deepEqual([box(d('downloading', { percent: 40 })).sub, box(d('downloading')).acts], ['40%', []]);
     assert.equal(box(d('failed', { why: 'No internet.' })).sub, 'No internet.');

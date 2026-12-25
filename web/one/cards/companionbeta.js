@@ -26,7 +26,7 @@ function nodeCopy(path) {
 /** What each state of the set-up says: [chip, its look, the line]. */
 const SAYS = {
   ready: () => ['Ready', 'ok', 'Kriya can use the apps on this computer.'],
-  new: () => ['Not set up', 'neutral', 'To let Kriya use the apps on this computer, set that up once. It downloads a small program into Kriya’s data folder and checks it. Until then Companion can talk with you and work on files.'],
+  new: () => ['Not set up', 'neutral', 'To let Kriya use the apps on this computer, set that up once. It downloads a small program into Kriya’s data folder and checks it. Until then Companion can answer you and work on files.'],
   off: () => ['Off', 'neutral', 'You switched this off, so Kriya does not use the apps on this computer. Press Set it up if you want that again.'],
   downloading: (s) => ['Downloading…', 'info', `Getting the program for it…${s.percent === null ? '' : ` ${s.percent}%`}`],
   failed: (s) => ['Download failed', 'down', s.why || 'The download failed. Check your connection and try again.'],

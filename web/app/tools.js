@@ -6,11 +6,14 @@ import { S } from '/ui/app/state.js';
 
 // ---------------- tools ----------------
 
+/** Working in the user's apps is a part of Companion (its card in Settings), not a tool of its own here. */
+const listed = (tools) => tools.filter((t) => t.slug !== 'desktop');
+
 export function renderTools() {
   const view = h('div', { class: 'view tools-view' },
     h('h3', {}, 'Tools'),
     h('p', { class: 'muted' }, 'A tool bundles processing (an MCP server the assistant calls) with a view (an app on the canvas). The assistant can make new ones; they live in ', h('code', {}, `${S.config.home}/tools`), '.'),
-    h('div', { class: 'grid' }, S.tools.map((t) =>
+    h('div', { class: 'grid' }, listed(S.tools).map((t) =>
       h('div', { class: 'section' },
         h('div', { class: 'row' }, h('b', { style: 'flex:1' }, t.name), h('span', { class: 'status-chip' }, t.source)),
         h('div', { class: 'small muted' }, t.slug, t.version ? ` · v${t.version}` : ''),

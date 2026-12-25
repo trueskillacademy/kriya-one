@@ -144,3 +144,11 @@ test('what is missing is said: the permission, the program', async () => {
   program('granted');
   assert.equal(await now(), 'ready', 'allowed meanwhile: seen without a restart');
 });
+
+test('Desktop control is nowhere a thing of its own: not in the panel, Settings, Companion or Help, nor a tile in Tools', () => {
+  const web = path.resolve(import.meta.dirname, '..', 'web');
+  const files = fs.readdirSync(web, { recursive: true, encoding: 'utf8' }).filter((x) => /\.(js|html|md)$/.test(x) && !/(^|[\\/])vendor[\\/]/.test(x) && !x.endsWith('routes.js')); // routes.js: only a search word
+  for (const x of files) assert.doesNotMatch(fs.readFileSync(path.join(web, x), 'utf8'), /desktop control \(beta\)|turn on desktop control/i, x);
+  const listed = fs.readFileSync(path.join(web, 'app', 'tools.js'), 'utf8').match(/const listed = (.*);/)![1]!;
+  assert.deepEqual(new Function(`return ${listed}`)()([{ slug: 'desktop' }, { slug: 'web-browser' }]), [{ slug: 'web-browser' }]);
+});
