@@ -44,6 +44,13 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
   const mic = (p: Page) => p.evaluate(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState ?? 'off');
   const say = (p: Page, id: string, re: RegExp) => p.waitForFunction(([i, s]) => new RegExp(s!).test(document.getElementById(i!)!.textContent!), [id, re.source] as const, { timeout: 8000 });
 
+  // Asked from here: waitForFunction takes a promise as a yes, so an async check in the page would not wait at all.
+  const until = async (f: () => Promise<boolean>, what: string, ms = 20_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await f()) return;
+    assert.fail(`never: ${what}`);
+  };
+  const live = (p: Page) => until(async () => (await mic(p)) === 'live', 'the microphone is open');
+
   test('it starts by itself after the countdown, with the microphone off until then; Mute stops it at the source', async () => {
     const p = await open('notready');
     await say(p, 's-line', /Starting in 3/);
@@ -51,7 +58,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     assert.deepEqual(calls, []);
     await say(p, 'ear-title', /Calibrating|Listening/);
     assert.equal(calls[0]![0], 'start');
-    await p.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live');
+    await live(p);
     await go('working');
     await p.click('#b-mute');
     assert.equal(await mic(p), 'off');
@@ -59,7 +66,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     assert.ok(await p.isVisible('#b-stop'), 'the work goes on');
     assert.deepEqual(calls.map((c) => c[0]), ['start']);
     await p.click('#b-mute');
-    await p.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live');
+    await live(p);
     await p.context().close();
   });
 
@@ -81,21 +88,25 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
   });
 
   test('one listener in a browser: a second Companion waits for the first, and Kriya’s panel is quiet meanwhile', async () => {
+    await go('idle');
+    // Started before, so that it starts by itself (the test above ends without a last choice).
+    const started = await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) });
+    assert.equal(started.status, 200, await started.text());
     const p = await open('notready');
-    await p.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live', null, { timeout: 12_000 });
+    await live(p);
     // The panel's part of it (web/app/companion.js) in a tab of the same browser, opened after Companion.
     const panel = await p.context().newPage();
     await panel.goto(`${base}/ui/companion/companion.css`);
-    const shown = (want: boolean) => panel.waitForFunction(async (w) => (await import('/ui/onscreen.js' as any)).panelShown() === w, want, { timeout: 8000 });
+    const shown = (want: boolean) => until(async () => (await panel.evaluate(async () => (await import('/ui/onscreen.js' as any)).panelShown())) === want, `the panel is ${want ? 'back' : 'quiet'}`);
     await panel.evaluate(() => import('/ui/app/companion.js' as any));
     await shown(false);
     const q = await p.context().newPage();
     await q.goto(`${base}/companion`);
-    await say(q, 'heard', /another window/);
+    await until(async () => /another window/.test((await q.textContent('#heard'))!), 'the second one says why it waits');
     await q.waitForTimeout(500);
     assert.equal(await mic(q), 'off');
     await p.close();
-    await q.waitForFunction(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState === 'live', null, { timeout: 12_000 });
+    await live(q);
     await shown(false);
     await q.close();
     await shown(true);
