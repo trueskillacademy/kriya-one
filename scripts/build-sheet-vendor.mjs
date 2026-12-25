@@ -51,6 +51,11 @@ const DROP = [
   /opc\/(sign-package|vba)\.mjs/,
   /ooxml-ui\/dist\/(docx|pptx|visio|vba|teams|suite)\//,
   /ooxml-ui\/dist\/(session|live-session|vba-host|add-ins?-[a-z-]+|help-dialogs|share-dialog-translations|connections-pane|edit-links|refresh-all|get-data|options-dialog|local-model-object|equation|proofing-tools|spelling|indexed-db-recovery|webfont-request|conflict-resolution|word-art-picker|chart-format-locales)-[A-Z0-9]{8}\.js/,
+  /ooxml-core\/dist\/xlsx\/chunks\/vba-[A-Z0-9]{8}\.mjs/, // runs macros; Sheet opens no files with macros
+  // Left out because it is not clear that they may be shipped under an open licence:
+  /ooxml-core\/dist\/diagram\/builtin\//, // Microsoft's own SmartArt layout, style and colour definitions
+  /drawingml\/chunks\/(theme-gallery|theme-package)-[A-Z0-9]{8}\.mjs/, // the themes of Office
+  /node_modules\/emf-converter\//, // draws EMF, WMF, TIFF and CMYK pictures with tables measured from Windows
 ];
 const dropped = new Set();
 const leaveOut = {
@@ -102,7 +107,7 @@ const files = new Map(built.outputFiles.map((f) => [path.relative(path.join(tmp,
 const used = new Set();
 for (const o of Object.values(built.metafile.outputs))
   for (const [i, { bytesInOutput }] of Object.entries(o.inputs)) {
-    const m = bytesInOutput && i.match(/(?:^|:)node_modules\/((?:@[^/]+\/)?[^/]+)\//);
+    const m = bytesInOutput && !i.startsWith('left-out:') && i.match(/(?:^|:)node_modules\/((?:@[^/]+\/)?[^/]+)\//);
     if (m) used.add(m[1]);
   }
 // The suite has other people's code built into some of its own files; each such piece starts with a comment naming it.
@@ -121,8 +126,21 @@ for (const p of [...used].sort()) {
   const j = JSON.parse(fs.readFileSync(mod(`${p}/package.json`), 'utf8'));
   packages[p] = { version: j.version, license: j.license, integrity: lock[`node_modules/${p}`].integrity };
   const own = fs.readdirSync(mod(p)).filter((f) => /^(licen[cs]e|notice|copying|third[-_]party)/i.test(f)).sort();
-  texts.push(`==== ${p} ${j.version} (${j.license})\n\n${own.length ? own.map((f) => `---- ${f}\n\n${fs.readFileSync(path.join(mod(p), f), 'utf8').trim()}`).join('\n\n') : `The package has no licence file of its own. Its package.json says: ${j.license}. ${j.repository?.url ?? j.homepage ?? ''}`}`);
+  texts.push(`==== ${p} ${j.version} (${j.license})\n\n${p === 'jszip' ? 'Kriya uses JSZip under the MIT licence. The GPL text below is JSZip’s other offer and is not used.\n\n' : ''}${own.length ? own.map((f) => `---- ${f}\n\n${fs.readFileSync(path.join(mod(p), f), 'utf8').trim()}`).join('\n\n') : `The package has no licence file of its own. Its package.json says: ${j.license}. ${j.repository?.url ?? j.homepage ?? ''}`}`);
 }
+// JSZip comes as one finished file with these inside.
+const inJszip = ['pako', 'lie', 'immediate', 'setimmediate'];
+if (used.has('jszip'))
+  for (const p of inJszip) {
+    const j = JSON.parse(fs.readFileSync(mod(`${p}/package.json`), 'utf8'));
+    const own = fs.readdirSync(mod(p)).filter((f) => /^licen[cs]e/i.test(f));
+    if (!own.length) throw new Error(`${p} has no licence file`);
+    packages[p] = { version: j.version, license: j.license, integrity: lock[`node_modules/${p}`].integrity, inside: 'jszip' };
+    texts.push(`==== ${p} ${j.version} (${j.license}), inside JSZip's own file\n\n${own.map((f) => fs.readFileSync(path.join(mod(p), f), 'utf8').trim()).join('\n\n')}`);
+  }
+for (const [p, { license }] of Object.entries(packages))
+  if (!/^(MIT|ISC|Apache-2\.0|BSD-3-Clause|\(MIT AND Zlib\)|\(MIT OR GPL-3\.0-or-later\))$/.test(license)) (console.error(`${p}: ${license} has to be looked at first`), process.exit(1));
+texts.unshift(`About the suite's own list of other people's work further down: it names everything the whole suite uses. Of that list, only what has its own entry here is in these files. In particular mtx-decompressor (MPL-2.0, https://github.com/ChristopherVR/pptx-viewer) is not in them, in no form; the build stops if it were.`);
 files.set('LICENSES.txt', Buffer.from(`Licences and notices of everything in this folder's .js files (fonts/ has its own).\nBuilt by scripts/build-sheet-vendor.mjs.\n\n${texts.join('\n\n\n')}\n`));
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 files.set('VERSIONS.json', Buffer.from(JSON.stringify({
