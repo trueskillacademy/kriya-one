@@ -27,6 +27,7 @@ import { landed, sent } from '/ui/app/cues.js';
 import { toast, toastAction } from '/ui/app/dom.js';
 import { focusSink } from '/ui/app/idle.js';
 import { companionItem } from '/ui/app/companion.js';
+import { universeItem } from '/ui/app/universe.js';
 import { reveal } from '/ui/app/layout.js';
 import { canvasFullscreenOn, chatFullscreenOn, paneFullscreenOn, scrollChatBy, toggleCanvasFs, toggleChatFs } from '/ui/app/pane-fullscreen.js';
 import { invalidate } from '/ui/app/render.js';
@@ -108,6 +109,7 @@ export function wireControls() {
     { id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: 'R', run: () => setReviewMode(!reviewOn(), true) },
     { id: 'voice-only', icon: 'audio-lines', label: 'Voice-only mode', on: S.voiceOnly, run: () => setVoiceOnly(!S.voiceOnly) },
     companionItem(),
+    universeItem(),
   ].filter(Boolean), () => (S.mode === 'one' ? oneAppControls() : [shortcutsItem()]));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
   // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.

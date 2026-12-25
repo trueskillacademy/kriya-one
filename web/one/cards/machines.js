@@ -15,6 +15,7 @@ import { updateChip, updatesSection } from './machineupdate.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 import { companionSection } from './companionbeta.js';
+import { universeSection } from './universebeta.js';
 import { desktopBetaSection } from './desktopbeta.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
@@ -313,6 +314,7 @@ export function machinesCard() {
       M.machines.length ? h('ul', { class: 'mc-rows', 'aria-label': 'Joined machines' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       desktopBetaSection(M.desktopBeta, { refresh, tell: sayCard }),
       companionSection(M.companion === true, { refresh, tell: sayCard }),
+      M.universe ? universeSection(M.universe, { refresh, tell: sayCard }) : null,
       h('h3', {}, 'Add a machine'),
       $fields,
       /^(localhost|127\.|\[::1\])/.test(location.hostname) ? h('p', { class: 'note' }, 'localhost works for this computer only. For another computer, put an address of this one that it can reach (e.g. its LAN or Tailscale address); Kriya One must listen there too (by default it listens on this computer only).') : '',

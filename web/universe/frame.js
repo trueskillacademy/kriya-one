@@ -1,0 +1,110 @@
+// The inside of an app's frame: loads the app's module, gives it its `host`, and passes the desk's calls on to it, one
+// at a time (stop may come in between). The desk's page (universe.js) hands over one end of a channel; this page takes
+// nothing from anywhere else and can reach nothing else. The contract with an app: docs/UNIVERSE.md.
+const root = document.documentElement;
+const first = await new Promise((ok) => {
+  addEventListener('message', function on(e) {
+    if (e.source !== parent || e.data?.universe !== 'init' || !e.ports[0]) return;
+    removeEventListener('message', on);
+    ok({ ...e.data, port: e.ports[0] });
+  });
+  parent.postMessage({ universe: 'hello' }, '*');
+});
+const { port } = first;
+const base = new URL('../../', import.meta.url); // /_c/<token>/
+for (const href of first.styles) {
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = new URL(href.replace(/^\//, ''), base).href;
+  document.head.prepend(l);
+  await new Promise((r) => (l.onload = l.onerror = r)); // the app measures itself with the right type
+}
+
+const listeners = new Map();
+const tell = (type, data) => listeners.get(type)?.forEach((f) => f(data));
+const files = new Map();
+let n = 0;
+const file = (op, args, transfer = []) => new Promise((ok, no) => {
+  const id = ++n;
+  files.set(id, { ok, no });
+  port.postMessage({ t: 'files', id, op, args }, transfer);
+});
+const host = {
+  app: first.app,
+  theme: '',
+  room: null,
+  working: false,
+  emit: (type, data) => port.postMessage({ t: 'event', type: String(type), data }),
+  on: (type, f) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(f);
+    return () => listeners.get(type).delete(f);
+  },
+  files: {
+    read: (path) => file('read', { path }),
+    write: ({ path, bytes, stamp }) => file('write', { path, bytes, stamp }),
+    create: ({ name, bytes }) => file('create', { name, bytes }),
+    first: (path) => file('first', { path }),
+  },
+};
+function look({ theme, contrast, room }) {
+  if (theme) {
+    root.dataset.theme = host.theme = theme;
+    if (contrast) root.dataset.contrast = contrast;
+    else delete root.dataset.contrast;
+    tell('theme', theme);
+  }
+  if (room) {
+    host.room = room;
+    root.style.setProperty('--room-l', `${room.left}px`);
+    root.style.setProperty('--room-r', `${room.right}px`);
+    root.style.setProperty('--dock', `${room.bottom}px`);
+    tell('room', room);
+  }
+}
+look(first);
+
+let app = null;
+let chain = Promise.resolve();
+const METHODS = new Set(['open', 'look', 'do', 'undo', 'redo', 'save', 'exportPdf', 'close']);
+async function run(m) {
+  if (m.method === 'stop') return (await app.stop?.()) ?? { rolledBack: false };
+  if (!METHODS.has(m.method) || typeof app[m.method] !== 'function') throw new Error(`This app has no “${m.method}”.`);
+  const r = await app[m.method](m.args);
+  return m.method === 'open' ? { ...r, guide: app.guide } : r ?? {};
+}
+port.onmessage = ({ data: m }) => {
+  if (m.t === 'look') return look(m);
+  if (m.t === 'shown') return tell('shown', { on: m.on });
+  if (m.t === 'working') return void ((host.working = m.on), tell('working', { on: m.on }));
+  if (m.t === 'focus') return window.focus(), void (document.querySelector('[data-first]') ?? document.querySelector('button, input, [tabindex="0"], [contenteditable]'))?.focus({ preventScroll: true });
+  if (m.t === 'file') {
+    const f = files.get(m.id);
+    files.delete(m.id);
+    return m.ok ? f?.ok(m.result) : f?.no(Object.assign(new Error(m.error?.message ?? 'That did not work.'), { code: m.error?.code }));
+  }
+  if (m.t !== 'call') return;
+  const go = () => run(m).then(
+    (result) => port.postMessage({ t: 'answer', id: m.id, ok: true, result: JSON.parse(JSON.stringify(result ?? {})) }),
+    (e) => port.postMessage({ t: 'answer', id: m.id, ok: false, error: { message: String(e?.message ?? e), code: typeof e?.code === 'string' ? e.code : undefined } }),
+  );
+  if (m.method === 'stop') void go();
+  else chain = chain.then(go);
+};
+// The desk's keys work from inside an app too.
+addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
+  e.preventDefault();
+  port.postMessage({ t: 'key', code: e.code, shift: e.shiftKey });
+}, true);
+addEventListener('pointerdown', () => port.postMessage({ t: 'pressed' }), true);
+setInterval(() => void fetch('frame.css', { method: 'HEAD' }).catch(() => {}), 10 * 60_000); // keeps this page's token
+
+try {
+  const mod = await import(new URL(`apps/${first.app.id}/${first.module}`, import.meta.url));
+  app = await mod.mount(document.getElementById('app'), host);
+  port.postMessage({ t: 'ready', redo: typeof app.redo === 'function' });
+} catch (e) {
+  console.error(e);
+  port.postMessage({ t: 'failed', message: String(e?.message ?? e) });
+}

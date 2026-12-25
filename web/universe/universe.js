@@ -1,0 +1,951 @@
+// Kriya Universe's page (/universe, opened full screen by desktop/universewin.mjs, or as a page of the browser): small
+// apps, one at a time over the whole window, and Kriya's window on top. The server (server/universe.ts) has the workers and the requests; it
+// calls the apps through this page: every call has an id, goes to the app's frame and its answer back over the socket.
+// The rules (where the screen goes, what Kriya's window says) are universelib.js; the listening, the start step and the
+// window's look are Companion's (web/companion/).
+//   - An app runs in a sandboxed frame of its own (frame.html) and reaches nothing but its `host`.
+//   - The microphone starts muted, and is shut at its source by Mute, lock, sleep, a meeting or dictation, and leaving.
+import { cueSettings } from '../cue.js';
+import { hydrateIcons, icon } from '../icons.js';
+import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
+import { countdown, effortFor, effortLabel, meaning, startFrom } from '../companion/companionlib.js';
+import { wireListening } from '../companion/listening.js';
+import { wirePicks } from '../companion/startstep.js';
+import { SANDBOX } from '../canvasframe.js';
+import { handsFree, recalibrateHandsFree, stopSpeaking } from '../voice.js';
+import { appIcon } from './icons.js';
+import { DOCK, elsewhere, follows, nextApp, roomFor, undoView, view } from './universelib.js';
+
+const $ = (id) => document.getElementById(id);
+const shell = window.kriyaUniverse ?? null; // the desktop app around it; none in a browser
+const PAGE = crypto.randomUUID();
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+cueSettings.on = false;
+hydrateIcons();
+
+// This page's own memory, for when a restart of Kriya makes it load again. Gone with the window.
+const WAS = 'kriya-universe';
+const was = (() => {
+  try {
+    return JSON.parse(sessionStorage.getItem(WAS)) ?? {};
+  } catch {
+    return {};
+  }
+})();
+function remember(patch) {
+  Object.assign(was, patch);
+  try {
+    sessionStorage.setItem(WAS, JSON.stringify(was));
+  } catch {}
+}
+
+const L = {
+  step: 'loading', why: '', options: null, start: null, left: 0,
+  mic: 'off', micLabel: '', muted: was.muted !== false, hold: null, other: false, away: null,
+  speaking: '', heard: '', live: '', gotIt: false, note: '', closing: false, lost: false, soundSettings: false,
+  front: null, nameOf: (id) => apps.get(id)?.name ?? id,
+};
+let S = null; // the server's state
+let count = null;
+let askAt = 0;
+let askShown = null;
+let changedAt = 0;
+let leaving = false;
+
+// ---------------------------------------------------------------- the server
+
+async function api(path, body) {
+  const r = await panelFetch(`/api/universe/${path}`, { method: body ? 'POST' : 'GET', cache: 'no-store', keepalive: !!body, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `Kriya answered ${r.status}`), { status: r.status, code: j.code });
+  if (j.state) take(j.state);
+  return j;
+}
+const ask = (path, body = {}) => api(path, body).catch((e) => (note(e.status ? e.message : 'Kriya didn’t answer. Try again.'), null));
+
+function take(st) {
+  if (S && st.boot === S.boot && st.rev < S.rev) return;
+  const before = S;
+  S = st;
+  if (L.step === 'session' && !S.started) return void again(); // Kriya was restarted
+  if (L.step === 'session' && before && !L.muted) {
+    if (S.job && S.job.state === 'done' && before.job?.state === 'running') say(S.job.title);
+    if (S.ask && S.ask.id !== before.ask?.id) say(S.ask.question);
+  }
+  if (S.job?.id !== before?.job?.id) (kAt = null), (sawLast = false);
+  if (S.phase === 'working' && before?.phase !== 'working') sawLast = false;
+  L.heard = S.heard ?? L.heard;
+  drawApps();
+  paint();
+}
+
+let sock = null;
+let tries = 0;
+const tellServer = (m) => sock?.readyState === 1 && sock.send(JSON.stringify(m));
+function connect() {
+  const q = panelQuery();
+  sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/universe/ws?page=${PAGE}${q ? `&${q}` : ''}`);
+  sock.onopen = () => {
+    tries = 0;
+    L.lost = false;
+    tellView(true);
+    paint();
+  };
+  sock.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'state') take(m);
+    else if (m.type === 'call') void called(m);
+    else if (m.type === 'show') show(m.app, m.tab);
+    else if (m.type === 'moved') moved();
+  };
+  sock.onclose = (e) => {
+    if (leaving || e.code === 4409) return;
+    if (e.code === 4403) return void (shell ? shell.call('close') : (location.href = '/')); // switched off in Settings
+    L.lost = true;
+    paint();
+    void renew();
+    setTimeout(connect, Math.min(10_000, 500 * 2 ** tries++));
+  };
+}
+/** A restart of Kriya takes this page's sign-in with it (server/panelauth.ts): it loads again. */
+async function renew() {
+  if ((await tokenKnown()) !== false || Date.now() - (was.renewed ?? 0) < 20_000) return;
+  remember({ renewed: Date.now(), again: open() });
+  leaving = true;
+  location.reload();
+}
+/** Another window has the desk now. */
+function moved() {
+  leaving = true;
+  ear.set('closing', true);
+  stopSpeaking();
+  $('gone').hidden = false;
+  $('gone-here').focus();
+}
+$('gone-here').onclick = () => location.reload();
+
+// ---------------------------------------------------------------- the apps: each in a frame of its own
+
+const apps = new Map(); // id → app.json, in the order of the bar
+const wins = new Map(); // id → { el, app, on, inst, redo, file, ready, call(), tell() } or a panel { el, on, panel }
+let front = null;
+let recent = [];
+let kAt = null; // where Kriya was last seen working, in this request
+let sawLast = false; // the person was at the place of the last change since
+let room = { left: 0, right: 0, bottom: DOCK };
+const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') };
+const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
+const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
+
+function win(id) {
+  let w = wins.get(id);
+  if (w) return w;
+  const app = apps.get(id);
+  const el = document.createElement('section');
+  el.className = 'win off';
+  el.id = `win-${id}`;
+  el.setAttribute('aria-label', app.name);
+  el.inert = true;
+  w = { el, app, on: false, file: '', redo: false, inst: '' };
+  wins.set(id, w);
+  $('launcher').before(el);
+  w.ready = app.kind === 'panel' ? panel(w) : frame(w);
+  w.ready.catch((e) => {
+    console.error(e);
+    el.replaceChildren(message(`${app.name} did not start.`, 'Try again', () => {
+      const was = front === id;
+      drop(id);
+      if (was) show(id);
+    }));
+  });
+  return w;
+}
+function message(text, label, act) {
+  const d = document.createElement('div');
+  d.className = 'msg';
+  const p = document.createElement('p');
+  p.textContent = text;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn';
+  b.textContent = label;
+  b.onclick = act;
+  d.append(p, b);
+  return d;
+}
+async function panel(w) {
+  const m = await PANELS[w.app.id]();
+  w.panel = await m.mount(w.el, { api: panelFetch, front: () => front === w.app.id && !document.hidden, title: (t) => ((w.file = t), drawDock()), nameOf: L.nameOf });
+  if (front === w.app.id) w.panel.shown(true);
+}
+
+/** An app's frame, sandboxed under a token of its own; both sides talk over one channel that nobody else has. */
+async function frame(w) {
+  const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
+  const url = `/ui/universe/frame.html?app=${w.app.id}`;
+  const made = panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token }) });
+  const el = document.createElement('iframe');
+  el.setAttribute('sandbox', SANDBOX);
+  el.title = w.app.name;
+  el.src = `/_c/${token}${url}`;
+  const { port1: port, port2 } = new MessageChannel();
+  const waiting = new Map();
+  w.frame = el;
+  w.tell = (m) => port.postMessage(m);
+  w.call = (id, method, args) => new Promise((ok, no) => {
+    waiting.set(id, { ok, no });
+    port.postMessage({ t: 'call', id, method, args });
+  });
+  const there = new Promise((ok, no) => {
+    const give = (e) => {
+      if (e.source !== el.contentWindow || e.data?.universe !== 'hello') return;
+      removeEventListener('message', give);
+      const styles = [...document.querySelectorAll('#tokens, link[rel="stylesheet"][href*="font"]')].map((l) => l.getAttribute('href')).filter((h) => h.startsWith('/'));
+      el.contentWindow.postMessage({ universe: 'init', app: { id: w.app.id, name: w.app.name }, module: w.app.module, styles, ...theme(), room }, '*', [port2]);
+    };
+    addEventListener('message', give);
+    port.onmessage = ({ data: m }) => {
+      if (m.t === 'ready') return (w.redo = m.redo), (w.inst = crypto.randomUUID()), ok();
+      if (m.t === 'failed') return no(new Error(m.message));
+      if (m.t === 'answer') {
+        const p = waiting.get(m.id);
+        waiting.delete(m.id);
+        return m.ok ? p?.ok(m.result) : p?.no(Object.assign(new Error(m.error.message), { code: m.error.code }));
+      }
+      if (m.t === 'event') return appEvent(w, m.type, m.data);
+      if (m.t === 'files') return void appFiles(w, port, m);
+      if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift });
+      if (m.t === 'pressed') launcher(false, true);
+    };
+  });
+  w.el.append(el);
+  const r = await made;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  await there;
+  w.tell({ t: 'shown', on: front === w.app.id });
+}
+function appEvent(w, type, data) {
+  if (type === 'title') (w.file = String(data?.name ?? '').slice(0, 200)), drawDock(), tellView();
+  else if (type === 'closed') closeWin(w.app.id);
+  else if (['selection', 'personChanged', 'saved'].includes(type)) tellServer({ type: 'event', app: w.app.id, event: type, data });
+}
+async function appFiles(w, port, { id, op, args }) {
+  try {
+    if (!['read', 'write', 'create', 'first'].includes(op)) throw new Error('There is no such call.');
+    const q = new URLSearchParams({ app: w.app.id });
+    for (const k of ['path', 'name', 'stamp']) if (args?.[k] != null) q.set(k, args[k]);
+    const r = await panelFetch(`/api/universe/files/${op}?${q}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: args?.bytes ?? null });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw Object.assign(new Error(j.error || `Kriya answered ${r.status}`), { code: j.code });
+    }
+    const meta = JSON.parse(decodeURIComponent(r.headers.get('x-universe-meta') ?? '%7B%7D'));
+    if (op === 'read' || op === 'first') {
+      const bytes = await r.arrayBuffer();
+      port.postMessage({ t: 'file', id, ok: true, result: { ...meta, bytes } }, [bytes]);
+    } else port.postMessage({ t: 'file', id, ok: true, result: { ...(await r.json().catch(() => ({}))), ...meta } });
+  } catch (e) {
+    port.postMessage({ t: 'file', id, ok: false, error: { message: e.message, code: e.code } });
+  }
+}
+
+// ---- the calls of the server. An id is carried out once; asked again (after a short break), it gets the same answer.
+const answers = new Map();
+async function called({ id, app, method, args }) {
+  if (!answers.has(id)) {
+    answers.set(id, carry(id, app, method, args).then((result) => ({ ok: true, result }), (e) => ({ ok: false, error: { message: e.message, code: e.code } })));
+    if (answers.size > 200) answers.delete(answers.keys().next().value);
+  }
+  tellServer({ type: 'answer', id, ...(await answers.get(id)) });
+}
+async function carry(id, app, method, args) {
+  if (!apps.has(app)) throw new Error('There is no such app.');
+  if (method === 'need') {
+    go(app, S?.job?.lead == null || S.job.lead === app);
+    const w = win(app);
+    await w.ready;
+    tellView(true);
+    return { inst: w.inst, redo: w.redo };
+  }
+  const w = wins.get(app);
+  if (!w?.on || !w.call) throw Object.assign(new Error('The app is not open.'), { code: 'not_open' });
+  await w.ready;
+  return w.call(id, method, args);
+}
+
+/** What the server has to know of the page, when it changed. */
+let told = '';
+function tellView(always) {
+  const on = open();
+  const m = {
+    type: 'view', front, open: on, files: Object.fromEntries(on.map((id) => [id, wins.get(id).file]).filter(([, f]) => f)),
+    redo: on.filter((id) => wins.get(id).redo), inst: Object.fromEntries(on.map((id) => [id, wins.get(id).inst ?? ''])),
+  };
+  const k = JSON.stringify(m);
+  if (k === told && !always) return;
+  told = k;
+  tellServer(m);
+}
+
+// ---------------------------------------------------------------- one app at a time
+
+const handsIn = () => front !== null && !!wins.get(front)?.el.contains(document.activeElement);
+/** The first time an app grows out of its icon; between open apps the screen slides sideways. */
+function swap(from, id, first, still) {
+  for (const [k, w] of wins) {
+    w.el.getAnimations().forEach((a) => a.cancel());
+    w.el.classList.toggle('off', k !== id);
+    w.el.inert = k !== id;
+    w.el.style.zIndex = '';
+  }
+  if (still || calm.matches || !id) return;
+  const e = wins.get(id).el;
+  const old = from && wins.get(from)?.on ? wins.get(from).el : null;
+  const opt = { duration: 340, easing: 'cubic-bezier(.2, 0, 0, 1)' };
+  if (old) old.classList.remove('off');
+  let a;
+  if (first || !old) {
+    const b = dockBtn(id).getBoundingClientRect();
+    const r = $('area').getBoundingClientRect();
+    e.style.zIndex = 2;
+    a = e.animate([{ transform: `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
+  } else {
+    const order = [...apps.keys()];
+    const d = order.indexOf(id) > order.indexOf(from) ? 100 : -100;
+    a = e.animate([{ transform: `translateX(${d}%)` }, { transform: 'none' }], opt);
+    old.animate([{ transform: 'none' }, { transform: `translateX(${-d}%)` }], opt);
+  }
+  a.onfinish = () => {
+    if (old && front === id) old.classList.add('off');
+  };
+}
+function setFront(id, first, still) {
+  const from = front;
+  if (from === id) return;
+  front = L.front = id;
+  if (id) recent = [id, ...recent.filter((x) => x !== id)];
+  drawDock(); // first, so that the icon the app grows from is there
+  swap(from, id, first, still);
+  for (const k of [from, id]) {
+    const w = k && wins.get(k);
+    if (w) w.panel ? w.panel.shown(k === id) : w.tell?.({ t: 'shown', on: k === id });
+  }
+}
+/** Bring an app to the screen, because the person wants it there. */
+function show(id, tab, { focus = true } = {}) {
+  const app = apps.get(id);
+  if (!app || app.status === 'coming') return;
+  const w = win(id);
+  const first = !w.on;
+  w.on = true;
+  setFront(id, first);
+  if (S?.job?.sent.at(-1)?.app === id) sawLast = true;
+  if (tab) void w.ready.then(() => w.panel?.tab(tab)).catch(() => {});
+  if (focus) void focusApp(id);
+  drawDock();
+  tellView();
+  paint();
+}
+/** Where Kriya is working the person came to watch: the keyboard stays out of there. */
+async function focusApp(id) {
+  if (busy(id)) return dockBtn(id).focus();
+  const w = wins.get(id);
+  await w.ready.catch(() => {});
+  if (front !== id) return;
+  if (w.panel) w.panel.focus();
+  else if (w.frame) w.frame.focus(), w.tell({ t: 'focus' });
+}
+/** The work moves on to an app (universelib.js follows()). */
+function go(id, lead) {
+  const w = win(id);
+  if (lead) {
+    const to = follows({ front, kAt, hands: handsIn() }, id);
+    kAt = id;
+    if (to) return show(id, null, { focus: false });
+  }
+  if (!w.on) {
+    w.on = true;
+    drawDock();
+    tellView();
+  }
+}
+/** Its frame goes too: the next time it starts anew (its file is saved). */
+function drop(id) {
+  const w = wins.get(id);
+  if (!w) return;
+  wins.delete(id);
+  w.panel?.close();
+  w.el.remove();
+}
+async function closeWin(id) {
+  const w = wins.get(id);
+  if (!w?.on) return;
+  if (busy(id)) return note(`Kriya is working in ${w.app.name}. Stop the work first.`);
+  w.on = false;
+  recent = recent.filter((x) => x !== id && wins.get(x)?.on);
+  if (front === id) {
+    const to = recent[0] ?? null;
+    setFront(to, false, true);
+    if (to) void focusApp(to);
+    else (dockBtn(id) ?? dockBtn('all')).focus();
+  }
+  drawDock();
+  tellView();
+  if (w.call) await Promise.race([w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+  if (!w.on && wins.get(id) === w) drop(id);
+}
+function step(by) {
+  const to = nextApp([...apps.keys()], open(), front, by);
+  if (to) show(to);
+}
+
+// ---- the bar of apps
+const busy = (id) => S?.phase !== undefined && ['working', 'asking'].includes(S.phase) && !!S.job?.parts.some((p) => p.app === id && (p.s === 'working' || p.s === 'starting'));
+const dockBtn = (id) => $('dock').querySelector(`[data-id="${id}"]`);
+function buildDock() {
+  const make = (id, name, ico, kind, act) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = id;
+    b.dataset.kind = kind;
+    b.onclick = act;
+    const i = document.createElement('span');
+    i.className = 'app-ico';
+    i.append(appIcon(ico));
+    const t = document.createElement('span');
+    t.className = 'tip';
+    t.setAttribute('aria-hidden', 'true');
+    t.textContent = name;
+    b.append(i, t);
+    li.append(b);
+    return li;
+  };
+  const gap = document.createElement('li');
+  gap.className = 'gap';
+  gap.setAttribute('role', 'presentation');
+  const usable = [...apps.values()].filter((a) => a.status !== 'coming');
+  $('dock').replaceChildren(...usable.map((a) => make(a.id, a.name, a.icon, a.kind, () => show(a.id))), gap, make('all', 'All apps', 'layout-grid', '', () => launcher($('launcher').hidden)));
+  $('apps').replaceChildren(...[...apps.values()].map((a) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    const n = document.createElement('span');
+    n.textContent = a.name;
+    b.append(appIcon(a.icon), n);
+    if (a.status !== 'ready') {
+      const s = document.createElement('small');
+      s.textContent = a.status === 'test' ? 'Test' : 'Coming';
+      b.append(s);
+    }
+    b.onclick = () => (a.status === 'coming' ? ($('app-info').textContent = `${a.name} is not there yet. ${a.about}`) : (launcher(false, true), show(a.id)));
+    li.append(b);
+    return li;
+  }));
+}
+$('dock').onkeydown = (e) => {
+  const all = [...$('dock').querySelectorAll('button')];
+  const i = all.indexOf(document.activeElement);
+  const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: all.length - 1 }[e.key];
+  if (to !== undefined) e.preventDefault(), all[(to + all.length) % all.length].focus();
+  if (e.key === 'Escape' && front && !busy(front)) void focusApp(front);
+};
+function drawDock() {
+  for (const b of $('dock').querySelectorAll('button')) {
+    const { id } = b.dataset;
+    if (id === 'all') {
+      b.setAttribute('aria-label', 'All apps');
+      b.setAttribute('aria-expanded', String(!$('launcher').hidden));
+      continue;
+    }
+    const on = !!wins.get(id)?.on;
+    b.classList.toggle('open', on);
+    b.classList.toggle('front', front === id);
+    b.classList.toggle('busy', busy(id));
+    b.setAttribute('aria-label', `${L.nameOf(id)}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
+  }
+  $('empty').hidden = !!front;
+  $('s-app').hidden = !front;
+  if (!front) return;
+  const w = wins.get(front);
+  $('s-app').classList.toggle('busy', busy(front));
+  setIcon($('s-ico'), w.app.icon, appIcon);
+  text($('s-file'), w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
+  $('s-close').setAttribute('aria-label', `Close ${w.app.name}`);
+}
+let busyKey = '';
+function drawApps() {
+  drawDock();
+  for (const [id, w] of wins) w.el.classList.toggle('busy', busy(id));
+  const k = [...wins.keys()].filter(busy).join();
+  if (k === busyKey) return;
+  busyKey = k;
+  for (const [id, w] of wins) w.tell && void w.ready.then(() => w.tell({ t: 'working', on: busy(id) })).catch(() => {});
+}
+$('s-close').onclick = () => void closeWin(front);
+function launcher(on, quiet) {
+  if ($('launcher').hidden === !on) return;
+  $('launcher').hidden = !on;
+  $('app-info').textContent = '';
+  drawDock();
+  if (!quiet) (on ? $('apps').querySelector('button') : dockBtn('all')).focus();
+}
+$('launch-x').onclick = () => launcher(false);
+$('launcher').onkeydown = (e) => e.key === 'Escape' && launcher(false);
+document.addEventListener('pointerdown', (e) => !e.target.closest('#launcher, .dock') && launcher(false, true));
+
+// ---------------------------------------------------------------- the start step (as Companion's)
+
+async function load() {
+  L.step = 'loading';
+  L.why = '';
+  paint();
+  try {
+    for (;;) {
+      L.options = await api('options');
+      if (!apps.size) {
+        for (const a of L.options.apps) apps.set(a.id, a);
+        buildDock();
+        drawDock();
+        for (const id of was.again ?? []) if (apps.has(id)) show(id, null, { focus: false });
+        remember({ again: null });
+      }
+      if (!L.options.checking || L.options.models.length) break;
+      L.why = 'Kriya is still starting…';
+      paint();
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  } catch (e) {
+    L.step = 'failed';
+    L.why = e.message;
+    return paint();
+  }
+  L.start = startFrom(L.options);
+  L.step = 'start';
+  if ((was.started || L.options.started) && L.start.mode === 'soon') return begin();
+  if (L.start.mode === 'soon') count = countdown({ tick: (n) => ((L.left = n), paint()), go: begin });
+  paint();
+}
+function holdStart() {
+  if (!count?.running()) return;
+  count.stop();
+  L.start.mode = 'hold';
+  paint();
+}
+async function begin() {
+  count?.stop();
+  const { model, effort } = L.start;
+  L.step = 'loading';
+  L.why = 'Starting…';
+  paint();
+  try {
+    await api('start', { model, effort });
+  } catch (e) {
+    if (e.code !== 'model_gone' && e.code !== 'not_ready') {
+      L.step = 'failed';
+      L.why = e.message;
+      return paint();
+    }
+    L.options = await api('options').catch(() => L.options);
+    const kept = L.options.models.find((m) => m.id === model);
+    L.start = kept ? { mode: 'hold', model, effort: effortFor(kept, effort), why: e.message } : { ...startFrom({ ...L.options, last: { model, effort, available: false, why: e.message } }) };
+    L.step = 'start';
+    return paint();
+  }
+  remember({ started: true });
+  L.step = 'session';
+  ear.set('start', false);
+  paint();
+  if (document.activeElement === document.body) $('ask-in').focus();
+}
+async function again() {
+  ear.set('start', true);
+  remember({ started: false });
+  stopSpeaking();
+  await load();
+  holdStart();
+}
+
+// ---------------------------------------------------------------- talking and typing to Kriya
+
+const { ear, silence, say, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: document.body.dataset.name, kind: 'companion', meter: $('meter') });
+const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
+
+async function sentence(said) {
+  if (!ear.listening) return '';
+  const m = meaning(said, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began: began(), phase: S?.phase, waiting: [] });
+  if (m.do === 'note') return m.text && note(m.text), '';
+  L.heard = said;
+  L.note = '';
+  if (m.do === 'stop') void stopWork();
+  else if (m.do === 'answer') void ask('answer', { id: m.id, yes: m.yes, via: 'voice', said });
+  else void send(said, 'voice');
+  paint();
+  return '';
+}
+/** Sent once, however often it has to be tried: the server counts an id once. */
+async function send(said, via) {
+  const id = crypto.randomUUID();
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await api('say', { text: said, id, via });
+      L.heard = said;
+      if (r.act) act(r.act);
+      else if (r.how === 'small' && r.done !== undefined && S.phase !== 'note') note(r.title);
+      else if (r.how === 'small' && r.stopped === false) note('Nothing was running.');
+      paint();
+      return r;
+    } catch (e) {
+      if (e.status) return void note(e.message);
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+  note('That did not reach Kriya. Try again.');
+}
+/** A small thing that is only about the screen. */
+function act(a) {
+  if (a.do === 'open') show(a.app, a.tab, { focus: false });
+  else if (a.do === 'next') step(a.by);
+  else if (a.do === 'close' && (a.app ?? front)) void closeWin(a.app ?? front);
+}
+async function stopWork() {
+  stopSpeaking();
+  const r = await ask('stop');
+  if (r && !r.stopped) note('Nothing was running.');
+}
+let noteT = 0;
+function note(t) {
+  L.note = t;
+  clearTimeout(noteT);
+  noteT = setTimeout(() => ((L.note = ''), paint()), 7000);
+  paint();
+}
+$('ask').onsubmit = (e) => {
+  e.preventDefault();
+  const said = $('ask-in').value.trim();
+  if (!said) return;
+  $('ask-in').value = '';
+  void send(said, 'typed').then((r) => {
+    if (!r && !$('ask-in').value) $('ask-in').value = said; // refused: the words are not lost
+  });
+};
+
+const DO = {
+  start: begin,
+  wait: holdStart,
+  reload: load,
+  again,
+  retry: () => (L.mic === 'silent' && handsFree() ? (silence.reset(), (L.mic = 'calibrating'), recalibrateHandsFree(), paint()) : void ear.retry()),
+  sound: () => shell?.call('sound-settings'),
+  yes: () => decide(true),
+  no: () => decide(false),
+  undo: () => ask('undo'),
+  redo: () => ask('redo'),
+  'go-on': () => ask('go-on'),
+  'cut-go': () => ask('cut', { again: true }),
+  'cut-leave': () => ask('cut', {}),
+};
+const decide = (yes) => S.ask && ask('answer', { id: S.ask.id, yes, via: 'click' });
+$('undo').onclick = () => void ask('undo');
+
+// ---------------------------------------------------------------- Kriya's window
+
+let actsKey = '';
+let earKey = '';
+/** Buttons are made anew only when they change, so the focus and a press under way stay. */
+function drawActs($el, acts, key, context) {
+  const k = JSON.stringify([acts, context]);
+  if (k === key) return key;
+  const had = $el.contains(document.activeElement);
+  $el.replaceChildren(...acts.map(([id, label, look]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `btn ${look}`;
+    b.dataset.do = id;
+    b.textContent = label;
+    // A button that has only just come under the pointer was not what the person meant to press.
+    b.onclick = (e) => void (!trusted(e) || (e.detail > 0 && performance.now() - changedAt < 400) || DO[id]());
+    return b;
+  }));
+  changedAt = performance.now();
+  if (had) requestAnimationFrame(focusKriya);
+  return k;
+}
+function setIcon($el, name, make = icon) {
+  if ($el.dataset.is === (name ?? '')) return;
+  $el.dataset.is = name ?? '';
+  $el.classList.toggle('spin', name === 'spin');
+  $el.replaceChildren(...(name && name !== 'spin' ? [make(name)] : []));
+}
+const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
+/** A list drawn again only when it changed. */
+function drawList($el, items, make) {
+  const k = JSON.stringify(items ?? []);
+  $el.hidden = !items?.length;
+  if ($el.dataset.k === k) return;
+  $el.dataset.k = k;
+  $el.replaceChildren(...(items ?? []).map((x) => {
+    const li = document.createElement('li');
+    li.append(...make(x));
+    return li;
+  }));
+}
+const small = (label, name, f) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn small';
+  b.textContent = label;
+  b.setAttribute('aria-label', name);
+  b.onclick = f;
+  return b;
+};
+/** One line for each app's worker. The same line stays the same element while its words change. */
+const rows = new Map();
+function drawRows(list) {
+  $('many').hidden = !list;
+  for (const [id, r] of rows) if (!list?.some((x) => x.app === id)) r.li.remove(), rows.delete(id);
+  for (const x of list ?? []) {
+    let r = rows.get(x.app);
+    if (!r) {
+      const li = document.createElement('li');
+      const i = document.createElement('span');
+      i.className = 'work-ico';
+      i.setAttribute('aria-hidden', 'true');
+      const d = document.createElement('div');
+      const n = document.createElement('strong');
+      n.textContent = x.name;
+      const t = document.createElement('span');
+      d.append(n, t);
+      const b = small('Show me', `Show me ${x.name}`, () => (show(x.app, null, { focus: false }), $('ask-in').focus()));
+      li.append(i, d, b);
+      rows.set(x.app, (r = { li, i, t, b }));
+    }
+    $('many').append(r.li);
+    setIcon(r.i, x.icon);
+    text(r.t, x.text);
+    if (document.activeElement === r.b && !x.show) $('ask-in').focus();
+    r.b.hidden = !x.show;
+  }
+}
+
+let spoken = '';
+let alerted = '';
+function tell(v) {
+  const w = v.work ?? {};
+  const st = v.start;
+  const line = [w.title, w.sub, w.rows?.map((x) => `${x.name}: ${x.text}`).join(', '), st && `${st.line.replace(/ \d$/, ' by itself in 3 seconds')}. ${modelLabel()}, effort ${effortLabel(st.effort)}`, L.note].filter(Boolean).join('. ');
+  const urgent = !!w.alert;
+  if (line === (urgent ? alerted : spoken)) return;
+  if (urgent) alerted = line;
+  else spoken = line;
+  $(urgent ? 'alert' : 'say').textContent = line;
+  $(urgent ? 'say' : 'alert').textContent = '';
+}
+
+function paint() {
+  const v = view(S, L);
+  const w = v.work;
+  $('cmp').dataset.ear = v.ear;
+  setIcon($('ear-ico'), v.icon);
+  text($('ear-title'), v.title);
+  text($('heard'), v.heard);
+  const hidMute = document.activeElement === $('b-mute') && !v.mute;
+  $('b-mute').hidden = !v.mute;
+  $('b-mute').toggleAttribute('data-on', L.muted);
+  setIcon($('mute-ico'), L.muted ? 'mic' : 'mic-off');
+  text($('mute-lbl'), L.muted ? 'Unmute mic' : 'Mute mic');
+  earKey = drawActs($('ear-acts'), v.acts ?? [], earKey, '');
+  $('ask').hidden = !v.ask;
+
+  const n = Object.values(S?.workers ?? {}).filter((x) => x === 'working').length;
+  $('crew').hidden = !n;
+  text($('crew'), n === 1 ? '1 worker' : `${n} workers`);
+  const at = elsewhere(S, front, sawLast);
+  if (document.activeElement === $('away-go') && !at) $('ask-in').focus();
+  $('away').hidden = !at;
+  if (at) text($('away-txt'), `The last change is in ${L.nameOf(at)}`);
+  $('held').hidden = !S?.selection || L.step !== 'session';
+  if (S?.selection) text($('held-txt'), `Selected in ${L.nameOf(S.selection.app)}: ${S.selection.label}`);
+  const u = undoView(S);
+  text($('undo-lbl'), u.label);
+  $('undo').title = u.on ? u.label : '';
+  if (document.activeElement === $('undo') && !u.on) $('ask-in').focus();
+  $('undo').disabled = !u.on;
+
+  $('work').hidden = !w;
+  $('start').hidden = !v.start;
+  if (w) {
+    setIcon($('work-ico'), w.icon);
+    $('work-ico').hidden = !w.icon;
+    text($('work-title'), w.title ?? '');
+    text($('work-sub'), w.sub ?? '');
+    $('work-row').hidden = !w.title;
+    const stopping = document.activeElement === $('b-stop') && !w.stop;
+    $('b-stop').hidden = !w.stop;
+    if (stopping) requestAnimationFrame(focusKriya);
+    drawList($('warn'), w.warnings, (t) => [t]);
+    drawList($('next'), w.next, (x) => {
+      const t = document.createElement('span');
+      t.textContent = x.text;
+      const b = small('Remove', `Remove: ${x.text}`, () => void ask('remove', { id: x.id }).then(() => document.activeElement === document.body && focusKriya()));
+      b.className = 'link';
+      return [t, b];
+    });
+    actsKey = drawActs($('acts'), w.acts ?? [], actsKey, S?.ask?.id ?? '');
+    text($('fine'), w.fine ?? '');
+    $('fine').hidden = !w.fine;
+    $('sent').hidden = !w.sent;
+    if (w.sent) text($('sent-sum'), `What Kriya did: ${w.sent.length} ${w.sent.length === 1 ? 'step' : 'steps'}`);
+    drawList($('sent-list'), w.sent, (x) => [`${x.app}: ${x.label}`]);
+  } else actsKey = drawActs($('acts'), [], actsKey, '');
+  drawRows(w?.rows);
+  if (v.start) drawStart(v.start);
+  if (hidMute) requestAnimationFrame(focusKriya);
+  if ((S?.ask?.id ?? null) !== askShown) {
+    askShown = S?.ask?.id ?? null;
+    askAt = performance.now();
+  }
+  tell(v);
+  keepIn();
+}
+/** The keyboard comes to Kriya: to what is asked, else to the line to type in. */
+function focusKriya() {
+  if ($('cmp-body').hidden) fold(false);
+  const first = [...$('acts').children, ...(S?.phase === 'asking' ? [] : [$('ask-in')]), $('b-mute')].find((b) => b.getClientRects().length);
+  (S?.phase === 'asking' || $('ask').hidden ? first : $('ask-in'))?.focus();
+}
+
+$('away-go').onclick = () => {
+  show(S.job.sent.at(-1).app, null, { focus: false });
+  $('ask-in').focus();
+};
+$('b-stop').onclick = () => void stopWork();
+$('b-mute').onclick = () => {
+  L.muted = !L.muted;
+  if (L.muted) (L.live = ''), (L.note = ''), stopSpeaking();
+  ear.set('muted', L.muted);
+  remember({ muted: L.muted });
+  paint();
+};
+function fold(shut) {
+  $('cmp-body').hidden = shut;
+  const b = $('b-fold');
+  b.setAttribute('aria-expanded', String(!shut));
+  b.setAttribute('aria-label', shut ? 'Unfold Kriya' : 'Fold Kriya');
+  b.title = shut ? 'Unfold' : 'Fold';
+  setIcon(b, shut ? 'chevron-down' : 'chevron-up');
+  keepIn();
+  makeRoom();
+}
+$('b-fold').onclick = () => fold(!$('cmp-body').hidden);
+
+/** Kriya's window stays on the desk, above the bar, when it grows or the desk shrinks. */
+const float = $('float');
+function keepIn() {
+  if (!float.style.left) return;
+  const a = $('area');
+  float.style.left = `${Math.max(0, Math.min(parseFloat(float.style.left), a.clientWidth - float.offsetWidth))}px`;
+  float.style.top = `${Math.max(0, Math.min(parseFloat(float.style.top), a.clientHeight - DOCK - float.offsetHeight))}px`;
+}
+/** The app on the screen keeps the side free where Kriya's window floats. */
+function makeRoom() {
+  const a = $('area');
+  if (!a.clientWidth) return;
+  const next = roomFor({ width: a.clientWidth, left: float.offsetLeft, w: float.offsetWidth, folded: $('cmp-body').hidden });
+  if (JSON.stringify(next) === JSON.stringify(room)) return;
+  room = next;
+  a.style.setProperty('--room-l', `${room.left}px`);
+  a.style.setProperty('--room-r', `${room.right}px`);
+  for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+}
+new ResizeObserver(() => (keepIn(), makeRoom())).observe($('area'));
+$('drag').onpointerdown = (e) => {
+  if (e.button !== 0 || e.target.closest('button') || innerWidth <= 760) return;
+  const d = $('area').getBoundingClientRect();
+  const r = float.getBoundingClientRect();
+  const dx = e.clientX - r.left;
+  const dy = e.clientY - r.top;
+  const t = $('drag');
+  t.setPointerCapture(e.pointerId);
+  t.classList.add('dragging');
+  t.onpointermove = (m) => {
+    Object.assign(float.style, { left: `${m.clientX - d.left - dx}px`, top: `${m.clientY - d.top - dy}px`, right: 'auto' });
+    keepIn();
+  };
+  t.onpointerup = t.onpointercancel = () => {
+    t.onpointermove = t.onpointerup = t.onpointercancel = null;
+    t.classList.remove('dragging');
+    makeRoom();
+  };
+};
+addEventListener('ts-themechange', () => {
+  for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});
+});
+
+// H, J and K lie side by side: the bar, the next app, Kriya. None is a key of a browser or of an app.
+function keys(e) {
+  if (e.code === 'KeyH') (dockBtn(front ?? 'all') ?? dockBtn('all')).focus();
+  else if (e.code === 'KeyJ') step(e.shiftKey ? -1 : 1);
+  else if (e.code === 'KeyK') focusKriya();
+}
+addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
+  e.preventDefault();
+  keys(e);
+}, true);
+
+// ---------------------------------------------------------------- back to Kriya
+
+/** From a browser's page its apps go too, so running work is asked about. In the desktop app the window only hides. */
+async function back() {
+  if (shell) return void shell.call('back');
+  if (S?.phase === 'working' || S?.phase === 'asking') return $('leaving').showModal();
+  await leave();
+}
+async function leave() {
+  leaving = true;
+  ear.set('closing', true);
+  stopSpeaking();
+  const save = open().map((id) => wins.get(id)).filter((w) => w.call).map((w) => w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})));
+  await Promise.race([Promise.allSettled([api('leave', {}), ...save]), new Promise((r) => setTimeout(r, 3000))]);
+  remember({ again: null });
+  if (shell) await shell.call('left');
+  else location.href = '/';
+}
+$('back').onclick = () => void back();
+$('leave-stay').onclick = () => $('leaving').close();
+$('leave-go').onclick = () => void leave();
+addEventListener('beforeunload', (e) => !leaving && !shell && (S?.phase === 'working' || S?.phase === 'asking') && e.preventDefault());
+
+function setAway(why) {
+  L.away = why;
+  ear.set('away', !!why);
+  if (why) stopSpeaking(), holdStart();
+  paint();
+}
+if (shell) {
+  shell.onEvent((m) => {
+    if (m.type === 'hold') {
+      L.hold = m.who;
+      if (m.who === 'meeting') stopSpeaking();
+      ear.set('hold', !!m.who);
+      if (m.who) void shell.call('mic-closed');
+    } else if (m.type === 'away') setAway(m.why);
+    else if (m.type === 'shown') {
+      ear.set('hidden', !m.on); // behind Kriya's own window it does not listen: that one does
+      if (!m.on) stopSpeaking();
+    } else if (m.type === 'leave') void leave();
+    paint();
+  });
+  const info = await shell.call('info');
+  L.soundSettings = !!info.soundSettings;
+  L.hold = info.hold;
+  ear.set('hold', !!info.hold);
+  if (info.away) setAway(info.away);
+}
+fold(false);
+await oneListener();
+ear.set('muted', L.muted);
+paint();
+connect();
+void load();

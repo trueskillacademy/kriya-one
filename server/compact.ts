@@ -36,7 +36,7 @@ export function carryOverText(summary: string, kept: ChatMessage[]): string {
         const a = m.meta.approval as { id: string; title: string; itemId: string | null; version: number | null };
         return `[pending approval ${a.id}] ${a.title}${a.itemId ? ` (canvas item ${a.itemId} v${a.version})` : ''}`;
       }
-      const who = m.role === 'user' ? (m.meta?.kind === 'canvas' ? `you, from the canvas "${m.meta.title}"` : m.meta?.companion ? 'you, to Companion (a helper of its own)' : 'you') : 'assistant';
+      const who = m.role === 'user' ? (m.meta?.kind === 'canvas' ? `you, from the canvas "${m.meta.title}"` : m.meta?.companion ? 'you, to Companion (a helper of its own)' : m.meta?.universe ? 'you, to the apps on the full screen (with workers of their own)' : 'you') : 'assistant';
       const text = m.text.length > 4000 ? m.text.slice(0, 4000) + ' …' : m.text;
       return `[${who} · ${m.ts.slice(11, 16)}]\n${text}`;
     })

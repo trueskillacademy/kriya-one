@@ -80,7 +80,7 @@ export function createBridge(d: { onEvent?: (app: string, type: string, data: un
 
   function attach(c: Conn, id: string) {
     const other = conn && conn !== c ? conn : null;
-    if (page && page !== id) failAll('desk_closed', 'The desk was opened in another window.');
+    if (page && page !== id) failAll('desk_closed', 'The desk was loaded again, or opened in another window.');
     conn = c;
     page = id;
     if (other) {

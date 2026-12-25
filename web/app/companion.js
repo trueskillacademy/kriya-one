@@ -7,20 +7,26 @@ import { S } from '/ui/app/state.js';
 
 const desk = window.kriyaDesktop?.companion ?? null;
 let on = null;
-let isOpen = false;
+let isOpen = false; // one of them is open
+const others = new Set(); // which: 'companion', 'universe' (web/app/universe.js)
 const wakers = new Set();
 
-/** Companion's window is open: this one doesn't listen. */
+/** Companion's window, or Kriya Universe's, is open: this one doesn't listen. */
 export const companionOpen = () => isOpen;
 /** f() when Companion closes. */
 export const onCompanionClosed = (f) => void wakers.add(f);
 
-function opened(now) {
+/** A window of Kriya that listens by itself opened or closed. */
+export function quietFor(who, open) {
+  if (open) others.add(who);
+  else others.delete(who);
+  const now = others.size > 0;
   if (isOpen === now) return;
   isOpen = now;
   setShown(!now);
   if (!now) for (const f of wakers) f();
 }
+const opened = (on) => quietFor('companion', on);
 
 /** After every load of the panel's state, and when the setting changes: the shell shows or hides its tray entry. */
 export async function companionSetting(want = S.config?.companion === true) {

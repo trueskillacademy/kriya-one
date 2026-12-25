@@ -28,6 +28,7 @@ import { tryPrompt } from '/ui/app/composer.js';
 import { turnStarted } from '/ui/app/cues.js';
 import { $input, $messages, h, toast } from '/ui/app/dom.js';
 import { companionSetting } from '/ui/app/companion.js';
+import { universeSetting } from '/ui/app/universe.js';
 import { canvasNews, reveal } from '/ui/app/layout.js';
 import { renderMaster, setOneChips } from '/ui/app/master-status.js';
 import { speakEarly } from '/ui/app/read-aloud.js';
@@ -62,6 +63,7 @@ function load() {
       Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, devterm: s.devterm ?? null, mode: s.mode ?? 'multi' });
       applyDownloads(s.downloads ?? []);
       void companionSetting();
+      void universeSetting();
       setCanvasConfig(s.config?.canvas);
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();
@@ -229,6 +231,13 @@ function connect() {
         if (S.config) S.config.companion = e.on;
         window.dispatchEvent(new CustomEvent('kriya:companion', { detail: { on: e.on } }));
         break;
+      case 'universe': {
+        // Kriya Universe (Beta): the same.
+        const u = e.on ? { name: e.name } : null;
+        if (S.config) S.config.universe = u;
+        window.dispatchEvent(new CustomEvent('kriya:universe', { detail: u }));
+        break;
+      }
       case 'downloads':
         applyDownloads(e.items ?? []);
         break;

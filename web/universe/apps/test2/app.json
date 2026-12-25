@@ -1,0 +1,1 @@
+{ "id": "test2", "name": "Test Notes", "icon": "message-square", "order": 901, "status": "test", "module": "../test/app.js", "about": "Short lines of text. Only for trying out the desk.", "small": [ { "say": ["mark it", "mark this"], "label": "Mark", "do": [ { "op": "mark", "id": "selection", "on": true } ] } ] }

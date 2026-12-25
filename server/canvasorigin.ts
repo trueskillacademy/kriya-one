@@ -31,8 +31,10 @@ const MAX_TOKENS = 2000;
 /** The sandbox of a canvas document: scripts, forms, popups (sandboxed too), dialogs and downloads; never same-origin. */
 export const SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation allow-orientation-lock';
 export const SANDBOX_CSP = `sandbox ${SANDBOX}`;
+/** An app of Kriya Universe: the same, and it loads and calls nothing outside this server. */
+export const UNIVERSE_CSP = `${SANDBOX_CSP}; default-src 'self' blob: data:; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'`;
 
-export type Scope = { kind: 'canvas'; item: string } | { kind: 'tool'; slug: string; item: string | null };
+export type Scope = { kind: 'canvas'; item: string } | { kind: 'tool'; slug: string; item: string | null } | { kind: 'universe'; app: string; item: null };
 export type Grant<V> = { scope: Scope; viewer: V; created: number; used: number };
 
 // The panel routes a tool's app may call besides its own (they check the viewer themselves).
@@ -64,6 +66,11 @@ export function scopeOf(u: string): Scope | null {
   }
   const c = url.pathname.match(/^\/canvas\/([\w-]+)\//);
   if (c) return { kind: 'canvas', item: c[1] };
+  // An app of Kriya Universe (web/universe/frame.html): files under /ui/ and nothing else; the desk's page does the rest.
+  if (url.pathname === '/ui/universe/frame.html') {
+    const app = url.searchParams.get('app') ?? '';
+    return /^[a-z][a-z0-9]{1,15}$/.test(app) ? { kind: 'universe', app, item: null } : null;
+  }
   const t = url.pathname.match(/^\/tools\/([\w-]+)\/app(\/|$)/);
   if (t) {
     const item = url.searchParams.get('item');
@@ -108,6 +115,7 @@ export function lookup<V>(t: string, now = Date.now()): Grant<V> | null {
 /** May a page holding this scope make this request? Only its own item or app, and what a page of it needs. */
 export function allows(scope: Scope, p: string, method: string): boolean {
   const read = method === 'GET' || method === 'HEAD';
+  if (scope.kind === 'universe') return read && /^\/(ui|brand)\//.test(p);
   if (STATIC.test(p) || p === '/_upa/ping' || p === '/_upa/storage' || p === '/_upa/events') return true;
   if (p === '/files') return read;
   const item = scope.item;
@@ -198,7 +206,7 @@ export function rewriteHtml(html: string, token: string): string {
 // ---- the page's localStorage (an opaque origin has none): kept here per scope and viewer, read by the bridge ----
 
 const STORAGE_MAX = 512 * 1024;
-const scopeKey = (s: Scope) => (s.kind === 'canvas' ? `canvas-${s.item}` : `tool-${s.slug}`);
+const scopeKey = (s: Scope) => (s.kind === 'canvas' ? `canvas-${s.item}` : s.kind === 'universe' ? `universe-${s.app}` : `tool-${s.slug}`);
 const storageFile = (dir: string, s: Scope, uid: string | undefined) => path.join(dir, `${scopeKey(s)}.${(uid ?? 'owner').replace(/[^\w-]/g, '_').slice(0, 40)}.json`);
 
 export function readStorage(dir: string, s: Scope, uid?: string): Record<string, string> {

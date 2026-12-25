@@ -64,6 +64,8 @@ interface Job {
   /** The app its worker got straight, without Kriya dividing it. */
   direct: string | null;
   title: string;
+  /** The app the screen goes to: the first of the parts handed out last. */
+  lead: string | null;
   /** Milliseconds from the request to the first change on the screen, and to the end. */
   at: number;
   first: number | null;
@@ -340,7 +342,7 @@ function need() {
 
 function begin(said: string, via: Via, id = newId('u')) {
   chat('user', said, { via, id });
-  job = { id, said, via, name: said.length > 40 ? `${said.slice(0, 38).trimEnd()}…` : said, state: 'running', parts: [], steps: [], direct: null, title: '', at: Date.now(), first: null, total: null };
+  job = { id, said, via, name: said.length > 40 ? `${said.slice(0, 38).trimEnd()}…` : said, state: 'running', parts: [], steps: [], direct: null, title: '', lead: null, at: Date.now(), first: null, total: null };
   undone = [];
   void run(job, '');
 }
@@ -354,7 +356,7 @@ async function run(j: Job, again: string) {
     let reply: string | null = null;
     const one = j.parts.length && !j.direct ? null : j.direct ?? onlyApp(j.said, apps, view.open);
     if (one) {
-      j.direct = one;
+      j.direct = j.lead = one;
       reply = await part(j, one, { task: j.said, direct: true, again }, e);
       if (reply.includes(NOT_MINE)) {
         j.direct = null;
@@ -463,6 +465,7 @@ export async function appWork(a: { name: string; facts?: string; parts: { app: s
   }
   if (new Set(ids).size !== ids.length) throw new UniverseError(400, 'bad_request', 'One part per app in one call: join them.');
   j.name = a.name.replace(/\s+/g, ' ').trim().slice(0, 60) || j.name;
+  j.lead = ids[0] ?? null;
   const got = await Promise.allSettled(a.parts.map((p) => part(j, p.app, { task: p.task, facts: a.facts, file: p.file }, e)));
   if (e !== epoch) throw stopped();
   return { results: got.map((r, i) => ({ app: ids[i], ok: r.status === 'fulfilled', ...(r.status === 'fulfilled' ? { from_the_worker: r.value } : { error: (r.reason as Error).message }) })) };
@@ -704,7 +707,7 @@ async function small(said: string, m: { app: string; label: string; commands: Re
   }
   if (o.ask || o.conflict || o.stopped) return { done: false, title: 'That did not work.' };
   if (o.stepId) {
-    const j: Job = { id: newId('u'), said, via: 'typed', name: m.label.toLowerCase(), state: 'done', parts: [], steps: [{ app: m.app, inst: view.inst[m.app] ?? '', id: o.stepId, label: m.label }], direct: m.app, title: m.label, at: t0, first: Date.now() - t0, total: Date.now() - t0 };
+    const j: Job = { id: newId('u'), said, via: 'typed', name: m.label.toLowerCase(), state: 'done', parts: [], steps: [{ app: m.app, inst: view.inst[m.app] ?? '', id: o.stepId, label: m.label }], direct: m.app, title: m.label, lead: m.app, at: t0, first: Date.now() - t0, total: Date.now() - t0 };
     // While bigger work runs, that one is still the newest for Undo.
     jobs = [...jobs, j].slice(-20);
     undone = [];
@@ -735,7 +738,7 @@ export function state() {
     boot: BOOT, rev, name: NAME, phase, started,
     modelLabel: f.choice?.label ?? null, effort: f.choice?.effort ?? null,
     heard: j?.said ?? null,
-    job: j && { id: j.id, name: j.name, state: j.state, title: j.title, parts: j.parts.map(({ app, s, t }) => ({ app, s, t })), lead: j.parts[0]?.app ?? null, steps: j.steps.length, sent: j.steps.map((s) => ({ app: s.app, label: s.label })).slice(-40), first: j.first, total: j.total, goOn: canGoOn() },
+    job: j && { id: j.id, name: j.name, state: j.state, title: j.title, parts: j.parts.map(({ app, s, t }) => ({ app, s, t })), lead: j.lead, steps: j.steps.length, sent: j.steps.map((s) => ({ app: s.app, label: s.label })).slice(-40), first: j.first, total: j.total, goOn: canGoOn() },
     workers: Object.fromEntries([...hands].map(([k, h]) => [k, h.state])),
     waiting: queue.map(({ id, said }) => ({ id, text: said })),
     note: live() ? null : note,

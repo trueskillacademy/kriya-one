@@ -1,0 +1,1 @@
+{ "id": "canvas", "name": "Canvas", "icon": "panel-top", "order": 800, "status": "ready", "kind": "panel", "about": "Shows the pages that are open on Kriya's canvas, one tab each. Only to look at and use." }

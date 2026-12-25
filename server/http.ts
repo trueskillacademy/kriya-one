@@ -621,7 +621,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (!f) throw new HttpError(404, 'not found');
     // The bundled pdf.js (web/pdfview/pdfjs-<version>/) never changes under its versioned path.
     // An app of Kriya Universe runs in this page only: cut off from the panel, however it is opened (docs/PROMPT-INJECTION.md).
-    if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', canvasOrigin.SANDBOX_CSP);
+    if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', canvasOrigin.UNIVERSE_CSP);
     return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
   }
   if (p === '/vendor/marked.js') return sendFile(req, res, path.join(REPO, 'node_modules', 'marked', 'lib', 'marked.esm.js'));

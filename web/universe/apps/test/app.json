@@ -1,0 +1,1 @@
+{ "id": "test", "name": "Test Table", "icon": "columns-3", "order": 900, "status": "test", "module": "app.js", "about": "Rows with a name and a number, and their total. Only for trying out the desk.", "small": [ { "say": ["mark it", "mark this"], "label": "Mark", "do": [ { "op": "mark", "id": "selection", "on": true } ] } ] }
