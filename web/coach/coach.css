@@ -124,6 +124,14 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 .coach-engine-left { margin: 0; font-size: 13px; color: var(--ts-text-muted); }
 .coach-engine-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ts-warning); }
 
+/* "Hide from screen sharing" (sharecheck.js): its switch, what it means here, and "Check it". */
+.coach-share { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.coach-share.coach-away { display: none; }
+.coach-share p { margin: 0; font-size: 13px; }
+.coach-share-check { display: grid; gap: 10px; }
+.coach-share-check p { margin: 0; }
+.coach-share-check video { width: 100%; max-height: 50dvh; background: var(--ts-surface-sunken); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); }
+
 /* Landscape: a wide, low strip. One line for the title and the session, then the cards. */
 [data-orientation="landscape"] .coach-root { max-width: none; }
 @media (min-width: 760px) {

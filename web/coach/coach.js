@@ -17,6 +17,7 @@ import { applyCards, changedCards, cleanLayout, defaultLayout, eachText, popupSi
 import { addMasterAnswer, addMasterAsked, DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, People, PIECE_MS } from './coachlib.js';
 import { createEditor } from './editor.js';
 import { enginePicker } from './engine.js';
+import { shareSection } from './sharecheck.js';
 
 const $root = document.getElementById('coach');
 const desk = window.kriyaDesktop ?? null;
@@ -476,6 +477,7 @@ const $level = h('div', { class: 'coach-level coach-wide', 'aria-hidden': 'true'
 const $clock = h('span', { class: 'coach-clock', 'data-coach-clock': '' }, '00:00');
 const $heard = h('ul', { class: 'coach-lines', 'data-coach-heard': '' });
 const $engine = enginePicker({ api, onChange: (e) => (S.engine = e), usesFiles: () => S.layout.cards.some((c) => c.sources.some((s) => s.path)) });
+const $share = shareSection(desk); // "Hide from screen sharing": in the form, and in the meeting
 const $deck = createDeck({ onOpen: (id) => show('detail', id) });
 const $detail = createDetail({ onBack: () => show('home') });
 const $editor = createEditor({ api, filesWhy: () => $engine.filesWhy(), onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
@@ -577,7 +579,7 @@ function paintSetup() {
   $setup.hidden = S.view !== 'home' || (S.phase !== 'setup' && S.phase !== 'ended');
   if ($setup.hidden) return;
   // Drawn again only when what it lists changed: something that arrives late never takes a field's focus.
-  const key = JSON.stringify([S.phase, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
+  const key = JSON.stringify([S.phase, $share.parentElement === $setup, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
   if (key === setupKey) return;
   setupKey = key;
   const at = $setup.contains(document.activeElement) ? document.activeElement.name || document.activeElement.dataset.act : null;
@@ -602,6 +604,7 @@ function paintSetup() {
     field({ label: 'Listen to', control: segmented({ label: 'Listen to', name: 'source', value: S.source, options: [{ value: 'mic', label: 'Microphone' }, { value: 'both', label: 'Mic + call sound' }], onChange: (v) => ((S.source = v), keep()) }), hint: 'Mic + call sound: for an online call, your microphone is “Me” and the computer’s sound is “Them”.' }),
     field({ label: 'Update every', control: segmented({ label: 'Update every', name: 'interval', value: S.interval, options: INTERVALS.map((s) => ({ value: s, label: `${s / 60} min` })), onChange: (v) => ((S.interval = v), keep()) }) }),
     $engine,
+    $share,
     disclosure({ summary: 'Privacy and voice' },
       field({ label: 'Names to hide', optional: true, hint: HIDE_HINT, control: who }),
       toggle({ label: 'Read the newest suggestion aloud (headphones)', checked: S.speak, name: 'speak', onChange: (v) => ((S.speak = v), keep()) })),
@@ -674,6 +677,8 @@ function paintLive() {
   if (S.phase === 'ended' && home && document.activeElement === document.body) (S.note ? $note.querySelector('h2') : $deck.querySelector('button'))?.focus();
   $heardBox.hidden = !home;
   $namesBox.hidden = !home || !on;
+  if (on && $share.parentElement !== $live) $live.append($share); // the form, which had it, is away in a meeting
+  if ($live.contains($share)) $share.classList.toggle('coach-away', !home);
   if (document.activeElement !== $liveNames) $liveNames.value = S.namesText;
   if (home) paintDeck();
   paintHeard();

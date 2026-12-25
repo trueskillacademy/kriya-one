@@ -727,7 +727,7 @@ function guardPermissions() {
   ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details?.requestingUrl || wc?.getURL(), activeTarget)));
   ses.setPermissionCheckHandler((wc, permission, origin) => lib.permissionAllowed(permission, origin || wc?.getURL() || '', activeTarget));
   // NAT-MEETPACK1: "Mic + call sound" in the Meeting Coach's window only (the computer's sound as loopback audio).
-  ses.setDisplayMediaRequestHandler?.(displayMediaHandler({ desktopCapturer, isCoach: (frame) => !!coach.window && frame?.top === coach.window.webContents.mainFrame && lib.isKriyaOrigin(frame?.url || '', activeTarget), log: slog }));
+  ses.setDisplayMediaRequestHandler?.(displayMediaHandler({ desktopCapturer, isCoach: (frame) => !!coach.window && frame?.top === coach.window.webContents.mainFrame && lib.isKriyaOrigin(frame?.url || '', activeTarget), display: () => coach.window && screen.getDisplayMatching(coach.window.getBounds()).id, log: slog }));
 }
 
 // ---------------------------------------------------------------- IPC (strictly scoped by active origin / welcome.html)
@@ -780,6 +780,7 @@ ipcMain.handle('kriya:update-check', async (ev) => (fromLocalPanel(ev) ? (await 
 ipcMain.handle('kriya:update-install', (ev) => (fromLocalPanel(ev) ? installUpdate() : { ok: false }));
 ipcMain.handle('kriya:open-coach', (ev) => (fromActivePanel(ev) ? { ok: !!coach.open(activeTarget) } : { ok: false }));
 ipcMain.handle('kriya:coach-on-top', (ev, on) => ({ ok: fromActivePanel(ev) && coach.onTop(ev.sender, on === true) }));
+ipcMain.handle('kriya:coach-hide', (ev, on) => (fromActivePanel(ev) ? coach.hide(ev.sender, on) : { ok: false }));
 ipcMain.handle('kriya:coach-orientation', (ev, o) => ({ ok: fromActivePanel(ev) && coach.orient(ev.sender, o) }));
 ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
 

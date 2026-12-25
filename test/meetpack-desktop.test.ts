@@ -61,6 +61,7 @@ describe('NAT-MEETPACK1 desktop: the Meeting Coach window', () => {
         restore() {},
         show: () => w.shown++,
         focus() {},
+        setContentProtection() {},
         setAlwaysOnTop: (on: boolean, level: string) => (w.onTop = [on, level]),
         on: (ev: string, f: () => void) => (w.handlers[ev] = f),
         loadURL: async (u: string) => void (w.url = u),
@@ -75,7 +76,7 @@ describe('NAT-MEETPACK1 desktop: the Meeting Coach window', () => {
     assert.deepEqual(w.onTop, [true, 'floating']);
     assert.equal(wins.open(local), w, 'the same window');
     assert.equal(made.length, 2, 'made once');
-    assert.equal(w.shown, 1);
+    assert.equal(w.shown, 2, 'shown when made (made hidden, to be protected first) and again');
     assert.equal(wins.onTop({}, false), false, 'another page cannot unpin it');
     assert.equal(wins.onTop(w.webContents, false), true);
     assert.deepEqual(w.onTop, [false, 'floating']);
