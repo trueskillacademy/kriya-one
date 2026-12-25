@@ -2,7 +2,7 @@
 // Exposes a tiny, frozen window.kriyaDesktop ONLY to the active Kriya origin or the bundled welcome.html picker:
 //   - welcome.html: safe mode-picker setup IPCs only (getShellConfig, pickModeLocal, testServer, connectRemote, removeServer, openExternal)
 //   - local loopback panel: full local desktop IPCs (pickFolder, openExternal, quitApp, restartBackend, switchMode, update,
-//     openCoach / coachOnTop: NAT-MEETPACK1's Meeting Coach window)
+//     openCoach / coachOnTop / coachHide: the Meeting Coach window)
 //   - active configured remote server: safe thin-client IPCs only (openExternal, quitApp, switchMode; NEVER pickFolder or restartBackend)
 //   - splash.html, canvas frames, or any other origin: nothing exposed.
 'use strict';
@@ -36,6 +36,8 @@ const companion = Object.freeze({
   onOpen: (f) => void ipcRenderer.on('kriya:companion-open', (_e, open) => f(open === true)),
 });
 const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
+// The coach window's "Hide from screen sharing": true / false sets it, nothing asks.
+const coachHide = (on) => ipcRenderer.invoke('kriya:coach-hide', typeof on === 'boolean' ? on : null);
 
 if (isCompanion) {
   contextBridge.exposeInMainWorld('kriyaCompanion', Object.freeze({ onEvent: (f) => void ipcRenderer.on('kriya:companion-event', (_e, m) => f(m)), call: (name, arg) => (COMPANION_CALLS.includes(name) ? ipcRenderer.invoke('kriya:companion-call', name, arg) : Promise.resolve()) }));
@@ -73,6 +75,7 @@ if (isCompanion) {
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       coachMic,
+      coachHide,
       companion,
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
@@ -98,6 +101,7 @@ if (isCompanion) {
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
       coachMic,
+      coachHide,
       companion,
       dictation,
     }),

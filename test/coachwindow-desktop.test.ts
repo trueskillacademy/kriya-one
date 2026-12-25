@@ -22,6 +22,7 @@ function setup(area = { x: 0, y: 0, width: 1920, height: 1040 }, saved: any = nu
       webContents: { getURL: () => 'http://127.0.0.1:8810/coach' },
       isDestroyed: () => w.gone, isMinimized: () => false, restore() {}, show() {}, focus() {},
       isMaximized: () => w.big, unmaximize: () => (w.big = false), isFullScreen: () => false, setFullScreen() {},
+      setContentProtection() {},
       setAlwaysOnTop: (on: boolean) => (w.onTop = on),
       setMinimumSize: (...m: number[]) => (w.min = m),
       getNormalBounds: () => w.bounds,

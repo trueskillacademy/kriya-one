@@ -11,6 +11,16 @@ validation, the engine), `server/coachpacks.ts` (context packs), `server/coachve
 `server/coachhide.ts` (names to hide), `templates/skills/meeting-coach-pack/SKILL.md` (the assistant's flow), `web/one/cards/coach.js` (Settings → Meeting
 Coach).
 
+## Hide from screen sharing
+
+The coach window (desktop/coachwin.mjs) is set with `setContentProtection` before it is first shown and whenever it is
+shown, unless its switch "Hide from screen sharing" is off (on by default; kept in the desktop app's
+`coach-window.json`, key `hideFromShare`). Windows 10 2004 and later leave the window out of a capture; older Windows
+captures a black box. macOS sets `NSWindowSharingNone`, which apps capturing with ScreenCaptureKit (macOS 15 and later)
+ignore; there is no public way around that ([Electron's note](https://www.electronjs.org/docs/latest/api/browser-window#winsetcontentprotectionenable-macos-windows)).
+Linux has no such function: no switch. "Check it" shows Kriya's own capture of the screen the window is on, not what a
+meeting app captures.
+
 ## The Meeting Coach inside Kriya (NAT-MEETPACK1, 0.5.7): no Mac app, no pairing
 
 The coach ships with Kriya. Its window is a page of the panel, **`/coach`** (`web/coach/`): the desktop app's tray

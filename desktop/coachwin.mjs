@@ -5,6 +5,9 @@
 // it; MEET-CARDS1: or, when the page asks for landscape, a wide strip at the top of the screen (near the camera). Each
 // shape comes back where the user left it, inside a screen that is there. Pure helpers (coachUrl, coachBounds) have no
 // `electron` import, so node --test runs them; open() takes Electron's classes as arguments.
+// The window is kept out of screen sharing (setContentProtection: macOS and Windows; Linux has no such function), on
+// unless switched off in the window. Set before it is first shown (the window is made hidden) and again whenever it is
+// shown. On macOS, apps that capture with ScreenCaptureKit can show it anyway: web/coach/sharelib.js says so.
 
 import fs from 'node:fs';
 
@@ -61,12 +64,17 @@ function restored(b, a) {
 /**
  * Shows the coach window (one only: a second open focuses it, on the right page). `make` builds a BrowserWindow with
  * the shell's hardened webPreferences; `workArea(bounds?)`: of the screen those bounds are on, else the main one;
- * `load` / `save`: { orientation, portrait, landscape } (the last two: the bounds of that shape); `log` is the shell log.
+ * `load` / `save`: { orientation, portrait, landscape, hideFromShare } (portrait / landscape: the bounds of that shape);
+ * `log` is the shell log.
  */
-export function createCoachWindows({ make, workArea, load = () => null, save = () => {}, log = () => {} }) {
+export function createCoachWindows({ make, workArea, load = () => null, save = () => {}, log = () => {}, platform = process.platform }) {
   let win = null;
   const was = load();
-  const st = { orientation: SHAPES.includes(was?.orientation) ? was.orientation : 'portrait', portrait: usable(was?.portrait, 'portrait'), landscape: usable(was?.landscape, 'landscape') };
+  const st = { orientation: SHAPES.includes(was?.orientation) ? was.orientation : 'portrait', portrait: usable(was?.portrait, 'portrait'), landscape: usable(was?.landscape, 'landscape'), hideFromShare: was?.hideFromShare !== false };
+  const canHide = platform === 'darwin' || platform === 'win32';
+  const protect = () => {
+    if (canHide && win && !win.isDestroyed()) win.setContentProtection(st.hideFromShare);
+  };
   const boundsNow = () => {
     const b = st[st.orientation];
     return b ? restored(b, workArea(b)) : coachBounds(workArea(), st.orientation);
@@ -81,15 +89,20 @@ export function createCoachWindows({ make, workArea, load = () => null, save = (
     if (win && !win.isDestroyed()) {
       if (!win.webContents.getURL().startsWith(url)) win.loadURL(url).catch(() => {});
       if (win.isMinimized()) win.restore();
+      protect();
       win.show();
       win.focus();
       return win;
     }
-    win = make({ ...boundsNow(), ...MIN[st.orientation] });
+    win = make({ ...boundsNow(), ...MIN[st.orientation], show: false });
+    protect();
+    win.on('show', protect);
+    win.on('restore', protect);
     win.setAlwaysOnTop(true, 'floating');
     win.on('close', remember);
     win.on('closed', () => (win = null));
     win.loadURL(url).catch((e) => log(`coach window: ${url} did not load: ${e?.message || e}`));
+    win.show();
     log(`coach window: ${url}`);
     return win;
   };
@@ -103,6 +116,16 @@ export function createCoachWindows({ make, workArea, load = () => null, save = (
       if (!win || win.isDestroyed() || sender !== win.webContents) return false;
       win.setAlwaysOnTop(!!on, 'floating');
       return true;
+    },
+    /** "Hide from screen sharing": `on` true / false sets it, anything else only asks. Only for the coach window itself. */
+    hide(sender, on) {
+      if (!win || win.isDestroyed() || sender !== win.webContents) return { ok: false };
+      if (canHide && typeof on === 'boolean') {
+        st.hideFromShare = on;
+        protect();
+        save(st);
+      }
+      return { ok: true, supported: canHide, on: canHide && st.hideFromShare };
     },
     /** The page's landscape / portrait switch: only for the coach window itself. The pin stays as it is. */
     orient(sender, orientation) {
@@ -132,13 +155,19 @@ export function createCoachWindows({ make, workArea, load = () => null, save = (
  * "Mic + call sound" (getDisplayMedia with audio) from the coach page: the whole screen's sound as loopback audio, the
  * video track dropped by the page. Only for the coach window; anything else is refused. Loopback sound is what
  * Chromium offers on Windows and macOS; elsewhere the request gives no sound and the page says so.
+ * "Check it" (video only, web/coach/sharecheck.js): the screen the coach window is on (`display()`: its id). Another
+ * screen would not have the window in it and so would look hidden: then nothing is given.
  */
-export function displayMediaHandler({ desktopCapturer, isCoach, log = () => {} }) {
+export function displayMediaHandler({ desktopCapturer, isCoach, display = () => null, log = () => {} }) {
   return (request, callback) => {
     if (!isCoach(request.frame)) return callback({});
     desktopCapturer
       .getSources({ types: ['screen'] })
-      .then((s) => callback(s[0] ? { video: s[0], audio: 'loopback' } : {}))
+      .then((s) => {
+        if (request.audioRequested !== false) return callback(s[0] ? { video: s[0], audio: 'loopback' } : {});
+        const here = s.length === 1 ? s[0] : s.find((x) => x.display_id === String(display()));
+        callback(here ? { video: here } : {});
+      })
       .catch((e) => (log(`coach: the call sound could not be captured: ${e?.message || e}`), callback({})));
   };
 }
