@@ -92,7 +92,7 @@ $('look').onclick = () => {
 export const SAMPLE = [['Region', 'October', 'November', 'December'], ['North', 412, 455, 498], ['South', 388, 402, 431], ['East', 295, 318, 340], ['West', 460, 471, 502], ['Export', 160, 174, 190]];
 $('sample').onclick = guard(async () => {
   const { rev } = await app.look();
-  const r = await app.do({ rev, label: 'Sample numbers', commands: [{ op: 'set', at: 'A1', rows: SAMPLE }, { op: 'format', at: 'A1:D1', bold: true }] });
+  const r = await app.do({ rev, label: 'Sample numbers', commands: [{ op: 'set', at: 'A1', rows: SAMPLE }, { op: 'width', cols: 'B:D', px: 92 }, { op: 'format', at: 'A1:D1', bold: true }] });
   if (r.conflict) say(r.conflict.join('; '));
 });
 // Stands in for Kriya: the two steps a worker sends for "add totals and a chart". No model runs here.

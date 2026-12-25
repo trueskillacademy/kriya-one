@@ -37,6 +37,7 @@ import * as companion from './companion.ts';
 import * as universe from './universe.ts';
 import { NAME as UNIVERSE_NAME } from './universeapps.ts';
 import { UniverseError } from './universebridge.ts';
+import * as universeFiles from './universefiles.ts';
 import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
@@ -476,6 +477,7 @@ export function init() {
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
   universe.init({ read: readOwn, write: writeOwn }); // Kriya Universe (Beta): .one/universe.json
+  Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
   telegram.init({ read: readOwn, write: writeOwn });
   // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
   // who is signed in in .one/github.json; never a token in a view.

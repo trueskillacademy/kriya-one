@@ -63,6 +63,21 @@ function tui() {
       return 'Done.';
     }
     const act = async (label, commands, ms = 500) => (await sleep(ms), await call('do', { rev: 999, label, commands }));
+    if (/quarter/i.test(prompt)) {
+      // Sheet: open the file the person named, totals, then a chart (apps/sheet/guide.js).
+      const name = prompt.match(/[\w-]+\.(?:xlsx|csv)/)?.[0];
+      let { rev } = await call('open', name ? { file: name } : {});
+      const label = 'Totals and chart';
+      const step = async (l, commands) => {
+        const r = await call('do', { rev, label: l, commands });
+        rev = r?.rev ?? rev;
+        return r;
+      };
+      if (!name) await step('Sales table', [{ op: 'set', at: 'A1', rows: [['Region', 'October', 'November', 'December'], ['North', 412, 455, 498], ['South', 388, 402, 431], ['East', 295, 318, 340], ['West', 460, 471, 502], ['Export', 160, 174, 190]] }, { op: 'width', cols: 'B:D', px: 92 }]);
+      await step(label, [{ op: 'set', at: 'E1', rows: [['Quarter']] }, { op: 'fill', at: 'E2:E6', formula: '=SUM(B2:D2)' }, { op: 'set', at: 'A7', value: 'Total' }, { op: 'fill', at: 'B7:E7', formula: '=SUM(B2:B6)' }, { op: 'format', at: 'A1:E1', bold: true }, { op: 'format', at: 'A7:E7', bold: true, fill: '#FEF3DC' }, { op: 'format', at: 'B2:E7', num: '#,##0' }, { op: 'width', cols: 'B:E', px: 92 }]);
+      const r = await step(label, [{ op: 'chart', kind: 'column', title: 'Quarter sales by region', x: 'A2:A6', y: ['E1:E6'] }]);
+      return r?.error ? `Not done: ${r.error}` : 'Every region and month has its total, and the chart is beside the table.';
+    }
     if (/sales by region/.test(prompt)) {
       await act('Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }]);
       await act('Adding the rest', [{ op: 'add', text: 'West', value: 265 }, { op: 'add', text: 'East', value: 198 }]);

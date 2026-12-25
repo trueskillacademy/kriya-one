@@ -2,7 +2,7 @@
 .sheet-app {
   --sheet-bg: var(--ts-surface); --sheet-ink: var(--ts-text); --sheet-line: var(--ts-border); --sheet-head: #EEF1F8; --sheet-head-on: #DDE4F3;
   --sheet-focus: var(--ts-focus); --sheet-sel: color-mix(in srgb, var(--ts-focus) 16%, transparent); --sheet-mark: #E8930C; --sheet-bad: #B3261E;
-  position: absolute; inset: 0; padding-bottom: var(--dock, 0px); display: flex; flex-direction: column; background: var(--sheet-head); color: var(--ts-text);
+  position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--sheet-head); color: var(--ts-text);
   font: 400 13px/1.4 var(--ts-font-sans);
 }
 :root[data-theme="dark"] .sheet-app { --sheet-head: #191C23; --sheet-head-on: #2A3040; --sheet-mark: #F5A524; --sheet-ink-min: .78; --sheet-bad: #FF9A90; }
@@ -21,11 +21,14 @@
 .sheet-saved.sheet-bad { font-weight: 600; color: var(--sheet-bad); }
 .sheet-grid { flex: 1; min-height: 0; position: relative; background: var(--sheet-bg); }
 .sheet-grid xlsx-editor { display: block; position: absolute; inset: 0; }
-.sheet-tabs { flex: none; display: flex; gap: 2px; overflow-x: auto; padding: 3px 8px; background: var(--sheet-head); border-top: 1px solid var(--ts-border); }
+/* The table fills the frame down to its end; the desk's bar floats over the middle. The sheets' names stay left of the bar,
+   the sum of what is selected right of it. */
+.sheet-tabs { flex: none; display: flex; gap: 2px; max-width: calc(50% - 170px); min-width: 180px; overflow-x: auto; padding: 3px 8px; background: var(--sheet-head); border-top: 1px solid var(--ts-border); }
 .sheet-tabs[hidden] { display: none; }
 .sheet-tabs button { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 26px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
 .sheet-tabs button[aria-selected="true"] { background: var(--ts-surface); border-color: var(--ts-border-strong); font-weight: 600; }
-.sheet-status { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; height: var(--dock, 0px); max-width: calc(50% - 140px); padding: 0 16px; overflow: hidden; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sheet-status { position: absolute; z-index: 2; right: 20px; bottom: 20px; max-width: calc(50% - 190px); padding: 3px 12px; border: 1px solid var(--ts-border-strong); border-radius: 99px; background: var(--ts-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sheet-status:empty { display: none; }
 @font-face { font-family: "Carlito"; font-display: swap; src: url("../../../vendor/ooxml-sheet/fonts/Carlito-Regular.ttf"); }
 @font-face { font-family: "Carlito"; font-weight: 700; font-display: swap; src: url("../../../vendor/ooxml-sheet/fonts/Carlito-Bold.ttf"); }
 @font-face { font-family: "Carlito"; font-style: italic; font-display: swap; src: url("../../../vendor/ooxml-sheet/fonts/Carlito-Italic.ttf"); }
