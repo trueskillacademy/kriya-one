@@ -53,6 +53,9 @@ without a download, **Update now** works on Linux, and Companion arrives as a Be
 - **It asks** before it sends, pays, deletes or installs, and before a button whose words it can't read. You can say yes to
   sending; paying and deleting need a click. A shell command that deletes outside its own folder waits for that click.
   It never types passwords and does nothing on a locked screen. **Stop** ends it at once.
+- **Answers are text**: Companion never speaks. An answer or question stays until your next request.
+- **It hears you from the first word**, also right after Start or after a result. When it heard you but could not make out
+  the words, it says so. A short "Stop" is not held back.
 - It works with Claude Code and your local models.
 - **Desktop control is now a part of Companion.** If you had it on in an earlier build, it keeps working. If you had
   switched it off, Companion asks first.
