@@ -864,6 +864,26 @@ Machines**. To let it work in your apps, turn on **Desktop control (Beta)** too.
   doesn't listen while Companion is open.
 - **Linux:** on a Wayland desktop Companion is a normal small window: it can't stay on top.
 
+### Kriya Universe (Beta)
+
+A full screen of apps that Kriya works in: **Sheet**, **Canvas** and **Workers**. It is off until you turn it on.
+
+- **Turn it on:** Settings → Devices → Machines → **Kriya Universe (Beta)**. Then open it from Kriya's top bar, the ⋯ menu or the tray. **Back
+  to Kriya** takes you back. In the desktop app the work goes on meanwhile; in a browser going back stops it.
+- **Kriya's window** floats on top. Type there, or unmute and say what you want. What Kriya has to say is short text; it
+  does not talk back. Drag it by its title, or fold it.
+- **Stop work** ends everything at once. A half-done step is taken back; finished steps stay. **Undo** takes back the
+  whole request and leaves what you changed yourself.
+- **Questions:** you can say yes to sending something. Deleting and paying need a click.
+- **Sheet** opens .xlsx and .csv files: "Open sales.xlsx and add totals and a chart." You can type at the same time. It saves by itself.
+  **First copy** brings back the file as it was; **PDF** makes each sheet one page wide. A .csv keeps only values, so
+  choose **Save a copy** to keep charts and formulas. Boxes to tick inside cells become TRUE or FALSE. Keep a copy of important files.
+- **Canvas** shows the pages open on Kriya's canvas, one tab each. Closing a page or choosing a version there does the same in Kriya's window.
+- **Workers** shows the live screen of every worker, on this computer and on joined ones. It is only for watching. **Show its
+  steps** lists what a worker did, also when it has finished.
+- **Keyboard:** Ctrl+Alt+H goes to the bar of apps, Ctrl+Alt+J to the next app, Ctrl+Alt+K to Kriya. Arrow keys go
+  through the tabs; Delete closes a canvas tab.
+
 ### Open Kriya from other devices
 
 Settings → **Phone & devices** → **Use Kriya on your phone** (in Advanced: **Remote access & network** → **Who can
