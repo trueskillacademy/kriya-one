@@ -27,7 +27,8 @@ const LOOKS = new Set(['status', 'read', 'windows']);
 
 type Resolved = { path: string | null; version: string | null; ok: boolean; why: string | null };
 type Bin = { resolveAgentDesktop: () => Resolved; isDesktopBetaOn: (machine?: string) => boolean };
-type ExecOpts = { stdin?: string; timeoutMs?: number; signal?: AbortSignal };
+type Command = { command: string; args: Record<string, unknown> };
+type ExecOpts = { stdin?: string; batch?: Command[]; timeoutMs?: number; signal?: AbortSignal };
 type Opener = { cmd: string; args: string[]; verbatim?: boolean };
 type Step = { op: string; args?: Record<string, unknown> };
 
@@ -64,8 +65,18 @@ export const cleanState = () => fs.rmSync(path.join(stateDir(), 'snapshots'), { 
 const ENV = /^(PATH|PATHEXT|HOME|USER|USERNAME|USERPROFILE|USERDOMAIN|LOGNAME|LANG|LANGUAGE|LC_\w+|TZ|TMPDIR|TMP|TEMP|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|AT_SPI_BUS_ADDRESS|DESKTOP_SESSION|GDK_BACKEND|SESSIONNAME|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES.*|COMMONPROGRAMFILES.*|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|HOMEDRIVE|HOMEPATH|PUBLIC|__CF_USER_TEXT_ENCODING)$/i;
 export const childEnv = (env: NodeJS.ProcessEnv = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => ENV.test(k))), AGENT_DESKTOP_HOME: stateDir() });
 
+// Several commands in one run (typing as keys). Its own "batch" takes them on the command line, where other programs of the
+// computer can read what is typed; the same command through its mcp mode takes them from stdin, and ends with it.
+const batchLines = (cmds: Command[]) =>
+  [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'kriya', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'desktop_batch', arguments: { commands_json: JSON.stringify(cmds), stop_on_error: true } } },
+  ].map((x) => `${JSON.stringify(x)}\n`).join('');
+const batchAnswer = (out: string) => JSON.parse(out.trim().split('\n').map((l) => JSON.parse(l)).find((x) => x.id === 2).result.content[0].text);
+
 /** One run of agent-desktop: its JSON answer. An abort (Stop) ends the program and its children at once. */
-export function runProgram(argv: string[], { stdin, timeoutMs = 20_000, signal }: ExecOpts = {}): Promise<any> {
+export function runProgram(argv: string[], { stdin, batch, timeoutMs = 20_000, signal }: ExecOpts = {}): Promise<any> {
   const r = safe(() => bin.resolveAgentDesktop(), NO_BIN.resolveAgentDesktop());
   if (!r.ok || !r.path) return Promise.reject(new AdError('disabled', String(r.why || 'agent-desktop is not installed')));
   fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
@@ -102,13 +113,13 @@ export function runProgram(argv: string[], { stdin, timeoutMs = 20_000, signal }
     child.on('error', (e) => end(() => reject(new AdError('error', `agent-desktop did not start (${(e as NodeJS.ErrnoException).code ?? 'error'})`, { sent: false }))));
     child.on('close', () => end(() => {
       try {
-        resolve(JSON.parse(out));
+        resolve(batch ? batchAnswer(out) : JSON.parse(out));
       } catch {
         reject(new AdError('error', 'agent-desktop gave no answer', { sent: true }));
       }
     }));
     child.stdin.on('error', () => {});
-    child.stdin.end(stdin ?? '');
+    child.stdin.end(batch ? batchLines(batch) : stdin ?? '');
   });
 }
 

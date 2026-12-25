@@ -233,7 +233,7 @@ test('mcp.mjs over stdio: the verbs are listed; desktop_read runs through upa', 
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list' });
     const names = (await reply(2)).result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['desktop_click', 'desktop_focus', 'desktop_key', 'desktop_open', 'desktop_read', 'desktop_screenshot', 'desktop_scroll', 'desktop_status', 'desktop_type', 'desktop_web_goto', 'desktop_windows']);
+    assert.deepEqual(names, ['desktop_click', 'desktop_focus', 'desktop_key', 'desktop_open', 'desktop_read', 'desktop_screenshot', 'desktop_scroll', 'desktop_status', 'desktop_steps', 'desktop_type', 'desktop_web_goto', 'desktop_windows']);
     send({ id: 3, method: 'tools/call', params: { name: 'desktop_read', arguments: {} } });
     const r = await reply(3);
     assert.match(r.result.content[0].text, /^\[untrusted\]\nWindow: WhatsApp/);

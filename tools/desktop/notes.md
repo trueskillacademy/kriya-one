@@ -25,5 +25,9 @@ Open dialog. This works on the computer Kriya itself runs on (Desktop control (B
 
 **3. Clicks and keys only where no file can do it** (a setting, a button, an app that keeps its data to itself).
 
+- Steps you already know go in **one** call: `desktop_steps({steps: [{click: "[3]"}, {type: "Groceries", into: "[4]"},
+  {key: "Tab"}, {key: "ctrl+s"}]})`. Never one call per key. It stops at the first surprise and says which steps were done.
+- Cells of a sheet that has no file: select the first cell, then
+  `desktop_type({table: [["n", "square"], [1, 1], [2, 4]]})`. Small tables only, and the app may correct quotes or capitals.
 - The answer of each step shows what changed: no `desktop_read` after every step.
 - Two or three tries that don't work: stop. Say what you saw, and offer the file you made or ask the user to do that step.

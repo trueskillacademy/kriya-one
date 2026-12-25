@@ -11,7 +11,8 @@
 // What is typed goes through stdin (never the command line) and is not logged.
 import path from 'node:path';
 import { FileError, Shown, documentAt, namesFile, opener, unsaved } from './ad-files.mjs';
-import { blockedKeys, clickKind, grantsAccess, isBrowser, isField, isFiles, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from './ad-guard.mjs';
+import { commandKind } from './guard.mjs';
+import { blockedKeys, clickKind, focusOf, grantsAccess, isBrowser, isCanvas, isField, isFiles, isOwnWindow, isSecret, isSheet, isSystemPrompt, keyKind, parseKeys, secretFocus, typeKinds } from './ad-guard.mjs';
 
 export class AdError extends Error {
   constructor(code, message, extra = {}) {
@@ -25,6 +26,11 @@ const MAX_NODES = 600;
 const OVERLAYS = ['alert', 'sheet', 'menu', 'popover']; // what covers the window, the most pressing first
 const GONE = new Set(['STALE_REF', 'AMBIGUOUS_TARGET', 'SNAPSHOT_NOT_FOUND', 'ELEMENT_NOT_FOUND', 'WINDOW_NOT_FOUND', 'APP_NOT_FOUND']);
 const REFUSED = new Set(['POLICY_DENIED', 'ACTION_NOT_SUPPORTED', 'ACTION_FAILED', 'PLATFORM_NOT_SUPPORTED']);
+const LIST_MAX = 50; // steps in one call
+const LIST_MS = 45_000; // no step starts after that: the call itself may take two minutes
+const KEYS_MAX = 500; // about a minute in a large spreadsheet
+const CHUNK = 40; // keys sent before the window is looked at again
+const CONTROL = ['user_control', 'disabled'];
 const line = (s, n = 200) => {
   const t = String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -44,7 +50,7 @@ export function flatten(tree, { browser = false } = {}) {
   const inner = (n, out = []) => {
     for (const c of n.children ?? []) {
       if (c.ref_id && (c.available_actions ?? []).includes('Click')) continue;
-      if (c.name) out.push(line(c.name, 80));
+      if (c.name || (c.role === 'statictext' && c.value)) out.push(line(c.name || c.value, 80));
       inner(c, out);
     }
     return out;
@@ -61,14 +67,18 @@ export function flatten(tree, { browser = false } = {}) {
     const actions = n.available_actions ?? [];
     const target = !!n.ref_id;
     let name = line(n.name ?? '');
-    const own = target && !name && !/^(scrollarea|list|listbox|table|tree|grid|group|outline)$/.test(role);
+    // Some apps give a text (what a cell shows) as a value only.
+    if (!target && !name && role === 'statictext' && n.value != null) name = line(n.value);
+    const secret = isSecret({ role, name, description: n.description, states: n.states });
+    const own = target && !secret && !name && !/^(scrollarea|list|listbox|table|tree|grid|group|outline)$/.test(role);
     if (own) name = line(n.description ?? '') || line([...new Set(inner(n))].join(' '), 80);
     const node = { role, name, description: line(n.description ?? ''), states: [...(n.states ?? [])], actions, ref: n.ref_id ?? null, bounds: n.bounds ?? null, group, value: null };
-    if (isSecret(node)) node.states = [...new Set([...node.states, 'secure'])];
-    else if (n.value != null && String(n.value) !== '') node.value = String(n.value).slice(0, 4000);
+    if (secret || isSecret(node)) node.states = [...new Set([...node.states, 'secure'])];
+    else if (n.value != null && String(n.value) !== '' && !(role === 'statictext' && line(n.value) === name)) node.value = String(n.value).slice(0, 4000);
     // The text inside a button that only repeats its name is not a row of its own.
     const echo = !target && role === 'statictext' && name === group;
     if ((target || name) && !echo) nodes.push(node);
+    if (secret) return; // nothing inside a password field is looked at
     const under = name || group;
     // An unnamed control took its name from the text inside it: that text is not a row of its own.
     if (own && name && !(n.children ?? []).some((c) => c.ref_id)) return;
@@ -89,6 +99,13 @@ export function diff(a, b) {
   return { nodes: b.nodes.filter((n) => (n.n ? was.get(n.n) !== shown(n) : !text.has(n.name))), added: new Set(b.nodes.filter((n) => n.n && !was.has(n.n)).map((n) => n.n)), gone: [...was.keys()].filter((n) => !now.has(n)) };
 }
 
+/** [["n", 1], …] → the text of its keys: Tab between the cells, Enter after each row. */
+function tableText(rows) {
+  const ok = Array.isArray(rows) && rows.length && rows.every((r) => Array.isArray(r) && r.length && r.every((c) => ['string', 'number'].includes(typeof c) && !/[\t\r\n]/.test(String(c))));
+  if (!ok) throw new AdError('bad_args', 'table: rows of texts or numbers, without tabs or line breaks in them');
+  return rows.map((r) => `${r.join('\t')}\n`).join('');
+}
+
 export class AdDriver {
   /**
    * exec(argv, {stdin, timeoutMs, signal}) → the program's JSON answer. locked() → true | false | null (unknown).
@@ -102,7 +119,10 @@ export class AdDriver {
     this.next = 1; // a number is never given to a second element
     this.files = new Shown(); // the documents opened here, and what they were like
     this.stoppedAt = 0;
-    this.abort = null;
+    this.running = new Set(); // what Stop ends
+    this.lockOk = 0; // when the screen was last seen unlocked
+    this.list = false; // in a list of steps: one look for the agent, at the end
+    this.big = null; // a window too large to read whole
     this.queue = Promise.resolve();
   }
 
@@ -110,11 +130,11 @@ export class AdDriver {
 
   /** Control goes back to the user now: the running call is killed, and nothing runs until they write again. */
   stop() {
-    const was = !!this.abort;
+    const was = this.running.size > 0;
     this.stoppedAt = this.now();
     this.obs = null;
     this.seen = null; // after a stop the whole window is shown again
-    this.abort?.abort();
+    for (const ac of this.running) ac.abort();
     return was;
   }
 
@@ -127,8 +147,8 @@ export class AdDriver {
     }
   }
 
-  call(argv, { stdin, timeoutMs = 20_000 } = {}) {
-    return this.during((signal) => this.exec(argv, { stdin, timeoutMs, signal }));
+  call(argv, { timeoutMs = 20_000, ...o } = {}) {
+    return this.during((signal) => this.exec(argv, { ...o, timeoutMs, signal }));
   }
 
   sleep(ms) {
@@ -139,7 +159,7 @@ export class AdDriver {
   async during(f) {
     this.gate();
     const ac = new AbortController();
-    this.abort = ac;
+    this.running.add(ac);
     try {
       const r = await f(ac.signal);
       if (ac.signal.aborted) throw new AdError('user_control', '');
@@ -148,7 +168,7 @@ export class AdDriver {
       if (ac.signal.aborted) throw new AdError('user_control', 'stopped by the user while it ran: it may have happened in part. Do nothing more on this computer until they ask you to carry on');
       throw e;
     } finally {
-      if (this.abort === ac) this.abort = null;
+      this.running.delete(ac);
     }
   }
 
@@ -168,9 +188,11 @@ export class AdDriver {
 
   async preflight() {
     this.gate();
+    if (this.list && this.now() - this.lockOk < 1000) return; // between the steps of one call: a second at most
     const l = await this.locked();
     if (l === true) throw new AdError('locked', 'locked');
     if (l !== false) throw new AdError('locked_unknown', 'Kriya could not check whether the screen is locked, so it did nothing');
+    this.lockOk = this.now();
   }
 
   /** The windows; refuses while the operating system asks the person something. */
@@ -185,25 +207,59 @@ export class AdDriver {
   // ---------------------------------------------------------------- observe
 
   async observe({ windowId = null } = {}) {
-    const wins = await this.wins();
+    // The window is most likely the one of last time: its parts are read at the same time as the list, and thrown away
+    // when another one turns out to be in front, or the list says that nothing may be done.
+    const guess = windowId ?? this.obs?.window?.id ?? null;
+    const early = guess ? this.parts(guess).then((p) => () => p, (e) => () => { throw e; }) : null;
+    let wins;
+    try {
+      wins = await this.wins();
+    } finally {
+      await early;
+    }
     const w = windowId ? wins.find((x) => x.id === windowId) : wins.find((x) => x.active);
     if (!w) return (this.obs = { window: null, nodes: [], surface: null });
     if (isOwnWindow(w, this.names)) {
       this.obs = null;
       throw new AdError('own_window', `Kriya's own window is in front, and the assistant does not use that one. Bring another to the front with desktop_focus: ${wins.filter((x) => !isOwnWindow(x, this.names)).slice(0, 12).map((x) => quote(x.title || x.app, 40)).join(', ') || 'none is open'}`);
     }
-    // A menu, a sheet or an alert over the window is what can be used now: read that, not what is behind it.
-    const s = await this.ok(['list-surfaces', '--window-id', w.id]).catch((e) => {
-      if (['user_control', 'disabled'].includes(e.code)) throw e;
-      return {};
-    });
-    const surface = OVERLAYS.find((t) => (s.surfaces ?? []).some((x) => x.type === t)) ?? null;
-    const d = await this.ok(['snapshot', '--window-id', w.id, ...(surface ? ['--surface', surface] : []), '--compact', '--include-bounds', '--max-depth', '40', '--timeout-ms', '8000'], { timeoutMs: 25_000 });
-    const f = flatten(d.tree, { browser: isBrowser(w) });
-    const prev = this.obs?.window?.id === w.id && this.obs.window.instance === w.instance && this.obs.surface === surface ? this.obs : null;
-    const obs = { window: w, surface, nodes: f.nodes, page: f.page, pageFocused: f.pageFocused || (f.page && !f.nodes.some((n) => n.states.includes('focused'))), partial: d.complete === false || f.truncated, snapshot: d.snapshot_id };
+    const p = w.id === guess ? (await early)() : await this.parts(w.id);
+    const f = flatten(p.tree, { browser: isBrowser(w) });
+    for (const n of flatten({ role: 'window', children: p.focused ?? [] }).nodes) if (!f.nodes.some((x) => x.role === n.role && x.name === n.name && x.states.includes('focused'))) f.nodes.push(n);
+    const prev = this.obs?.window?.id === w.id && this.obs.window.instance === w.instance && this.obs.surface === p.surface ? this.obs : null;
+    const obs = { window: w, surface: p.surface, nodes: f.nodes, page: f.page, pageFocused: f.pageFocused || (f.page && !f.nodes.some((n) => n.states.includes('focused'))), partial: p.partial || f.truncated, blind: p.blind === true };
     this.assign(prev, obs);
     return (this.obs = obs);
+  }
+
+  /** A menu, a sheet or an alert over the window is what can be used now: read that, not what is behind it. */
+  async parts(id) {
+    const [s, whole] = await Promise.all([
+      this.ok(['list-surfaces', '--window-id', id]).catch((e) => { if (CONTROL.includes(e.code)) throw e; return {}; }),
+      this.tree(id).then((t) => () => t, (e) => () => { throw e; }),
+    ]);
+    const surface = OVERLAYS.find((t) => (s.surfaces ?? []).some((x) => x.type === t)) ?? null;
+    return { surface, ...(surface ? await this.tree(id, surface) : whole()) };
+  }
+
+  async tree(id, surface = null) {
+    const at = ['--window-id', id, ...(surface ? ['--surface', surface] : []), '--compact', '--include-bounds'];
+    if (surface || this.big !== id) {
+      try {
+        const d = await this.ok(['snapshot', ...at, '--max-depth', '40', '--timeout-ms', '8000'], { timeoutMs: 25_000 });
+        return { tree: d.tree, partial: d.complete === false };
+      } catch (e) {
+        if (surface || e.ad !== 'TREE_TOO_LARGE') throw e;
+        this.big = id;
+      }
+    }
+    // A spreadsheet: the outline of the window, and what has the focus, looked for in all of it.
+    const [d, f] = await Promise.all([
+      this.ok(['snapshot', ...at, '--skeleton', '--timeout-ms', '8000'], { timeoutMs: 25_000 }),
+      this.ok(['find', '--window-id', id, '--state', 'focused', '--limit', '10', '--timeout-ms', '8000'], { timeoutMs: 25_000 }).catch((e) => { if (CONTROL.includes(e.code)) throw e; return {}; }),
+    ]);
+    const focused = f.matches ?? [];
+    return { tree: d.tree, focused, partial: true, blind: !focused.length || f.truncated !== false };
   }
 
   /** Numbers for the targets: the same element keeps its number; twins keep theirs only while nothing around changed. */
@@ -238,18 +294,66 @@ export class AdDriver {
     return { ...base, full: false, nodes: d.nodes.map((n) => ({ ...out(n), ...(d.added.has(n.n) ? { added: true } : {}) })), gone: d.gone };
   }
 
-  /** After an action: the window as it is now. A failure to look is said, never taken for success. */
-  async after(prev) {
-    if (this.settleMs) await new Promise((r) => setTimeout(r, this.settleMs));
+  /**
+   * Does an action and looks at what came of it. The program that acts goes on for a while after the key or the click has
+   * arrived, so the looking starts beside it. Done when the action has ended and the window has changed and is still;
+   * a window that did not change is watched for as long as before (settleMs) before that is said.
+   * whole: only a look after the action has ended counts (typing: the text has to be all there).
+   */
+  async act(prev, run, extra = {}, { whole = false } = {}) {
+    let ended = 0;
+    let failed = null;
+    let d = null;
+    const acting = run().then((x) => (d = x), (e) => (failed = e)).then(() => (ended = this.now()));
+    const same = (a, b) => { const x = diff(a, b); return !!x && !x.nodes.length && !x.gone.length && a.window.title === b.window.title; };
+    const pause = Math.min(60, this.settleMs);
+    let obs = null;
+    let afterError;
     try {
-      const obs = await this.observe();
-      const d = diff(prev, obs);
-      return { obs, changed: !d || d.nodes.length > 0 || d.gone.length > 0 || prev.window.title !== obs.window.title, after: this.view(obs) };
+      await Promise.race([acting, this.sleep(pause)]);
+      const t0 = this.now();
+      let began = t0;
+      obs = await this.observe();
+      for (;;) {
+        const still = !same(prev, obs);
+        // Changed: once more, and equal. Not changed: what counts is a look after the action has ended.
+        if (still ? this.now() - t0 > 800 && ended : ended && began >= ended && this.now() - ended >= this.settleMs) break;
+        if (still && !this.list && (!whole || ended)) {
+          // One step alone: is it still the same? The window itself says it (one program); the next step looks at all of it.
+          const now = await this.again(obs);
+          if (now) break;
+        }
+        if (!still && !ended) await Promise.race([acting, this.sleep(pause)]);
+        else if (!still && began >= ended) await this.sleep(pause);
+        const last = obs;
+        began = this.now();
+        obs = await this.observe();
+        if (still && same(last, obs) && (!whole || (ended && began >= ended))) break;
+      }
     } catch (e) {
-      if (['user_control', 'disabled'].includes(e.code)) throw e;
+      if (CONTROL.includes(e.code)) failed ??= e;
       this.obs = null;
-      return { obs: null, changed: false, afterError: line(e.message, 200) };
+      obs = null;
+      afterError = line(e.message, 200);
     }
+    await acting;
+    if (failed) throw failed;
+    const changed = !!obs && !same(prev, obs);
+    return { d, obs, changed, ...(afterError ? { afterError } : {}), ...extra, verified: d.disposition?.delivery === 'delivered_verified' || d.effect === 'observed' || changed };
+  }
+
+  /** Is the window still as this look has it? */
+  async again(obs) {
+    const t = await this.tree(obs.window.id, obs.surface).catch((e) => { if (CONTROL.includes(e.code)) throw e; return null; });
+    if (!t) return false;
+    const shape = (l) => JSON.stringify(l.map((n) => [n.role, n.name, n.value, [...n.states].sort()]));
+    const f = flatten(t.tree, { browser: isBrowser(obs.window) }).nodes;
+    return shape(f) === shape(obs.nodes.slice(0, f.length)) && (t.focused ?? []).every((x) => obs.nodes.some((n) => n.role === x.role && n.states.includes('focused') && (!x.name || line(x.name) === n.name)));
+  }
+
+  /** What the agent gets of it: without the inner parts; in a list of steps the look comes at the end. */
+  told({ d: _d, obs, changed, ...r }) {
+    return { ...r, changed, ...(obs && !this.list ? { after: this.view(obs) } : {}) };
   }
 
   // ---------------------------------------------------------------- the ops
@@ -264,14 +368,11 @@ export class AdDriver {
   async runNow(op, a, ctx) {
     const t0 = this.now();
     try {
-      const f = { read: this.read, click: this.click, type: this.type, key: this.key, scroll: this.scroll, open: this.open, windows: this.windows, focus: this.focus, status: this.status }[op];
+      const f = { read: this.read, click: this.click, type: this.type, key: this.key, scroll: this.scroll, open: this.open, windows: this.windows, focus: this.focus, status: this.status, steps: this.steps }[op];
       if (!f) throw new AdError('not_in_beta', op === 'screenshot' ? 'screenshots are not part of desktop control (Beta) on this computer: use desktop_read' : `"${line(op, 20)}" is not part of desktop control (Beta)`);
       if (op !== 'status') await this.preflight();
       // An action on what was read: no question of the system's own is open, and the window is still that one.
-      if (['click', 'type', 'key', 'scroll'].includes(op) && this.obs?.window) {
-        const w = (await this.wins()).find((x) => x.id === this.obs?.window.id);
-        if (w?.instance !== this.obs?.window.instance) throw new AdError('stale', 'the window that was read is gone');
-      }
+      if (['type', 'scroll'].includes(op) && this.obs?.window) await this.still();
       if (!['status', 'read', 'windows'].includes(op)) this.onDrive(op);
       return { ok: true, driver: 'agent-desktop', ms: this.now() - t0, ...(await f.call(this, a, ctx)) };
     } catch (err) {
@@ -285,6 +386,12 @@ export class AdDriver {
       }
       return out;
     }
+  }
+
+  /** No question of the system's own is open, and the window that was read is still there. */
+  async still() {
+    const w = (await this.wins()).find((x) => x.id === this.obs?.window.id);
+    if (w?.instance !== this.obs?.window.instance) throw new AdError('stale', 'the window that was read is gone');
   }
 
   usable(obs) {
@@ -333,17 +440,10 @@ export class AdDriver {
     if (d.value != null && line(d.value) && line(d.value) !== n.name && !n.name.includes(line(d.value, 80))) throw new AdError('stale', 'that element is something else now');
   }
 
-  /** The result of a step, honestly: seen (the program read it back, or the window changed) or not. */
-  async finish(prev, d, extra = {}) {
-    const { obs: _obs, ...r } = await this.after(prev);
-    return { ...extra, verified: d.disposition?.delivery === 'delivered_verified' || d.effect === 'observed' || r.changed, ...r };
-  }
-
   /** An action that failed after something may have been sent is neither done nor safe to repeat. */
   async sentOr(prev, e, what) {
-    if (!(e instanceof AdError) || !e.sent || ['user_control', 'disabled'].includes(e.code)) throw e;
-    const { obs: _obs, ...r } = await this.after(prev);
-    return { what, verified: false, unsure: true, ...r };
+    if (!(e instanceof AdError) || !e.sent || CONTROL.includes(e.code)) throw e;
+    return { what, ...this.told(await this.act(prev, async () => ({}))), verified: false, unsure: true };
   }
 
   async click(a, ctx) {
@@ -354,12 +454,13 @@ export class AdDriver {
     const label = n.name || n.description || n.role;
     if (grantsAccess(label, prev)) throw new AdError('system_prompt', `${quote(label)} would give an app a permission. Only the user answers that: ask them to`);
     const kind = clickKind(n, prev);
+    const [now, real] = await Promise.allSettled([this.still(), this.fresh(n)]);
+    if (now.status === 'rejected') throw now.reason;
     if (kind) await this.approve(kind, `clicking ${quote(label)}`, ctx, label);
-    await this.fresh(n);
+    if (real.status === 'rejected') throw real.reason;
     const cmd = n.actions.includes('Click') || !n.actions.includes('Select') ? 'click' : 'select';
     try {
-      const d = await this.ok([cmd, n.ref, ...(cmd === 'select' ? [n.name] : []), '--timeout-ms', '3000']);
-      return await this.finish(prev, d, { what: `${n.role} ${quote(label)}`, n: n.n });
+      return this.told(await this.act(prev, () => this.ok([cmd, n.ref, ...(cmd === 'select' ? [n.name] : []), '--timeout-ms', '3000']), { what: `${n.role} ${quote(label)}`, n: n.n }));
     } catch (e) {
       if (e.code === 'refused' && !e.sent) throw new AdError('refused', `${quote(label)} can't be clicked this way in this app (it wants the real mouse, which is not part of the Beta). Nothing was done. A shortcut with desktop_key may do the same`);
       return this.sentOr(prev, e, `${n.role} ${quote(label)}`);
@@ -376,8 +477,8 @@ export class AdDriver {
     if (a.id != null || a.name) return this.node(a);
     if (!this.obs?.window) throw new AdError('stale', 'read the window first');
     if (this.obs.pageFocused) throw this.webPage();
-    const f = this.obs.nodes.find((n) => n.ref && n.states.includes('focused'));
-    if (!f) throw new AdError('no_field', 'no field has the focus: say which one with into: "[n]"');
+    const f = focusOf(this.obs);
+    if (!f?.ref) throw new AdError('no_field', 'no field has the focus: say which one with into: "[n]"');
     return f;
   }
 
@@ -386,9 +487,16 @@ export class AdDriver {
   }
 
   async type(a, ctx) {
-    const text = String(a.text ?? '');
+    const table = a.table != null;
+    const text = table ? tableText(a.table) : String(a.text ?? '');
     if (!text || text.length > 4000 || Buffer.byteLength(text) > 10_000) throw new AdError('bad_args', 'text: 1 to 4000 characters');
     if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) throw new AdError('bad_args', 'text has control characters');
+    if (this.obs?.window && a.id == null && !a.name) {
+      const f = focusOf(this.obs);
+      if (table && !isSheet(this.obs)) throw new AdError('refused', 'the focus is not in a spreadsheet, so no table was typed. Write a file and open it with desktop_open instead');
+      // A cell or a drawing area is no field: real keys. In a sheet also when it edits the cell in a field of its own.
+      if (table || (isSheet(this.obs) && (!f || !isField(f) || /[\t\n]/.test(text))) || (!isField(f) && isCanvas(this.obs) && !f.actions.some((x) => x === 'TypeText' || x === 'SetValue'))) return this.typeKeys(text + (a.enter === true && !text.endsWith('\n') ? '\n' : ''), ctx);
+    } else if (table) throw new AdError('bad_args', 'a table goes to the cell that has the focus: read the window and select the first cell');
     const n = this.target(a);
     const prev = this.obs;
     const label = n.name || n.role;
@@ -405,10 +513,10 @@ export class AdDriver {
     const has = n.value ?? '';
     const oneLine = !/textarea|document|terminal/.test(n.role) && !has.includes('\n') && !!n.bounds && n.bounds.height > 0 && n.bounds.height <= 48;
     const replace = typeof a.replace === 'boolean' ? a.replace : oneLine && !!has;
-    let d;
+    let r;
     let via = 'accessibility';
     try {
-      d = await this.ok([replace ? 'set-value' : 'type', n.ref, '--stdin'], { stdin: text, timeoutMs: 30_000 + text.length * 40 });
+      r = await this.act(prev, () => this.ok([replace ? 'set-value' : 'type', n.ref, '--stdin'], { stdin: text, timeoutMs: 30_000 + text.length * 40 }), {}, { whole: true });
     } catch (e) {
       // Not taken in the background, and nothing was sent: the window to the front, then real keys. Never to replace.
       if (e.code !== 'refused' || e.sent) return this.sentOr(prev, e, quote(label));
@@ -416,29 +524,124 @@ export class AdDriver {
       await this.front(prev.window);
       via = 'keyboard';
       try {
-        d = await this.ok(['--headed', 'type', n.ref, '--stdin'], { stdin: text, timeoutMs: 30_000 + text.length * 40 });
+        r = await this.act(prev, () => this.ok(['--headed', 'type', n.ref, '--stdin'], { stdin: text, timeoutMs: 30_000 + text.length * 40 }), {}, { whole: true });
       } catch (e2) {
         return this.sentOr(prev, e2, quote(label));
       }
     }
     // Read back: the text must be in the field before anything (Enter) builds on it.
-    const { obs: read, ...r } = await this.after(prev);
+    const read = r.obs;
     const now = read?.nodes.find((x) => x.n === n.n);
     const seen = now?.value != null && (replace ? squash(now.value) === squash(text) : squash(now.value).includes(squash(text)));
-    const out = { what: quote(label), n: n.n, via, mode: replace ? 'replace' : has ? 'caret' : undefined, chars: [...text].length, verified: seen, ...r };
+    const out = { what: quote(label), n: n.n, via, mode: replace ? 'replace' : has ? 'caret' : undefined, chars: [...text].length, ...this.told(r), verified: seen };
     if (a.enter !== true) return out;
     if (!seen) return { ...out, enter: false };
     // Shown together: what the text changed and what Enter changed.
-    this.seen = prev;
+    if (!this.list) this.seen = prev;
     const k = await this.press(parseKeys('Enter'), read);
     return { ...out, enter: true, after: k.after, afterError: k.afterError };
   }
 
-  /** Real keys go to whatever has the focus: the observed window first, then the chord, then a look. */
+  /** Real keys go to whatever has the focus. The program brings the window to the front, and sends nothing when it can't. */
   async press(k, obs) {
-    await this.front(obs.window);
-    const d = await this.ok(['--headed', 'press', k.combo, '--window-id', obs.window.id]);
-    return this.finish(obs, d, { keys: k.combo });
+    return this.told(await this.act(obs, () => this.ok(['--headed', 'press', k.combo, '--window-id', obs.window.id]), { keys: k.combo }));
+  }
+
+  /**
+   * Text as real keys, for a cell or a drawing area: Tab and Enter are keys too, and only a sheet gets them (elsewhere
+   * they could leave the field, press a button or send). After every CHUNK keys the window is looked at again: the same
+   * window, no dialog, and the focus still where text may go. The text goes through stdin, never the command line.
+   */
+  async typeKeys(text, ctx) {
+    if (!/^[\x20-\x7e\t\n]*$/.test(text)) throw new AdError('refused', 'only plain letters, digits and signs can be typed here as keys. Nothing was typed. Write a file and open it with desktop_open instead');
+    if (text.length > KEYS_MAX) throw new AdError('refused', `that is ${text.length} keys, and at most ${KEYS_MAX} are typed at once. Nothing was typed. Write a file and open it with desktop_open instead: it is much faster`);
+    const first = await this.sameFocus();
+    const sheet = isSheet(first);
+    if (secretFocus(first)) throw new AdError('password', 'the focus is in a password field');
+    if (!sheet && /[\t\n]/.test(text)) throw new AdError('refused', 'tabs and line breaks are only typed into a spreadsheet. Nothing was typed');
+    if (!sheet && !isCanvas(first)) throw new AdError('refused', 'the focus is not where text goes. Nothing was typed');
+    const kind = commandKind(text);
+    if (kind) await this.approve(kind, `typing ${quote(text, 40)}`, ctx);
+    const keys = [...text].map((c) => ({ ' ': 'space', '\t': 'tab', '\n': 'return', '+': 'plus' })[c] ?? c);
+    const out = { what: sheet ? 'the sheet' : 'the window', via: 'keys', total: keys.length };
+    let obs = first;
+    let r;
+    for (let at = 0; at < keys.length;) {
+      if (at) {
+        const why = await this.preflight().then(() => this.sameFocus()).then((o) => ((obs = o), !o.surface && !secretFocus(o) && (sheet ? isSheet(o) : isCanvas(o)) ? '' : 'something else has the focus now'), (e) => { if (CONTROL.includes(e.code)) throw e; return e.message; });
+        if (why) return { ...out, chars: at, cut: line(why, 200), verified: false, ...this.told({ obs: this.obs }) };
+      }
+      const cut = text.lastIndexOf('\n', at + CHUNK - 1);
+      const to = at + CHUNK >= keys.length ? keys.length : cut > at ? cut + 1 : at + CHUNK;
+      const part = keys.slice(at, to);
+      const last = to === keys.length;
+      const send = async () => {
+        const b = await this.ok(['--headed', 'mcp'], { batch: part.map((combo) => ({ command: 'press', args: { combo, window_id: obs.window.id } })), timeoutMs: 30_000 });
+        const done = b.completed_entries ?? 0;
+        if (done < part.length || b.results?.some((x) => x.ok !== true)) throw new AdError('error', 'not every key was taken', { sent: true, done: b.results?.filter((x) => x.ok === true).length ?? done });
+        return {};
+      };
+      try {
+        if (last) r = await this.act(first, send, {}, { whole: true });
+        else await send();
+      } catch (e) {
+        if (!(e instanceof AdError) || CONTROL.includes(e.code) || (!e.sent && !at)) throw e;
+        return { ...out, ...(await this.sentOr(first, Object.assign(e, { sent: true }), out.what)), chars: at + (e.done ?? 0), cut: line(e.message, 200) };
+      }
+      at = to;
+    }
+    const shows = (r.obs?.nodes ?? []).flatMap((n) => [n.name, n.value]);
+    return { ...out, chars: keys.length, ...this.told(r), readBack: text.split(/[\t\n]/).filter(Boolean).every((x) => shows.includes(x)), verified: true };
+  }
+
+  /** Several steps in one call. Each has all the checks it has alone; the first that is not plainly done ends the list. */
+  async steps(a, ctx) {
+    const list = a.steps;
+    if (!Array.isArray(list) || !list.length || list.length > LIST_MAX) throw new AdError('bad_args', `steps: 1 to ${LIST_MAX}`);
+    const f = { click: this.click, type: this.type, key: this.key, scroll: this.scroll };
+    for (const s of list) if (!Object.hasOwn(f, s?.op ?? '')) throw new AdError('bad_args', 'a step is one click, type, key or scroll');
+    if (!this.obs?.window) throw new AdError('stale', 'read the window first');
+    const t0 = this.now();
+    const start = this.obs;
+    const seen = this.seen;
+    let done = 0;
+    let end = null;
+    this.list = true;
+    try {
+      for (const s of list) {
+        const before = this.obs;
+        if (this.now() - t0 > LIST_MS) end = { code: 'time', error: 'the time for one call is over' };
+        else {
+          try {
+            if (done) await this.preflight();
+            if (['type', 'scroll'].includes(s.op)) await this.still();
+            this.onDrive(s.op);
+            const r = await f[s.op].call(this, s.args ?? {}, ctx);
+            const now = this.obs;
+            if (r.afterError) end = { code: 'no_look', error: r.afterError, after: true, maybe: r.verified === false };
+            else if (r.unsure) end = { code: 'unsure', error: 'it is not certain that this step went through', maybe: true };
+            else if (r.cut) end = { code: 'cut', error: r.cut, maybe: true };
+            else if (r.verified === false && s.op !== 'key' && s.op !== 'scroll') end = { code: 'no_effect', error: 'no effect of this step was seen', maybe: true };
+            else if (s.args?.enter && r.enter === false) end = { code: 'no_effect', error: 'its text was not seen in the field, so Enter was not pressed', maybe: true };
+            else if (now?.window?.id !== start.window.id || now.window.instance !== start.window.instance) end = { code: 'other_window', error: 'another window came to the front', after: true };
+            else if (now.surface !== before.surface && ['alert', 'sheet'].includes(now.surface)) end = { code: 'dialog', error: 'a dialog came up', after: true };
+          } catch (err) {
+            const e = err instanceof AdError ? err : new AdError('error', line(err?.message ?? err, 200));
+            end = { code: e.code, error: e.message, ...(e.app ? { app: e.app } : {}) };
+          }
+        }
+        if (end && !end.after) break;
+        done++;
+        if (end) break;
+      }
+    } finally {
+      this.list = false;
+    }
+    if (end?.after && done === list.length) end = null; // it was the last one anyway: the look shows it
+    if (end && CONTROL.includes(end.code)) return { done, total: list.length, end };
+    this.seen = seen;
+    const look = ['locked', 'locked_unknown'].includes(end?.code) ? {} : await this.look();
+    return { done, total: list.length, ...(end ? { end } : {}), ...look };
   }
 
   async key(a, ctx) {
@@ -447,9 +650,10 @@ export class AdDriver {
     if (blockedKeys(k, this.platform)) throw new AdError('refused', `${this.platform === 'darwin' ? k.combo : k.combo.replace(/\bcmd\b/, 'super')} is refused: it locks, logs out or opens the computer's own controls. desktop_open and desktop_focus open and switch apps`);
     if (!this.obs?.window) throw new AdError('stale', 'read the window first');
     const prev = await this.sameFocus();
-    const f = prev.nodes.find((n) => n.states.includes('focused'));
+    if (prev.blind) throw new AdError('no_field', 'Kriya could not see what has the focus in this window, so no key was pressed');
+    const f = focusOf(prev);
     const plain = !k.mods.some((m) => m !== 'shift');
-    if (f && isSecret(f) && !(plain && ['tab', 'escape'].includes(k.key))) throw new AdError('password', 'the focus is in a password field');
+    if (secretFocus(prev) && !(plain && ['tab', 'escape'].includes(k.key))) throw new AdError('password', 'the focus is in a password field');
     if (prev.pageFocused && ((plain && !['escape', 'pagedown', 'pageup', 'home', 'end', 'up', 'down', 'tab'].includes(k.key)) || k.key === 'return')) throw this.webPage();
     if (['return', 'space'].includes(k.key)) for (const n of prev.nodes) if (/button/.test(n.role) && (n === f || k.key === 'return') && grantsAccess(n.name, prev)) throw new AdError('system_prompt', 'this window asks for a permission: only the user answers that');
     const kind = keyKind(k, prev);
@@ -461,11 +665,13 @@ export class AdDriver {
     }
   }
 
-  /** Keys land where the focus is NOW: look again, and only go on in the window that was read. */
+  /** Keys land where the focus is NOW: look again, and only go on in the window that was read. In a list of steps a
+   * dialog that came up meanwhile was not meant either. */
   async sameFocus() {
     const was = this.obs;
     const obs = this.usable(await this.observe({ windowId: was.window.id }));
     if (obs.window.instance !== was.window.instance) throw new AdError('stale', 'the window changed since it was read');
+    if (this.list && obs.surface !== was.surface && ['alert', 'sheet'].includes(obs.surface)) throw new AdError('dialog', 'a dialog came up');
     return obs;
   }
 
@@ -479,8 +685,7 @@ export class AdDriver {
     const dir = dy ? (dy > 0 ? 'down' : 'up') : dx > 0 ? 'right' : 'left';
     if (n) {
       try {
-        const d = await this.ok(['scroll', n.ref, '--direction', dir, '--amount', String(Math.min(30, Math.abs(dy || dx))), '--timeout-ms', '3000']);
-        return await this.finish(prev, d, { dy, dx, via: 'accessibility' });
+        return this.told(await this.act(prev, () => this.ok(['scroll', n.ref, '--direction', dir, '--amount', String(Math.min(30, Math.abs(dy || dx))), '--timeout-ms', '3000']), { dy, dx, via: 'accessibility' }));
       } catch (e) {
         if (e.code !== 'refused' || e.sent) return this.sentOr(prev, e, 'scrolling');
       }
@@ -597,6 +802,6 @@ export class AdDriver {
     if (off) throw new AdError('disabled', off);
     const d = await this.exec(['status'], { timeoutMs: 10_000 }).then((r) => r?.data ?? {}, () => ({}));
     const acc = d.permissions?.accessibility?.state ?? 'unknown';
-    return { beta: true, version: line(d.version, 20), access: acc, driving: !!this.abort, ...(this.stoppedAt && !this.carryOn(this.stoppedAt) ? { handback: 'you pressed Stop' } : {}), helper: { locked: (await this.locked()) === true } };
+    return { beta: true, version: line(d.version, 20), access: acc, driving: this.running.size > 0, ...(this.stoppedAt && !this.carryOn(this.stoppedAt) ? { handback: 'you pressed Stop' } : {}), helper: { locked: (await this.locked()) === true } };
   }
 }

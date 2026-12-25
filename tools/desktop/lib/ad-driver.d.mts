@@ -3,7 +3,7 @@ export class AdError extends Error {
   code: string;
   constructor(code: string, message: string, extra?: Record<string, unknown>);
 }
-export type AdExec = (argv: string[], o: { stdin?: string; timeoutMs?: number; signal?: AbortSignal }) => Promise<any>;
+export type AdExec = (argv: string[], o: { stdin?: string; batch?: { command: string; args: Record<string, unknown> }[]; timeoutMs?: number; signal?: AbortSignal }) => Promise<any>;
 export type AdContext = { approve?: (kind: string, what: string, app: string) => Promise<void>; roots?: string[] };
 export class AdDriver {
   constructor(o: {

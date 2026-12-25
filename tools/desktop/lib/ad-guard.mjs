@@ -43,6 +43,28 @@ export function isOwnWindow(w, names = ['kriya']) {
 export const isSecret = (node) => (node.states ?? []).includes('secure') || /secure|password/i.test(node.role ?? '') || (isField(node) && [SECRET, SECRET_ELSEWHERE].some((re) => re.test(`${node.name ?? ''} ${node.description ?? ''}`.normalize('NFC'))));
 export const isField = (node) => /^(textfield|textarea|textbox|searchfield|combobox|document|terminal|entry|spinbutton|incrementor|securetextfield)$/i.test(node?.role ?? '');
 
+const SHEET_APP = /^(numbers|microsoft excel|excel|libreoffice calc|gnumeric)(\.exe)?$/i;
+const CELL = /^(cell|gridcell|tablecell)$/i;
+const PRESSED = /button|link|checkbox|switch|toggle|menu|tab$|slider|option|incrementor/i;
+const focusedOnes = (obs) => obs.nodes.filter((n) => (n.states ?? []).includes('focused'));
+/** What has the focus: the cell when a table and its cell both say so. */
+export const focusOf = (obs) => focusedOnes(obs).find((n) => CELL.test(n.role ?? '')) ?? focusedOnes(obs)[0];
+export const secretFocus = (obs) => focusedOnes(obs).some(isSecret);
+
+/** Do keys go to the cells of a spreadsheet now, so that Tab and Enter only move on? Never in a dialog, a chat or a page. */
+export function isSheet(obs) {
+  const w = obs.window;
+  if (!w || obs.surface || obs.page || obs.blind || isMessaging(w) || isBrowser(w) || secretFocus(obs)) return false;
+  const f = focusOf(obs);
+  if (f && CELL.test(f.role ?? '')) return true;
+  const app = SHEET_APP.test(bare(w.app)) || (/^soffice(\.bin|\.exe)?$/i.test(bare(w.app)) && /calc/i.test(w.title ?? ''));
+  if (!app || isDialog(obs)) return false;
+  // Numbers and Excel edit a cell in a text box of their own; a search box is not one.
+  return !f || (!PRESSED.test(f.role ?? '') && !/search|find|filter|name box/i.test(`${f.role} ${f.name ?? ''} ${f.description ?? ''}`));
+}
+/** A drawing area or another place without a field of its own: plain text may go there as keys. */
+export const isCanvas = (obs) => { const f = focusOf(obs); return !!f && !isField(f) && !PRESSED.test(f.role ?? '') && !obs.pageFocused && !obs.blind && !secretFocus(obs); };
+
 const texts = (nodes) => nodes.map((n) => bare(n.name)).filter(Boolean);
 /** Does this window look like one question (a dialog), so that its plain text says what "OK" means? */
 const isDialog = (obs) => !!obs.surface || obs.nodes.some((n) => /^(alert|dialog|sheet)$/.test(n.role)) || obs.nodes.length <= 25;
@@ -123,7 +145,7 @@ export function blockedKeys({ mods, key }, platform = process.platform) {
 
 /** What pressing this chord does that needs the user's approval, given what has the focus. */
 export function keyKind(k, obs) {
-  const f = obs.nodes.find((n) => (n.states ?? []).includes('focused'));
+  const f = focusOf(obs);
   // "Save your changes?": its buttons have keys of their own (cmd+d, alt+n, a plain n), so any other key may be one.
   if (isDialog(obs) && !['escape', 'tab', 'up', 'down', 'left', 'right', 'return', 'space'].includes(k.key) && !(f && isField(f) && !k.mods.some((m) => m !== 'shift')) && obs.nodes.some((n) => /button/.test(n.role) && DROPS.test(bare(n.name)))) return 'delete';
   if (k.key === 'return') {

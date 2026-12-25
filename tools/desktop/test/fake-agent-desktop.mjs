@@ -65,7 +65,23 @@ export class FakeDesktop {
     return find(w?.children);
   }
 
-  exec = async (argv, { stdin = '', signal } = {}) => {
+  /** Commands in one run (its batch, through mcp): each as if alone; it ends at the first that fails. */
+  async keys(argv, batch, signal) {
+    this.calls.push({ argv, batch: batch.length });
+    const results = [];
+    for (const c of batch) {
+      if (signal?.aborted) break;
+      const n = this.calls.length;
+      const r = await this.exec(['--headed', c.command, c.args.combo, '--window-id', c.args.window_id], { signal });
+      this.calls.length = n;
+      results.push({ command: c.command, ok: r.ok });
+      if (!r.ok) break;
+    }
+    return env('batch', { completed_entries: results.length, results });
+  }
+
+  exec = async (argv, { stdin = '', signal, batch } = {}) => {
+    if (batch) return this.keys(argv, batch, signal);
     this.calls.push({ argv, stdin });
     const headed = argv[0] === '--headed';
     const [cmd, ...rest] = headed ? argv.slice(1) : argv;
@@ -91,6 +107,12 @@ export class FakeDesktop {
       this.front = w.id;
       return env(cmd, { disposition: { delivery: 'delivered_verified', retry: 'unsafe' }, focused: row(w) });
     }
+    if (cmd === 'find') {
+      const f = this.focused(w);
+      const own = f && { role: f.role, name: f.name ?? null, states: f.states, value: null, ref_id: '@f1:e1' };
+      return env(cmd, { matches: own ? [own] : [], truncated: false });
+    }
+    if (cmd === 'snapshot' && w.large && !rest.includes('--skeleton')) return fail(cmd, 'TREE_TOO_LARGE', 'RefMap serialized to 1236572 bytes');
     if (cmd === 'snapshot') {
       const id = `s${++this.snap}`;
       let e = 0;
@@ -105,6 +127,7 @@ export class FakeDesktop {
     if (cmd === 'press') {
       if (!headed) return fail(cmd, 'ACTION_FAILED', 'not in front', undefined, { check: 'process_focus' });
       w.pressed = [...(w.pressed ?? []), rest[0]];
+      this.onPress?.(rest[0], w);
       return env(cmd, { action: 'press', disposition: { delivery: 'delivered_unverified', retry: 'unsafe' }, steps: [{ label: 'XTEST.press_key', outcome: 'succeeded', verified: false }] });
     }
     const n = this.at(rest[0]);
@@ -129,10 +152,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try { Object.assign(f, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch {}
   const argv = process.argv.slice(2);
   let stdin = '';
-  if (argv.includes('--stdin')) for await (const c of process.stdin) stdin += c;
+  if (argv.includes('--stdin') || argv.includes('mcp')) for await (const c of process.stdin) stdin += c;
   if (f.hang === argv.find((a) => a !== '--headed')) { fs.writeFileSync(`${file}.hanging`, String(process.pid)); await new Promise((r) => setTimeout(r, 60_000)); }
-  const r = await f.exec(argv, { stdin });
+  const calls = argv.includes('mcp') ? stdin.trim().split('\n').map((l) => JSON.parse(l)).find((x) => x.id === 2).params.arguments : null;
+  const r = await f.exec(argv, calls ? { batch: JSON.parse(calls.commands_json) } : { stdin });
   const { on: _on, exec: _exec, ...keep } = f;
   fs.writeFileSync(file, JSON.stringify({ ...keep, envKeys: Object.keys(process.env) }));
-  process.stdout.write(JSON.stringify(r));
+  process.stdout.write(calls ? `${JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} })}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: JSON.stringify(r) }] } })}\n` : JSON.stringify(r));
 }

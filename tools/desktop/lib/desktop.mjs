@@ -277,9 +277,10 @@ export class Desktop {
 
   // replace: true or false, or left out: Kriya Host replaces only a single-line field's text; a multi-line text area or
   // a document gets it at its caret (S1, 0.4.7). r.mode says which happened.
-  async type({ text, into, replace, enter, approval_id, machine } = {}) {
+  async type({ text, table, into, replace, enter, approval_id, machine } = {}) {
     const m = await this.machine(machine);
-    if (m.driver === 'agent-desktop') return this.beta.type(m, { text, into, replace, enter, approval_id });
+    if (m.driver === 'agent-desktop') return this.beta.type(m, { text, table, into, replace, enter, approval_id });
+    if (table != null) throw new DesktopError('not_in_beta', 'tables are typed only on the computer Kriya itself runs on: write a file instead');
     if (typeof text !== 'string' || !text) throw new DesktopError('bad_args', 'text');
     const w = this.web.get(m.id);
     const wel = into ? (webNum(into) != null || !this.ref(m, into) ? this.webRef(m, into) : null) : null;
@@ -313,6 +314,13 @@ export class Desktop {
       line += ', then Enter';
     }
     return `${line}.`;
+  }
+
+  /** Several steps in one call: only where Kriya's server runs them itself (the computer it runs on). */
+  async steps({ steps, approval_id, machine } = {}) {
+    const m = await this.machine(machine);
+    if (m.driver !== 'agent-desktop') throw new DesktopError('not_in_beta', 'several steps in one call work only on the computer Kriya itself runs on: take them one by one here');
+    return this.beta.steps(m, { steps, approval_id });
   }
 
   async key({ keys, approval_id, machine } = {}) {

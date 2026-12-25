@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AdDriver, AdError, flatten } from '../lib/ad-driver.mjs';
 import { desktopEntry, namesFile, opener, unsaved } from '../lib/ad-files.mjs';
-import { blockedKeys, clickKind, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
+import { blockedKeys, clickKind, isSheet, isOwnWindow, isSecret, isSystemPrompt, keyKind, parseKeys, typeKinds } from '../lib/ad-guard.mjs';
 import { Desktop, ANSWERS } from '../lib/desktop.mjs';
 import { FakeDesktop, button, fail, field, notes, text } from './fake-agent-desktop.mjs';
 
@@ -33,7 +33,7 @@ function rig(windows, o = {}) {
     }, roots: [work] });
   };
   const d = new Desktop({ upa, state, env: {} });
-  const sent = () => fake.calls.map((c) => c.argv.filter((x) => x !== '--headed')[0]).filter((c) => !['list-windows', 'list-surfaces', 'snapshot', 'get', 'status'].includes(c));
+  const sent = () => fake.calls.map((c) => c.argv.filter((x) => x !== '--headed')[0]).filter((c) => !['list-windows', 'list-surfaces', 'snapshot', 'find', 'get', 'status'].includes(c));
   const put = (name, body = 'n,square\n1,1\n', mode = 0o644) => { const f = path.join(work, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body, { mode }); return f; };
   return { fake, driver, world, d, sent, wrapped, work, put };
 }
@@ -573,4 +573,202 @@ test('Stop while a file opens: nothing more is done', async () => {
   const t = Date.now();
   await assert.rejects(d.open({ file: put('a.csv') }), code('user_control'));
   assert.ok(Date.now() - t < 1000);
+});
+
+// ---------------------------------------------------------------- several steps, sheets, speed
+
+const cell = (name, x = {}) => ({ role: 'cell', name, ref: true, available_actions: ['Click'], bounds: { x: 0, y: 0, width: 80, height: 20 }, ...x });
+const sheet = (x = {}) => ({ id: 'w-s', app_name: 'Numbers', title: 'Untitled', children: [button('Bold'), { role: 'table', name: 'Sheet', ref: true, available_actions: [], children: [cell('A1', { states: ['focused'] }), cell('B1')] }, ...Array.from({ length: 30 }, (_, i) => text(`x${i}`))], ...x });
+
+test('several steps in one call: each is done in order, one look at the end', async () => {
+  const { d, fake, sent, world, wrapped } = rig();
+  await d.read();
+  const looks = wrapped.length;
+  const r = await d.steps({ steps: [{ type: 'Shopping', into: '[1]' }, { key: 'Tab' }, { click: 'Save' }, { click: '[4]' }] });
+  assert.match(r, /^all 4 steps done\.\n<untrusted[^]*status: Save pressed[^]*\[1\] field "Title" = "Shopping"[^]*checked/);
+  assert.deepEqual(sent(), ['type', 'press', 'click', 'click']);
+  assert.equal(wrapped.length, looks + 1);
+  assert.deepEqual(world.drives, ['steps', 'type', 'key', 'click', 'click']);
+  assert.deepEqual(fake.win().pressed, ['tab']);
+});
+
+test('several steps: an approval needed at step 3 of 5 ends it there; with one it goes on from step 3', async () => {
+  const { d, sent, world } = rig();
+  await d.read();
+  const steps = [{ click: '[4]' }, { click: 'Save' }, { click: 'Send' }, { key: 'Tab' }, { click: 'Save' }];
+  const r = await d.steps({ steps });
+  assert.match(r, /^2 of 5 steps done\. Stopped at step 3 \(click Send\): not done: clicking “Send” sends or posts\. Ask the user first: request_approval\([^\n]*action: "desktop\.send", target: "Notes"[^\n]*Not done: steps 3 to 5\. Never repeat the steps that are done/);
+  assert.deepEqual(sent(), ['click', 'click']);
+  assert.match(await d.steps({ steps: steps.slice(2), approval_id: 'ap_ok' }), /^all 3 steps done/);
+  assert.equal(world.asked.at(-1).kind, 'send');
+});
+
+test('several steps: a password field, a system question, a lock screen, a chat app or another window in the middle ends it', async () => {
+  const steps = [{ click: 'Save' }, { key: 'a' }, { key: 'b' }];
+  const midway = async (change, x = {}) => {
+    const r = rig(undefined, x);
+    await r.d.read();
+    r.fake.on.click = () => void change(r);
+    return { ...r, said: await r.d.steps({ steps }) };
+  };
+  const pw = await midway(({ fake }) => { const c = fake.win().children; c[1].states = []; c[2].states = ['secure', 'focused']; });
+  assert.match(pw.said, /^1 of 3 steps done\. Stopped at step 2 \(key a\): the focus is in a password field\. Kriya never types those/);
+  const sys = await midway(({ fake }) => fake.windows.push(dialog({ app_name: 'SecurityAgent', title: '', children: [button('OK')] })));
+  assert.match(sys.said, /Stopped after step 1 \(click Save\): the computer itself is asking/);
+  const lock = await midway(({ world }) => (world.locked = true), { now: ((t) => () => (t += 400))(1e6) });
+  assert.match(lock.said, /Stopped at step \d[^\n]*: the screen is locked: only the user unlocks it/);
+  const other = await midway(({ fake }) => { fake.windows.push({ id: 'w-2', app_name: 'Slack', title: 'general', children: [field('Message', '', { states: ['focused'] }), button('x')] }); fake.front = 'w-2'; });
+  assert.match(other.said, /Stopped after step 1[^\n]*another window came to the front/);
+  const alert = await midway(({ fake }) => (fake.win().surfaces = [{ id: 'a', type: 'alert', title: '' }]));
+  assert.match(alert.said, /Stopped after step 1[^\n]*a dialog came up\. Not done: steps 2 to 3/);
+  for (const x of [pw, sys, lock, other, alert]) assert.ok(!x.sent().includes('press'), 'no key was sent');
+  // the same window turns into a chat: Enter there still asks
+  // a dialog that comes only when the next key is about to go
+  const late = rig();
+  await late.d.read();
+  let looks = 0;
+  late.fake.on['list-surfaces'] = () => (++looks > 2 ? { ok: true, data: { surfaces: [{ id: 'a', type: 'alert', title: '' }] } } : undefined);
+  assert.match(await late.d.steps({ steps: [{ click: 'Save' }, { key: 'a' }] }), /(a dialog came up)/);
+  assert.ok(!late.sent().includes('press'));
+  const chat = rig();
+  await chat.d.read();
+  chat.fake.on.click = () => void (chat.fake.win().title = 'WhatsApp');
+  assert.match(await chat.d.steps({ steps: [{ click: 'Save' }, { key: 'Enter' }] }), /^1 of 2 steps done\. Stopped at step 2 \(key Enter\): not done: pressing return sends or posts/);
+  assert.ok(!chat.sent().includes('press'));
+});
+
+test('several steps: Stop in the middle ends the running one within a second, and nothing follows', async () => {
+  const { d, driver, fake, sent } = rig();
+  await d.read();
+  fake.on.type = (_a, _s, signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('killed'))));
+  const list = d.steps({ steps: [{ click: 'Save' }, { type: 'x', into: '[1]' }, { click: 'Save' }] });
+  while (!sent().includes('type')) await new Promise((r) => setTimeout(r, 1));
+  const t = Date.now();
+  driver.stop();
+  assert.match(await list, /^1 of 3 steps done\. Stopped at step 2: stopped by the user/);
+  assert.ok(Date.now() - t < 1000);
+  assert.deepEqual(sent(), ['click', 'type']);
+  await assert.rejects(d.steps({ steps: [{ key: 'a' }] }), code('user_control'));
+});
+
+test('several steps: a step that fails or shows no effect ends it; bad lists do nothing', async () => {
+  const { d, fake, sent } = rig();
+  await assert.rejects(d.steps({ steps: [{ key: 'a' }] }), code('stale'));
+  await d.read();
+  for (const steps of [[], [{}], [{ key: 'a', click: 'b' }], [{ open: 'x' }], Array(51).fill({ key: 'a' })]) await assert.rejects(d.steps({ steps }), code('bad_args'), JSON.stringify(steps).slice(0, 40));
+  assert.deepEqual(sent(), []);
+  assert.match(await d.steps({ steps: [{ key: 'Tab' }, { key: 'super+l' }, { key: 'a' }] }), /^1 of 3 steps done\. Stopped at step 2 \(key super\+l\): super\+l is refused/);
+  assert.match(await d.steps({ steps: [{ click: 'Nope' }] }), /^0 of 1 steps done\. Stopped at step 1 \(click Nope\): nothing in this window is called/);
+  fake.on.click = () => ({ ok: true, data: { disposition: { delivery: 'delivered_unverified' }, effect: 'not_observed' } });
+  assert.match(await d.steps({ steps: [{ click: 'Save' }, { key: 'a' }] }), /^0 of 2 steps done\. Stopped at step 1[^\n]*no effect of this step was seen\. Step 1 may have happened in part/);
+  assert.deepEqual(fake.win().pressed, ['tab']);
+});
+
+test('a table into a sheet: real keys with Tab and Enter, many in one program, the text not on the command line', async () => {
+  const { d, fake, sent } = rig([sheet()]);
+  await d.read();
+  const rows = [['n', 'square'], ...Array.from({ length: 10 }, (_, i) => [i + 1, (i + 1) ** 2])];
+  const r = await d.type({ table: rows });
+  const want = rows.flatMap((x) => [...x[0].toString(), 'tab', ...x[1].toString(), 'return']);
+  assert.deepEqual(fake.win().pressed, want);
+  assert.match(r, new RegExp(`^typed ${want.length} keys into the sheet\\. This app does not tell what its cells hold`));
+  assert.deepEqual(sent(), ['mcp', 'mcp'], '46 keys: two programs, not 46');
+  assert.ok(!JSON.stringify(fake.calls.map((c) => c.argv)).includes('square'));
+  // plain text and Enter in a cell are keys too, and Enter there is not "send"
+  fake.win().pressed = [];
+  await d.type({ text: '=a +b', enter: true });
+  assert.deepEqual(fake.win().pressed, ['=', 'a', 'space', 'plus', 'b', 'return']);
+  await assert.rejects(d.type({ table: Array(130).fill([1, 2]) }), code('refused', /at most 500[^]*Write a file/));
+  await assert.rejects(d.type({ text: '₹5' }), code('refused', /Nothing was typed/));
+  for (const table of [[], [[]], 'x', [['a\tb']], [['a\nb']], [[{}]], [[null]]]) await assert.rejects(d.type({ table }), code('bad_args'), JSON.stringify(table));
+  await assert.rejects(d.type({ table: [['sudo apt install x']] }), code('needs_approval', /desktop\.install/));
+});
+
+test('a table goes nowhere but into a sheet: not a chat, a dialog, a page, a password or a plain field', async () => {
+  const table = [['a', 'b'], ['c', 'd']];
+  const focus = (...f) => ({ states: ['focused'], ...f });
+  const app = (app_name, title, first, x = {}) => ({ id: 'w', app_name, title, children: [first, button('OK'), ...Array.from({ length: 30 }, (_, i) => text(`x${i}`))], ...x });
+  for (const w of [
+    app('Slack', 'general', cell('A1', focus())), app('Numbers', 'WhatsApp', cell('A1', focus())), app('Notes', 'x', field('Body', '', focus())),
+    app('Numbers', 'x', field('Password', '', focus())), app('Numbers', 'x', button('Delete', focus())), app('Numbers', 'x', { ...field('Search', '', focus()), role: 'searchfield' }),
+    { id: 'w', app_name: 'Numbers', title: 'Save?', children: [text('Save?'), button('OK')] }, app('Numbers', 'x', cell('A1', focus()), { surfaces: [{ id: 's', type: 'sheet', title: '' }] }),
+  ]) {
+    const { d, sent } = rig([w]);
+    await d.read();
+    await assert.rejects(d.type({ table }), code('refused', /not in a spreadsheet/), `${w.app_name} ${w.title} ${w.children[0].role}`);
+    assert.deepEqual(sent(), []);
+  }
+  // Enter in a chat's table cell still asks
+  const c = rig([app('Slack', 'general', cell('A1', focus()))]);
+  await c.d.read();
+  await assert.rejects(c.d.key({ keys: 'Enter' }), code('needs_approval', /desktop\.send/));
+  // a drawing area takes plain text, no tabs or line breaks
+  const k = rig([app('Draw', 'x', { role: 'canvas', name: 'Page', ref: true, available_actions: ['SetFocus'], ...focus() })]);
+  await k.d.read();
+  assert.match(await k.d.type({ text: 'hi' }), /^typed 2 keys into the window/);
+  await assert.rejects(k.d.type({ text: 'a\nb' }), code('refused', /only typed into a spreadsheet/));
+  assert.deepEqual(k.fake.win().pressed, ['h', 'i']);
+});
+
+test('a table: what comes up in the middle ends it, and it is said how far it came', async () => {
+  const table = Array.from({ length: 30 }, () => [1, 2]);
+  for (const [change, re] of [
+    [(fake) => fake.windows.push(dialog({ app_name: 'SecurityAgent', title: '', children: [button('OK')] })), /the computer itself is asking/],
+    [(fake) => (fake.win().surfaces = [{ id: 'a', type: 'alert', title: '' }]), /something else has the focus now/],
+    [(fake) => { const t = fake.win().children[1]; t.children[0].states = []; fake.win().children.push(field('Password', '', { states: ['secure', 'focused'] })); }, /something else has the focus now/],
+  ]) {
+    const { d, fake } = rig([sheet()]);
+    await d.read();
+    let n = 0;
+    fake.onPress = () => void (++n === 10 && change(fake));
+    assert.match(await d.type({ table }), new RegExp(`^typed only 40 of 120 keys into the sheet, then stopped: [^\\n]*${re.source}`));
+    assert.equal(fake.windows[0].pressed.length, 40);
+  }
+  // a key the app did not take
+  const { d, fake } = rig([sheet()]);
+  await d.read();
+  let n = 0;
+  fake.on.press = () => (++n > 5 ? fail('press', 'ACTION_FAILED', 'not in front') : undefined);
+  assert.match(await d.type({ table }), /^typed only 5 of 120 keys[^\n]*not certain/);
+});
+
+test('a window too large to read whole: its outline and the focus; no key when the focus is not seen', async () => {
+  const { d, fake, driver } = rig([sheet({ large: true })]);
+  assert.match(await d.read(), /not all could be read[^]*cell "A1" \(focused\)/);
+  assert.ok(isSheet(driver.obs));
+  const n = fake.calls.filter((c) => c.argv[0] === 'snapshot').length;
+  await d.read();
+  assert.equal(fake.calls.filter((c) => c.argv[0] === 'snapshot').length, n + 1, 'not tried whole a second time');
+  fake.on.find = () => fail('find', 'TIMEOUT', 'x');
+  await d.read();
+  await assert.rejects(d.key({ keys: 'a' }), code('no_field', /could not see what has the focus/));
+  await assert.rejects(d.type({ table: [[1]] }), code('refused'));
+  fake.on.find = () => ({ ok: true, data: { matches: [{ role: 'textfield', name: 'x', states: ['focused', 'secure'], ref_id: '@f:e1' }], truncated: false } });
+  await d.read();
+  await assert.rejects(d.key({ keys: 'a' }), code('password'));
+});
+
+test('a cell shows its text, also when the app gives it as a value only', () => {
+  const t = (value) => ({ role: 'statictext', value });
+  assert.deepEqual(flatten({ role: 'window', children: [{ role: 'cell', ref_id: '@s:e1', children: [t('49')] }, { role: 'cell', ref_id: '@s:e2', name: 'B2', value: '64' }, t('alone')] }).nodes.map((n) => [n.name, n.value]), [['49', null], ['B2', '64'], ['alone', null]]);
+});
+
+test('nothing inside a password field is shown, wherever the app puts its text', () => {
+  const t = { role: 'statictext', value: 'hunter2' };
+  const f = [{ role: 'textfield', name: 'Login', ref_id: '@s:e1', states: ['secure'], children: [t] }, { role: 'securetextfield', ref_id: '@s:e2', children: [{ role: 'group', children: [t] }] }, { role: 'textfield', name: 'Password', ref_id: '@s:e3', children: [{ role: 'statictext', name: 'hunter2' }] }];
+  const r = flatten({ role: 'window', children: f });
+  assert.equal(r.nodes.length, 3);
+  assert.ok(!JSON.stringify(r).includes('hunter2') && r.nodes.every((n) => n.states.includes('secure')));
+});
+
+test('a single key and click start fewer programs than before, and the lock is asked for every call', async () => {
+  let asked = 0;
+  const { d, fake } = rig(undefined, { locked: async () => (asked++, false) });
+  await d.read();
+  const count = async (f) => { const n = fake.calls.length; await f(); return fake.calls.length - n; };
+  assert.ok((await count(() => d.click({ target: '[4]' }))) <= 7);
+  assert.ok((await count(() => d.key({ keys: 'Tab' }))) <= 8);
+  assert.equal(asked, 3);
+  await d.steps({ steps: Array(5).fill({ key: 'Tab' }) });
+  assert.equal(asked, 4, 'inside one call it is reused for at most a second');
 });
