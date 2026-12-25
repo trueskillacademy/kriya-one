@@ -113,6 +113,24 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await panel.context().close();
   });
 
+  test('in the desktop app a Kriya Universe that is only hidden does not keep Companion from listening', async () => {
+    await go('idle');
+    assert.equal((await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) })).status, 200);
+    await go('notready');
+    const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 382, height: 600 } });
+    // The desk's page stays loaded behind the main window; whatever it holds in the browser, the shell says who listens.
+    const desk = await ctx.newPage();
+    await desk.goto(`${base}/ui/companion/companion.css`);
+    await desk.evaluate(() => new Promise<void>((r) => void navigator.locks.request('kriya-companion', () => (r(), new Promise(() => {})))));
+    const p = await ctx.newPage();
+    await p.addInitScript(() => {
+      (window as any).kriyaCompanion = { onEvent() {}, call: async (n: string) => (n === 'info' ? { floating: true, shortcut: true, platform: 'linux', hold: null, away: null } : undefined) };
+    });
+    await p.goto(`${base}/companion`);
+    await live(p);
+    await ctx.close();
+  });
+
   test('nothing is spoken, whatever the panel’s “Spoken replies” says: a result is text and stays, and the ear stays open', async () => {
     const p = await open('idle');
     const spoken: string[] = [];

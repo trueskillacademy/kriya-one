@@ -503,7 +503,7 @@ if (shell) {
   $('drag').title = info.shortcut ? `${keys} brings the keyboard here, and back` : `${keys} is taken by another app: the keyboard can’t be brought here with it`;
   new ResizeObserver(() => void shell.call('size', Math.ceil($('cmp').getBoundingClientRect().height + (info.floating ? 16 : 0)))).observe($('cmp'));
 }
-await oneListener();
+if (!shell) await oneListener(); // in the desktop app the shell keeps the windows apart: a hidden desk must not hold the turn
 if (was.muted) ear.set('muted', (L.muted = true));
 paint();
 connect();

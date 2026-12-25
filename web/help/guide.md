@@ -821,7 +821,8 @@ app and in its tray or menu bar icon. Nothing runs, listens or downloads before 
 - **Mute mic** turns the microphone off at once. The work goes on. After you turn it on again, speak when it says
   **Listening**.
 - **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
-  locked screen or sleep, unfinished work waits until you say "carry on".
+  locked screen or sleep, unfinished work waits until you say "carry on". When something fails, the error stays until you press
+  **Carry on** or **Leave it**, or ask for something new.
 - **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
   click.
 - **Deleting:** before Companion runs a command, Kriya checks whether it deletes something. Outside Companion's own
@@ -968,6 +969,12 @@ this Kriya.
   Windows): your mic lines are "Me", the call's are "Them".
 - When the pack doesn't have an answer, the coach can ask Kriya; the window shows **Asked Kriya:** with the question,
   then **Kriya answered:**.
+- **Hide from screen sharing** (desktop app, on by default): Kriya asks the system to leave the coach window out when you
+  share your screen; you still see it. On Windows it is left out (older Windows shows others a black box). On a Mac with
+  macOS 15 or later, others may still see it when you share the whole screen: check with a test call, or share only one
+  window or a browser tab. Not possible on Linux.
+- **Check it** shows Kriya's own capture of your screen, not your meeting app's. Nothing is saved or sent.
+- While hidden, your own screenshots may miss the coach window too. Switch it off to take one.
 - The older Meeting Coach app for the Mac still pairs, under **Older Mac app (optional)**.
 
 ### Clicker

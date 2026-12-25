@@ -34,6 +34,7 @@ export function createUniverse(d) {
   let win = null;
   let url = '';
   let shown = false;
+  let quiet = false; // the main window doesn't listen
   let ending = false;
   let stopLock = null;
   let micFree = [];
@@ -44,12 +45,15 @@ export function createUniverse(d) {
   const tell = (m) => live()?.webContents.send('kriya:universe-event', m);
   const holder = () => (holds.has('meeting') ? 'meeting' : holds.has('dictation') ? 'dictation' : null);
 
+  function setQuiet(on) {
+    if (on !== quiet) d.onOpen?.((quiet = on));
+  }
   function setShown(on) {
     if (on === shown) return;
     shown = on;
     // Whoever stops listening is told first.
-    if (on) d.onOpen?.(true), tell({ type: 'shown', on });
-    else tell({ type: 'shown', on }), d.onOpen?.(false);
+    if (on) setQuiet(true), tell({ type: 'shown', on });
+    else tell({ type: 'shown', on }), setQuiet(false);
   }
   function setAway(why, on) {
     if (on === away.has(why)) return;
@@ -82,6 +86,7 @@ export function createUniverse(d) {
   function open(target) {
     const next = universeUrl(target);
     if (!next || ending) return null;
+    setQuiet(true); // before Companion goes, or the main window would listen in between
     d.closeCompanion?.();
     if (live()) {
       front();

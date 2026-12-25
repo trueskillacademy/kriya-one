@@ -18,6 +18,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Voice
 
 - **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya. Meetings can use their own AI model (Claude Code, Codex or a local model), and names you hide are hidden in your files too.
+- **Meeting Coach: hide from screen sharing**: in the desktop app Kriya asks the system to keep the coach window out of what you share. Windows leaves it out. On macOS 15 and later others may still see it when you share the whole screen: check with a test call, or share only one window or a browser tab. Not possible on Linux.
 - **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
 - **Changing the voice doesn't interrupt you**: a new voice model downloads first while the one before keeps working, and switching or restarting the voice engine no longer breaks what you are saying.
 
@@ -28,6 +29,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Browser & devices
 
 - **Companion (Beta)**: a small window that listens while it is open and works on your computer. It is in the ⋯ menu and in the tray or menu bar. Say what you want, add to it while it works, or say stop; it answers in short text. To let it use your apps, press Set it up once. It asks before it sends, pays or deletes, and never types passwords. You can switch it off in Settings → Devices → Machines.
+- **Kriya Universe (Beta, off by default)**: a full screen of apps that Kriya works in: Sheet for Excel and .csv files, Canvas for your open pages, and Workers to watch every worker live. Ask once, watch it happen, stop it at any moment, and take the whole request back with one Undo. Turn it on in Settings → Devices → Machines.
 - **Desktop control is now a part of Companion**: if you had it on, it keeps working. If you had switched it off, Companion asks first.
 - **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
 

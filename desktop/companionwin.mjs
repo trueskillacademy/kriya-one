@@ -398,9 +398,9 @@ export function installCompanion(e, o) {
     log: o.log,
     quitting: o.quitting,
     onOpen: (open) => {
-      o.onOpen?.(open);
       const m = o.main();
       if (m && !m.isDestroyed()) m.webContents.send('kriya:companion-open', open);
+      o.onOpen?.(open); // after that: Kriya Universe makes way, and the main window must not listen in between
     },
   });
   const { info, 'open-kriya': back } = ctl.calls;

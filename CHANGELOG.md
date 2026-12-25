@@ -5,7 +5,8 @@
 ## 0.5.9 (2026-12-24)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
-without a download, **Update now** works on Linux, and Companion arrives as a Beta.
+without a download, **Update now** works on Linux, and Companion arrives as a Beta. Kriya Universe, a full screen of apps,
+is there to try (Beta, off by default).
 
 **On Linux with 0.5.8:** run the installer command once more to get 0.5.9
 (`curl -fsSL https://getkriya.in/install.sh | sh`). From 0.5.9 on, the **Update now** button does it.
@@ -23,6 +24,10 @@ without a download, **Update now** works on Linux, and Companion arrives as a Be
 - **Names to hide** are hidden in your files, file names and context pack too, and with common endings ("Ramesh's",
   "रामने"). Another spelling is not found: add it to the list.
 - What was heard while the connection was gone is sent when it is back, and **Stop** works then too.
+- **Hide from screen sharing** (desktop app, on by default): Kriya asks the system to keep the coach window out of screen
+  sharing. Windows leaves it out; on macOS 15 and later others may still see it when you share the whole screen. **Check
+  it** shows Kriya's own capture of your screen; make a test call to be sure. Sharing only one other window or a browser
+  tab always keeps the coach out. Not possible on Linux.
 
 ### Skills
 
@@ -56,6 +61,8 @@ without a download, **Update now** works on Linux, and Companion arrives as a Be
 - **Answers are text**: Companion never speaks. An answer or question stays until your next request.
 - **It hears you from the first word**, also right after Start or after a result. When it heard you but could not make out
   the words, it says so. A short "Stop" is not held back.
+- **A failure stays on show**: people talking in the room no longer take the error and its **Carry on** button away. **Leave it**
+  puts it away.
 - It works with Claude Code and your local models.
 - **Desktop control is now a part of Companion.** If you had it on in an earlier build, it keeps working. If you had
   switched it off, Companion asks first.
@@ -66,6 +73,14 @@ without a download, **Update now** works on Linux, and Companion arrives as a Be
   searches can run at the same time.
 - Closing a window without saving asks for that by name: a yes for deleting something else does not cover it.
 - The Mac permission steps are correct now: turn on "node".
+
+### Kriya Universe (Beta, off by default)
+
+- **A full screen of apps that Kriya works in.** Ask once, watch it happen, stop it at any moment, and take the whole
+  request back with one **Undo**. It starts with **Sheet** for Excel and .csv files, **Canvas** for your open pages and
+  their versions, and **Workers** to watch every worker live.
+- Kriya's window floats on top and shrinks to a small round button. Answers are short text; it does not talk back.
+- Turn it on in **Settings → Devices → Machines**. Until then there is no button, no menu entry and no worker.
 
 ### Updates and install
 

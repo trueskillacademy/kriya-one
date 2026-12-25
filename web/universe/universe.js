@@ -1016,7 +1016,7 @@ if (shell) {
   ear.set('hold', !!info.hold);
   if (info.away) setAway(info.away);
 }
-await oneListener();
+if (!shell) await oneListener(); // in the desktop app the shell keeps the windows apart, and this page stays loaded while hidden
 ear.set('muted', L.muted);
 paint();
 connect();

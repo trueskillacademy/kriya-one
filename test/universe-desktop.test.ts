@@ -45,12 +45,12 @@ function rig({ platform = 'linux' } = {}) {
 }
 
 describe('Kriya Universe’s window', () => {
-  test('opens full screen on the screen Kriya is on; Companion closes and the main window is quiet first', () => {
+  test('opens full screen on the screen Kriya is on; the main window is quiet before Companion closes, so it never listens in between', () => {
     const { s, ctl } = rig();
     const w = ctl.open(LOCAL);
     assert.equal(w.url, 'http://127.0.0.1:19700/universe');
     assert.deepEqual([w.full, w.visible, w.o.x], [true, true, 1440]);
-    assert.deepEqual(s.log.filter((x: string) => x !== 'focus').slice(0, 3), ['companion closed', 'quiet:true', 'desk:shown:true']);
+    assert.deepEqual(s.log.filter((x: string) => x !== 'focus').slice(0, 3), ['quiet:true', 'companion closed', 'desk:shown:true']);
   });
   test('the Kriya on another computer; nothing while a server is being chosen', () => {
     assert.equal(rig().ctl.open(REMOTE).url, 'https://kriya.example.com/universe');
