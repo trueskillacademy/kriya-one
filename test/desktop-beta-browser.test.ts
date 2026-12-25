@@ -138,6 +138,7 @@ before(async () => {
   );
   Object.assign(env, {
     KRIYA_MODE: 'one',
+    KRIYA_RUNTIME: 'native',
     UPA_HOME: HOME,
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
