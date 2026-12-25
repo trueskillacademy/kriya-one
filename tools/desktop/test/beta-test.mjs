@@ -686,7 +686,7 @@ test('a table into a sheet: real keys with Tab and Enter, many in one program, t
   const want = rows.flatMap((x) => [...x[0].toString(), 'tab', ...x[1].toString(), 'return']);
   assert.deepEqual(fake.win().pressed, want);
   assert.match(r, new RegExp(`^typed ${want.length} keys into the sheet\\. This app does not tell what its cells hold`));
-  assert.deepEqual(sent(), ['mcp', 'mcp'], '46 keys: two programs, not 46');
+  assert.deepEqual(sent(), Array(12).fill('mcp'), 'one program per row, not one per key');
   assert.ok(!JSON.stringify(fake.calls.map((c) => c.argv)).includes('square'));
   // plain text and Enter in a cell are keys too, and Enter there is not "send"
   fake.win().pressed = [];
@@ -735,9 +735,25 @@ test('a table: what comes up in the middle ends it, and it is said how far it ca
     await d.read();
     let n = 0;
     fake.onPress = () => void (++n === 10 && change(fake));
-    assert.match(await d.type({ table }), new RegExp(`^typed only 40 of 120 keys into the sheet, then stopped: [^\\n]*${re.source}`));
-    assert.equal(fake.windows[0].pressed.length, 40);
+    assert.match(await d.type({ table }), new RegExp(`^typed only 11 of 120 keys into the sheet, then stopped: [^\\n]*${re.source}`));
+    assert.equal(fake.windows[0].pressed.length, 11);
+    assert.notEqual(fake.windows[0].pressed.at(-1), 'return', 'no Enter after the dialog came up');
   }
+  // the dialog comes up at any key of a row: never an Enter after it
+  for (const k of [1, 2, 3, 4, 5, 6, 7]) {
+    const { d, fake } = rig([sheet()]);
+    await d.read();
+    let n = 0;
+    let at = 0;
+    fake.onPress = (_c, w) => { if (++n === k) { w.surfaces = [{ id: 'a', type: 'alert', title: '' }]; at = w.pressed.length; } };
+    assert.match(await d.type({ table }), /then stopped/);
+    assert.ok(!fake.windows[0].pressed.slice(at).includes('return'), `dialog at key ${k}`);
+  }
+  // time
+  let clock = 1e6;
+  const slow = rig([sheet()], { now: () => (clock += 3000) });
+  await slow.d.read();
+  assert.match(await slow.d.type({ table }), /^typed only \d+ of 120 keys[^\n]*the time for one call is over/);
   // a key the app did not take
   const { d, fake } = rig([sheet()]);
   await d.read();

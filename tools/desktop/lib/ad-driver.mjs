@@ -28,7 +28,8 @@ const GONE = new Set(['STALE_REF', 'AMBIGUOUS_TARGET', 'SNAPSHOT_NOT_FOUND', 'EL
 const REFUSED = new Set(['POLICY_DENIED', 'ACTION_NOT_SUPPORTED', 'ACTION_FAILED', 'PLATFORM_NOT_SUPPORTED']);
 const LIST_MAX = 50; // steps in one call
 const LIST_MS = 45_000; // no step starts after that: the call itself may take two minutes
-const KEYS_MAX = 500; // about a minute in a large spreadsheet
+const KEYS_MAX = 500;
+const KEYS_MS = 75_000; // no more keys after that, for the same reason
 const CHUNK = 40; // keys sent before the window is looked at again
 const CONTROL = ['user_control', 'disabled'];
 const line = (s, n = 200) => {
@@ -562,8 +563,9 @@ export class AdDriver {
 
   /**
    * Text as real keys, for a cell or a drawing area: Tab and Enter are keys too, and only a sheet gets them (elsewhere
-   * they could leave the field, press a button or send). After every CHUNK keys the window is looked at again: the same
-   * window, no dialog, and the focus still where text may go. The text goes through stdin, never the command line.
+   * they could leave the field, press a button or send). Before every Enter, and after CHUNK keys at most, the window
+   * is looked at again: the same window, no dialog, and the focus still where text may go. So an Enter never answers a
+   * dialog that came up while the row was typed. The text goes through stdin, never the command line.
    */
   async typeKeys(text, ctx) {
     if (!/^[\x20-\x7e\t\n]*$/.test(text)) throw new AdError('refused', 'only plain letters, digits and signs can be typed here as keys. Nothing was typed. Write a file and open it with desktop_open instead');
@@ -579,13 +581,14 @@ export class AdDriver {
     const out = { what: sheet ? 'the sheet' : 'the window', via: 'keys', total: keys.length };
     let obs = first;
     let r;
+    const t0 = this.now();
     for (let at = 0; at < keys.length;) {
       if (at) {
-        const why = await this.preflight().then(() => this.sameFocus()).then((o) => ((obs = o), !o.surface && !secretFocus(o) && (sheet ? isSheet(o) : isCanvas(o)) ? '' : 'something else has the focus now'), (e) => { if (CONTROL.includes(e.code)) throw e; return e.message; });
+        const why = this.now() - t0 > KEYS_MS ? 'the time for one call is over' : await this.preflight().then(() => this.sameFocus()).then((o) => ((obs = o), !o.surface && !secretFocus(o) && (sheet ? isSheet(o) : isCanvas(o)) ? '' : 'something else has the focus now'), (e) => { if (CONTROL.includes(e.code)) throw e; return e.message; });
         if (why) return { ...out, chars: at, cut: line(why, 200), verified: false, ...this.told({ obs: this.obs }) };
       }
-      const cut = text.lastIndexOf('\n', at + CHUNK - 1);
-      const to = at + CHUNK >= keys.length ? keys.length : cut > at ? cut + 1 : at + CHUNK;
+      const enter = text.indexOf('\n', at + 1);
+      const to = Math.min(keys.length, at + CHUNK, enter < 0 ? keys.length : enter);
       const part = keys.slice(at, to);
       const last = to === keys.length;
       const send = async () => {

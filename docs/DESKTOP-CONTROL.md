@@ -63,7 +63,7 @@ desktop tool (lib/beta.mjs: words only) ── desktop_link ── server/deskto
   or another window comes up, and says which were done. Inside one call the lock screen's answer is used for at most one
   second. Each step counts for the limit per minute.
 - **Tables as keys** (`desktop_type({table})`): only while a cell of a known spreadsheet app has the focus; at most 500
-  keys, 40 per program, with a look between. The keys go to the program's `mcp` mode on stdin, never on its command line.
+  keys, and a look before every Enter (and after 40 keys), so that an Enter never answers a dialog that just came up. The keys go to the program's `mcp` mode on stdin, never on its command line.
 - **Speed:** the window's parts are read at the same time, and the look after a step starts while the program that acts is
   still ending.
 - **Checked on the server, for every program call:** the flag, Stop, the lock screen (not known counts as locked).
