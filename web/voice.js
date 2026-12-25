@@ -8,7 +8,7 @@
 
 import * as browser from './browservoice.js';
 import { playListening } from './cue.js';
-import { CALIBRATE_MS_DEFAULT, DEFAULT_THRESHOLD_DB, HandsFreeDetector } from './handsfree.js';
+import { CALIBRATE_MS_DEFAULT, closeCut, DEFAULT_THRESHOLD_DB, HandsFreeDetector } from './handsfree.js';
 import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
@@ -606,6 +606,22 @@ function teardown() {
   }, 90_000);
 }
 
+// Speech-to-text sometimes gives no text for a take with clear words in it, and gives it for the same take cut a little
+// nearer to them (Moonshine, a short word like "Stop" above all). Only for a target that asks for it: `nothing` is then
+// called when there still is no text (Companion, COMPANION1: a small window that must not lose a word silently).
+const CLOSER = [{ before: 0.3, after: 0.5 }, { before: 0.2, after: 0.25 }];
+async function heardAgain(audio) {
+  const wav = await blobToWav16k(audio);
+  if (!isWavBlob(wav)) return '';
+  const pcm = Float32Array.from(new Int16Array(await wav.slice(44).arrayBuffer()), (v) => v / 32768);
+  for (const cut of CLOSER) {
+    const x = closeCut(pcm, { thresholdDb: listen.thresholdDb ?? undefined, ...cut });
+    const text = x && (await transcribe(encodeWav([x], 16000)));
+    if (text) return text;
+  }
+  return '';
+}
+
 let waitAsr = null; // the status listener while a take waits for speech recognition to load
 /** Stop recording. accept=true transcribes and delivers to the target; false drops it. why='limit': the take limit. */
 export async function stopListening(accept, why) {
@@ -663,6 +679,11 @@ export async function stopListening(accept, why) {
     waitAsr?.();
     waitAsr = null;
     if (gone()) return;
+    if (!text && target.nothing) {
+      text = await heardAgain(audio).catch(() => '');
+      if (gone()) return;
+      if (!text) target.nothing();
+    }
     take('text');
     if (!text) return (id && void keepDrop(id), flash('Heard nothing', 'Try again closer to the mic', 2200));
     set({ live: text });

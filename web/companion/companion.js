@@ -242,10 +242,11 @@ onHandsFree((h) => {
   paint();
 });
 
+const UNCLEAR = 'I heard you, but couldn’t make out the words. Say it again.';
 function startTake() {
   if (!ear.listening || heardOthers.size) return;
   began = performance.now();
-  void startListening({ label: 'Companion', kind: 'companion', deliver: sentence });
+  void startListening({ label: 'Companion', kind: 'companion', deliver: sentence, nothing: () => note(UNCLEAR) });
 }
 onVoice((v) => {
   const live = v.state === 'rec' ? v.live : '';
@@ -267,7 +268,7 @@ let gotT = 0;
 async function sentence(text) {
   if (!ear.listening) return ''; // muted, locked or closed meanwhile
   const m = meaning(text, { ask: S?.ask, askAt: S?.ask?.id === askShown ? askAt : Infinity, began, phase: S?.phase, waiting: S?.waiting });
-  if (m.do === 'note') return m.text && note(m.text), '';
+  if (m.do === 'note') return note(m.text || UNCLEAR), '';
   L.heard = text;
   L.note = '';
   if (m.do === 'stop') void stopWork();

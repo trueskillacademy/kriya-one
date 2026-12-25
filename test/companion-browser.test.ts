@@ -156,12 +156,12 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     };
   };
   /** Companion, started; `segs` is heard as soon as its microphone is open. What it sends to speech-to-text: loud runs. */
-  async function hear(segs: [number, number][]) {
+  async function hear(segs: [number, number][], answer: (n: number) => string = () => 'open my notes') {
     await go('idle');
     calls.length = 0;
     const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 382, height: 600 } });
     await ctx.addInitScript(TONE, segs);
-    const takes: { type: string; runs: { at: number; len: number }[] }[] = [];
+    const takes: { type: string; secs: number; runs: { at: number; len: number }[] }[] = [];
     await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
     await ctx.route('**/api/voice/transcribe', async (r) => {
       const wav = r.request().postDataBuffer()!;
@@ -173,11 +173,12 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
         if (!loud && on >= 0) (runs.push({ at: on / 16000, len: (i - on) / 16000 }), (on = -1));
       }
       const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
-      if (whole) takes.push({ type: r.request().headers()['content-type']!, runs });
-      await r.fulfill({ json: { text: whole ? 'open my notes' : '' } });
+      if (whole) takes.push({ type: r.request().headers()['content-type']!, secs: x.length / 16000, runs });
+      await r.fulfill({ json: { text: whole ? answer(takes.length) : '' } });
     });
     const p = await ctx.newPage();
     p.on('pageerror', (e) => errors.push(String(e)));
+    p.on('request', (r) => r.method() === 'POST' && r.url().includes('/api/companion/') && calls.push([r.url().split('/').at(-1)!, r.postDataJSON()]));
     await p.goto(`${base}/companion`);
     await p.waitForSelector('[data-do="start"]');
     await p.waitForTimeout(450);
@@ -198,6 +199,25 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await p.evaluate(() => (window as any).__say([[0.06, 1.5]]));
     await until(async () => takes.length > 1, 'the softer sentence');
     assert.ok(takes[1]!.runs.at(-1)!.len > 1.4, JSON.stringify(takes[1]));
+    await p.context().close();
+  });
+
+  test('speech-to-text gives no text: asked again with a closer cut; still none, and the window says so', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 2.5], [0.3, 0.5]], (n) => (n === 2 ? 'Stop.' : ''));
+    await until(async () => calls.some((c) => c[0] === 'stop'), 'the word that came back only the second time');
+    const long = (t: (typeof takes)[0]) => t.secs;
+    assert.equal(takes.length, 2);
+    assert.ok(long(takes[1]!) < long(takes[0]!) - 0.5, JSON.stringify(takes));
+    assert.ok(takes[1]!.runs[0]!.len > 0.45, 'the word itself is whole');
+    await p.waitForTimeout(800);
+    calls.length = 0;
+    await p.evaluate(() => (window as any).__say([[0.3, 0.5]]));
+    await until(async () => takes.length >= 5, 'two more tries');
+    await say(p, 'heard', /couldn’t make out the words. Say it again/);
+    assert.deepEqual(calls, [], 'nothing was sent on');
+    await p.waitForTimeout(700);
+    assert.equal(takes.length, 5, 'and no more than two');
+    assert.match((await p.textContent('#ear-title'))!, /Listening/);
     await p.context().close();
   });
 

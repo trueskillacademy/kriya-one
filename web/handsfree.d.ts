@@ -12,6 +12,8 @@ export function migrateHandsFreeSetting(opts?: {
   serverStatus?: { browser?: { autoStop?: boolean; handsFree?: boolean }; native?: { autoStop?: boolean; handsFree?: boolean }; engine?: string } | null;
 }): boolean;
 
+/** A 16 kHz take cut nearer to its words, or null when there is no sound in it. */
+export function closeCut(pcm: Float32Array, o: { thresholdDb?: number; before: number; after: number }): Float32Array<ArrayBuffer> | null;
 export class HandsFreeDetector {
   pauseSec: number;
   calibrateMs: number;

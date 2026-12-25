@@ -7,6 +7,7 @@ import {
   PAUSE_SEC_MAX,
   PAUSE_SEC_MIN,
   clampPauseSec,
+  closeCut,
   migrateHandsFreeSetting,
 } from '../web/handsfree.js';
 
@@ -243,5 +244,24 @@ describe('COMPANION1: someone already talks while the room is measured (keepHear
       assert.equal(b.cal[0].clean, true);
       assert.deepEqual(b.starts, []);
     }
+  });
+});
+
+describe('COMPANION1: closeCut, the same take nearer to its words', () => {
+  const take = (lead: number, talk: number, end: number, amp = 0.2) => {
+    const x = new Float32Array(Math.round((lead + talk + end) * SR));
+    for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * 1.7) * 0.001;
+    for (let i = Math.round(lead * SR); i < (lead + talk) * SR; i++) x[i] = Math.sin(i / 8) * amp;
+    return x;
+  };
+  test('0.3 s before the first sound and 0.5 s after the last; soft sound just under the threshold counts too', () => {
+    const cut = closeCut(take(0.8, 0.4, 1.2), { thresholdDb: -45, before: 0.3, after: 0.5 })!;
+    assert.ok(Math.abs(cut.length / SR - 1.2) < 0.07, String(cut.length / SR));
+    assert.ok(closeCut(take(0.8, 0.4, 1.2, 0.0068), { thresholdDb: -45, before: 0.3, after: 0.5 }), 'about -46 dB');
+  });
+  test('never longer than the take; nothing loud in it: null', () => {
+    const x = take(0.1, 0.4, 0.1);
+    assert.equal(closeCut(x, { thresholdDb: -45, before: 0.3, after: 0.5 })!.length, x.length);
+    assert.equal(closeCut(take(1, 0, 1), { thresholdDb: -45, before: 0.3, after: 0.5 }), null);
   });
 });

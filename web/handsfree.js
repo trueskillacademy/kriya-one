@@ -27,6 +27,21 @@ function talkedOver(sorted) {
   return talked ? { room: sorted.slice(0, Math.max(1, Math.ceil(sorted.length * 0.1))), voice: at(0.5) } : null;
 }
 
+/**
+ * COMPANION1: a take (16 kHz mono) cut nearer to its words: from `before` s ahead of the first sound to `after` s behind the
+ * last, where a sound is what the detector counts as one. null: there is none in it.
+ */
+export function closeCut(pcm, { thresholdDb = DEFAULT_THRESHOLD_DB, before, after }) {
+  let first = -1;
+  let last = 0;
+  for (let i = 0; i + FRAME_SAMPLES <= pcm.length; i += FRAME_SAMPLES) {
+    if (dbfs(pcm.subarray(i, i + FRAME_SAMPLES)) < thresholdDb - HYSTERESIS_DB) continue;
+    if (first < 0) first = i;
+    last = i + FRAME_SAMPLES;
+  }
+  return first < 0 ? null : pcm.slice(Math.max(0, first - Math.round(before * 16000)), Math.min(pcm.length, last + Math.round(after * 16000)));
+}
+
 /** Clamp a pause-before-sending value (seconds) to [0.8, 3.0], rounded to 0.1 s. */
 export function clampPauseSec(v) {
   if (v === null || v === undefined || v === '') return PAUSE_SEC_DEFAULT;
