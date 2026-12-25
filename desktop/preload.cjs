@@ -26,7 +26,20 @@ if (typeof ipcRenderer.sendSync === 'function') {
 const isPill = isHttp && /^\/ui\/dictatepill\.html$/.test(location.pathname) && (() => { try { return ipcRenderer.sendSync('kriya:dictation-role') === true; } catch { return false; } })();
 const dictation = Object.freeze({ get: () => ipcRenderer.invoke('kriya:dictation-get'), set: (p) => ipcRenderer.invoke('kriya:dictation-set', { enabled: p?.enabled, hotkey: p?.hotkey, stopOnSilence: p?.stopOnSilence }), openAccessibility: () => ipcRenderer.invoke('kriya:dictation-accessibility') });
 
-if (isPill) {
+// COMPANION1: Companion's window (desktop/companionwin.mjs) gets its own few calls, nothing else. The other pages get
+// what they need of it: open it, say whether it is on, hear when it opens and closes; Meeting Coach its microphone word.
+const isCompanion = isHttp && location.pathname === '/companion' && (() => { try { return ipcRenderer.sendSync('kriya:companion-role') === true; } catch { return false; } })();
+const COMPANION_CALLS = ['info', 'size', 'drag', 'keyboard', 'pressed', 'aside', 'mic-closed', 'closing', 'close', 'open-kriya', 'sound-settings'];
+const companion = Object.freeze({
+  open: () => ipcRenderer.invoke('kriya:companion-open'),
+  on: (on) => ipcRenderer.invoke('kriya:companion-on', on === true),
+  onOpen: (f) => void ipcRenderer.on('kriya:companion-open', (_e, open) => f(open === true)),
+});
+const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
+
+if (isCompanion) {
+  contextBridge.exposeInMainWorld('kriyaCompanion', Object.freeze({ onEvent: (f) => void ipcRenderer.on('kriya:companion-event', (_e, m) => f(m)), call: (name, arg) => (COMPANION_CALLS.includes(name) ? ipcRenderer.invoke('kriya:companion-call', name, arg) : Promise.resolve()) }));
+} else if (isPill) {
   contextBridge.exposeInMainWorld('kriyaPill', Object.freeze({ onCommand: (f) => void ipcRenderer.on('kriya:dictation-cmd', (_e, m) => f(m)), done: (m) => ipcRenderer.invoke('kriya:dictation-done', { text: m?.text, error: m?.error }), cancel: () => ipcRenderer.invoke('kriya:dictation-cancel'), silence: () => ipcRenderer.invoke('kriya:dictation-silence') }));
 } else if (info.role === 'welcome' && isWelcome) {
   contextBridge.exposeInMainWorld(
@@ -59,6 +72,8 @@ if (isPill) {
       openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
+      coachMic,
+      companion,
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
@@ -82,6 +97,8 @@ if (isPill) {
       openCoach: () => ipcRenderer.invoke('kriya:open-coach'),
       coachOnTop: (on) => ipcRenderer.invoke('kriya:coach-on-top', on === true),
       coachOrientation: (o) => ipcRenderer.invoke('kriya:coach-orientation', o === 'landscape' ? 'landscape' : 'portrait'),
+      coachMic,
+      companion,
       dictation,
     }),
   );

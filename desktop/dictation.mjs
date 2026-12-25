@@ -274,6 +274,7 @@ export function createDictation(deps) {
   function cancel() {
     if (state === 'idle') return;
     state = 'idle';
+    d.pill.ended?.();
     holdEsc(false);
     d.pill.send({ cmd: 'cancel' });
     d.pill.hide();
@@ -282,6 +283,7 @@ export function createDictation(deps) {
   async function finished(msg = {}) {
     if (state === 'idle') return { ok: false };
     state = 'idle';
+    d.pill.ended?.();
     holdEsc(false);
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
     if (msg.error || !text) {
@@ -330,7 +332,7 @@ export function createDictation(deps) {
 /**
  * Electron wiring (main.mjs calls it once the app is ready). e: { app, BrowserWindow, globalShortcut, clipboard,
  * ipcMain, screen, shell, systemPreferences, Notification }. o: { file, preload, pillUrl() → the active Kriya origin's
- * /ui/dictatepill.html or '', allowed(ev) → the IPC came from the active panel, log, run, has, hardened }.
+ * /ui/dictatepill.html or '', onListening(on) → the pill starts or stops using the microphone, allowed(ev) → the IPC came from the active panel, log, run, has, hardened }.
  */
 export function installDictation(e, o) {
   let pill = null;
@@ -385,12 +387,14 @@ export function installDictation(e, o) {
     },
     pill: {
       show: () => {
+        o.onListening?.(true); // COMPANION1: Companion's window lets go of the microphone meanwhile
         const w = pillWin();
         if (!w) return o.log('dictation: no Kriya window to listen with yet');
         const at = e.screen.getDisplayNearestPoint(e.screen.getCursorScreenPoint()).workArea;
         w.setBounds({ x: Math.round(at.x + (at.width - PILL.width) / 2), y: Math.round(at.y + at.height - PILL.height - 48), ...PILL });
         w.showInactive();
       },
+      ended: () => o.onListening?.(false),
       hide: () => pill && !pill.isDestroyed() && pill.hide(),
       send,
     },

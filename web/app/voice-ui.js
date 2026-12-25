@@ -9,6 +9,7 @@ import { disclosure } from '/ui/kit/kit.js';
 import { micState, nativeDownloadText, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
 import { frame } from '/ui/app/canvas.js';
+import { companionOpen, onCompanionClosed } from '/ui/app/companion.js';
 import { $body, h, toast } from '/ui/app/dom.js';
 import { reviewOn, S } from '/ui/app/state.js';
 import { renderBlob } from '/ui/app/status-dot.js';
@@ -148,7 +149,7 @@ function renderOverlay(v) {
 export let voiceEngine = 'servers';
 /** Hands-free listening: migrated from legacy upa.handsFree / autoStop, works for ALL voice modes. */
 function handsFreeWanted(st) {
-  return handsFreeAutoSend(st);
+  return !companionOpen() && handsFreeAutoSend(st); // COMPANION1: its window listens then, this one doesn't
 }
 export function setHandsFreeEnabled(on) {
   const want = !!on;
@@ -206,6 +207,7 @@ export function renderHandsFreePopover(st = handsFreeState()) {
   }
 }
 onHandsFree(renderHandsFreePopover);
+onCompanionClosed(() => void checkVoice()); // hands-free again, if it was on
 
 // Voice in this browser: is it ready? (web/voicestatus.js, item U8) The chip says "Voice loading… speech recognition
 // ✓ · voice 60%", then "Voice ready" for a moment; the Talk button says why it isn't ready yet (a press records and

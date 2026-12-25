@@ -85,6 +85,8 @@ function viewItem(v) {
 }
 
 function toggleItem(t) {
+  // An action among the modes (Companion): not a switch, with a line on what it is.
+  if (t.action) return h('button', { type: 'button', role: 'menuitem', 'data-toggle': t.id, onclick: () => (closeMenu(), t.run()) }, icon(t.icon), h('span', { class: 'lp-label' }, t.label, t.sub ? h('small', {}, t.sub) : null));
   const run = () => (closeMenu(), t.run());
   return h('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(!!t.on), class: t.on ? 'on' : null, 'data-toggle': t.id, onclick: run },
     icon(t.icon), h('span', { class: 'lp-label' }, t.label), t.kbd ? h('kbd', {}, t.kbd) : null, t.on ? h('span', { class: 'lp-on' }, icon('check')) : null);

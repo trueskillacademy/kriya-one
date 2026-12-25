@@ -523,13 +523,16 @@ export function permissionAllowed(permission, requestingUrl, target) {
 }
 
 /** Tray menu template for local, remote, and first-launch picker modes. */
-export function buildTrayTemplate({ mode = 'local', serverName = '', handlers = {} } = {}) {
+export function buildTrayTemplate({ mode = 'local', serverName = '', companion = false, handlers = {} } = {}) {
+  // COMPANION1: only while "Companion (Beta)" is on.
+  const small = companion ? [{ label: 'Companion', click: handlers.companion }] : [];
   if (mode === 'remote') {
     return [
       { label: `Connected: ${serverName || 'Remote server'}`, enabled: false },
       { label: 'Open Kriya', click: handlers.open },
       // NAT-MEETPACK1: the Meeting Coach ships inside Kriya (desktop/coachwin.mjs): no pairing.
       { label: 'Meeting Coach', click: handlers.coach },
+      ...small,
       { label: 'Switch server / mode…', click: handlers.switchMode },
       { type: 'separator' },
       { label: 'Quit Kriya', click: handlers.quitRemote },
@@ -545,6 +548,7 @@ export function buildTrayTemplate({ mode = 'local', serverName = '', handlers = 
   return [
     { label: 'Open Kriya', click: handlers.open },
     { label: 'Meeting Coach', click: handlers.coach },
+    ...small,
     { label: 'Settings', click: handlers.settings },
     { label: 'Restart Kriya', click: handlers.restart },
     { label: 'Switch server / mode…', click: handlers.switchMode },

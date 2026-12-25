@@ -209,11 +209,13 @@ let actx = null;
 const recs = [];
 let pushTimer = 0;
 let clockTimer = 0;
+void desk?.coachMic?.(false).catch(() => {}); // a page loaded anew uses no microphone yet
 const elapsed = () => (S.startedAt ? (Date.now() - S.startedAt) / 1000 : 0);
 
 const MIME = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
 
 async function startAudio() {
+  await desk?.coachMic?.(true).catch(() => {}); // COMPANION1: Companion, if open, lets go of the microphone for the meeting
   mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   if (S.source === 'both') {
     try {
@@ -296,6 +298,7 @@ function stopAudio() {
   }
   for (const s of [mic, sys]) for (const t of s?.getTracks() ?? []) t.stop();
   mic = sys = null;
+  void desk?.coachMic?.(false).catch(() => {});
   actx?.close().catch(() => {});
   actx = null;
   paintLevel(0);

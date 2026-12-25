@@ -27,6 +27,7 @@ import { chatToBottomNext, upsertMessage } from '/ui/app/chat.js';
 import { tryPrompt } from '/ui/app/composer.js';
 import { turnStarted } from '/ui/app/cues.js';
 import { $input, $messages, h, toast } from '/ui/app/dom.js';
+import { companionSetting } from '/ui/app/companion.js';
 import { canvasNews, reveal } from '/ui/app/layout.js';
 import { renderMaster, setOneChips } from '/ui/app/master-status.js';
 import { speakEarly } from '/ui/app/read-aloud.js';
@@ -60,6 +61,7 @@ function load() {
       S.brand = brand;
       Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, devterm: s.devterm ?? null, mode: s.mode ?? 'multi' });
       applyDownloads(s.downloads ?? []);
+      void companionSetting();
       setCanvasConfig(s.config?.canvas);
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();

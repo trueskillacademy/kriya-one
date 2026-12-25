@@ -709,6 +709,25 @@ const emitHf = () => {
   const snap = handsFreeState();
   hfListeners.forEach((f) => f(snap));
 };
+// COMPANION1 (web/companion/): what the open listener hears (its level, a silent microphone), the microphone it uses, why
+// it could not open, and being deaf while another window of this Kriya speaks.
+const chunkListeners = new Set();
+/** f(samples, rate) for every chunk the hands-free listener gets. */
+export const onListenChunk = (f) => (chunkListeners.add(f), () => chunkListeners.delete(f));
+/** The microphone's track while it is open, else null. */
+export const micTrack = () => rec.stream?.getAudioTracks()[0] ?? null;
+let micFailed = '';
+/** Why hands-free last could not open the microphone (an error's name: NotAllowedError…), '' when it could. */
+export const micError = () => micFailed;
+let hushed = false;
+/** Deaf (as while this page speaks) while `on`: what was heard until then is forgotten, so it is in no pre-roll. */
+export function hushListening(on) {
+  if (hushed === !!on) return;
+  hushed = !!on;
+  if (!hushed) Object.assign(listen, { ring: [], ringN: 0 });
+  listen.vad?.setTtsPlaying(hushed || speaking);
+  rec.vad?.setTtsPlaying(hushed || speaking);
+}
 export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb });
 export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(f));
 // HANDSFREE-PREROLL1 (0.5.8): the audio before the VAD fired that a hands-free take starts with (was 0.6 s, and only
@@ -789,6 +808,7 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
   listen.on = true;
   const doCalibrate = calibrate || listen.thresholdDb === null;
   listen.phase = doCalibrate ? 'calibrating' : 'listening';
+  micFailed = '';
   emitHf();
   try {
     if (!rec.stream || !rec.stream.active) rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -812,19 +832,20 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
         emitHf();
       },
       onStart: () => {
-        if (!listen.on || voice.state !== 'idle' || speaking || !panelShown()) return;
+        if (!listen.on || voice.state !== 'idle' || speaking || hushed || !panelShown()) return;
         // Where the VAD fired: the take reads the ring from PREROLL_S before it once its own capture begins.
         rec.fromVad = { rate, at: listen.ringEnd };
         listen.start?.();
         if (voice.state === 'idle') rec.fromVad = null; // no take started (e.g. voice still setting up)
       },
     });
-    listen.vad.setTtsPlaying(speaking);
+    listen.vad.setTtsPlaying(speaking || hushed);
     listen.src = rec.ctx.createMediaStreamSource(rec.stream);
     listen.node = new AudioWorkletNode(rec.ctx, 'rec');
     listen.pre = openPre(rec.ctx, rec.stream);
     listen.node.port.onmessage = (e) => {
       const c = e.data;
+      for (const f of chunkListeners) f(c, rate);
       listen.ring.push(c);
       listen.ringN += c.length;
       listen.ringEnd += c.length;
@@ -836,7 +857,7 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
         else capture(c);
         tap.pending = null;
       }
-      if (voice.state !== 'idle' || speaking) {
+      if (voice.state !== 'idle' || speaking || hushed) {
         if (listen.vad?.speaking) listen.vad.reset();
         return;
       }
@@ -844,6 +865,7 @@ export async function setHandsFree(on, start, { calibrate = true } = {}) {
     };
     listen.src.connect(listen.node);
   } catch (e) {
+    micFailed = e?.name || 'Error';
     stopHandsFree();
     flash('Hands-free needs the microphone', e.message || e.name, 5000);
   }
@@ -914,8 +936,8 @@ export const onSpeaking = (f) => (speakingListeners.add(f), () => speakingListen
 function setSpeaking(on) {
   if (speaking === on) return;
   speaking = on;
-  listen.vad?.setTtsPlaying(on);
-  rec.vad?.setTtsPlaying(on);
+  listen.vad?.setTtsPlaying(on || hushed);
+  rec.vad?.setTtsPlaying(on || hushed);
   speakingListeners.forEach((f) => f(on));
 }
 
