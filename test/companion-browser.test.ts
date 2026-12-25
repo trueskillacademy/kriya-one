@@ -170,7 +170,13 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
       for (let i = 0, on = -1; i <= x.length; i += 160) {
         const loud = i + 160 <= x.length && x.subarray(i, i + 160).some((v) => Math.abs(v) > 1500);
         if (loud && on < 0) on = i;
-        if (!loud && on >= 0) (runs.push({ at: on / 16000, len: (i - on) / 16000 }), (on = -1));
+        if (loud || on < 0) continue;
+        // Chromium itself puts one 10 ms hole of silence into a sound made in one AudioContext and heard in another (seen
+        // without any of Kriya's code). A word stays one word then; a cut one is still too short.
+        const last = runs.at(-1);
+        if (last && on / 16000 - last.at - last.len < 0.02) last.len = i / 16000 - last.at;
+        else runs.push({ at: on / 16000, len: (i - on) / 16000 });
+        on = -1;
       }
       const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
       if (whole) takes.push({ type: r.request().headers()['content-type']!, secs: x.length / 16000, runs });
