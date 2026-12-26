@@ -33,7 +33,7 @@ export function mount(el, desk, opts = {}) {
   function drawNav() {
     const row = (id, name, ic) => make('button', { type: 'button', className: 'osp-row', onclick: () => go({ tab: id }), attrs: { 'data-sec': id, 'aria-current': at.sec === id ? 'true' : null } }, icon(ic), make('span', { className: 'tx', textContent: name }));
     const secs = one ? one.sections.sections() : [];
-    two.list.replaceChildren(row(OS, 'OS view', 'layout-grid'), make('h3', { textContent: 'Kriya' }), ...secs.map((s) => row(s.id, s.name, s.icon)), one ? null : make('p', { className: 'osp-quiet', textContent: 'Loading…' }));
+    two.list.replaceChildren(...[row(OS, 'OS view', 'layout-grid'), make('h3', { textContent: 'Kriya' }), ...secs.map((s) => row(s.id, s.name, s.icon)), one ? null : make('p', { className: 'osp-quiet', textContent: 'Loading…' })].filter(Boolean));
   }
 
   // ------------------------------------------------------------ a section of today's Settings, by its own cards
