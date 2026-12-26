@@ -1,0 +1,97 @@
+{
+ "built": "scripts/build-office-make.mjs from scripts/office-make-vendor/package-lock.json",
+ "packages": [
+  {
+   "name": "core-util-is",
+   "version": "1.0.3",
+   "license": "MIT"
+  },
+  {
+   "name": "docx",
+   "version": "9.21.0",
+   "license": "MIT"
+  },
+  {
+   "name": "fflate",
+   "version": "0.8.4",
+   "license": "MIT",
+   "inside": "docx"
+  },
+  {
+   "name": "immediate",
+   "version": "3.0.6",
+   "license": "MIT"
+  },
+  {
+   "name": "inherits",
+   "version": "2.0.4",
+   "license": "ISC"
+  },
+  {
+   "name": "isarray",
+   "version": "1.0.0",
+   "license": "MIT"
+  },
+  {
+   "name": "jszip",
+   "version": "3.10.2",
+   "license": "(MIT OR GPL-3.0-or-later)"
+  },
+  {
+   "name": "lie",
+   "version": "3.3.0",
+   "license": "MIT"
+  },
+  {
+   "name": "nanoid",
+   "version": "6.0.2",
+   "license": "MIT",
+   "inside": "docx"
+  },
+  {
+   "name": "pako",
+   "version": "1.0.11",
+   "license": "(MIT AND Zlib)"
+  },
+  {
+   "name": "pptxgenjs",
+   "version": "4.0.1",
+   "license": "MIT"
+  },
+  {
+   "name": "process-nextick-args",
+   "version": "2.0.1",
+   "license": "MIT"
+  },
+  {
+   "name": "readable-stream",
+   "version": "2.3.8",
+   "license": "MIT"
+  },
+  {
+   "name": "safe-buffer",
+   "version": "5.1.2",
+   "license": "MIT"
+  },
+  {
+   "name": "setimmediate",
+   "version": "1.0.5",
+   "license": "MIT"
+  },
+  {
+   "name": "string_decoder",
+   "version": "1.1.1",
+   "license": "MIT"
+  },
+  {
+   "name": "util-deprecate",
+   "version": "1.0.2",
+   "license": "MIT"
+  }
+ ],
+ "files": {
+  "pptxgenjs.mjs": "59c1ee589557baa3823cd2852a4fedf43b5077c2db674f914fc6275d14006a14",
+  "docx.mjs": "b9d2c24a5c932654da22d9684ddf9b0ad9341d89eed3821c0ab137649868c7a0",
+  "LICENSES.txt": "5624b8cfddec6fc8da60d22e5ed7ee60081627644ac56843c5a73b5a622bd390"
+ }
+}
