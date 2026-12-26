@@ -1030,8 +1030,9 @@ addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------- back to Kriya
 
 /** From a browser's page its apps go too, so running work is asked about. In the desktop app the window only hides. */
+const toClassic = () => desk.api('/api/os/desk/view', { body: { view: 'classic' }, keepalive: true }).catch(() => {}); // Kriya opens in Classic from now on
 async function back() {
-  if (shell) return void shell.call('back');
+  if (shell) return await toClassic(), void shell.call('back');
   if (S?.phase === 'working' || S?.phase === 'asking') return $('leaving').showModal();
   await leave();
 }
@@ -1041,8 +1042,9 @@ async function leave() {
   const save = open().map((id) => wins.get(id)).filter((w) => w.call).map((w) => w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})));
   await Promise.race([Promise.allSettled([api('leave', {}), ...save]), new Promise((r) => setTimeout(r, 3000))]);
   remember({ again: null });
-  if (shell) await shell.call('left');
-  else location.href = '/';
+  if (shell) return void (await shell.call('left')); // the shell shuts this window; the view stays as it was
+  await toClassic(); // before the chat opens, which would come straight back here
+  location.href = '/';
 }
 $('back').onclick = () => void back();
 $('leave-stay').onclick = () => $('leaving').close();
