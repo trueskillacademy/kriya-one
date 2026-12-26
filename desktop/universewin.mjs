@@ -1,10 +1,13 @@
-// Kriya Universe's window in the desktop shell: a full-screen window of its own, on the screen Kriya's window is on. It is a
+// The OS view's window in the desktop shell: a full-screen window of its own, on the screen Kriya's window is on. It is a
 // page of the Kriya the shell shows (<base>/universe, web/universe/), in the main window's session, so it is signed in.
 // What this file looks after:
 //   - one of the two is in front: Back (or "Open Kriya") hides the desk and brings the main window; the desk's page and
 //     its work stay, and opening it again shows it as it was;
 //   - one listener in the whole app: the main window is quiet while the desk is on the screen, the desk while it is not;
 //     Companion closes when the desk opens; the desk lets go of the microphone for a meeting (Meeting Coach) or dictation;
+//   - Ctrl+Alt+K from every other program: press to talk to Kriya, press again to send. A system-wide shortcut says when it goes
+//     down, never when it is let go, so there is no holding here. In the desk's own window the page has the key itself (hold
+//     works there), so the shortcut is given back while that window has the focus;
 //   - sleep and lock: the page is told at once;
 //   - switched off, or another Kriya chosen: the page may save and say goodbye (LIMITS.leaveMs), then the window goes.
 // The visible name comes from the panel (server/universe.ts), so it is written in one place only. No `electron` import:
@@ -12,6 +15,7 @@
 
 import { LIMITS as MIC, watchLinuxLock } from './companionwin.mjs';
 
+export const TALK = 'Control+Alt+K';
 export const LIMITS = { leaveMs: 3500, micMs: MIC.micMs };
 
 /** The desk's page of the active Kriya (local or remote), or null in the mode picker. */
@@ -26,7 +30,7 @@ export function universeUrl(target) {
 
 /**
  * The controller. d: { make(options) → BrowserWindow, screen, main() → the main window or null, showMain(), platform,
- * power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onOpen(on the screen), quitting(), later(f, ms), log }.
+ * shortcuts (globalShortcut), power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onOpen(on the screen), quitting(), later(f, ms), log }.
  */
 export function createUniverse(d) {
   const log = d.log ?? (() => {});
@@ -38,6 +42,9 @@ export function createUniverse(d) {
   let ending = false;
   let stopLock = null;
   let micFree = [];
+  let lent = false; // Companion is open: the same shortcut is Companion's
+  let talkKey = false; // the shortcut is ours now
+  let talking = false; // a sentence is said while the desk is hidden
   const holds = new Set(); // 'meeting' | 'dictation': who uses the microphone instead
   const away = new Set(); // 'locked' | 'sleep'
 
@@ -52,8 +59,29 @@ export function createUniverse(d) {
     if (on === shown) return;
     shown = on;
     // Whoever stops listening is told first.
-    if (on) setQuiet(true), tell({ type: 'shown', on });
+    if (on) (talking = false), setQuiet(true), tell({ type: 'shown', on });
     else tell({ type: 'shown', on }), setQuiet(false);
+  }
+  /** Held while the desk's page is there and another program (or Kriya's main window) has the keyboard. */
+  function setKey(on) {
+    if (lent) on = false;
+    if (!d.shortcuts || on === talkKey) return;
+    if (!on) return d.shortcuts.unregister(TALK), void (talkKey = false);
+    talkKey = d.shortcuts.register(TALK, talk) === true;
+    if (!talkKey) log(`universe: ${TALK} belongs to another program`);
+  }
+  function talk() {
+    if (!live() || ending) return;
+    if (!shown) {
+      setQuiet(true); // the main window lets go of the microphone first
+      talking = true;
+    }
+    tell({ type: 'talk', hidden: !shown });
+  }
+  function talkDone() {
+    if (!talking) return;
+    talking = false;
+    if (!shown) setQuiet(false);
   }
   function setAway(why, on) {
     if (on === away.has(why)) return;
@@ -64,6 +92,8 @@ export function createUniverse(d) {
   const power = { 'lock-screen': () => setAway('locked', true), 'unlock-screen': () => setAway('locked', false), suspend: () => setAway('sleep', true), resume: () => setAway('sleep', false) };
 
   function gone() {
+    setKey(false);
+    talkDone();
     win = null;
     ending = false;
     away.clear();
@@ -103,6 +133,9 @@ export function createUniverse(d) {
       back();
     });
     win.on('closed', gone);
+    win.on('focus', () => setKey(false));
+    win.on('blur', () => setKey(live() !== null));
+    win.on('hide', () => setKey(live() !== null));
     win.on('minimize', () => setShown(false));
     win.on('restore', () => setShown(true));
     win.webContents.on('render-process-gone', (_e, x) => {
@@ -159,6 +192,7 @@ export function createUniverse(d) {
     },
     /** Switched off in Settings. */
     close: () => calls.left(),
+    'talk-done': talkDone,
     'mic-closed': () => micFree.splice(0).forEach((f) => f()),
   };
 
@@ -196,12 +230,17 @@ export function createUniverse(d) {
         later(r, LIMITS.micMs);
       });
     },
+    /** Companion opens (true) or has closed: it has the same shortcut, and it comes first. */
+    lend(on) {
+      lent = on;
+      setKey(!on && !!live() && !win.isFocused());
+    },
     close,
   };
 }
 
 /**
- * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, ipcMain, powerMonitor, screen, shell }.
+ * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell }.
  * o: { windowOptions(), title, main(), showMain(), closeCompanion(), target() → the active Kriya, allowed(ev) → the IPC
  * came from its panel, quitting(), menuChanged(), log }.
  */
@@ -222,6 +261,7 @@ export function installUniverse(e, o) {
     showMain: o.showMain,
     closeCompanion: o.closeCompanion,
     platform,
+    shortcuts: e.globalShortcut,
     power: e.powerMonitor,
     watchLock: (f) => watchLinuxLock(f),
     quitting: o.quitting,
@@ -254,5 +294,5 @@ export function installUniverse(e, o) {
   });
   e.ipcMain.handle('kriya:universe-call', (ev, what) => (ev.senderFrame === ev.sender.mainFrame ? ctl.call(ev.sender, ev.senderFrame?.url, String(what)) : undefined));
   e.ipcMain.on('kriya:universe-role', (ev) => (ev.returnValue = !!ctl.window && ev.sender === ctl.window.webContents));
-  return { open, off, hold: ctl.hold, hide: ctl.hide, get name() { return name; }, get shown() { return ctl.shown; }, get window() { return ctl.window; } };
+  return { open, off, hold: ctl.hold, hide: ctl.hide, lend: ctl.lend, get name() { return name; }, get shown() { return ctl.shown; }, get window() { return ctl.window; } };
 }

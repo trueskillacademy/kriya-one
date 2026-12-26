@@ -82,13 +82,13 @@ const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...win
 
 /** COMPANION1: Companion's small see-through window (desktop/companionwin.mjs), once the app is ready. @type {ReturnType<typeof installCompanion> | null} */
 let companion = null;
-/** Kriya Universe's full-screen window (desktop/universewin.mjs), once the app is ready. @type {ReturnType<typeof installUniverse> | null} */
+/** The OS view's full-screen window (desktop/universewin.mjs), once the app is ready. @type {ReturnType<typeof installUniverse> | null} */
 let universe = null;
 
 function showMain(hash = '') {
   if (!mainWindow) return;
   companion?.mainShown(); // one or the other: Companion closes, its work goes on
-  universe?.hide(); // and the full screen of Kriya Universe makes way, its work goes on
+  universe?.hide(); // and the OS view's full screen makes way, its work goes on
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -102,7 +102,7 @@ app.on('second-instance', (_ev, _argv, _cwd, data) => {
 });
 // macOS: clicking the Dock icon (or opening the app again in Finder) brings the window back, or, if the app was
 // replaced meanwhile, the new version.
-// While Kriya Universe is on the screen, that window is the one to bring forward.
+// While the OS view is on the screen, that window is the one to bring forward.
 app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || (universe?.shown ? universe.open() : showMain())));
 
 // ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
@@ -836,10 +836,10 @@ app.whenReady().then(() => {
   }
   companion = installCompanion(
     { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
-    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog, onOpen: (open) => open && universe?.hide(), alsoHold: (who, on) => universe?.hold(who, on) },
+    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog, onOpen: (open) => (open && universe?.hide(), universe?.lend(open)), alsoHold: (who, on) => universe?.hold(who, on) },
   );
   universe = installUniverse(
-    { BrowserWindow, ipcMain, powerMonitor, screen, shell },
+    { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
     { windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), target: () => activeTarget, allowed: fromActivePanel, quitting: () => isQuitting, menuChanged: updateTrayMenu, log: slog },
   );
   createTray();

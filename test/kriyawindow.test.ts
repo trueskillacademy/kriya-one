@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+// @ts-expect-error a page's module, without types
+import * as R from '../web/universe/kriya/rules.js';
+
+// Kriya's window in the OS view, the rules without a page: where it stands, what it says, its buttons, what is read aloud.
+
+const area = { w: 1280, h: 720 };
+const size = { w: 314, h: 300 };
+
+test('the small window stands below an app’s title line, the icon in the dock’s band; both stay inside', () => {
+  assert.deepEqual(R.placeAt({ form: 'float', at: null, size, area, front: true }), { x: 944, y: 96 });
+  assert.deepEqual(R.placeAt({ form: 'float', at: null, size, area }), { x: 950, y: 48 });
+  assert.deepEqual(R.placeAt({ form: 'mini', at: null, size: { w: 60, h: 60 }, area }), { x: 1200, y: 644 });
+  assert.deepEqual(R.placeAt({ form: 'float', at: [2, 2], size, area }), { x: 960, y: 414 });
+  assert.deepEqual(R.placeAt({ form: 'float', at: [-1, -1], size, area }), { x: 6, y: 38 });
+  assert.equal(R.nearHome({ form: 'float', x: 930, y: 100, size, area }), true);
+  assert.equal(R.nearHome({ form: 'float', x: 400, y: 100, size, area }), false);
+});
+
+test('it steps aside for the cell the person is in, and never covers it when there is room', () => {
+  for (const [x, y] of [[1000, 150], [1190, 110], [950, 380], [1100, 250]]) {
+    const cell = { x, y, w: 90, h: 24 };
+    const p = R.placeAt({ form: 'float', at: null, size, area, cell, front: true });
+    assert.ok(p.x + size.w <= cell.x || p.x >= cell.x + cell.w || p.y + size.h <= cell.y || p.y >= cell.y + cell.h, JSON.stringify([cell, p]));
+  }
+  assert.deepEqual(R.placeAt({ form: 'float', at: null, size, area, cell: { x: 10, y: 300, w: 90, h: 24 }, front: true }), { x: 944, y: 96 });
+});
+
+const L = (o = {}) => ({ way: 'hold', muted: false, take: false, live: '', gotIt: false, mic: 'off', note: '', sending: 0, speaking: false, phone: false, ear: { title: 'E', heard: 'e' }, ...o });
+test('the states in words, for each way to talk', () => {
+  const v = (l: object, s: unknown = null, busy = false) => Object.values(R.voiceView(L(l), s, busy));
+  assert.deepEqual(v({}), ['ready', 'Ready', 'Hold Space and talk']);
+  assert.deepEqual(v({ way: 'press' }), ['ready', 'Ready', 'Press Space and talk']);
+  assert.deepEqual(v({ way: 'press', phone: true }), ['ready', 'Ready', 'Tap the round button and talk']);
+  assert.deepEqual(v({ take: true }), ['listening', 'Listening', 'Let go when you are done']);
+  assert.deepEqual(v({ take: true, live: 'add a row' }), ['listening', 'Listening', '“add a row”']);
+  assert.deepEqual(v({ way: 'hands', mic: 'listening' }), ['listening', 'Listening', 'Just talk']);
+  assert.deepEqual(v({ way: 'hands', muted: true }), ['muted', 'Muted', 'I cannot hear you']);
+  assert.deepEqual(v({ speaking: true, way: 'hands' }), ['speaking', 'Speaking', 'You can talk over me']);
+  assert.deepEqual(v({}, { phase: 'working', job: { title: 'Working in Sheets', parts: [{ s: 'working', t: 'Adding a total' }] } }), ['thinking', 'Working', 'Adding a total']);
+  assert.equal(v({ mic: 'refused' })[1], 'E', 'a microphone’s trouble in its own words');
+  assert.match(String(v({}, null, true)[2]), /busy with something else\. You can talk/);
+  assert.equal(v({ lost: true })[1], 'No connection');
+});
+
+const S = (o = {}) => ({ phase: 'done', waiting: [], undo: 'Add a row', redo: null, note: null, ask: null, job: { id: 'j', state: 'done', title: 'Done', steps: 1, sent: [{ app: 'sheet' }], goOn: false, here: true, via: 'voice', parts: [] }, ...o });
+test('what can be done with a request: Undo, Show me only when the change is somewhere else, Go on after a Stop', () => {
+  const acts = (s: object, front: string | null, seen = false) => R.below(S(s), front ? { id: front } : null, seen)?.acts.map((a: string[]) => a[0]) ?? null;
+  assert.deepEqual(acts({}, 'sheet'), ['undo']);
+  assert.deepEqual(acts({}, 'doc'), ['undo', 'show']);
+  assert.deepEqual(acts({}, 'doc', true), ['undo']);
+  assert.deepEqual(acts({ phase: 'stopped', job: { ...S().job, state: 'stopped', goOn: true } }, 'sheet'), ['undo', 'go-on']);
+  assert.equal(R.below(S({ undo: null }), { id: 'sheet' }), null);
+  const q = R.below(S({ phase: 'asking', ask: { id: 'a', question: 'Send it?', detail: '', recipients: ['priya@example.com'], voiceAllowed: true, warnings: ['w'], target: 'priya@example.com' } }), null);
+  assert.deepEqual([q.kind, q.sub, q.acts.map((a: string[]) => a[1]), q.warnings], ['ask', 'To priya@example.com.', ['Yes, send it', 'Not now'], ['w']]);
+});
+
+test('read aloud: only the answer to something said here; never room talk or a Classic reply', () => {
+  const m = { role: 'assistant', text: 'Done.', meta: {} };
+  assert.equal(R.readsAloud(m, S()), true);
+  assert.equal(R.readsAloud(m, S({ job: { ...S().job, via: 'typed' } })), false);
+  assert.equal(R.readsAloud(m, S({ job: { ...S().job, here: false } })), false);
+  assert.equal(R.readsAloud({ ...m, text: 'NO_REQUEST' }, S()), false);
+  assert.equal(R.readsAloud({ ...m, meta: { progress: true } }, S()), false);
+});
+
+test('the conversation: both sides, questions of others with their buttons, no inner steps; the small window has the last words', () => {
+  const chat = [
+    { id: '1', role: 'user', text: 'Hi' }, { id: '2', role: 'assistant', text: 'Hello.' }, { id: '3', role: 'activity', text: '', meta: { steps: [] } },
+    { id: '4', role: 'event', text: 'Publish?', meta: { kind: 'approval', approval: { id: 'a1', status: 'pending', title: 'Publish the page?' } } },
+    { id: '5', role: 'event', text: 'x', meta: { kind: 'approval', approval: { id: 'a2', status: 'pending', title: 'App', universe: true } } },
+    { id: '6', role: 'user', text: 'Add one' }, { id: '7', role: 'assistant', text: 'NO_REQUEST' }, { id: '8', role: 'assistant', text: 'Added.' },
+  ];
+  const rows = R.rows(chat, null);
+  assert.deepEqual(rows.map((r: any) => [r.id, r.who]), [['1', 'you'], ['2', 'kriya'], ['4', 'ask'], ['6', 'you'], ['8', 'kriya']]);
+  assert.deepEqual(R.lastTwo(rows).map((r: any) => r.id), ['6', '8']);
+});
+
+test('what it looks at, in words', () => {
+  assert.equal(R.looking(null), 'your desktop');
+  assert.equal(R.looking({ id: 'sheet', name: 'Sheets', title: 'Budget.xlsx' }), 'Sheets, Budget.xlsx');
+  assert.equal(R.pointing({ id: 'sheet', selection: { label: 'B4' } }, null), 'B4');
+  assert.equal(R.pointing({ id: 'sheet' }, { selection: { app: 'sheet', label: 'B5' } }), 'B5');
+  assert.equal(R.pointing({ id: 'doc' }, { selection: { app: 'sheet', label: 'B5' } }), '');
+});

@@ -526,7 +526,7 @@ export function permissionAllowed(permission, requestingUrl, target) {
 export function buildTrayTemplate({ mode = 'local', serverName = '', companion = false, universe = '', handlers = {} } = {}) {
   // COMPANION1: only while "Companion (Beta)" is on.
   const small = companion ? [{ label: 'Companion', click: handlers.companion }] : [];
-  // Kriya Universe: its visible name while it is switched on (the panel says it), '' while off.
+  // the OS view: its visible name while it is switched on (the panel says it), '' while off.
   if (universe) small.push({ label: universe, click: handlers.universe });
   if (mode === 'remote') {
     return [

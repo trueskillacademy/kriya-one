@@ -12,7 +12,7 @@ import { fakeMain, type MainTurn } from './universe-main.ts';
 // Kriya's session (universe-main.ts: real inbox, real turn events) and a fake page with two small apps.
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-universe-'));
-Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_GONE_MS: '150', UPA_TMUX_SOCKET: `upa-test-universe-${process.pid}` });
+Object.assign(process.env, { UPA_HOME: HOME, KRIYA_DIR: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_GONE_MS: '150', UPA_TMUX_SOCKET: `upa-test-universe-${process.pid}` });
 delete process.env.UPA_LAUNCHPAD_URL;
 const OWN = path.join(HOME, '.one');
 fs.mkdirSync(OWN, { recursive: true });

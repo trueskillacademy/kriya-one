@@ -1,4 +1,4 @@
-import { drain, formatInbox, inboxEvents, requeue, turnEvents } from '../server/inbox.ts';
+import os from 'node:os';
 import type { InboxItem } from '../server/store.ts';
 
 // A stand-in for the main Kriya's session and its loop (server/master.ts), for the OS view's tests: it takes the real
@@ -16,6 +16,9 @@ export type Verb = (name: string, args?: object) => Promise<any>;
 export type MainScript = (t: MainTurn, verb: Verb) => Promise<string>;
 
 export async function fakeMain(o: { script?: MainScript | null; steers?: boolean } = {}) {
+  // The server's modules read their data folder when they load: only after the test has named a temporary one.
+  if (!process.env.UPA_HOME?.startsWith(os.tmpdir())) throw new Error('Set UPA_HOME to a temporary folder first.');
+  const { drain, formatInbox, inboxEvents, requeue, turnEvents } = await import('../server/inbox.ts');
   const { store } = await import('../server/store.ts');
   const { callVerb } = await import('../server/verbs.ts');
   const verb: Verb = (n, a = {}) => callVerb(n, a, { session: 'master', role: 'master', workerId: null }, 'mcp') as Promise<any>;

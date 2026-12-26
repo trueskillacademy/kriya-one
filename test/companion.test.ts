@@ -834,6 +834,6 @@ test('three desktop steps sent at once run one after the other, in order', async
 
 test('only verbs that change nothing are offered as read-only (Claude Code runs those at the same time)', async () => {
   const { VERBS } = await import('../server/verbs.ts');
-  assert.deepEqual(Object.entries(VERBS).filter(([, v]) => (v as any).readOnly).map(([n]) => n).sort(), ['look', 'my_inbox', 'playbook_find', 'playbook_get', 'skill_list', 'task_get', 'task_list']);
+  assert.deepEqual(Object.entries(VERBS).filter(([, v]) => (v as any).readOnly).map(([n]) => n).sort(), ['app_look', 'my_inbox', 'playbook_find', 'playbook_get', 'skill_list', 'task_get', 'task_list']);
   assert.doesNotMatch(fs.readFileSync(path.resolve(import.meta.dirname, '../tools/desktop/mcp.mjs'), 'utf8'), /readOnlyHint/, 'steps on the screen stay one by one');
 });

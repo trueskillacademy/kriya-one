@@ -14,11 +14,11 @@ export type Script = MainScript;
 
 export async function fakeDesk(script: Script, port = 0) {
   const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-desk-'));
-  Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_TMUX_SOCKET: `upa-test-desk-${process.pid}` });
+  Object.assign(process.env, { UPA_HOME: HOME, KRIYA_DIR: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_TMUX_SOCKET: `upa-test-desk-${process.pid}` });
   delete process.env.UPA_LAUNCHPAD_URL;
   const OWN = path.join(HOME, '.one');
   fs.mkdirSync(OWN, { recursive: true });
-  const [{ store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
+  const [{ bus }, canvas, { store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/bus.ts'), import('../server/canvas.ts'), import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
   store.load();
   const kriya = await fakeMain({ script });
   universe.init(
@@ -48,6 +48,28 @@ export async function fakeDesk(script: Script, port = 0) {
         const page = panelAuth.panelPage(req, brand.renderUniverse(NAME, origin.meta({ offset: 0, url: null })));
         return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers }).end(page.html);
       }
+      // The stand-in desk page of Kriya's window (fixtures/kriya-stub.html), and the main panel's calls that window uses.
+      if (p === '/kriya-stub') {
+        const html = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'kriya-stub.html'), 'utf8');
+        const real = brand.renderUniverse(NAME, '');
+        const b = { favicon: real.match(/rel="icon" href="([^"]+)/)?.[1], tokens: real.match(/href="([^"]+)" id="tokens"/)![1]! };
+        const page = panelAuth.panelPage(req, html.replace('{{favicon}}', b.favicon ?? '').replace('{{tokensHref}}', b.tokens).replace('{{canvasMeta}}', origin.meta({ offset: 0, url: null })));
+        return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers }).end(page.html);
+      }
+      if (p === '/kriya-stub.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'kriya-stub.js')));
+      if (p === '/vendor/marked.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, '..', 'node_modules', 'marked', 'lib', 'marked.esm.js')));
+      if (p === '/api/state') return json(res, 200, { chat: store.chatMessages(), workers: store.state.workers, approvals: store.state.approvals.filter((a) => a.status === 'pending'), master: { status: kriya.now ? 'working' : 'idle' }, config: {} });
+      if (p === '/api/panel') return json(res, 200, { panel: panelAuth.fromPanel(req) });
+      if (p === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' }).write('retry: 200\n\n');
+        const send = (e: unknown) => void res.write(`data: ${JSON.stringify(e)}\n\n`);
+        bus.on('event', send);
+        return void req.on('close', () => bus.off('event', send));
+      }
+      if (p.startsWith('/api/approvals/') && panelAuth.fromPanel(req)) {
+        const b = await readJson(req);
+        return json(res, 200, canvas.decide(p.slice(15), b.decision, b.comment ?? null, !!b.voice, b.via));
+      }
       if (p === '/api/canvas-origin/token' && panelAuth.fromPanel(req)) {
         const b = await readJson(req);
         return json(res, 200, { token: origin.mint(origin.scopeOf(b.url)!, null, Date.now(), b.token) });
@@ -66,6 +88,7 @@ export async function fakeDesk(script: Script, port = 0) {
   server.on('upgrade', (q, s, h) => void universe.upgrade(q, s, h, who(q)));
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   return {
+    server, bus, canvas,
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
     play: (s: Script) => void (kriya.script = s),
     async close() {

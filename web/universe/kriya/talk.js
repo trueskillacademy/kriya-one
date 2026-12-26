@@ -191,12 +191,10 @@ function createTalk(desk) {
   }
   function end() {
     if (!ways.end()) note(L.phone ? 'Hold the button while you talk.' : 'Hold it while you talk.');
-    if (hiddenTalk) (hiddenTalk = false), void shell?.call('talk-done');
   }
   function cancel() {
     if (!L.take) return false;
     ways.cancel();
-    if (hiddenTalk) (hiddenTalk = false), void shell?.call('talk-done');
     return true;
   }
   function mute(on) {
@@ -264,21 +262,37 @@ function createTalk(desk) {
   });
 
   // ---- the desktop app around it
-  let hiddenTalk = false;
+  // The shortcut that works in every program, while this page is hidden: one sentence, press to start and press to end, in
+  // every way of talking. The main window is quiet meanwhile (desktop/universewin.mjs), so only one listens.
+  let outside = false;
+  function talkOutside() {
+    if (outside) return end();
+    outside = true;
+    if (L.muted) ear.set('muted', false);
+    ear.set('closing', false);
+    if (L.way === 'hands') ways.set('press');
+    if (!begin()) outsideDone();
+  }
+  /** Said, written down and handed over (or thrown away): as it was before. */
+  function outsideDone() {
+    outside = false;
+    ear.set('closing', true);
+    if (L.muted) ear.set('muted', true);
+    ways.set(L.way);
+    void shell.call('talk-done');
+  }
+  painters.add(() => outside && !L.take && !L.gotIt && setTimeout(() => outside && !L.take && !L.gotIt && outsideDone(), 0));
   shell?.onEvent((m) => {
-    if (m.type === 'talk') {
-      hiddenTalk = m.hidden === true;
-      toggle();
-      if (hiddenTalk && !L.take) (hiddenTalk = false), void shell.call('talk-done');
-    }
+    if (m.type === 'talk') m.hidden ? talkOutside() : toggle();
     if (m.type === 'hold') {
       L.hold = m.who ?? null;
       ear.set('hold', !!m.who);
-      if (m.who) ways.cancel();
+      if (m.who) ways.cancel(), void shell.call('mic-closed'); // the meeting or the dictation waits for this
       paint();
     }
     if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), paint();
     if (m.type === 'shown') {
+      if (outside) (outside = false), L.muted && ear.set('muted', true), ways.set(L.way);
       // Hidden: Classic's window listens now, never both.
       if (!m.on) ways.cancel();
       ear.set('closing', !m.on);
@@ -286,7 +300,19 @@ function createTalk(desk) {
       paint();
     }
   });
-  void (shell ? Promise.resolve() : oneListener()).then(() => ear.set('start', false));
+  void (async () => {
+    if (!shell) await oneListener(); // in the desktop app the shell keeps the windows apart
+    else {
+      const info = (await shell.call('info').catch(() => null)) ?? {};
+      L.soundSettings = !!info.soundSettings;
+      L.hold = info.hold ?? null;
+      L.away = info.away ?? null;
+      ear.set('hold', !!L.hold);
+      ear.set('away', !!L.away);
+    }
+    ear.set('start', false);
+    paint();
+  })();
 
   return {
     L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, mute, setWay, key, note, paint,

@@ -35,9 +35,9 @@ const companion = Object.freeze({
   on: (on) => ipcRenderer.invoke('kriya:companion-on', on === true),
   onOpen: (f) => void ipcRenderer.on('kriya:companion-open', (_e, open) => f(open === true)),
 });
-// Kriya Universe's window (desktop/universewin.mjs): the same, for the desk's page.
+// The OS view's window (desktop/universewin.mjs): the same, for the desk's page.
 const isUniverse = isHttp && location.pathname === '/universe' && (() => { try { return ipcRenderer.sendSync('kriya:universe-role') === true; } catch { return false; } })();
-const UNIVERSE_CALLS = ['info', 'back', 'left', 'close', 'mic-closed', 'sound-settings'];
+const UNIVERSE_CALLS = ['info', 'back', 'left', 'close', 'mic-closed', 'talk-done', 'sound-settings'];
 const universe = Object.freeze({
   open: () => ipcRenderer.invoke('kriya:universe-open'),
   on: (on, name) => ipcRenderer.invoke('kriya:universe-on', on === true, String(name ?? '')),
