@@ -26,12 +26,14 @@ export async function mount(el, host) {
   let mine = null; // the version left behind when the person went back to the first copy
   const view = new SheetView(el, host, {
     bold() {
+      if (host.readonly === true) return;
       const { s, ranges } = view.selection();
       const on = view.boldBtn.getAttribute('aria-pressed') !== 'true';
       view.session.applyStyle(s, ranges, { font: { bold: on } });
       view.selected();
     },
     sum() {
+      if (host.readonly === true) return;
       const { s, row, col } = view.at();
       const sheet = view.session.workbook.sheets[s];
       const num = (r) => typeof sheet.rows.get(r)?.get(col)?.value === 'number';

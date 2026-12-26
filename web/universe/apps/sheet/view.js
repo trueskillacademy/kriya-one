@@ -32,7 +32,8 @@ export class SheetView {
     this.firstBtn = button('Go back to the file as it was when you first opened it', 'First copy', () => on.first(), 'sheet-word');
     this.firstBtn.hidden = true;
     this.pdfBtn = button('Make a PDF, one page wide', 'PDF', () => on.pdf(), 'sheet-word');
-    this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum()), this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
+    this.sumBtn = button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum());
+    this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, this.sumBtn, this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
     this.copyBtn = button('Keep what you see as a new Excel file', 'Save a copy', () => on.copy(), 'sheet-word');
     this.copyBtn.hidden = true;
     this.saved.after(this.copyBtn);
@@ -53,6 +54,7 @@ export class SheetView {
     ctx.onRemoteSelectionsChange = (f) => (this.markListeners.add(f), () => this.markListeners.delete(f));
     this.theme(host.theme);
     this.box.append(ed);
+    if (host.readonly === true) this.viewOnly();
     // The grid draws in its own shadow, where sheet.css does not reach.
     const inside = new CSSStyleSheet();
     inside.replaceSync('.xg-obj.xg-chart { filter: var(--sheet-chart, none); border-radius: 8px; overflow: hidden; }');
@@ -69,6 +71,28 @@ export class SheetView {
       ed.focusGrid();
     });
     this.fx.addEventListener('blur', () => this.typeFx());
+  }
+
+  /** OS view: the person looks, selects, scrolls, zooms and copies; only Kriya's commands change the file. The editor's
+      own Viewing mode does most of it; the guard below takes what still reaches the grid (paste, cut, drop, keys that write). */
+  viewOnly() {
+    this.readonly = true;
+    this.el.classList.add('sheet-readonly');
+    this.ed.readOnly = true;
+    this.boldBtn.hidden = this.sumBtn.hidden = true;
+    this.fx.readOnly = true;
+    this.fx.setAttribute('aria-readonly', 'true');
+    this.fx.title = 'Ask Kriya to change it';
+    const no = (e) => (e.preventDefault(), e.stopImmediatePropagation());
+    const WRITES = /^(Delete|Backspace|Enter|F2|Tab)$/;
+    for (const t of ['paste', 'cut', 'drop', 'beforeinput', 'dragstart'])
+      this.box.addEventListener(t, (e) => { if (t !== 'dragstart' || !e.composedPath().some((n) => n === this.fx)) no(e); }, true);
+    this.box.addEventListener('keydown', (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      // Moving, selecting, copying and zooming stay; everything that would write is stopped before the grid sees it.
+      if (ctrl ? /^[xvzyd]$/i.test(e.key) || e.key === 'Enter' : (e.key.length === 1 && !e.altKey) || (WRITES.test(e.key) && e.key !== 'Tab')) no(e);
+    }, true);
+    this.box.addEventListener('dblclick', no, true); // a double click starts typing in a cell
   }
 
   get core() {
@@ -262,6 +286,7 @@ export class SheetView {
     return this.fx.value !== cellInputText(this.session.workbook, s, row, col);
   }
   typeFx() {
+    if (this.readonly) return void (this.fxAt = null);
     const at = this.fxAt;
     if (!at) return;
     const dirty = this.fxDirty();

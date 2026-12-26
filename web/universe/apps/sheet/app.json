@@ -1,7 +1,7 @@
 {
   "id": "sheet",
-  "name": "Sheet",
-  "icon": "sheet",
+  "name": "Sheets",
+  "icon": "sheets",
   "order": 10,
   "status": "ready",
   "module": "app.js",
