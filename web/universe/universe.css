@@ -117,17 +117,17 @@
 .disc.large { width: 88px; height: 88px; }
 
 /* windows: one in front, the others stay open behind it. universe.js gives each its rectangle (winrect.js), but on a phone. Kriya at work there: a frame around it */
-.win { --dock: 0px; position: absolute; display: flex; flex-direction: column; border-radius: 14px; background: var(--ts-surface); box-shadow: 0 24px 60px rgb(6 10 34 / .42), 0 0 0 1px var(--edge); overflow: hidden; pointer-events: auto; }
+.win { --dock: 0px; position: absolute; display: flex; flex-direction: column; border-radius: 14px; background: var(--ts-surface); box-shadow: 0 24px 60px rgb(6 10 34 / .42), 0 0 0 1px var(--edge); pointer-events: auto; }
 /* It changes its place at once: with less motion wished for, every change would else be a transition of one frame, and its
    old place would be measured. The way in and out is universe.js swap(). */
 .win { transition: none !important; }
 .win.off { visibility: hidden; }
-.win-top { container: win-top / inline-size; display: flex; flex: none; align-items: center; gap: 9px; height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface-raised); }
+.win-top { container: win-top / inline-size; display: flex; flex: none; align-items: center; gap: 9px; height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ts-border); border-radius: 14px 14px 0 0; background: var(--ts-surface-raised); }
 .win-top .app-ic { width: 24px; height: 24px; }
 .win-name { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-only { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 8px; background: var(--ts-surface-sunken); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .view-only svg { width: 14px; height: 14px; }
-.win-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.win-body { position: relative; flex: 1; min-height: 0; border-radius: 0 0 14px 14px; overflow: hidden; }
 .win-body > iframe { display: block; width: 100%; height: 100%; border: 0; }
 .busy-tag { display: none; flex: none; padding: 1px 8px; border-radius: 99px; background: var(--ts-accent); color: var(--ts-on-accent); font-size: 12px; font-weight: 600; }
 .win.busy .busy-tag { display: block; }
@@ -137,6 +137,25 @@
 }
 .win.busy::after { content: ""; position: absolute; inset: 0; z-index: 5; border: 2px solid var(--mark); border-radius: inherit; pointer-events: none; }
 .win .msg:not(.oset *) { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
+
+/* where a window is taken to change its size: just outside its edge, so on no button and no scroll bar of the app */
+.rs { --take: 8px; position: absolute; padding: 0; border: 0; background: none; touch-action: none; }
+@media (pointer: coarse) { .rs { --take: 18px; } }
+.rs-n, .rs-s { left: 12px; right: 12px; height: var(--take); cursor: ns-resize; }
+.rs-e, .rs-w { top: 12px; bottom: 12px; width: var(--take); cursor: ew-resize; }
+.rs-n { bottom: 100%; } .rs-s { top: 100%; } .rs-e { left: 100%; } .rs-w { right: 100%; }
+.rs:is(.rs-ne, .rs-nw, .rs-se, .rs-sw) { width: calc(var(--take) + 12px); height: calc(var(--take) + 12px); clip-path: polygon(0 0, 100% 0, 100% 100%, 12px 100%, 12px calc(var(--take) + 8px), 4px var(--take), 0 var(--take)); }
+.rs-ne { left: calc(100% - 12px); bottom: calc(100% - 12px); cursor: nesw-resize; }
+.rs-nw { right: calc(100% - 12px); bottom: calc(100% - 12px); rotate: -90deg; cursor: nwse-resize; }
+.rs-sw { right: calc(100% - 12px); top: calc(100% - 12px); rotate: 180deg; cursor: nesw-resize; }
+.rs-se { left: calc(100% - 12px); top: calc(100% - 12px); rotate: 90deg; cursor: nwse-resize; }
+/* the one that is seen: a curve around the lower right corner */
+.rs-se::after { content: ""; position: absolute; box-sizing: border-box; left: -2px; bottom: -2px; width: 20px; height: 20px; border: solid #fff; border-width: 3px 3px 0 0; border-radius: 0 20px 0 0; opacity: .85; filter: drop-shadow(0 0 1.5px rgb(6 10 34 / .9)); }
+.rs-se:is(:hover, :focus-visible)::after, .pulled .rs-se::after { border-color: var(--ts-accent); opacity: 1; }
+.rs-se:focus-visible { outline: none; }
+.rs-se:focus-visible::after { border-width: 5px 5px 0 0; border-color: var(--ts-accent); }
+.pull-shield { position: fixed; inset: 0; z-index: 3000; outline: none; touch-action: none; }
+.pulling iframe { pointer-events: none !important; }
 
 /* the bar of apps */
 .dock { position: absolute; z-index: 950; left: calc(50% + var(--kriya-left, 0px) / 2 - var(--kriya-right, 0px) / 2); bottom: 10px; translate: -50% 0; max-width: calc(100% - 12px); padding: 8px 10px 9px; border: 1px solid var(--rim); border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--drop); }

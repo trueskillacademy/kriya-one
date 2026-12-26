@@ -34,7 +34,7 @@ test('an answer nobody asked for is refused, and the view stays Classic while th
 });
 
 test('a layout: what a page may keep, and nothing else', () => {
-  const was = osDesk.cleanLayout({}, { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {} });
+  const was = osDesk.cleanLayout({}, { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {}, wins: {} });
   const l = osDesk.cleanLayout({
     scene: '../x', quiet: 1, icons: { sheet: [10.4, -5], 'tool:hum': [99_999, 3], '<b>': [1, 1], bad: 'x' },
     widgets: [{ id: 'clock', size: 'S', at: [3, 0] }, { id: 'clock', size: 'M' }, { id: 'nope' }, { id: 'usage', size: 'huge', at: ['a', 2] }],
@@ -49,6 +49,11 @@ test('a layout: what a page may keep, and nothing else', () => {
   assert.deepEqual(f.fill, { files: true, 'tool:calc': false }, 'which windows fill the area: true or false, nothing else');
   assert.deepEqual(osDesk.cleanLayout({ fill: [true] }, f).fill, f.fill, 'what is no list of apps changes nothing');
   assert.deepEqual(osDesk.cleanLayout({ fill: {} }, f).fill, {});
+  const w = osDesk.cleanLayout({ wins: {
+    files: { width: 700, height: 500, of: '1040x660', cx: 0.5, cy: 0.25, more: 1 }, sheet: { cx: 0.1, cy: 1 }, 'tool:none': { width: 300, height: 300, of: '' },
+    a: { width: 279, height: 500, of: '' }, b: { width: 300, height: 300 }, c: { cx: 2, cy: 0 }, d: [1], e: { width: 300.5, height: 300, of: '' }, '<b>': { cx: 0, cy: 0 },
+  } }, f).wins;
+  assert.deepEqual(w, { files: { width: 700, height: 500, of: '1040x660', cx: 0.5, cy: 0.25 }, sheet: { cx: 0.1, cy: 1 }, 'tool:none': { width: 300, height: 300, of: '' } });
 });
 
 test('temperatures: the warmest sensor that says something believable; no sensors, no number', () => {

@@ -8,7 +8,7 @@ import { loadApps, parseApp } from '../server/universeapps.ts';
 // How large an app's window is in the OS view and where it stands: what a manifest may say (server/oswindow.ts), and the one
 // place that makes a rectangle of it (web/universe/winrect.js).
 
-const { MEDIUM, TITLE, winRect } = await import('../web/universe/winrect.js' as any);
+const { isSized, keepRect, MEDIUM, pulled, TITLE, winRect } = await import('../web/universe/winrect.js' as any);
 const { asideFor, touches } = await import('../web/universe/universelib.js' as any);
 const calc = { window: { width: 360, height: 560 } };
 const sheet = { window: { width: 1160, height: 720, fill: true } };
@@ -86,4 +86,50 @@ test('a first guess for a new app, from its description', () => {
   assert.deepEqual(suggestWindow('A packing list that checks itself'), { width: 480, height: 680 });
   assert.equal(suggestWindow('A dashboard of all my orders').width, 1080);
   for (const w of ['', 'Something else', 'timer', 'notes']) assert.ok(windowOf(suggestWindow(w)), w);
+});
+
+const HER = { x: 1104, y: 62, w: 314, h: 460 };
+test('a pull at any edge: the opposite one stays, not under the smallest, not out of the area, up to Kriya’s small window', () => {
+  const from = winRect(calc, undefined, AREA);
+  const all = (r: any) => [r.x, r.y, r.x + r.w, r.y + r.h];
+  const [l, t, R, b] = all(from);
+  assert.deepEqual(all(pulled(from, 'e', 40, 99, AREA)), [l, t, R + 40, b]);
+  assert.deepEqual(all(pulled(from, 'w', -40, 99, AREA)), [l - 40, t, R, b]);
+  assert.deepEqual(all(pulled(from, 's', 99, 40, AREA)), [l, t, R, b + 40]);
+  assert.deepEqual(all(pulled(from, 'n', 99, -40, AREA)), [l, t - 40, R, b]);
+  assert.deepEqual(all(pulled(from, 'se', 30, 40, AREA)), [l, t, R + 30, b + 40]);
+  assert.deepEqual(all(pulled(from, 'nw', -30, -40, AREA)), [l - 30, t - 40, R, b]);
+  for (const how of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) for (const d of [-5000, 5000]) for (const e of [-5000, 5000]) for (const her of [null, HER]) {
+    const r = pulled(from, how, d, e, AREA, her);
+    assert.ok(inside(r, AREA) && r.w >= 280 && r.h >= 200 + TITLE, JSON.stringify([how, d, e, r]));
+    if (her) assert.ok(r.x + r.w <= her.x - 12 || r.x >= her.x + her.w || r.y >= her.y + her.h, JSON.stringify([how, d, e, r]));
+  }
+});
+
+test('what is kept puts the window back exactly there, also after the screen was smaller; the app’s own size says when it is old', () => {
+  for (const area of [AREA, { w: 1920, h: 958 }, { w: 901, h: 577 }]) for (const how of ['n', 's', 'e', 'w', 'se', 'nw']) for (const d of [-60, -7, 33]) {
+    const was = winRect(calc, undefined, area);
+    const r = pulled(was, how, d, d, area);
+    const kept = keepRect(r, area, calc, null, was);
+    const now = winRect(calc, undefined, area, null, kept);
+    assert.deepEqual([now.x, now.y, now.w, now.h], [r.x, r.y, r.w, r.h], JSON.stringify([area, how, d, kept]));
+  }
+  const kept = { width: 1100, height: 700, of: '360x560', cx: 0.5, cy: 0.5 };
+  const small = { w: 700, h: 500 };
+  assert.ok(inside(winRect(calc, undefined, small, null, kept), small));
+  const shown = winRect(calc, undefined, { w: 900, h: 760 }, null, kept);
+  assert.equal(shown.w, 880);
+  assert.deepEqual([keepRect({ ...shown, h: 600 }, { w: 900, h: 760 }, calc, kept, shown).width], [1100], 'only its height was pulled: the width it had no room for is kept');
+  assert.equal(isSized(calc, kept), true);
+  const newer = { window: { width: 420, height: 500 } };
+  assert.equal(isSized(newer, kept), false, 'the app got another size since');
+  assert.equal(winRect(newer, undefined, AREA, null, kept).w, 420);
+});
+
+test('put by hand it stays where it is; only its buttons are never under Kriya’s small window', () => {
+  const at = (cx: number, cy: number, width = 500, height = 400) => winRect(calc, undefined, AREA, HER, { width, height, of: '360x560', cx, cy });
+  assert.deepEqual([at(0.3, 0.5).x, at(0.3, 0.5).w], [186, 500]);
+  const r = at(0.8, 0.3);
+  assert.ok(r.x + r.w <= HER.x || r.y >= HER.y + HER.h || r.y + TITLE <= HER.y || r.x + r.w - 190 >= HER.x + HER.w, JSON.stringify(r));
+  assert.ok(inside(r, AREA));
 });

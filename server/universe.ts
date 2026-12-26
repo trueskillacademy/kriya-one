@@ -553,6 +553,10 @@ function done(j: Job, app: App, label: string, o: any) {
   return { rev: o.rev, ...(o.ids ? { ids: o.ids } : {}), ...(o.check ? { from_the_file: { check: o.check } } : {}), ...news(app.id) };
 }
 
+/** The apps that have a window of their own, with the size each says (osdesk.ts). */
+export const sizedApps = () => apps.filter((x) => x.status !== 'coming' && !x.hidden).map((x) => ({ id: x.id, name: x.name, window: x.window }));
+export const tellPage = (m: { type: string; [k: string]: unknown }) => void (bridge.open && bridge.tell(m));
+
 export function appShow(a: { app: string; tab?: string }, workerId: string | null) {
   if (workerId) throw new UniverseError(403, 'refused', 'Only Kriya may do that.');
   if (!f.on) throw new UniverseError(404, 'off', `${NAME} is off.`);

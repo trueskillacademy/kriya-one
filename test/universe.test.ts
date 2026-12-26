@@ -133,7 +133,7 @@ const desk = async (...open: string[]) => {
 };
 const master = { session: 'master', role: 'master' as const, workerId: null };
 const names = (c: any) => verbsFor(c.role, c).map(([k]) => k);
-const APP = ['app_open', 'app_look', 'app_do', 'app_show'];
+const APP = ['app_open', 'app_look', 'app_do', 'app_show', 'app_window'];
 const add = (v: string, label = `Adding ${v}`, o: object = {}) => K.verb('app_do', { app: 'cards', rev: 1, label, commands: [{ add: v }], ...o });
 const items = (p: Page, a: string) => (p.data[a]?.items ?? []).map((x) => x.v);
 const turnAt = async (i = 0): Promise<MainTurn> => (await until(() => K.turns[i], `turn ${i}`), K.turns[i]!);
@@ -181,7 +181,7 @@ test('signed out, or not the panel’s own page: refused everywhere, the socket 
   assert.deepEqual([(await say('x')).code, await sock()], ['off', '404']);
 });
 
-test('off: Kriya has none of the calls, no new field, and they are refused; on: four; the session hears of the change', async () => {
+test('off: Kriya has none of the calls, no new field, and they are refused; on: five; the session hears of the change', async () => {
   assert.deepEqual(names(master).filter((x) => x.startsWith('app_') && x !== 'app_wizard').sort(), [...APP].sort());
   assert.ok('app' in inputOf(VERBS.spawn_worker!));
   const n0 = K.callsChanged;

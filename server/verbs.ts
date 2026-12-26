@@ -4,6 +4,7 @@ import { AUTOMATION_VERBS } from './automationverbs.ts';
 import { PackError } from './coachpacks.ts';
 import { COACH_VERBS } from './coachverbs.ts';
 import * as companion from './companion.ts';
+import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
 import { UniverseError } from './universebridge.ts';
 import { MAIL_VERBS } from './mailbox.ts';
@@ -1147,6 +1148,13 @@ export const VERBS: Record<string, Verb> = {
     enabled: universe.isOn,
     alwaysLoad: true,
     run: (a, c) => universe.appShow(a, c.workerId),
+  },
+  app_window: {
+    description: 'OS view: the size of an app’s window, for a built-in app or an installed tool. With width and height (px of the app’s page), fill or own it is set, as if the person had dragged it, and kept; with only `app` it is told. To change what a tool you make opens at for everyone, edit "window" in its manifest.',
+    input: { app: z.string().max(80).describe('Id, tool slug or name'), width: z.number().int().optional(), height: z.number().int().optional(), fill: z.boolean().optional().describe('Fill the desktop, or not'), own: z.boolean().optional().describe('Back to the app’s own size') },
+    roles: masterOnly,
+    enabled: universe.isOn,
+    run: (a) => osDesk.setWindow(a),
   },
 };
 

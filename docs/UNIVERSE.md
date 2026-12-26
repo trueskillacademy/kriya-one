@@ -105,7 +105,7 @@ Events (`host.emit`). They never interrupt a worker; they come with its next ans
 
 The desk draws around the app: the top line (app, file name, Undo), the orange frame while Kriya works, the dock. The app draws no title bar.
 
-**Its window.** `web/universe/winrect.js` alone decides where a window stands: at the app's size, centred in the area that Kriya's fixed window and the dock leave; smaller when the area is smaller; or over the whole area. Where Kriya's small window would lie on it, it stands beside her window, up to a fifth narrower; with too little room for that it keeps to the top, so that its title bar stays free. The title bar's button changes between the two, and the choice is kept per app by the server (`fill` in `.one/osdesk.json`). On a phone an app is always the whole screen. So an app must look right at its own size and when it fills a large screen: follow the frame's width (`@media` in a frame does), and in a panel use container queries, never `@media` on the width, which is the whole screen's there.
+**Its window.** `web/universe/winrect.js` alone decides where a window stands: at the app's size, centred in the area that Kriya's fixed window and the dock leave; smaller when the area is smaller; or over the whole area. Where Kriya's small window would lie on it, it stands beside her window, up to a fifth narrower; with too little room for that it keeps to the top, so that its title bar stays free. The title bar's button changes between the two, and the choice is kept per app by the server (`fill` in `.one/osdesk.json`). The person changes the size at the window's edges and corners (`windowhands.js`), or with the arrow keys on its lower right corner; Kriya with `app_window`. Both write one record per app (`wins` there: `width`, `height`, the middle as parts of the desktop, and `of`, the app's own size it was given instead of), so whoever was last is right; once the app itself says another size, that is the newer one. A pull never loads the app again. On a phone an app is always the whole screen. So an app must look right at its own size and when it fills a large screen: follow the frame's width (`@media` in a frame does), and in a panel use container queries, never `@media` on the width, which is the whole screen's there.
 
 ## 6. Files
 
@@ -127,7 +127,7 @@ They become `POST /api/universe/files/<read|write|create|first>?app=<id>&path=â€
 
 ## 7. The agents' side
 
-The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
+The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`; `app_window` tells and sets the size of an app's window. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
 
 ## 8. Trying an app without the desk
 

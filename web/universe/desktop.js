@@ -30,6 +30,11 @@ export function makeDesktop(desk, el, page) {
     clearTimeout(saveT);
     saveT = setTimeout(send, 250);
   }
+  /** The server told something newer than what is kept here. */
+  const heard = (patch) => {
+    Object.assign(kept, patch);
+    for (const k of Object.keys(patch)) delete unsaved[k];
+  };
   async function send() {
     const body = unsaved;
     unsaved = {};
@@ -337,7 +342,7 @@ export function makeDesktop(desk, el, page) {
   }).observe(el.stage);
 
   return {
-    layout, focus, menuFor, deskItems, save, setScene,
+    layout, focus, menuFor, deskItems, save, heard, setScene,
     get scene() {
       return kept.scene;
     },

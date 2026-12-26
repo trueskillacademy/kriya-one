@@ -8,7 +8,7 @@ import { paths } from './config.ts';
 import { hostPanelView } from './hostworkers.ts';
 import { masterView } from './master.ts';
 import type { Route } from './os.ts';
-import { windowOf } from './oswindow.ts';
+import { type Kept, keptOf, WINDOW_LIMITS, windowOf } from './oswindow.ts';
 import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import * as universe from './universe.ts';
@@ -47,6 +47,8 @@ export interface Layout {
   talk: string | null;
   /** App → its window fills the area (true) or has its own size (false): only where the person chose otherwise than the app. */
   fill: Record<string, boolean>;
+  /** App → the size and place its window was given, by hand or by Kriya. */
+  wins: Record<string, Kept>;
 }
 const FORMS = ['left', 'right', 'float', 'mini'];
 const TALKS = ['hands', 'hold', 'press'];
@@ -59,7 +61,7 @@ interface Saved {
 type Io = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 
 const FILE = 'osdesk.json';
-const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {} } });
+const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {}, wins: {} } });
 let io: Io | null = null;
 let f = blank();
 const save = () => io?.write(FILE, f);
@@ -117,6 +119,9 @@ export function cleanLayout(p: any, was: Layout): Layout {
   if (p?.fill && typeof p.fill === 'object' && !Array.isArray(p.fill)) {
     out.fill = Object.fromEntries(Object.entries(p.fill).filter((x): x is [string, boolean] => /^[\w:.-]{1,80}$/.test(x[0]) && typeof x[1] === 'boolean').slice(0, 300));
   }
+  if (p?.wins && typeof p.wins === 'object' && !Array.isArray(p.wins)) {
+    out.wins = Object.fromEntries(Object.entries(p.wins).filter(([k]) => /^[\w:.-]{1,80}$/.test(k)).map(([k, v]) => [k, keptOf(v)] as const).filter((x): x is [string, Kept] => !!x[1]).slice(0, 300));
+  }
   if (p?.widgets === null) out.widgets = null;
   else if (Array.isArray(p?.widgets)) {
     const seen = new Set<string>();
@@ -134,6 +139,36 @@ export function cleanLayout(p: any, was: Layout): Layout {
 export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '', window: windowOf(t.window) }));
 
 export const state = () => ({ view: view(), layout: f.layout, tools: toolApps() });
+
+/** Kriya sets the size of an app's window: the same record the person makes by dragging, so whoever was last is right. */
+export function setWindow(a: { app: string; width?: number; height?: number; fill?: boolean; own?: boolean }) {
+  if (!universe.isOn()) throw new UniverseError(404, 'off', 'The OS view is off.');
+  const all = [...universe.sizedApps(), ...toolApps().map((t) => ({ id: `tool:${t.slug}`, name: t.name, window: t.window }))];
+  const low = (s: string) => s.trim().toLowerCase();
+  const app = all.find((x) => [x.id, x.id.replace(/^tool:/, ''), x.name].some((n) => low(n) === low(a.app)));
+  if (!app) throw new UniverseError(400, 'no_app', `There is no app “${a.app}”. There are: ${all.map((x) => x.id.replace(/^tool:/, '')).join(', ')}.`);
+  const says = app.window?.width ? `${app.window.width}x${app.window.height}` : '';
+  const own = { width: app.window?.width ?? 900, height: app.window?.height ?? 620 };
+  const was = f.layout.wins[app.id];
+  const now = was?.width && was.of === says ? { width: was.width, height: was.height! } : own;
+  const sized = a.width !== undefined || a.height !== undefined;
+  if (sized || a.own || a.fill !== undefined) {
+    const size = { width: a.width ?? now.width, height: a.height ?? now.height };
+    if (sized && !windowOf(size)) throw new UniverseError(400, 'bad_size', `Whole numbers: width ${WINDOW_LIMITS.width.join(' to ')}, height ${WINDOW_LIMITS.height.join(' to ')}.`);
+    const { [app.id]: _w, ...wins } = f.layout.wins;
+    const { [app.id]: _f, ...fill } = f.layout.fill;
+    const place = was?.cx !== undefined ? { cx: was.cx, cy: was.cy } : {};
+    if (sized) wins[app.id] = { ...place, ...size, of: says };
+    else if (a.fill !== undefined && was) wins[app.id] = was;
+    const fills = a.fill ?? (sized ? false : undefined);
+    if (fills !== undefined && fills !== (app.window?.fill === true)) fill[app.id] = fills;
+    f.layout = { ...f.layout, wins, fill };
+    save();
+    universe.tellPage({ type: 'windows', wins, fill });
+  }
+  const kept = f.layout.wins[app.id];
+  return { app: app.name, size: kept?.width && kept.of === says ? { width: kept.width, height: kept.height } : own, own_size: own, fills: f.layout.fill[app.id] ?? app.window?.fill === true };
+}
 
 // ---------------------------------------------------------------- what the widgets show
 

@@ -16,7 +16,8 @@ import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor } from './kriya/talk.js';
 import { clockText, dayText } from './widgets.js';
 import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
-import { winRect } from './winrect.js';
+import { addGrips } from './windowhands.js';
+import { isSized, keepRect, pulled, SMALLEST, TITLE, winRect } from './winrect.js';
 
 const $ = (id) => document.getElementById(id);
 const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
@@ -94,6 +95,7 @@ function connect() {
     else if (m.type === 'call') void called(m);
     else if (m.type === 'show') void openAt(m.app, undefined, m.tab, { stay: true });
     else if (m.type === 'moved') moved();
+    else if (m.type === 'windows') (kept = m.wins), (filled = m.fill), desktop?.heard({ wins: kept, fill: filled }), tellRoom(); // Kriya gave one another size
   };
   sock.onclose = (e) => {
     if (leaving || e.code === 4409) return;
@@ -128,6 +130,8 @@ let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
 let room = { left: 0, right: 0, bottom: 0, over: null }; // of an app's own area: a window ends above the bar of apps
 let filled = {}; // app → its window fills the area, or not: what the person chose with the button in the title bar (kept by the server)
+let kept = {}; // app → the size and place its window was given, by hand or by Kriya (winrect.js; kept by the server too)
+let pulling = null; // { id, rect } while a window is pulled: nothing else moves it then
 let away = null; // the app that Show desktop put away: once more brings it back
 const nameOf = (id) => apps.get(id)?.name ?? id;
 // What every part gets (desk.js).
@@ -144,6 +148,7 @@ const D = makeDesk({
 const { desk } = D;
 const first = await desk.api('/api/os/desk/state').catch(() => null); // what the server keeps of the desktop
 filled = first?.layout?.fill ?? {};
+kept = first?.layout?.wins ?? {};
 desk.osPrefs = makePrefs(desk, {
   kept: first?.layout ?? {},
   save: (patch) => desktop.save(patch),
@@ -170,13 +175,20 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
   for (const k of ['aside', 'home']) el.querySelector(`[data-win="${k}"]`).onclick = () => showDesktop(true);
   el.querySelector('[data-win="fill"]').onclick = () => fillWin(id);
+  el.querySelector('[data-win="own"]').setAttribute('aria-label', `${app.name}: back to its own size`);
+  el.querySelector('[data-win="own"]').onclick = () => {
+    ownWin(id);
+    el.querySelector('.rs-se').focus({ preventScroll: true }); // this button is gone now
+  };
   const shut = el.querySelector('[data-win="close"]');
   shut.setAttribute('aria-label', `Close ${app.name}`);
   shut.onclick = () => void closeWin(id);
-  w = { el, body: el.lastElementChild, app, on: false, file: '', redo: false, inst: '' };
+  const body = el.lastElementChild;
+  addGrips(el, { name: () => nameOf(id), hold: (how) => holdWin(id, how), by: (dw, dh) => growWin(id, dw, dh), own: () => ownWin(id) });
+  w = { el, body, app, on: false, file: '', redo: false, inst: '' };
   wins.set(id, w);
   $('wins').append(el);
   seeHer(true);
@@ -336,11 +348,14 @@ function tellView(always) {
 // ---------------------------------------------------------------- where a window stands (winrect.js decides)
 
 let her = null; // Kriya's small window, in px of #wins, as it was when the windows last made room for it
+let herNow = null; // and as it is, for a window that stands where somebody put it: that one goes back when hers is gone
+let resizedAt = 0;
 /** always: false when only her window moved: the app stays where it is then, unless it lies on the title bar's buttons now. */
 function seeHer(always) {
   const { over } = desk.room;
   const o = $('wins').getBoundingClientRect();
   const now = desk.kriya.form === 'float' && over ? { ...over, x: over.x - o.left, y: over.y - o.top } : null;
+  if (!$('kriya').classList.contains('drag')) herNow = now;
   if (always || !now || !her) return void (her = now);
   const w = front && wins.get(front)?.el;
   if (!w || $('kriya').classList.contains('drag')) return;
@@ -348,15 +363,17 @@ function seeHer(always) {
   if (touches(bar, { width: 150, height: 44 })) her = now;
 }
 /** null on a phone: there an app is the whole screen (phone.css). */
-const rectFor = (id) => (desk.phone ? null : winRect(apps.get(id) ?? wins.get(id)?.app, Object.hasOwn(filled, id) ? filled[id] : undefined, { w: $('wins').clientWidth, h: $('wins').clientHeight }, her));
+const rectFor = (id, k = kept[id], f = filled[id]) => (desk.phone ? null : winRect(apps.get(id) ?? wins.get(id)?.app, f, field(), k?.cx === undefined ? her : herNow, k));
+const field = () => ({ w: $('wins').clientWidth, h: $('wins').clientHeight });
 /** The app in front leaves some of the desktop to be seen, and used, around it. */
 const around = () => !!front && rectFor(front)?.whole === false;
 function place(id) {
   const { el } = wins.get(id);
-  const r = rectFor(id);
+  const r = pulling?.id === id && !desk.phone ? pulling.rect : rectFor(id);
   for (const [k, v] of [['left', r?.x], ['top', r?.y], ['width', r?.w], ['height', r?.h]]) el.style[k] = r ? `${v}px` : '';
   const b = el.querySelector('[data-win="fill"]');
   b.hidden = !r?.can; // the area is no larger than the window: there is nothing to choose
+  el.querySelector('[data-win="own"]').hidden = !r || r.fills || !isSized(apps.get(id), kept[id]);
   if (!r || b.dataset.fills === String(r.fills)) return;
   b.dataset.fills = String(r.fills);
   b.innerHTML = glyph(r.fills ? 'minimize' : 'maximize');
@@ -375,6 +392,67 @@ function fillWin(id) {
   filled = to === (apps.get(id).window?.fill === true) ? rest : { ...rest, [id]: to }; // as the app wants it: nothing to keep
   desktop.save({ fill: filled });
   tellRoom();
+}
+
+// ---------------------------------------------------------------- a window's size, by hand
+
+/** What the person chose for an app's window; k: null for the app's own size, and then whether it fills is the app's word too. */
+function keepWin(id, k) {
+  const { [id]: _, ...rest } = kept;
+  const { [id]: __, ...fill } = filled;
+  kept = k ? { ...rest, [id]: k } : rest;
+  filled = k && apps.get(id).window?.fill === true ? { ...fill, [id]: false } : fill;
+  desktop.save({ wins: kept, fill: filled });
+  tellRoom();
+}
+const sayWin = (text) => {
+  $('win-says').textContent = text;
+};
+const saySize = (id) => {
+  const b = restAt(wins.get(id));
+  if (b) sayWin(`${nameOf(id)}: ${Math.round(b.width)} wide, ${Math.round(b.height)} high`);
+};
+/** Pulled at an edge. A window that fills stops filling and goes with the pointer; its button brings it back. */
+function holdWin(id, how) {
+  let from = null;
+  let rec = null;
+  return {
+    start: () => ((from = rectFor(id)), (pulling = { id, rect: from }), wins.get(id).el.classList.add('pulled')),
+    to: (dx, dy) => {
+      if (!pulling || desk.phone) return;
+      const to = pulled(from, how, dx, dy, field(), herNow);
+      rec = ['x', 'y', 'w', 'h'].every((k) => to[k] === from[k]) ? null : keepRect(to, field(), apps.get(id), kept[id], from);
+      pulling.rect = rec ? rectFor(id, rec, false) : from; // as it will stand once it is let go
+      tellRoom();
+    },
+    end: (done) => {
+      pulling = null;
+      wins.get(id)?.el.classList.remove('pulled');
+      if (done && rec && wins.has(id)) keepWin(id, rec), saySize(id);
+      else tellRoom();
+    },
+  };
+}
+/** By the keys: both sides give, so that it also grows where one of them is at the edge already. */
+function growWin(id, dw, dh) {
+  const from = rectFor(id);
+  if (!from) return;
+  const app = apps.get(id);
+  const to = { ...from, w: Math.max(SMALLEST.width, from.w + dw), h: Math.max(SMALLEST.height + TITLE, from.h + dh) };
+  to.x -= (to.w - from.w) / 2;
+  to.y -= (to.h - from.h) / 2;
+  const area = field();
+  if (to.w <= area.w - 20 && to.h <= area.h - 8 && (to.w !== from.w || to.h !== from.h)) {
+    const rec = keepRect(to, area, app, kept[id], from);
+    if (kept[id]?.cx === undefined && !from.fills) delete rec.cx, delete rec.cy; // it was never put anywhere: it stays in the middle
+    if (Object.keys(rec).length) keepWin(id, rec);
+    else keepWin(id, null);
+  }
+  saySize(id);
+}
+function ownWin(id) {
+  keepWin(id, null);
+  saySize(id);
 }
 
 // ---------------------------------------------------------------- one app at a time
@@ -652,9 +730,9 @@ async function setUpDesktop() {
   kWin = mountKriya($('kriya'), desk);
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
-  if (!first) (filled = st.layout.fill ?? {}), arrange();
+  if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();
   for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
-  desk.on('room', () => tellRoom(false));
+  desk.on('room', () => tellRoom(performance.now() - resizedAt < 500 && !$('kriya').classList.contains('drag'))); // with the page's size hers moves too, a moment later
   addEventListener('pointerup', () => setTimeout(() => tellRoom(false))); // her window was let go: it told its place before
   if (S) D.news(S); // the state that came before it was there
   await desktop.begin(st);
@@ -723,7 +801,7 @@ $('focus').onclick = () => {
 const tick = () => text($('s-time'), `${dayText()}  ${clockText()}`);
 setInterval(tick, 1000);
 tick();
-new ResizeObserver(() => tellRoom()).observe($('wins')); // the page's size, or Kriya's window at a side
+new ResizeObserver(() => ((resizedAt = performance.now()), tellRoom())).observe($('wins')); // the page's size, or Kriya's window at a side
 addEventListener('ts-themechange', () => {
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});
 });

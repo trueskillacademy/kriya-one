@@ -20,6 +20,27 @@ export function windowOf(v: unknown): AppWindow | null {
   return { ...(size ? { width: o.width as number, height: o.height as number } : {}), ...(o.fill === true ? { fill: true as const } : {}) };
 }
 
+/** What is kept of an app's window once somebody gave it another size or place (web/universe/winrect.js). */
+export interface Kept {
+  width?: number;
+  height?: number;
+  /** The app's own size when that was done ("360x560"): once the app says another one, that one is newer. */
+  of?: string;
+  /** The window's middle, as parts of the desktop's width and height. */
+  cx?: number;
+  cy?: number;
+}
+const LARGEST = 10_000; // by hand a window may be as large as the screen
+export function keptOf(v: unknown): Kept | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const part = (x: unknown): x is number => typeof x === 'number' && x >= 0 && x <= 1;
+  const size = side(o.width, [WINDOW_LIMITS.width[0], LARGEST]) && side(o.height, [WINDOW_LIMITS.height[0], LARGEST]) && typeof o.of === 'string' && /^(\d{3,4}x\d{3,4})?$/.test(o.of);
+  const place = part(o.cx) && part(o.cy);
+  if (!size && !place) return null;
+  return { ...(size ? { width: o.width as number, height: o.height as number, of: o.of as string } : {}), ...(place ? { cx: o.cx as number, cy: o.cy as number } : {}) };
+}
+
 const KINDS: [RegExp, number, number][] = [
   [/\b(dashboards?|crm|calendars?|kanban|boards?|spreadsheets?|inventory|invoices?|reports?|charts?|editors?|planners?|gallery|galleries|maps?)\b/i, 1080, 700],
   [/\b(calculators?|timers?|stopwatch(?:es)?|clocks?|converters?|counters?|dice|metronomes?|pomodoro)\b/i, 360, 560],
