@@ -71,18 +71,18 @@ describe('NAT-UPD2 the macOS LaunchAgent carries KRIYA_DIR (a --data instance ke
     const run = (extra: Record<string, string>) => {
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: '/Users/x', ...extra };
       for (const k of ['KRIYA_APPLICATIONS', 'KRIYA_LAUNCH_AGENTS_DIR', 'TMUX_TMPDIR']) if (!(k in extra)) delete env[k];
-      const r = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'native-start.mjs'), '--name', 't2-own', '--port', '19820', '--data', '/tmp/t2-own', '--print-plist'], { encoding: 'utf8', env });
+      const r = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'native-start.mjs'), '--name', 't2-own', '--port', '19820', '--data', '/Users/x/t2-own', '--print-plist'], { encoding: 'utf8', env });
       assert.equal(r.status, 0, r.stderr);
       return r.stdout;
     };
-    const own = run({ KRIYA_APPLICATIONS: '/tmp/t2/Apps & more', KRIYA_LAUNCH_AGENTS_DIR: '/tmp/t2/LaunchAgents', TMUX_TMPDIR: '/tmp/t2/tmux' });
-    assert.match(own, /<key>KRIYA_APPLICATIONS<\/key>\n\s*<string>\/tmp\/t2\/Apps &amp; more<\/string>/);
-    assert.match(own, /<key>KRIYA_LAUNCH_AGENTS_DIR<\/key>\n\s*<string>\/tmp\/t2\/LaunchAgents<\/string>/);
-    assert.match(own, /<key>TMUX_TMPDIR<\/key>\n\s*<string>\/tmp\/t2\/tmux<\/string>/);
+    const own = run({ KRIYA_APPLICATIONS: '/Users/x/t2/Apps & more', KRIYA_LAUNCH_AGENTS_DIR: '/Users/x/t2/LaunchAgents', TMUX_TMPDIR: '/Users/x/t2/tmux' });
+    assert.match(own, /<key>KRIYA_APPLICATIONS<\/key>\n\s*<string>\/Users\/x\/t2\/Apps &amp; more<\/string>/);
+    assert.match(own, /<key>KRIYA_LAUNCH_AGENTS_DIR<\/key>\n\s*<string>\/Users\/x\/t2\/LaunchAgents<\/string>/);
+    assert.match(own, /<key>TMUX_TMPDIR<\/key>\n\s*<string>\/Users\/x\/t2\/tmux<\/string>/);
     const usual = run({});
     assert.doesNotMatch(usual, /KRIYA_APPLICATIONS|KRIYA_LAUNCH_AGENTS_DIR|TMUX_TMPDIR/);
     // A TMUX_TMPDIR of the user's shell alone changes nothing: the sessions that run now stay found.
-    assert.equal(run({ TMUX_TMPDIR: '/tmp/shell' }), usual);
+    assert.equal(run({ TMUX_TMPDIR: '/Users/x/shell' }), usual);
   });
 
   test('renderLaunchdPlist sets KRIYA_DIR to the instance’s data folder, as the systemd unit does', () => {

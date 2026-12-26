@@ -1,6 +1,6 @@
 ---
 name: 3d-studio
-description: "Designs physical things as parametric 3D models and shows each one on the canvas as an interactive page: turn, measure, cut open and explode the model, change its sizes with sliders, play with it under real physics, see estimated loads and weak spots, follow build steps with a shopping list and wiring, and download STL, STEP and 3MF files. Use when the user says \"design me a ...\", \"make a 3D model of ...\", \"I want to 3D print a ...\", asks for a bracket, stand, holder, enclosure, mechanism, gadget or small robot, wants an STL or STEP file of something new, or asks for a change to a design made with this skill (a \"Change request for ...\" message from the canvas). Not for weapons or weapon parts, and not for pictures, animations or game art."
+description: "Designs parts to print, cut or build as 3D models, with STL, STEP and 3MF files. Not for weapons."
 metadata:
   kriya-source: bundled
   kriya-updated: "2026-12-23T00:00:00.000Z"

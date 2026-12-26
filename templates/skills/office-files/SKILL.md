@@ -1,6 +1,6 @@
 ---
 name: office-files
-description: "Makes and changes Office files: PowerPoint presentations (.pptx), Word documents (.docx) and Excel sheets (.xlsx), checks each one before handing it over, and opens it in its app (Presentation, Document, Sheets). Use when the user asks for a deck, slides, a presentation, a report, a letter, a document, a Word file, a spreadsheet, an Excel file or a table to download, or asks to change such a file."
+description: "Makes, changes and checks Office files: slides (.pptx), reports and letters (.docx), Excel sheets (.xlsx)."
 when_to_use: "make me a presentation about our sales; turn these notes into slides; write a Word report; a letter as a .docx; make an Excel sheet of these numbers; change the title on slide 3 of this deck; fix the table in this document"
 metadata:
   kriya-source: bundled
