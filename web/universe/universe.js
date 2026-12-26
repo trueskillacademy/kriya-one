@@ -376,7 +376,10 @@ function show(id, { focus = true } = {}) {
 }
 /** desk.openApp: an app or a panel, at a file or a tab. stay: Kriya asked, so on a phone the tab stays as it is. */
 async function openAt(id, path, tab, { stay = false, last = false } = {}) {
-  if (id === 'tool') return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path, undefined, { stay }) : false; // each tool has a window of its own
+  if (id === 'tool') {
+    if (!apps.has(`tool:${tab}`)) await newTools(); // finished a moment ago: this page has not heard of it yet
+    return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path, undefined, { stay }) : false; // each tool has a window of its own
+  }
   const app = apps.get(id);
   if (!app || app.status === 'coming') return false;
   if (path && busy(id)) return desk.toast(`Kriya is working in ${app.name}. Stop the work first.`), false;
@@ -553,6 +556,7 @@ function setTools({ tools: now }) {
   drawDock();
   D.news();
 }
+const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
 /** The desktop's own state, and Kriya's window with it. */
 async function setUpDesktop() {
   const st = first ?? (await desk.api('/api/os/desk/state'));
@@ -611,7 +615,7 @@ desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons
   classic: () => back(),
   kriyaHome: () => desk.kriya.form === 'float',
   more: () => phoneItems(),
-  tools: () => void desk.api('/api/os/desk/state').then(setTools).catch(() => {}),
+  tools: () => void newTools(),
   waiting: (n) => ((waiting = n), drawDock()),
   changed: () => desk.osPrefs.changed(),
 });
