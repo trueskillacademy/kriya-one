@@ -80,3 +80,68 @@ export function whenText(ms) {
 
 /** A short status line that a screen reader reads. */
 export const statusLine = (cls = 'osp-note') => make('p', { className: cls, attrs: { role: 'status' } });
+
+const borrowed = new Map();
+/**
+ * Rules of Classic's stylesheet (web/style.css), taken as it is served instead of copied: those whose every selector
+ * names one of `classes` (so nothing for body, :root or bare elements comes along), scoped under `.osp`, and the
+ * animations they name. For parts of Classic the panels reuse: the term box, Transcript, Point & say.
+ */
+export function borrow(classes) {
+  const key = classes.join(',');
+  if (borrowed.has(key)) return borrowed.get(key);
+  const re = new RegExp(`\\.(${classes.map((c) => c.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])`);
+  const p = fetch('/ui/style.css', { cache: 'force-cache' }).then((r) => r.text()).then(async (text) => {
+    const all = new CSSStyleSheet();
+    await all.replace(text.replace(/@import[^;]+;/g, ''));
+    const rules = [...all.cssRules];
+    const kept = [];
+    for (const r of rules) {
+      if (!r.selectorText) continue;
+      const sels = r.selectorText.split(',').map((x) => x.trim());
+      if (!sels.every((x) => re.test(x))) continue;
+      kept.push(`${sels.map((x) => `.osp ${x}`).join(', ')} { ${r.style.cssText} }`);
+    }
+    const names = new Set(rules.filter((r) => r.selectorText && re.test(r.selectorText)).flatMap((r) => (r.style?.animationName || '').split(',').map((x) => x.trim())).filter(Boolean));
+    const frames = rules.filter((r) => r.type === CSSRule.KEYFRAMES_RULE && names.has(r.name)).map((r) => r.cssText);
+    const sheet = new CSSStyleSheet();
+    await sheet.replace([...frames, ...kept].join('\n'));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }).catch(() => {});
+  borrowed.set(key, p);
+  return p;
+}
+
+const scopedSheets = new Map();
+/**
+ * A whole stylesheet of another page (Settings' web/one/page.css and settings.css), served as it is, its rules moved
+ * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So the
+ * cards look as in Settings and nothing of that page reaches the desktop.
+ */
+export function scopedSheet(url, scope) {
+  const key = `${url} ${scope}`;
+  if (scopedSheets.has(key)) return scopedSheets.get(key);
+  const p = fetch(url, { cache: 'force-cache' }).then((r) => r.text()).then(async (text) => {
+    const sheet = new CSSStyleSheet();
+    await sheet.replace(text.replace(/@import[^;]+;/g, ''));
+    const one = (sel) => {
+      const s = sel.trim();
+      const m = s.match(/^((?::root|html)(?:\[[^\]]*\]|:not\([^)]*\)|:is\([^)]*\))*)(\s+body)?(.*)$/);
+      if (m) return m[3].trim() ? `${m[1]} ${scope} ${m[3].trim()}` : `${m[1]} ${scope}`;
+      const b = s.match(/^body((?:\[[^\]]*\]|[.:#][\w-]+(?:\([^)]*\))?)*)(.*)$/);
+      if (b) return `${scope}${b[1]}${b[2]}`;
+      return `${scope} ${s}`;
+    };
+    const walk = (rules) => {
+      for (const r of [...rules]) {
+        if (r instanceof CSSStyleRule) r.selectorText = r.selectorText.split(/,(?![^(]*\))/).map(one).join(', ');
+        else if (r.cssRules && !(r instanceof CSSKeyframesRule)) walk(r.cssRules);
+      }
+    };
+    walk(sheet.cssRules);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return sheet;
+  }).catch(() => null);
+  scopedSheets.set(key, p);
+  return p;
+}

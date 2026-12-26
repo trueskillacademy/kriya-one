@@ -41,7 +41,7 @@ describe('OS view panels', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   before(async () => {
     process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --import ${path.join(FIX, 'os-files-shim.mjs')}`.trim();
-    Object.assign(process.env, { HOME, UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED });
+    Object.assign(process.env, { HOME, UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, OS_TEST_TOOLS: path.join(FIX, 'os-tools') });
     k = await kriyaOne({ on: true });
   });
   after(async () => {
@@ -242,6 +242,166 @@ describe('OS view panels', () => {
     assert.equal(small, 0);
     await shot(m, 'files-phone-link');
     await m.close();
+  });
+
+  test('Whiteboard: canvas items as tabs, versions under each, Point & say on the newest; the phone: list, board, back', async () => {
+    const html = (t: string) => `<!doctype html><title>${t}</title><h1 id="h" style="margin:40px">${t}</h1>`;
+    const a = await k.agent('canvas_show', { title: 'Lamp plan', html: html('Plan one') });
+    assert.ok(!a.error, JSON.stringify(a));
+    await k.agent('canvas_show', { title: 'Mood', html: html('Mood one') });
+    await k.agent('canvas_show', { item_id: a.item_id, title: 'Lamp plan', html: html('Plan two'), note: 'bigger lamp' });
+    const p = await panel('whiteboard', { tab: 'Lamp plan' });
+    await p.locator('.tab[aria-selected="true"]', { hasText: 'Lamp plan' }).waitFor();
+    assert.equal(await p.locator('.tabbar:not(.versions) .tab').count(), 2);
+    const page = p.locator('.tab-body > iframe:not([hidden])').last().contentFrame(); // the newest frame (the one before goes once it loaded)
+    await page.locator('#h', { hasText: 'Plan two' }).waitFor();
+    assert.match((await p.locator('.tab-body > iframe').first().getAttribute('sandbox'))!, /allow-scripts/);
+    assert.match((await p.locator('.tab-body > iframe:not([hidden])').getAttribute('src'))!, /\/_c\/[\w-]{32}\/canvas\//);
+    assert.deepEqual(await p.locator('.ver').allTextContents(), ['Version 2, newest', 'Version 1']);
+    // Point & say on the newest version: pin something on the page.
+    const point = p.locator('.ps-toggle');
+    assert.equal(await point.isDisabled(), false);
+    await point.click();
+    await until(async () => (await point.getAttribute('aria-pressed')) === 'true', 'point mode on');
+    const box = (await p.locator('.tab-body > iframe:not([hidden])').boundingBox())!;
+    await p.mouse.click(box.x + 120, box.y + 60);
+    await p.locator('.ps-pin').first().waitFor();
+    await shot(p, 'whiteboard-point');
+    await point.click();
+    // An older version is only for this window, and nobody points at it.
+    await p.locator('.ver', { hasText: 'Version 1' }).click();
+    await page.locator('#h', { hasText: 'Plan one' }).waitFor();
+    assert.equal(await point.isDisabled(), true);
+    // Keyboard: arrows go through the tabs.
+    await p.locator('.tab[aria-selected="true"]').focus();
+    await p.keyboard.press('ArrowRight');
+    await p.locator('.tab[aria-selected="true"]', { hasText: 'Mood' }).waitFor();
+    await page.locator('#h', { hasText: 'Mood one' }).waitFor();
+    await shot(p, 'whiteboard');
+    await p.close();
+    const m = await panel('whiteboard', { phone: true });
+    await m.locator('.osp-list .osp-row', { hasText: 'Mood' }).waitFor();
+    await shot(m, 'whiteboard-phone-list');
+    await m.locator('.osp-list .osp-row', { hasText: 'Lamp plan' }).click();
+    await m.frameLocator('.tab-body > iframe:not([hidden])').locator('#h', { hasText: 'Plan two' }).waitFor();
+    await m.locator('.osp-back', { hasText: 'All boards' }).click();
+    await m.locator('.osp-list .osp-row', { hasText: 'Mood' }).waitFor();
+    await m.close();
+  });
+
+  test('AI Workforce: all workers left, the chosen one right; one starts and ends while watched; Stop asks first', async () => {
+    const p = await panel('workforce', { tab: 'Tax research' });
+    await p.locator('.w-row[aria-current]', { hasText: 'Tax research' }).waitFor();
+    assert.equal(await p.locator('.w-row').count(), 24);
+    await p.locator('.w-screen .term', { hasText: 'reading page' }).waitFor();
+    // It reports a step, then finishes, while it is on the screen.
+    await k.agent('progress', { text: 'Reading the tax pages' });
+    await p.locator('.w-steps li', { hasText: 'Reading the tax pages' }).waitFor();
+    await p.locator('.w-row[aria-current] small', { hasText: 'Reading the tax pages' }).waitFor();
+    await shot(p, 'workforce');
+    await k.agent('finish', { status: 'done', summary: 'Found the tax rules', verification: 'read them', outputs: [] });
+    await until(async () => /done/.test(await p.locator('.w-head .chip').innerText()), 'it shows done');
+    assert.equal(await p.locator('.w-head button', { hasText: /^Stop$/ }).count(), 0);
+    // Stop, as on today's Workers page: it asks first; "Keep it working" changes nothing.
+    await p.locator('.w-row', { hasText: 'Build the site' }).click();
+    await p.locator('.w-head h2', { hasText: 'Build the site' }).waitFor();
+    await p.locator('.w-head button', { hasText: /^Stop$/ }).click();
+    await p.locator('.w-head .ask', { hasText: 'Stop Build the site?' }).waitFor();
+    await p.locator('.w-head button', { hasText: 'Keep it working' }).click();
+    assert.equal(await p.locator('.w-head .ask').count(), 0);
+    // Nothing else to type or send here.
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.osp input, .osp textarea')].length), 0);
+    // Keyboard: Tab to the list, Enter picks.
+    await p.locator('.w-row').nth(3).focus();
+    const name = await p.evaluate(() => (document.activeElement as HTMLElement).querySelector('b')!.textContent);
+    await p.keyboard.press('Enter');
+    await p.locator('.w-head h2', { hasText: name! }).waitFor();
+    await p.close();
+    const m = await panel('workforce', { phone: true });
+    await m.locator('.w-row', { hasText: 'Build the site' }).click();
+    await m.locator('.w-head h2', { hasText: 'Build the site' }).waitFor();
+    assert.equal(await m.locator('.osp-list').isVisible(), false);
+    await shot(m, 'workforce-phone');
+    await m.locator('.osp-back', { hasText: 'All workers' }).click();
+    await m.locator('.osp-list').waitFor();
+    await m.close();
+  });
+
+  test('Settings: each page opens and draws its cards inside the OS view; a change saves; the OS view page', async () => {
+    const p = await panel('settings');
+    await p.locator('.osp-row[data-sec="assistant"]').waitFor();
+    await p.locator('.os-page', { hasText: 'OS view or Classic' }).waitFor();
+    await shot(p, 'settings-osview');
+    const secs = await p.locator('.osp-row[data-sec]').evaluateAll((b) => b.map((x) => (x as HTMLElement).dataset.sec!));
+    assert.ok(secs.length >= 8, secs.join());
+    for (const id of secs.filter((x) => x !== 'os-view')) {
+      await p.locator(`.osp-row[data-sec="${id}"]`).click();
+      await p.locator(`.set-cards [data-section="${id}"]`).first().waitFor();
+      assert.equal(await p.locator('.set-cards .msg.err', { hasText: 'could not be shown' }).count(), 0, id);
+    }
+    // A change saves through the card's own call, with this page's token.
+    await p.locator('.osp-row[data-sec="assistant"]').click();
+    await p.locator('.set-cards input[name="name"]').fill('Lamp Shop');
+    await p.locator('.set-cards [data-setting="brand"] button', { hasText: /^Save/ }).click();
+    await until(async () => (await p.evaluate(() => (window as any).__os.desk.api('/api/one/state'))).name === 'Lamp Shop', 'saved');
+    await shot(p, 'settings-assistant');
+    // Settings' styles stay inside: the desktop's body is not touched.
+    assert.equal(await p.evaluate(() => getComputedStyle(document.body).minHeight), '0px');
+    // A card that links somewhere in Settings goes there here, and the desk's address stays.
+    const at = await p.evaluate(() => location.pathname + location.hash);
+    await p.evaluate(() => (location.hash = '#settings/files/shares'));
+    await p.locator('.set-cards [data-setting="shares"]').waitFor();
+    assert.equal(await p.evaluate(() => location.pathname + location.hash), at);
+    await p.close();
+    // A framed Settings page still has no token and can't save.
+    const f = await panel('files');
+    await f.evaluate(() => document.body.append(Object.assign(document.createElement('iframe'), { src: '/setup', id: 'framed' })));
+    await until(async () => f.frames().some((x) => x.url().endsWith('/setup')), 'the framed page');
+    const framed = f.frames().find((x) => x.url().endsWith('/setup'))!;
+    await framed.waitForLoadState();
+    const r = await framed.evaluate(async () => {
+      const m = await import('/ui/one/core.js' as any);
+      const saved = await m.api('/api/one/brand', { name: 'Framed' }).then(() => 'saved', (e: any) => e.message);
+      return { can: m.canChange(), saved, meta: !!document.querySelector('meta[name="upa-panel"]') };
+    });
+    assert.deepEqual([r.can, r.meta], [false, false], JSON.stringify(r));
+    assert.notEqual(r.saved, 'saved');
+    assert.notEqual((await f.evaluate(() => (window as any).__os.desk.api('/api/one/state'))).name, 'Framed');
+    await f.close();
+    const m = await panel('settings', { phone: true });
+    await m.locator('.osp-list .osp-row[data-sec="voice"]').click();
+    await m.locator('.set-cards [data-section="voice"]').first().waitFor();
+    await shot(m, 'settings-phone');
+    await m.locator('.osp-back', { hasText: 'All settings' }).click();
+    await m.locator('.osp-list').waitFor();
+    await m.close();
+  });
+
+  test('tool: two tools’ apps by slug, in Kriya’s own frame, origin and sandbox', async () => {
+    for (const [slug, name] of [['hum-test', 'Hum Test'], ['lamp-test', 'Lamp Test']]) {
+      const p = await panel('tool', { tab: slug });
+      const fr = p.locator('.tool-frame');
+      await fr.waitFor();
+      assert.match((await fr.getAttribute('sandbox'))!, /allow-scripts/);
+      assert.match((await fr.getAttribute('src'))!, new RegExp(`/_c/[\\w-]{32}/tools/${slug}/app/`));
+      await p.frameLocator('.tool-frame').locator('#t', { hasText: name }).waitFor();
+      // Not this page's origin: it can't reach the desk.
+      const where = await p.frameLocator('.tool-frame').locator('#where').innerText();
+      assert.ok(!where.startsWith(k.base), where);
+      assert.equal(await p.evaluate(() => (window as any).__os.inst.title()), name);
+      if (slug === 'lamp-test') await shot(p, 'tool');
+      await p.close();
+    }
+    const p = await panel('tool', { tab: 'not-installed' });
+    await p.locator('.tool-none', { hasText: 'not installed' }).waitFor();
+    await p.close();
+  });
+
+  test('off: without the OS view’s dispatcher nothing of it answers', async () => {
+    // This branch adds no route of its own to Kriya: /api/os/* is the desk's server/os.ts (off = 404). The shim
+    // stands in for it in these tests; Kriya itself, asked past the shim (another path), knows no /api/os.
+    const r = await fetch(`${k.base}/api/os/desk/x`);
+    assert.ok(r.status === 404 || r.status === 401 || r.status === 403, String(r.status));
   });
 
   test('no page errors', () => assert.deepEqual(k.errors, []));

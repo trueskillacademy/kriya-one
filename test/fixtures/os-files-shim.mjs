@@ -2,7 +2,12 @@
 // browser tests reach server/osfiles.ts inside a whole Kriya One. Like the real dispatcher it answers only a request
 // that carries the panel's token (server/panelauth.ts) and comes from the panel's own origin; everything else goes on
 // to Kriya untouched. The modules are Kriya's own instances (the same URLs main.ts imports).
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+
+// OS_TEST_TOOLS: tools of the tests' own (test/fixtures/os-tools), copied into the user tools folder before Kriya starts.
+if (process.env.OS_TEST_TOOLS && process.env.UPA_HOME) fs.cpSync(process.env.OS_TEST_TOOLS, path.join(process.env.UPA_HOME, 'tools'), { recursive: true });
 
 const server = new URL('../../server/', import.meta.url);
 const make = http.createServer;
