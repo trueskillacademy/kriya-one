@@ -36,8 +36,8 @@ describe('where the screen goes', () => {
     assert.deepEqual(standAt({ at, size, desk, cell: { x: 100, y: 100, w: 64, h: 20 } }), { x: 944, y: 92 }, 'a cell elsewhere');
     const cell = { x: 1000, y: 200, w: 64, h: 20 };
     assert.deepEqual(standAt({ at, size, desk, cell }), { x: 664, y: 92 }, 'beside the cell');
-    assert.deepEqual(standAt({ at: { right: 5000, top: 5000 }, size, desk, cell: null }), { x: 0, y: 382 }, 'inside, above the bar');
-    assert.deepEqual(standAt({ at, size, desk: { w: 700, h: 400 }, cell: null }), { x: 364, y: 26 }, 'a smaller desk');
+    assert.deepEqual(standAt({ at: { right: 5000, top: 5000 }, size, desk, cell: null }), { x: 0, y: 368 }, 'inside, above the bar');
+    assert.deepEqual(standAt({ at, size, desk: { w: 700, h: 400 }, cell: null }), { x: 364, y: 12 }, 'a smaller desk');
     assert.equal(standAt({ at, size, desk: { w: 330, h: 380 }, cell: { x: 0, y: 0, w: 330, h: 300 } }).hides, true);
   });
   test('small: only a question opens it; work, results and the microphone are marked on the button', () => {

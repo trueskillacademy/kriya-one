@@ -35,7 +35,7 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
   const isSmall = () => p.locator('#mini').isVisible();
   const full = async (sel: string, what: string) => {
     const [a, v] = [await box(sel), p.viewportSize()!];
-    assert.deepEqual([a.x, a.width, Math.round(a.y + a.height)], [0, v.width, v.height], what);
+    assert.deepEqual([a.x, a.width, Math.round(a.y + a.height)], [10, v.width - 20, v.height - 88], what);
   };
   const shot = async (name: string) => {
     if (!process.env.UNIVERSE_SHOTS) return;
@@ -115,7 +115,7 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
     await drag('#drag', 3000, 3000);
     await until(async () => (await box('#float')).y > 300, 'dragged down');
     const w = await box('#float');
-    assert.ok(w.x + w.width <= 1280 && w.y + w.height <= 800 - 74 + 1, JSON.stringify(w));
+    assert.ok(w.x + w.width <= 1280 && w.y + w.height <= 800 - 88 + 1, JSON.stringify(w));
     await drag('#drag', 200, 300);
     await until(async () => Math.abs((await box('#float')).x - 180) < 4, 'dragged left').catch(async (e) => assert.fail(`${e.message} ${await p.evaluate(() => JSON.stringify([(window as any).ev, innerWidth]))}`));
     const open = await box('#float');

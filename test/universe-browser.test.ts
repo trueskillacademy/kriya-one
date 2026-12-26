@@ -153,7 +153,9 @@ describe('Kriya Universe’s page', () => {
     await p.keyboard.press('Control+Alt+KeyK');
     await p.waitForFunction(() => document.activeElement!.id === 'ask-in');
     await p.keyboard.press('Control+Alt+KeyH');
-    await p.waitForFunction(() => (document.activeElement as HTMLElement).dataset.id === 'test');
+    await p.waitForFunction(() => (document.activeElement as HTMLElement).dataset.id === 'test' && !document.querySelector('.dock .front')); // the desktop
+    await p.keyboard.press('Control+Alt+KeyH');
+    await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test'); // and back
     await tell('close this app');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
     await p.waitForFunction(() => !document.getElementById('win-test'));
@@ -251,7 +253,7 @@ describe('Kriya Universe’s page', () => {
     await p.click('.dock [data-id="test"]');
     await inside('test').locator('button').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    for (const s of ['#back', '#ask-in', '.dock [data-id="all"]', '#b-mute']) {
+    for (const s of ['#back', '#ask-in', '.dock [data-id="desk"]', '#b-mute']) {
       const b = (await p.locator(s).boundingBox())!;
       assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
     }
