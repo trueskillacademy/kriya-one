@@ -161,12 +161,15 @@ describe('OS view panels', () => {
     await p.locator('.f-it', { hasText: 'big' }).click();
     await p.locator('.f-it', { hasText: 'photo 0.txt' }).waitFor();
     await p.route('**/api/os/files/list**', async (r) => (await new Promise((x) => setTimeout(x, 900)), r.continue()));
+    const came = p.waitForResponse((r) => r.url().includes('/api/os/files/list')).then((r) => r.finished()).then(() => p.waitForTimeout(100));
     await p.locator('.crumb').first().click();
     await p.fill('.osp-find', 'photo 4999');
     await p.locator('.osp-quiet', { hasText: '1 found' }).waitFor();
-    await p.waitForTimeout(700);
+    await came; // the folder's answer, while the person is in the search field: the keyboard stays there
+    await p.keyboard.type('.txt');
+    assert.equal(await p.locator('.osp-find').inputValue(), 'photo 4999.txt');
     await p.keyboard.press('Escape');
-    await p.locator('.f-it', { hasText: 'Review.pptx' }).waitFor({ timeout: 2000 });
+    await p.locator('.f-it', { hasText: 'Review.pptx' }).waitFor();
     assert.equal(await p.locator('.f-it', { hasText: 'photo 0.txt' }).count(), 0);
     await p.close();
   });

@@ -115,6 +115,15 @@ describe('Settings in the OS view is Classic’s page', () => {
     await p.locator('#win-files .osp').first().waitFor();
     await p.click('#set');
     assert.equal(await name.inputValue(), 'Lamp Shop');
+    // With less motion, all of it is there with the window, not one level after the other.
+    const deep = await p.evaluate(async () => {
+      const see = () => getComputedStyle(document.querySelector('#win-settings [data-setting="brand"] input[name="name"]')!).visibility;
+      document.querySelector<HTMLElement>('#dock button[aria-label^="Files"]')!.click();
+      const off = see();
+      document.querySelector<HTMLElement>('#set')!.click();
+      return [off, see()];
+    });
+    assert.deepEqual(deep, ['hidden', 'visible']);
     await p.locator(`${W} [data-setting="brand"] button`, { hasText: /^Save/ }).click();
     await until(async () => (await p.evaluate(async () => (await (await fetch('/api/one/state')).json()).name)) === 'Lamp Shop', 'saved');
     await p.click(`${W} [data-win="close"]`);

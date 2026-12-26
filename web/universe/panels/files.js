@@ -122,7 +122,9 @@ export function mount(el, desk, opts = {}) {
     const sp = make('span', { className: 'sp' });
     const view = make('div', { className: 'osp-seg', attrs: { role: 'group', 'aria-label': 'Show as' } },
       ...[['tiles', 'Tiles', 'layout-grid'], ['list', 'List', 'list']].map(([v, t, i]) => make('button', { type: 'button', title: t, onclick: () => ((S.view = v), drawHead(), drawItems()), attrs: { 'aria-pressed': String(S.view === v), 'aria-label': t } }, ic(i))));
+    const typing = document.activeElement === findField; // moving it takes the keyboard from it
     head.replaceChildren(...kids, sp, findField, view);
+    if (typing) findField.focus();
     setTitle(place ? [place.name, ...S.dir].at(-1) : 'Files');
   }
 

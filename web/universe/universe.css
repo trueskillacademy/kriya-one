@@ -164,7 +164,9 @@
 }
 @keyframes turn { to { rotate: 1turn; } }
 @keyframes beat { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .home, .wg, .d-ico .app-ic, .wg-tools { transition: none !important; } }
+/* None at all: the brand tokens only shorten each to 0.01 ms, and then what is inherited (visibility, a width) reaches
+   an app's content one level per picture, seconds late in a deep page on a busy computer. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 
 /* the menu, a note, a dialog (desk.js) */
 .os-menu { position: absolute; z-index: 1200; min-width: 222px; padding: 6px; border-radius: 14px; background: var(--glass-2); box-shadow: var(--drop), 0 0 0 1px var(--edge), inset 0 0 0 1px var(--rim); }
