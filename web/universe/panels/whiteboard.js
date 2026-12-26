@@ -177,6 +177,7 @@ export function mount(el, on, opts = {}) {
     live = await watch((what, e) => {
       if (!live) return;
       if (what === 'canvas.state') return page.canvas.postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
+      if (what === 'app.data' || what === 'again') return page.canvas.dataChanged(what === 'again' ? { why: 'again' } : e);
       if (what === 'all' || what === 'canvas') take();
       else if (what === 'approval') page.render.invalidate('canvas');
       if (['all', 'approval', 'publish', 'tools'].includes(what)) void page.publish.refreshPublishApps();

@@ -79,8 +79,9 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
     /** As Kriya's own session: its token, read when it is needed. */
     master: async (verb: string, args: unknown) => (await fetch(`${base}/api/agent/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(home, 'state', 'state.json'), 'utf8')).sessions.master.token}`, 'content-type': 'application/json' }, body: JSON.stringify(args) })).json() as Promise<any>,
     /** Kriya goes down and comes up again with what it had kept. */
-    async restart() {
+    async restart(meanwhile?: () => void) {
       await killTracked(server);
+      meanwhile?.();
       await start();
     },
     async close() {

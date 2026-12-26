@@ -17,7 +17,7 @@ function connect() {
   let first = true;
   es = new EventSource('/api/events');
   es.onopen = () => {
-    if (!first) void load().catch(() => {}); // a break: what was missed
+    if (!first) void load().then(() => changed('again'), () => {}); // a break: what was missed
     first = false;
   };
   es.onmessage = (m) => {
@@ -26,7 +26,7 @@ function connect() {
     else if (e.type === 'workers') S.workers = e.workers;
     else if (e.type === 'host-workers') S.hostWorkers = { workers: e.workers };
     else if (e.type === 'approval') applyApproval(S.approvals, e.approval);
-    else if (!['canvas.state', 'publish', 'tools'].includes(e.type)) return;
+    else if (!['canvas.state', 'publish', 'tools', 'app.data'].includes(e.type)) return;
     changed(e.type, e);
   };
 }

@@ -2,6 +2,8 @@
 //
 //   UPA.onState((state, item) => render(state))   called on load and whenever the state changes
 //   UPA.setState({ device: 'mobile' })             merge into the item's state (the assistant can read it)
+//   UPA.onData(() => load())                       the app's data changed (the assistant, another window or device) or may
+//                                                  have (a lost connection is back): load it again and draw it in place
 //   UPA.send('Make the logo bigger', { data, image })   a message to the assistant from this page
 //   UPA.decide('approve' | 'changes', comment)     ask the user to decide the item's pending approval (the panel confirms)
 //   UPA.fileUrl('/abs/path.png')                   a URL the browser can load for a local file
@@ -31,7 +33,7 @@
   let token = tokenIn ? tokenIn[1] : null;
   /** This page's path without its token (/canvas/<id>/v1/index.html). */
   const pagePath = tokenIn ? location.pathname.slice(tokenIn[0].length) : location.pathname;
-  const itemId = q.get('item') || (pagePath.match(/^\/canvas\/([\w-]+)\//) || [])[1] || null;
+  let itemId = q.get('item') || (pagePath.match(/^\/canvas\/([\w-]+)\//) || [])[1] || null;
   const embedded = window.parent !== window;
 
   // ---- the canvas origin: root-relative URLs under the token ----
@@ -49,24 +51,84 @@
     return u;
   };
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = (input, init) => {
-    if (input instanceof Request) {
-      const u = withToken(input.url);
-      return nativeFetch(u === input.url ? input : new Request(u, input), init);
+  // ---- live data: what this page read from its server, so that a change is seen before anything is touched ----
+  const TEXT = /^(application\/([\w.+-]*\+)?json|text\/(plain|csv|html|xml))/i;
+  const reads = new Map(); // address → { n: how often asked, sum: of the last answer }
+  let follows = false; // it has a connection of its own to its server: it is told there
+  const sumOf = (t) => {
+    let a = 0x811c9dc5;
+    let b = 5381;
+    for (let i = 0; i < t.length; i++) (a = Math.imul(a ^ t.charCodeAt(i), 0x01000193)), (b = (Math.imul(b, 33) + t.charCodeAt(i)) | 0);
+    return `${t.length} ${a} ${b}`;
+  };
+  function asked(url) {
+    const r = reads.get(url) ?? { n: 0, sum: null };
+    reads.delete(url);
+    reads.set(url, { ...r, n: r.n + 1 });
+    if (reads.size > 12) reads.delete(reads.keys().next().value);
+  }
+  function note(url, text) {
+    const r = reads.get(url);
+    if (r) r.sum = text === null || text.length > 4e6 ? null : sumOf(text);
+  }
+  function answered(url, r) {
+    if (r.ok && !r.bodyUsed && TEXT.test(r.headers.get('content-type') ?? '')) r.clone().text().then((t) => note(url, t), () => {});
+  }
+  const pageId = Math.random().toString(36).slice(2, 14).padEnd(12, '0'); // names this page's own writes (server/livedata.ts)
+  const ownServer = (u) => {
+    try {
+      return new URL(u, document.baseURI).origin === SERVER;
+    } catch {
+      return false;
     }
-    return nativeFetch(input instanceof URL ? withToken(input.href) : withToken(input), init);
+  };
+  let writing = 0;
+  window.fetch = (input, init) => {
+    const url = withToken(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+    let req = input instanceof Request ? (url === input.url ? input : new Request(url, input)) : url;
+    const method = String(init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (!ownServer(url)) return nativeFetch(req, init);
+    if (method === 'GET') {
+      asked(url);
+      const p = nativeFetch(req, init);
+      p.then((r) => answered(url, r), () => {});
+      return p;
+    }
+    if (method !== 'HEAD') {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      headers.set('x-upa-page', pageId);
+      init = { ...init, headers };
+    }
+    writing++;
+    return nativeFetch(req, init).finally(() => writing--);
   };
   const xhrOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (m, u, ...rest) {
-    return xhrOpen.call(this, m, withToken(u), ...rest);
+    const url = withToken(String(u));
+    xhrOpen.call(this, m, url, ...rest);
+    if (!ownServer(url)) return;
+    const read = /^get$/i.test(m);
+    if (!read && !/^head$/i.test(m)) this.setRequestHeader('x-upa-page', pageId), writing++;
+    else if (read) asked(url);
+    this.addEventListener('loadend', () => {
+      if (!read) return void (writing = Math.max(0, writing - 1));
+      if (this.status === 200 && (this.responseType === '' || this.responseType === 'text' || this.responseType === 'json') && TEXT.test(this.getResponseHeader('content-type') ?? '')) note(url, this.responseType === 'json' ? null : this.responseText);
+    }, { once: true });
   };
   if (window.EventSource) {
     const ES = window.EventSource;
     window.EventSource = function (u, o) {
+      follows = true;
       return new ES(withToken(u), o);
     };
     window.EventSource.prototype = ES.prototype;
   }
+  if (window.WebSocket) window.WebSocket = class extends window.WebSocket {
+    constructor(...a) {
+      super(...a);
+      follows = true;
+    }
+  };
   const nativeOpen = window.open;
   window.open = (u, ...rest) => nativeOpen.call(window, withToken(u), ...rest);
   const ATTR = ['src', 'href', 'action', 'poster', 'data'];
@@ -230,8 +292,10 @@
     window.parent.postMessage({ upa: 'clicker-hello' }, '*');
   }
   const listeners = [];
+  const dataListeners = [];
   let state = null;
   let item = null;
+  let unsent = null; // what a tool's page said of itself before it had an item
 
   const emit = () => {
     for (const f of listeners) {
@@ -256,7 +320,11 @@
   let asks = 0;
   let pushes = 0;
   async function load() {
-    if (!itemId) return;
+    if (!itemId) {
+      // A tool opened by itself (the OS view's dock): it has no item until the assistant asks for one.
+      if (/^\/tools\//.test(pagePath) && state === null) (state = {}), emit();
+      return;
+    }
     const ask = ++asks;
     const push = pushes;
     const j = await call(`/api/canvas/${itemId}`);
@@ -464,10 +532,16 @@
   });
 
   // Opened on its own (not inside the control panel): follow its item's own event stream (canvasorigin.ts).
-  if (!embedded && itemId && token) {
+  if (!embedded && token && (itemId || /^\/tools\//.test(pagePath))) {
+    const had = follows;
     const es = new EventSource(`/_c/${token}/_upa/events`);
+    follows = had; // this one is the bridge's
+    let first = true;
+    es.onopen = () => (first ? (first = false) : dataNews({ why: 'again' }));
     es.onmessage = (ev) => {
       const e = JSON.parse(ev.data);
+      if (e.type === 'app.data') return dataNews(e);
+      if (!itemId) return;
       if (e.type === 'canvas.state' && e.itemId === itemId) {
         pushes++;
         state = e.state || {};
@@ -476,8 +550,162 @@
     };
   }
 
+  /** The assistant reached this tool's page: from now on it is this item, with the state both have. */
+  async function adopt(id) {
+    if (id === itemId) return;
+    itemId = id;
+    const mine = unsent ?? (state && Object.keys(state).length ? state : null);
+    unsent = null;
+    pushes++;
+    const j = await call(`/api/canvas/${id}`);
+    if (itemId !== id) return;
+    item = j;
+    state = { ...mine, ...j.state };
+    if (mine && Object.keys(mine).some((k) => !(k in (j.state ?? {})))) await call(`/api/canvas/${id}/state`, { state }).catch(() => {});
+    emit();
+  }
+
+  // ---- the app's data changed ----
+  // A page with UPA.onData loads it again itself. One without (made before there was that) is looked after: what it had
+  // read is read again here, and only if something is different it is told the way every page knows, the focus coming
+  // back to it, for many load again then. One that does not is loaded anew by the panel, behind what is shown, and put
+  // where it was. Never while the person types, has something unsaved or a dialog open: then when that is over.
+  const typed = new Map(); // field → what was in it before
+  addEventListener('beforeinput', (e) => {
+    const el = e.composedPath()[0];
+    const f = el?.closest?.('input, textarea') ?? el?.closest?.('[contenteditable]') ?? null;
+    if (e.isTrusted && f && !typed.has(f)) typed.set(f, f.value ?? f.textContent);
+  }, true);
+  addEventListener('input', (e) => {
+    const f = e.composedPath()[0];
+    if (e.isTrusted && /^(SELECT|INPUT)$/.test(f?.tagName ?? '') && /^(select-one|select-multiple|checkbox|radio|range|date|time|color|file|number)$/.test(f.type) && f.form && !typed.has(f)) typed.set(f, null);
+    pressedAt = Date.now();
+  }, true);
+  const settled = (form) => { for (const f of typed.keys()) if (f.form === form) typed.delete(f); };
+  addEventListener('submit', (e) => setTimeout(settled, 0, e.target), true);
+  addEventListener('reset', (e) => setTimeout(settled, 0, e.target), true);
+  let pressedAt = 0;
+  let down = false;
+  addEventListener('keydown', () => (pressedAt = Date.now()), true);
+  addEventListener('pointerdown', () => (down = true), true);
+  for (const t of ['pointerup', 'pointercancel', 'dragend']) addEventListener(t, () => (down = false), true);
+  const seen = (el) => !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+  function busy() {
+    if (writing || down || document.fullscreenElement) return true;
+    for (const [f, was] of typed) {
+      const now = f.value ?? f.textContent;
+      if (!f.isConnected || (was !== null && (now === was || !now))) typed.delete(f);
+      else return true;
+    }
+    const a = focused();
+    if (typing(a) && (Date.now() - pressedAt < 1500 || (a.tagName !== 'SELECT' && !!(a.value ?? a.textContent)))) return true;
+    if ([...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')].some(seen)) return true;
+    try {
+      if (document.querySelector('[popover]:popover-open')) return true;
+    } catch {}
+    return [...document.querySelectorAll('audio, video')].some((m) => !m.paused && !m.ended);
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** What it had read and would read differently now. The answers are kept only as sums. */
+  async function different(baseline) {
+    const list = reads.size ? [...reads.keys()] : [location.href];
+    const out = [];
+    await Promise.all(list.map(async (url) => {
+      try {
+        const r = await nativeFetch(url, { cache: 'no-store' });
+        if (!r.ok || !TEXT.test(r.headers.get('content-type') ?? '')) return;
+        const sum = sumOf(await r.text());
+        const had = reads.get(url);
+        if (!had && url !== location.href) return;
+        if (!had) reads.set(url, { n: 0, sum: null });
+        if (baseline || !had) reads.get(url).sum = sum;
+        else if (had.sum !== sum) out.push({ url, n: had.n });
+      } catch {}
+    }));
+    return out;
+  }
+  const pathOf = (el) => (el && el !== document.body ? cssPath(el) : null);
+  const inner = () => [...document.body.querySelectorAll('*')].slice(0, 4000).filter((e) => e.scrollTop || e.scrollLeft).slice(0, 20).map((e) => [cssPath(e), e.scrollTop, e.scrollLeft]);
+  let later = null;
+  let looking = null;
+  let once = false; // again when this look is over
+  async function look() {
+    if (looking) return void (once = true);
+    looking = (async () => {
+      const list = await different(false);
+      if (!list.length) return;
+      if (busy()) return void (later ??= setInterval(() => busy() || (clearInterval(later), (later = null), void look()), 400));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      const loaded = () => list.every((x) => (reads.get(x.url)?.n ?? 0) > x.n);
+      for (const end = Date.now() + 500; !loaded() && Date.now() < end;) await wait(40);
+      if (loaded()) return;
+      if (busy()) return void (once = true);
+      const keep = { x: scrollX, y: scrollY, inner: inner(), hash: location.hash, focus: document.hasFocus() ? pathOf(focused()) : null };
+      if (embedded) return window.parent.postMessage({ upa: 'reload', keep }, '*');
+      try {
+        sessionStorage.setItem('upa.keep', JSON.stringify(keep));
+      } catch {}
+      location.reload();
+    })();
+    await looking.catch(() => {});
+    looking = null;
+    if (once) (once = false), setTimeout(look, 300);
+  }
+  /** Back where it was: as soon as the page is long enough again. */
+  async function putBack(k) {
+    for (const end = Date.now() + 1500; Date.now() < end; await wait(40)) {
+      scrollTo(k.x || 0, k.y || 0);
+      let all = Math.abs(scrollY - (k.y || 0)) < 2;
+      for (const [path, top, left] of Array.isArray(k.inner) ? k.inner : []) {
+        const el = document.querySelector(path);
+        if (el) el.scrollTo(left, top);
+        if (!el || Math.abs(el.scrollTop - top) > 1) all = false;
+      }
+      if (all && document.readyState === 'complete' && ![...reads.values()].some((r) => r.sum === null)) break;
+    }
+    if (k.focus) document.querySelector(k.focus)?.focus({ preventScroll: true });
+  }
+  function dataNews(d) {
+    const own = d.page === pageId;
+    if (dataListeners.length) {
+      for (const f of dataListeners) {
+        try {
+          Promise.resolve(f({ own, again: d.why === 'again' })).catch((e) => console.error('UPA.onData listener failed', e));
+        } catch (e) {
+          console.error('UPA.onData listener failed', e);
+        }
+      }
+    } else if (follows) return;
+    else if (own) void different(true);
+    else void look();
+  }
+  addEventListener('message', (e) => {
+    const d = e.data;
+    if (!embedded || e.source !== window.parent || !d) return;
+    if (d.upa === 'data') dataNews(d);
+    else if (d.upa === 'adopt' && /^[\w-]{1,40}$/.test(d.itemId)) void adopt(d.itemId).catch((x) => console.warn('UPA: could not take the item', x));
+    else if (d.upa === 'keep' && d.keep) void putBack(d.keep).catch(() => {}).then(() => window.parent.postMessage({ upa: 'kept' }, '*'));
+  });
+  if (!embedded) {
+    try {
+      const k = JSON.parse(sessionStorage.getItem('upa.keep') ?? 'null');
+      sessionStorage.removeItem('upa.keep');
+      if (k) addEventListener('load', () => void putBack(k), { once: true });
+    } catch {}
+  }
+
   window.UPA = {
-    itemId,
+    get itemId() {
+      return itemId;
+    },
+    onData(f) {
+      dataListeners.push(f);
+    },
+    /** For canvas_check: does this page listen? */
+    get live() {
+      return { data: dataListeners.length > 0 || follows, state: listeners.length > 0, reads: [...reads.keys()].map((u) => new URL(u, document.baseURI).pathname) };
+    },
     get state() {
       return state;
     },
@@ -489,6 +717,10 @@
       if (state !== null) f(state, item);
     },
     async setState(patch, opts = {}) {
+      if (!itemId && /^\/tools\//.test(pagePath)) {
+        unsent = opts.replace ? { ...patch } : { ...unsent, ...patch };
+        return (state = opts.replace ? { ...patch } : { ...state, ...patch });
+      }
       if (!itemId) throw new Error('not a canvas item');
       const j = await call(`/api/canvas/${itemId}/state`, { state: patch, replace: !!opts.replace });
       pushes++;

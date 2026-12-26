@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { aboutView } from './about.ts';
+import * as livedata from './livedata.ts';
 import * as memlog from './memlog.ts';
 import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
@@ -397,6 +398,7 @@ async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResp
     const send = (e: any) => {
       if (e?.type === 'canvas.state' && e.itemId === scope.item) res.write(`data: ${JSON.stringify({ type: e.type, itemId: e.itemId, state: e.state })}\n\n`);
       else if (e?.type === 'canvas' || e?.type === 'approval') res.write(`data: ${JSON.stringify({ type: e.type })}\n\n`);
+      else if (e?.type === 'app.data' && (e.itemId ? e.itemId === scope.item : scope.kind === 'tool' && e.tool === scope.slug)) res.write(`data: ${JSON.stringify({ type: e.type, page: e.page })}\n\n`);
     };
     bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -679,6 +681,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
         if (!isNavigation(req)) throw new HttpError(502, `${e.message}\n${e.log}`);
         return void res.writeHead(502, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(canvas.canvasAppErrorPage(id, n, 502, e.message, e.log));
       }
+      const source = v.source ? path.basename(v.source) : null;
+      livedata.served({ itemId: id }, [canvas.appDataDir(id), ...(source ? [path.join(config.sharedDir, source)] : [])], req, res);
       const token = entered?.token;
       return proxy(req, res, port, m[3] + url.search, false, {
         html: (h) => (token ? canvasOrigin.rewriteHtml(injectBridge(h), token) : injectBridge(h)),
@@ -710,7 +714,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res, url.searchParams.get('kriya-why')) : vscode.serve(req, res, m[2] + url.search);
     if (tool.app.start) {
       const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` }, {}, userToolJail(tool));
-      return proxy(req, res, port, m[2] + url.search);
+      livedata.served({ tool: tool.slug }, [path.join(tool.dir, 'state'), path.join(config.sharedDir, tool.slug)], req, res);
+      // A tool somebody made gets the bridge in its pages, as a canvas app does: so it hears of changes, and Kriya reaches it.
+      const token = entered?.token;
+      return proxy(req, res, port, m[2] + url.search, false, tool.source === 'user' ? { html: (h) => (token ? canvasOrigin.rewriteHtml(injectBridge(h), token) : injectBridge(h)) } : {});
     }
     const f = inside(path.join(tool.dir, tool.app.static ?? 'app'), decodeURIComponent(m[2]));
     if (!f) throw new HttpError(404, 'not found');

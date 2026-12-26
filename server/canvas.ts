@@ -618,7 +618,7 @@ export function setVersion(id: string, n: number) {
 export function versionDir(id: string, n: number) {
   const item = store.state.canvas.items.find((i) => i.id === id);
   const v = item?.versions.find((x) => x.n === n);
-  return v?.dir ? { dir: v.dir, backend: !!v.backend, outside: v.outside ?? [] } : null;
+  return v?.dir ? { dir: v.dir, backend: !!v.backend, outside: v.outside ?? [], source: v.source ?? null } : null;
 }
 
 // ---- approvals ----

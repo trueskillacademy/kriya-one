@@ -2,7 +2,7 @@
 // page that stays while the next one loads, and a canvas page's UPA.decide confirmed in the panel's own sheet.
 // The views and review mode draw into it through registerView / registerReviewUi. Also the splitter on its left edge.
 import { syncBrowserView } from '/ui/browserscroll.js';
-import { greet, loadFrame, onCanvasOrigin } from '/ui/canvasframe.js';
+import { greet, loadFrame, onCanvasOrigin, putBack, tellData } from '/ui/canvasframe.js';
 import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { openTour } from '/ui/kit/tour.js';
@@ -250,7 +250,7 @@ function renderItem(item) {
     place.frames.set(item.id, frame);
     for (const f of place.frames.values()) f.el.hidden = f !== frame;
   }
-  const behind = (el) => !!place.frames && [...place.frames.values()].some((f) => f.el === el);
+  const behind = (el) => !!place.frames && [...place.frames.values()].some((f) => f.el === el || f.next === el);
   // (data-item / data-approval: a kept node's handlers are bound to its item and approval, so a bar is only kept for the same ones.)
   const bar = review ? reviewUi.ctl(item) : h('div', { class: 'item-bar', 'data-item': item.id },
     h('span', { class: 'kind' }, item.kind),
@@ -311,7 +311,7 @@ function renderItem(item) {
     if (focused) now.focus({ preventScroll: true });
   }
   // Nor is a node that is drawn again as it is (review mode's approval bar) taken out: that would lose a click under way.
-  for (const c of [...$body.children]) if (c !== leaving && !keep.includes(c) && !behind(c)) c.remove();
+  for (const c of [...$body.children]) if (c !== leaving && c !== frame.next && !keep.includes(c) && !behind(c)) c.remove();
   if (!$body.contains(frame.el)) $body.append(frame.el);
   const frameIdx = keep.indexOf(frame.el);
   for (let i = frameIdx - 1; i >= 0; i--) {
@@ -379,6 +379,39 @@ export function postToFrame(msg) {
   const f = frame?.itemId === msg.itemId ? frame : place.frames?.get(msg.itemId);
   f?.el.contentWindow?.postMessage(msg, '*');
 }
+
+/** An app's data changed: every page of it here is told (web/bridge.js); after a lost connection all of them. */
+export function dataChanged(e) {
+  for (const f of place.frames?.values() ?? (frame ? [frame] : [])) {
+    const item = S.canvas.items.find((i) => i.id === f.itemId);
+    if (e.why === 'again' || (e.itemId ? e.itemId === f.itemId : item?.kind === 'tool' && item.tool === e.tool)) tellData(f.el, e);
+  }
+}
+// A page that can't follow them itself is loaded again behind the one that shows, then takes its place, scrolled as it was.
+window.addEventListener('message', (e) => {
+  if (e.data?.upa !== 'reload' || !e.data.keep) return;
+  const f = [...(place.frames?.values() ?? (frame ? [frame] : []))].find((x) => x.el.contentWindow === e.source);
+  if (!f || f.next || !$body.contains(f.el)) return;
+  const was = f.el;
+  const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW });
+  f.next = el;
+  Object.assign(el.style, { position: 'absolute', visibility: 'hidden', left: `${f.el.offsetLeft}px`, top: `${f.el.offsetTop}px`, width: `${f.el.offsetWidth}px`, height: `${f.el.offsetHeight}px` });
+  loadFrame(el, f.url);
+  void putBack(el, e.data.keep).then(() => {
+    f.next = null;
+    if (f.el !== was || !$body.contains(was) || (!place.frames && frame !== f)) return el.remove(); // something else is there by now
+    const had = document.activeElement === f.el;
+    el.removeAttribute('style');
+    el.hidden = f.el.hidden;
+    el.addEventListener('load', () => greet(el));
+    place.watchFrame(el);
+    f.el.remove();
+    f.el = el;
+    renderCanvas(); // the bar and Point & say take the new page
+    if (had) el.focus({ preventScroll: true });
+  });
+  f.el.after(el);
+});
 
 // UPA.decide from the canvas page on screen (web/bridge.js): the page can't decide by itself (server/panelauth.ts).
 // The panel asks in its own sheet, outside the page, and only the user's real tap there decides it; Cancel, or a

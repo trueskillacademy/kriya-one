@@ -23,7 +23,7 @@ import { onUnheard } from '/ui/voicefocus.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { pendingMap } from '/ui/app/approvals.js';
 import { takeCanvas } from '/ui/app/canvasnews.js';
-import { focusItem, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
+import { dataChanged, focusItem, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
 import { chatToBottomNext, upsertMessage } from '/ui/app/chat.js';
 import { tryPrompt } from '/ui/app/composer.js';
 import { turnStarted } from '/ui/app/cues.js';
@@ -155,6 +155,9 @@ function connect() {
         invalidate('canvas', 'master');
         void refreshPublishApps();
         break;
+      case 'app.data':
+        dataChanged(e);
+        break;
       case 'canvas.state':
         postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
         break;
@@ -229,7 +232,7 @@ function connect() {
     // Failed while offline: the browser gives up on the stream. Start a new one (it refetches everything).
     if (src.readyState === EventSource.CLOSED) return void setTimeout(() => src === es && load().then(connect, () => setTimeout(connect, 3000)), 2000);
     // The browser reconnects by itself; refetch everything once it's back (and a new panel token if the server restarted).
-    src.addEventListener('open', () => (load().catch(() => {}), renewIfStale()), { once: true });
+    src.addEventListener('open', () => (load().catch(() => {}), renewIfStale(), dataChanged({ why: 'again' })), { once: true });
   };
 }
 
