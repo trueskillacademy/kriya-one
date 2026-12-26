@@ -1,5 +1,5 @@
 // A terminal's screen as text in a box, and the poll that keeps it like the real one: the Agent console and a worker's
-// screen (web/app/terminal.js, workers.js) and Kriya Universe's Workers (web/universe/panels/workers.js). Read-only.
+// screen (web/app/terminal.js, workers.js) and the OS view's AI Workforce (web/universe/panels/workforce.js). Read-only.
 import { followScroll } from '/ui/kit/live.js';
 import { h } from '/ui/app/dom.js';
 

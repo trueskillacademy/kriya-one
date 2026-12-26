@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sheet on its own, to try it before the desk of Kriya Universe is there. Only this computer can reach it.
+// Sheet on its own, to try it before the desk of the OS view is there. Only this computer can reach it.
 //   node scripts/sheet-try.mjs <folder> [file.xlsx] [--port 19850]
 // Opens and saves the .xlsx and .csv files directly in that folder. The first copy of a file is kept in
 // <folder>/.sheet-first/ before the first save.

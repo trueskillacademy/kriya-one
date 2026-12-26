@@ -477,7 +477,7 @@ export function renderCompanion(b: Brand = loadBrand()): string | null {
   return fillTemplate('companion/index.html', values);
 }
 
-/** web/universe/index.html, Kriya Universe (/universe, http.ts): the same values; `meta`: where the canvas origin is. */
+/** web/universe/index.html, the OS view (/universe, http.ts): the same values; `meta`: where the canvas origin is. */
 export function renderUniverse(name: string, meta: string, b: Brand = loadBrand(), page: 'index.html' | 'welcome.html' = 'index.html'): string {
   const href = (n: string | null) => assetUrl(b, n);
   const values: Values = {

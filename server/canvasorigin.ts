@@ -31,7 +31,7 @@ const MAX_TOKENS = 2000;
 /** The sandbox of a canvas document: scripts, forms, popups (sandboxed too), dialogs and downloads; never same-origin. */
 export const SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation allow-orientation-lock';
 export const SANDBOX_CSP = `sandbox ${SANDBOX}`;
-/** An app of Kriya Universe: the same, and it loads and calls nothing outside this server. */
+/** An app of the OS view: the same, and it loads and calls nothing outside this server. */
 export const UNIVERSE_CSP = `${SANDBOX_CSP}; default-src 'self' blob: data:; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'`;
 
 export type Scope = { kind: 'canvas'; item: string } | { kind: 'tool'; slug: string; item: string | null } | { kind: 'universe'; app: string; item: null };
@@ -66,7 +66,7 @@ export function scopeOf(u: string): Scope | null {
   }
   const c = url.pathname.match(/^\/canvas\/([\w-]+)\//);
   if (c) return { kind: 'canvas', item: c[1] };
-  // An app of Kriya Universe (web/universe/frame.html): files under /ui/ and nothing else; the desk's page does the rest.
+  // An app of the OS view (web/universe/frame.html): files under /ui/ and nothing else; the desk's page does the rest.
   if (url.pathname === '/ui/universe/frame.html') {
     const app = url.searchParams.get('app') ?? '';
     return /^[a-z][a-z0-9]{1,15}$/.test(app) ? { kind: 'universe', app, item: null } : null;

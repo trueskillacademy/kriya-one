@@ -1,4 +1,4 @@
-// A small complete app for Kriya Universe: lines of text, each with a number in Test Table. It is there to prove the way
+// A small complete app for the OS view: lines of text, each with a number in Test Table. It is there to prove the way
 // from a request to a change and back (all or nothing, one step each, stop, undo, redo, a conflict, a question first), and
 // as an example of the contract (docs/UNIVERSE.md). It keeps nothing: closing it forgets the lines.
 import { model } from './model.js';

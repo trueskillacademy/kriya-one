@@ -232,7 +232,7 @@ function connect() {
         window.dispatchEvent(new CustomEvent('kriya:companion', { detail: { on: e.on } }));
         break;
       case 'universe': {
-        // Kriya Universe (Beta): the same.
+        // The OS view: the same.
         const u = e.on ? { name: e.name } : null;
         if (S.config) S.config.universe = u;
         window.dispatchEvent(new CustomEvent('kriya:universe', { detail: u }));

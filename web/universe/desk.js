@@ -1,18 +1,19 @@
 // The `desk` object: what the OS view's page (universe.js) hands to every part of it, Kriya's window, the panels and
 // Add New App. The parts know nothing else of the page.
 //   theme 'light'|'dark' · phone · room {left,right,bottom,over} px
-//   on(type, f) → unsubscribe; types: theme, phone, room, front, apps, state
+//   on(type, f) → unsubscribe; types: theme, phone, room, front, apps, state, kriya (her window's form or place)
 //   apps() · openApp(id, {path?, tab?}) · closeApp(id) · showDesktop(on?) · front()
 //   addIcon({id,name,icon,kind,building?}) · updateIcon(id, patch) · removeIcon(id)
 //   say(text) · toast(text, {action?: {label, run}}) · menu(x, y, items) · dialog(el, {title}) → close
 //   api(path, opts) JSON in and out, throws {error, code} · setKriya({form, width, rect}) (Kriya's window calls it)
+//   iconHtml(app id) · showTab('desktop'|'kriya') on a phone · osPrefs (prefs.js), put there by the page
 import { panelFetch } from '../panelauth.js';
 import { glyph } from './icons.js';
 
-const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state'];
+const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state', 'kriya'];
 export const PHONE = '(max-width: 760px), (max-width: 950px) and (max-height: 480px)';
 
-/** page: { apps(), open(id, o), close(id), desktop(on), front(), say(text), bottom } · host: where menus and notes go. */
+/** page: { apps(), open(id, o), close(id), desktop(on), front(), say(text), icon(id), tab(to), bottom } · host: where menus and notes go. */
 export function makeDesk(page, host = document.body) {
   const heard = new Map(TYPES.map((t) => [t, new Set()]));
   const icons = new Map(); // id → { id, name, icon, kind, building? }: put here by a part
@@ -180,18 +181,22 @@ export function makeDesk(page, host = document.body) {
       if (icons.delete(id)) emit('apps', desk.apps());
     },
     say: (text) => page.say(text),
+    iconHtml: (id) => page.icon?.(id) ?? '',
+    showTab: (to) => page.tab?.(to),
     toast,
     menu,
     dialog,
     api,
     setKriya(k) {
+      const was = kriya;
       kriya = { ...kriya, ...k };
       const fixed = !narrow.matches && (kriya.form === 'left' || kriya.form === 'right');
       // The app area itself gets narrower for a fixed window: nothing covers it then.
       host.style.setProperty('--kriya-left', fixed && kriya.form === 'left' ? `${kriya.width}px` : '0px');
       host.style.setProperty('--kriya-right', fixed && kriya.form === 'right' ? `${kriya.width}px` : '0px');
-      const r = fixed || !kriya.rect ? null : kriya.rect;
+      const r = fixed || narrow.matches || !kriya.rect ? null : kriya.rect; // on a phone it is a tab: it covers nothing
       setRoom({ over: r && { x: r.x, y: r.y, w: r.w ?? r.width, h: r.h ?? r.height } });
+      if (was.form !== kriya.form || JSON.stringify(was.rect) !== JSON.stringify(kriya.rect)) emit('kriya', desk.kriya);
     },
   };
   addEventListener('ts-themechange', () => emit('theme', desk.theme));

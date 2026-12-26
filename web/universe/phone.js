@@ -1,19 +1,16 @@
 // The OS view on a narrow screen: two tabs at the bottom, Kriya and Desktop, with the talk button between them. Both stay
 // in place while the other is shown, so each keeps its scroll and its half-typed line. The look is phone.css, which needs
-// :root[data-phone]. Until Kriya's own window of the OS view is there (page.brain), the tab shows the present one.
+// :root[data-phone]. The conversation, the talk button and the line above the tabs are Kriya's window's (kriya/window.js).
 import { glyph, iconHtml } from './icons.js';
-import { hydrateIcons } from '../icons.js';
 
 const LONG_MS = 480;
 const $ = (id) => document.getElementById(id);
 
-/** page: { tab, keep(tab), changed(), items() for the menu, longPress(target, x, y), talk(), show(id), openApps() } */
+/** page: { tab, keep(tab), changed(), items() for the menu, longPress(target, x, y), show(id), openApps() } */
 export function makePhone(desk, page) {
   const root = document.documentElement;
   let tab = page.tab === 'kriya' ? 'kriya' : 'desk';
   let dot = false;
-  let ownStrip = true; // until Kriya's window brings its own
-  let stripKey = '';
 
   function draw() {
     root.toggleAttribute('data-phone', desk.phone);
@@ -38,39 +35,6 @@ export function makePhone(desk, page) {
     if (!desk.phone || tab === 'desk' || dot) return;
     dot = true;
     draw();
-  }
-
-  /** The line above the tabs, in the Desktop tab: what Kriya does or asks. s: { title, text, act?: [label, run] } or null */
-  function strip(s) {
-    if (!ownStrip) return;
-    const el = $('ph-strip');
-    const key = JSON.stringify(s && tab === 'desk' ? [s.title, s.text, s.act?.[0]] : null);
-    if (key === stripKey) return;
-    stripKey = key;
-    el.replaceChildren();
-    el.hidden = key === 'null';
-    if (el.hidden) return;
-    const b = document.createElement('b');
-    b.textContent = s.title;
-    const p = document.createElement('p');
-    p.textContent = s.text ?? '';
-    el.append(b, p);
-    if (s.act) {
-      const a = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: s.act[0] });
-      a.onclick = s.act[1];
-      el.append(a);
-    }
-  }
-  function talk(muted, live) {
-    if (!ownStrip) return;
-    const t = $('talk');
-    const label = !live ? 'Go to Kriya' : muted ? 'Unmute mic' : 'Mute mic';
-    if (t.getAttribute('aria-label') === label) return;
-    t.setAttribute('aria-label', label);
-    t.dataset.voice = !live ? '' : muted ? 'muted' : 'listening';
-    t.replaceChildren(Object.assign(document.createElement('span'), { className: 'orb-i' }));
-    t.firstChild.dataset.icon = muted && live ? 'mic-off' : 'mic';
-    hydrateIcons(t);
   }
 
   // ---- open apps
@@ -134,12 +98,11 @@ export function makePhone(desk, page) {
     const r = more.getBoundingClientRect();
     desk.menu(r.right, r.bottom + 4, page.items(more.dataset.more));
   });
-  $('talk').onclick = () => ownStrip && page.talk();
   desk.on('phone', () => (draw(), page.changed()));
   draw();
 
   return {
-    go, mark, draw, strip, talk,
+    go, mark, draw,
     get tab() {
       return tab;
     },
@@ -147,12 +110,8 @@ export function makePhone(desk, page) {
     get onDesk() {
       return !desk.phone || tab === 'desk';
     },
-    /** Kriya's window of the OS view (kriya/window.js) brings the conversation, the talk button and the line above the tabs. */
+    /** The parts of Kriya's window that a phone has (kriya/window.js). */
     brain(m) {
-      ownStrip = false;
-      $('talk').replaceChildren();
-      $('ph-strip').replaceChildren();
-      $('ph-strip').hidden = false;
       m.mountConversation($('conv'), desk);
       m.mountTalk($('talk'), $('ph-strip'), desk);
     },

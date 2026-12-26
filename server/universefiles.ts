@@ -4,14 +4,16 @@ import type http from 'node:http';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { allowedFile } from './files.ts';
+import { lookOnly } from './osfiles.ts';
 import { store } from './store.ts';
 
-// The files of Kriya Universe's apps: read, write, create, and the first copy of each file. The desk calls `route`
+// The files of the OS view's apps: read, write, create, and the first copy of each file. The desk calls `route`
 // after it has checked sign-in, the panel's token and the app; `resolve` turns what a worker or the person called a
 // file into one Kriya may open. Registered as `universe.fileHooks = { route, resolve }`.
 //
 // - Only files `allowedFile` allows, and only the endings the app says it opens (app.json `opens`).
 // - Written is only what this server has read or made for that app since it started; the app reads again after a restart.
+// - Nothing is written in a folder linked as Look only (osfiles.ts); `read` says `lookOnly` for such a file.
 // - A write names the version it came from; when the file is another one by now, nothing is written.
 // - The file as it was before the first change is kept in UPA_HOME/universe/first/.
 
@@ -115,6 +117,8 @@ async function alone<T>(key: string, f: () => Promise<T>): Promise<T> {
 
 async function write(real: string, stamp: string, data: Buffer) {
   checkKind(real, data);
+  const only = lookOnly(real);
+  if (only) throw new FileError(403, 'look_only', `“${only}” is linked as Look only, so nothing was saved there. Save a copy instead.`);
   return alone(real, async () => {
     const check = async () => {
       const now = await readWhole(real).catch((e) => {
@@ -190,7 +194,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const kept = fs.existsSync(firstOf(real));
       if (what === 'read') grant(app, real);
       else if (!granted.get(app)?.has(real)) throw new FileError(403, 'not_open', 'This file is not open here.');
-      return answer({ path: real, name: path.basename(real), stamp: stampOf(now), first: kept }, what === 'first' && kept ? await readWhole(firstOf(real)) : now);
+      return answer({ path: real, name: path.basename(real), stamp: stampOf(now), first: kept, ...(lookOnly(real) ? { lookOnly: true } : {}) }, what === 'first' && kept ? await readWhole(firstOf(real)) : now);
     }
     if (what === 'write') {
       const real = fileFor(app, q('path'));

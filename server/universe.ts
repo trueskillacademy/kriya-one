@@ -542,7 +542,7 @@ export function appShow(a: { app: string; tab?: string }, workerId: string | nul
   if (!f.on) throw new UniverseError(404, 'off', `${NAME} is off.`);
   if (!bridge.open) return refusal(new UniverseError(409, 'desk_closed', `The ${NAME} is not open.`));
   const x = appOf(a.app) ?? apps.find((y) => plain(y.name) === plain(a.app)) ?? null;
-  if (!x || x.status === 'coming') throw new UniverseError(400, 'no_app', `There is no app “${a.app}”. There are: ${apps.filter((y) => y.status !== 'coming').map((y) => y.id).join(', ')}.`);
+  if (!x || x.status === 'coming') throw new UniverseError(400, 'no_app', `There is no app “${a.app}”. There are: ${apps.filter((y) => y.status !== 'coming' && !y.hidden).map((y) => y.id).join(', ')}; an installed tool's own app is "tool" with the tool's slug as tab.`);
   bridge.tell({ type: 'show', app: x.id, ...(a.tab ? { tab: a.tab } : {}) });
   return { ok: true };
 }
@@ -827,7 +827,7 @@ function changed() {
   bridge.tell({ type: 'state', ...state() });
 }
 
-const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens }) => ({ id, name, icon, status, kind, module, about, opens }));
+const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens, readonly, hidden }) => ({ id, name, icon, status, kind, module, about, opens, readonly, hidden }));
 /** `models`, `last`, `start`: a page made for the desk's own workers still asks; there is nothing to choose any more. */
 const options = () => ({ name: NAME, apps: publicApps(), started: true, models: [{ id: 'kriya', label: 'Kriya', efforts: ['medium'] }], last: { model: 'kriya', effort: 'medium', available: true } });
 

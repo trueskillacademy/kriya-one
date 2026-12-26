@@ -41,7 +41,12 @@ export interface Layout {
   icons: Record<string, [number, number]>;
   /** null: as it comes. */
   widgets: Widget[] | null;
+  /** Kriya's window, and how one talks to it; null: as it comes. */
+  form: string | null;
+  talk: string | null;
 }
+const FORMS = ['left', 'right', 'float', 'mini'];
+const TALKS = ['hands', 'hold', 'press'];
 interface Saved {
   view: View;
   /** ask: a new installation that wasn't asked yet. */
@@ -51,7 +56,7 @@ interface Saved {
 type Io = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 
 const FILE = 'osdesk.json';
-const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null } });
+const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null } });
 let io: Io | null = null;
 let f = blank();
 const save = () => io?.write(FILE, f);
@@ -101,6 +106,8 @@ export function cleanLayout(p: any, was: Layout): Layout {
   const out: Layout = { ...was };
   if (SCENES.includes(p?.scene)) out.scene = p.scene;
   if (typeof p?.quiet === 'boolean') out.quiet = p.quiet;
+  if (FORMS.includes(p?.form)) out.form = p.form;
+  if (TALKS.includes(p?.talk)) out.talk = p.talk;
   if (p?.icons && typeof p.icons === 'object') {
     out.icons = Object.fromEntries(Object.entries(p.icons).filter(([k]) => /^[\w:.-]{1,80}$/.test(k)).map(([k, v]) => [k, pair(v, 20_000)] as const).filter((x): x is [string, [number, number]] => !!x[1]).slice(0, 300));
   }
@@ -115,15 +122,12 @@ export function cleanLayout(p: any, was: Layout): Layout {
   return out;
 }
 
-// ---------------------------------------------------------------- the other streams' files, and the tools
+// ---------------------------------------------------------------- the tools
 
-const has = (...p: string[]) => fs.existsSync(path.join(paths.web, 'universe', ...p));
-/** What is there: the page offers nothing whose file is missing. */
-const parts = () => ({ kriya: has('kriya', 'window.js'), newapp: has('newapp', 'newapp.js'), tool: has('panels', 'tool.js') });
 /** Every installed tool with an app of its own. */
 export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '' }));
 
-export const state = () => ({ view: view(), layout: f.layout, parts: parts(), tools: toolApps() });
+export const state = () => ({ view: view(), layout: f.layout, tools: toolApps() });
 
 // ---------------------------------------------------------------- what the widgets show
 

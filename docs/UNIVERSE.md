@@ -1,6 +1,6 @@
-# Kriya Universe: the contract between the desk and an app
+# OS view: the contract between the desk and an app
 
-Kriya Universe (Beta, off by default) is a full screen of web apps that Kriya works in. The desk: `web/universe/`, `server/universe*.ts`, `desktop/universewin.mjs`. This page says what an app is, what it may do, and how Kriya's workers use it.
+The OS view (Experimental, off by default) is a desktop of web apps that Kriya works in. The desk: `web/universe/`, `server/universe*.ts`, `desktop/universewin.mjs`. This page says what an app is, what it may do, and how Kriya uses it.
 
 ## 1. An app is a folder
 
@@ -93,6 +93,7 @@ In a frame with the canvas sandbox (`allow-scripts …`, no `allow-same-origin`)
 | `host.on(type, f)` | `'theme'`, `'room'`, `'shown'` (`{ on }`: whether the app is on the screen) |
 | `host.files` | section 6 |
 | `host.working` | `true` while Kriya works in this app |
+| `host.readonly` | `true`: view only for the person (section 9) |
 
 Events (`host.emit`). They never interrupt a worker; they come with its next answer, and drive Kriya's window:
 - `selection` `{ label, text? }`, `null` for nothing: `label` is shown ("A2 to B6"), `text` at most 200 characters.
@@ -108,7 +109,7 @@ The server's part is `server/universefiles.ts`; the desk passes the calls on. In
 
 | `host.files` | |
 |---|---|
-| `read(path)` | `{ path, name, stamp, bytes: ArrayBuffer }` |
+| `read(path)` | `{ path, name, stamp, bytes: ArrayBuffer }`; `lookOnly: true` for a file in a folder linked as Look only, where `write` answers `look_only` |
 | `write({ path, bytes, stamp })` | `{ path, stamp }`; keeps the first copy; throws with `code: 'changed'` if the file is not at `stamp` any more |
 | `create({ name, bytes })` | `{ path, name, stamp }` in the desk's own folder; never writes over a file |
 | `first(path)` | the first copy, as `read`; `read` also answers `first: true` when there is one |
@@ -120,30 +121,19 @@ They become `POST /api/universe/files/<read|write|create|first>?app=<id>&path=�
 
 `server/one.ts` registers them (`universe.fileHooks`). `write` touches only what `allowedFile` allows, with an ending the app's `opens` names, and only paths this server has read or made for that app since it started; else `not_open`, and the app reads again.
 
-## 7. The agents' side 
+## 7. The agents' side
 
-**Two kinds of workers, kept apart.** Nobody changes a worker through the Universe page.
-1. *Ordinary workers* (coding, research, host workers): Kriya starts, messages and stops them as today, with `spawn_worker`, `message_worker`, `stop_worker` and the host worker calls. The desk adds no second way.
-2. *App workers*: a type of their own (`Worker.universe = '<app id>'`). One per app, with only that app's guide.
-
-| Who | Calls on Kriya's MCP server | Nobody else gets them |
-|---|---|---|
-| Kriya on the desk, the orchestrator (`Worker.universe = 'kriya'`) | `app_work({ name, facts?, parts: [{ app, task, file? }] })`: hands each app worker its part, at the same time, and answers with their results. Called again for a part that needs the first results. `app_show({ app, tab? })` | yes |
-| An app worker | `open({ file? })` → `guide` (once per conversation), `summary`, `rev`; `look({ what?, max? })`; `do({ rev, label, commands })` | yes |
-
-An app worker belongs to one app, so it never names it. The lists never change. The desk calls `open` itself before a worker's first part and hands it that answer (guide included), which saves a round.
-Each answer may carry `since`: what the person changed or selected meanwhile. Refusals are `{ error, code }` with `code` one of `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`.
-**Write the guide for that reader:** the command language with one example of each, what `what` can be, and "send two or three `do` calls, not one huge one, not one per cell". Text from a file goes into `text`, `check` and `summary` only; the desk marks those as content.
-
-Reused from Kriya's workers: the worker record and its list, the engine sessions and their start, resume and end, transcripts and timeline, secret-hiding, approvals and their guard, compaction, the verbs' time limits. New: the type `universe` (never pumped, nudged, messaged, resumed or put in a worker limit; ended with its app), the calls above, no built-in tools at all, the path to the page, the list of steps for Undo.
+The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
 
 ## 8. Trying an app without the desk
 
 `web/universe/apps/test/` is a small complete example (`app.js`, two `app.json`). A stand-alone page only needs a `host` with `emit`, `on`, `theme`, `room`, `files`; `web/universe/hoststub.js` exports `stubHost({ files })`.
 
-## 9. The two apps without a worker: Canvas and Workers
+## 9. Panels: the apps the desk's own page draws
 
-They show what Kriya already has. `app.json` has `"kind": "panel"`: the desk's own page draws them, there is no guide, no worker and no `do`.
-- **Canvas**: the same items as in Kriya, one tab each, through Kriya's own frame, origin and sandbox.
-- **The same item in both windows:** it is two live pages of one item, as with two browser tabs of Kriya today. What the page keeps in its canvas state is shared at once, both ways. What is only typed and not yet kept there stays in the window where it was typed. Kriya's own window is never reloaded, moved or closed because the desk opens. On the desk only the tab on the screen is loaded; it stays loaded while the desk is open.
-- **Workers**: watching only. No typing, no message, stop or start. Kriya alone directs the workers; Stop in Kriya's window ends the work of the current request. App workers are listed too, marked with their app's name.
+`app.json` has `"kind": "panel"`: `web/universe/panels/<id>.js` is loaded into the desk's page, not into a frame. No guide, no `do`. It exports `mount(el, desk, { path, tab })` and answers `{ shown(on), go({ path, tab }), title(), focus?(), close() }`; a bubbling `os-title` event tells a new name for the top line.
+- **Files**, **Whiteboard**, **AI Workforce**, **Settings**, and **tool**, which shows one installed tool (`tab`: its slug). `"hidden": true` keeps `tool` itself out of the dock and the desktop: each tool has an icon of its own.
+- Whiteboard shows the same items as Kriya's canvas. The same item in both windows is two live pages of one item, as with two browser tabs.
+- AI Workforce is watching only: Kriya alone directs the workers.
+
+`"readonly": true` (Sheets, Document, Presentation): `host.readonly` is true and the person can look, select and scroll; Kriya makes the changes.

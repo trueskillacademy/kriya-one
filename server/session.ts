@@ -58,7 +58,7 @@ export interface SessionSpec {
   // Companion's own session (companion.ts): every shell command is checked first (deleting needs the user's click), and
   // a turn stopped while it starts sends nothing any more. Absent for every other session: nothing changes there.
   companion?: boolean;
-  // Kriya Universe (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
+  // The OS view (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
   quick?: boolean;
 }
 
@@ -826,7 +826,7 @@ export class Session {
     this.owed = left;
   }
 
-  /** Kriya Universe: the program is up and waits for its first message, so that a turn starts without that wait. */
+  /** The OS view: the program is up and waits for its first message, so that a turn starts without that wait. */
   async warm(spec: SessionSpec): Promise<void> {
     for (let i = 0; this.busy && i < 40; i++) await sleep(50); // a turn that was ended is still putting its things away
     if (this.busy) return;

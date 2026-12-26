@@ -1,4 +1,4 @@
-// Sheet, an app of Kriya Universe: what the desk loads (API.md). The person types in the grid; Kriya's worker uses
+// Sheet, an app of the OS view: what the desk loads (API.md). The person types in the grid; Kriya's worker uses
 // open, look and do on the same open file.
 import { createWorkbook } from '../../../vendor/ooxml-sheet/core.js';
 import { lostInCsv, readCsv, writeCsv } from './csv.js';

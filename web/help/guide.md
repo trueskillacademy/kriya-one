@@ -877,11 +877,11 @@ helpers can.
   can't use those yet. It works on the computer Kriya runs on, not yet on a Mac or Windows computer you joined under
   Machines.
 
-### Kriya Universe (Beta)
+### OS view (Experimental)
 
 A full screen of apps that Kriya works in: **Sheet**, **Canvas** and **Workers**. It is off until you turn it on.
 
-- **Turn it on:** Settings → Devices → Machines → **Kriya Universe (Beta)**. Then open it from Kriya's top bar, the ⋯ menu or the tray. **Back
+- **Turn it on:** Settings → Devices → Machines → **OS view (Experimental)**. Then open it from Kriya's top bar, the ⋯ menu or the tray. **Back
   to Kriya** takes you back. In the desktop app the work goes on meanwhile; in a browser going back stops it.
 - **Kriya's window** floats on top. Type there, or unmute and say what you want. What Kriya has to say is short text; it
   does not talk back. Drag it by its title. The button at its top makes it small and round; it still shows the microphone,

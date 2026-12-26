@@ -34,7 +34,7 @@ test('an answer nobody asked for is refused, and the view stays Classic while th
 });
 
 test('a layout: what a page may keep, and nothing else', () => {
-  const was = osDesk.cleanLayout({}, { scene: 'valley', quiet: false, icons: {}, widgets: null });
+  const was = osDesk.cleanLayout({}, { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null });
   const l = osDesk.cleanLayout({
     scene: '../x', quiet: 1, icons: { sheet: [10.4, -5], 'tool:hum': [99_999, 3], '<b>': [1, 1], bad: 'x' },
     widgets: [{ id: 'clock', size: 'S', at: [3, 0] }, { id: 'clock', size: 'M' }, { id: 'nope' }, { id: 'usage', size: 'huge', at: ['a', 2] }],

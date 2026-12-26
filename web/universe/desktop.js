@@ -11,10 +11,9 @@ const LOOK_MS = 5000; // how often the widgets are asked for while the desktop i
 const make = (tag, cls, html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 
 /** page: { classic(): to Classic, kriyaHome(): her small window stands at its first place, more(): the phone's menu, tools(): the
- *  installed tools changed, waiting(n): workers that wait for the person }; el: { stage, wall, icons, widgets } */
+ *  installed tools changed, waiting(n): workers that wait for the person, changed(): the wallpaper }; el: { stage, wall, icons, widgets } */
 export function makeDesktop(desk, el, page) {
   let kept = { scene: 'valley', quiet: false, icons: {}, widgets: null };
-  let parts = {};
   let data = null;
   let shownAt = 0; // when the approval on the screen was drawn: a click meant for the one before doesn't count
   let approval = '';
@@ -48,8 +47,7 @@ export function makeDesktop(desk, el, page) {
     const own = desk.icons();
     return [...desk.apps().filter((a) => !own.some((i) => i.tool && a.id === `tool:${i.tool}`)), ...own];
   };
-  const NEWAPP = './newapp/newapp.js'; // comes with Add New App; asked for only when the server says it is there
-  const newApps = () => import(NEWAPP);
+  const newApps = () => import('./newapp/newapp.js');
   const launch = async (id) => (desk.icons().some((i) => i.id === id && i.kind === 'newapp') ? (await newApps()).openIcon(desk, id) : desk.openApp(id));
   const mine = () => (kept.widgets ?? FIRST).filter((w) => offered(data).includes(w.id)); // one whose source is away keeps its place for later
 
@@ -215,7 +213,7 @@ export function makeDesktop(desk, el, page) {
   // ---- the menu
   const cleanUp = () => (save({ icons: {}, widgets: kept.widgets && kept.widgets.map(({ moved: _, ...w }) => ({ ...w, at: FIRST.find((f) => f.id === w.id)?.at })) }), layout());
   const deskItems = () => [
-    ...(parts.newapp ? [{ label: 'Add New App', icon: 'plus', run: () => void newApp() }] : []),
+    { label: 'Add New App', icon: 'plus', run: () => void newApp() },
     { label: 'Add widget', icon: 'layout-grid', run: addWidget },
     { label: 'Change wallpaper', icon: 'image', run: pickWall },
     ...(desk.phone ? [] : [{ label: 'Clean up', icon: 'tidy', run: cleanUp }]),
@@ -256,10 +254,9 @@ export function makeDesktop(desk, el, page) {
         b.append(c, `${s.name}, ${night ? 'night' : 'day'}`);
         const mark = () => b.setAttribute('aria-pressed', String(kept.scene === id && (desk.theme === 'dark') === night));
         b.onclick = () => {
-          save({ scene: id });
+          setScene(id);
           // The night picture brings the dark look with it, for all of Kriya, as the switch in Settings does.
           if ((desk.theme === 'dark') !== night) TSKit.setMode(night ? 'dark' : 'light');
-          drawWall();
           for (const x of box.children) x.mark();
         };
         b.mark = mark;
@@ -269,6 +266,12 @@ export function makeDesktop(desk, el, page) {
       }
     }
     desk.dialog(box, { title: 'Wallpaper' });
+  }
+  function setScene(id) {
+    if (!Object.hasOwn(SCENES, id)) return;
+    save({ scene: id });
+    drawWall();
+    page.changed();
   }
   keepTheme((theme) => desk.api('/api/one/appearance', { body: { theme } }));
   function addWidget() {
@@ -334,17 +337,19 @@ export function makeDesktop(desk, el, page) {
   }).observe(el.stage);
 
   return {
-    layout, focus, menuFor, deskItems,
+    layout, focus, menuFor, deskItems, save, setScene,
+    get scene() {
+      return kept.scene;
+    },
     get quiet() {
       return kept.quiet;
     },
     /** What the server keeps, once, at the start. */
     begin(state) {
       kept = { ...kept, ...state.layout };
-      parts = state.parts ?? {};
       drawWall();
       drawIcons();
-      if (parts.newapp) newApps().then((m) => m.watchNewApps?.(desk)).catch((e) => console.error(e));
+      newApps().then((m) => m.watchNewApps?.(desk)).catch((e) => console.error(e));
       return look();
     },
   };

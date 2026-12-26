@@ -15,7 +15,7 @@
 //   channel, one window (the newest that has the folder open), every command checked first (vscodecmds.ts: a denylist,
 //   terminal typing only with its setting on, files only in the folders above) and written to the audit log.
 // - Folders: only those the assistant can see (roots(): /shared, its drafts, the micro apps, canvas pages, workers'
-//   folders, skills); never the server's own state or settings.
+//   folders, skills); never the server's own state or settings, and no folder shared as Look only (VS Code would edit it).
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -28,6 +28,7 @@ import * as canvasOrigin from './canvasorigin.ts';
 import { apiUrl, config, paths } from './config.ts';
 import { audit } from './guard.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { lookOnly } from './osfiles.ts';
 import { findOnPath, isNative, userHomeDir } from './runtime.ts';
 import { atomicWrite, store, type CanvasItem } from './store.ts';
 import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts';
@@ -249,10 +250,10 @@ export function roots(): Root[] {
   return out.filter((r) => !denied(r.path));
 }
 
-/** Never shown, whatever the roots: the server's state and settings (tokens, the vault). */
+/** Never shown, whatever the roots: the server's state and settings (tokens, the vault), and what is shared only to look at. */
 function denied(p: string) {
   const no = [path.join(paths.home, '.one'), paths.state].map((d) => real(d) ?? path.resolve(d));
-  return no.some((d) => within(p, d));
+  return no.some((d) => within(p, d)) || lookOnly(p) !== null;
 }
 
 /** The real path of a folder the assistant can see, or null. */

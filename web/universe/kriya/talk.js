@@ -43,11 +43,12 @@ function createTalk(desk) {
   const feed = createFeed(desk);
   // A page never opens the microphone by itself: hands-free begins muted, in every new window.
   const L = {
-    step: 'session', way: ['hands', 'hold', 'press'].includes(saved.way) ? saved.way : 'hold', muted: false,
+    step: 'session', way: ['hands', 'hold', 'press'].find((w) => w === (desk.osPrefs?.get().talk ?? saved.way)) ?? 'hold', muted: false,
     mic: 'off', micLabel: '', hold: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
-    heard: '', live: '', gotIt: false, note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: false,
+    heard: '', live: '', gotIt: false, note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
   };
   if (L.way === 'hands') L.muted = true;
+  const offPhone = desk.on('phone', () => ((L.phone = !!desk.phone), paint()));
   let S = null; // the server's state (server/universe.ts state)
   let askAt = Infinity;
   const meter = document.createElement('span'); // the bars are not drawn here; listening.js wants one
@@ -210,6 +211,7 @@ function createTalk(desk) {
     if (w === L.way) return L.muted && mute(false);
     L.way = w;
     keep({ way: w });
+    desk.osPrefs?.keep('talk', w);
     ways.set(w);
     mute(false); // chosen by a click: hands-free starts to listen with it
   }
@@ -331,6 +333,7 @@ function createTalk(desk) {
       stopSpeaking();
       feed.close();
       off?.();
+      offPhone?.();
       painters.clear();
       one = null;
     },

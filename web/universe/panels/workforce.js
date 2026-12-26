@@ -8,9 +8,27 @@ import { transcriptPanel } from '../../app/transcriptview.js';
 import { watch } from './live.js';
 import { meant } from './tabs.js';
 import { borrow, button, make, styles, twoPane, whenText } from './ui.js';
-import { entries } from './workers.js';
 
 const EVERY = 1500;
+const OVER = new Set(['done', 'failed', 'blocked', 'stopped']);
+const WORD = { starting: 'starting', working: 'working', idle: 'ready', stalled: 'waiting', done: 'done', failed: 'failed', blocked: 'blocked', stopped: 'ended' };
+
+/** The list, running ones first, then the newest finished ones. */
+function entries(s) {
+  const one = (w, host) => {
+    const over = OVER.has(w.status);
+    return {
+      id: w.id, host, over, name: w.name,
+      engine: w.harnessLabel ?? '', model: w.model ?? '', machine: host ? (w.machineLabel && w.machine !== 'master' ? w.machineLabel : 'This computer') : 'This computer',
+      status: w.waitingLabel || (w.awaitingAnswer ? 'asking' : WORD[w.status] ?? w.status), on: w.status === 'working' || w.status === 'starting',
+      at: w.finishedAt ?? w.createdAt ?? '',
+    };
+  };
+  const all = [...s.workers.map((w) => one(w, false)), ...s.hostWorkers.workers.map((w) => one(w, true))];
+  const running = all.filter((x) => !x.over);
+  return [...running, ...all.filter((x) => x.over).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 30)];
+}
+
 const RANK = (x) => (x.status === 'asking' || x.status === 'waiting' ? 0 : x.on ? 1 : x.over ? 3 : 2);
 
 export function mount(el, desk, opts = {}) {
@@ -23,8 +41,7 @@ export function mount(el, desk, opts = {}) {
   let shown = true;
   let pane = null; // { id, host, steps, box, tx }
   let title = 'AI Workforce';
-  const nameOf = (id) => desk.apps?.().find((a) => a.id === id)?.name ?? id;
-  const list = () => (live ? entries(live.state, nameOf).map((x) => ({ ...x, raw: raw(x) })) : []);
+  const list = () => (live ? entries(live.state).map((x) => ({ ...x, raw: raw(x) })) : []);
   const raw = (x) => (x.host ? live.state.hostWorkers.workers : live.state.workers).find((w) => w.id === x.id) ?? {};
   const setTitle = (t) => {
     title = t;
@@ -105,7 +122,7 @@ export function mount(el, desk, opts = {}) {
       } else kids.push(button('Stop', () => ((pane.asking = true), draw(), about.querySelector('[data-act="stop-no"]')?.focus()), { cls: 'btn sm', attrs: { 'data-act': 'stop' } }));
     }
     head.replaceChildren(...kids);
-    const facts = [w.role, [w.engine, w.model].filter(Boolean).join(', '), w.machine].filter(Boolean).join(' · ');
+    const facts = [[w.engine, w.model].filter(Boolean).join(', '), w.machine].filter(Boolean).join(' · ');
     job.replaceChildren(make('span', { textContent: (w.raw.task ?? '').slice(0, 600) || 'No task written down.' }), make('small', { textContent: facts }));
     const steps = (w.raw.progress ?? []).slice(-6);
     stepsEl.replaceChildren(...steps.map((s, i) => make('li', { className: i === steps.length - 1 && w.on ? 'now' : 'ok' }, make('i', { attrs: { 'aria-hidden': 'true' } }), make('span', { textContent: s.text }), make('small', { textContent: whenText(Date.parse(s.ts)) }))));

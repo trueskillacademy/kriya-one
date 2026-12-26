@@ -249,7 +249,6 @@ export function mountKriya(el, desk) {
   style();
   const talk = talkFor(desk);
   const { L } = talk;
-  L.phone = false;
   const P = parts(desk, talk);
   const mem = (() => {
     try {
@@ -258,7 +257,8 @@ export function mountKriya(el, desk) {
       return {};
     }
   })();
-  const st = { form: FORMS.some(([f]) => f === mem.form) ? mem.form : 'float', big: mem.big ?? 'float', at: { float: mem.float ?? null, mini: mem.mini ?? null }, open: false };
+  const formWas = desk.osPrefs?.get().form ?? mem.form; // the form is kept by Kriya, the place on this screen by the browser
+  const st = { form: FORMS.some(([f]) => f === formWas) ? formWas : 'float', big: mem.big ?? 'float', at: { float: mem.float ?? null, mini: mem.mini ?? null }, open: false };
   const keep = () => {
     try {
       localStorage.setItem(KEY, JSON.stringify({ form: st.form, big: st.big, float: st.at.float, mini: st.at.mini }));
@@ -365,6 +365,7 @@ export function mountKriya(el, desk) {
     st.form = f;
     st.open = false;
     keep();
+    desk.osPrefs?.keep('form', f);
     draw();
     P.log.scrollTop = P.log.scrollHeight;
     const b = el.getBoundingClientRect();
@@ -445,7 +446,6 @@ export function mountKriya(el, desk) {
 export function mountConversation(el, desk) {
   style();
   const talk = talkFor(desk);
-  talk.L.phone = true;
   const P = parts(desk, talk);
   const T = P.talker(false);
   el.classList.add('kw');
@@ -481,7 +481,6 @@ export function mountTalk(buttonEl, stripEl, desk) {
   style();
   const talk = talkFor(desk);
   const { L } = talk;
-  L.phone = true;
   const P = parts(desk, talk);
   const o = P.orb();
   buttonEl.classList.add('kw-orb');

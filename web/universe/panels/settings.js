@@ -4,8 +4,8 @@
 // goes through the cards' own calls (web/one/core.js, with this page's panel token). On the phone: the list first.
 //
 // The OS view's own choices belong to other parts of the desk. They come through `desk.osPrefs`, when the desk has it:
-// { get() → { form, talk, wallpaper }, set(key, value), wallpapers() → [{ id, name }], parts() → [{ id, name, size }],
-//   removePart(id), switchTo('classic') }. Without it, the row says where to change it.
+// { get() → { form, talk, wallpaper }, set(key, value), wallpapers() → [{ id, name }], parts() → a promise of [{ id, name, state, size, text }],
+//   removePart(id), switchTo('classic'), on(f) } (prefs.js). Without it, the row says where to change it.
 import { icon } from '../../icons.js';
 import { button, make, scopedSheet, styles, twoPane } from './ui.js';
 
@@ -24,6 +24,7 @@ export function mount(el, desk, opts = {}) {
   let one = null; // { sections, MAKERS, state }
   let at = { sec: OS, sub: null };
   let title = 'Settings';
+  let marks = []; // the OS view's choices on the screen: marked again when they are changed at their own place
   const setTitle = (t) => {
     title = t;
     desk.title?.(t);
@@ -67,33 +68,55 @@ export function mount(el, desk, opts = {}) {
     at = { sec: OS, sub: null };
     const P = desk.osPrefs;
     const now = P?.get?.() ?? {};
+    marks = [];
     headEl.replaceChildren(make('h2', { textContent: 'OS view', tabIndex: -1 }), make('p', { className: 'osp-quiet', textContent: 'How the OS view looks and how you talk to Kriya in it. You can also just ask Kriya.' }));
     const seg = (key, label, options) => {
       if (!P?.set) return make('span', { className: 'osp-quiet', textContent: key === 'talk' ? 'Change it in Kriya’s window.' : key === 'form' ? 'Change it at the top of Kriya’s window.' : 'Right-click the desktop to change it.' });
       const g = make('div', { className: 'osp-seg', attrs: { role: 'group', 'aria-label': label } });
       for (const [v, t] of options) g.append(make('button', { type: 'button', textContent: t, attrs: { 'aria-pressed': String(now[key] === v), 'data-v': v }, onclick: async (e) => {
+        const b = e.currentTarget;
         await P.set(key, v);
-        now[key] = v;
-        for (const b of g.children) b.setAttribute('aria-pressed', String(b.dataset.v === v));
-        e.currentTarget.focus();
+        marks.forEach((f) => f());
+        b.focus();
       } }));
+      marks.push(() => {
+        const at = P.get()[key];
+        for (const b of g.children) b.setAttribute('aria-pressed', String(b.dataset.v === at));
+      });
       return g;
     };
-    const row = (name, about, ctl) => make('div', { className: 'set-row' }, make('div', {}, make('b', { textContent: name }), about ? make('p', { textContent: about }) : null), ctl);
+    const row = (name, about, ctl) => make('div', { className: 'set-row', attrs: { 'data-row': name } }, make('div', {}, make('b', { textContent: name }), about ? make('p', { textContent: about }) : null), ctl);
     const walls = P?.wallpapers?.() ?? [];
-    const parts = P?.parts?.() ?? null;
     const kids = [
       desk.phone ? null : row('Kriya’s window', 'Where it stands. Also at the top of the window.', seg('form', 'Kriya’s window', [['left', 'Left'], ['right', 'Right'], ['float', 'Small window'], ['mini', 'Icon']])),
       row('Way to talk', desk.phone ? 'With the round button at the bottom.' : 'Space or the clicker, as you choose.', seg('talk', 'Way to talk', [['hands', 'Hands-free'], ['hold', desk.phone ? 'Hold the button' : 'Hold to talk'], ['press', desk.phone ? 'Tap to start and end' : 'Press to start and end']])),
       row('Wallpaper', walls.find((w) => w.id === now.wallpaper)?.name ?? '', walls.length ? seg('wallpaper', 'Wallpaper', walls.map((w) => [w.id, w.name])) : seg('wallpaper', 'Wallpaper', [])),
       row('Light or dark', 'In Look, with the rest of Kriya.', button('Open Look', () => go({ tab: 'look' }), { cls: 'btn' })),
       row('Linked folders', 'You link and unlink folders in Files, right next to them. They are the same as Shared folders here.', make('div', { className: 'row' }, button('Open Files', () => desk.openApp('files'), { cls: 'btn' }), button('Shared folders', () => go({ tab: 'files/shares' }), { cls: 'btn' }))),
-      row('Downloaded parts', parts === null ? 'Parts that some kinds of new apps need are downloaded only when you make one. They show here.' : parts.length ? '' : 'Nothing downloaded.', parts?.length ? make('div', { className: 'set-parts' }, ...parts.map((x) => make('div', { className: 'row' }, make('span', { textContent: `${x.name}${x.size ? `, ${x.size}` : ''}` }), button('Remove', async () => (await P.removePart(x.id), osPage()), { cls: 'btn sm' })))) : null),
+      partsRow(P, row),
       row('OS view or Classic', desk.phone ? 'Classic has chat in one tab and results in the other. Your work is the same in both.' : 'Classic has chat on the left and results on the right. Your work is the same in both.', button('Switch to Classic', () => (P?.switchTo ? P.switchTo('classic') : (location.href = '/')), { cls: 'btn' })),
     ];
     cards.dataset.sub = OS;
     cards.replaceChildren(make('section', { className: 'os-page' }, ...kids.filter(Boolean)));
     setTitle('OS view');
+  }
+
+  function partsRow(P, row) {
+    const list = make('div', { className: 'set-parts' });
+    const el = row('Downloaded parts', 'Parts that some kinds of new apps need are downloaded only when you make one. They show here.', list);
+    const about = el.querySelector('p');
+    const fill = async () => {
+      const parts = (await P?.parts?.()) ?? null;
+      if (!parts) return;
+      about.textContent = parts.length ? 'You can remove them; the next app that needs them asks again.' : 'Nothing is downloaded. Some kinds of new apps need parts; Kriya asks before it gets them.';
+      list.replaceChildren(...parts.map((x) => make('div', { className: 'row' }, make('span', { textContent: [x.name, x.size, x.text].filter(Boolean).join(', ') }), button(x.state === 'loading' ? 'Stop' : 'Remove', async () => {
+        await P.removePart(x.id).catch((e) => desk.toast?.(e.message));
+        await fill();
+      }, { cls: 'btn sm' }))));
+      if (parts.some((x) => x.state === 'loading') && el.isConnected) setTimeout(fill, 1500);
+    };
+    void fill();
+    return el;
   }
 
   function draw() {
@@ -122,6 +145,12 @@ export function mount(el, desk, opts = {}) {
   };
   addEventListener('hashchange', onHash);
 
+  const offPrefs = desk.osPrefs?.on?.(() => {
+    marks.forEach((f) => f());
+    const w = desk.osPrefs.wallpapers().find((x) => x.id === desk.osPrefs.get().wallpaper);
+    const p = cards.querySelector('[data-row="Wallpaper"] p');
+    if (p && w) p.textContent = w.name;
+  });
   const ready = (async () => {
     drawNav();
     osPage();
@@ -145,6 +174,7 @@ export function mount(el, desk, opts = {}) {
     focus: () => (two.list.querySelector('[aria-current]') ?? two.list.querySelector('button'))?.focus(),
     close() {
       removeEventListener('hashchange', onHash);
+      offPrefs?.();
       two.off();
     },
   };

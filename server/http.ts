@@ -479,7 +479,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Kriya One, Companion (companion.ts): its window's calls, the signed-in panel's only; its WebSocket is in attachUpgrades.
   if (side === 'panel' && !entered && one.isOne() && (await companion.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
 
-  // Kriya One, Kriya Universe (universe.ts): the same for its page.
+  // Kriya One, the OS view (universe.ts): the same for its page.
   if (side === 'panel' && !entered && one.isOne() && (await universe.publicRoute(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
   // The OS view's own calls (os.ts): what stands on its desktop, and the question at the end of setup.
   if (side === 'panel' && !entered && one.isOne() && (await os.route(req, res, url, json, readJson, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }))) return;
@@ -609,7 +609,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Companion's window (web/companion/, companion.ts), as the Meeting Coach's; not there while the setting is off.
   if (p === '/companion' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
     const html = companion.isOn() ? renderCompanion() : null;
-    if (!html) throw new HttpError(404, 'Companion (Beta) is off. Turn it on in Settings.');
+    if (!html) throw new HttpError(404, 'Companion is off. Turn it on in Settings.');
     const page = panelAuth.panelPage(req, html);
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
@@ -619,9 +619,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const page = panelAuth.panelPage(req, renderWelcome(UNIVERSE_NAME));
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
-  // Kriya Universe (web/universe/, universe.ts): the same, off until it is turned on.
+  // the OS view (web/universe/, universe.ts): the same, off until it is turned on.
   if (p === '/universe' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
-    if (!universe.isOn()) throw new HttpError(404, `${UNIVERSE_NAME} (Beta) is off. Turn it on in Settings.`);
+    if (!universe.isOn()) throw new HttpError(404, `${UNIVERSE_NAME} is off. Turn it on in Settings.`);
     const page = panelAuth.panelPage(req, renderUniverse(UNIVERSE_NAME, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null })));
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
@@ -630,7 +630,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const f = inside(paths.web, p.slice(4));
     if (!f) throw new HttpError(404, 'not found');
     // The bundled pdf.js (web/pdfview/pdfjs-<version>/) never changes under its versioned path.
-    // An app of Kriya Universe runs in this page only: cut off from the panel, however it is opened (docs/PROMPT-INJECTION.md).
+    // An app of the OS view runs in this page only: cut off from the panel, however it is opened (docs/PROMPT-INJECTION.md).
     if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', canvasOrigin.UNIVERSE_CSP);
     return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
   }

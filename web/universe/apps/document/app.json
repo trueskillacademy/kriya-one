@@ -6,6 +6,7 @@
   "status": "ready",
   "module": "app.js",
   "about": "Word files (.docx): letters, reports, notes. View only for the person; Kriya writes and changes the text, headings, lists and tables, and makes a PDF.",
+  "readonly": true,
   "opens": ["docx"],
   "small": [
     { "say": ["bold", "make it bold", "make this bold"], "label": "Bold", "do": [{ "op": "format", "at": "selection", "bold": true }] },

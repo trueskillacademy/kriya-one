@@ -196,22 +196,31 @@ export function inside(place: Place, names: unknown[]): string {
   return real;
 }
 
-/** May anything write to this path? Never in a "Look only" share, after symlinks and `..` are resolved. */
-export function mayWrite(p: string): { ok: true } | { ok: false; why: string } {
-  let real = path.resolve(p);
+/** The path with symlinks and `..` resolved, also of a file that isn't there yet. */
+function trulyAt(p: string): string {
+  const real = path.resolve(p);
   // The nearest folder that exists, resolved: a new file in a linked folder through a symlink is still in it.
   for (let at = real, rest: string[] = []; ; ) {
     try {
-      real = path.join(fs.realpathSync.native(at), ...rest);
-      break;
+      return path.join(fs.realpathSync.native(at), ...rest);
     } catch {
-      if (path.dirname(at) === at) break;
+      if (path.dirname(at) === at) return real;
       rest = [path.basename(at), ...rest];
       at = path.dirname(at);
     }
   }
-  for (const s of listShares()) if (s.mode === 'ro' && within(real, realOr(s.host || s.path))) return { ok: false, why: `“${s.name}” is linked as Look only. Kriya doesn’t change anything there.` };
-  const why = readRefusal(real);
+}
+/** The name of the "Look only" folder this path is in, or null. The closest link counts: one below it may be "Look and change". */
+export function lookOnly(p: string): string | null {
+  const real = trulyAt(p);
+  const over = listShares().map((s) => ({ s, at: realOr(s.host || s.path) })).filter((x) => within(real, x.at)).sort((a, b) => b.at.length - a.at.length)[0];
+  return over?.s.mode === 'ro' ? over.s.name : null;
+}
+/** May anything write to this path? Never in a "Look only" share, after symlinks and `..` are resolved. */
+export function mayWrite(p: string): { ok: true } | { ok: false; why: string } {
+  const only = lookOnly(p);
+  if (only) return { ok: false, why: `“${only}” is linked as Look only. Kriya doesn’t change anything there.` };
+  const why = readRefusal(trulyAt(p));
   return why ? { ok: false, why } : { ok: true };
 }
 

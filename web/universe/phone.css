@@ -36,18 +36,7 @@
 
 /* the Kriya tab. The other one stays where it was, unseen */
 [data-phone] [data-tab="kriya"] :is(.strip, .home, .wins, .wins *, .wall, .dock) { visibility: hidden !important; }
-[data-phone] [data-tab="desk"] :is(#float, #conv) { visibility: hidden; }
-[data-phone] #float.cmp-page { position: fixed; inset: 0 0 var(--tabs) !important; z-index: 980; width: auto; max-width: none; padding-top: env(safe-area-inset-top); background: var(--ts-surface); }
-[data-phone] #float .cmp { display: flex; flex-direction: column; width: auto; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
-[data-phone] #float .cmp-top { flex: none; min-height: 52px; padding: 0 6px 0 16px; cursor: default; }
-[data-phone] #float .cmp-top h2 { font-size: 18px; }
-[data-phone] #float .cmp-top .mark { width: 26px; height: 26px; }
-[data-phone] #b-small { display: none; }
-[data-phone] #cmp-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; font-size: 15px; }
-[data-phone] #cmp-body > * { flex: none; }
-[data-phone] .ask { position: sticky; bottom: 0; margin: auto 10px 10px; padding: 3px 3px 3px 14px; border-radius: 14px; }
-[data-phone] .ask input { min-height: 44px; font-size: 16px; }
-[data-phone] #cmp-body .btn { min-height: 44px; padding-inline: 16px; font-size: 14px !important; }
+[data-phone] [data-tab="desk"] #conv { visibility: hidden; }
 [data-phone] #conv:not([hidden]) { display: block; position: fixed; inset: 0 0 var(--tabs); z-index: 980; padding-top: env(safe-area-inset-top); overflow: hidden; background: var(--ts-surface); }
 
 /* the home screen */

@@ -477,7 +477,7 @@ export function init() {
   coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
-  universe.init({ read: readOwn, write: writeOwn }); // Kriya Universe (Beta): .one/universe.json
+  universe.init({ read: readOwn, write: writeOwn }); // The OS view: .one/universe.json
   osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the question at the end of setup: .one/osdesk.json
   Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
   telegram.init({ read: readOwn, write: writeOwn });
@@ -2828,7 +2828,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
-    // Kriya Universe (Beta): the same switch.
+    // The OS view: the same switch.
     if (p === '/api/one/universe' && method === 'GET') return ctx.json(res, 200, { on: universe.isOn(), name: UNIVERSE_NAME }), true;
     if (p === '/api/one/universe' && method === 'POST') {
       const ad = await import('./agentdesktop.ts');

@@ -6,6 +6,7 @@
   "status": "ready",
   "module": "app.js",
   "about": "PowerPoint files (.pptx): slides for a talk or a meeting. View only for the person; Kriya writes and changes titles, points, tables, notes and slides, and makes a PDF.",
+  "readonly": true,
   "opens": ["pptx"],
   "small": [
     { "say": ["next slide", "next"], "label": "Next slide", "do": [{ "op": "show", "at": "next" }] },
