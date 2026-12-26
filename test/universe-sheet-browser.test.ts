@@ -44,7 +44,7 @@ describe('The OS view: Sheet in the desk', () => {
   };
 
   test('the apps in their order; one request on a file; one Undo; a PDF with its fonts', async () => {
-    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['sheet', 'presentation', 'document', 'files', 'whiteboard', 'workforce', 'settings', 'desk']);
+    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['files', 'presentation', 'sheet', 'document', 'whiteboard', 'workforce', 'settings', 'desk']);
     await p.fill('#kriya > .k-ask input', 'Open sales-q4.csv and add the quarter totals and a chart');
     await p.press('#kriya > .k-ask input', 'Enter');
     await p.locator('#kriya .k-kri', { hasText: /Every region|Not done|didn/ }).first().waitFor({ timeout: 30_000 });

@@ -2,7 +2,7 @@
   "id": "sheet",
   "name": "Sheets",
   "icon": "sheets",
-  "order": 10,
+  "order": 30,
   "status": "ready",
   "module": "app.js",
   "about": "Tables, sums and charts. Opens and saves Excel files (.xlsx) and .csv, and makes a PDF.",

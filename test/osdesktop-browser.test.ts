@@ -36,7 +36,7 @@ describe('The OS view’s desktop', () => {
   };
 
   test('icons for the apps that are there; widgets with this Kriya’s own data, and none without a source', async () => {
-    assert.deepEqual(await p.locator('.d-ico').evaluateAll((l) => l.map((x: any) => x.dataset.id)), ['sheet', 'presentation', 'document', 'files', 'whiteboard', 'workforce', 'settings']);
+    assert.deepEqual(await p.locator('.d-ico').evaluateAll((l) => l.map((x: any) => x.dataset.id)), ['files', 'presentation', 'sheet', 'document', 'whiteboard', 'workforce', 'settings']);
     const shown = await p.locator('.wg').evaluateAll((l) => l.map((x: any) => x.dataset.w));
     for (const id of ['clock', 'workers', 'approvals', 'autos']) assert.ok(shown.includes(id), id);
     assert.ok(!shown.includes('playing') && !shown.includes('usage'), String(shown));

@@ -101,6 +101,8 @@ port.onmessage = ({ data: m }) => {
 let wanted = false;
 function takeFocus() {
   wanted = false;
+  // Only looked at: the keyboard is in the app, on none of its buttons.
+  if (host.readonly && !document.querySelector('[data-first]')) return void Object.assign(document.getElementById('app'), { tabIndex: -1, style: 'outline: none' }).focus({ preventScroll: true });
   (document.querySelector('[data-first]') ?? document.querySelector('button, input, [tabindex="0"], [contenteditable]'))?.focus({ preventScroll: true });
 }
 addEventListener('focus', () => wanted && takeFocus());

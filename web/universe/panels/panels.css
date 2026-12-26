@@ -167,7 +167,7 @@
 .osp-board .tab-body { grid-row: 4; position: relative; min-height: 0; overflow: hidden; }
 .osp-board .tab-body > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 .osp-board .tab-body > [hidden] { display: none !important; }
-.osp-board .tab-body > :is(.none, .site-card) { padding: 28px; font-size: 16px; color: var(--ts-text-muted); max-width: 640px; }
+.osp-board .tab-body > :is(.none, .site-card) { margin: 20px; padding: 10px 14px; border-radius: 10px; background: var(--ts-surface); font-size: 16px; color: var(--ts-text-muted); width: fit-content; max-width: 560px; }
 .osp-board .tabbed[hidden] { display: none !important; }
 .osp-board.phone .tabbar:not(.versions) { display: none; }
 .osp-board.phone .tabbar.versions { overflow-x: auto; }
@@ -212,6 +212,7 @@
 .osp-set .set-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow-y: auto; padding: 20px 26px calc(var(--dock, 0px) + 28px); }
 .osp-set .set-head { display: grid; gap: 6px; margin-bottom: 14px; max-width: 980px; }
 .osp-set .set-head h2 { font-size: 24px; }
+.osp-set .set-head .osp-quiet { padding: 0; }
 .osp-set .set-head h2:focus { outline: none; }
 .osp-set .set-pills { flex-wrap: wrap; width: fit-content; margin-top: 6px; }
 .osp-set .set-scope { min-height: 0 !important; background: none !important; }

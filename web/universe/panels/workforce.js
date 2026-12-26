@@ -53,7 +53,8 @@ export function mount(el, desk, opts = {}) {
   const job = make('p', { className: 'w-job' });
   const stepsEl = make('ol', { className: 'w-steps', attrs: { 'aria-label': 'Its last steps' } });
   const screen = make('div', { className: 'w-screen' });
-  const about = make('div', { className: 'w-main' }, head, job, make('h3', { textContent: 'Its last steps' }), stepsEl, make('h3', { className: 'w-what' }), screen);
+  const stepsHead = make('h3', { textContent: 'Its last steps' });
+  const about = make('div', { className: 'w-main' }, head, job, stepsHead, stepsEl, make('h3', { className: 'w-what' }), screen);
   two.detail.replaceChildren(about);
 
   let listKey = '';
@@ -81,6 +82,7 @@ export function mount(el, desk, opts = {}) {
     drawList(l);
     const w = l.find((x) => x.id === at);
     setTitle(w?.name ?? 'AI Workforce');
+    stepsHead.hidden = !w;
     if (!w) {
       pane = null;
       head.replaceChildren(make('h2', { textContent: 'No worker yet' }));

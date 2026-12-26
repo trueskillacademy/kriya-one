@@ -2,7 +2,7 @@
   "id": "presentation",
   "name": "Presentation",
   "icon": "presentation",
-  "order": 11,
+  "order": 20,
   "status": "ready",
   "module": "app.js",
   "about": "PowerPoint files (.pptx): slides for a talk or a meeting. View only for the person; Kriya writes and changes titles, points, tables, notes and slides, and makes a PDF.",

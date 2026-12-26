@@ -2,7 +2,7 @@
   "id": "document",
   "name": "Document",
   "icon": "document",
-  "order": 12,
+  "order": 40,
   "status": "ready",
   "module": "app.js",
   "about": "Word files (.docx): letters, reports, notes. View only for the person; Kriya writes and changes the text, headings, lists and tables, and makes a PDF.",
