@@ -50,7 +50,7 @@ export class Steps {
       const id = `k${++this.n}`;
       const step = { id, label, before: a, after: b, changed, undone: false };
       this.rev++;
-      await this.write(copy, { changed, step, marks: out.marks });
+      await this.write(copy, { changed, step, marks: out.marks, show: out.show });
       if (now.stopped) {
         // Stop came while the change was being drawn: the step is taken back whole.
         await this.undo(id);

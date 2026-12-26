@@ -18,11 +18,13 @@
 .office-page docx-editor { display: block; position: absolute; inset: 0; padding-bottom: var(--dock, 0px); }
 /* Presentation: the slides in a column on the left, the chosen one large. */
 .pres-body { flex: 1; min-height: 0; display: flex; }
-.pres-list { flex: none; width: 188px; overflow-y: auto; padding: 10px 10px calc(10px + var(--dock, 0px)); display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--ts-border); background: var(--ts-surface); }
-.pres-list button { position: relative; display: block; padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; overflow: hidden; }
-.pres-list button[aria-current="true"] { border-color: var(--ts-focus); }
-.pres-list button .pres-n { position: absolute; left: 4px; top: 2px; font-size: 11px; color: var(--ts-text-muted, #667); background: var(--ts-surface); border-radius: 4px; padding: 0 4px; }
-.pres-list .pres-thumb { pointer-events: none; transform-origin: 0 0; }
+.pres-list { flex: none; width: 196px; overflow-y: auto; padding: 10px 10px calc(10px + var(--dock, 0px)); display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--ts-border); background: var(--ts-surface); }
+.pres-list button { display: flex; align-items: flex-start; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.pres-list .pres-n { flex: none; width: 18px; padding-top: 2px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ts-text-muted, #667); }
+.pres-list .pres-thumb { flex: none; position: relative; overflow: hidden; border: 2px solid var(--ts-border); border-radius: 6px; background: #fff; }
+.pres-list .pres-thumb > * { pointer-events: none; }
+.pres-list button[aria-current="true"] .pres-thumb { border-color: var(--ts-focus); }
+.pres-list button[aria-current="true"] .pres-n { color: var(--ts-focus); font-weight: 600; }
 .pres-main { flex: 1; min-width: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 24px calc(24px + var(--dock, 0px)); }
 .pres-stage { position: relative; flex: none; box-shadow: 0 2px 12px rgb(0 0 0 / .18); background: #fff; transform-origin: 0 0; }
 .pres-stage-box { position: relative; flex: none; }
