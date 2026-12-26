@@ -20,7 +20,7 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
   fs.mkdirSync(path.join(home, '.one'), { recursive: true });
   fs.mkdirSync(path.join(home, 'jobs'), { recursive: true });
-  if (on) fs.writeFileSync(path.join(home, '.one', 'universe.json'), JSON.stringify({ on: true }));
+  if (on) fs.writeFileSync(path.join(home, '.one', 'universe.json'), JSON.stringify({ on: true, told: { conv: '', first: false, how: false, guides: [] } })); // as Kriya writes it
   fs.writeFileSync(path.join(home, 'state', 'state.json'), JSON.stringify({
     sessions: { 'w-wtax1': { sessionId: '00000000-0000-4000-8000-000000000000', token: 'replaced-at-start', configHash: null, turn: null } }, // it puts things on the canvas
     // A folder of its own for each: Kriya looks for a named file in its workers' folders, and other tests run beside this one.
