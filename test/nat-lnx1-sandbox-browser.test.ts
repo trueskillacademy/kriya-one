@@ -4,6 +4,7 @@
 // error ("bwrap: setting up uid map: Permission denied") until the test "runs the fix" (a flag file). Check again
 // re-probes; the guard is never bypassed. Light, dark and phone width; screenshots to NAT_LNX1_SHOTS when set.
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -205,7 +206,7 @@ test('setup: the sandbox step explains, shows the exact command, Check again re-
 
   // ---- Settings → Security & logins → Protection (after finishing setup): the same step, light and dark
   await d.click('[data-act="native-finish"]');
-  await d.waitForURL((u) => u.pathname === '/');
+  await useClassic(d);
   for (const [ctx, name] of [[dark, 'dark'], [light, 'light']] as const) {
     const s = ctx === dark ? d : p;
     await s.goto(`${base}/setup#settings/security/jail`, { waitUntil: 'networkidle' });

@@ -271,7 +271,7 @@ function renderNativeFinishingStep(initial = null) {
         'data-act': 'native-enter-chat',
         onclick: () => {
           stopped = true;
-          location.href = '/';
+          location.href = '/welcome';
         },
       },
       'Ready to experience the future →',
@@ -286,7 +286,7 @@ function renderNativeFinishingStep(initial = null) {
       'data-act': 'native-skip-voice',
       onclick: () => {
         stopped = true;
-        location.href = '/';
+        location.href = '/welcome';
       },
     },
     'Skip for now — finish in background',
@@ -423,7 +423,7 @@ function renderNativeFinishingStep(initial = null) {
         h(
           'div',
           { class: 'row' },
-          h('button', { type: 'button', class: 'primary', 'data-act': 'native-open-chat', onclick: () => (location.href = '/') }, 'Open Chat'),
+          h('button', { type: 'button', class: 'primary', 'data-act': 'native-open-chat', onclick: () => (location.href = '/welcome') }, 'Open Chat'),
         ),
       );
       $foot.hidden = true;
@@ -750,7 +750,7 @@ function renderNativeProviderStep() {
         renderNativeFinishingStep(nativeStatus);
         return;
       }
-      location.href = '/';
+      location.href = '/welcome';
     } catch (err) {
       say($finishMsg, err.message, 'err');
     }
@@ -952,8 +952,8 @@ function doneCard() {
     busy($go, async () => {
       const r = await api('/api/one/setup/finish', {});
       // Finished onto another engine than the one Kriya One started on: it restarts onto it first.
-      if (r.restart) return restartNotice($m, `Kriya One restarts to run on ${engineOf().label}…`, '/', false);
-      location.href = '/';
+      if (r.restart) return restartNotice($m, `Kriya One restarts to run on ${engineOf().label}…`, '/welcome', false);
+      location.href = '/welcome';
     }),
   );
   const v = S.voice;

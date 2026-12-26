@@ -5,6 +5,7 @@
 //    shown after a true restart, and position: fixed so <main id="app"> never shifts.
 // 4) Broken Chromium (missing libs) shows "Browser: cannot start" + the command that installs them in Setup (light + dark).
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -204,7 +205,7 @@ test('NAT-SANDBOXUX1 + NAT-BRHEALTH1: sandbox ok confirmation, browser install-d
 
   // Finish setup to test Settings → Protection
   await d.click('[data-act="native-finish"]');
-  await d.waitForURL((u) => u.pathname === '/');
+  await useClassic(d);
 
   // Block sandbox again, open Settings → Security → Protection, then fix & Check again (light + dark)
   for (const [page, mode] of [[p, 'light'], [d, 'dark']] as const) {

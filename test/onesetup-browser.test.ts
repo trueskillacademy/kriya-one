@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,7 +83,7 @@ async function setUp(o: One, name: string): Promise<Page> {
   await p.click('button:has-text("Save and continue")');
   await p.waitForSelector('h2:has-text("is ready")');
   await p.click('button:has-text("Open the chat")');
-  await p.waitForURL((u) => u.pathname === '/');
+  await useClassic(p);
   await p.waitForSelector('#input');
   return p;
 }

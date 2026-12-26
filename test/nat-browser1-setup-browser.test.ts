@@ -5,6 +5,7 @@
 // appears in the cache (a link to the test's Chromium) and Retry → the step goes, the one line says which browser,
 // /healthz says it (never its path), Settings → System shows it. Light and dark; screenshots to NAT_BROWSER1_SHOTS.
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,7 +158,7 @@ test('no browser: Setup says so, Install now fails with the real reason and offe
 
   // Settings → System: the same, from /healthz.
   await d.click('[data-act="native-finish"]');
-  await d.waitForURL((u) => u.pathname === '/');
+  await useClassic(d);
   await d.goto(`${base}/setup#settings/system`, { waitUntil: 'networkidle' });
   await d.waitForSelector('[data-key="browser"][data-browser-state="ready"]');
   assert.match(await d.locator('[data-key="browser"]').innerText(), /Kriya’s own Chromium/);
