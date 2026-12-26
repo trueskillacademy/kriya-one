@@ -53,6 +53,8 @@ describe('Kriya Universe’s page', () => {
     await tell('Put in the sales and write a summary');
     await says('many', /Test Table/);
     await says('crew', /2 workers/);
+    assert.deepEqual(await p.locator('.dock .busy').evaluateAll((l) => l.map((b: any) => b.dataset.id)), ['test', 'test2'], 'a ring around every app Kriya works in');
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
     assert.ok(await p.isVisible('#b-stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
     await says('work-title', /The table is filled in/);
