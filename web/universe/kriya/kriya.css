@@ -1,12 +1,12 @@
 /* Kriya's window in the OS view (window.js): .kw is the element it is given; .kw-orb and .kw-strip are the phone's talk button
    and strip. Its own names only, so that it can stand in any page; colours come from the Kriya tokens. */
 .kw, .kw-orb, .kw-strip {
-  --k-glass: rgba(252, 253, 255, .93); --k-rim: rgba(255, 255, 255, .75); --k-edge: rgba(11, 20, 51, .14); --k-hair: rgba(11, 20, 51, .12); --k-well: rgba(11, 20, 51, .065); --k-well2: rgba(11, 20, 51, .12);
+  --k-glass: rgba(252, 253, 255, .93); --k-rim: rgba(255, 255, 255, .75); --k-edge: rgba(11, 20, 51, .14); --k-hair: rgba(11, 20, 51, .12); --k-well: rgba(11, 20, 51, .065); --k-well2: rgba(11, 20, 51, .12); --k-on: #fff;
   --k-drop: 0 18px 50px rgba(9, 16, 50, .28), 0 3px 10px rgba(9, 16, 50, .14); --k-soft: cubic-bezier(.2, 0, 0, 1); --st: #7d879e;
   color: var(--ts-text); font: 400 14px/1.4 var(--ts-font-sans);
 }
-:root[data-theme="dark"] :is(.kw, .kw-orb, .kw-strip) { --k-glass: rgba(21, 24, 34, .95); --k-rim: rgba(255, 255, 255, .16); --k-edge: rgba(0, 0, 0, .5); --k-hair: rgba(255, 255, 255, .12); --k-well: rgba(255, 255, 255, .075); --k-well2: rgba(255, 255, 255, .14); --k-drop: 0 20px 56px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.kw, .kw-orb, .kw-strip) { --k-glass: rgba(21, 24, 34, .95); --k-rim: rgba(255, 255, 255, .16); --k-edge: rgba(0, 0, 0, .5); --k-hair: rgba(255, 255, 255, .12); --k-well: rgba(255, 255, 255, .075); --k-well2: rgba(255, 255, 255, .14); --k-drop: 0 20px 56px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35); } }
+:root[data-theme="dark"] :is(.kw, .kw-orb, .kw-strip) { --k-glass: rgba(21, 24, 34, .95); --k-rim: rgba(255, 255, 255, .16); --k-edge: rgba(0, 0, 0, .5); --k-hair: rgba(255, 255, 255, .12); --k-well: rgba(255, 255, 255, .075); --k-well2: rgba(255, 255, 255, .14); --k-on: rgba(255, 255, 255, .24); --k-drop: 0 20px 56px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.kw, .kw-orb, .kw-strip) { --k-glass: rgba(21, 24, 34, .95); --k-rim: rgba(255, 255, 255, .16); --k-edge: rgba(0, 0, 0, .5); --k-hair: rgba(255, 255, 255, .12); --k-well: rgba(255, 255, 255, .075); --k-well2: rgba(255, 255, 255, .14); --k-on: rgba(255, 255, 255, .24); --k-drop: 0 20px 56px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .35); } }
 :is(.kw, .kw-orb, .kw-strip)[data-voice="listening"] { --st: #0E8759; }
 :is(.kw, .kw-orb, .kw-strip)[data-voice="thinking"] { --st: #F5A524; }
 :is(.kw, .kw-orb, .kw-strip)[data-voice="speaking"] { --st: #4868DA; }
@@ -68,7 +68,7 @@
 .k-fix { flex-basis: 100%; }
 .k-mode { flex: none; margin: 0 10px 8px; display: flex; padding: 2px; border-radius: 10px; background: var(--k-well); }
 .k-mode button { flex: 1; min-height: 28px; border-radius: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-.kw .k-mode button[aria-pressed="true"] { background: var(--ts-surface-raised); box-shadow: 0 1px 3px rgba(0, 0, 0, .22); font-weight: 600; }
+.kw .k-mode button[aria-pressed="true"] { background: var(--k-on); box-shadow: 0 1px 3px rgba(0, 0, 0, .22); font-weight: 600; }
 
 .k-ib { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none; } .k-ib:hover { background: var(--k-well2); }
 :is(.kw, .kw-strip) .k-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 11px; border-radius: 8px; background: var(--k-well); font-size: 13px; font-weight: 600; white-space: nowrap; }
