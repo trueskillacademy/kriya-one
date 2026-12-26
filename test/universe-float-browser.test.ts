@@ -20,9 +20,7 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
     fs.writeFileSync(path.join(k.home, 'universe', 'files', 'sales-q4.csv'), CSV);
     p = await k.page('/universe');
     await p.setViewportSize({ width: 1280, height: 800 });
-    await p.waitForSelector('[data-do="start"]', { timeout: 30_000 });
-    await p.waitForTimeout(450);
-    await p.click('[data-do="start"]');
+    await p.waitForSelector('#ask:not([hidden])', { timeout: 30_000 });
     await p.waitForSelector('#ask:not([hidden])');
   });
   after(async () => void (await k?.close()));

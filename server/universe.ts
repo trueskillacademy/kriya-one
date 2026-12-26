@@ -285,15 +285,24 @@ async function ask(said: string, via: Via, id = newId('u'), words = message(said
     if (t.job === j) t.job = null;
   }
   const soon = !turn && !waiting.length;
-  // On the list before the inbox tells its listeners: the turn may begin inside enqueue.
   const r: Request = { id, said, via, item: '' };
   waiting.push(r);
   f.open = [...f.open, r];
-  const item = enqueue(via === 'voice' ? 'you (spoken)' : 'you', words);
-  r.item = item.id;
-  if (same) goesOn.set(item.id, same);
+  put(via === 'voice' ? 'you (spoken)' : 'you', words, r, same);
   changed();
   return { how: soon ? 'started' : 'next' };
+}
+/** Into Kriya's inbox. An idle Kriya begins with it inside enqueue, before its id is known here: `adding` is it then. */
+let adding: { r?: Request; same?: Job } | null = null;
+function put(from: string, words: string, r?: Request, same?: Job) {
+  adding = { r, same };
+  try {
+    const item = enqueue(from, words);
+    if (r) r.item = item.id;
+    if (same && adding) goesOn.set(item.id, same);
+  } finally {
+    adding = null;
+  }
 }
 const newJob = (said: string, via: Via, id: string, o: Partial<Job> = {}): Job => ({ id, said, via, name: short(said), state: 'running', title: 'Thinking', parts: [], steps: [], worker: null, here: true, at: Date.now(), first: null, total: null, ...o });
 function show(j: Job) {
@@ -305,10 +314,12 @@ const forget = (ids: string[]) => void (f.open = f.open.filter((r) => !ids.inclu
 
 /** The main session begins a turn with these items of its inbox. */
 function began(items: InboxItem[]) {
-  const mine = waiting.filter((r) => items.some((i) => i.id === r.item));
+  const now = adding;
+  adding = null; // taken: put() has nothing to remember for later
+  const mine = waiting.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
   waiting = waiting.filter((r) => !mine.includes(r));
   turn = { job: null, shared: items.length > mine.length, stopped: false, unseen: false };
-  const on = items.map((i) => goesOn.get(i.id)).find((j) => j);
+  const on = now?.same ?? items.map((i) => goesOn.get(i.id)).find((j) => j);
   for (const i of items) goesOn.delete(i.id);
   if (on) {
     // The same request, again: the steps it has stay in its one Undo.
@@ -610,8 +621,7 @@ async function answered(j: Job, app: App, args: { label: string }, k: Question, 
   if (j.steps.length && j.state !== 'running' && !jobs.includes(j)) jobs = [...jobs, j].slice(-20);
   const what = k.title || k.action;
   note = r.error ? { icon: 'triangle-alert', title: 'That didn’t work', sub: r.error } : { icon: 'check', title: `Done: ${args.label}` };
-  const i = enqueue('approval', `The person said yes to ${JSON.stringify(what)} in ${app.name}. ${r.error ? `It did not work: ${r.error}` : 'It is carried out.'} If something of the request is left, go on; else answer in a few words.`);
-  goesOn.set(i.id, j);
+  put('approval', `The person said yes to ${JSON.stringify(what)} in ${app.name}. ${r.error ? `It did not work: ${r.error}` : 'It is carried out.'} If something of the request is left, go on; else answer in a few words.`, undefined, j);
   changed();
 }
 function decided(a: Approval) {
@@ -789,12 +799,12 @@ export function state() {
   const phase = a ? 'asking' : live() || waiting.length ? 'working' : cutOff ? 'cut' : note ? 'note' : j ? j.state : 'idle';
   // A request that waits: for Kriya to begin, or for what it does now.
   const next = live() ? waiting : waiting.slice(1);
-  const soon = !live() && waiting[0] ? { id: waiting[0].id, name: short(waiting[0].said), state: 'running', title: turn || deps.main.busy() ? 'Kriya is busy with something else. This is next.' : 'Thinking', parts: [], steps: 0, sent: [], first: null, total: null, goOn: false, lead: null } : null;
+  const soon = !live() && waiting[0] ? { id: waiting[0].id, name: short(waiting[0].said), state: 'running', title: turn || deps.main.busy() ? 'Kriya is busy with something else. This is next.' : 'Thinking', parts: [], steps: 0, sent: [], first: null, total: null, goOn: false, lead: null, via: waiting[0].via, here: true } : null;
   const given = Object.entries(f.given).map(([app, w]) => ({ app, worker: w, name: workerOf(w)?.name ?? w, text: workerJobs.get(app)?.title ?? 'Starting' }));
   return {
     boot: BOOT, rev, name: NAME, phase, started: true,
     heard: live() ? j!.said : waiting[0]?.said ?? j?.said ?? null,
-    job: soon ?? (j && { id: j.id, name: j.name, state: j.state, title: j.title, parts: j.parts.map((p) => ({ ...p })), lead: j.parts[0]?.app ?? null, steps: j.steps.length, sent: j.steps.map((s) => ({ app: s.app, label: s.label })).slice(-40), first: j.first, total: j.total, goOn: canGoOn() }),
+    job: soon ?? (j && { id: j.id, name: j.name, state: j.state, title: j.title, parts: j.parts.map((p) => ({ ...p })), lead: j.parts[0]?.app ?? null, steps: j.steps.length, sent: j.steps.map((s) => ({ app: s.app, label: s.label })).slice(-40), first: j.first, total: j.total, goOn: canGoOn(), via: j.via, here: j.here }),
     given,
     workers: {},
     /** Where Kriya or a worker is at work now: the ring in the dock. */

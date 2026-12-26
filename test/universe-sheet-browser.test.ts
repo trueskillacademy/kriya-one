@@ -25,12 +25,10 @@ describe('Kriya Universe: Sheet in the desk', () => {
     p.on('response', (r) => { if (/universe\/files/.test(r.url())) wrote.push(`${Date.now() % 1e6} ${r.status()} ${r.url().split('/files/')[1]!.replace(/path=[^&]*/, '')}`); });
     p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
     try {
-      await p.waitForSelector('[data-do="start"]', { timeout: 30_000 });
+      await p.waitForSelector('#ask:not([hidden])', { timeout: 30_000 });
     } catch (e) {
       throw new Error(`${(e as Error).message}\n${await p.locator('#cmp').innerText()}; ${wrote.join(' | ')}`);
     }
-    await p.waitForTimeout(450);
-    await p.click('[data-do="start"]');
   });
   after(async () => void (await k?.close()));
   const frame = () => p.frames().find((f) => /frame\.html/.test(f.url()))!;

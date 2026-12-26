@@ -42,7 +42,7 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true }
     const cfg = path.join(home, 'claude');
     fs.mkdirSync(cfg);
     fs.writeFileSync(path.join(cfg, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-for-a-test' } }));
-    Object.assign(env, { UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-universe.mjs'), CLAUDE_CONFIG_DIR: cfg, FAKE_PACE: String(pace) });
+    Object.assign(env, { UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-universe.mjs'), CLAUDE_CONFIG_DIR: cfg, FAKE_PACE: String(pace), KRIYA_NATIVE_GUARD: 'unguarded' }); // no real engine: a machine whose sandbox is not set up can run it
     delete env.UPA_NO_AGENTS;
   }
   const server: ChildProcess = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

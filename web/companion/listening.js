@@ -1,7 +1,9 @@
-// Companion's listening, shared by the windows that listen all the time (web/companion/companion.js, Kriya Universe's
-// web/universe/universe.js): the microphone open or shut at its source, its level and its troubles, one sentence at a
+// Companion's listening, shared by the windows that listen themselves (web/companion/companion.js, Kriya's window in the OS
+// view: web/universe/kriya/talk.js): the microphone open or shut at its source, its level and its troubles, one sentence at a
 // time, Kriya's own voice never heard, and one listener in a whole browser. The rules are companionlib.js createEar.
-//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other.
+// Three ways to talk (ways): 'hands' (all the time, each sentence by itself), 'hold' (from down to up) and 'press' (press to
+// start, press to end). In the last two the microphone is shut at its source except while a sentence is being said.
+//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other, take (being said now, with hold or press).
 //   o: { paint(), note(text), sentence(text) → Promise, label, kind, meter: the element with the bars }
 import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
@@ -43,7 +45,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
     if (!t || t.companion) return;
     t.companion = true;
     L.micLabel = t.label;
-    t.addEventListener('ended', () => t === micTrack() && ear.lost('NotFoundError'));
+    t.addEventListener('ended', () => t === micTrack() && (L.take ? (ways.cancel(), (L.mic = 'missing'), paint()) : ear.lost('NotFoundError')));
   }
   navigator.mediaDevices?.addEventListener?.('devicechange', () => ['missing', 'failed'].includes(L.mic) && ear.retry());
 
@@ -76,6 +78,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
     void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR) });
   }
   onVoice((v) => {
+    if (v.target && v.target.kind !== kind) return;
     const live = v.state === 'rec' ? v.live : '';
     const got = v.state === 'busy';
     if (live === L.live && got === L.gotIt) return;
@@ -135,5 +138,75 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
       }
     }
   }
-  return { ear, silence, oneListener, began: () => began };
+
+  // ---- hold to talk, and press to start and to end
+  let way = 'hands';
+  /** Why it may not listen now, apart from the way: null, or the reason (createEar). */
+  const shut = () => ['start', 'muted', 'away', 'hold', 'other', 'closing'].find((w) => ear.has(w)) ?? null;
+  /** The take ended, however: the microphone goes off at its source, once nothing of the sentence is recorded any more. */
+  function letGo() {
+    if (!L.take) return;
+    L.take = false;
+    L.mic = 'off';
+    // After what called this: the recorder is stopped there first, so that its last part is in the sentence.
+    queueMicrotask(() => L.take || way === 'hands' || releaseMic());
+    paint();
+  }
+  /** Why the microphone did not start, in createEar's words. */
+  async function whyNot() {
+    if (!navigator.mediaDevices) return 'missing';
+    const p = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
+    if (p?.state === 'denied') return 'refused';
+    return (await navigator.mediaDevices.enumerateDevices().catch(() => [])).some((d) => d.kind === 'audioinput') ? 'failed' : 'missing';
+  }
+  onVoice((v) => {
+    if (!L.take || v.state === 'rec') return;
+    L.failed = v.status === 'Microphone unavailable' || v.status === 'The microphone needs HTTPS';
+    letGo();
+  });
+  const ways = {
+    get way() {
+      return way;
+    },
+    set(w) {
+      if (!['hands', 'hold', 'press'].includes(w) || w === way) return;
+      ways.cancel();
+      way = w;
+      ear.set('way', w !== 'hands');
+    },
+    shut,
+    /** Begins a sentence. False: it may not listen now, or one is being said or written down. */
+    start() {
+      if (way === 'hands' || shut() || heardOthers.size || L.take || voice.state !== 'idle') return false;
+      began = performance.now();
+      L.take = true;
+      L.mic = 'listening';
+      L.note = '';
+      void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR), untilEnd: true }).then(async () => {
+        if (voice.state !== 'rec') {
+          if (!L.failed) return;
+          L.failed = false;
+          L.mic = await whyNot();
+          paint();
+        } else if (!L.take) void stopListening(false), releaseMic();
+        else watchTrack();
+      });
+      paint();
+      return true;
+    },
+    /** Ends it and sends it. A touch shorter than a word sends nothing: false. */
+    end() {
+      if (!L.take) return true;
+      if (performance.now() - began < 300) return ways.cancel(), false;
+      if (voice.state === 'rec') void stopListening(true);
+      letGo();
+      return true;
+    },
+    cancel() {
+      if (!L.take) return;
+      if (voice.state === 'rec') void stopListening(false);
+      letGo();
+    },
+  };
+  return { ear, ways, silence, oneListener, began: () => began };
 }

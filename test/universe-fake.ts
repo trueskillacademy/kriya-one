@@ -1,5 +1,5 @@
-// The desk (web/universe/) with the real server/universe.ts behind it and an engine that is scripted instead of a model:
-// a test, or a person looking at the page, says what each worker does. Dev only; it listens on 127.0.0.1.
+// The desk (web/universe/) with the real server/universe.ts behind it and a main Kriya that is scripted instead of a model
+// (universe-main.ts): a test, or a person looking at the page, says what it does with each request. Dev only; it listens on 127.0.0.1.
 //   node test/universe-fake.ts [port]     plays SCENE below for every request
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,9 +7,10 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-export type Verb = (name: string, args: object) => Promise<any>;
-/** What a worker does in one turn: its key ('kriya' or an app), its prompt, its calls; it returns its last words. */
-export type Script = (key: string, prompt: string, verb: Verb) => Promise<string>;
+import { fakeMain, type MainScript } from './universe-main.ts';
+
+/** What Kriya does in one turn: what it was given, its calls; it returns its last words. */
+export type Script = MainScript;
 
 export async function fakeDesk(script: Script, port = 0) {
   const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-desk-'));
@@ -19,28 +20,10 @@ export async function fakeDesk(script: Script, port = 0) {
   fs.mkdirSync(OWN, { recursive: true });
   const [{ store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
   store.load();
-  const now = { script };
-  const session = (harness: string, name: string) => {
-    let cancel: (() => void) | null = null;
-    const record: any = (store.state.sessions[name] ??= { sessionId: 's', token: `tok-${name}`, configHash: null, turn: null } as any);
-    const w = () => store.state.workers.find((x) => `w-${x.id}` === name)!;
-    return {
-      harness, name, tmuxName: `upa-${name}`, record, token: record.token, isBusy: false,
-      status: () => null, view: async () => null, screen: async () => '', interrupt: async () => {}, warm: async () => {}, reset: async () => {},
-      kill: async () => cancel?.(),
-      runTurn: (_spec: any, prompt: string) =>
-        new Promise((ok) => {
-          let over = false;
-          cancel = () => void (over || ((over = true), ok({ ok: false, sent: true, reason: 'cancelled', text: '' })));
-          const verb: Verb = (n, a) => (over ? new Promise(() => {}) : (callVerb(n, a, { session: name, role: 'worker', workerId: w().id }, 'mcp') as Promise<any>));
-          now.script(w().universe!, prompt, verb).then((text) => over || ((over = true), ok({ ok: true, sent: true, reason: 'done', text })), (e) => over || ((over = true), ok({ ok: false, sent: true, reason: 'error', text: '', error: String(e?.message ?? e) })));
-        }),
-    } as any;
-  };
-  const engines = [{ id: 'claude', label: 'Claude Code', available: true, signedIn: true, models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }], efforts: ['low', 'medium', 'high'] }] as any[];
+  const kriya = await fakeMain({ script });
   universe.init(
     { read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) },
-    { engines: async () => engines, enginesNow: () => engines, session },
+    { main: kriya.main },
   );
   await universe.setOn(true);
 
@@ -83,8 +66,8 @@ export async function fakeDesk(script: Script, port = 0) {
   server.on('upgrade', (q, s, h) => void universe.upgrade(q, s, h, who(q)));
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   return {
-    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra,
-    play: (s: Script) => void (now.script = s),
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
+    play: (s: Script) => void (kriya.script = s),
     async close() {
       await universe.setOn(false);
       server.closeAllConnections();
@@ -96,25 +79,22 @@ export async function fakeDesk(script: Script, port = 0) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** One request over two apps: the table first, then both at once. */
-export const SCENE = (pace = 1): Script => async (key, prompt, verb) => {
-  const task = prompt.match(/\[(?:your part|request[^\]]*)\] (.*)/)?.[1] ?? '';
-  if (key === 'kriya') {
-    await sleep(400 * pace);
-    const a = await verb('app_work', { name: 'sales table and notes', parts: [{ app: 'test', task: 'Put in the sales by region' }] });
-    await verb('app_work', { name: 'sales table and notes', facts: String(a.results?.[0]?.from_the_worker), parts: [{ app: 'test', task: 'Mark the best region' }, { app: 'test2', task: 'Write a short summary' }] });
-    return 'The table is filled in, the best region is marked, and the summary is in the notes.';
-  }
-  const act = async (label: string, commands: object[], ms = 500) => (await sleep(ms * pace), await verb('do', { rev: 999, label, commands }));
-  if (/sales by region/.test(task)) {
-    await act('Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }, { op: 'add', text: 'West', value: 265 }]);
-    await act('Adding the rest', [{ op: 'add', text: 'East', value: 198 }]);
-    return 'Four regions, the total is 1193. North is the best with 420.';
-  }
-  if (/Mark the best/.test(task)) return await act('Marking North', [{ op: 'mark', id: 'L1', on: true }], 1500), 'North is marked.';
-  await act('Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
-  await act('Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
-  return 'The summary has three lines.';
+/** One request over two apps: the table first, then the notes. */
+export const SCENE = (pace = 1): Script => async (_t, verb) => {
+  const act = async (app: string, label: string, commands: object[], ms = 500) => {
+    await sleep(ms * pace);
+    const r = await verb('app_do', { app, rev: 999, label, commands });
+    if (r.error) throw new Error(r.error);
+  };
+  await sleep(400 * pace);
+  await verb('app_open', { app: 'test' });
+  await act('test', 'Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }, { op: 'add', text: 'West', value: 265 }]);
+  await act('test', 'Adding the rest', [{ op: 'add', text: 'East', value: 198 }]);
+  await act('test', 'Marking North', [{ op: 'mark', id: 'L1', on: true }]);
+  await verb('app_open', { app: 'test2' });
+  await act('test2', 'Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
+  await act('test2', 'Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
+  return 'SAY: The table is filled in and the summary is written.\nThe table is filled in, the best region is marked, and the summary is in the notes.';
 };
 
 if (process.argv[1] === import.meta.filename) {

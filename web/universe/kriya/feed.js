@@ -1,0 +1,67 @@
+// The one conversation with Kriya, as the server has it: the same messages Classic shows, live. Also who is working and the
+// questions that wait. Read only here; what the person says goes through talk.js.
+import { ORIGIN } from '/ui/app/api.js';
+import { applyApproval } from '/ui/pendingapprovals.js';
+
+const KEEP = 120; // messages held here; Classic has them all
+
+export function createFeed(desk) {
+  const listeners = new Set();
+  const tell = (what, x) => listeners.forEach((f) => f(what, x));
+  const feed = {
+    chat: [], workers: [], approvals: new Map(), busy: false, lost: false, loaded: false,
+    on: (f) => (listeners.add(f), () => listeners.delete(f)),
+    pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
+    close() {
+      closed = true;
+      es?.close();
+      listeners.clear();
+    },
+  };
+  let es = null;
+  let closed = false;
+  let asked = 0;
+  const alive = (l) => (l ?? []).filter((w) => !w.universe && !w.companion);
+
+  /** All of it: at the start, and after a break in the stream (messages may have been missed). */
+  async function load() {
+    const n = ++asked;
+    try {
+      const s = await desk.api('/api/state');
+      if (closed || n !== asked) return;
+      feed.chat = s.chat.slice(-KEEP);
+      feed.workers = alive(s.workers);
+      feed.approvals = new Map((s.approvals ?? []).map((a) => [a.id, a]));
+      feed.busy = s.master?.status === 'working';
+      feed.loaded = true;
+      feed.config = s.config;
+      tell('all');
+    } catch {
+      if (!closed) setTimeout(load, 3000);
+    }
+  }
+  function take(e) {
+    if (e.type === 'chat' || e.type === 'chat.update') {
+      const i = feed.chat.findIndex((m) => m.id === e.message.id);
+      if (i >= 0) feed.chat[i] = e.message;
+      else if (e.type === 'chat') feed.chat = [...feed.chat, e.message].slice(-KEEP);
+      tell(i < 0 && e.type === 'chat' ? 'new' : 'chat', e.message);
+    } else if (e.type === 'chat.reset') (feed.chat = e.messages.slice(-KEEP)), tell('all');
+    else if (e.type === 'say.early') tell('early', e);
+    else if (e.type === 'master') (feed.busy = e.status?.status === 'working'), tell('busy');
+    else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
+    else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
+    else if (e.type === 'clicker') tell('clicker', e);
+  }
+  // The same stream and the same name for this tab as Classic's panel: a clicker's presses find the page in front.
+  es = new EventSource(`/api/events?tab=${ORIGIN}`);
+  es.onmessage = (e) => take(JSON.parse(e.data));
+  es.onopen = () => {
+    feed.lost = false;
+    void load();
+  };
+  es.onerror = () => {
+    if (!feed.lost) (feed.lost = true), tell('busy');
+  };
+  return feed;
+}

@@ -494,7 +494,8 @@ export async function startListening(target, hint) {
     rec.node.port.onmessage = (e) => voice.state === 'rec' && !rec.tap && capture(e.data);
     // NAT-HANDSFREE1: local silence-based auto-send works for ALL voice modes (browser, native, servers).
     // Detection runs locally on the mic stream; only the finished utterance goes to the ASR server / engine.
-    if (listen.on || handsFreeAutoSend(lastStatus)) {
+    // (untilEnd: the person says when it ends, by letting go or pressing again: a pause to think does not.)
+    if (!target.untilEnd && (listen.on || handsFreeAutoSend(lastStatus))) {
       const thresh = listen.thresholdDb ?? micMinDb() ?? DEFAULT_THRESHOLD_DB;
       rec.vad = new HandsFreeDetector({
         pauseSec: handsFreePauseSec(),

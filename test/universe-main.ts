@@ -66,6 +66,7 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
       Object.assign(m, { turns: [], script: null, steers: true, conv: `c${Math.random()}`, interrupts: 0, callsChanged: 0, auto: true });
     },
   };
-  inboxEvents.on('item', () => setImmediate(m.pump));
+  // At once, inside enqueue, as master.ts does when it is idle.
+  inboxEvents.on('item', () => m.pump());
   return m;
 }
