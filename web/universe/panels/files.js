@@ -266,7 +266,10 @@ export function mount(el, desk, opts = {}) {
 
   // ------------------------------------------------------------ search
   let findTimer = 0;
+  let finding = 0; // the search that counts; a folder that is still on its way comes in beside it
   const clearFind = () => {
+    clearTimeout(findTimer);
+    finding++;
     findField.value = '';
     S.q = '';
     S.hits = null;
@@ -275,17 +278,18 @@ export function mount(el, desk, opts = {}) {
     clearTimeout(findTimer);
     findTimer = setTimeout(async () => {
       S.q = findField.value.trim();
+      const my = ++finding;
       if (!S.q) {
         S.hits = null;
         return drawItems();
       }
-      const my = ++seq;
       const q = new URLSearchParams({ place: S.at, dir: JSON.stringify(S.dir), q: S.q });
       try {
         const r = await api(`find?${q}`);
-        if (my !== seq) return;
+        if (my !== finding) return;
         S.hits = r;
       } catch (e) {
+        if (my !== finding) return;
         S.hits = { hits: [], done: true };
         say.textContent = e.error || 'The search did not work.';
       }

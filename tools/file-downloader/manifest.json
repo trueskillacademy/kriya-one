@@ -6,6 +6,7 @@
   "summary": "Let the user save files from this machine to the device the panel is open on (a canvas list with previews, Download, Download all as .zip). Refuses secrets.",
   "mcp": { "command": "node", "args": ["mcp.mjs"] },
   "app": { "static": "app" },
+  "window": { "width": 780, "height": 620 },
   "secrets": [],
   "workers": false
 }

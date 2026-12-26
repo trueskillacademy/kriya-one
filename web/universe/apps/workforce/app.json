@@ -1,1 +1,1 @@
-{ "id": "workforce", "name": "AI Workforce", "icon": "workforce", "order": 600, "status": "ready", "kind": "panel", "about": "All workers and what each one is working on now. Kriya directs them; this is for watching." }
+{ "id": "workforce", "name": "AI Workforce", "icon": "workforce", "order": 600, "status": "ready", "window": { "width": 1080, "height": 680 }, "kind": "panel", "about": "All workers and what each one is working on now. Kriya directs them; this is for watching." }

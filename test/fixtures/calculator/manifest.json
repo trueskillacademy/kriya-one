@@ -1,0 +1,9 @@
+{
+  "slug": "calculator",
+  "name": "Calculator",
+  "description": "A small calculator: the example of an app with a window size of its own (test/oswindow-browser.test.ts).",
+  "app": { "static": "app" },
+  "window": { "width": 360, "height": 560 },
+  "secrets": [],
+  "workers": false
+}

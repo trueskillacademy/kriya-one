@@ -1,1 +1,1 @@
-{ "id": "whiteboard", "name": "Whiteboard", "icon": "whiteboard", "order": 500, "status": "ready", "kind": "panel", "about": "What Kriya put on the canvas, one tab each, with its versions. Point at something and say what to change." }
+{ "id": "whiteboard", "name": "Whiteboard", "icon": "whiteboard", "order": 500, "status": "ready", "window": { "width": 1100, "height": 720, "fill": true }, "kind": "panel", "about": "What Kriya put on the canvas, one tab each, with its versions. Point at something and say what to change." }

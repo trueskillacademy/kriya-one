@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { windowOf, type AppWindow } from './oswindow.ts';
 
 // The OS view: the names people see, the apps (web/universe/apps/<id>/app.json) and the sentences that need no model.
 // No state here (universe.ts holds it).
@@ -28,6 +29,8 @@ export interface App {
   readonly: boolean;
   /** Not in the dock and no icon of its own: the panel `tool`, whose tab is the tool. */
   hidden: boolean;
+  /** The size its window opens at; null: a medium one. */
+  window: AppWindow | null;
   small: Small[];
 }
 
@@ -44,7 +47,7 @@ export function parseApp(id: string, j: any): App | null {
     .filter((s: any) => Array.isArray(s?.say) && Array.isArray(s?.do) && s.do.length)
     .slice(0, 40)
     .map((s: any): Small => ({ say: s.say.map(plain).filter(Boolean), label: text(s.label, 60) || text(s.say[0], 60), do: s.do }));
-  return { id, name: text(j.name, 40), icon: text(j.icon, 40), order: Number.isFinite(j.order) ? j.order : 100, status: j.status, kind, module, about: text(j.about, 200), opens: (Array.isArray(j.opens) ? j.opens : []).map((x: unknown) => text(x, 10).toLowerCase()).filter(Boolean), readonly: j.readonly === true, hidden: j.hidden === true, small };
+  return { id, name: text(j.name, 40), icon: text(j.icon, 40), order: Number.isFinite(j.order) ? j.order : 100, status: j.status, kind, module, about: text(j.about, 200), opens: (Array.isArray(j.opens) ? j.opens : []).map((x: unknown) => text(x, 10).toLowerCase()).filter(Boolean), readonly: j.readonly === true, hidden: j.hidden === true, window: windowOf(j.window), small };
 }
 
 export function loadApps(dir = path.join(paths.web, 'universe', 'apps')): App[] {

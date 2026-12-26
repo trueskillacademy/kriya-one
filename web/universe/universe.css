@@ -47,7 +47,7 @@
 .home, #icons, #widgets, .wins { position: absolute; inset: 0; }
 #icons, #widgets, .wins { bottom: var(--dock); pointer-events: none; }
 .home { transition: opacity .22s, transform .32s var(--soft); }
-.apps .home { visibility: hidden; opacity: 0; transform: scale(.97); transition: opacity .2s, transform .3s var(--soft), visibility 0s .2s; }
+.apps:not(.around) .home { visibility: hidden; opacity: 0; transform: scale(.97); transition: opacity .2s, transform .3s var(--soft), visibility 0s .2s; }
 .quiet #widgets { visibility: hidden; }
 .d-ico { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 5px; width: 116px; padding: 6px 0 4px; border: 0; border-radius: 14px; background: none; pointer-events: auto; touch-action: none; user-select: none; }
 .d-ico .app-ic { width: 60px; height: 60px; filter: drop-shadow(0 4px 7px rgb(8 12 40 / .34)); pointer-events: none; transition: transform .2s var(--spring); }
@@ -116,10 +116,13 @@
 .disc { flex: none; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle, #1B0B1E 5%, #F5A524 6% 24%, #1B0B1E 25% 38%, #37203A 39% 41%, #1B0B1E 42% 55%, #37203A 56% 58%, #1B0B1E 59%); box-shadow: 0 4px 10px rgb(0 0 0 / .35); }
 .disc.large { width: 88px; height: 88px; }
 
-/* windows: one in front, the others stay open behind it. Kriya at work there: a frame around it */
-.win { --dock: 0px; position: absolute; inset: 8px 10px 0; display: flex; flex-direction: column; border-radius: 14px; background: var(--ts-surface); box-shadow: 0 24px 60px rgb(6 10 34 / .42), 0 0 0 1px var(--edge); overflow: hidden; pointer-events: auto; }
+/* windows: one in front, the others stay open behind it. universe.js gives each its rectangle (winrect.js), but on a phone. Kriya at work there: a frame around it */
+.win { --dock: 0px; position: absolute; display: flex; flex-direction: column; border-radius: 14px; background: var(--ts-surface); box-shadow: 0 24px 60px rgb(6 10 34 / .42), 0 0 0 1px var(--edge); overflow: hidden; pointer-events: auto; }
+/* It changes its place at once: with less motion wished for, every change would else be a transition of one frame, and its
+   old place would be measured. The way in and out is universe.js swap(). */
+.win { transition: none !important; }
 .win.off { visibility: hidden; }
-.win-top { display: flex; flex: none; align-items: center; gap: 9px; height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface-raised); }
+.win-top { container: win-top / inline-size; display: flex; flex: none; align-items: center; gap: 9px; height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface-raised); }
 .win-top .app-ic { width: 24px; height: 24px; }
 .win-name { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-only { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 8px; background: var(--ts-surface-sunken); font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -128,6 +131,10 @@
 .win-body > iframe { display: block; width: 100%; height: 100%; border: 0; }
 .busy-tag { display: none; flex: none; padding: 1px 8px; border-radius: 99px; background: var(--ts-accent); color: var(--ts-on-accent); font-size: 12px; font-weight: 600; }
 .win.busy .busy-tag { display: block; }
+@container win-top (max-width: 560px) {
+  .view-only { display: none; }
+  :root:not([data-phone]) .win.busy .app-ic, .busy-tag .more { display: none; }
+}
 .win.busy::after { content: ""; position: absolute; inset: 0; z-index: 5; border: 2px solid var(--mark); border-radius: inherit; pointer-events: none; }
 .win .msg:not(.oset *) { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
 

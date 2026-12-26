@@ -148,6 +148,7 @@ describe('OS view panels', () => {
     await p.locator('.f-rows .f-it').first().waitFor();
     // A file that is gone by the time it is opened.
     await p.locator('.crumb').first().click();
+    await p.locator('.f-it', { hasText: 'big' }).waitFor(); // this look at the folder is over: only the next one can show the new file
     fs.writeFileSync(path.join(SHARED, 'Soon gone.txt'), 'x');
     await p.locator('.osp-seg button[aria-label="Tiles"]').click();
     await p.evaluate(() => (window as any).__os.inst.go({ tab: 'shared' }));
@@ -156,6 +157,17 @@ describe('OS view panels', () => {
     await p.locator('.f-it', { hasText: 'Soon gone.txt' }).click();
     await p.locator('.f-prev', { hasText: 'not there any more' }).waitFor();
     await until(async () => (await p.locator('.f-it', { hasText: 'Soon gone.txt' }).count()) === 0, 'the list forgets it');
+    // A search that starts while a folder is still on its way: the folder is there once the search is cleared.
+    await p.locator('.f-it', { hasText: 'big' }).click();
+    await p.locator('.f-it', { hasText: 'photo 0.txt' }).waitFor();
+    await p.route('**/api/os/files/list**', async (r) => (await new Promise((x) => setTimeout(x, 900)), r.continue()));
+    await p.locator('.crumb').first().click();
+    await p.fill('.osp-find', 'photo 4999');
+    await p.locator('.osp-quiet', { hasText: '1 found' }).waitFor();
+    await p.waitForTimeout(700);
+    await p.keyboard.press('Escape');
+    await p.locator('.f-it', { hasText: 'Review.pptx' }).waitFor({ timeout: 2000 });
+    assert.equal(await p.locator('.f-it', { hasText: 'photo 0.txt' }).count(), 0);
     await p.close();
   });
 

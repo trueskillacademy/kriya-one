@@ -39,6 +39,21 @@ describe('Add New App: the server', () => {
     const r = await f.until(id, 'ready', 'failed');
     assert.deepEqual([r.state, r.fill, r.open], ['ready', 1, { app: 'tool', tab: 'packing-list' }]);
     assert.equal(f.store.state.inbox.length, 0, 'the main Kriya has nothing left to do');
+    assert.match(f.jobs.at(-1)!.a.approach, /"window":\{"width":480,"height":680\}/, 'the builder is told to decide the size');
+    const m = JSON.parse(fs.readFileSync(path.join(f.HOME, 'tools', 'packing-list', 'manifest.json'), 'utf8'));
+    assert.deepEqual(m.window, { width: 480, height: 680 }, 'the builder left it out: Kriya’s own first guess');
+  });
+  test('the window’s size: the builder’s own is kept, one that can’t be is replaced', async () => {
+    for (const [name, wrote, want] of [['Sums', { width: 340, height: 500 }, { width: 340, height: 500 }], ['Wide sums', { width: 9, height: 'x', fill: true }, { width: 360, height: 560, fill: true }]] as const) {
+      const id = await add({ name, want: 'A calculator with large keys.' });
+      await f.until(id, 'building');
+      f.job.good();
+      const file = path.join(f.job.last().a.folder, 'manifest.json');
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), window: wrote }));
+      f.job.end('done');
+      await f.until(id, 'ready');
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).window, want);
+    }
   });
   test('the worker says done but the app does not start: failed, with the reason; tried again it is told why', async () => {
     const id = await add({ name: 'Broken one' });

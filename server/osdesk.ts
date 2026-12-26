@@ -8,6 +8,7 @@ import { paths } from './config.ts';
 import { hostPanelView } from './hostworkers.ts';
 import { masterView } from './master.ts';
 import type { Route } from './os.ts';
+import { windowOf } from './oswindow.ts';
 import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import * as universe from './universe.ts';
@@ -44,6 +45,8 @@ export interface Layout {
   /** Kriya's window, and how one talks to it; null: as it comes. */
   form: string | null;
   talk: string | null;
+  /** App → its window fills the area (true) or has its own size (false): only where the person chose otherwise than the app. */
+  fill: Record<string, boolean>;
 }
 const FORMS = ['left', 'right', 'float', 'mini'];
 const TALKS = ['hands', 'hold', 'press'];
@@ -56,7 +59,7 @@ interface Saved {
 type Io = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 
 const FILE = 'osdesk.json';
-const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null } });
+const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {} } });
 let io: Io | null = null;
 let f = blank();
 const save = () => io?.write(FILE, f);
@@ -111,6 +114,9 @@ export function cleanLayout(p: any, was: Layout): Layout {
   if (p?.icons && typeof p.icons === 'object') {
     out.icons = Object.fromEntries(Object.entries(p.icons).filter(([k]) => /^[\w:.-]{1,80}$/.test(k)).map(([k, v]) => [k, pair(v, 20_000)] as const).filter((x): x is [string, [number, number]] => !!x[1]).slice(0, 300));
   }
+  if (p?.fill && typeof p.fill === 'object' && !Array.isArray(p.fill)) {
+    out.fill = Object.fromEntries(Object.entries(p.fill).filter((x): x is [string, boolean] => /^[\w:.-]{1,80}$/.test(x[0]) && typeof x[1] === 'boolean').slice(0, 300));
+  }
   if (p?.widgets === null) out.widgets = null;
   else if (Array.isArray(p?.widgets)) {
     const seen = new Set<string>();
@@ -125,7 +131,7 @@ export function cleanLayout(p: any, was: Layout): Layout {
 // ---------------------------------------------------------------- the tools
 
 /** Every installed tool with an app of its own. */
-export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '' }));
+export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '', window: windowOf(t.window) }));
 
 export const state = () => ({ view: view(), layout: f.layout, tools: toolApps() });
 
@@ -225,8 +231,8 @@ async function heatNow() {
 export async function widgets() {
   const [u, h] = await Promise.all([usageNow(), heatNow()]);
   const playing = playingNow();
-  // `tools`: changes when a tool is installed, renamed or removed; the page then asks for its icons again.
-  return { tools: toolApps().map((t) => `${t.slug}:${t.name}`).join('|'), clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
+  // `tools`: changes when a tool is installed, renamed, given another size or removed; the page then asks for its icons again.
+  return { tools: toolApps().map((t) => `${t.slug}:${t.name}:${t.window ? Object.values(t.window).join('x') : ''}`).join('|'), clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
 }
 
 /** Play, pause, next and previous: the state the music's page follows, as the canvas itself sets it. */

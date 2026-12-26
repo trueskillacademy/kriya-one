@@ -4,7 +4,7 @@ description: "Build an app or tool: analyse the description, run app_wizard (bro
 when_to_use: "build me an app; make a tracker / calorie counter / calculator / shared expense list / inventory / CRM / dashboard / tool; build an app with a backend and show it on the canvas; a web front end that saves data; the canvas is blank; the app on the canvas doesn't work; show my dev server on the canvas"
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-09T00:00:00.000Z"
+  kriya-updated: "2026-12-26T00:00:00.000Z"
 ---
 # Building an app or tool
 
@@ -51,12 +51,16 @@ Private local tool with backed-up data and NO Publish panel (reference/making-to
 ```
 $UPA_HOME/tools/<slug>/           (slug: lower-case letters, digits and dashes; the folder name)
   manifest.json   {"slug":"<slug>","name":"Expense Tracker","description":"…","summary":"one line for your instructions",
-                   "app":{"start":"start.mjs"},"secrets":[],"workers":false}
+                   "app":{"start":"start.mjs"},"window":{"width":480,"height":680},"secrets":[],"workers":false}
   start.mjs       Cross-OS Node entrypoint listening on $PORT (or start.sh on POSIX)
   server.mjs, index.html, app.js …
   state/          its data (git leaves it out; reload_tools snapshots it first): open "$UPA_TOOL_DIR/state/…"
 ```
 
+- **`window` is the size its page opens at on a desktop** (the OS view), in px, whole numbers: width 280 to 2000, height
+  200 to 1400. Decide it for each app; `app_wizard` answers with a first guess. A calculator or a timer is about 360 x 560,
+  a list or a tracker 480 x 680, a dashboard 1080 x 700. The first screen must look right at exactly that size, without
+  scrolling sideways. Only an app that needs all the room there is adds `"fill": true`. On a phone it is always full screen.
 - Then `reload_tools`: it commits the folder (each tool is a git repo) and runs the start-up check (`start.mjs` / `start.sh` must
   listen on `$PORT`); a failure comes back as `[tool "<slug>" · update failed]` with the reason, and is rolled back.
 - Show it with `canvas_open_tool({tool: "<slug>"})`, then `canvas_check({item_id})` as in section 2.
