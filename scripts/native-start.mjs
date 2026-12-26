@@ -199,6 +199,16 @@ export const bundledTmuxBin = (appRoot) => {
   return dir && fs.existsSync(path.join(dir, 'tmux')) ? dir : '';
 };
 
+/**
+ * The folders of a Mac install kept apart from the usual one, for its LaunchAgent: without them its rollback from
+ * Settings aims at /Applications and ~/Library/LaunchAgents. TMUX_TMPDIR only together with a LaunchAgents folder of
+ * its own: one from the user's shell alone would hide the sessions that already run.
+ */
+export function ownMacFolders(env = process.env) {
+  const keys = ['KRIYA_APPLICATIONS', 'KRIYA_LAUNCH_AGENTS_DIR', ...(env.KRIYA_LAUNCH_AGENTS_DIR ? ['TMUX_TMPDIR'] : [])];
+  return Object.fromEntries(keys.filter((k) => env[k]).map((k) => [k, env[k]]));
+}
+
 /** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
 export function renderLaunchdPlist(opts) {
   const {
@@ -215,6 +225,7 @@ export function renderLaunchdPlist(opts) {
     lang = 'en_US.UTF-8',
     lcAll = '',
     nodeVersion = process.versions.node,
+    ownFolders = {},
   } = opts;
   const label = `in.getkriya.one.${name}`;
   const agentRoot = path.join(instanceDir, 'agent');
@@ -260,6 +271,7 @@ export function renderLaunchdPlist(opts) {
     ...(shares.length ? [['KRIYA_ONE_SHARES', shares.join('|')]] : []),
     ...(unguarded ? [['KRIYA_NATIVE_GUARD', 'unguarded']] : []),
     ...(noAgents ? [['UPA_NO_AGENTS', '1']] : []),
+    ...Object.entries(ownFolders),
   ];
   const envXml = envEntries
     .map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`)
@@ -544,6 +556,7 @@ async function main() {
         unguarded: values.unguarded,
         noAgents: values['no-agents'],
         home: os.homedir(),
+        ownFolders: ownMacFolders(),
       }),
     );
     process.exit(0);

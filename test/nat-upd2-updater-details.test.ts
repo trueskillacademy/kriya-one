@@ -5,6 +5,7 @@
 //      "restarting it once it is idle" was never logged: the loop now looks (and says so) first.
 //   3. The macOS LaunchAgent had no KRIYA_DIR, so a --data instance's VS Code landed in ~/Kriya/vscode.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -66,6 +67,24 @@ describe('NAT-UPD2 NAT-UPG5: the loop says it will restart the session once it i
 });
 
 describe('NAT-UPD2 the macOS LaunchAgent carries KRIYA_DIR (a --data instance keeps everything there)', () => {
+  test('--print-plist keeps an install of its own apart: its Applications, LaunchAgents and tmux folders; a usual install gets none of them', () => {
+    const run = (extra: Record<string, string>) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: '/Users/x', ...extra };
+      for (const k of ['KRIYA_APPLICATIONS', 'KRIYA_LAUNCH_AGENTS_DIR', 'TMUX_TMPDIR']) if (!(k in extra)) delete env[k];
+      const r = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'native-start.mjs'), '--name', 't2-own', '--port', '19820', '--data', '/tmp/t2-own', '--print-plist'], { encoding: 'utf8', env });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    };
+    const own = run({ KRIYA_APPLICATIONS: '/tmp/t2/Apps & more', KRIYA_LAUNCH_AGENTS_DIR: '/tmp/t2/LaunchAgents', TMUX_TMPDIR: '/tmp/t2/tmux' });
+    assert.match(own, /<key>KRIYA_APPLICATIONS<\/key>\n\s*<string>\/tmp\/t2\/Apps &amp; more<\/string>/);
+    assert.match(own, /<key>KRIYA_LAUNCH_AGENTS_DIR<\/key>\n\s*<string>\/tmp\/t2\/LaunchAgents<\/string>/);
+    assert.match(own, /<key>TMUX_TMPDIR<\/key>\n\s*<string>\/tmp\/t2\/tmux<\/string>/);
+    const usual = run({});
+    assert.doesNotMatch(usual, /KRIYA_APPLICATIONS|KRIYA_LAUNCH_AGENTS_DIR|TMUX_TMPDIR/);
+    // A TMUX_TMPDIR of the user's shell alone changes nothing: the sessions that run now stay found.
+    assert.equal(run({ TMUX_TMPDIR: '/tmp/shell' }), usual);
+  });
+
   test('renderLaunchdPlist sets KRIYA_DIR to the instance’s data folder, as the systemd unit does', () => {
     const opts = { name: 'work', appRoot: '/Applications/Kriya One.app/Contents/Resources/app', instanceDir: '/Volumes/Data/KriyaWork/work', nodeBin: '/opt/homebrew/bin/node', port: 8820, bind: '127.0.0.1', home: '/Users/alice' };
     const plist = ns.renderLaunchdPlist(opts);

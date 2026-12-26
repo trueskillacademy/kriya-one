@@ -129,7 +129,10 @@ if grep -q '^KRIYA_ONE_IMAGE=' "$INST/kriya-one.env" 2>/dev/null && ! grep -q '^
   die "$INST belongs to Kriya One 0.4 (the image-based install, port ${PORT:-8810}); this app won't change or reuse it. To move over: remove it (kriya-one uninstall; its files stay), move $INST aside (e.g. to $INST-0.4; your memory files stay in its data/master/memory), run this again, then sign in again. Nothing was changed."
 fi
 HZ="http://127.0.0.1:${PORT:-8810}/healthz"
-healthz() { curl -fsS -m 3 "$HZ" 2>/dev/null || true; }
+# A named instance (or one in its own data folder) with no kriya-one.env is not installed yet: whatever answers on the
+# default port is another Kriya, never waited for, restarted or reported as this one.
+[ -f "$INST/kriya-one.env" ] || { [ "$NAME" = assistant ] && [ "$KDIR" = "$HOME/Kriya" ]; } || HZ=""
+healthz() { [ -n "$HZ" ] || return 0; curl -fsS -m 3 "$HZ" 2>/dev/null || true; }
 field() { printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -1; }
 # shellcheck disable=SC2016 # the sed pattern escapes regex characters: no expansion wanted
 shell_pids() { pgrep -f "$(printf '%s' "$TARGET/Contents/MacOS/" | sed 's/[].[*^$()+?{|\\]/\\&/g')" 2>/dev/null || true; }

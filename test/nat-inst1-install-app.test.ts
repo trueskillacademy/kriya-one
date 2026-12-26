@@ -285,6 +285,24 @@ describe('NAT-UPG3 install-app.sh: download, check, refuse', { skip: REAL_APP_RU
     }
   });
 
+  test('a named instance that is not installed yet: another Kriya on port 8810 is not taken for it, nor restarted', { timeout: 60_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-named'), TLS);
+    release(path.join(ROOT, 'rel-named'), NEW);
+    const m = await mac('named');
+    // curl: the computer's own Kriya answers on the default port, as this very build; everything else is the real curl.
+    fs.writeFileSync(path.join(m.bin, 'curl'), `#!/bin/sh\ncase "$*" in *127.0.0.1:8810/healthz*) echo asked >>'${m.dir}/asked-8810'; printf '{"ok":true,"build":"${B2}","master":"idle"}'; exit 0 ;; esac\nPATH='${process.env.PATH}' exec curl "$@"\n`, { mode: 0o755 });
+    try {
+      const r = await install(m, ch, ['--name', 't2-other', '--no-open']);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.equal(buildAt(m.target), B2);
+      assert.ok(!fs.existsSync(path.join(m.dir, 'asked-8810')), 'the other Kriya is not asked');
+      assert.doesNotMatch(r.out, /and running|Restarting Kriya/);
+      assert.doesNotMatch(fs.readFileSync(m.calls, 'utf8'), /launchctl/);
+    } finally {
+      ch.close();
+    }
+  });
+
   test('a download whose SHA-256 is not in the release\'s SHA256SUMS is refused: nothing installed, nothing signed', { timeout: 60_000 }, async () => {
     const ch = await channel(path.join(ROOT, 'rel-tamper'), TLS);
     release(path.join(ROOT, 'rel-tamper'), NEW, { tamper: true });
