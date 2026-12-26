@@ -8,6 +8,7 @@
 // more section, "OS view", with this view's own choices. They come through `desk.osPrefs` (prefs.js).
 import { hostDialogs } from '../../kit/kit.js';
 import { place } from '../../one/place.js';
+import { watch } from './live.js';
 import { make, scopedSheet, styles } from './ui.js';
 
 const SCOPE = '.oset .set-root';
@@ -159,6 +160,21 @@ export function mount(el, theDesk, opts = {}) {
     place.hash = to;
   };
   addEventListener('hashchange', onHash, true);
+  // Something was saved elsewhere (Kriya, another window or device): the cards that differ are drawn again in their place,
+  // as after a save here; what is typed in one stays (web/one/shell.js repaintSub). Not while a dialog is open or a
+  // field is being typed in: then when that is over.
+  let live = null;
+  let due = false;
+  const busy = () => page.root.querySelector('dialog[open]') || (page.root.contains(document.activeElement) && document.activeElement.matches('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=range], [type=button])') && document.activeElement.value);
+  async function news() {
+    if (due || !page?.state) return;
+    due = true;
+    while (page.box.isConnected && busy()) await new Promise((r) => setTimeout(r, 400));
+    due = false;
+    if (!page.box.isConnected) return;
+    await page.state.reload().then(() => page.box.isConnected && page.state.render(), () => {});
+  }
+  void watch((what) => (what === 'settings' || what === 'again') && void news()).then((w) => (live === false ? w.stop() : (live = w)), () => {});
   const ready = (async () => {
     if (!page?.state) await load(el);
     else {
@@ -183,6 +199,8 @@ export function mount(el, theDesk, opts = {}) {
     close() {
       removeEventListener('hashchange', onHash, true);
       said = () => {};
+      live?.stop();
+      live = false;
       if (!page) return;
       for (const d of page.root.querySelectorAll('dialog[open]')) d.close();
       page.box.remove(); // its cards stop asking the server

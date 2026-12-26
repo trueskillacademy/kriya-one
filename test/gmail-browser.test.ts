@@ -175,6 +175,11 @@ describe('the Gmail app', { skip }, () => {
     // Star from the reader.
     await page.click('#starBtn');
     await until(() => g.byMsgid(m.work.msgid).flags.has('\\Flagged'), 'starred');
+    // The assistant takes the star off while the app is open (mail_act): the list shows it, the message stays open.
+    await until(async () => (await page.locator('#list .row .star-t.on').count()) === 1, 'the star in the list');
+    assert.ok(!(await agent('mailbox_act', { ids: [m.work.msgid], action: 'unstar' })).error);
+    await until(async () => (await page.locator('#list .row .star-t.on').count()) === 0, 'live: the star is off');
+    assert.equal(await page.textContent('#rSubject'), 'Timesheet reminder');
 
     // Compose and Send: a draft in Gmail, a message to the assistant, nothing sent.
     await page.click('#composeBtn');

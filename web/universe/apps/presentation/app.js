@@ -409,6 +409,24 @@ export async function mount(el, host) {
       }
       return { docId: file?.path ?? 'New presentation.pptx', rev: steps.rev, summary: summaryOf(slides, L.canvasSize, file?.name ?? 'New presentation.pptx') };
     },
+    /** Another program wrote the open file: it is loaded again where the person was, unless something here is not saved. */
+    async changed({ path, stamp }) {
+      while (saving) await saving.catch(() => {});
+      const same = () => L && file?.path === path && file.stamp !== stamp && dirty === clean && !stuck && !steps.running;
+      if (!same()) return;
+      const got = await host.files.read(path);
+      if (!same() || got.stamp === file.stamp) return;
+      const { rev } = steps;
+      const [at, near] = [current, zoom];
+      file = { path: got.path, name: got.name, stamp: got.stamp, first: !!got.first };
+      mine = null;
+      await show(new Uint8Array(got.bytes), got.name);
+      zoom = near;
+      go(at);
+      steps.rev = rev + 1;
+      steps.replaced = steps.rev; // Kriya looks again before the next step
+      bar.say('Another program changed this file. This is the new version');
+    },
     async look(q = {}) {
       return { rev: steps.rev, ...lookText(slides, q.what, { selection, current: () => slides[current]?.kid }, Math.min(12_000, q.max ?? 3200)) };
     },

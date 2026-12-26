@@ -88,6 +88,7 @@ function connect() {
     tries = 0;
     takes = false; // from now on it only connects again
     tellView(true);
+    wins.get('files')?.panel?.changed?.(null); // a break: what was missed
   };
   sock.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -95,6 +96,9 @@ function connect() {
     else if (m.type === 'call') void called(m);
     else if (m.type === 'show') void openAt(m.app, undefined, m.tab, { stay: true });
     else if (m.type === 'moved') moved();
+    else if (m.type === 'theme') window.TSKit.mode() !== m.theme && window.TSKit.setMode(m.theme);
+    else if (m.type === 'file') wins.get(m.app)?.tell?.({ t: 'changed', path: m.path, stamp: m.stamp });
+    else if (m.type === 'folder') wins.get('files')?.panel?.changed?.(m);
     else if (m.type === 'windows') (kept = m.wins), (filled = m.fill), desktop?.heard({ wins: kept, fill: filled }), tellRoom(); // Kriya gave one another size
   };
   sock.onclose = (e) => {
@@ -238,7 +242,7 @@ async function panel(w) {
   const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
   const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
-  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), close: () => p.close() };
+  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
   w.panel.shown(visible(w.app.id));
 }

@@ -64,3 +64,28 @@ export function sheetFonts(base) {
   return [...four('Calibri', 'Carlito'), ...four('Carlito', 'Carlito'), ...four('Cambria', 'Caladea'), ...four('Caladea', 'Caladea'), ...four('Times New Roman', 'Tinos'), ...four('Courier New', 'Cousine')];
 }
 export const fontsFor = (list) => list;
+
+/** Where everything in `root` is scrolled to; → a function that puts it back once the page is drawn anew (within a second). */
+export function keepScroll(root) {
+  const all = (at, out = []) => {
+    for (const e of at.querySelectorAll('*')) {
+      out.push(e);
+      if (e.shadowRoot) all(e.shadowRoot, out);
+    }
+    return out;
+  };
+  const key = (e) => `${e.localName}.${e.className}`;
+  const was = [root, ...all(root)].filter((e) => e.scrollTop || e.scrollLeft).map((e) => ({ e, key: key(e), top: e.scrollTop, left: e.scrollLeft }));
+  return async () => {
+    for (const end = Date.now() + 1000; was.length && Date.now() < end; await new Promise((r) => setTimeout(r, 30))) {
+      const now = was.every((w) => w.e.isConnected) ? null : all(root);
+      let done = true;
+      for (const w of was) {
+        const e = w.e.isConnected ? w.e : now.find((x) => key(x) === w.key);
+        e?.scrollTo(w.left, w.top);
+        if (!e || Math.abs(e.scrollTop - w.top) > 1) done = false;
+      }
+      if (done) return;
+    }
+  };
+}

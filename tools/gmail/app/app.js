@@ -349,6 +349,13 @@ UPA.onState?.((state) => {
   if (changed) apply();
 });
 
+// A message was read, archived, drafted or sent by the assistant or in another window: the list again, in place.
+UPA.onData?.(({ own }) => {
+  if (own || !started) return;
+  void loadList(true);
+  void loadFolders().catch(() => {});
+});
+
 $('menuBtn').onclick = () => (document.body.classList.contains('rail-open') ? closeRail() : openRail());
 $('scrim').onclick = closeRail;
 $('searchForm').onsubmit = (ev) => {

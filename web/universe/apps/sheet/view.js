@@ -173,6 +173,13 @@ export class SheetView {
       }
     if (list.length) this.mark((this.last = list.slice(0, 30)));
   };
+  /** The sheet and the cell the person was on, in the file as it is now. */
+  goTo({ s, row, col }) {
+    const sheet = this.session.workbook.sheets[s] ? s : 0;
+    if (this.core.activeSheet !== sheet) this.ed.setActiveSheet(sheet);
+    const at = { row, col };
+    this.core.selection.set({ sheet, ranges: [{ start: at, end: at }], anchor: at, active: at });
+  }
   /** "Show me": the sheet and the first cell that Kriya changed last, marked again. */
   async place() {
     const at = this.last?.[0];

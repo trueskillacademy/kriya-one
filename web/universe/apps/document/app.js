@@ -4,7 +4,7 @@
 import { guide } from './guide.js';
 import { Steps } from './steps.js';
 import { blocksAt, lookText, nameBlocks, runCommands, summaryOf, textOf } from './commands.js';
-import { fontsFor, guardViewOnly, makeBar, MARK_MS, sheetFonts } from './office-ui.js';
+import { fontsFor, guardViewOnly, keepScroll, makeBar, MARK_MS, sheetFonts } from './office-ui.js';
 
 const isZip = (b) => b.length > 100 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 
@@ -289,6 +289,23 @@ export async function mount(el, host) {
         await show(await blank(), 'New document.docx');
       }
       return { docId: file?.path ?? 'New document.docx', rev: steps.rev, summary: summaryOf(model, model.blocks, file?.name ?? 'New document.docx') };
+    },
+    /** Another program wrote the open file: it is loaded again where the person was, unless something here is not saved. */
+    async changed({ path, stamp }) {
+      while (saving) await saving.catch(() => {});
+      const same = () => model && file?.path === path && file.stamp !== stamp && dirty === clean && !stuck && !steps.running;
+      if (!same()) return;
+      const got = await host.files.read(path);
+      if (!same() || got.stamp === file.stamp) return;
+      const { rev } = steps;
+      const back = keepScroll(box);
+      file = { path: got.path, name: got.name, stamp: got.stamp, first: !!got.first };
+      mine = null;
+      await show(new Uint8Array(got.bytes), got.name);
+      steps.rev = rev + 1;
+      steps.replaced = steps.rev; // Kriya looks again before the next step
+      await back();
+      bar.say('Another program changed this file. This is the new version');
     },
     async look(q = {}) {
       const r = lookText(model, model.blocks, q.what, { selection }, Math.min(12_000, q.max ?? 3200));

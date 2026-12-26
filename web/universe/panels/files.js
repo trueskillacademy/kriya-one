@@ -101,6 +101,34 @@ export function mount(el, desk, opts = {}) {
     drawItems();
   }
 
+  /** The folder on the screen changed: only what is different is drawn again. Nothing scrolls, and the keyboard stays. */
+  async function refresh() {
+    const place = placeOf();
+    if (!place || S.linking || S.hits) return;
+    const my = seq;
+    const items = [];
+    let r;
+    try {
+      do {
+        r = await api(`list?${new URLSearchParams({ place: place.id, dir: JSON.stringify(S.dir), from: String(items.length) })}`);
+        items.push(...r.items);
+      } while (r.more && r.items.length && items.length < S.items.length);
+    } catch {
+      return void (my === seq && load()); // it is gone: said there
+    }
+    if (my !== seq || S.linking || S.hits) return;
+    if (!S.error && r.more === S.more && JSON.stringify(items) === JSON.stringify(S.items)) return;
+    const before = S.items;
+    Object.assign(S, { items, total: r.total, more: r.more, error: '' });
+    const had = body.contains(document.activeElement) ? document.activeElement.dataset.name : undefined;
+    drawItems(true);
+    if (had) [...body.querySelectorAll('.f-it')].find((x) => x.dataset.name === had)?.focus({ preventScroll: true });
+    if (!pv || !S.sel || JSON.stringify(S.sel.dir) !== JSON.stringify(S.dir)) return;
+    const now = items.find((x) => x.name === S.sel.name);
+    const was = before.find((x) => x.name === S.sel.name);
+    if (now && was && (now.at !== was.at || now.size !== was.size) && ![...aside.querySelectorAll('audio, video')].some((m) => !m.paused)) showPreview(now, S.dir, false);
+  }
+
   function drawHead() {
     const place = placeOf();
     const kids = [];
@@ -176,18 +204,23 @@ export function mount(el, desk, opts = {}) {
     return b;
   }
 
-  function drawItems() {
-    dropThumbs();
+  let drawn = new Map(); // what an item says → its element, in the folder as it is drawn now
+  function drawItems(again = false) {
+    if (!again) dropThumbs(), drawn.clear();
     if (S.linking) return;
     if (S.error) return body.replaceChildren(make('p', { className: 'pv-none', textContent: S.error }));
     const hits = S.hits;
     const list = hits ? hits.hits : S.items;
     const grid = make('div', { className: S.view === 'list' ? 'f-rows' : 'f-grid', attrs: { role: 'list' } });
     grid.addEventListener('keydown', arrows);
+    const now = new Map();
     for (const it of list) {
-      const li = make('div', { attrs: { role: 'listitem' } }, itemEl(it, hits ? it.dir : null));
+      const key = JSON.stringify(it);
+      const li = drawn.get(key) ?? make('div', { attrs: { role: 'listitem' } }, itemEl(it, hits ? it.dir : null));
+      now.set(key, li);
       grid.append(li);
     }
+    drawn = now;
     const kids = [];
     if (hits) kids.push(make('p', { className: 'osp-quiet', attrs: { role: 'status' }, textContent: list.length ? `${list.length}${hits.done ? '' : '+'} found for “${S.q}”${hits.done ? '' : '. Only the first ones are shown.'}` : `Nothing here is called “${S.q}”.` }));
     else if (!list.length) kids.push(make('p', { className: 'pv-none', textContent: 'This folder is empty.' }));
@@ -229,7 +262,7 @@ export function mount(el, desk, opts = {}) {
     for (const b of body.querySelectorAll('.f-it[aria-pressed]')) b.setAttribute('aria-pressed', 'true');
     showPreview(it, dir);
   }
-  function showPreview(it, dir) {
+  function showPreview(it, dir, take = true) {
     pv?.close();
     aside.hidden = false;
     two.detail.classList.add('with-prev');
@@ -244,7 +277,7 @@ export function mount(el, desk, opts = {}) {
         void load();
       },
     });
-    if (desk.phone) close.focus();
+    if (desk.phone && take) close.focus();
   }
   function closePreview(focus = false) {
     pv?.close();
@@ -482,6 +515,10 @@ export function mount(el, desk, opts = {}) {
       if (on && !S.linking) void loadPlaces().then(() => load()).catch(() => {});
     },
     go,
+    /** The server saw a change in a folder (null: it may have missed some). */
+    changed(m) {
+      if (!m || (m.place === S.at && JSON.stringify(m.dir) === JSON.stringify(S.dir))) void refresh();
+    },
     title: () => title,
     focus: () => (two.list.querySelector('[aria-current]') ?? two.list.querySelector('button'))?.focus(),
     close() {

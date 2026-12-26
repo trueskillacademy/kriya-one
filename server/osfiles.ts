@@ -4,8 +4,10 @@ import type http from 'node:http';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { allowedFile, secretFile } from './files.ts';
+import { onScreen } from './livedata.ts';
 import { addShare, listShares, normalizeShareName, removeShare, SharesError, validateShareHostPath, type NativeShare } from './oneshares.ts';
 import { isNative, kriyaBaseDir, userHomeDir } from './runtime.ts';
+import { tellPage } from './universe.ts';
 
 // The OS view's Files (web/universe/panels/files.js): the folders Kriya may see, their files, a search by name, a
 // file's bytes for a preview or a download, and linking a folder of this computer. server/os.ts sends
@@ -266,6 +268,8 @@ async function list(place: Place, names: string[], from: number, sort: string) {
   const dir = inside(place, names);
   const st = fs.statSync(dir);
   if (!st.isDirectory()) throw new OsFilesError(400, 'not_folder', 'This is a file, not a folder.');
+  // Watched before it is read, so nothing falls between. The desk hears the place and the names, as it asked for them.
+  onScreen('files', dir, null, () => tellPage({ type: 'folder', place: place.id, dir: names }));
   const all = (await fs.promises.readdir(dir, { withFileTypes: true })).map((d) => itemOf(dir, d, place.root)).filter((x): x is Item => !!x);
   all.sort(sort === 'new' ? (a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || b.at - a.at : order);
   return { place: place.id, dir: names, total: all.length, from, items: all.slice(from, from + LIST_MAX), more: all.length > from + LIST_MAX };

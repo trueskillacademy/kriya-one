@@ -6,6 +6,7 @@ import * as canvas from './canvas.ts';
 import { WorkError, workApi, vaultEnabled } from './localwork.ts';
 import { paths, platformSecret } from './config.ts';
 import { ImapClient, ImapError, type ImapValue, decodeMailbox, fetchMap, mailboxArg, str, type Part } from './imap.ts';
+import { dataChanged } from './livedata.ts';
 import { SmtpError, sendMail } from './smtp.ts';
 import * as guard from './guard.ts';
 import { waitApproval } from './vault.ts';
@@ -535,6 +536,8 @@ export async function mailSend(a: { draft_id: string; approval_id: string }, who
 // ---------------------------------------------------------------- verbs (tools only) and the app's routes
 
 const run = <A>(fn: (a: A, who: Who) => Promise<unknown>) => (a: A, c: Caller) => fn(a, { session: c.session });
+/** One that changes the mailbox: an open Gmail app hears of it. */
+const told = <A>(fn: (a: A, who: Who) => Promise<unknown>) => (a: A, c: Caller) => run(fn)(a, c).then((r) => (dataChanged({ tool: 'gmail' }), r));
 const id = z.string().min(1).max(200);
 
 export const MAIL_VERBS = {
@@ -553,15 +556,15 @@ export const MAIL_VERBS = {
     input: { ids: z.array(id).min(1).max(100), action: z.enum(ACTIONS), label: z.string().max(200).optional() },
     roles: [] as Caller['role'][],
     forTools: true,
-    run: run(mailAct),
+    run: told(mailAct),
   },
-  mailbox_append_draft: { description: 'Gmail tool: save a draft (raw RFC 822, base64) in Drafts, replacing an older one.', input: { raw: z.string().max(36_000_000), replace_id: id.optional() }, roles: [] as Caller['role'][], forTools: true, run: run(mailAppendDraft) },
+  mailbox_append_draft: { description: 'Gmail tool: save a draft (raw RFC 822, base64) in Drafts, replacing an older one.', input: { raw: z.string().max(36_000_000), replace_id: id.optional() }, roles: [] as Caller['role'][], forTools: true, run: told(mailAppendDraft) },
   mailbox_send: {
     description: 'Gmail tool: send a draft, only with an APPROVED approval that names the draft id, every recipient and the subject (each approval sends once).',
     input: { draft_id: id, approval_id: z.string().min(1).max(64) },
     roles: [] as Caller['role'][],
     forTools: true,
-    run: run(mailSend),
+    run: told(mailSend),
   },
 };
 
@@ -587,6 +590,7 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
   if (!parsed.success) return reply(400, { error: parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') }), true;
   try {
     reply(200, await op.fn(parsed.data, 'panel'));
+    if (m[1] === 'act' || m[1] === 'draft') dataChanged({ tool: 'gmail' }, req.headers['x-upa-page']);
   } catch (e) {
     const status = e instanceof WorkError ? e.status : 500;
     reply(status, { error: (e as Error).message });

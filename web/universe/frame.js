@@ -88,6 +88,7 @@ port.onmessage = ({ data: m }) => {
     files.delete(m.id);
     return m.ok ? f?.ok(m.result) : f?.no(Object.assign(new Error(m.error?.message ?? 'That did not work.'), { code: m.error?.code }));
   }
+  if (m.t === 'changed') return void (chain = chain.then(() => app?.changed?.(m)).catch((e) => console.warn('the changed file was not loaded', e))); // another program wrote the open file
   if (m.t !== 'call') return;
   const go = () => run(m).then(
     (result) => port.postMessage({ t: 'answer', id: m.id, ok: true, result: JSON.parse(JSON.stringify(result ?? {})) }),

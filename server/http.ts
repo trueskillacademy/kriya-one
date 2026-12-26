@@ -714,11 +714,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res, url.searchParams.get('kriya-why')) : vscode.serve(req, res, m[2] + url.search);
     if (tool.app.start) {
       const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` }, {}, userToolJail(tool));
-      livedata.served({ tool: tool.slug }, [path.join(tool.dir, 'state'), path.join(config.sharedDir, tool.slug)], req, res);
+      // (Kriya's own tools say themselves what changed.)
+      if (tool.source === 'user') livedata.served({ tool: tool.slug }, [path.join(tool.dir, 'state'), path.join(config.sharedDir, tool.slug)], req, res);
       // A tool somebody made gets the bridge in its pages, as a canvas app does: so it hears of changes, and Kriya reaches it.
       const token = entered?.token;
       return proxy(req, res, port, m[2] + url.search, false, tool.source === 'user' ? { html: (h) => (token ? canvasOrigin.rewriteHtml(injectBridge(h), token) : injectBridge(h)) } : {});
     }
+    if (tool.source === 'user') livedata.served({ tool: tool.slug }, [path.join(tool.dir, 'state'), path.join(tool.dir, tool.app.static ?? 'app'), path.join(config.sharedDir, tool.slug)], req, res);
     const f = inside(path.join(tool.dir, tool.app.static ?? 'app'), decodeURIComponent(m[2]));
     if (!f) throw new HttpError(404, 'not found');
     return sendFile(req, res, f, { bridge: true, token: entered?.token });
