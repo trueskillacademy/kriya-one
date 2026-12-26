@@ -7,7 +7,7 @@ import * as M from '../server/officemake.ts';
 // the way its app opens it, one thing is changed with the app's own command, it is saved and read back. Nothing may be
 // lost: no part of the file, no text, no picture, link, footnote, table, chart, list, note or formatting; the change
 // is there; the file passes the check. OFFICE_ROUNDTRIP_TABLE=<file> writes the table for the report.
-const V: any = await import('./fixtures/office-variety.mjs');
+const V: any = await import('./fixtures/office-variety.mjs' as string);
 const { loadDocx }: any = await import('../web/vendor/ooxml-office/document-core.js' as string);
 const { PptxHandler }: any = await import('../web/vendor/ooxml-office/presentation-core.js' as string);
 const DC: any = await import('../web/universe/apps/document/commands.js' as string);
@@ -32,7 +32,7 @@ const textOf = (parts: Map<string, Buffer>, kind: string) => xmlParts(parts).fla
 const countOf = (parts: Map<string, Buffer>, kind: string) => Object.fromEntries(TAGS[kind].map((t) => [t, xmlParts(parts).reduce((n, [, b]) => n + (b.toString().match(new RegExp(`<${t}[ />]`, 'g')) ?? []).length, 0)]));
 
 async function editDocx(bytes: Buffer) {
-  const loaded = await quiet(() => loadDocx(bytes));
+  const loaded: any = await quiet(() => loadDocx(bytes));
   const m = loaded.model;
   let n = DC.nameBlocks(m.blocks, 1);
   const p = m.blocks.find((b: any) => b.type === 'paragraph' && DC.textOf(b).trim());
@@ -42,7 +42,7 @@ async function editDocx(bytes: Buffer) {
 }
 async function editPptx(bytes: Buffer) {
   const h = new PptxHandler();
-  const d = await quiet(() => h.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
+  const d: any = await quiet(() => h.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
   PC.nameSlides(d.slides);
   const e = d.slides.flatMap((s: any) => s.elements).find((x: any) => (x.type === 'text' || x.type === 'shape') && PC.plainText(x).trim());
   const table = e ? null : d.slides.flatMap((s: any) => s.elements).find((x: any) => x.type === 'table');

@@ -8,7 +8,7 @@
 }
 :root[data-theme="dark"] { --ts-surface: #14161C; --ts-surface-sunken: #1F222B; --ts-text: #F2F4FA; --ts-border: #2B2F3A; --ts-border-strong: #6B7390; --ts-primary-tint: #26304F; --ts-focus: #889DE7; color-scheme: dark; }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100dvh; display: grid; grid-template-rows: 44px minmax(0, 1fr); background: var(--ts-surface); color: var(--ts-text); font: 400 14px/1.4 var(--ts-font-sans); overflow: hidden; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: 44px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--ts-surface); color: var(--ts-text); font: 400 14px/1.4 var(--ts-font-sans); overflow: hidden; }
 .try-top { display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--ts-border); }
 .try-name { margin: 0 8px; font: 600 14px/1 var(--ts-font-display); }
 .try-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13px; }

@@ -255,7 +255,7 @@ async function checkPptx(parts: Map<string, Buffer>, r: Report) {
   try {
     const { PptxHandler } = await import(vendor('vendor/ooxml-office/presentation-core.js'));
     const bytes = Buffer.from(zip(parts));
-    const data = await quietly(() => new PptxHandler().load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
+    const data: any = await quietly(() => new PptxHandler().load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
     if (data.slides.length !== slides.length) r.errors.push(`Presentation sees ${data.slides.length} slides, the file has ${slides.length}`);
     else r.facts.push('opens in Presentation');
   } catch (e) {
@@ -297,7 +297,7 @@ async function checkDocx(parts: Map<string, Buffer>, r: Report) {
   }
   try {
     const { loadDocx } = await import(vendor('vendor/ooxml-office/document-core.js'));
-    const loaded = await quietly(() => loadDocx(zip(parts)));
+    const loaded: any = await quietly(() => loadDocx(zip(parts)));
     const blocks = loaded.model.blocks;
     r.facts.push(`${blocks.filter((b: { type: string }) => b.type === 'paragraph').length} paragraphs, ${blocks.filter((b: { type: string }) => b.type === 'table').length} tables`);
     r.facts.push('opens in Document');
@@ -327,7 +327,7 @@ async function checkXlsx(parts: Map<string, Buffer>, r: Report) {
   r.facts.push(`${sheets.length} sheets, ${formulas} formulas`);
   try {
     const { loadWorkbook } = await import(vendor('vendor/ooxml-sheet/core.js'));
-    const wb = await quietly(() => loadWorkbook(zip(parts)));
+    const wb: any = await quietly(() => loadWorkbook(zip(parts)));
     r.facts.push(`opens in Sheets (${wb.sheets.map((s: { name: string }) => s.name).join(', ')})`);
   } catch (e) {
     r.errors.push(`Sheets cannot open it: ${(e as Error).message}`);
@@ -341,7 +341,7 @@ async function checkXlsx(parts: Map<string, Buffer>, r: Report) {
 export async function recalc(file: string, out = file): Promise<{ formulas: number; lost: string[] }> {
   const before = unzip(fs.readFileSync(file));
   const { loadWorkbook, saveWorkbook, createEditSession } = await import(vendor('vendor/ooxml-sheet/core.js'));
-  const wb = await quietly(() => loadWorkbook(new Uint8Array(fs.readFileSync(file))));
+  const wb: any = await quietly(() => loadWorkbook(new Uint8Array(fs.readFileSync(file))));
   const session = createEditSession(wb);
   session.calc.recalculateAll();
   const bytes = Buffer.from(await saveWorkbook(session.workbook, 'xlsx'));
@@ -408,7 +408,7 @@ export function libreOffice(): string | null {
 export async function pdf(file: string, out = file.replace(/\.\w+$/, '.pdf')): Promise<{ out: string; pages: number; by: string; omitted: string[] }> {
   if (/\.pptx$/i.test(file)) {
     const { exportPptxFilePdf } = await import(vendor('vendor/ooxml-office/presentation-pdf.js'));
-    const r = await quietly(() => exportPptxFilePdf(new Uint8Array(fs.readFileSync(file)), { fonts: pdfFonts() }));
+    const r: any = await quietly(() => exportPptxFilePdf(new Uint8Array(fs.readFileSync(file)), { fonts: pdfFonts() }));
     fs.writeFileSync(out, r.bytes);
     return { out, pages: r.report.pages, by: 'the suite', omitted: (r.report.omitted ?? []).map((o: { kind: string; reason: string }) => `${o.kind}: ${o.reason}`) };
   }

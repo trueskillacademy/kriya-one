@@ -81,8 +81,9 @@ export async function mount(el, host) {
     return st;
   };
   const fit = () => {
-    const room = Math.max(200, main.clientWidth - 48);
-    const roomH = Math.max(150, main.clientHeight - 48);
+    const cs = getComputedStyle(main);
+    const room = Math.max(120, main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    const roomH = Math.max(90, main.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom));
     const s = Math.min(room / L.canvasSize.width, roomH / L.canvasSize.height);
     return zoom ? zoom : Math.max(0.1, s);
   };
