@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,7 +97,7 @@ test('no AVX: the setup’s voice step and Settings → How voice runs here say 
   assert.match((await p.textContent('[data-finish-ready]')) ?? '', /Voice is ready in this window/);
   await shot(p, 'vox3-setup-voice-step');
   await p.click('[data-act="native-enter-chat"]');
-  await p.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
+  await useClassic(p);
 
   // Settings (Advanced) → Voice → How voice runs here.
   await p.evaluate(async () => {

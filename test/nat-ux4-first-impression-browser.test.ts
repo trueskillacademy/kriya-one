@@ -11,6 +11,7 @@
 // Every screen: 0 console errors, no "undefined" / "null" in the text, nothing wider than the window.
 // KRIYA_UX4_SHOTS=<dir> saves a screenshot of each screen.
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -258,7 +259,7 @@ describe('NAT-UX4: first impression, setup tour, Ready button, opening canvas (L
       await clean(page, 'ready');
       await shot(page, `04-ready-cta-${scheme}.png`);
       await page.click('[data-act="native-enter-chat"]');
-      await page.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
+      await useClassic(page);
       await page.unroute('**/api/one/voice/native/status');
 
       // ---- 4. the opening canvas and the tour dialog

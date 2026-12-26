@@ -46,7 +46,7 @@ describe('Kriya Universe: Sheet in the desk', () => {
   };
 
   test('only Sheet, Canvas and Workers are there; one request on a file; one Undo; a PDF with its fonts', async () => {
-    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['sheet', 'canvas', 'workers', 'all']);
+    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['sheet', 'canvas', 'workers', 'desk']);
     await p.fill('#ask-in', 'Open sales-q4.csv and add the quarter totals and a chart');
     await p.press('#ask-in', 'Enter');
     await p.locator('#work-title', { hasText: /Every region|Not done|didn/ }).waitFor({ timeout: 30_000 });

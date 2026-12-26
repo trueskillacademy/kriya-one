@@ -34,7 +34,7 @@ export async function mount(el, host) {
           Object.assign(i, { name, type });
           i.setAttribute('aria-label', label);
           i.oninput = () => (m.person({ op: 'set', id: x.id, [name]: type === 'number' ? Number(i.value) : i.value }), host.emit('personChanged', { where: x.id }));
-          i.onfocus = () => ((picked = x.id), host.emit('selection', { label: `line ${m.items().findIndex((y) => y.id === x.id) + 1}`, text: m.items().find((y) => y.id === x.id)?.text }));
+          i.onfocus = () => ((picked = x.id), ((r) => host.emit('caret', { x: r.x, y: r.y, w: r.width, h: r.height }))(i.getBoundingClientRect()), host.emit('selection', { label: `line ${m.items().findIndex((y) => y.id === x.id) + 1}`, text: m.items().find((y) => y.id === x.id)?.text }));
           li.append(i);
         }
       }

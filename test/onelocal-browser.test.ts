@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -121,7 +122,7 @@ test('first run: Local model in the Engine step, Test, Test and continue, Done; 
   await p.waitForSelector('[data-engine-done=local]');
   assert.equal((await p.textContent('[data-engine-done=local]'))!.trim(), 'Local model · gpt-oss:20b · no sign-in needed');
   await p.click('button:has-text("Open the chat")');
-  await p.waitForURL((u) => u.pathname === '/');
+  await useClassic(p);
   // The registry entry Settings shows, and the engine on it.
   await p.goto(`${BASE}/setup#settings/models/local-models`);
   await p.waitForSelector('[data-llm]');

@@ -50,12 +50,16 @@ describe('Kriya Universe’s page', () => {
     await started();
     assert.equal(await p.textContent('#ear-title'), 'Muted');
     assert.equal(await mic(), 'off');
+    const rings = p.waitForFunction(() => { const w = window as any; w.__rings ??= new Set(); document.querySelectorAll('.dock .busy').forEach((b: any) => w.__rings.add(b.dataset.id)); return w.__rings.has('test') && w.__rings.has('test2'); });
     await tell('Put in the sales and write a summary');
     await says('many', /Test Table/);
     await says('crew', /2 workers/);
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
     assert.ok(await p.isVisible('#b-stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
     await says('work-title', /The table is filled in/);
+    await rings; // in the bar, around every app Kriya worked in
+    assert.equal(await p.locator('.dock .busy').count(), 0, 'and gone when it is done');
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [4, 3]);
     assert.equal(await inside('test').locator('.sum').textContent(), 'Total 1193');
     assert.equal(await p.textContent('#undo-lbl'), 'Undo: sales table and notes');
@@ -153,7 +157,9 @@ describe('Kriya Universe’s page', () => {
     await p.keyboard.press('Control+Alt+KeyK');
     await p.waitForFunction(() => document.activeElement!.id === 'ask-in');
     await p.keyboard.press('Control+Alt+KeyH');
-    await p.waitForFunction(() => (document.activeElement as HTMLElement).dataset.id === 'test');
+    await p.waitForFunction(() => (document.activeElement as HTMLElement).dataset.id === 'test' && !document.querySelector('.dock .front')); // the desktop
+    await p.keyboard.press('Control+Alt+KeyH');
+    await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test'); // and back
     await tell('close this app');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
     await p.waitForFunction(() => !document.getElementById('win-test'));
@@ -245,16 +251,49 @@ describe('Kriya Universe’s page', () => {
     assert.deepEqual(spoken, []);
   });
 
+  test('Kriya’s window steps aside for the line the person is in', async () => {
+    await p.evaluate(() => localStorage.setItem('kriya-universe-window', JSON.stringify({ small: false, open: { right: 900, top: 60 }, button: { right: 16, top: 14 } })));
+    await p.reload();
+    await started();
+    await p.click('.dock [data-id="test"]');
+    await inside('test').locator('button').first().focus();
+    await p.keyboard.press('Enter');
+    const field = inside('test').locator('[name="text"]').first();
+    await field.waitFor();
+    const clear = async () => {
+      const [a, b] = [(await field.boundingBox())!, (await p.locator('#float').boundingBox())!];
+      return a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height;
+    };
+    const a = (await field.boundingBox())!;
+    // Its own place is right on that line.
+    await p.evaluate(([x, y]) => localStorage.setItem('kriya-universe-window', JSON.stringify({ small: false, open: { right: Math.round(innerWidth - x! - 314 - 10), top: Math.max(0, Math.round(y! - 34 - 20)) }, button: { right: 16, top: 14 } })), [a.x, a.y] as const);
+    await p.reload();
+    await p.waitForSelector('#ask:not([hidden])'); // started already
+    await p.click('.dock [data-id="test"]');
+    await inside('test').locator('button').first().focus();
+    await p.keyboard.press('Enter');
+    await field.waitFor();
+    assert.ok(a.width > 10, 'its own place, 10 px right of where the line begins, is on the line');
+    await field.focus();
+    for (let i = 0; i < 40 && !(await clear()); i++) await p.waitForTimeout(50);
+    assert.ok(await clear(), 'beside the line');
+    assert.ok(Math.abs((await p.locator('#float').boundingBox())!.x - (a.x + 10)) > 20, 'and so not in its own place');
+  });
+
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
     await p.setViewportSize({ width: 390, height: 780 });
+    await p.click('#tabs [data-tab-to="kriya"]'); // Kriya and the desktop are two tabs there
     await started();
+    const fits = async (s: string) => {
+      const b = (await p.locator(s).boundingBox())!;
+      assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
+    };
+    for (const s of ['#ask-in', '#b-mute', '[data-more="kriya"]', '#talk']) await fits(s);
+    await p.click('#tabs [data-tab-to="desk"]');
     await p.click('.dock [data-id="test"]');
     await inside('test').locator('button').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    for (const s of ['#back', '#ask-in', '.dock [data-id="all"]', '#b-mute']) {
-      const b = (await p.locator(s).boundingBox())!;
-      assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
-    }
+    for (const s of ['#win-test [data-win="home"]', '#win-test [data-win="close"]', '#talk']) await fits(s);
     assert.deepEqual(errors, []);
   });
 });

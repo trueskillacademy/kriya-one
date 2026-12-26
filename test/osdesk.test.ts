@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { tmpDir } from './harness.ts';
+
+process.env.UPA_HOME = tmpDir('osdesk');
+const osDesk = await import('../server/osdesk.ts');
+
+const start = (was: unknown) => {
+  const kept: { now: any } = { now: was };
+  osDesk.init({ read: () => kept.now, write: (_n, d) => void (kept.now = structuredClone(d)) });
+  return kept;
+};
+
+test('the question is only for a new installation, and only once', () => {
+  start(null);
+  assert.equal(osDesk.asks(), false, 'an installation that is set up already is never asked');
+  const kept = start(null);
+  osDesk.newInstallation();
+  assert.equal(osDesk.asks(), true);
+  assert.equal(kept.now.choice, 'ask');
+  start({ choice: 'done', view: 'os' });
+  osDesk.newInstallation(); // setup gone through again
+  assert.equal(osDesk.asks(), false);
+});
+
+test('an answer nobody asked for is refused, and the view stays Classic while the OS view is off', async () => {
+  start(null);
+  await assert.rejects(osDesk.choose('os'), { code: 'asked' });
+  await assert.rejects(osDesk.choose('desktop'), { code: 'bad_request' });
+  start({ choice: 'done', view: 'os' });
+  assert.equal(osDesk.view(), 'classic');
+});
+
+test('a layout: what a page may keep, and nothing else', () => {
+  const was = osDesk.cleanLayout({}, { scene: 'valley', quiet: false, icons: {}, widgets: null });
+  const l = osDesk.cleanLayout({
+    scene: '../x', quiet: 1, icons: { sheet: [10.4, -5], 'tool:hum': [99_999, 3], '<b>': [1, 1], bad: 'x' },
+    widgets: [{ id: 'clock', size: 'S', at: [3, 0] }, { id: 'clock', size: 'M' }, { id: 'nope' }, { id: 'usage', size: 'huge', at: ['a', 2] }],
+  }, was);
+  assert.equal(l.scene, 'valley');
+  assert.equal(l.quiet, false);
+  assert.deepEqual(l.icons, { sheet: [10, 0], 'tool:hum': [20_000, 3] });
+  assert.deepEqual(l.widgets, [{ id: 'clock', size: 'S', at: [3, 0] }, { id: 'usage', size: 'M', at: [0, 2] }]);
+  assert.deepEqual(osDesk.cleanLayout({ quiet: true }, l), { ...l, quiet: true }, 'what is not sent stays');
+  assert.equal(osDesk.cleanLayout({ widgets: null }, l).widgets, null);
+});
+
+test('temperatures: the warmest sensor that says something believable; no sensors, no number', () => {
+  const dir = tmpDir('osdesk-heat');
+  for (const [n, t] of [['thermal_zone0', '48200'], ['thermal_zone1', '61900'], ['thermal_zone2', '-274000'], ['cooling_device0', '99000']]) {
+    fs.mkdirSync(path.join(dir, n!));
+    fs.writeFileSync(path.join(dir, n!, 'temp'), `${t}\n`);
+  }
+  assert.equal(osDesk.kernelHeat(dir), 62);
+  assert.equal(osDesk.kernelHeat(path.join(dir, 'none')), null);
+});

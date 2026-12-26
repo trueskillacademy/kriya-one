@@ -32,4 +32,31 @@ describe('Kriya Universe: the way in and back', () => {
     await p.waitForURL(`${k.base}/`);
     await p.close();
   });
+
+  test('the view is remembered: Kriya opens in the one used last; a link into Classic still goes there', async () => {
+    const at = async (path: string) => {
+      const p = await k.page(path);
+      await p.waitForSelector('#btn-universe:not([hidden]), .dock [data-id="workers"]');
+      const got = new URL(p.url());
+      await p.close();
+      return got.pathname + got.hash;
+    };
+    assert.equal(await at('/'), '/', 'Classic was used last');
+    const p = await k.page('/');
+    assert.match((await p.locator('#btn-universe:not([hidden])').textContent())!, /^\s*Switch to /);
+    await p.click('#btn-universe');
+    await p.waitForSelector('.dock [data-id="workers"]');
+    await p.close();
+    assert.equal(await at('/'), '/universe');
+    assert.equal(await at('/#workers'), '/#workers');
+    const q = await k.page('/universe');
+    assert.match((await q.textContent('#back'))!, /Switch to Classic/);
+    await q.click('#back');
+    await q.waitForSelector('#btn-universe:not([hidden])');
+    await q.waitForTimeout(500); // it doesn't come straight back
+    assert.equal(new URL(q.url()).pathname, '/');
+    await q.close();
+    assert.equal(await at('/'), '/');
+    assert.deepEqual(k.errors, []);
+  });
 });

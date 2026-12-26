@@ -9,14 +9,18 @@ import { cueSettings } from '../cue.js';
 import { hydrateIcons, icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
 import { countdown, effortFor, effortLabel, meaning, startFrom } from '../companion/companionlib.js';
-import { UNCLEAR, wireListening } from '../companion/listening.js';
 import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
-import { appIcon } from './icons.js';
+import { makeDesk } from './desk.js';
+import { makeDesktop } from './desktop.js';
+import { makePhone } from './phone.js';
+import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
+import { clockText, dayText } from './widgets.js';
 import { DOCK, elsewhere, follows, needs, nextApp, resultKey, small as smallView, standAt, undoView, view } from './universelib.js';
 
 const $ = (id) => document.getElementById(id);
+const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
 const shell = window.kriyaUniverse ?? null; // the desktop app around it; none in a browser
 const PAGE = crypto.randomUUID();
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -74,6 +78,7 @@ function take(st) {
   L.heard = S.heard ?? L.heard;
   drawApps();
   paint();
+  D.news(S);
 }
 
 let sock = null;
@@ -128,8 +133,30 @@ let front = null;
 let recent = [];
 let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
-let room = { left: 0, right: 0, bottom: DOCK, over: null };
-const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') };
+let room = { left: 0, right: 0, bottom: 0, over: null }; // of an app's own area: a window ends above the bar of apps
+const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') }; // these two take the page's older object; every other panel gets `desk`
+let away = null; // the app that Show desktop put away: once more brings it back
+// What every part gets (desk.js).
+const D = makeDesk({
+  apps: () => [...apps.values()].filter((a) => a.status !== 'coming').map((a) => ({ id: a.id, name: a.name, icon: a.icon, kind: a.kind, front: front === a.id, open: !!wins.get(a.id)?.on, working: busy(a.id) })),
+  open: (id, { path, tab } = {}) => openAt(id, path, tab),
+  close: (id) => closeWin(id),
+  desktop: (on) => showDesktop(on),
+  front: () => (front ? { id: front, name: L.nameOf(front), title: wins.get(front)?.file ?? '', selection: S?.selection?.app === front ? { ...S.selection, ...rectOf(wins.get(front)) } : null } : null),
+  say: (text) => send(text, 'typed'),
+});
+const { desk } = D;
+// Kriya's window of the OS view (kriya/window.js). Is its file there, then this page's own window (all of it from
+// #float: its start step, its listening, its key) is neither loaded nor active.
+const first = await desk.api('/api/os/desk/state').catch(() => null);
+const BRAIN = !!first?.parts.kriya;
+let kWin = null;
+/** Where the cell or line the person is in stands on the page, when the app told it (`caret`: in its own px). */
+function rectOf(w) {
+  if (!w?.cell) return {};
+  const b = w.body.getBoundingClientRect();
+  return { rect: { ...w.cell, x: Math.round(b.left + w.cell.x), y: Math.round(b.top + w.cell.y) } };
+}
 const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
 const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
 
@@ -139,16 +166,21 @@ function win(id) {
   const app = apps.get(id);
   const el = document.createElement('section');
   el.className = 'win off';
-  el.id = `win-${id}`;
+  el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  w = { el, app, on: false, file: '', redo: false, inst: '' };
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b><span class="busy-tag">Kriya is working here</span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  for (const k of ['aside', 'home']) el.querySelector(`[data-win="${k}"]`).onclick = () => showDesktop(true);
+  const shut = el.querySelector('[data-win="close"]');
+  shut.setAttribute('aria-label', `Close ${app.name}`);
+  shut.onclick = () => void closeWin(id);
+  w = { el, body: el.lastElementChild, app, on: false, file: '', redo: false, inst: '' };
   wins.set(id, w);
-  $('launcher').before(el);
+  $('wins').append(el);
   w.ready = app.kind === 'panel' ? panel(w) : frame(w);
   w.ready.catch((e) => {
     console.error(e);
-    el.replaceChildren(message(`${app.name} did not start.`, 'Try again', () => {
+    w.body.replaceChildren(message(`${app.name} did not start.`, 'Try again', () => {
       const was = front === id;
       drop(id);
       if (was) show(id);
@@ -170,8 +202,16 @@ function message(text, label, act) {
   return d;
 }
 async function panel(w) {
+  if (!Object.hasOwn(PANELS, w.app.id)) {
+    const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
+    const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
+    w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), tab: (tab) => (p.go({ tab }), true), focus: () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus(), close: () => p.close() };
+    w.file = p.title?.() ?? '';
+    w.panel.shown(front === w.app.id);
+    return;
+  }
   const m = await PANELS[w.app.id]();
-  w.panel = await m.mount(w.el, { api: panelFetch, front: () => front === w.app.id && !document.hidden, title: (t) => ((w.file = t), drawDock()), nameOf: L.nameOf });
+  w.panel = await m.mount(w.body, { api: panelFetch, front: () => front === w.app.id && !document.hidden, title: (t) => ((w.file = t), drawDock()), nameOf: L.nameOf });
   if (front === w.app.id) w.panel.shown(true);
 }
 
@@ -210,11 +250,10 @@ async function frame(w) {
       }
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'files') return void appFiles(w, port, m);
-      if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift });
-      if (m.t === 'pressed') launcher(false, true);
+      if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift, up: m.up });
     };
   });
-  w.el.append(el);
+  w.body.append(el);
   const r = await made;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   await there;
@@ -222,7 +261,7 @@ async function frame(w) {
 }
 function appEvent(w, type, data) {
   if (type === 'title') (w.file = String(data?.name ?? '').slice(0, 200)), drawDock(), tellView();
-  else if (type === 'caret') (w.cell = cellOf(data)), front === w.app.id && place();
+  else if (type === 'caret') (w.cell = cellOf(data)), front === w.app.id && (place(), D.news());
   else if (type === 'closed') closeWin(w.app.id);
   else if (['selection', 'personChanged', 'saved'].includes(type)) tellServer({ type: 'event', app: w.app.id, event: type, data });
 }
@@ -273,20 +312,21 @@ async function carry(id, app, method, args) {
 /** What the server has to know of the page, when it changed. */
 let told = '';
 function tellView(always) {
-  const on = open();
+  const on = open().filter((id) => !apps.get(id).tool); // an installed tool is no app that Kriya works in
   const m = {
-    type: 'view', front, open: on, files: Object.fromEntries(on.map((id) => [id, wins.get(id).file]).filter(([, f]) => f)),
+    type: 'view', front: front && apps.get(front).tool ? null : front, open: on, files: Object.fromEntries(on.map((id) => [id, wins.get(id).file]).filter(([, f]) => f)),
     redo: on.filter((id) => wins.get(id).redo), inst: Object.fromEntries(on.map((id) => [id, wins.get(id).inst ?? ''])),
   };
   const k = JSON.stringify(m);
   if (k === told && !always) return;
   told = k;
   tellServer(m);
+  D.news();
 }
 
 // ---------------------------------------------------------------- one app at a time
 
-const handsIn = () => front !== null && !!wins.get(front)?.el.contains(document.activeElement);
+const handsIn = () => front !== null && !!wins.get(front)?.body.contains(document.activeElement);
 /** The first time an app grows out of its icon; between open apps the screen slides sideways. */
 function swap(from, id, first, still) {
   for (const [k, w] of wins) {
@@ -302,7 +342,7 @@ function swap(from, id, first, still) {
   if (old) old.classList.remove('off');
   let a;
   if (first || !old) {
-    const b = dockBtn(id).getBoundingClientRect();
+    const b = ((desk.phone && $('icons').querySelector(`[data-id="${id}"]`)) || dockBtn(id)).getBoundingClientRect();
     const r = $('area').getBoundingClientRect();
     e.style.zIndex = 2;
     a = e.animate([{ transform: `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
@@ -320,7 +360,7 @@ function setFront(id, first, still) {
   const from = front;
   if (from === id) return;
   front = L.front = id;
-  if (id) recent = [id, ...recent.filter((x) => x !== id)];
+  if (id) (recent = [id, ...recent.filter((x) => x !== id)]), phone.mark();
   place();
   drawDock(); // first, so that the icon the app grows from is there
   swap(from, id, first, still);
@@ -341,6 +381,42 @@ function show(id, tab, { focus = true } = {}) {
   if (tab) void w.ready.then(() => w.panel && !w.panel.tab(tab) && note(`I can’t find “${tab}” in ${app.name}.`)).catch(() => {});
   if (focus) void focusApp(id);
   drawDock();
+  tellView();
+  paint();
+}
+/** desk.openApp: an app or a panel, at a file or a tab. */
+async function openAt(id, path, tab) {
+  if (id === 'tool') return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path) : false; // each tool has a window of its own
+  if (!apps.has(id)) id = { whiteboard: 'canvas', workforce: 'workers' }[id] ?? id; // the panels these two take the place of
+  const app = apps.get(id);
+  if (!app || app.status === 'coming') return false;
+  const w = win(id);
+  const fresh = !w.panel;
+  if (fresh) w.first = { path, tab }; // a panel that is only now being made starts there
+  phone.go('desk');
+  show(id, app.kind === 'panel' && !Object.hasOwn(PANELS, id) ? null : tab);
+  try {
+    await w.ready;
+    if (w.panel?.go && !fresh && (path || tab)) w.panel.go({ path, tab });
+    else if (w.call && path) await w.call(crypto.randomUUID(), 'open', { path });
+    return true;
+  } catch (e) {
+    note(e.message);
+    return false;
+  }
+}
+/** Everything off the screen, and back to the same place. Nothing is closed. */
+function showDesktop(on = front !== null) {
+  if (on) {
+    if (!front) return;
+    away = front;
+    setFront(null);
+    dockBtn(away)?.focus();
+  } else {
+    if (front) return;
+    const to = wins.get(away)?.on ? away : recent.find((id) => wins.get(id)?.on);
+    if (to) return show(to);
+  }
   tellView();
   paint();
 }
@@ -385,7 +461,7 @@ async function closeWin(id) {
     const to = recent[0] ?? null;
     setFront(to, false, true);
     if (to) void focusApp(to);
-    else (dockBtn(id) ?? dockBtn('all')).focus();
+    else (dockBtn(id) ?? dockBtn('desk')).focus();
   }
   drawDock();
   tellView();
@@ -400,46 +476,31 @@ function step(by) {
 // ---- the bar of apps
 const busy = (id) => S?.phase !== undefined && ['working', 'asking'].includes(S.phase) && !!S.job?.parts.some((p) => p.app === id && (p.s === 'working' || p.s === 'starting'));
 const dockBtn = (id) => $('dock').querySelector(`[data-id="${id}"]`);
+// In the bar: Kriya's own apps, Web Browser and Music, then what else is open, and Show desktop.
+const inDock = (a) => !a.tool || a.icon === 'browser' || a.icon === 'music';
+let dockKey = '';
+let waiting = 0; // workers that wait for the person
+const crewApp = () => ['workforce', 'workers'].find((id) => apps.has(id));
 function buildDock() {
-  const make = (id, name, ico, kind, act) => {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.id = id;
-    b.dataset.kind = kind;
-    b.onclick = act;
-    const i = document.createElement('span');
-    i.className = 'app-ico';
-    i.append(appIcon(ico));
-    const t = document.createElement('span');
-    t.className = 'tip';
-    t.setAttribute('aria-hidden', 'true');
-    t.textContent = name;
-    b.append(i, t);
-    li.append(b);
-    return li;
-  };
-  const gap = document.createElement('li');
-  gap.className = 'gap';
-  gap.setAttribute('role', 'presentation');
   const usable = [...apps.values()].filter((a) => a.status !== 'coming');
-  $('dock').replaceChildren(...usable.map((a) => make(a.id, a.name, a.icon, a.kind, () => show(a.id))), gap, make('all', 'All apps', 'layout-grid', '', () => launcher($('launcher').hidden)));
-  $('apps').replaceChildren(...[...apps.values()].map((a) => {
+  const list = [...usable.filter(inDock), null, ...usable.filter((a) => !inDock(a) && wins.get(a.id)?.on), { id: 'desk' }];
+  const key = JSON.stringify(list.map((a) => a?.id));
+  if (key === dockKey) return;
+  dockKey = key;
+  const had = document.activeElement?.closest?.('#dock button')?.dataset.id;
+  $('dock').replaceChildren(...list.map((a) => {
     const li = document.createElement('li');
+    if (!a) return (li.className = 'gap'), li.setAttribute('role', 'presentation'), li;
     const b = document.createElement('button');
     b.type = 'button';
-    const n = document.createElement('span');
-    n.textContent = a.name;
-    b.append(appIcon(a.icon), n);
-    if (a.status !== 'ready') {
-      const s = document.createElement('small');
-      s.textContent = a.status === 'test' ? 'Test' : 'Coming';
-      b.append(s);
-    }
-    b.onclick = () => (a.status === 'coming' ? ($('app-info').textContent = `${a.name} is not there yet. ${a.about}`) : (launcher(false, true), show(a.id)));
+    b.dataset.id = a.id;
+    b.innerHTML = `<span class="app-ico">${a.id === 'desk' ? glyph('desktop') : iconHtml(a.icon)}</span><span class="tip" aria-hidden="true"></span>`;
+    b.lastChild.textContent = a.name ?? 'Show desktop';
+    b.onclick = () => (a.id === 'desk' ? showDesktop() : show(a.id));
     li.append(b);
     return li;
   }));
+  if (had) (dockBtn(had) ?? dockBtn('desk')).focus();
 }
 $('dock').onkeydown = (e) => {
   const all = [...$('dock').querySelectorAll('button')];
@@ -449,27 +510,39 @@ $('dock').onkeydown = (e) => {
   if (e.key === 'Escape' && front && !busy(front)) void focusApp(front);
 };
 function drawDock() {
+  buildDock();
+  const back = !front && wins.get(away)?.on ? L.nameOf(away) : '';
   for (const b of $('dock').querySelectorAll('button')) {
     const { id } = b.dataset;
-    if (id === 'all') {
-      b.setAttribute('aria-label', 'All apps');
-      b.setAttribute('aria-expanded', String(!$('launcher').hidden));
+    if (id === 'desk') {
+      const label = back ? `Back to ${back}` : 'Show desktop';
+      text(b.querySelector('.tip'), label);
+      b.setAttribute('aria-label', label);
       continue;
     }
     const on = !!wins.get(id)?.on;
     b.classList.toggle('open', on);
     b.classList.toggle('front', front === id);
     b.classList.toggle('busy', busy(id));
-    b.setAttribute('aria-label', `${L.nameOf(id)}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
+    const n = id === crewApp() ? waiting : 0;
+    let mark = b.querySelector('.n');
+    if (n && !mark) b.append((mark = Object.assign(document.createElement('span'), { className: 'n' })));
+    if (mark) (mark.hidden = !n), text(mark, `${n}`);
+    b.setAttribute('aria-label', `${L.nameOf(id)}${n ? `, ${n} waiting for you` : ''}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
   }
-  $('empty').hidden = !!front;
-  $('s-app').hidden = !front;
-  if (!front) return;
-  const w = wins.get(front);
-  $('s-app').classList.toggle('busy', busy(front));
-  setIcon($('s-ico'), w.app.icon, appIcon);
-  text($('s-file'), w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
-  $('s-close').setAttribute('aria-label', `Close ${w.app.name}`);
+  $('area').classList.toggle('apps', !!front);
+  guard();
+  phone.draw();
+  const title = (w) => (w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
+  for (const w of wins.values()) text(w.el.querySelector('.win-name'), title(w));
+  text($('s-front'), front ? title(wins.get(front)) : 'Desktop');
+}
+/** What isn't seen isn't reached by the keyboard or a screen reader either. */
+function guard() {
+  const onDesk = phone.onDesk;
+  $('home').inert = !!front || !onDesk;
+  $('wins').inert = $('dock').inert = !onDesk;
+  $('float').inert = $('conv').inert = desk.phone && onDesk;
 }
 let busyKey = '';
 function drawApps() {
@@ -480,17 +553,45 @@ function drawApps() {
   busyKey = k;
   for (const [id, w] of wins) w.tell && void w.ready.then(() => w.tell({ t: 'working', on: busy(id) })).catch(() => {});
 }
-$('s-close').onclick = () => void closeWin(front);
-function launcher(on, quiet) {
-  if ($('launcher').hidden === !on) return;
-  $('launcher').hidden = !on;
-  $('app-info').textContent = '';
+/** Every installed tool with an app is an app here too: it opens in the panel "tool", once that is there. */
+function setTools({ parts, tools }) {
+  const now = parts.tool ? tools : [];
+  for (const [id, a] of apps) {
+    if (!a.tool || now.some((t) => t.slug === a.tab)) continue;
+    if (wins.get(id)?.on) void closeWin(id);
+    apps.delete(id);
+  }
+  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, icon: toolIcon(t.slug, t.name), kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
   drawDock();
-  if (!quiet) (on ? $('apps').querySelector('button') : dockBtn('all')).focus();
+  D.news();
 }
-$('launch-x').onclick = () => launcher(false);
-$('launcher').onkeydown = (e) => e.key === 'Escape' && launcher(false);
-document.addEventListener('pointerdown', (e) => !e.target.closest('#launcher, .dock') && launcher(false, true));
+/** The desktop's own state. */
+async function setUpDesktop() {
+  const st = first ?? (await desk.api('/api/os/desk/state'));
+  setTools(st);
+  if (BRAIN) await brain();
+  await desktop.begin(st);
+  $('focus').setAttribute('aria-pressed', String(desktop.quiet));
+}
+
+/** Kriya's window of the OS view, once its file is there, takes the place of the one in this page. */
+async function brain() {
+  const WINDOW = './kriya/window.js'; // asked for only when the server says it is there
+  const m = await import(WINDOW);
+  $('float').hidden = true;
+  $('kriya').hidden = $('conv').hidden = false;
+  kWin = m.mountKriya($('kriya'), desk);
+  phone.brain(m);
+  if (S) D.news(S); // the state that came before it was there
+  // What it covers of an app, told to the app in the app's own px.
+  const over = (r) => {
+    const b = front && wins.get(front)?.body.getBoundingClientRect();
+    room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
+    for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+  };
+  desk.on('room', over);
+  desk.on('front', () => over(desk.room));
+}
 
 // ---------------------------------------------------------------- the start step (as Companion's)
 
@@ -503,11 +604,12 @@ async function load() {
       L.options = await api('options');
       if (!apps.size) {
         for (const a of L.options.apps) apps.set(a.id, a);
-        buildDock();
         drawDock();
+        await setUpDesktop().catch((e) => (console.error(e), desk.toast('The desktop did not load all of its parts. Open this page again.')));
         for (const id of was.again ?? []) if (apps.has(id)) show(id, null, { focus: false });
         remember({ again: null });
       }
+      if (BRAIN) return; // starting is up to Kriya's window
       if (!L.options.checking || L.options.models.length) break;
       L.why = 'Kriya is still starting…';
       paint();
@@ -554,7 +656,7 @@ async function begin() {
   L.step = 'session';
   ear.set('start', false);
   paint();
-  if (document.activeElement === document.body) $('ask-in').focus();
+  if (document.activeElement === document.body && !desk.phone) $('ask-in').focus(); // on a phone the keyboard would jump up
 }
 async function again() {
   ear.set('start', true);
@@ -566,6 +668,8 @@ async function again() {
 // ---------------------------------------------------------------- talking and typing to Kriya
 
 // It never talks back: what Kriya has to say is short text in its window.
+const QUIET = { ear: { listening: false, set() {}, retry() {} }, silence: { reset() {} }, oneListener() {}, began: () => 0 };
+const { UNCLEAR, wireListening } = BRAIN ? { wireListening: () => QUIET } : await import('../companion/listening.js');
 const { ear, silence, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: document.body.dataset.name, kind: 'companion', meter: $('meter') });
 const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
@@ -614,6 +718,7 @@ async function stopWork() {
 }
 /** One line under the microphone's state. It is told nowhere else, so it stays until the next request, button or question. */
 function note(t) {
+  if (BRAIN) return void (t && desk.toast(t));
   L.note = t;
   paint();
 }
@@ -678,7 +783,6 @@ function setIcon($el, name, make = icon) {
   $el.classList.toggle('spin', name === 'spin');
   $el.replaceChildren(...(name && name !== 'spin' ? [make(name)] : []));
 }
-const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
 /** A list drawn again only when it changed. */
 function drawList($el, items, make) {
   const k = JSON.stringify(items ?? []);
@@ -717,7 +821,7 @@ function drawRows(list) {
       n.textContent = x.name;
       const t = document.createElement('span');
       d.append(n, t);
-      const b = small('Show me', `Show me ${x.name}`, () => (show(x.app, null, { focus: false }), $('ask-in').focus()));
+      const b = small('Show me', `Show me ${x.name}`, () => (phone.go('desk'), show(x.app, null, { focus: false }), $('ask-in').focus()));
       li.append(i, d, b);
       rows.set(x.app, (r = { li, i, t, b }));
     }
@@ -743,7 +847,16 @@ function tell(v) {
   $(urgent ? 'say' : 'alert').textContent = '';
 }
 
+function drawUndo() {
+  const u = undoView(S);
+  text($('undo-lbl'), u.label);
+  $('undo').title = u.on ? u.label : '';
+  if (document.activeElement === $('undo') && !u.on) BRAIN ? kWin?.focusInput() : $('ask-in').focus();
+  $('undo').disabled = !u.on;
+}
 function paint() {
+  drawUndo();
+  if (BRAIN) return;
   const v = view(S, L);
   const w = v.work;
   $('cmp').dataset.ear = v.ear;
@@ -767,11 +880,6 @@ function paint() {
   if (at) text($('away-txt'), `The last change is in ${L.nameOf(at)}`);
   $('held').hidden = !S?.selection || L.step !== 'session';
   if (S?.selection) text($('held-txt'), `Selected in ${L.nameOf(S.selection.app)}: ${S.selection.label}`);
-  const u = undoView(S);
-  text($('undo-lbl'), u.label);
-  $('undo').title = u.on ? u.label : '';
-  if (document.activeElement === $('undo') && !u.on) $('ask-in').focus();
-  $('undo').disabled = !u.on;
 
   $('work').hidden = !w;
   $('work').toggleAttribute('data-asks', !!w?.asks); // no sound tells of a question: its box has to be noticed
@@ -808,8 +916,22 @@ function paint() {
     askAt = performance.now();
   }
   drawSmall(v);
+  drawPhone(w);
   tell(v);
   place();
+}
+/** The talk button, and the line above the tabs: only a question, work under way or a note stands there. */
+function drawPhone(w) {
+  if (!desk.phone) return;
+  const live = L.step === 'session';
+  phone.talk(L.muted, live);
+  const kriya = (label) => [label, () => phone.go('kriya')];
+  if (S?.phase === 'asking') phone.strip({ title: 'Kriya asks', text: w?.title, act: kriya('Answer') });
+  else if (w?.stop) phone.strip({ title: 'Working', text: w.title, act: ['Stop', () => void stopWork()] });
+  else if (L.step === 'start') phone.strip({ title: 'Kriya', text: 'Ready when you are.', act: kriya('Start') });
+  else if (L.step === 'failed') phone.strip({ title: 'Kriya', text: 'Did not start.', act: kriya('See why') });
+  else if (L.note) phone.strip({ title: 'Kriya', text: L.note });
+  else phone.strip(null);
 }
 /** The keyboard comes to Kriya: to what is asked, else to the line to type in; small, to its button. */
 function refocus() {
@@ -825,6 +947,7 @@ function kriyaKey() {
 }
 
 $('away-go').onclick = () => {
+  phone.go('desk');
   show(S.job.sent.at(-1).app, null, { focus: false });
   $('ask-in').focus();
 };
@@ -840,7 +963,9 @@ $('b-mute').onclick = () => {
 // ---- its place. The window is a card on top of the app, which always has the whole desk. One click makes it a small round
 // button; both stay where the person dragged them, also after the desk is opened again.
 const PLACE = 'kriya-universe-window';
-const FIRST = { small: false, open: { right: 12, top: 92 }, button: { right: 12, top: 92 } }; // under an app's own two rows of buttons
+const FIRST = { small: false, open: { right: 16, top: 14 }, button: { right: 16, top: 14 } };
+const IN_APP = { right: 26, top: 144 }; // where she stands first over an app: under its title and its own two rows of buttons
+const atHome = (at) => at.right === FIRST.open.right && at.top === FIRST.open.top;
 const kept = (() => {
   try {
     const p = JSON.parse(localStorage.getItem(PLACE)) ?? {};
@@ -870,13 +995,14 @@ function shrink(on) {
 /** Small or open. Only a question that waits opens it by itself; answered, it is small again. */
 function drawSmall(v) {
   const need = needs(S, L);
-  const on = kept.small && !(need && need !== waved);
+  const on = kept.small && !desk.phone && !(need && need !== waved);
   if (on !== isSmall) {
     const had = float.contains(document.activeElement);
     isSmall = on;
     $('cmp').hidden = on;
     $('mini').hidden = !on;
     float.classList.toggle('is-small', on);
+    desktop.layout(); // the widgets take the room her window leaves
     changedAt = performance.now(); // what opened by itself under the pointer was not meant to be pressed
     place();
     if (had) refocus();
@@ -898,14 +1024,30 @@ const cellOf = (d) => (d && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(d[
 /** Put it where it belongs: where the person wants it, inside the desk, beside the cell they are in. */
 function place() {
   const a = $('area');
-  if (dragging || !a.clientWidth || isSmall === null) return;
+  if (dragging || !a.clientWidth || isSmall === null || float.hidden) return;
+  if (desk.phone) { // a tab of its own: it covers nothing
+    float.removeAttribute('style');
+    if (!room.over) return;
+    room = { ...room, over: null };
+    D.setRoom({ over: null });
+    for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+    return;
+  }
   const size = { w: float.offsetWidth, h: float.offsetHeight };
-  const p = standAt({ at: isSmall ? kept.button : kept.open, size, desk: { w: a.clientWidth, h: a.clientHeight }, cell: front ? wins.get(front)?.cell : null });
+  // An app tells its cell from its own top left; the window it is in stands inside the desk.
+  const body = front ? wins.get(front)?.body : null;
+  const o = body ? body.getBoundingClientRect() : null;
+  const d = a.getBoundingClientRect();
+  const [ox, oy] = o ? [o.left - d.left, o.top - d.top] : [0, 0];
+  const c = front ? wins.get(front)?.cell : null;
+  const own = isSmall ? kept.button : kept.open;
+  const p = standAt({ at: front && atHome(own) ? IN_APP : own, size, desk: { w: a.clientWidth, h: a.clientHeight }, cell: c && { ...c, x: c.x + ox, y: c.y + oy } });
   Object.assign(float.style, { left: `${p.x}px`, top: `${p.y}px`, right: 'auto' });
   float.classList.toggle('at-left', p.x < 120);
-  const over = { x: float.offsetLeft, y: float.offsetTop, ...size };
+  const over = { x: Math.round(float.offsetLeft - ox), y: Math.round(float.offsetTop - oy), ...size };
   if (JSON.stringify(over) === JSON.stringify(room.over)) return;
   room = { ...room, over };
+  D.setRoom({ over });
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
 }
 new ResizeObserver(place).observe($('area'));
@@ -913,7 +1055,7 @@ new ResizeObserver(place).observe(float);
 /** Drag by the title, or the small button itself; a press that did not move is a click. */
 function draggable(t, moved) {
   t.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (e.target.closest('button') && e.target.closest('button') !== t) || innerWidth <= 760) return;
+    if (e.button !== 0 || (e.target.closest('button') && e.target.closest('button') !== t) || desk.phone) return;
     const a = $('area');
     const r = float.getBoundingClientRect();
     const dx = e.clientX - r.left;
@@ -938,6 +1080,7 @@ function draggable(t, moved) {
       if (!dragging) return;
       dragging = false;
       moved?.();
+      desktop.layout();
       keep();
       // Put on the cell by hand, it stays there until the person goes to another cell.
       const w = front && wins.get(front);
@@ -954,18 +1097,43 @@ $('b-open').onclick = (e) => {
   shrink(false);
   refocus();
 };
+const desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons'), widgets: $('widgets') }, { classic: () => back(), kriyaHome: () => (float.hidden ? desk.kriya.form === 'float' : !isSmall && atHome(kept.open)), more: () => phoneItems(), tools: () => void desk.api('/api/os/desk/state').then(setTools).catch(() => {}), waiting: (n) => ((waiting = n), drawDock()) });
+/** What the top line has on a wide screen. */
+const phoneItems = () => [
+  { label: TSKit.isDark() ? 'Light look' : 'Dark look', icon: TSKit.isDark() ? 'sun' : 'moon', run: () => TSKit.setMode(TSKit.isDark() ? 'light' : 'dark') },
+  ...(apps.has('settings') ? [{ label: 'Settings', icon: 'settings', run: () => void openAt('settings') }] : []),
+  { label: 'Switch to Classic', icon: 'arrow-left', run: () => void back() },
+];
+const phone = makePhone(desk, {
+  tab: was.tab,
+  keep: (tab) => remember({ tab }),
+  changed: () => (guard(), paint()),
+  items: (where) => (where === 'desk' ? desktop.deskItems() : phoneItems()),
+  longPress: (target, x, y) => desktop.menuFor(target, x, y),
+  talk: () => (L.step === 'session' ? $('b-mute').click() : phone.go('kriya')),
+  show: (id) => (phone.go('desk'), show(id)),
+  openApps: () => open().map((id) => ({ id, name: L.nameOf(id), icon: apps.get(id).icon, file: wins.get(id).file, front: front === id })),
+});
+$('focus').onclick = () => {
+  desktop.focus();
+  $('focus').setAttribute('aria-pressed', String(desktop.quiet));
+};
+const tick = () => text($('s-time'), `${dayText()}  ${clockText()}`);
+setInterval(tick, 1000);
+tick();
 addEventListener('ts-themechange', () => {
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});
 });
 
-// H, J and K lie side by side: the bar, the next app, Kriya. None is a key of a browser or of an app.
+// H, J and K lie side by side: the desktop and back, the next app, Kriya. None is a key of a browser or of an app.
 function keys(e) {
-  if (e.code === 'KeyH') (dockBtn(front ?? 'all') ?? dockBtn('all')).focus();
+  if (e.up) return void (e.code === 'KeyK' && kWin?.talkKey?.(false));
+  if (e.code === 'KeyH') showDesktop();
   else if (e.code === 'KeyJ') step(e.shiftKey ? -1 : 1);
-  else if (e.code === 'KeyK') kriyaKey();
+  else if (e.code === 'KeyK') BRAIN ? kWin?.talkKey?.(true) : kriyaKey();
 }
 addEventListener('keydown', (e) => {
-  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
+  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code) || (BRAIN && e.code === 'KeyK')) return; // on the page itself her window hears it
   e.preventDefault();
   keys(e);
 }, true);
@@ -973,8 +1141,9 @@ addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------- back to Kriya
 
 /** From a browser's page its apps go too, so running work is asked about. In the desktop app the window only hides. */
+const toClassic = () => desk.api('/api/os/desk/view', { body: { view: 'classic' }, keepalive: true }).catch(() => {}); // Kriya opens in Classic from now on
 async function back() {
-  if (shell) return void shell.call('back');
+  if (shell) return await toClassic(), void shell.call('back');
   if (S?.phase === 'working' || S?.phase === 'asking') return $('leaving').showModal();
   await leave();
 }
@@ -984,8 +1153,9 @@ async function leave() {
   const save = open().map((id) => wins.get(id)).filter((w) => w.call).map((w) => w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})));
   await Promise.race([Promise.allSettled([api('leave', {}), ...save]), new Promise((r) => setTimeout(r, 3000))]);
   remember({ again: null });
-  if (shell) await shell.call('left');
-  else location.href = '/';
+  if (shell) return void (await shell.call('left')); // the shell shuts this window; the view stays as it was
+  await toClassic(); // before the chat opens, which would come straight back here
+  location.href = '/';
 }
 $('back').onclick = () => void back();
 $('leave-stay').onclick = () => $('leaving').close();
@@ -1000,6 +1170,7 @@ function setAway(why) {
 }
 if (shell) {
   shell.onEvent((m) => {
+    if (BRAIN) return void (m.type === 'leave' && leave()); // the microphone's news are for her window (`talk` always is)
     if (m.type === 'hold') {
       L.hold = m.who;
       ear.set('hold', !!m.who);

@@ -141,7 +141,7 @@ describe('Kriya Universe: Canvas and Workers', () => {
       await d.locator('.term', { hasText: /reading page \d{2,}/ }).waitFor();
       const area = await box('#area');
       const term = await box('#win-workers .term');
-      assert.deepEqual([term.x, Math.round(term.width), Math.round(term.y + term.height)], [0, width, height], `the terminal fills the screen: ${JSON.stringify(area)}`);
+      assert.deepEqual([term.x, Math.round(term.width), Math.round(term.y + term.height)], [10, width - 20, height - 88], `the terminal fills the window: ${JSON.stringify(area)}`);
       for (const c of ['#win-workers .find', '#win-workers .many-n', '#win-workers .item-line .btn', '#win-workers .turn:last-of-type']) await clear(c);
       assert.match((await d.locator('#win-workers .many-n').textContent())!, /^24 workers$/);
       assert.ok(await d.locator('#win-workers .tabs.more-r').count(), 'a sign that there are more tabs');
@@ -153,7 +153,7 @@ describe('Kriya Universe: Canvas and Workers', () => {
       const last = d.frameLocator('#win-canvas .tab-body > iframe:not([hidden])').locator('#end');
       await last.waitFor();
       const page = await box('#win-canvas .tab-body > iframe:not([hidden])');
-      assert.deepEqual([page.x, page.width, Math.round(page.y + page.height)], [0, width, height]);
+      assert.deepEqual([page.x, page.width, Math.round(page.y + page.height)], [10, width - 20, height - 88]);
       await d.mouse.move(300, 400);
       for (let i = 0; i < 12; i++) await d.mouse.wheel(0, 900), await d.waitForTimeout(60);
       await until(async () => { const b = (await last.boundingBox())!; return b.y + b.height <= dock.y; }, `the page's end is above the bar at ${width}`);
@@ -163,7 +163,7 @@ describe('Kriya Universe: Canvas and Workers', () => {
       await d.mouse.down();
       await d.mouse.move(400, 500, { steps: 4 });
       await d.mouse.up();
-      await until(async () => { const m = await box('#float'); return Math.abs(m.x - 280) < 6 && Math.abs(m.y - Math.min(488, height - 74 - m.height)) < 6; }, `moved at ${width}`);
+      await until(async () => { const m = await box('#float'); return Math.abs(m.x - 280) < 6 && Math.abs(m.y - Math.min(488, height - 88 - m.height)) < 6; }, `moved at ${width}`);
       await d.close();
     }
   });

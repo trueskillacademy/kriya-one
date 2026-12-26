@@ -104,8 +104,14 @@ addEventListener('blur', () => (wanted = false));
 addEventListener('keydown', (e) => {
   if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
   e.preventDefault();
-  port.postMessage({ t: 'key', code: e.code, shift: e.shiftKey });
+  if (!e.repeat) port.postMessage({ t: 'key', code: e.code, shift: e.shiftKey });
+  if (e.code === 'KeyK') held = true;
 }, true);
+// Ctrl+Alt+K is held to talk: letting go of any of the three, or leaving the app, ends it.
+let held = false;
+const letGo = () => held && ((held = false), port.postMessage({ t: 'key', code: 'KeyK', up: true }));
+addEventListener('keyup', (e) => ['KeyK', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight'].includes(e.code) && letGo(), true);
+addEventListener('blur', letGo);
 addEventListener('pointerdown', () => ((wanted = false), port.postMessage({ t: 'pressed' })), true);
 setInterval(() => void fetch('frame.css', { method: 'HEAD' }).catch(() => {}), 10 * 60_000); // keeps this page's token
 

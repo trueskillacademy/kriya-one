@@ -4,7 +4,7 @@
 import { earView, micTrouble } from '../companion/companionlib.js';
 
 /** The band at the bottom that belongs to the bar of apps; the same number is in universe.css. */
-export const DOCK = 74;
+export const DOCK = 88;
 
 /**
  * The work moves on to an app. The person comes along only if they were watching: not when they are in another app, and

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -506,7 +507,7 @@ exit 1
 
     // 4. Single primary "Start using Kriya" button finishes setup and lands directly on chat (/)
     await page.click('[data-act="native-finish"]');
-    await page.waitForURL((u) => u.pathname === '/');
+    await useClassic(page);
     await page.waitForSelector('#input');
 
     // 5. Settings -> Appearance and Settings -> Voice remain accessible after setup
@@ -552,7 +553,7 @@ exit 1
 
     // Click single primary finish button -> straight to chat
     await page.click('[data-act="native-finish"]');
-    await page.waitForURL((u) => u.pathname === '/');
+    await useClassic(page);
     await page.waitForSelector('#input');
     assert.deepEqual(consoleErrors, [], '0 page errors');
     await ctx.close();
@@ -668,7 +669,7 @@ exit 1
 
     // Click "Start using Kriya" -> setup/finish applies agy immediately before readyHooks
     await page.click('[data-act="native-finish"]');
-    await page.waitForURL((u) => u.pathname === '/');
+    await useClassic(page);
     await page.waitForSelector('#input');
 
     const statusAfter = await page.evaluate(async () => (await fetch('/api/one/status')).json());
@@ -852,7 +853,7 @@ exit 1
     assert.equal(await page.locator('[data-act="native-skip-voice"]').count(), 1, 'quiet Skip link present');
     // Once ready, the Ready button (NAT-UX4: no jump mid-read) opens Chat (/)
     await page.locator('[data-act="native-enter-chat"]').click({ timeout: 15_000 });
-    await page.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
+    await useClassic(page);
     await page.waitForSelector('#input');
 
     // Chat mic progress pill when /api/voice/status reports downloading_engine
