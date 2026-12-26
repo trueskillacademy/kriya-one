@@ -49,6 +49,7 @@
 .fo.ln::after { content: ''; position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: #1C3EBA; border: 2px solid var(--ts-surface-sunken); }
 .osp-files .f-link { margin-top: 12px; }
 .osp-files .f-link.on { outline: 3px solid var(--ts-focus); }
+.osp-files .osp-detail { margin-right: var(--room, 0px); }
 .f-mainin { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 20px calc(var(--dock, 0px) + 24px); scrollbar-width: thin; }
 .f-head { display: flex; align-items: center; gap: 9px; min-height: 36px; margin-bottom: 12px; flex-wrap: wrap; }
 .f-head .crumbs { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: wrap; }
@@ -129,7 +130,7 @@
 /* ---- Whiteboard (canvas.js inside .osp-board): tabs as in the mockup, the versions a row under them ---- */
 .osp-board { --mono: var(--ts-font-mono); --sans: var(--ts-font-sans); }
 .osp-board:not(.phone) .osp-list { display: none; }
-.osp-board .b-box { flex: 1; min-width: 0; position: relative; }
+.osp-board .b-box { flex: 1; margin-right: var(--room, 0px); min-width: 0; position: relative; }
 .osp-board .tabbed { position: absolute; inset: 0; display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); background: radial-gradient(circle at 1px 1px, var(--ts-border-strong) 1px, transparent 1.3px) 0 0 / 24px 24px, var(--ts-surface); }
 .osp-board .tabbar { display: flex; align-items: flex-end; gap: 3px; min-height: 44px; padding: 7px 12px 0; background: var(--ts-surface-sunken); border-bottom: 1px solid var(--ts-border); }
 .osp-board .tabbar .tabs { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -184,7 +185,7 @@
 .osp-force .dot.waiting { background: var(--ts-amber, #F5A524); }
 .osp-force .dot.ready { background: var(--ts-primary); }
 .osp-force .dot.over { background: transparent; box-shadow: inset 0 0 0 2px var(--ts-text-subtle); }
-.w-main { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 24px calc(var(--dock, 0px) + 24px); display: flex; flex-direction: column; gap: 4px; }
+.w-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow-y: auto; padding: 18px 24px calc(var(--dock, 0px) + 24px); display: flex; flex-direction: column; gap: 4px; }
 .w-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .w-head h2 { font-size: 24px; overflow-wrap: anywhere; }
 .w-head .ask { font-weight: 600; }
@@ -208,7 +209,7 @@
 
 /* ---- Settings: today's cards (web/one/page.css + settings.css, moved under .set-cards) and the OS view's page ---- */
 .osp-set .osp-row .icon { width: 18px; height: 18px; }
-.osp-set .set-main { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 26px calc(var(--dock, 0px) + 28px); }
+.osp-set .set-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow-y: auto; padding: 20px 26px calc(var(--dock, 0px) + 28px); }
 .osp-set .set-head { display: grid; gap: 6px; margin-bottom: 14px; max-width: 980px; }
 .osp-set .set-head h2 { font-size: 24px; }
 .osp-set .set-head h2:focus { outline: none; }
@@ -219,6 +220,9 @@
 .osp-set .set-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--ts-border); flex-wrap: wrap; }
 .osp-set .set-row b { font-weight: 600; font-size: 15px; }
 .osp-set .set-row p { color: var(--ts-text-muted); margin-top: 2px; max-width: 520px; }
+/* page.css's plain buttons reach in here too */
+.osp-set .set-scope .osp-seg button { border: 0; box-shadow: none; background: none; }
+.osp-set .set-scope .osp-seg button[aria-pressed="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); }
 .osp-set .set-parts { display: grid; gap: 6px; }
 .osp.phone.osp-set .set-main { padding: 14px 14px calc(var(--dock, 0px) + 24px); }
 .osp.phone.osp-set .osp-seg { flex-wrap: wrap; }

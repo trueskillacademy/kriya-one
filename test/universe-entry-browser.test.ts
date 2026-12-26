@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { kriyaOne } from './universe-one.ts';
 
-// Kriya Universe's switch in Settings and the ways in (Kriya's top bar, the ⋯ menu) and back, in a whole Kriya One.
+// The OS view's switch in Settings and the ways in (Kriya's top bar, the ⋯ menu) and back, in a whole Kriya One.
 
-describe('Kriya Universe: the way in and back', () => {
+describe('The OS view: the way in and back', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   before(async () => void (k = await kriyaOne({ on: false })));
   after(async () => void (await k?.close()));
@@ -27,7 +27,7 @@ describe('Kriya Universe: the way in and back', () => {
     await p.keyboard.press('Escape');
     await p.click('#btn-universe');
     await p.waitForURL(`${k.base}/universe`);
-    await p.waitForSelector('.dock [data-id="workers"]');
+    await p.waitForSelector('.dock [data-id="workforce"]');
     await p.click('#back');
     await p.waitForURL(`${k.base}/`);
     await p.close();
@@ -36,7 +36,7 @@ describe('Kriya Universe: the way in and back', () => {
   test('the view is remembered: Kriya opens in the one used last; a link into Classic still goes there', async () => {
     const at = async (path: string) => {
       const p = await k.page(path);
-      await p.waitForSelector('#btn-universe:not([hidden]), .dock [data-id="workers"]');
+      await p.waitForSelector('#btn-universe:not([hidden]), .dock [data-id="workforce"]');
       const got = new URL(p.url());
       await p.close();
       return got.pathname + got.hash;
@@ -45,7 +45,7 @@ describe('Kriya Universe: the way in and back', () => {
     const p = await k.page('/');
     assert.match((await p.locator('#btn-universe:not([hidden])').textContent())!, /^\s*Switch to /);
     await p.click('#btn-universe');
-    await p.waitForSelector('.dock [data-id="workers"]');
+    await p.waitForSelector('.dock [data-id="workforce"]');
     await p.close();
     assert.equal(await at('/'), '/universe');
     assert.equal(await at('/#workers'), '/#workers');

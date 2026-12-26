@@ -46,12 +46,17 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
     Object.assign(env, { UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-universe.mjs'), CLAUDE_CONFIG_DIR: cfg, FAKE_PACE: String(pace), KRIYA_NATIVE_GUARD: 'unguarded' }); // no real engine: a machine whose sandbox is not set up can run it
     delete env.UPA_NO_AGENTS;
   }
-  const server: ChildProcess = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-  server.stderr!.on('data', (d) => (out += d));
-  await new Promise<void>((ok, no) => {
-    server.stdout!.on('data', (d) => ((out += d), out.includes('upa: http') && ok()));
-    server.on('exit', (c) => no(new Error(`server exited ${c}: ${out}`)));
-  });
+  let server!: ChildProcess;
+  const start = async () => {
+    let now = '';
+    server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    server.stderr!.on('data', (d) => ((out += d), (now += d)));
+    await new Promise<void>((ok, no) => {
+      server.stdout!.on('data', (d) => ((out += d), (now += d), now.includes('upa: http') && ok()));
+      server.on('exit', (c) => no(new Error(`server exited ${c}: ${now}`)));
+    });
+  };
+  await start();
   const browser = await launchChromium({ mic: true });
   const ctx: BrowserContext = await browser.newContext({ viewport: { width: 1400, height: 860 }, permissions: ['microphone'], reducedMotion: 'reduce' });
   ctx.setDefaultTimeout(8000);
@@ -73,6 +78,11 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
     agent: async (verb: string, args: unknown) => (await fetch(`${base}/api/agent/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(home, 'state', 'state.json'), 'utf8')).sessions['w-wtax1'].token}`, 'content-type': 'application/json' }, body: JSON.stringify(args) })).json() as Promise<any>,
     /** As Kriya's own session: its token, read when it is needed. */
     master: async (verb: string, args: unknown) => (await fetch(`${base}/api/agent/${verb}`, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(home, 'state', 'state.json'), 'utf8')).sessions.master.token}`, 'content-type': 'application/json' }, body: JSON.stringify(args) })).json() as Promise<any>,
+    /** Kriya goes down and comes up again with what it had kept. */
+    async restart() {
+      await killTracked(server);
+      await start();
+    },
     async close() {
       await browser.close().catch(() => {});
       await killTracked(server);

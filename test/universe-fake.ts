@@ -19,12 +19,17 @@ export async function fakeDesk(script: Script, port = 0) {
   const OWN = path.join(HOME, '.one');
   fs.mkdirSync(OWN, { recursive: true });
   const [{ bus }, canvas, { store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/bus.ts'), import('../server/canvas.ts'), import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
+  const osview = await import('../server/os.ts');
+  const osDesk = await import('../server/osdesk.ts');
   store.load();
   const kriya = await fakeMain({ script });
   universe.init(
-    { read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) },
+    { read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => void (fs.existsSync(OWN) && fs.writeFileSync(path.join(OWN, n), JSON.stringify(d))) },
     { main: kriya.main },
   );
+  osDesk.init({ read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) });
+  const uf = await import('../server/universefiles.ts');
+  Object.assign(universe.fileHooks, { route: uf.route, resolve: uf.resolve });
   await universe.setOn(true);
 
   const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm' };
@@ -75,6 +80,7 @@ export async function fakeDesk(script: Script, port = 0) {
         return json(res, 200, { token: origin.mint(origin.scopeOf(b.url)!, null, Date.now(), b.token) });
       }
       if (!entered && extra.route && (await extra.route(req, res, url))) return;
+      if (!entered && (await osview.route(req, res, url, json, readJson, who(req)))) return;
       if (!entered && (await universe.publicRoute(req, res, url, json, readJson, who(req)))) return;
       const f = p.startsWith('/ui/') ? path.join(import.meta.dirname, '..', 'web', p.slice(4)) : p.startsWith('/brand/') ? brand.brandFile(brand.loadBrand(), p.slice(7)) : null;
       if (!f || !fs.existsSync(f) || p.includes('..')) return json(res, 404, { error: 'not found' });
@@ -88,7 +94,7 @@ export async function fakeDesk(script: Script, port = 0) {
   server.on('upgrade', (q, s, h) => void universe.upgrade(q, s, h, who(q)));
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   return {
-    server, bus, canvas,
+    server, bus, canvas, home: HOME,
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
     play: (s: Script) => void (kriya.script = s),
     async close() {

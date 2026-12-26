@@ -10,7 +10,7 @@ const TEXT_MAX = 2 * 1024 * 1024;
 const SHOW_MAX = 200 * 1024 * 1024;
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', pdf: 'application/pdf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', weba: 'audio/webm', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4', ogv: 'video/ogg' };
 const ext = (name) => (name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
-export const OPENS = { presentation: ['presentation', 'Presentation'], sheets: ['sheets', 'Sheets'], document: ['document', 'Document'] };
+export const OPENS = { presentation: ['presentation', 'Presentation'], sheets: ['sheet', 'Sheets'], document: ['document', 'Document'] };
 const WHAT = { picture: 'Picture', pdf: 'PDF', text: 'Text', sound: 'Sound', video: 'Video', presentation: 'Presentation', sheets: 'Table', document: 'Document', other: 'File' };
 export const kindWord = (k) => WHAT[k] ?? 'File';
 
@@ -59,7 +59,7 @@ export function preview(box, { place, dir, item, openApp, onGone }) {
   const note = make('p', { className: 'osp-note', attrs: { role: 'status' } });
   box.replaceChildren(head, show, acts, note);
   const own = OPENS[item.kind];
-  if (own) acts.append(button(`Open in ${own[1]}`, () => openApp(own[0]), { cls: 'btn go', icon: own[0] === 'sheets' ? 'sheet' : own[0] === 'presentation' ? 'presentation' : 'file-text' }));
+  if (own) acts.append(button(`Open in ${own[1]}`, () => openApp(own[0]), { cls: 'btn go', icon: own[0] === 'sheet' ? 'sheet' : own[0] === 'presentation' ? 'presentation' : 'file-text' }));
   acts.append(button('Download', () => void download(place, dir, item).catch(fail), { icon: 'download' }));
   const fail = (e) => {
     if (shut) return;

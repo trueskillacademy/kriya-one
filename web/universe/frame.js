@@ -61,6 +61,7 @@ function look({ theme, contrast, room }) {
     root.style.setProperty('--room-l', `${room.left}px`);
     root.style.setProperty('--room-r', `${room.right}px`);
     root.style.setProperty('--dock', `${room.bottom}px`);
+    root.style.setProperty('--room', `${room.beside ?? 0}px`);
     tell('room', room);
   }
 }

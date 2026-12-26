@@ -4,11 +4,11 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { launchChromium } from './fixtures.ts';
 import { fakeDesk, SCENE, type Script } from './universe-fake.ts';
 
-// Kriya Universe's page in Chromium with the real server part and a scripted engine (test/universe-fake.ts): the start
-// step, a request over two apps with the screen following and one Undo, Stop in the middle, staying where the person is,
+// The OS view's page in Chromium with the real server part and a scripted engine (test/universe-fake.ts): a
+// request over two apps with one Undo, Stop in the middle, staying where the person is,
 // asking before sending, the apps' sandbox, the keys, and the microphone off until it is turned on.
 
-describe('Kriya Universe’s page', () => {
+describe('The OS view’s page', () => {
   let browser: Browser;
   let d: Awaited<ReturnType<typeof fakeDesk>>;
   let ctx: BrowserContext;
@@ -34,37 +34,40 @@ describe('Kriya Universe’s page', () => {
     await p.goto(`${d.base}/universe`);
   });
   const started = async () => {
-    await p.waitForSelector('#ask:not([hidden])');
+    await p.waitForSelector('#kriya .k-ask input');
+    await p.waitForSelector('.dock [data-id="test2"]');
   };
-  const tell = async (t: string) => (await p.fill('#ask-in', t), await p.press('#ask-in', 'Enter'));
-  const says = (id: string, re: RegExp, ms = 8000) => p.waitForFunction(([i, s]) => new RegExp(s!).test(document.getElementById(i!)!.textContent!), [id, re.source] as const, { timeout: ms });
+  const tell = async (t: string) => (await p.fill('#kriya > .k-ask input', t), await p.press('#kriya > .k-ask input', 'Enter'));
+  /** Kriya's window says it: its talk line, what is below the conversation, or its last answer. */
+  const says = (re: RegExp, ms = 8000) => p.waitForFunction((x) => new RegExp(x).test(['.k-word', '.k-below', '.k-log'].map((q) => document.querySelector(`#kriya ${q}`)?.textContent ?? '').join('\n')), re.source, { timeout: ms });
   const inside = (id: string) => p.frameLocator(`#win-${id} iframe`);
   const lines = async (id: string) => inside(id).locator('[name="text"]').evaluateAll((l) => l.map((i: any) => i.value));
   const front = () => p.evaluate(() => document.querySelector('.dock .front')?.getAttribute('data-id'));
   const mic = () => p.evaluate(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState ?? 'off');
-  const act = (id: string) => p.waitForSelector(`[data-do="${id}"]`).then(() => p.waitForTimeout(450)).then(() => p.click(`[data-do="${id}"]`));
+const act = (id: string) => p.waitForSelector(`#kriya [data-act="${id}"]`).then(() => p.waitForTimeout(450)).then(() => p.click(`#kriya [data-act="${id}"]`));
 
-  test('a request over two apps: the screen follows, one Undo for all of it, and back again', async () => {
+  test('a request over two apps: the first one comes to the empty desktop, the other shows a ring; one Undo for all of it, and back again', async () => {
     await started();
-    assert.equal(await p.textContent('#ear-title'), 'Muted');
+    assert.match((await p.textContent('#kriya .k-word'))!, /^Ready/);
     assert.equal(await mic(), 'off');
     const rings = p.waitForFunction(() => { const w = window as any; w.__rings ??= new Set(); document.querySelectorAll('.dock .busy').forEach((b: any) => w.__rings.add(b.dataset.id)); return w.__rings.has('test') && w.__rings.has('test2'); });
     await tell('Put in the sales and write a summary');
-    await says('many', /Test Table/);
+    await says(/Adding the regions/);
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
-    assert.ok(await p.isVisible('#b-stop'));
+    assert.ok(await p.isVisible('#kriya .k-talk .stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
-    await says('work-title', /The table is filled in/);
+    await says(/The table is filled in/);
     await rings; // in the bar, around every app Kriya worked in
-    assert.equal(await p.locator('.dock .busy').count(), 0, 'and gone when it is done');
+    await p.waitForFunction(() => !document.querySelector('.dock .busy')); // and gone when it is done
+    assert.equal(await front(), 'test', 'the person was not taken along to the second app');
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [4, 3]);
     assert.equal(await inside('test').locator('.sum').textContent(), 'Total 1193');
     assert.equal(await p.textContent('#undo-lbl'), 'Undo: Put in the sales and write a summary');
     await p.click('#undo');
-    await says('work-title', /^Undone: Put in the sales and write a summary/);
+    await says(/Undone: Put in the sales and write a summary/);
     assert.deepEqual([await lines('test'), await lines('test2')], [[], []]);
     await act('redo');
-    await says('work-title', /^Put back/);
+    await says(/Put back/);
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [4, 3]);
   });
 
@@ -79,19 +82,19 @@ describe('Kriya Universe’s page', () => {
     });
     await started();
     await tell('Do both');
-    await says('many', /Second/);
+    await says(/Second/);
     const t0 = Date.now();
-    await p.click('#b-stop');
-    await says('work-title', /Stopped/);
+    await p.click('#kriya .k-talk .stop');
+    await says(/Stopped/);
     assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
     await p.waitForTimeout(300);
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [1, 1]);
     assert.ok(!(await lines('test')).includes('half'));
 d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), await verb('app_do', { app: 'test', rev: 999, label: 'Rest', commands: [{ op: 'add', text: 'rest' }] }), 'All there.'));
     await act('go-on');
-    await says('work-title', /All there/);
+    await says(/All there/);
     await p.click('#undo');
-    await says('work-title', /Undone/);
+    await says(/Undone/);
     assert.deepEqual([await lines('test'), await lines('test2')], [[], []]);
   });
 
@@ -107,14 +110,13 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
       const { panelFetch } = await import('/ui/panelauth.js' as any);
       await panelFetch('/api/universe/say', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Fill the Test Table', id: 'x1', via: 'voice' }) });
     });
-    await says('work-title', /Done/);
+    await says(/Done/);
     assert.equal(await front(), 'test2');
-    assert.match((await p.textContent('#away-txt'))!, /last change is in Test Table/);
-    await p.click('#away-go');
+    await act('show');
     assert.equal(await front(), 'test');
-    assert.ok(await p.isHidden('#away'));
+    await p.waitForSelector('#kriya [data-act="show"]', { state: 'detached' });
     await p.click('#undo');
-    await says('work-title', /Undone/);
+    await says(/Undone/);
     assert.deepEqual([await lines('test'), await lines('test2')], [[], ['mine']]);
   });
 
@@ -122,19 +124,19 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     d.play(async (t, verb) => (/The person said yes/.test(t.prompt) ? 'It is sent.' : (await verb('app_open', { app: 'test2' }), await verb('app_do', { app: 'test2', rev: 999, label: 'Sending', commands: [{ op: 'send', to: 'priya@example.com' }] }), 'I have asked you.')));
     await started();
     await tell('Send the notes and the table');
-    await says('work-title', /Send these lines to priya@example.com/);
-    const yes = p.locator('[data-do="yes"]');
+    await says(/Send these lines to priya@example.com/);
+    const yes = p.locator('#kriya [data-act="yes"]');
     await p.waitForTimeout(450);
     await yes.evaluate((b: HTMLElement) => b.click());
     await p.waitForTimeout(200);
     assert.ok(await yes.isVisible());
     assert.deepEqual(await lines('test2'), []);
     await yes.click();
-    await says('work-title', /^It is sent/);
+    await says(/It is sent/);
     assert.deepEqual(await lines('test2'), ['Sent to priya@example.com']);
     await tell('Send it again to both');
     await act('no');
-    await p.waitForFunction(() => document.querySelector('#b-stop')!.hasAttribute('hidden'));
+    await p.waitForFunction(() => (document.querySelector('#kriya .k-talk .stop') as HTMLElement).hidden);
     assert.equal((await lines('test2')).length, 1);
   });
 
@@ -145,14 +147,12 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await tell('open test notes');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
     await inside('test2').locator('button').click();
-    await says('held-txt', /Selected in Test Notes: line 1/);
+    await p.locator('#kriya .k-pt', { hasText: 'line 1' }).waitFor();
     await tell('mark this');
     await inside('test2').locator('li.marked').waitFor();
     await inside('test2').locator('[name="text"]').focus();
     await p.keyboard.press('Control+Alt+KeyJ'); // told to the desk by the app's frame
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test');
-    await p.keyboard.press('Control+Alt+KeyK');
-    await p.waitForFunction(() => document.activeElement!.id === 'ask-in');
     await p.keyboard.press('Control+Alt+KeyH');
     await p.waitForFunction(() => (document.activeElement as HTMLElement).dataset.id === 'test' && !document.querySelector('.dock .front')); // the desktop
     await p.keyboard.press('Control+Alt+KeyH');
@@ -187,106 +187,68 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     assert.equal(got.files, '403');
   });
 
-  test('the microphone opens only when it is unmuted, and shuts at Mute; a second window takes the desk over', async () => {
+  test('no microphone until the person talks, also from inside an app; a second window takes the desk over', async () => {
     await started();
-    await p.click('#b-mute');
-    await says('ear-title', /Calibrating|Listening/);
-    await p.waitForFunction(async () => true);
-    for (let i = 0; i < 100 && (await mic()) !== 'live'; i++) await p.waitForTimeout(100);
-    assert.equal(await mic(), 'live');
-    await p.click('#b-mute');
     assert.equal(await mic(), 'off');
+    await p.click('.dock [data-id="test2"]');
+    await inside('test2').locator('button').click();
+    await inside('test2').locator('[name="text"]').focus();
+    await p.keyboard.down('Control');
+    await p.keyboard.down('Alt');
+    await p.keyboard.down('KeyK'); // hold to talk, told to the window by the app's frame
+    await p.waitForSelector('#kriya[data-voice="listening"]');
+    await p.keyboard.up('KeyK');
+    await p.keyboard.up('Alt');
+    await p.keyboard.up('Control');
+    await p.waitForSelector('#kriya:not([data-voice="listening"])');
+    for (let i = 0; i < 60 && (await mic()) === 'live'; i++) await p.waitForTimeout(50);
+    assert.notEqual(await mic(), 'live');
     const q = await ctx.newPage();
     await q.goto(`${d.base}/universe`);
     await p.waitForSelector('#gone:not([hidden])');
     await q.close();
   });
 
-  test('listening is Companion’s (web/companion/listening.js): no text is tried again and then said, also on the small button; a short “Stop.” stops', { timeout: 60_000 }, async () => {
-    await ctx.addInitScript(() => {
-      navigator.mediaDevices.getUserMedia = async () => {
-        const ac = new AudioContext();
-        await ac.resume();
-        const [osc, gain, dest] = [ac.createOscillator(), ac.createGain(), ac.createMediaStreamDestination()];
-        osc.frequency.value = 300;
-        osc.connect(gain).connect(dest);
-        gain.gain.value = 0.001;
-        osc.start();
-        (window as any).__say = (secs: number) => (gain.gain.setValueAtTime(0.3, ac.currentTime + 0.02), gain.gain.setValueAtTime(0.001, ac.currentTime + 0.02 + secs));
-        return dest.stream;
-      };
-    });
-    let words = '';
-    let takes = 0;
-    const spoken: string[] = [];
-    p.on('request', (r) => r.url().includes('/api/voice/tts') && spoken.push(r.url()));
-    await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
-    await ctx.route('**/api/voice/transcribe', async (r) => {
-      const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec');
-      if (whole) takes++;
-      await r.fulfill({ json: { text: whole ? words : '' } });
-    });
-    await p.reload();
-    await started();
-    await p.click('#b-mute');
-    await says('ear-title', /^Listening/);
-    await p.click('#b-small');
-    await p.evaluate(() => (window as any).__say(0.5));
-    await p.waitForSelector('.mini[data-look="new"]', { timeout: 15_000 });
-    assert.match((await p.getAttribute('#b-open', 'aria-label'))!, /couldn’t make out the words\. Say it again/);
-    assert.equal(takes, 3, 'tried twice more');
-    await p.click('#b-open');
-    assert.match((await p.textContent('#heard'))!, /couldn’t make out the words/);
-    d.play(SCENE(3));
-    await tell('Put in the sales and write a summary');
-    await says('many', /Test Table/);
-    assert.doesNotMatch((await p.textContent('#heard'))!, /make out/, 'gone with the next request');
-    words = 'Stop.';
-    await p.evaluate(() => (window as any).__say(0.26));
-    await says('work-sub', /What was finished|Nothing was changed/, 15_000);
-    assert.deepEqual(spoken, []);
-  });
-
-  test('Kriya’s window steps aside for the line the person is in', async () => {
-    await p.evaluate(() => localStorage.setItem('kriya-universe-window', JSON.stringify({ small: false, open: { right: 900, top: 60 }, button: { right: 16, top: 14 } })));
-    await p.reload();
+  test('Kriya’s window is in px of the whole page: it steps aside for the line the person is in, and comes back', async () => {
     await started();
     await p.click('.dock [data-id="test"]');
     await inside('test').locator('button').first().focus();
     await p.keyboard.press('Enter');
     const field = inside('test').locator('[name="text"]').first();
     await field.waitFor();
-    const clear = async () => {
-      const [a, b] = [(await field.boundingBox())!, (await p.locator('#float').boundingBox())!];
-      return a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height;
-    };
+    const win = async () => (await p.locator('#kriya').boundingBox())!;
     const a = (await field.boundingBox())!;
-    // Its own place is right on that line.
-    await p.evaluate(([x, y]) => localStorage.setItem('kriya-universe-window', JSON.stringify({ small: false, open: { right: Math.round(innerWidth - x! - 314 - 10), top: Math.max(0, Math.round(y! - 34 - 20)) }, button: { right: 16, top: 14 } })), [a.x, a.y] as const);
-    await p.reload();
-    await p.waitForSelector('#ask:not([hidden])'); // started already
+    const clear = (b: { x: number; y: number; width: number; height: number }) => a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height;
+    // Its own place, by hand, is right on that line.
+    await p.click('.dock [data-id="test2"]');
+    const w = await win();
+    await p.mouse.move(w.x + 60, w.y + 14);
+    await p.mouse.down();
+    for (let i = 1; i <= 12; i++) await p.mouse.move(w.x + 60 + ((a.x + 70 - w.x - 60) * i) / 12, w.y + 14 + ((a.y + 4 - w.y - 14) * i) / 12), await p.waitForTimeout(16); // over the app's frame
+    await p.mouse.up();
+    await p.waitForTimeout(150);
+    const put = await win();
+    assert.ok(!clear(put), `on the line: ${JSON.stringify([a, w, put])}`);
     await p.click('.dock [data-id="test"]');
-    await inside('test').locator('button').first().focus();
-    await p.keyboard.press('Enter');
-    await field.waitFor();
-    assert.ok(a.width > 10, 'its own place, 10 px right of where the line begins, is on the line');
     await field.focus();
-    for (let i = 0; i < 40 && !(await clear()); i++) await p.waitForTimeout(50);
-    assert.ok(await clear(), 'beside the line');
-    assert.ok(Math.abs((await p.locator('#float').boundingBox())!.x - (a.x + 10)) > 20, 'and so not in its own place');
+    for (let i = 0; i < 60 && !clear(await win()); i++) await p.waitForTimeout(50);
+    assert.ok(clear(await win()), `beside the line: ${JSON.stringify([a, await win()])}`);
+    await p.click('.dock [data-id="test2"]');
+    for (let i = 0; i < 60 && Math.abs((await win()).x - put.x) > 1; i++) await p.waitForTimeout(50);
+    assert.ok(Math.abs((await win()).x - put.x) <= 1, 'back in its own place');
   });
 
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
     await p.setViewportSize({ width: 390, height: 780 });
     await p.click('#tabs [data-tab-to="kriya"]'); // Kriya and the desktop are two tabs there
-    await started();
+    await p.waitForSelector('#conv .k-ask input');
     const fits = async (s: string) => {
       const b = (await p.locator(s).boundingBox())!;
       assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
     };
-    for (const s of ['#ask-in', '#b-mute', '[data-more="kriya"]', '#talk']) await fits(s);
+    for (const s of ['#conv .k-ask input', '#talk']) await fits(s);
     await p.click('#tabs [data-tab-to="desk"]');
-    await p.click('.dock [data-id="test"]');
+    await p.click('.d-ico[data-id="test"]');
     await inside('test').locator('button').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     for (const s of ['#win-test [data-win="home"]', '#win-test [data-win="close"]', '#talk']) await fits(s);

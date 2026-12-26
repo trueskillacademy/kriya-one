@@ -37,7 +37,7 @@
 /* the Kriya tab. The other one stays where it was, unseen */
 [data-phone] [data-tab="kriya"] :is(.strip, .home, .wins, .wins *, .wall, .dock) { visibility: hidden !important; }
 [data-phone] [data-tab="desk"] #conv { visibility: hidden; }
-[data-phone] #conv:not([hidden]) { display: block; position: fixed; inset: 0 0 var(--tabs); z-index: 980; padding-top: env(safe-area-inset-top); overflow: hidden; background: var(--ts-surface); }
+[data-phone] #conv:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0 0 var(--tabs); z-index: 980; padding-top: env(safe-area-inset-top); overflow: hidden; background: var(--ts-surface); }
 
 /* the home screen */
 [data-phone] .home { inset: 0 0 86px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; align-content: start; padding: 14px 14px 18px; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; }

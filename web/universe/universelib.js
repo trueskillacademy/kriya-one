@@ -9,6 +9,9 @@
  */
 export const follows = (at, id) => at.front === id || (at.front === null && (at.kAt === null || at.kAt === id));
 
+/** The width at an app's right that its content leaves to Kriya's small window: none when that is elsewhere, or would take half of it. over: in the app's px. */
+export const asideFor = (form, over, width) => (form === 'float' && over && over.x > width * 0.55 ? Math.max(0, Math.round(width - over.x + 2)) : 0);
+
 /** The next open app, in the order of the bar. */
 export function nextApp(order, open, front, by) {
   const on = order.filter((x) => open.includes(x));

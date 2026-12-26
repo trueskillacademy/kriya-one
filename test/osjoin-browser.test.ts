@@ -19,7 +19,7 @@ const KRIYA = `export function mountKriya(el, desk) {
   return { form: () => form, setForm, focusInput() {}, close() {}, talkKey: (on) => window.__kriya.keys.push(on) };
 }
 export function mountConversation(el) { el.innerHTML = '<textarea id="stub-line"></textarea>'; }
-export function mountTalk(b, strip) { b.textContent = 'talk'; strip.textContent = 'Listening'; }`;
+export function mountTalk(b, strip) { b.textContent = 'talk'; strip.hidden = false; strip.textContent = 'Listening'; }`;
 const NEWAPP = `export function openNewApp(desk) { desk.addIcon({ id: 'new:1', name: 'Trips', icon: 'app', kind: 'newapp', building: 0.4 }); window.__desk = desk; }
 export function watchNewApps(desk) { window.__watched = (window.__watched ?? 0) + 1; }
 export function openIcon(desk, id) { window.__opened = id; }`;
@@ -42,14 +42,9 @@ describe('The desktop with the rest of Kriya', () => {
     } });
   });
   after(async () => void (await k?.close()));
-  const open = async (parts: { kriya?: boolean; newapp?: boolean; tool?: boolean }) => {
+  const open = async () => {
     const p = await k.ctx.newPage();
     p.on('pageerror', (e) => k.errors.push(String(e)));
-    await p.route('**/api/os/desk/state*', async (r) => {
-      const res = await r.fetch();
-      const j = await res.json();
-      await r.fulfill({ response: res, json: { ...j, parts: { ...j.parts, ...parts } } });
-    });
     await p.route('**/universe/panels/tool.js*', (r) => r.fulfill(JS(TOOL)));
     await p.route('**/universe/kriya/window.js*', (r) => r.fulfill(JS(KRIYA)));
     await p.route('**/universe/newapp/newapp.js*', (r) => r.fulfill(JS(NEWAPP)));
@@ -71,7 +66,7 @@ describe('The desktop with the rest of Kriya', () => {
 
   test('an approval of Kriya’s own is approved, another sent back, from the widget; a script’s click decides nothing', async () => {
     const first = await put('Rename 214 photos');
-    const p = await open({});
+    const p = await open();
     const w = p.locator('[data-w="approvals"]');
     await w.getByText('Rename 214 photos').waitFor();
     await p.waitForTimeout(450);
@@ -89,11 +84,9 @@ describe('The desktop with the rest of Kriya', () => {
     await p.close();
   });
 
-  test('an installed tool with an app is an icon by itself and opens in the panel; without the panel there is none', async () => {
-    let p = await open({});
-    assert.equal(await p.locator('.d-ico[data-id^="tool:"]').count(), 0);
-    await p.close();
-    p = await open({ tool: true });
+  test('an installed tool with an app is an icon by itself and opens in the panel; the panel itself has none', async () => {
+    const p = await open();
+    assert.equal(await p.locator('.d-ico[data-id="tool"], .dock [data-id="tool"]').count(), 0, 'the panel itself is no app');
     await p.click('.d-ico[data-id="tool:hum-remix"]');
     assert.equal(await p.textContent('#win-tool-hum-remix .stub'), 'hum-remix');
     assert.ok(await p.isVisible('.dock [data-id="tool:hum-remix"].front'), 'open: in the bar of apps');
@@ -103,8 +96,7 @@ describe('The desktop with the rest of Kriya', () => {
   });
 
   test('Kriya’s window: fixed at a side the desktop gets narrower, floating it does not; on a phone the conversation is the tab', async () => {
-    const p = await open({ kriya: true });
-    assert.ok(await p.isHidden('#float'));
+    const p = await open();
     const wide = (n: number) => p.waitForFunction((w) => document.getElementById('area')!.clientWidth === w, n);
     await wide(1400);
     await p.evaluate(() => (window as any).__kriya.setForm('left'));
@@ -122,13 +114,13 @@ describe('The desktop with the rest of Kriya', () => {
     await p.close();
   });
 
-  test('Kriya’s window gets the whole page, the state, the cell and its key from inside an app; the older window is not loaded', async () => {
+  test('Kriya’s window gets the whole page, the state, the cell and its key from inside an app; no other window of Kriya’s is loaded', async () => {
     const asked: string[] = [];
     const note = (r: any) => asked.push(r.url());
     k.ctx.on('request', note);
-    const p = await open({ kriya: true });
+    const p = await open();
     k.ctx.off('request', note);
-    assert.ok(!asked.some((u) => u.includes('/companion/listening.js')), 'no second listener');
+    assert.ok(!asked.some((u) => u.includes('/companion/companion.js') || u.includes('/companion/startstep.js')), 'Companion’s own window is not loaded beside it');
     assert.equal(await p.evaluate(() => (window as any).__kriya.el.parentElement === document.body), true);
     await p.waitForFunction(() => (window as any).__kriya.states > 0);
     await p.click('.dock [data-id="test"]');
@@ -152,8 +144,8 @@ describe('The desktop with the rest of Kriya', () => {
     await p.close();
   });
 
-  test('Add New App is in the menu when it is there; an app that is being built is an icon with its progress', async () => {
-    const p = await open({ newapp: true, tool: true });
+  test('Add New App is in the menu; an app that is being built is an icon with its progress', async () => {
+    const p = await open();
     assert.equal(await p.evaluate(() => (window as any).__watched), 1);
     await p.mouse.click(620, 640, { button: 'right' });
     await p.getByRole('menuitem', { name: 'Add New App' }).click();
@@ -168,7 +160,7 @@ describe('The desktop with the rest of Kriya', () => {
     await p.waitForSelector('#win-tool-hum-remix .stub');
     await p.click('.dock [data-id="desk"]');
     assert.equal(await p.evaluate(() => (window as any).__desk.openApp('workforce', { tab: 'wtax1' })), true);
-    await p.locator('#win-workers .tab[aria-selected="true"]', { hasText: 'Tax research' }).waitFor();
+    await p.locator('#win-workforce .w-main h2', { hasText: 'Tax research' }).first().waitFor();
     await p.click('.dock [data-id="desk"]');
     assert.equal((await p.locator('.d-ico[data-id="new:1"] .nm').first().textContent()), 'Trips');
     await p.evaluate(() => (window as any).__desk.removeIcon('new:1'));

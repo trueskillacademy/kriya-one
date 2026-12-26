@@ -34,7 +34,7 @@ PAGE_WAIT.ms = 200;
 const K = await fakeMain();
 
 const app = (id: string, o: object = {}) => reg.parseApp(id, { id, name: id[0]!.toUpperCase() + id.slice(1), status: 'ready', module: 'app.js', about: `About ${id}.`, order: id === 'cards' ? 1 : 2, ...o })!;
-const APPS = [app('cards', { small: [{ say: ['Clear marks'], label: 'Clear marks', do: [{ op: 'clear' }] }] }), app('notes'), app('mail', { status: 'coming' }), app('canvas', { kind: 'panel' })];
+const APPS = [app('cards', { small: [{ say: ['Clear marks'], label: 'Clear marks', do: [{ op: 'clear' }] }] }), app('notes'), app('mail', { status: 'coming' }), app('whiteboard', { kind: 'panel' })];
 
 // ---------------------------------------------------------------- the server and the page
 
@@ -455,11 +455,13 @@ test('what counts as a small thing', () => {
   assert.deepEqual(m('Kriya, stop!'), { do: 'stop' });
   assert.deepEqual(m('Undo all of this'), { do: 'undo' });
   assert.deepEqual(m('Put it back'), { do: 'redo' });
-  assert.deepEqual(m('show me the canvas'), { do: 'open', app: 'canvas' });
+  assert.deepEqual(m('show me the canvas'), { do: 'open', app: 'whiteboard' }, 'its name before');
+  assert.deepEqual(m('open the whiteboard'), { do: 'open', app: 'whiteboard' });
+  assert.equal(reg.smallThing('open tool', [...APPS, app('tool', { kind: 'panel', hidden: true })], null), null, 'the panel behind each tool’s own icon');
   assert.equal(m('open the mail'), null, 'coming: not opened');
-  assert.deepEqual(reg.smallThing('Show me the worker for Cards', [...APPS, app('workers', { kind: 'panel' })], null), { do: 'open', app: 'workers', tab: 'cards' });
-  assert.deepEqual(reg.smallThing('show the tax research worker', [...APPS, app('workers', { kind: 'panel' })], null), { do: 'open', app: 'workers', tab: 'tax research' });
-  assert.deepEqual(m('show me the budget on the canvas'), { do: 'open', app: 'canvas', tab: 'budget' });
+  assert.deepEqual(reg.smallThing('Show me the worker for Cards', [...APPS, app('workforce', { kind: 'panel' })], null), { do: 'open', app: 'workforce', tab: 'cards' });
+  assert.deepEqual(reg.smallThing('show the tax research worker', [...APPS, app('workforce', { kind: 'panel' })], null), { do: 'open', app: 'workforce', tab: 'tax research' });
+  assert.deepEqual(m('show me the budget on the canvas'), { do: 'open', app: 'whiteboard', tab: 'budget' });
   assert.equal(m('undo the second card and add a new one'), null);
   assert.equal(m('stop using red'), null);
   assert.equal(m('clear marks', 'notes'), null, 'only the app on the screen');
@@ -471,7 +473,7 @@ test('app.json is checked; test apps only show while there is nothing else, or w
   assert.equal(reg.parseApp('x1', { id: 'other', name: 'X', status: 'coming' }), null);
   assert.ok(reg.parseApp('x1', { id: 'x1', name: 'X', status: 'test', module: '../test/app.js' }));
   const t = app('aa', { status: 'test' });
-  assert.deepEqual(reg.shown([t, APPS[3]!], false).map((a) => a.id), ['canvas']);
+  assert.deepEqual(reg.shown([t, APPS[3]!], false).map((a) => a.id), ['whiteboard']);
   assert.deepEqual(reg.shown([{ ...APPS[0]!, status: 'coming' }], true), [], 'an app that is not there yet is not shown');
   assert.deepEqual(reg.shown([t, APPS[0]!], false).map((a) => a.id), ['cards']);
   assert.deepEqual(reg.shown([t, APPS[0]!], true).map((a) => a.id), ['aa', 'cards']);
@@ -537,9 +539,9 @@ test('an app named wrongly, one that is coming, a panel, no app in front: refuse
   await turnAt();
   assert.match((await K.verb('app_open')).error, /No app is in front\. Name one: cards, notes/);
   assert.match((await K.verb('app_open', { app: 'mail' })).error, /no app “mail”/);
-  assert.match((await K.verb('app_do', { app: 'canvas', rev: 1, label: 'x', commands: [{}] })).error, /only be shown/);
-  assert.deepEqual(await K.verb('app_show', { app: 'canvas', tab: 'budget' }), { ok: true });
-  await until(() => p.got.some((m) => m.type === 'show' && m.app === 'canvas' && m.tab === 'budget'));
+  assert.match((await K.verb('app_do', { app: 'whiteboard', rev: 1, label: 'x', commands: [{}] })).error, /only be shown/);
+  assert.deepEqual(await K.verb('app_show', { app: 'whiteboard', tab: 'budget' }), { ok: true });
+  await until(() => p.got.some((m) => m.type === 'show' && m.app === 'whiteboard' && m.tab === 'budget'));
 });
 
 // ---------------------------------------------------------------- small things
@@ -638,7 +640,7 @@ test('deleting and paying need a click; a no, and a Stop, carry nothing out', as
 
 test('a worker with an app: only that app, its own Undo; Kriya may look there, not change; the app comes back when it ends', async () => {
   const p = await desk('cards', 'notes');
-  assert.throws(() => universe.mayGive('canvas', {}), /only be shown/);
+  assert.throws(() => universe.mayGive('whiteboard', {}), /only be shown/);
   assert.throws(() => universe.mayGive('cards', { untrusted: true }), /untrusted/);
   assert.match(universe.mayGive('cards', {}), /You have the app Cards/);
   const w = worker('wdeck');

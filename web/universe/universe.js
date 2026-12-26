@@ -15,7 +15,7 @@ import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor } from './kriya/talk.js';
 import { clockText, dayText } from './widgets.js';
-import { follows, nextApp, undoView } from './universelib.js';
+import { asideFor, follows, nextApp, undoView } from './universelib.js';
 
 const $ = (id) => document.getElementById(id);
 const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
@@ -559,10 +559,14 @@ async function setUpDesktop() {
   $('kriya').hidden = $('conv').hidden = false;
   kWin = mountKriya($('kriya'), desk);
   phone.brain({ mountConversation, mountTalk });
-  // What it covers of an app, told to the app in the app's own px.
+  // What it covers of an app, told to the app in the app's own px. `--room`: the width at the right that pages, slides and
+  // lists keep free of the small window, when it stands there (frame.js sets the same for an app in a frame).
   const over = (r) => {
     const b = front && wins.get(front)?.body.getBoundingClientRect();
     room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
+    const beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
+    for (const w of wins.values()) w.body.style.setProperty('--room', `${beside}px`);
+    room = { ...room, beside };
     for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
   };
   desk.on('room', over);

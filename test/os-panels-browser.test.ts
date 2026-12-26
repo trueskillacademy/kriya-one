@@ -98,7 +98,7 @@ describe('OS view panels', () => {
     await p.locator('.f-prev iframe.pv-pdf').waitFor();
     assert.match((await p.locator('.f-prev iframe.pv-pdf').getAttribute('src'))!, /^\/ui\/pdfview\/index\.html\?src=blob%3A/);
     // Office files open in their apps, with the full path.
-    for (const [name, app] of [['Q3 sales.xlsx', 'sheets'], ['Budget.csv', 'sheets'], ['Launch.docx', 'document'], ['Review.pptx', 'presentation']]) {
+    for (const [name, app] of [['Q3 sales.xlsx', 'sheet'], ['Budget.csv', 'sheet'], ['Launch.docx', 'document'], ['Review.pptx', 'presentation']]) {
       await p.locator('.f-it', { hasText: name }).click();
       await p.locator('.f-prev .btn.go').click();
       assert.deepEqual((await calls(p)).filter((c: any) => c[0] === 'openApp').at(-1), ['openApp', app, { path: path.join(SHARED, name) }]);

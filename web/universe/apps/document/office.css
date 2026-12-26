@@ -15,7 +15,7 @@
 .office-saved { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; white-space: nowrap; }
 .office-saved.office-bad { font-weight: 600; color: var(--office-bad); }
 .office-page { flex: 1; min-height: 0; position: relative; }
-.office-page docx-editor { display: block; position: absolute; inset: 0; padding-bottom: var(--dock, 0px); }
+.office-page docx-editor { display: block; position: absolute; inset: 0 var(--room, 0px) 0 0; padding-bottom: var(--dock, 0px); }
 /* Presentation: the slides in a column on the left, the chosen one large. */
 .pres-body { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .pres-list { flex: none; width: 196px; overflow-y: auto; padding: 10px 10px calc(10px + var(--dock, 0px)); display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--ts-border); background: var(--ts-surface); }
@@ -25,7 +25,7 @@
 .pres-list .pres-thumb > * { pointer-events: none; }
 .pres-list button[aria-current="true"] .pres-thumb { border-color: var(--ts-focus); }
 .pres-list button[aria-current="true"] .pres-n { color: var(--ts-focus); font-weight: 600; }
-.pres-main { flex: 1; min-width: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 24px calc(24px + var(--dock, 0px)); }
+.pres-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 24px calc(24px + var(--dock, 0px)); }
 .pres-stage { position: relative; flex: none; box-shadow: 0 2px 12px rgb(0 0 0 / .18); background: #fff; transform-origin: 0 0; }
 .pres-stage-box { position: relative; flex: none; }
 .pres-notes { flex: none; max-height: 22%; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--ts-border); background: var(--ts-surface); white-space: pre-wrap; font-size: 13px; }

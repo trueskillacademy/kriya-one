@@ -39,29 +39,31 @@ describe('The OS view on a phone', () => {
     assert.ok(clock!.y < icon!.y || !(await p.locator('.wg.up').count()));
     assert.equal(Math.round(tabs!.y + tabs!.height), 844);
     assert.ok(dock!.y + dock!.height < tabs!.y);
-    assert.ok(await p.locator('#float').isHidden() || await p.evaluate(() => getComputedStyle(document.getElementById('float')!).visibility === 'hidden'));
+    assert.ok(await p.locator('#kriya .k-ask').first().isHidden(), 'no window of Kriya’s over it');
+    assert.ok(await p.locator('#conv .k-ask').first().isHidden(), 'the conversation is the other tab');
     assert.equal(await p.locator('#home').evaluate((h: any) => h.inert), false);
   });
 
   test('an app fills the tab; both tabs keep their state; Home and the list of open apps', async () => {
-    await p.click('.d-ico[data-id="workers"]');
-    await p.locator('#win-workers .tab', { hasText: 'Tax research' }).click();
-    const w = (await p.locator('#win-workers').boundingBox())!;
+    await p.click('.d-ico[data-id="workforce"]');
+    await p.locator('#win-workforce .w-row', { hasText: 'Tax research' }).click();
+    const w = (await p.locator('#win-workforce').boundingBox())!;
     assert.deepEqual([w.x, w.y, w.width], [0, 0, 390]);
     await p.click('[data-tab-to="kriya"]');
-    assert.ok(await p.isVisible('#cmp'));
-    await p.locator('#win-workers .tab').first().waitFor({ state: 'hidden' });
-    await p.waitForSelector('[data-do="start"]');
+    assert.ok(await p.isVisible('#conv .k-ask input'));
+    await p.locator('#win-workforce .w-main h2').first().waitFor({ state: 'hidden' });
+    await p.fill('#conv .k-ask input', 'half a sentence');
     await p.click('[data-tab-to="desk"]');
-    assert.match((await p.locator('#win-workers .tab[aria-selected="true"]').textContent())!, /Tax research/);
-    await p.click('#win-workers [data-win="home"]');
-    await p.click('.dock [data-id="canvas"]');
-    await p.click('#win-canvas [data-apps]');
+    assert.match((await p.locator('#win-workforce .w-main h2').first().textContent())!, /Tax research/);
+    assert.equal(await p.inputValue('#conv .k-ask input'), 'half a sentence');
+    await p.click('#win-workforce [data-win="home"]');
+    await p.click('.dock [data-id="whiteboard"]');
+    await p.click('#win-whiteboard [data-apps]');
     assert.equal(await p.locator('.p-app').count(), 2);
-    await p.locator('.p-app', { hasText: 'Workers' }).click();
-    assert.equal(await p.getAttribute('.dock .front', 'data-id'), 'workers');
-    await p.click('#win-workers [data-win="close"]');
-    await p.click('#win-canvas [data-win="close"]');
+    await p.locator('.p-app', { hasText: 'AI Workforce' }).click();
+    assert.equal(await p.getAttribute('.dock .front', 'data-id'), 'workforce');
+    await p.click('#win-workforce [data-win="close"]');
+    await p.click('#win-whiteboard [data-win="close"]');
     await p.waitForFunction(() => !document.querySelector('.area.apps'));
   });
 
@@ -80,15 +82,15 @@ describe('The OS view on a phone', () => {
   test('the menu at the top has what the wide top line has; the tab is kept after a reload', async () => {
     await p.click('.strip [data-more]');
     const items = (await p.getByRole('menuitem').allTextContents()).map((t) => t.trim());
-    assert.deepEqual(items, ['Add widget', 'Change wallpaper', 'Focus: hide the widgets', 'Dark look', 'Switch to Classic']);
+    assert.deepEqual(items, ['Add New App', 'Add widget', 'Change wallpaper', 'Focus: hide the widgets', 'Dark look', 'Settings', 'Switch to Classic']);
     await p.keyboard.press('Escape');
     await p.click('[data-tab-to="kriya"]');
     await p.reload();
-    await p.waitForSelector('#cmp', { state: 'visible' });
+    await p.waitForSelector('#conv .k-ask', { state: 'visible' });
     assert.equal(await p.getAttribute('body', 'data-tab'), 'kriya');
     await p.click('[data-tab-to="desk"]');
     await p.setViewportSize({ width: 1280, height: 720 });
-    await p.waitForSelector('#cmp', { state: 'visible' });
+    await p.waitForSelector('#kriya > .k-ask', { state: 'visible' });
     assert.ok(await p.isHidden('#tabs'), 'turned wide: the desktop');
     assert.equal(await p.locator('.ph-only').evaluateAll((l) => l.filter((x) => x.getClientRects().length).length), 0, 'nothing of the phone in the wide view');
     assert.deepEqual([k.errors, bad], [[], []]);

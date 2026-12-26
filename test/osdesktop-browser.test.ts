@@ -36,7 +36,7 @@ describe('The OS view’s desktop', () => {
   };
 
   test('icons for the apps that are there; widgets with this Kriya’s own data, and none without a source', async () => {
-    assert.deepEqual(await p.locator('.d-ico').evaluateAll((l) => l.map((x: any) => x.dataset.id)), ['sheet', 'canvas', 'workers']);
+    assert.deepEqual(await p.locator('.d-ico').evaluateAll((l) => l.map((x: any) => x.dataset.id)), ['sheet', 'presentation', 'document', 'files', 'whiteboard', 'workforce', 'settings']);
     const shown = await p.locator('.wg').evaluateAll((l) => l.map((x: any) => x.dataset.w));
     for (const id of ['clock', 'workers', 'approvals', 'autos']) assert.ok(shown.includes(id), id);
     assert.ok(!shown.includes('playing') && !shown.includes('usage'), String(shown));
@@ -45,9 +45,9 @@ describe('The OS view’s desktop', () => {
   });
 
   test('dragged icons and widgets stay where they were put, after a reload too; a drag opens nothing; Clean up', async () => {
-    const first = await at('[data-id="canvas"].d-ico');
-    await drag('.d-ico[data-id="canvas"]', 500, 300);
-    const moved = await at('.d-ico[data-id="canvas"]');
+    const first = await at('[data-id="whiteboard"].d-ico');
+    await drag('.d-ico[data-id="whiteboard"]', 500, 300);
+    const moved = await at('.d-ico[data-id="whiteboard"]');
     assert.ok(Math.abs(moved[0]! - 500) < 3 && Math.abs(moved[1]! - 300) < 3, String(moved));
     assert.equal(await p.locator('.win').count(), 0, 'nothing opened');
     const wasAutos = await at('[data-w="autos"]');
@@ -57,18 +57,18 @@ describe('The OS view’s desktop', () => {
     assert.notDeepEqual(autos, wasAutos);
     await p.close();
     p = await open();
-    assert.deepEqual(await at('.d-ico[data-id="canvas"]'), moved);
+    assert.deepEqual(await at('.d-ico[data-id="whiteboard"]'), moved);
     assert.deepEqual(await at('[data-w="autos"]'), autos);
     await p.mouse.click(620, 560, { button: 'right' });
     await p.getByRole('menuitem', { name: 'Clean up' }).click();
     await p.waitForTimeout(100);
-    assert.deepEqual(await at('.d-ico[data-id="canvas"]'), first);
+    assert.deepEqual(await at('.d-ico[data-id="whiteboard"]'), first);
     assert.deepEqual(await at('[data-w="autos"]'), wasAutos);
   });
 
-  test('right-click: Add New App only when it is there; a widget is made small, removed and added again; the night wallpaper', async () => {
+  test('right-click: Add New App and the rest; a widget is made small, removed and added again; the night wallpaper', async () => {
     await p.mouse.click(620, 560, { button: 'right' });
-    assert.deepEqual((await p.getByRole('menuitem').allTextContents()).map((t) => t.trim()), ['Add widget', 'Change wallpaper', 'Clean up', 'Focus: hide the widgets']);
+    assert.deepEqual((await p.getByRole('menuitem').allTextContents()).map((t) => t.trim()), ['Add New App', 'Add widget', 'Change wallpaper', 'Clean up', 'Focus: hide the widgets']);
     await p.keyboard.press('Escape');
     await p.locator('[data-w="workers"]').click({ button: 'right' });
     await p.getByRole('menuitem', { name: 'Make it small' }).click();
@@ -92,21 +92,21 @@ describe('The OS view’s desktop', () => {
 
   test('several apps open; Show desktop and back to the same one; Close; Focus is kept', async () => {
     const front = () => p.evaluate(() => document.querySelector('.dock .front')?.getAttribute('data-id') ?? null);
-    await p.click('.d-ico[data-id="canvas"]');
-    await p.waitForSelector('#win-canvas:not(.off)');
-    await p.click('.dock [data-id="workers"]');
-    await p.locator('#win-workers .tab', { hasText: 'Tax research' }).click();
-    assert.equal(await front(), 'workers');
+    await p.click('.d-ico[data-id="whiteboard"]');
+    await p.waitForSelector('#win-whiteboard:not(.off)');
+    await p.click('.dock [data-id="workforce"]');
+    await p.locator('#win-workforce .w-row', { hasText: 'Tax research' }).click();
+    assert.equal(await front(), 'workforce');
     await p.click('.dock [data-id="desk"]');
     assert.equal(await front(), null);
     await p.waitForSelector('.d-ico[data-id="sheet"]', { state: 'visible' });
-    assert.equal(await p.getAttribute('.dock [data-id="desk"]', 'aria-label'), `Back to ${await p.textContent('.dock [data-id="workers"] .tip')}`);
+    assert.equal(await p.getAttribute('.dock [data-id="desk"]', 'aria-label'), `Back to ${await p.textContent('.dock [data-id="workforce"] .tip')}`);
     await p.keyboard.press('Control+Alt+KeyH');
-    assert.equal(await front(), 'workers');
-    assert.equal(await p.locator('#win-workers .tab[aria-selected="true"]').textContent().then((t) => /Tax research/.test(t!)), true, 'the same place');
-    await p.click('#win-workers [data-win="close"]');
-    await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'canvas');
-    await p.click('#win-canvas [data-win="close"]');
+    assert.equal(await front(), 'workforce');
+    assert.equal(await p.locator('#win-workforce .w-main h2').first().textContent().then((t) => /Tax research/.test(t!)), true, 'the same place');
+    await p.click('#win-workforce [data-win="close"]');
+    await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'whiteboard');
+    await p.click('#win-whiteboard [data-win="close"]');
     await p.waitForFunction(() => !document.querySelector('.dock .front'));
     const saved = p.waitForResponse((r) => r.url().endsWith('/api/os/desk/layout'));
     await p.click('#focus');

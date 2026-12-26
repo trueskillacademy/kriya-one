@@ -325,20 +325,25 @@ export function mountKriya(el, desk) {
       const o = el.parentElement.getBoundingClientRect();
       const r = el.getBoundingClientRect();
       const from = { x: e.clientX, y: e.clientY, l: r.x - o.x, t: r.y - o.y };
+      handle.setPointerCapture?.(e.pointerId); // at once: a quick pull is over an app's frame before the first move is seen
       const move = (m) => {
+        if (!m.buttons) return end(); // let go where this page did not hear it
         const [dx, dy] = [m.clientX - from.x, m.clientY - from.y];
         if (!drag) {
           if (Math.hypot(dx, dy) < 6) return;
           drag = form;
           miniOrb.drop();
           el.classList.add('drag');
-          handle.setPointerCapture?.(m.pointerId);
         }
         const a = area();
         st.at[form] = [(from.l + dx) / a.w, (from.t + dy) / a.h];
         place();
       };
+      // An app's frame would take the pointer, and keep it, when the way leads over it.
+      const frames = document.querySelectorAll('iframe');
+      for (const f of frames) f.style.pointerEvents = 'none';
       const end = () => {
+        for (const f of frames) f.style.pointerEvents = '';
         for (const t of ['pointerup', 'pointercancel']) removeEventListener(t, end);
         removeEventListener('pointermove', move);
         if (!drag) return;

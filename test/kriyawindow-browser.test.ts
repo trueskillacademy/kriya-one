@@ -271,6 +271,22 @@ describe('Kriya’s window', () => {
     assert.equal(await liveMics(), 0);
   });
 
+  test('let go while the microphone is still opening: it does not stay open', async () => {
+    await p.evaluate(() => {
+      const now = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async (c) => (await new Promise((r) => setTimeout(r, 900)), now.call(navigator.mediaDevices, c));
+    });
+    await p.click('#bar');
+    await p.keyboard.down('Space');
+    await voice('listening');
+    await p.waitForTimeout(400);
+    await p.keyboard.up('Space');
+    await until(async () => (await p.evaluate(() => ((window as any).__mics ?? []).length)) === 1, 'it opened late');
+    await until(async () => (await liveMics()) === 0, 'and is shut');
+    await voice('ready');
+    assert.equal(prompts().length, 0);
+  });
+
   test('Space inside a text field is a space, in the desk and in Kriya’s own line', async () => {
     for (const at of ['#field', '#kriya > .k-ask input']) {
       if (at === '#field') await front('test');

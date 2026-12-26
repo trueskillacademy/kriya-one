@@ -184,6 +184,8 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter }) 
       L.note = '';
       void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR), untilEnd: true }).then(async () => {
         if (voice.state !== 'rec') {
+          // Let go while the microphone was still opening: it opened after that, for nobody. It goes off now.
+          if (!L.take && way !== 'hands') releaseMic();
           if (!L.failed) return;
           L.failed = false;
           L.mic = await whyNot();
