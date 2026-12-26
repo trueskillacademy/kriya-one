@@ -76,7 +76,7 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     await start(p, 'tool:calculator');
     for (const id of ['tool:calculator', 'settings']) {
       const w = `#win-${id.replace(':', '-')}`;
-      if (id === 'settings') await p.click('#set'), await p.waitForSelector(`${w} #app[data-page]`);
+      if (id === 'settings') await p.click('#set'), await p.waitForSelector(`${w} #app[data-page]`, { timeout: 20_000 }); // the server’s first answer looks at every engine
       const page = id === 'settings' ? `${w} .set-page` : `${w} iframe`;
       const room = () => p.locator(`${w} .win-body`).evaluate((b: any) => parseFloat(b.style.getPropertyValue('--room')));
       const her = await box(p, '#kriya');
@@ -84,15 +84,18 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
       assert.ok(own.x + own.width <= her.x, `${id}: beside her`);
       assert.equal(await room(), 0);
       assert.equal((await box(p, page)).width, own.width, `${id}: the page has the whole window`);
+      const kept = () => p.waitForResponse((r) => r.url().endsWith('/api/os/desk/layout'));
+      const full = kept();
       await p.click(`${w} [data-win="fill"]`);
       assert.ok((await room()) > 0);
+      await full;
       await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the page follows with the next picture
       const at = await box(p, page);
       assert.ok(at.x + at.width <= her.x && at.x + at.width > her.x - 20, `${id}: the page ends at her, once: ${JSON.stringify([at, her])}`);
       for (const b of ['aside', 'fill', 'close']) await p.locator(`${w} [data-win="${b}"]`).click({ trial: true });
-      const kept = p.waitForResponse((r) => r.url().endsWith('/api/os/desk/layout'));
+      const back = kept();
       await p.click(`${w} [data-win="fill"]`);
-      await kept;
+      await back;
     }
     assert.deepEqual(k.errors, []);
   });
@@ -142,6 +145,8 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     assert.equal(await p.locator('#home').evaluate((h: any) => h.inert), true);
     await p.click('.dock [data-id="tool:calculator"]');
     assert.deepEqual(await seen(p), ['win-tool-calculator']);
+    await p.waitForFunction(() => document.activeElement?.tagName === 'IFRAME');
+    await p.locator('.dock [data-id="desk"]').focus(); // the keyboard is in the app's own page, which knows no shortcut of the desktop
     await p.keyboard.press('Control+Alt+KeyH');
     assert.deepEqual(await seen(p), [], 'Show desktop');
     await p.click('.dock [data-id="desk"]');

@@ -476,6 +476,8 @@ export async function runNativeE2E(opts = {}) {
     }
     // NAT-UX4: ready shows the "Ready to experience the future →" button instead of jumping to Chat mid-read.
     await page.locator('[data-act="native-enter-chat"]').click({ timeout: 20_000 });
+    await page.waitForURL((u) => u.pathname === '/welcome', { timeout: 20_000 }); // asked once: Classic or OS view
+    await page.click('[data-pick="classic"]');
     await page.waitForURL((u) => u.pathname === '/', { timeout: 20_000 });
     await page.unroute('**/api/one/voice/native/status', voiceRoute);
     await page.waitForSelector('#input');

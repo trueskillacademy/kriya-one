@@ -56,6 +56,7 @@ process.env.UPA_CODEX_AUTH_DIR = CODEX_AUTH;
 process.env.UPA_CODEX_BIN = CODEX;
 process.env.KRIYA_NATIVE_NO_SCOPE = '1';
 process.env.KRIYA_NATIVE_BWRAP = SANDBOX;
+process.env.KRIYA_NATIVE_NPROC = '0'; // no user namespace in the stand-in: a cap would count every thread of this user
 delete process.env.KRIYA_NATIVE_GUARD;
 delete process.env.KRIYA_NATIVE_ENGINE_GUARD;
 
