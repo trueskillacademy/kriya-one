@@ -730,3 +730,27 @@ test('the Beta’s own workers are gone after the update; ordinary ones stay', (
   universe.restore();
   assert.deepEqual(store.state.workers.map((w) => w.id), ['wreal']);
 });
+
+test('a saved "Kriya Universe on" of a test build switches nothing on: Classic, no calls; turned on here it stays on', async () => {
+  const mem: Record<string, unknown> = { 'universe.json': { on: true, choice: { engine: 'claude', model: 'opus', effort: 'low' }, seen: ['a'], running: { id: 'j1', said: 'add a total' } } };
+  const own = { read: <T>(n: string) => (mem[n] as T) ?? null, write: (n: string, d: unknown) => void (mem[n] = structuredClone(d)) };
+  const load = () => universe.init(own, { main: K.main, apps: () => APPS });
+  const osDesk = await import('../server/osdesk.ts');
+  try {
+    load();
+    osDesk.init(own);
+    assert.equal(universe.isOn(), false);
+    assert.equal(osDesk.view(), 'classic');
+    assert.equal(osDesk.asks(), false, 'and nothing is asked');
+    universe.restore();
+    load(); // the next start: the same
+    assert.equal(universe.isOn(), false);
+    await universe.setOn(true);
+    load();
+    assert.equal(universe.isOn(), true, 'the person turned the OS view on: kept');
+    assert.equal(osDesk.view(), 'classic', 'Kriya still opens in Classic until they switch');
+  } finally {
+    init();
+    osDesk.init(io);
+  }
+});

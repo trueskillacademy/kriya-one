@@ -1,4 +1,4 @@
-// The OS view in the main window: its button in the top bar and its item in the ⋯ menu, only while "(Beta)" is on. In the
+// The OS view in the main window: its button in the top bar and its item in the ⋯ menu, only while it is on. In the
 // desktop app it opens in a full-screen window of its own (desktop/universewin.mjs), and this window is quiet while that
 // one is on the screen; in a browser it is a page, and its Back comes back here. The shell is told of the switch, and of
 // the visible name, for its tray entry (local and remote alike).

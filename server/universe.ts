@@ -220,7 +220,8 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   io = o;
   deps = { ...deps, ...d };
   const was = io.read<Saved>(FILE);
-  f = { ...blank(), ...(was ? { on: was.on === true, seen: was.seen ?? [], told: { ...blank().told, ...was.told }, open: was.open ?? [], given: was.given ?? {} } : {}) };
+  // A file without `told` is from a test build before the OS view: its switch counts for nothing, Kriya stays in Classic.
+  f = { ...blank(), ...(was ? { on: was.on === true && !!was.told, seen: was.seen ?? [], told: { ...blank().told, ...was.told }, open: was.open ?? [], given: was.given ?? {} } : {}) };
   apps = shown(deps.apps());
   canvas.universeHook.decided = decided;
   if (listening) return;

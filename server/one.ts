@@ -2835,7 +2835,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       try {
         ad.assertSettingsUser(req);
       } catch {
-        throw new OneError(`${UNIVERSE_NAME} (Beta) can only be changed by the signed-in user in Settings.`, 403);
+        throw new OneError(`${UNIVERSE_NAME} (Experimental) can only be changed by the signed-in user in Settings.`, 403);
       }
       try {
         return ctx.json(res, 200, await universe.setOn((await ctx.readJson(req)).on)), true;
