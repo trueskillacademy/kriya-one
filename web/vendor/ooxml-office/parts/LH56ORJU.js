@@ -1,0 +1,1 @@
+import{I as n}from"./WQ53BHOB.js";function e(r){if(!r)return null;try{return n(/^[\da-f]{6}$/i.test(r)?`#${r}`:r)}catch{return null}}function u(r){return Number(r.toPrecision(3))}export{e as a,u as b};

@@ -188,3 +188,52 @@ test('text can be read in the dark, on empty and on filled cells', { skip }, asy
   await page.close();
   clean();
 });
+
+test('OS view: Sheets is view only for the person (keys, paste, cut, drop, double click), Kriya still changes it', { skip }, async () => {
+  const page = await open('view.csv', CSV, '&readonly=1');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: `http://127.0.0.1:${port}` });
+  assert.equal(await page.isVisible('button[aria-label="Bold"]'), false, 'no buttons that write');
+  assert.equal(await page.isVisible('button[aria-label="Add up the cells above"]'), false);
+  assert.equal(await page.$eval('.sheet-bar input', (i) => (i as HTMLInputElement).readOnly), true);
+  await select(page, 1, 1);
+  await page.keyboard.type('999');
+  await page.keyboard.press('Enter');
+  for (const k of ['Delete', 'Backspace', 'F2', 'Control+x', 'Control+v', 'Control+z', 'Control+d']) await page.keyboard.press(k);
+  await page.evaluate(() => {
+    const ed = document.querySelector('xlsx-editor')!;
+    const target = ed.shadowRoot?.activeElement ?? ed;
+    const data = new DataTransfer();
+    data.setData('text/plain', 'pasted\tby\thand');
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, composed: true, cancelable: true }));
+    target.dispatchEvent(new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, composed: true, cancelable: true }));
+    target.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, composed: true, cancelable: true }));
+  });
+  const box = (await page.locator('.sheet-grid').boundingBox())!;
+  await page.mouse.dblclick(box.x + 140, box.y + 45);
+  await page.keyboard.type('hand');
+  await page.keyboard.press('Enter');
+  // The formula line takes no typing either.
+  await page.click('.sheet-bar input');
+  await page.keyboard.type('xyz');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  const { text, rev } = await app(page, 'look', { what: 'A1:D5' });
+  assert.match(text, /North.*412.*455/s, text);
+  assert.doesNotMatch(text, /999|pasted|hand|xyz/, text);
+  assert.equal(fs.readFileSync(path.join(dir, 'view.csv'), 'utf8'), CSV, 'the file is as it was');
+  // Selecting and copying still work.
+  await select(page, 1, 0);
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Control+c');
+  const copied = await page.evaluate(() => navigator.clipboard.readText().catch((e) => `no: ${e.message}`));
+  assert.match(copied, /North\s+412/, copied);
+  // Kriya's commands work and land in the file; Undo takes them back.
+  const step = await app(page, 'do', { rev, label: 'Total', commands: [{ op: 'set', at: 'A5', value: 'Total' }, { op: 'fill', at: 'B5:C5', formula: '=SUM(B2:B4)' }] });
+  assert.ok(step.stepId, JSON.stringify(step));
+  assert.match((await app(page, 'look', { what: 'A5:C5' })).text, /Total.*1,?095/s);
+  await fileIs('view.csv', /Total,1095,1175/);
+  await app(page, 'undo', step.stepId);
+  await fileIs('view.csv', /East,295,318\n$/);
+  await page.close();
+  clean();
+});

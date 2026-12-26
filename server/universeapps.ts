@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
 
-// Kriya Universe: the names people see, the apps (web/universe/apps/<id>/app.json) and the sentences that need no model.
+// The OS view: the names people see, the apps (web/universe/apps/<id>/app.json) and the sentences that need no model.
 // No state here (universe.ts holds it).
 
 /** The visible name, in this one place: the pages, the menus and the desktop app get it from the server. */
-export const NAME = 'Kriya Universe';
+export const NAME = 'OS view';
 
 export interface Small {
   say: string[];
@@ -19,11 +19,15 @@ export interface App {
   icon: string;
   order: number;
   status: 'ready' | 'test' | 'coming';
-  /** panel: drawn by the desk's own page (Canvas, Workers): no worker, no guide, no do. */
+  /** panel: drawn by the desk's own page (Files, Whiteboard, AI Workforce, Settings, a tool's app): no guide, no do. */
   kind: 'app' | 'panel';
   module: string;
   about: string;
   opens: string[];
+  /** View only for the person: Kriya changes the file. */
+  readonly: boolean;
+  /** Not in the dock and no icon of its own: the panel `tool`, whose tab is the tool. */
+  hidden: boolean;
   small: Small[];
 }
 
@@ -40,7 +44,7 @@ export function parseApp(id: string, j: any): App | null {
     .filter((s: any) => Array.isArray(s?.say) && Array.isArray(s?.do) && s.do.length)
     .slice(0, 40)
     .map((s: any): Small => ({ say: s.say.map(plain).filter(Boolean), label: text(s.label, 60) || text(s.say[0], 60), do: s.do }));
-  return { id, name: text(j.name, 40), icon: text(j.icon, 40), order: Number.isFinite(j.order) ? j.order : 100, status: j.status, kind, module, about: text(j.about, 200), opens: (Array.isArray(j.opens) ? j.opens : []).map((x: unknown) => text(x, 10).toLowerCase()).filter(Boolean), small };
+  return { id, name: text(j.name, 40), icon: text(j.icon, 40), order: Number.isFinite(j.order) ? j.order : 100, status: j.status, kind, module, about: text(j.about, 200), opens: (Array.isArray(j.opens) ? j.opens : []).map((x: unknown) => text(x, 10).toLowerCase()).filter(Boolean), readonly: j.readonly === true, hidden: j.hidden === true, small };
 }
 
 export function loadApps(dir = path.join(paths.web, 'universe', 'apps')): App[] {
@@ -94,17 +98,18 @@ export function smallThing(said: unknown, apps: App[], front: string | null): Me
   if (/^(?:go on|carry on|continue)$/.test(t)) return { do: 'go-on' };
   if (/^(?:go to )?(?:the )?next app$/.test(t)) return { do: 'next', by: 1 };
   if (/^(?:go to )?(?:the )?(?:previous|last) app$/.test(t)) return { do: 'next', by: -1 };
-  const usable = apps.filter((a) => a.status !== 'coming');
-  const named = (w: string) => usable.find((a) => plain(a.name) === w || a.id === w)?.id ?? null;
-  // One tab of Canvas or Workers, by name: the page looks it up.
+  const usable = apps.filter((a) => a.status !== 'coming' && !a.hidden);
+  const before: Record<string, string> = { canvas: 'whiteboard', workers: 'workforce', workforce: 'workforce', slides: 'presentation' };
+  const named = (w: string) => usable.find((a) => plain(a.name) === w || a.id === w || a.id === before[w])?.id ?? null;
+  // One board or one worker, by name: the page looks it up. The names before (canvas, workers) are understood too.
   const has = (id: string) => usable.some((a) => a.id === id);
   const worker = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(?:worker (?:for|of|called|named|in) (?:the )?(.+)|(.+) worker)$/);
-  if (worker && has('workers')) {
+  if (worker && has('workforce')) {
     const w = (worker[1] ?? worker[2])!;
-    return { do: 'open', app: 'workers', tab: named(w) ?? w };
+    return { do: 'open', app: 'workforce', tab: named(w) ?? w };
   }
-  const page = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(.+?) (?:on|in) (?:the )?canvas$/);
-  if (page && has('canvas')) return { do: 'open', app: 'canvas', tab: page[1]! };
+  const page = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(.+?) (?:on|in) (?:the )?(?:canvas|whiteboard)$/);
+  if (page && has('whiteboard')) return { do: 'open', app: 'whiteboard', tab: page[1]! };
   const open = t.match(/^(?:open|show me|show|go to|switch to) (?:the )?(.+?)(?: app)?$/);
   if (open && named(open[1]!)) return { do: 'open', app: named(open[1]!)! };
   if (/^close (?:this|this app|the app|it)$/.test(t)) return { do: 'close', app: null };
@@ -113,13 +118,4 @@ export function smallThing(said: unknown, apps: App[], front: string | null): Me
   const a = usable.find((x) => x.id === front);
   const s = a?.small.find((x) => x.say.includes(t));
   return s ? { do: 'app', app: a!.id, label: s.label, commands: s.do } : null;
-}
-
-/** The one app a request can only be about, so that no orchestrator is needed; null: Kriya divides it. */
-export function onlyApp(said: string, apps: App[], open: string[]): string | null {
-  const able = apps.filter((a) => a.kind === 'app' && a.status !== 'coming');
-  const here = able.filter((a) => open.includes(a.id));
-  if (here.length !== 1) return able.length === 1 ? able[0]!.id : null;
-  const t = ` ${plain(said)} `;
-  return apps.some((a) => a !== here[0] && t.includes(` ${plain(a.name)} `)) ? null : here[0]!.id;
 }

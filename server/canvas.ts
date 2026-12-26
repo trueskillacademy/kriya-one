@@ -700,7 +700,7 @@ function checkUnticked(a: Approval, raw: unknown): number[] {
 
 /** companion.ts: told when a question of the Companion worker's is decided (the assistant isn't). */
 export const companionHook: { decided: ((a: Approval) => void) | null } = { decided: null };
-/** universe.ts: the same for a question of an app of Kriya Universe. */
+/** universe.ts: the same for a question of an app of the OS view. */
 export const universeHook: { decided: ((a: Approval) => void) | null } = { decided: null };
 
 export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via'], unticked?: unknown) {

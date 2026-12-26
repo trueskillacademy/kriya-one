@@ -1,0 +1,1 @@
+function u(n){if(!n||n.rtl===void 0)return n;let{rtl:o,...r}=n;return r}function c(n){let o=n?.inheritedRunStyle;if(!n||!o)return n;let r=n.authoredRunStyle,e={};for(let[i,t]of Object.entries(n)){let a=i,s=r?.[a]??o[a];s!==void 0&&s===t||(e[i]=t)}return e}export{u as a,c as b};

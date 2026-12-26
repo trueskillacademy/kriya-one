@@ -1,0 +1,1 @@
+var e=["a:noFill","a:solidFill","a:gradFill","a:blipFill","a:pattFill","a:grpFill"];function t(l){for(let i of e)delete l[i]}function n(l){for(let i of e)l[i]!==""&&delete l[i]}function r(l,i,o){t(l),l[i]=o}function a(l){return e.filter(i=>l[i]!==void 0)}export{e as a,t as b,n as c,r as d,a as e};

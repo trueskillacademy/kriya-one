@@ -1,4 +1,4 @@
-// Sheet, an app of Kriya Universe: what the desk loads (API.md). The person types in the grid; Kriya's worker uses
+// Sheet, an app of the OS view: what the desk loads (API.md). The person types in the grid; Kriya's worker uses
 // open, look and do on the same open file.
 import { createWorkbook } from '../../../vendor/ooxml-sheet/core.js';
 import { lostInCsv, readCsv, writeCsv } from './csv.js';
@@ -26,12 +26,14 @@ export async function mount(el, host) {
   let mine = null; // the version left behind when the person went back to the first copy
   const view = new SheetView(el, host, {
     bold() {
+      if (host.readonly === true) return;
       const { s, ranges } = view.selection();
       const on = view.boldBtn.getAttribute('aria-pressed') !== 'true';
       view.session.applyStyle(s, ranges, { font: { bold: on } });
       view.selected();
     },
     sum() {
+      if (host.readonly === true) return;
       const { s, row, col } = view.at();
       const sheet = view.session.workbook.sheets[s];
       const num = (r) => typeof sheet.rows.get(r)?.get(col)?.value === 'number';
@@ -50,6 +52,7 @@ export async function mount(el, host) {
     selected: () => host.emit('selection', view.held()),
     stands: (cell) => host.emit('caret', cell),
   });
+  host.on?.('place', () => void view.place());
   host.on?.('theme', (t) => view.theme(typeof t === 'string' ? t : t?.theme ?? host.theme));
 
   // A failure is told in the bar and never lost in the console.

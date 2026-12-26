@@ -1,0 +1,1 @@
+import{a as e}from"./VG5USBTP.js";import"./HSFWV3VU.js";import"./EQENMLNU.js";import"./GTXINLME.js";async function p(t){try{let{rgb:i,width:d,height:r}=await e(t.data,{pixelWidth:t.width,pixelHeight:t.height});return{width:d,height:r,data:i}}catch{}}export{p as decodePdfJpeg};

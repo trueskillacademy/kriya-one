@@ -1,4 +1,4 @@
-// What a canvas item's frame loads and may use: the canvas pane (web/app/canvas.js) and Kriya Universe's Canvas
+// What a canvas item's frame loads and may use: the canvas pane (web/app/canvas.js) and the OS view's Canvas
 // (web/universe/panels/canvas.js).
 import { imageViewer, isImage, pdfViewer } from '/ui/app/dom.js';
 

@@ -1,5 +1,5 @@
-// The desk (web/universe/) with the real server/universe.ts behind it and an engine that is scripted instead of a model:
-// a test, or a person looking at the page, says what each worker does. Dev only; it listens on 127.0.0.1.
+// The desk (web/universe/) with the real server/universe.ts behind it and a main Kriya that is scripted instead of a model
+// (universe-main.ts): a test, or a person looking at the page, says what it does with each request. Dev only; it listens on 127.0.0.1.
 //   node test/universe-fake.ts [port]     plays SCENE below for every request
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,41 +7,29 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-export type Verb = (name: string, args: object) => Promise<any>;
-/** What a worker does in one turn: its key ('kriya' or an app), its prompt, its calls; it returns its last words. */
-export type Script = (key: string, prompt: string, verb: Verb) => Promise<string>;
+import { fakeMain, type MainScript } from './universe-main.ts';
+
+/** What Kriya does in one turn: what it was given, its calls; it returns its last words. */
+export type Script = MainScript;
 
 export async function fakeDesk(script: Script, port = 0) {
   const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-desk-'));
-  Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_TMUX_SOCKET: `upa-test-desk-${process.pid}` });
+  Object.assign(process.env, { UPA_HOME: HOME, KRIYA_DIR: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_TMUX_SOCKET: `upa-test-desk-${process.pid}` });
   delete process.env.UPA_LAUNCHPAD_URL;
   const OWN = path.join(HOME, '.one');
   fs.mkdirSync(OWN, { recursive: true });
-  const [{ store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
+  const [{ bus }, canvas, { store }, universe, { callVerb }, brand, panelAuth, origin, { NAME }] = await Promise.all([import('../server/bus.ts'), import('../server/canvas.ts'), import('../server/store.ts'), import('../server/universe.ts'), import('../server/verbs.ts'), import('../server/brand.ts'), import('../server/panelauth.ts'), import('../server/canvasorigin.ts'), import('../server/universeapps.ts')]);
+  const osview = await import('../server/os.ts');
+  const osDesk = await import('../server/osdesk.ts');
   store.load();
-  const now = { script };
-  const session = (harness: string, name: string) => {
-    let cancel: (() => void) | null = null;
-    const record: any = (store.state.sessions[name] ??= { sessionId: 's', token: `tok-${name}`, configHash: null, turn: null } as any);
-    const w = () => store.state.workers.find((x) => `w-${x.id}` === name)!;
-    return {
-      harness, name, tmuxName: `upa-${name}`, record, token: record.token, isBusy: false,
-      status: () => null, view: async () => null, screen: async () => '', interrupt: async () => {}, warm: async () => {}, reset: async () => {},
-      kill: async () => cancel?.(),
-      runTurn: (_spec: any, prompt: string) =>
-        new Promise((ok) => {
-          let over = false;
-          cancel = () => void (over || ((over = true), ok({ ok: false, sent: true, reason: 'cancelled', text: '' })));
-          const verb: Verb = (n, a) => (over ? new Promise(() => {}) : (callVerb(n, a, { session: name, role: 'worker', workerId: w().id }, 'mcp') as Promise<any>));
-          now.script(w().universe!, prompt, verb).then((text) => over || ((over = true), ok({ ok: true, sent: true, reason: 'done', text })), (e) => over || ((over = true), ok({ ok: false, sent: true, reason: 'error', text: '', error: String(e?.message ?? e) })));
-        }),
-    } as any;
-  };
-  const engines = [{ id: 'claude', label: 'Claude Code', available: true, signedIn: true, models: [{ id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }], efforts: ['low', 'medium', 'high'] }] as any[];
+  const kriya = await fakeMain({ script });
   universe.init(
-    { read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) },
-    { engines: async () => engines, enginesNow: () => engines, session },
+    { read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => void (fs.existsSync(OWN) && fs.writeFileSync(path.join(OWN, n), JSON.stringify(d))) },
+    { main: kriya.main },
   );
+  osDesk.init({ read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) });
+  const uf = await import('../server/universefiles.ts');
+  Object.assign(universe.fileHooks, { route: uf.route, resolve: uf.resolve });
   await universe.setOn(true);
 
   const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm' };
@@ -65,11 +53,34 @@ export async function fakeDesk(script: Script, port = 0) {
         const page = panelAuth.panelPage(req, brand.renderUniverse(NAME, origin.meta({ offset: 0, url: null })));
         return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers }).end(page.html);
       }
+      // The stand-in desk page of Kriya's window (fixtures/kriya-stub.html), and the main panel's calls that window uses.
+      if (p === '/kriya-stub') {
+        const html = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'kriya-stub.html'), 'utf8');
+        const real = brand.renderUniverse(NAME, '');
+        const b = { favicon: real.match(/rel="icon" href="([^"]+)/)?.[1], tokens: real.match(/href="([^"]+)" id="tokens"/)![1]! };
+        const page = panelAuth.panelPage(req, html.replace('{{favicon}}', b.favicon ?? '').replace('{{tokensHref}}', b.tokens).replace('{{canvasMeta}}', origin.meta({ offset: 0, url: null })));
+        return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers }).end(page.html);
+      }
+      if (p === '/kriya-stub.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'kriya-stub.js')));
+      if (p === '/vendor/marked.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, '..', 'node_modules', 'marked', 'lib', 'marked.esm.js')));
+      if (p === '/api/state') return json(res, 200, { chat: store.chatMessages(), workers: store.state.workers, approvals: store.state.approvals.filter((a) => a.status === 'pending'), master: { status: kriya.now ? 'working' : 'idle' }, config: {} });
+      if (p === '/api/panel') return json(res, 200, { panel: panelAuth.fromPanel(req) });
+      if (p === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' }).write('retry: 200\n\n');
+        const send = (e: unknown) => void res.write(`data: ${JSON.stringify(e)}\n\n`);
+        bus.on('event', send);
+        return void req.on('close', () => bus.off('event', send));
+      }
+      if (p.startsWith('/api/approvals/') && panelAuth.fromPanel(req)) {
+        const b = await readJson(req);
+        return json(res, 200, canvas.decide(p.slice(15), b.decision, b.comment ?? null, !!b.voice, b.via));
+      }
       if (p === '/api/canvas-origin/token' && panelAuth.fromPanel(req)) {
         const b = await readJson(req);
         return json(res, 200, { token: origin.mint(origin.scopeOf(b.url)!, null, Date.now(), b.token) });
       }
       if (!entered && extra.route && (await extra.route(req, res, url))) return;
+      if (!entered && (await osview.route(req, res, url, json, readJson, who(req)))) return;
       if (!entered && (await universe.publicRoute(req, res, url, json, readJson, who(req)))) return;
       const f = p.startsWith('/ui/') ? path.join(import.meta.dirname, '..', 'web', p.slice(4)) : p.startsWith('/brand/') ? brand.brandFile(brand.loadBrand(), p.slice(7)) : null;
       if (!f || !fs.existsSync(f) || p.includes('..')) return json(res, 404, { error: 'not found' });
@@ -83,8 +94,9 @@ export async function fakeDesk(script: Script, port = 0) {
   server.on('upgrade', (q, s, h) => void universe.upgrade(q, s, h, who(q)));
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   return {
-    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra,
-    play: (s: Script) => void (now.script = s),
+    server, bus, canvas, home: HOME,
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
+    play: (s: Script) => void (kriya.script = s),
     async close() {
       await universe.setOn(false);
       server.closeAllConnections();
@@ -96,25 +108,22 @@ export async function fakeDesk(script: Script, port = 0) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** One request over two apps: the table first, then both at once. */
-export const SCENE = (pace = 1): Script => async (key, prompt, verb) => {
-  const task = prompt.match(/\[(?:your part|request[^\]]*)\] (.*)/)?.[1] ?? '';
-  if (key === 'kriya') {
-    await sleep(400 * pace);
-    const a = await verb('app_work', { name: 'sales table and notes', parts: [{ app: 'test', task: 'Put in the sales by region' }] });
-    await verb('app_work', { name: 'sales table and notes', facts: String(a.results?.[0]?.from_the_worker), parts: [{ app: 'test', task: 'Mark the best region' }, { app: 'test2', task: 'Write a short summary' }] });
-    return 'The table is filled in, the best region is marked, and the summary is in the notes.';
-  }
-  const act = async (label: string, commands: object[], ms = 500) => (await sleep(ms * pace), await verb('do', { rev: 999, label, commands }));
-  if (/sales by region/.test(task)) {
-    await act('Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }, { op: 'add', text: 'West', value: 265 }]);
-    await act('Adding the rest', [{ op: 'add', text: 'East', value: 198 }]);
-    return 'Four regions, the total is 1193. North is the best with 420.';
-  }
-  if (/Mark the best/.test(task)) return await act('Marking North', [{ op: 'mark', id: 'L1', on: true }], 1500), 'North is marked.';
-  await act('Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
-  await act('Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
-  return 'The summary has three lines.';
+/** One request over two apps: the table first, then the notes. */
+export const SCENE = (pace = 1): Script => async (_t, verb) => {
+  const act = async (app: string, label: string, commands: object[], ms = 500) => {
+    await sleep(ms * pace);
+    const r = await verb('app_do', { app, rev: 999, label, commands });
+    if (r.error) throw new Error(r.error);
+  };
+  await sleep(400 * pace);
+  await verb('app_open', { app: 'test' });
+  await act('test', 'Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }, { op: 'add', text: 'West', value: 265 }]);
+  await act('test', 'Adding the rest', [{ op: 'add', text: 'East', value: 198 }]);
+  await act('test', 'Marking North', [{ op: 'mark', id: 'L1', on: true }]);
+  await verb('app_open', { app: 'test2' });
+  await act('test2', 'Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
+  await act('test2', 'Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
+  return 'SAY: The table is filled in and the summary is written.\nThe table is filled in, the best region is marked, and the summary is in the notes.';
 };
 
 if (process.argv[1] === import.meta.filename) {

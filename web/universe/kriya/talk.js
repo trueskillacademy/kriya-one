@@ -1,0 +1,341 @@
+// Talking and typing to Kriya in the OS view: the microphone (web/companion/listening.js), the three ways to talk, the keys,
+// the clicker, reading a reply aloud, and the requests to the server (server/universe.ts). One of these per page, whatever
+// is drawn: the window on a computer, the conversation and the round button on a phone (window.js).
+import { clickerFromHost, initClicker } from '/ui/clicker.js';
+import { earView, meaning } from '/ui/companion/companionlib.js';
+import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
+import { cueSettings } from '/ui/cue.js';
+import { ORIGIN } from '/ui/app/api.js';
+import { gist } from '/ui/app/dom.js';
+import { isSpeaking, onSpeaking, repeatSpoken, setLastSpoken, speak, stopSpeaking } from '/ui/voice.js';
+import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
+import { createFeed } from './feed.js';
+import { readsAloud, voiceView } from './rules.js';
+
+const KEY = 'kriya-os-talk';
+const shell = window.kriyaUniverse ?? null; // the desktop app around the page; none in a browser
+
+/** Is the keyboard in something that takes text? Then Space is a space. */
+export const typing = (a = document.activeElement) => !!a && (a.matches('textarea, select, iframe, [role="textbox"]') || a.isContentEditable || (a.matches('input') && !['button', 'checkbox', 'radio', 'range', 'submit'].includes(a.type)));
+
+let one = null;
+export function talkFor(desk) {
+  return (one ??= createTalk(desk));
+}
+
+function createTalk(desk) {
+  cueSettings.on = false; // the window shows it; a beep would hold up a short sentence
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY)) ?? {};
+    } catch {
+      return {};
+    }
+  })();
+  const keep = (patch) => {
+    Object.assign(saved, patch);
+    try {
+      localStorage.setItem(KEY, JSON.stringify(saved));
+    } catch {}
+  };
+  const painters = new Set();
+  const paint = () => painters.forEach((f) => f());
+  const feed = createFeed(desk);
+  // A page never opens the microphone by itself: hands-free begins muted, in every new window.
+  const L = {
+    step: 'session', way: ['hands', 'hold', 'press'].find((w) => w === (desk.osPrefs?.get().talk ?? saved.way)) ?? 'hold', muted: false,
+    mic: 'off', micLabel: '', hold: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
+    heard: '', live: '', gotIt: false, note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
+  };
+  if (L.way === 'hands') L.muted = true;
+  const offPhone = desk.on('phone', () => ((L.phone = !!desk.phone), paint()));
+  let S = null; // the server's state (server/universe.ts state)
+  let askAt = Infinity;
+  const meter = document.createElement('span'); // the bars are not drawn here; listening.js wants one
+  meter.append(document.createElement('i'));
+
+  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t) => sentence(t), label: 'Kriya', kind: 'companion', meter });
+  ways.set(L.way);
+  if (L.muted) ear.set('muted', true);
+
+  function note(text) {
+    L.note = text;
+    paint();
+    clearTimeout(note.t);
+    if (text) note.t = setTimeout(() => L.note === text && note(''), 6000 + text.length * 40);
+  }
+
+  // ---- what the server says
+  function take(s) {
+    if (!s || typeof s.rev !== 'number' || (S && S.boot === s.boot && s.rev < S.rev)) return;
+    if (s.ask?.id !== S?.ask?.id) (askAt = s.ask ? performance.now() : Infinity), s.ask && S && L.note && note('');
+    S = s;
+    paint();
+  }
+  const refresh = () => desk.api('/api/universe/state').then(take, () => {});
+  const off = desk.on('state', (s) => (s?.phase ? take(s) : void refresh()));
+  void refresh();
+  const post = async (path, body = {}) => {
+    const r = await desk.api(`/api/universe/${path}`, { method: 'POST', body });
+    if (r?.state) take(r.state);
+    return r;
+  };
+  const ask = (path, body) => post(path, body).catch((e) => (note(plainError(e)), null));
+  const plainError = (e) => (e?.code || e?.status ? String(e.error ?? e.message) : 'Kriya didn’t answer. Try again.');
+
+  // ---- a request
+  /** Sent once, however often it has to be tried: the server counts an id once. Resolves false when it was refused. */
+  async function say(text, via = 'typed') {
+    const said = String(text ?? '').trim();
+    if (!said) return false;
+    if (via === 'typed') stopSpeaking();
+    note('');
+    L.sending++;
+    paint();
+    const id = crypto.randomUUID();
+    try {
+      for (let i = 0; i < 4; i++) {
+        try {
+          const r = await post('say', { text: said, id, via });
+          if (r.act) act(r.act);
+          else if (r.how === 'small' && r.stopped === false) note('Nothing is running.');
+          else if (r.how === 'small' && r.done === false) note(r.title);
+          return true;
+        } catch (e) {
+          if (e?.code || e?.status) return note(plainError(e)), false;
+          await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+        }
+      }
+      note('That did not reach Kriya. Try again.');
+      return false;
+    } finally {
+      L.sending--;
+      paint();
+    }
+  }
+  /** A small thing that is only about the screen. */
+  function act(a) {
+    if (a.do === 'open') desk.openApp(a.app, a.tab ? { tab: a.tab } : {});
+    else if (a.do === 'close') (a.app ?? desk.front()?.id) && desk.closeApp(a.app ?? desk.front().id);
+    else if (a.do === 'next') {
+      const open = desk.apps().filter((x) => x.open);
+      const i = open.findIndex((x) => x.front);
+      if (open.length) desk.openApp(open[(i + a.by + open.length) % open.length].id);
+    }
+  }
+  /** What was said. Stop, and the answer to a question on the screen, never go to a model. */
+  async function sentence(said) {
+    if (ways.shut()) return '';
+    const m = meaning(said, { ask: S?.ask, askAt, began: began(), phase: S?.phase });
+    if (m.do === 'note') return note(m.text || UNCLEAR), '';
+    note('');
+    if (m.do === 'stop') void stop();
+    else if (m.do === 'answer') void ask('answer', { id: m.id, yes: m.yes, via: 'voice', said });
+    else {
+      const r = await approvalFromChat(said).catch((e) => String(e.message ?? e));
+      if (r) note(r);
+      else void say(said, 'voice');
+    }
+    return '';
+  }
+  async function stop() {
+    stopSpeaking();
+    const r = await ask('stop');
+    if (r && !r.stopped) note('Nothing is running.');
+  }
+  const decide = (yes) => S?.ask && ask('answer', { id: S.ask.id, yes, via: 'click' });
+  /** Kriya's other questions (publishing, a worker's), as on their cards in Classic. */
+  const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: { decision: yes ? 'approve' : 'changes', comment: yes ? null : 'No' } }).catch((e) => note(plainError(e)));
+  initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => {} });
+
+  // ---- reading a reply aloud
+  let early = '';
+  const canRead = () => L.aloud && !L.other && document.visibilityState !== 'hidden';
+  feed.on((what, x) => {
+    if (what === 'early' && canRead() && S?.job?.state === 'running' && readsAloud({ role: 'assistant', text: x.say, meta: x.meta }, S)) (early = x.say), void speak(x.say);
+    if (what === 'new' && readsAloud(x, S)) {
+      const words = x.meta?.say ?? gist(x.text);
+      setLastSpoken(words);
+      if (early !== words && canRead()) void speak(words);
+      early = '';
+    }
+    if (what === 'clicker') clickerFromHost(x.ev, { machine: x.machine, label: x.label, mine: !x.to || x.to === ORIGIN, ...(x.route !== undefined ? { route: x.route } : {}) });
+    paint();
+  });
+  onSpeaking?.((on) => ((L.speaking = on ?? isSpeaking()), paint()));
+
+  // ---- the two actions every button, key and clicker does
+  let wake = false;
+  function down() {
+    if (L.muted) return (wake = true), mute(false);
+    wake = false;
+    if (L.way === 'hands') return mute(true);
+    if (L.way === 'press' && L.take) return end();
+    begin();
+  }
+  function up() {
+    if (L.way === 'hold' && !wake) end();
+    wake = false;
+  }
+  /** For what has no "let go": the clicker, and the shortcut that works everywhere. */
+  function toggle() {
+    if (L.muted || L.way === 'hands') return mute(!L.muted);
+    if (L.take) end();
+    else begin();
+  }
+  function begin() {
+    stopSpeaking();
+    if (ways.start()) return true;
+    const why = ways.shut();
+    if (why && why !== 'muted') note(earView(L).heard);
+    return false;
+  }
+  function end() {
+    if (!ways.end()) note(L.phone ? 'Hold the button while you talk.' : 'Hold it while you talk.');
+  }
+  function cancel() {
+    if (!L.take) return false;
+    ways.cancel();
+    return true;
+  }
+  function mute(on) {
+    ways.cancel();
+    if (on) stopSpeaking();
+    L.muted = on;
+    if (on) L.live = '';
+    note('');
+    ear.set('muted', on);
+    paint();
+  }
+  function setWay(w) {
+    if (w === L.way) return L.muted && mute(false);
+    L.way = w;
+    keep({ way: w });
+    desk.osPrefs?.keep('talk', w);
+    ways.set(w);
+    mute(false); // chosen by a click: hands-free starts to listen with it
+  }
+
+  // ---- keys: Space while nothing takes text, and Ctrl+Alt+K everywhere in the page
+  let space = false;
+  let walks = false; // the focus was last moved with the keyboard, not by a click
+  addEventListener('pointerdown', () => (walks = false), true);
+  let combo = false;
+  const K = (e) => e.code === 'KeyK' && e.ctrlKey && e.altKey && !e.metaKey;
+  /** From the desk too: an app's frame hands over the keys that are the desk's. */
+  function key(e, isDown) {
+    if (!isDown) return combo && ((combo = false), up()), undefined;
+    if (!combo) (combo = true), down();
+  }
+  addEventListener('keydown', (e) => {
+    if (e.isTrusted === false) return;
+    if (e.key === 'Tab' || e.key.startsWith('Arrow')) walks = true;
+    if (K(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) key(e, true);
+      return;
+    }
+    if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing() && !document.querySelector('dialog[open], [role="menu"]:not([hidden])')) {
+      // Someone who walks with the keyboard presses the button they are on; after a click on a button, Space talks.
+      if (!space && walks && document.activeElement?.matches(':is(button, a, [role="tab"], summary, [tabindex="0"]):not(.k-orb)')) return;
+      e.preventDefault();
+      if (!e.repeat && !space) (space = true), down();
+      return;
+    }
+    if (e.key === 'Escape' && cancel()) e.stopPropagation();
+  }, true);
+  addEventListener('keyup', (e) => {
+    if (combo && (e.code === 'KeyK' || e.key === 'Control' || e.key === 'Alt')) key(e, false);
+    if (space && e.code === 'Space') {
+      e.preventDefault();
+      space = false;
+      up();
+    }
+  }, true);
+  // The key is let go somewhere else: what was said so far is not sent.
+  addEventListener('blur', () => {
+    if (!space && !combo) return;
+    space = combo = false;
+    if (L.way === 'hold') cancel();
+  });
+
+  // ---- the clicker, with the buttons that mean something here
+  initClicker({
+    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), cancel: () => cancel() || void stop(),
+    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), changes: () => {}, dictating: () => false,
+  });
+
+  // ---- the desktop app around it
+  // The shortcut that works in every program, while this page is hidden: one sentence, press to start and press to end, in
+  // every way of talking. The main window is quiet meanwhile (desktop/universewin.mjs), so only one listens.
+  let outside = false;
+  function talkOutside() {
+    if (outside) return end();
+    outside = true;
+    if (L.way === 'hands') ways.set('press'); // first: hands-free must not begin to listen by itself
+    if (L.muted) ear.set('muted', false);
+    ear.set('closing', false);
+    if (!begin()) outsideDone();
+  }
+  /** Said, written down and handed over (or thrown away): as it was before. */
+  function outsideDone() {
+    outside = false;
+    ear.set('closing', true);
+    if (L.muted) ear.set('muted', true);
+    ways.set(L.way);
+    void shell.call('talk-done');
+  }
+  painters.add(() => outside && !L.take && !L.gotIt && setTimeout(() => outside && !L.take && !L.gotIt && outsideDone(), 0));
+  shell?.onEvent((m) => {
+    if (m.type === 'talk') m.hidden ? talkOutside() : toggle();
+    if (m.type === 'hold') {
+      L.hold = m.who ?? null;
+      ear.set('hold', !!m.who);
+      if (m.who) ways.cancel(), void shell.call('mic-closed'); // the meeting or the dictation waits for this
+      paint();
+    }
+    if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), paint();
+    if (m.type === 'shown') {
+      if (outside) (outside = false), L.muted && ear.set('muted', true), ways.set(L.way);
+      // Hidden: Classic's window listens now, never both.
+      if (!m.on) ways.cancel();
+      ear.set('closing', !m.on);
+      L.closing = !m.on;
+      paint();
+    }
+  });
+  void (async () => {
+    if (!shell) await oneListener(); // in the desktop app the shell keeps the windows apart
+    else {
+      const info = (await shell.call('info').catch(() => null)) ?? {};
+      L.soundSettings = !!info.soundSettings;
+      L.hold = info.hold ?? null;
+      L.away = info.away ?? null;
+      ear.set('hold', !!L.hold);
+      ear.set('away', !!L.away);
+    }
+    ear.set('start', false);
+    paint();
+  })();
+
+  return {
+    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, mute, setWay, key, note, paint,
+    get S() {
+      return S;
+    },
+    setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
+    view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, feed.busy && !['working', 'asking'].includes(S?.phase)),
+    on: (f) => (painters.add(f), () => painters.delete(f)),
+    close() {
+      ways.cancel();
+      ear.set('closing', true);
+      stopSpeaking();
+      feed.close();
+      off?.();
+      offPhone?.();
+      painters.clear();
+      one = null;
+    },
+  };
+}

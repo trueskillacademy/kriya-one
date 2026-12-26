@@ -894,7 +894,7 @@ export function awaitAnswer(id: string) {
 
 export function messageWorker(idOrName: string, text: string, from = 'master') {
   const w = getWorker(idOrName);
-  if (w.universe) throw new WorkerError('The workers of Kriya Universe take work only from its own window');
+  if (w.universe) throw new WorkerError('The workers of the OS view take work only from its own window');
   if (w.companion) throw new WorkerError('Companion takes requests only from the user, in its own window');
   if (w.status === 'stopped') throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
   awaitingAnswer.delete(w.id);

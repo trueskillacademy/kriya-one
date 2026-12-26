@@ -1,0 +1,9 @@
+{
+  "permissions": ["microphone", "computer-sound", "shortcut", "tray", "notifications"],
+  "why": {
+    "microphone": "To record your voice.",
+    "computer-sound": "To record the other people in a call.",
+    "shortcut": "To start and stop without opening the window."
+  },
+  "window": { "width": 760, "height": 640 }
+}

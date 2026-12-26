@@ -1,0 +1,1 @@
+function a(e){let o=Symbol.for(`ooxml-core.${e}`),r=globalThis,t=r[o];if(t instanceof WeakMap)return t;let n=new WeakMap;return Object.defineProperty(r,o,{value:n,configurable:!0,enumerable:!1}),n}var c=a("docx.blockCopies.v1");function s(e,o){o.size&&c.set(e,o)}var i=e=>`rows:${e}`;export{a,s as b,i as c};

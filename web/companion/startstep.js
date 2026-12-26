@@ -1,5 +1,5 @@
 // The start step's two lists, the model and its effort: a button with a list under it, by pointer and keyboard. Shared by
-// Companion's window and Kriya Universe's. L: { options, start } of the window; o: { holdStart(), paint() }.
+// Companion's window. L: { options, start } of the window; o: { holdStart(), paint() }.
 import { icon } from '../icons.js';
 import { effortFor, effortLabel } from './companionlib.js';
 

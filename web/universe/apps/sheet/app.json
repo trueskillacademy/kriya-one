@@ -1,11 +1,12 @@
 {
   "id": "sheet",
-  "name": "Sheet",
-  "icon": "sheet",
-  "order": 10,
+  "name": "Sheets",
+  "icon": "sheets",
+  "order": 30,
   "status": "ready",
   "module": "app.js",
   "about": "Tables, sums and charts. Opens and saves Excel files (.xlsx) and .csv, and makes a PDF.",
+  "readonly": true,
   "opens": ["xlsx", "csv"],
   "small": [
     { "say": ["bold", "make it bold", "make this bold"], "label": "Bold", "do": [{ "op": "format", "at": "selection", "bold": true }] },

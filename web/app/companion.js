@@ -11,7 +11,7 @@ let isOpen = false; // one of them is open
 const others = new Set(); // which: 'companion', 'universe' (web/app/universe.js)
 const wakers = new Set();
 
-/** Companion's window, or Kriya Universe's, is open: this one doesn't listen. */
+/** Companion's window, or the OS view's, is open: this one doesn't listen. */
 export const companionOpen = () => isOpen;
 /** f() when Companion closes. */
 export const onCompanionClosed = (f) => void wakers.add(f);

@@ -46,7 +46,8 @@ const files = {
 };
 export const events = [];
 const host = {
-  app: { id: 'sheet', name: 'Sheet' },
+  app: { id: 'sheet', name: 'Sheets' },
+  readonly: q.has('readonly'),
   get theme() {
     return root.dataset.theme;
   },

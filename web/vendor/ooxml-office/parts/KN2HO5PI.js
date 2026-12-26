@@ -1,0 +1,1 @@
+import{d as r}from"./D3IKVJ37.js";var i="http://www.w3.org/2000/svg";function s(t,n){for(let[o,e]of Object.entries(n))t.setAttribute(o,String(e))}function c(t,n,o={}){let e=r(t.ownerDocument,i,n);return s(e,o),t.appendChild(e)}export{c as a};

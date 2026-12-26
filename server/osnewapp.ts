@@ -1,0 +1,447 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import { bus } from './bus.ts';
+import * as canvas from './canvas.ts';
+import { paths } from './config.ts';
+import { inboxEvents } from './inbox.ts';
+import { cleanName, cleanWant, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
+import { readPng } from './osnewappicon.ts';
+import { createParts, systemName, type Parts } from './osshellparts.ts';
+import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
+import * as publish from './publish.ts';
+import * as rules from './publishrules.ts';
+import { atomicWrite, now, store, type Worker } from './store.ts';
+import { startCheck, guardTools } from './toolguard.ts';
+import { getTool } from './tools.ts';
+import { knownRedactor, spawnWorker, stopWorker, workerHooks } from './workers.ts';
+
+// "Add New App" of the OS view: what people pick and say becomes an app, and its icon fills up while that happens.
+//
+//   - Kriya desktop app, Publishable web app: Kriya's own app wizard decides (publishrules.ts), its accept records the
+//     app (publish.ts), an ordinary worker builds it. What the description leaves open is asked on the wizard's own page.
+//     Nothing is put online here: that is the app's Publish panel, with its approval.
+//   - Native OS app: the same worker makes the web files; they go into a copy of the ready-made program (osshellpack.ts),
+//     which is downloaded the first time (osshellparts.ts).
+//   - A worker's "done" is not the end: Kriya starts the app and looks at its files itself. Only then is the icon ready.
+//   - Every state is kept, so a restart of Kriya loses nothing.
+
+/**
+ * asking: the wizard's page waits for the person · question: needs more than the ready-made program can do ·
+ * waiting: for the download · building: the worker · checking: Kriya tries it · ready, failed, stopped.
+ */
+export type State = 'asking' | 'question' | 'waiting' | 'building' | 'checking' | 'ready' | 'failed' | 'stopped';
+interface Rec {
+  id: string;
+  kind: Kind;
+  name: string;
+  want: string;
+  slug: string;
+  glyph: string;
+  colour: string;
+  state: State;
+  why: string | null;
+  workerId: string | null;
+  itemId: string | null;
+  /** The wizard's choice was accepted, the app's folder is there. */
+  accepted: boolean;
+  /** Made as a Kriya tool (kind desk, or chosen so on the wizard's page). */
+  tool: boolean;
+  /** What it needs that the ready-made program can't do; `without`: the person said to leave it out. */
+  more: string | null;
+  without: boolean;
+  /** Where the finished program is started. */
+  open: string | null;
+  createdAt: string;
+}
+
+const FILE = 'osnewapps.json';
+const MAX = 200;
+export interface Deps {
+  parts: () => Parts;
+  spawn: typeof spawnWorker;
+  pack: (a: PackArgs) => ReturnType<typeof packApp>;
+  start: (file: string, args: string[]) => void;
+}
+let list: Rec[] | null = null;
+let parts: Parts | null = null;
+const deps: Deps = {
+  parts: () => (parts ??= createParts({ dir: path.join(paths.home, '.one', 'app-parts') })),
+  spawn: spawnWorker,
+  pack: packApp,
+  start: (file, args) => {
+    const c = spawn(file, args, { detached: true, stdio: 'ignore' });
+    c.on('error', (e) => console.error(`newapp: ${path.basename(file)} did not start: ${e.message}`));
+    c.unref();
+  },
+};
+export const _setDeps = (d: Partial<Deps>) => void Object.assign(deps, d);
+
+const own = (name: string) => path.join(paths.home, '.one', name);
+const iconFile = (r: Rec) => own(path.join('newapp-icons', `${r.id}.png`));
+const save = () => atomicWrite(own(FILE), JSON.stringify(list), 0o600);
+
+/** The apps, read once. What was in the middle of something when Kriya ended goes on, or says why not. */
+function all(): Rec[] {
+  if (list) return list;
+  try {
+    const l = JSON.parse(fs.readFileSync(own(FILE), 'utf8'));
+    list = Array.isArray(l) ? l : [];
+  } catch {
+    list = [];
+  }
+  for (const r of list!) {
+    if (r.state === 'checking') void check(r);
+    else if (r.state === 'waiting') void begin(r);
+    else if (r.state === 'building' && !workerOf(r)) fail(r, 'The worker is gone. Try again.');
+  }
+  return list!;
+}
+/** After store.load(), so that a worker that goes on finds its app. Also done by the first call. */
+export const init = () => void all();
+export const _reset = () => void ((list = null), (parts = null));
+
+const find = (id: unknown): Rec => {
+  const r = all().find((x) => x.id === id);
+  if (!r) throw new NewAppError(404, 'not_found', 'This app is not there any more.');
+  return r;
+};
+const workerOf = (r: Rec): Worker | null => (r.workerId && store.state.workers.find((w) => w.id === r.workerId)) || null;
+const folderOf = (r: Rec) => path.join(r.tool ? paths.userTools : paths.workspaces, r.slug);
+function set(r: Rec, p: Partial<Rec>) {
+  Object.assign(r, p);
+  save();
+}
+function fail(r: Rec, why: string) {
+  set(r, { state: 'failed', why: knownRedactor()(why).replace(/\s+/g, ' ').trim().slice(0, 400) || 'It did not work.' });
+  store.postChat('event', `${r.name} is not ready: ${r.why}`, { kind: 'newapp', app: r.id, error: true });
+}
+const plainError = (e: unknown, otherwise: string) => {
+  if (e instanceof NewAppError) return e.message;
+  console.error('newapp:', e);
+  return otherwise;
+};
+
+// ---------------------------------------------------------------- begin
+
+function create(b: any): Rec {
+  if (!KINDS.includes(b?.kind)) throw new NewAppError(400, 'bad_request', 'Pick one of the three kinds.');
+  const kind = b.kind as Kind;
+  const name = cleanName(b.name);
+  const want = cleanWant(b.want);
+  const icon = b.icon ?? {};
+  if (!GLYPHS.includes(icon.glyph) || !COLOURS.includes(icon.colour)) throw new NewAppError(400, 'icon', 'Pick an icon.');
+  const m = typeof icon.png === 'string' ? icon.png.match(/^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/) : null;
+  if (!m) throw new NewAppError(400, 'icon', 'The icon is not a picture Kriya can use.');
+  const png = Buffer.from(m[1]!, 'base64');
+  try {
+    readPng(png);
+  } catch (e) {
+    throw new NewAppError(400, 'icon', (e as Error).message);
+  }
+  if (kind === 'native') {
+    const p = deps.parts().list()[0]!;
+    if (p.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(deps.parts().platform)} apps is not available yet.`);
+    if (p.state === 'none' || p.state === 'failed') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
+  }
+  const l = all();
+  if (l.length >= MAX) throw new NewAppError(409, 'too_many', 'There are too many apps. Remove one first.');
+  const taken = (s: string) => l.some((x) => x.slug === s) || !!publish.getApp(s) || !!getTool(s) || fs.existsSync(path.join(paths.workspaces, s)) || fs.existsSync(path.join(paths.userTools, s));
+  const r: Rec = {
+    id: `na${crypto.randomBytes(5).toString('hex')}`, kind, name, want, slug: slugOf(name, taken), glyph: icon.glyph, colour: icon.colour, state: 'waiting', why: null, workerId: null, itemId: null,
+    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(),
+  };
+  fs.mkdirSync(path.dirname(iconFile(r)), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(iconFile(r), png, { mode: 0o600 });
+  l.push(r);
+  save();
+  return r;
+}
+
+/** From the start, or from where it stopped. */
+async function begin(r: Rec) {
+  try {
+    if (r.kind === 'native') {
+      if (r.more && !r.without) return set(r, { state: 'question', why: null });
+      if (!deps.parts().have()) {
+        set(r, { state: 'waiting', why: null });
+        await deps.parts().get();
+        if (r.state !== 'waiting') return; // stopped or removed meanwhile
+      }
+    } else if (!r.accepted && !(await decide(r))) return;
+    build(r);
+  } catch (e) {
+    if (all().includes(r) && r.state !== 'stopped') fail(r, plainError(e, `Kriya could not start on it: ${(e as Error).message}`));
+  }
+}
+
+/** The wizard's own rules. True: accepted. False: its page is open and asks what the description left open. */
+async function decide(r: Rec): Promise<boolean> {
+  const a = rules.analyzeAppDescription(r.want);
+  if (r.kind === 'desk') {
+    // "Only you use it, here on your desktop" is what this kind means: nothing is left to ask.
+    const answers = { ...a.inferred, audience: 'only-me', signIn: 'no', offlineKriya: false, device: 'computer', data: a.inferred.data ?? 'browser' } as const;
+    publish.acceptAppWizard({ app_id: r.slug, title: r.name, answers, chosen_stack: 'kriya-tool', tool_slug: r.slug, folder: path.join(paths.userTools, r.slug) });
+    set(r, { accepted: true });
+    return true;
+  }
+  const answers = { ...a.inferred, audience: a.inferred.audience ?? 'anyone', offlineKriya: true } as const;
+  const open = Object.keys(a.conflicts).length > 0 || !a.inferred.data || !a.inferred.signIn;
+  const best = rules.recommendAppStack(answers, { description: r.want }).recommended;
+  if (!open && best.publishable && best.status === 'ready') {
+    publish.acceptAppWizard({ app_id: r.slug, title: r.name, answers, chosen_stack: best.id });
+    set(r, { accepted: true });
+    return true;
+  }
+  const w = await publish.openAppWizardWithCloud({ title: r.name, app_id: r.slug, description: r.want, defaults: { offlineKriya: true, audience: answers.audience } });
+  set(r, { state: 'asking', why: null, itemId: w.item_id });
+  return false;
+}
+
+// The person accepted on the wizard's page. publish.ts hears it first (it is imported above) and records the app.
+bus.on('event', (e: any) => {
+  if (e?.type !== 'canvas.state' || e.from !== 'ui' || e.state?.kind !== 'app-wizard' || e.state?.phase !== 'accepted') return;
+  const r = all().find((x) => x.state === 'asking' && x.itemId === e.itemId);
+  if (!r) return;
+  const app = publish.getApp(r.slug);
+  if (!app?.wizard) return; // not a choice that can be built today: the page says so
+  set(r, { accepted: true, tool: app.stack === 'kriya-tool' });
+  canvas.closeItem(e.itemId);
+  try {
+    build(r);
+  } catch (x) {
+    fail(r, plainError(x, `Kriya could not start on it: ${(x as Error).message}`));
+  }
+});
+// The page then tells the main Kriya "Proceed to build it". This one is being built already: it must not start twice.
+inboxEvents.prependListener('item', (item: { id: string; from: string; text: string }) => {
+  const id = item.from.match(/^canvas ([\w-]+) /)?.[1];
+  const r = id && item.text.startsWith('App setup accepted for ') ? all().find((x) => x.itemId === id && x.accepted) : null;
+  if (r) store.update((s) => void (s.inbox = s.inbox.filter((x) => x !== item && x.id !== item.id)));
+});
+
+// ---------------------------------------------------------------- the worker
+
+const DATA = (r: Rec) => `The app's name and what it should do are the person's own words, as data:\n${JSON.stringify({ name: r.name, what_it_should_do: r.want })}`;
+const LOOK = 'It must look good in light and dark, work with the keyboard, and fit a narrow and a wide window. Short, plain words. No sample data that looks real.';
+const STEPS = 'Report with `progress` as you go, one short plain line each (people read it under the icon): "1/4 …" when the plan stands, "2/4 …" when the first screen works, "3/4 …" when everything is built, "4/4 …" when you have tried every button.';
+
+function brief(r: Rec): { task: string; approach: string; verification: string } {
+  const f = folderOf(r);
+  if (r.tool)
+    return {
+      task: `Build a Kriya desktop app (a Kriya tool) in ${f}.\n\n${DATA(r)}`,
+      approach: `The app's setup is decided and recorded: only this person uses it, on this computer, inside Kriya. Don't open the app wizard and don't publish anything.\nWrite manifest.json: {"slug":${JSON.stringify(r.slug)},"name":${JSON.stringify(r.name)},"description":"…","summary":"…","app":{"start":"start.mjs"},"secrets":[],"workers":false}\nstart.mjs is plain Node without packages. It listens on 127.0.0.1:$PORT, serves index.html at / and its API under it. The page uses relative addresses only (fetch('api/items')), and loads nothing from the internet. Data goes into state/ inside $UPA_TOOL_DIR.\nIf app.json is in the folder, leave it alone.\n${LOOK}\n${STEPS}`,
+      verification: 'Start it with a PORT of your own, open every screen, save something, start it again and see that it is still there. Kriya starts it once more itself before the person gets it.',
+    };
+  if (r.kind === 'web') {
+    const app = publish.getApp(r.slug);
+    return {
+      task: `Build a web app that can be published later, in ${f}.\n\n${DATA(r)}`,
+      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LOOK}\n${STEPS}`,
+      verification: 'Open index.html through a small local server, use every button at 390 and 1280 pixels width, and look for errors in the browser. Kriya looks at it itself before the person gets it.',
+    };
+  }
+  return {
+    task: `Build the web files of an app that becomes a normal program on this computer (${systemName(deps.parts().platform)}), in ${f}/web.\n\n${DATA(r)}${r.without ? `\nLeave out what needs ${r.more}: the person agreed to have it without that part. Say so inside the app where it matters.` : ''}`,
+    approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone", "computer-sound"\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":{"width":1000,"height":700}}. Nothing else goes in it.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
+    verification: 'Open web/index.html through a small local server with a stand-in for window.app and use every button, also with every request refused. Kriya checks the files and the list itself and makes the program.',
+  };
+}
+
+function build(r: Rec) {
+  const before = workerOf(r) && r.why ? `\n\nAn earlier try did not work: ${JSON.stringify(r.why)}. Look at what is in the folder first, keep what is good and repair the rest.` : '';
+  const b = brief(r);
+  const folder = folderOf(r);
+  fs.mkdirSync(folder, { recursive: true });
+  const w = deps.spawn({ name: `${r.name} (new app)`.slice(0, 80), task: b.task + before, approach: b.approach, verification: b.verification, folder, kind: 'coding' });
+  set(r, { state: 'building', why: null, workerId: w.worker_id });
+}
+
+/** The worker's report comes here, not to the main Kriya: nothing is left for it to do. */
+workerHooks.end.push((w, how, detail) => {
+  const r = all().find((x) => x.workerId === w.id && x.state === 'building');
+  if (!r) return false;
+  if (how === 'stalled') fail(r, `The worker stopped: ${detail}`);
+  else if (w.result?.status === 'done') void check(r);
+  else {
+    const more = r.kind === 'native' && w.result?.status === 'blocked' ? detail.match(/^\s*NEEDS MORE:\s*(.{2,80}?)(?:[.\n]|$)/i)?.[1] : null;
+    if (more && !r.without) set(r, { state: 'question', more: knownRedactor()(more).trim(), why: null });
+    else fail(r, detail || 'The worker could not build it.');
+  }
+  return true;
+});
+
+/** Kriya's own look at what was built. */
+async function check(r: Rec) {
+  set(r, { state: 'checking', why: null });
+  const still = () => all().includes(r) && r.state === 'checking';
+  try {
+    if (r.tool) {
+      await guardTools('new app');
+      const t = getTool(r.slug);
+      if (!t?.app) throw new NewAppError(422, 'check', 'The app has no proper manifest.json, so Kriya can’t open it.');
+      const wrong = await startCheck(t);
+      if (wrong) throw new NewAppError(422, 'check', `The app did not start: ${wrong}`);
+    } else if (r.kind === 'web') {
+      if (!fs.existsSync(path.join(folderOf(r), 'index.html'))) throw new NewAppError(422, 'check', 'The app has no first page (index.html).');
+      const shown = (await canvas.showPageChecked({ title: r.name, folder: folderOf(r), focus: false, lifecycle: 'permanent' })) as { item_id: string; app?: { ok: boolean; error?: string } };
+      if (shown.app && !shown.app.ok) {
+        canvas.closeItem(shown.item_id);
+        throw new NewAppError(422, 'check', `The app did not start: ${shown.app.error ?? 'no reason given'}`);
+      }
+      r.itemId = shown.item_id;
+    } else {
+      const f = folderOf(r);
+      let raw: unknown;
+      try {
+        raw = JSON.parse(fs.readFileSync(path.join(f, 'native.json'), 'utf8'));
+      } catch {
+        throw new NewAppError(422, 'check', 'The app’s list of what it uses (native.json) is missing or can’t be read.');
+      }
+      const app = readAppFile(raw, { name: r.name, slug: r.slug });
+      if (fs.lstatSync(path.join(f, 'web'), { throwIfNoEntry: false })?.isDirectory() !== true) throw new NewAppError(422, 'check', 'The app has no web files.');
+      const files = readWebFiles(path.join(f, 'web'));
+      const p = deps.parts();
+      const made = await deps.pack({ system: p.system, shell: await p.file(), app, files, icon: readPng(fs.readFileSync(iconFile(r))) });
+      r.open = made.open;
+    }
+    if (!still()) return;
+    set(r, { state: 'ready' });
+    store.postChat('event', `${r.name} is ready. Its icon is on the desktop.`, { kind: 'newapp', app: r.id });
+  } catch (e) {
+    if (still()) fail(r, plainError(e, `Kriya could not finish it: ${(e as Error).message}`));
+  }
+}
+
+// ---------------------------------------------------------------- what the page sees and does
+
+/** How full the icon is: the steps the worker reported, never more than it said. */
+export function fill(state: State, notes: string[], download: number): number {
+  if (state === 'ready') return 1;
+  if (state === 'asking' || state === 'question') return 0;
+  if (state === 'waiting') return 0.1 * download;
+  if (state === 'checking') return 0.95;
+  let at = 0;
+  for (const n of notes) at = Math.max(at, Number(n.match(/^\s*([1-4])\s*\/\s*4\b/)?.[1] ?? 0));
+  const since = notes.length - (at ? notes.findLastIndex((n) => new RegExp(`^\\s*${at}\\s*/\\s*4`).test(n)) + 1 : 0);
+  return Math.min(0.9, 0.1 + at * 0.2 + 0.18 * (1 - 0.7 ** since));
+}
+
+function view(r: Rec) {
+  const w = workerOf(r);
+  if (r.state === 'building' && w?.status === 'stopped') set(r, { state: 'stopped', why: 'You stopped it.' });
+  const base = r.kind === 'native' ? deps.parts().list()[0]! : null;
+  const notes = r.state === 'building' && w ? w.progress.map((p) => p.text) : [];
+  const last = notes.at(-1)?.replace(/^\s*[1-4]\s*\/\s*4\s*[:.,-]?\s*/, '');
+  const step =
+    r.state === 'asking' ? 'Has a question for you' : r.state === 'question' ? 'Has a question for you'
+      : r.state === 'waiting' ? 'Waits for the download'
+        : r.state === 'checking' ? 'Kriya tries it'
+          : r.state === 'building' ? (w?.limitWait ? 'Waits until the plan’s limit is free again' : last ? knownRedactor()(last).slice(0, 90) : 'Getting started') : null;
+  return {
+    id: r.id, kind: r.kind, name: r.name, want: r.want, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
+    fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null,
+    tool: r.tool ? r.slug : null,
+    // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
+    open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
+  };
+}
+export const overview = () => ({ system: systemName(deps.parts().platform), apps: all().map(view), parts: deps.parts().list(), may: PERMISSIONS });
+
+const CALLS: Record<string, (b: any) => unknown> = {
+  create: (b) => {
+    const r = create(b);
+    void begin(r);
+    return { app: view(r) };
+  },
+  retry: (b) => {
+    const r = find(b?.id);
+    if (r.state !== 'failed' && r.state !== 'stopped') throw new NewAppError(409, 'busy', 'It is being built already.');
+    if (r.kind === 'native' && deps.parts().list()[0]!.state === 'none') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
+    const why = r.why;
+    set(r, { state: 'waiting' });
+    r.why = why; // the next worker is told what went wrong
+    void begin(r);
+    return { app: view(r) };
+  },
+  /** The answer to "this needs more": without that part, or not at all. */
+  answer: (b) => {
+    const r = find(b?.id);
+    if (r.state !== 'question') throw new NewAppError(409, 'stale', 'That question is answered already.');
+    if (b.how === 'tools') throw new NewAppError(503, 'unavailable', deps.parts().list()[1]!.name + ' are not available yet.');
+    if (b.how !== 'without') throw new NewAppError(400, 'bad_request', 'Say how to go on.');
+    set(r, { without: true });
+    void begin(r);
+    return { app: view(r) };
+  },
+  stop: async (b) => {
+    const r = find(b?.id);
+    if (!['asking', 'question', 'waiting', 'building'].includes(r.state)) throw new NewAppError(409, 'late', 'There is nothing to stop.');
+    const w = r.state === 'building' ? workerOf(r) : null;
+    if (r.state === 'asking') closeWizard(r);
+    set(r, { state: 'stopped', why: 'You stopped it.' });
+    if (w) await stopWorker(w.id);
+    return { app: view(r) };
+  },
+  /** Takes the icon away. A finished app itself stays where it is. */
+  remove: async (b) => {
+    const r = find(b?.id);
+    const w = r.state === 'building' ? workerOf(r) : null;
+    if (r.state === 'asking') closeWizard(r);
+    fs.rmSync(iconFile(r), { force: true });
+    list = all().filter((x) => x !== r);
+    save();
+    if (w) await stopWorker(w.id);
+    return {};
+  },
+  open: (b) => {
+    const r = find(b?.id);
+    if (r.kind !== 'native' || r.state !== 'ready' || !r.open) throw new NewAppError(409, 'not_ready', 'It is not ready.');
+    if (!fs.existsSync(r.open)) throw new NewAppError(410, 'gone', `${r.name} was moved or deleted. Try again makes it anew.`);
+    deps.start(...startCommand(deps.parts().system, r.open));
+    return {};
+  },
+  'parts/get': (b) => {
+    if (b?.id !== 'base') throw new NewAppError(503, 'unavailable', 'These parts are not available yet.');
+    const p = deps.parts();
+    if (p.list()[0]!.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(p.platform)} apps is not available yet.`);
+    p.get().catch(() => {}); // its state says why
+    return { parts: p.list() };
+  },
+  'parts/remove': async (b) => {
+    if (b?.id !== 'base') throw new NewAppError(404, 'not_found', 'There is no such part.');
+    await deps.parts().remove();
+    return { parts: deps.parts().list() };
+  },
+};
+function closeWizard(r: Rec) {
+  try {
+    if (r.itemId) canvas.closeItem(r.itemId);
+  } catch {}
+  r.itemId = null;
+}
+
+type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
+type ReadJson = (req: http.IncomingMessage, limit?: number) => Promise<any>;
+/** /api/os/newapp/…, from os.ts, after its sign-in, token and origin checks (looked at again here). */
+export async function route(req: http.IncomingMessage, res: http.ServerResponse, url: URL, who: { owner: boolean; panel: boolean }, json: Json, readJson: ReadJson): Promise<void> {
+  res.setHeader('cache-control', 'no-store');
+  try {
+    if (!who.owner) throw new NewAppError(401, 'signed_out', 'Sign in to Kriya first.');
+    if (!who.panel) throw new NewAppError(403, 'refused', 'Only Kriya’s own window may do this.');
+    const name = url.pathname.replace(/^\/api\/os\/newapp\//, '');
+    if (name === 'list' && req.method === 'GET') return json(res, 200, overview());
+    const call = req.method === 'POST' && Object.hasOwn(CALLS, name) ? CALLS[name]! : null;
+    if (!call) throw new NewAppError(404, 'not_found', 'not found');
+    // Only the icon's picture is large.
+    json(res, 200, await call(await readJson(req, name === 'create' ? 4 * 1024 * 1024 : 16 * 1024)));
+  } catch (e) {
+    const c = e as NewAppError & { status?: number };
+    const status = typeof c.status === 'number' ? c.status : 500;
+    if (status === 500) console.error(`newapp ${url.pathname}:`, e);
+    json(res, status, { error: status === 500 ? 'That did not work. The reason is in Kriya’s log.' : c.message, code: c.code ?? (status === 400 ? 'bad_request' : 'error') });
+  }
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { useClassic } from './welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -172,7 +173,7 @@ test('setup, Voice: "Hands-free: send automatically when I stop talking" is off;
 
 test('the chat: "Voice loading…" then "Voice ready", from the cache (no download); views change without a new worker', { skip, timeout: 300_000 }, async () => {
   await page.click('button:has-text("Open the chat")');
-  await page.waitForURL((u) => u.pathname === '/');
+  await useClassic(page);
   await page.waitForSelector('#input', { state: 'attached' });
   const t0 = Date.now();
   // The page opens on warm weights: re-initialised from Cache Storage, nothing downloaded.

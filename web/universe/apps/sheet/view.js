@@ -32,7 +32,8 @@ export class SheetView {
     this.firstBtn = button('Go back to the file as it was when you first opened it', 'First copy', () => on.first(), 'sheet-word');
     this.firstBtn.hidden = true;
     this.pdfBtn = button('Make a PDF, one page wide', 'PDF', () => on.pdf(), 'sheet-word');
-    this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum()), this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
+    this.sumBtn = button('Add up the cells above', h('b', { textContent: 'Σ' }), () => on.sum());
+    this.bar = h('div', { className: 'sheet-bar' }, this.boldBtn, this.sumBtn, this.where, this.fx, this.saved, this.firstBtn, this.pdfBtn);
     this.copyBtn = button('Keep what you see as a new Excel file', 'Save a copy', () => on.copy(), 'sheet-word');
     this.copyBtn.hidden = true;
     this.saved.after(this.copyBtn);
@@ -53,6 +54,7 @@ export class SheetView {
     ctx.onRemoteSelectionsChange = (f) => (this.markListeners.add(f), () => this.markListeners.delete(f));
     this.theme(host.theme);
     this.box.append(ed);
+    if (host.readonly === true) this.viewOnly();
     // The grid draws in its own shadow, where sheet.css does not reach.
     const inside = new CSSStyleSheet();
     inside.replaceSync('.xg-obj.xg-chart { filter: var(--sheet-chart, none); border-radius: 8px; overflow: hidden; }');
@@ -69,6 +71,28 @@ export class SheetView {
       ed.focusGrid();
     });
     this.fx.addEventListener('blur', () => this.typeFx());
+  }
+
+  /** OS view: the person looks, selects, scrolls, zooms and copies; only Kriya's commands change the file. The editor's
+      own Viewing mode does most of it; the guard below takes what still reaches the grid (paste, cut, drop, keys that write). */
+  viewOnly() {
+    this.readonly = true;
+    this.el.classList.add('sheet-readonly');
+    this.ed.readOnly = true;
+    this.boldBtn.hidden = this.sumBtn.hidden = true;
+    this.fx.readOnly = true;
+    this.fx.setAttribute('aria-readonly', 'true');
+    this.fx.title = 'Ask Kriya to change it';
+    const no = (e) => (e.preventDefault(), e.stopImmediatePropagation());
+    const WRITES = /^(Delete|Backspace|Enter|F2|Tab)$/;
+    for (const t of ['paste', 'cut', 'drop', 'beforeinput', 'dragstart'])
+      this.box.addEventListener(t, (e) => { if (t !== 'dragstart' || !e.composedPath().some((n) => n === this.fx)) no(e); }, true);
+    this.box.addEventListener('keydown', (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      // Moving, selecting, copying and zooming stay; everything that would write is stopped before the grid sees it.
+      if (ctrl ? /^[xvzyd]$/i.test(e.key) || e.key === 'Enter' : (e.key.length === 1 && !e.altKey) || (WRITES.test(e.key) && e.key !== 'Tab')) no(e);
+    }, true);
+    this.box.addEventListener('dblclick', no, true); // a double click starts typing in a cell
   }
 
   get core() {
@@ -147,8 +171,22 @@ export class SheetView {
         if (last && last.sheet === p.s && overlaps(last.range, w)) continue;
         list.push({ clientId: list.length + 1, userName: '', userColor: getComputedStyle(this.el).getPropertyValue('--sheet-mark').trim() || '#E8930C', sheet: p.s, range: w });
       }
-    if (list.length) this.mark(list.slice(0, 30));
+    if (list.length) this.mark((this.last = list.slice(0, 30)));
   };
+  /** "Show me": the sheet and the first cell that Kriya changed last, marked again. */
+  async place() {
+    const at = this.last?.[0];
+    const sheet = at && this.session?.workbook.sheets[at.sheet];
+    if (!sheet) return;
+    if (this.core.activeSheet !== at.sheet) this.ed.setActiveSheet(at.sheet), await this.painted();
+    const m = createGridMetrics(sheet, { zoom: 100 });
+    const zoom = (this.ed.zoom || 100) / 100;
+    const box = this.ed.shadowRoot?.querySelector('.xg-scroller');
+    const [x, y] = [m.colLeft(at.range.start.col) * zoom, m.rowTop(at.range.start.row) * zoom];
+    if (box && (y < box.scrollTop || y > box.scrollTop + box.clientHeight * 0.8)) box.scrollTop = Math.max(0, y - box.clientHeight / 3);
+    if (box && (x < box.scrollLeft || x > box.scrollLeft + box.clientWidth * 0.7)) box.scrollLeft = Math.max(0, x - box.clientWidth / 3);
+    this.mark(this.last);
+  }
   mark(list) {
     clearTimeout(this.markTimer);
     this.marks = list;
@@ -262,6 +300,7 @@ export class SheetView {
     return this.fx.value !== cellInputText(this.session.workbook, s, row, col);
   }
   typeFx() {
+    if (this.readonly) return void (this.fxAt = null);
     const at = this.fxAt;
     if (!at) return;
     const dirty = this.fxDirty();

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-// Kriya Universe: the way from the server to the open page and back. A call has an id, a time limit and a size limit; the
+// The OS view: the way from the server to the open page and back. A call has an id, a time limit and a size limit; the
 // answer comes over the page's own socket (universe.ts). One page at a time has the desk; the newest one gets it.
 // An answer that comes after its time (or after Stop) is dropped, and a step it did after all is taken back.
 

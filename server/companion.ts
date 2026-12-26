@@ -226,7 +226,7 @@ async function options() {
   };
 }
 
-/** The model and effort chosen in a start step (Companion's and Kriya Universe's), checked against what is here. */
+/** The model and effort chosen in a start step (Companion's and the OS view's), checked against what is here. */
 export function chosen(b: any, l: engineRegistry.EngineRecord[]) {
   const id = String(b?.model ?? '');
   const m = offered(l).find((x) => x.id === id);

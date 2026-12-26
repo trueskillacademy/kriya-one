@@ -104,7 +104,7 @@ export interface Approval {
   outward?: { action: string; target?: string; recipients?: string[] };
   // Asked by the Companion worker (companion.ts): the decision goes to it, and voice may only approve sending.
   companion?: boolean;
-  // Asked for an app of Kriya Universe (universe.ts): by the same rules, answered in its window.
+  // Asked for an app of the OS view (universe.ts): by the same rules, answered in its window.
   universe?: boolean;
   // Warning lines on the card (guard.ts): asked soon after an untrusted read, a new recipient.
   warnings?: string[];
@@ -193,7 +193,7 @@ export interface Worker {
   coach?: boolean;
   // The one standing Companion worker (companion.ts drives it; never pumped, nudged or resumed here).
   companion?: boolean;
-  // Kriya Universe (universe.ts drives them, the same way): 'kriya', who divides a request, or the app an app worker belongs to.
+  // The OS view (universe.ts drives them, the same way): 'kriya', who divides a request, or the app an app worker belongs to.
   universe?: string;
   // NAT-SHELL1 (0.5.4/0.5.5, toolset.ts): the toolset requested/effective ("shell-web" | legacy "shell" or custom list; absent = full),
   // whether its model saw images at spawn, and the plain-language "Tools the model got" line for its card.

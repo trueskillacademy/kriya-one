@@ -477,8 +477,8 @@ export function renderCompanion(b: Brand = loadBrand()): string | null {
   return fillTemplate('companion/index.html', values);
 }
 
-/** web/universe/index.html, Kriya Universe (/universe, http.ts): the same values; `meta`: where the canvas origin is. */
-export function renderUniverse(name: string, meta: string, b: Brand = loadBrand()): string {
+/** web/universe/index.html, the OS view (/universe, http.ts): the same values; `meta`: where the canvas origin is. */
+export function renderUniverse(name: string, meta: string, b: Brand = loadBrand(), page: 'index.html' | 'welcome.html' = 'index.html'): string {
   const href = (n: string | null) => assetUrl(b, n);
   const values: Values = {
     title: { v: `${name} · ${withInstance(b.name === 'Kriya' || b.name === 'Kriya One' ? 'Kriya One' : `${b.name} · Kriya One`)}` },
@@ -494,8 +494,10 @@ export function renderUniverse(name: string, meta: string, b: Brand = loadBrand(
     brandName: { v: b.name },
     canvasMeta: { v: meta, raw: true },
   };
-  return fillTemplate('universe/index.html', values);
+  return fillTemplate(`universe/${page}`, values);
 }
+/** The question at the end of setup (/welcome, http.ts): Classic or OS view. */
+export const renderWelcome = (name: string) => renderUniverse(name, '', loadBrand(), 'welcome.html');
 
 /** web/kit/gallery.html: the kit's building blocks (web/kit/kit.js), wearing the brand; /kit, signed in (http.ts). */
 export function renderKit(b: Brand = loadBrand()): string {

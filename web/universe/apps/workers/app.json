@@ -1,1 +1,0 @@
-{ "id": "workers", "name": "Workers", "icon": "terminal", "order": 810, "status": "ready", "kind": "panel", "about": "Shows the live screen of every worker, one tab each. Only for watching." }

@@ -1,0 +1,20 @@
+{
+  "id": "document",
+  "name": "Document",
+  "icon": "document",
+  "order": 40,
+  "status": "ready",
+  "module": "app.js",
+  "about": "Word files (.docx): letters, reports, notes. View only for the person; Kriya writes and changes the text, headings, lists and tables, and makes a PDF.",
+  "readonly": true,
+  "opens": ["docx"],
+  "small": [
+    { "say": ["bold", "make it bold", "make this bold"], "label": "Bold", "do": [{ "op": "format", "at": "selection", "bold": true }] },
+    { "say": ["not bold", "remove bold"], "label": "Not bold", "do": [{ "op": "format", "at": "selection", "bold": false }] },
+    { "say": ["make it a heading", "heading"], "label": "Heading", "do": [{ "op": "style", "at": "selection", "style": "Heading 2" }] },
+    { "say": ["make it a list", "bullet points", "bullets"], "label": "Bullets", "do": [{ "op": "style", "at": "selection", "style": "bullet" }] },
+    { "say": ["normal text", "plain text"], "label": "Normal text", "do": [{ "op": "style", "at": "selection", "style": "Normal" }] },
+    { "say": ["center it", "centre it", "center this"], "label": "Centre", "do": [{ "op": "format", "at": "selection", "align": "center" }] },
+    { "say": ["delete this", "remove this paragraph"], "label": "Delete", "do": [{ "op": "delete", "at": "selection" }] }
+  ]
+}

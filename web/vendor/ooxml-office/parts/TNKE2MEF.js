@@ -1,0 +1,1 @@
+function g(o,p){let t=1-p.cropLeft-p.cropRight,h=1-p.cropTop-p.cropBottom,c=t>1e-6?o.width/t:o.width,r=h>1e-6?o.height/h:o.height;return{x:o.x-p.cropLeft*c,y:o.y-p.cropTop*r,width:c,height:r}}export{g as a};

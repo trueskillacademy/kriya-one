@@ -1,0 +1,1 @@
+import{e as r}from"./AWGHTIEO.js";function m(t){let e=r(t);if(e?.base64){if(/^image\/(?:png|jpe?g)$/u.test(e.mime))return"direct";if(/^image\/(?:bmp|x-ms-bmp|tiff?|gif)$/u.test(e.mime))return"legacy"}}export{m as a};

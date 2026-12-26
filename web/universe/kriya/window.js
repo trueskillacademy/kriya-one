@@ -1,0 +1,534 @@
+// Kriya's window in the OS view: the main Kriya, the same conversation as in Classic. Four forms on a computer: fixed left,
+// fixed right, a small window that floats, or only an icon; on a phone the conversation is a tab (mountConversation) and
+// the talk button stands between the tabs with a strip above them (mountTalk). It draws itself into the element it is given
+// and tells the desk its place with desk.setKriya({ form, width, rect }).
+//   el: a child of the element that fills the whole screen, above the desk and below menus. Its place is this file's.
+import { fileLink, h, md } from '/ui/app/dom.js';
+import { icon } from '/ui/icons.js';
+import { trusted } from '/ui/panelauth.js';
+import { micTrouble } from '/ui/companion/companionlib.js';
+import { below, crew, examples, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WAYS, WIDE } from './rules.js';
+import { talkFor } from './talk.js';
+
+const KEY = 'kriya-os-window';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+// Four small pictures of the forms: ours, drawn for this window.
+const FORM_ICON = {
+  left: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18M5.5 7.5h1M5.5 11h1"/>',
+  right: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18M17.5 7.5h1M17.5 11h1"/>',
+  float: '<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5"/><rect width="10" height="8" x="12" y="12" rx="2"/>',
+  mini: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5c.4 2.8 1.7 4.1 4.5 4.5-2.8.4-4.1 1.7-4.5 4.5-.4-2.8-1.7-4.1-4.5-4.5 2.8-.4 4.1-1.7 4.5-4.5z"/>',
+};
+const drawing = (paths) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'k-i');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = paths;
+  return s;
+};
+const ORB = { thinking: 'ellipsis', speaking: 'volume-2', muted: 'mic-off', ready: 'mic' };
+const bars = () => h('span', { class: 'k-lv' }, h('i'), h('i'), h('i'), h('i'));
+const mark = () => h('img', { class: 'k-mark', src: document.querySelector('link[rel="icon"]')?.href ?? '/favicon.ico', alt: '', draggable: 'false' });
+function style() {
+  if (document.getElementById('kriya-css')) return;
+  document.head.append(h('link', { id: 'kriya-css', rel: 'stylesheet', href: '/ui/universe/kriya/kriya.css' }));
+}
+const text = (el, t) => el.textContent !== t && (el.textContent = t);
+/** Drawn again only when what it shows changed: the focus and a press under way stay. */
+function redraw(el, key, make) {
+  const k = JSON.stringify(key);
+  if (el.k === k) return false;
+  el.k = k;
+  const at = document.activeElement;
+  const had = at !== el && el.contains(at) ? at.dataset.act ?? '' : null; // el itself stays, with its focus
+  el.replaceChildren(...[make()].flat().filter(Boolean));
+  el.changed = performance.now();
+  // Its button is gone: to the conversation, never into a text line, where Space would no longer talk.
+  if (had !== null) (el.querySelector(`[data-act="${CSS.escape(had)}"]`) ?? el.closest('.kw')?.querySelector('.k-log'))?.focus({ preventScroll: true });
+  return true;
+}
+
+// ================= the parts both views have =================
+
+/** desk, talk: as talkFor(desk). phone: the tab. Returns { el, draw }. */
+function parts(desk, talk) {
+  const { L } = talk;
+  /** A real press on something that has stood there for a moment: a question that has only just come up is not answered by it. */
+  const meant = (e, box) => trusted(e) && !(e.detail > 0 && performance.now() - (box.changed ?? 0) < 400);
+  const button = (id, label, look, f, box) => h('button', { type: 'button', class: `k-btn ${look}`, 'data-act': id, onclick: (e) => meant(e, box) && f() }, label);
+
+  // ---- the round button
+  function orb() {
+    const b = h('button', { type: 'button', class: 'k-orb' });
+    let held = false;
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button || !e.isPrimary || !trusted(e)) return;
+      held = true;
+      talk.down();
+      const end = (x) => {
+        removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end);
+        if (!held) return;
+        held = false;
+        if (x.type === 'pointercancel' && L.way === 'hold') talk.cancel();
+        else talk.up();
+      };
+      addEventListener('pointerup', end);
+      addEventListener('pointercancel', end);
+    });
+    b.drop = () => ((held = false), talk.cancel()); // it was a drag
+    // By the keyboard: one press starts, the next one ends, in every way of talking.
+    b.addEventListener('click', (e) => e.detail === 0 && trusted(e) && talk.toggle());
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    return b;
+  }
+  const orbInside = (v) => (v === 'listening' ? bars() : icon(ORB[v] ?? 'mic'));
+
+  // ---- the conversation
+  const DO = {
+    yes: () => talk.decide(true), no: () => talk.decide(false), undo: () => talk.ask('undo'), redo: () => talk.ask('redo'), 'go-on': () => talk.ask('go-on'),
+    'cut-go': () => talk.ask('cut', { again: true }), 'cut-leave': () => talk.ask('cut', {}), show: showMe,
+  };
+  let seenJob = '';
+  function showMe() {
+    const last = talk.S?.job?.sent.at(-1);
+    if (!last) return;
+    seenJob = talk.S.job.id;
+    desk.openApp(last.app, { last: true });
+    talk.paint();
+  }
+  const log = h('div', { class: 'k-log', tabindex: '-1', role: 'log', 'aria-label': 'Conversation with Kriya' });
+  const drawn = new Map(); // id → { key, el }
+  function rowEl(r) {
+    if (r.who === 'you') return h('div', { class: 'k-you' }, r.text, (r.files ?? []).map((f) => h('a', { class: 'k-file', href: fileLink(f.path), target: '_blank', rel: 'noopener' }, f.name)));
+    if (r.who === 'kriya') return h('div', { class: `k-kri${r.soft ? ' soft' : ''}`, html: md(r.text) });
+    if (r.who === 'ask') {
+      const box = h('div', { class: 'k-kri k-q' }, h('b', {}, r.text), r.to.length ? h('p', {}, `To ${r.to.join(', ')}`) : null, r.detail ? h('p', {}, r.detail) : null, r.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)));
+      box.changed = performance.now();
+      box.append(h('div', { class: 'k-acts' }, button('a-yes', 'Yes', 'go', () => talk.approve(r.approval, true), box), button('a-no', 'Not now', '', () => talk.approve(r.approval, false), box)));
+      return box;
+    }
+    return h('div', { class: `k-line${r.bad ? ' bad' : ''}` }, r.worker ? h('button', { type: 'button', onclick: () => desk.openApp('workforce', { tab: r.worker }) }, r.text) : r.text);
+  }
+  /** One node for each message, patched: nothing the person reads jumps. Follows the end only when it was at the end. */
+  function drawLog(short) {
+    const all = rows(talk.feed.chat, talk.S);
+    const list = short ? lastTwo(all) : all;
+    const low = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    const fresh = list.at(-1)?.id !== log.last;
+    const mine = fresh && list.at(-1)?.who === 'you';
+    let at = null;
+    const keep = new Set(list.map((r) => r.id));
+    for (const [id, d] of drawn) if (!keep.has(id)) d.el.remove(), drawn.delete(id);
+    for (const r of list) {
+      const key = JSON.stringify(r);
+      let d = drawn.get(r.id);
+      if (!d || d.key !== key) {
+        const el = rowEl(r);
+        if (d) d.el.replaceWith(el);
+        else if (log.last) el.classList.add('new');
+        drawn.set(r.id, (d = { key, el }));
+      }
+      const next = at ? at.nextSibling : log.firstChild;
+      if (next !== d.el) log.insertBefore(d.el, next);
+      at = d.el;
+    }
+    log.last = list.at(-1)?.id ?? '';
+    if (low || mine) log.scrollTop = log.scrollHeight;
+  }
+  log.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]');
+    if (a && !a.target) (a.target = '_blank'), (a.rel = 'noopener');
+  });
+
+  // ---- below it: the question, the running work, Undo
+  const box = h('div', { class: 'k-below' });
+  function belowOf() {
+    const s = talk.S;
+    return below(s, desk.front(), seenJob === s?.job?.id);
+  }
+  function drawBelow(b = belowOf(), small = false) {
+    box.hidden = !b;
+    if (!b) return void redraw(box, null, () => []);
+    if (box.dataset.kind !== b.kind) box.dataset.kind = b.kind;
+    box.toggleAttribute('data-asks', b.kind === 'ask' || b.kind === 'cut');
+    if (b.kind === 'ask') box.setAttribute('role', 'alert');
+    else box.removeAttribute('role');
+    redraw(box, [b, small], () => [
+      b.kind === 'work' && small ? null : b.title ? h('b', {}, b.title) : null,
+      b.sub ? h('p', {}, b.sub) : null,
+      b.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)),
+      b.next.length && !small ? h('ul', { class: 'k-next' }, b.next.map((n) => h('li', {}, h('span', {}, `Next: ${n.text}`), h('button', { type: 'button', class: 'k-ib', 'aria-label': `Take out: ${n.text}`, onclick: () => talk.ask('remove', { id: n.id }) }, icon('x'))))) : null,
+      b.acts.length ? h('div', { class: 'k-acts' }, b.acts.map(([id, label, look]) => button(id, label, look, DO[id], box))) : null,
+    ].flat());
+  }
+
+  // ---- what Kriya looks at
+  const look = h('div', { class: 'k-look' });
+  function drawLook(go) {
+    const f = desk.front();
+    const at = pointing(f, talk.S);
+    redraw(look, [f?.id, looking(f), at, !!go], () => {
+      const pic = f && desk.iconHtml ? h('span', { class: 'k-app', html: desk.iconHtml(f.id) }) : icon(f ? 'layout-grid' : 'monitor');
+      const words = h('span', { class: 'k-tx' }, h('span', {}, 'Looking at: ', h('em', {}, looking(f))), at ? h('span', { class: 'k-pt' }, `You point at ${at}`) : null);
+      return go ? h('button', { type: 'button', class: 'k-go', onclick: go }, pic, words, icon('chevron-right')) : [pic, words];
+    });
+  }
+
+  // ---- how to talk, the workers, examples, the line to type in
+  const mode = h('div', { class: 'k-mode', role: 'group', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, label)));
+  const crewEl = h('button', { type: 'button', class: 'k-crew', onclick: () => desk.openApp('workforce') }, h('span', { class: 'k-dot' }), h('span', { class: 'k-tx' }), icon('chevron-right'));
+  const tries = h('div', { class: 'k-try' });
+  function asker() {
+    const input = h('input', { type: 'text', 'aria-label': 'Tell Kriya what to do', placeholder: 'Type to Kriya', autocomplete: 'off', enterkeyhint: 'send', maxlength: '4000' });
+    const form = h('form', { class: 'k-ask' }, input, h('button', { class: 'k-ib', 'aria-label': 'Send' }, icon('send')));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const said = input.value.trim();
+      if (!said || !trusted(e)) return;
+      input.value = '';
+      void talk.say(said, 'typed').then((ok) => {
+        if (!ok && !input.value) input.value = said; // refused: the words are not lost
+      });
+    };
+    return form;
+  }
+  function drawRest() {
+    for (const b of mode.children) {
+      b.setAttribute('aria-pressed', String(b.dataset.way === L.way));
+      if (b.dataset.way === 'press') text(b, L.phone ? 'Tap, tap' : 'Press, press');
+    }
+    const c = crew(talk.feed.workers, talk.S?.given);
+    crewEl.hidden = !c;
+    text(crewEl.children[1], c);
+    const ex = examples(desk.front());
+    redraw(tries, ex, () => [h('b', {}, 'For example'), ...ex.map((t) => h('button', { type: 'button', onclick: (e) => trusted(e) && talk.say(t, 'typed') }, `“${t}”`))]);
+  }
+  // ---- the state in words, with Mute or Stop
+  function talker(withOrb) {
+    const o = withOrb ? orb() : null;
+    const title = h('b');
+    const sub = h('span');
+    const m = h('button', { type: 'button', class: 'k-ib', onclick: (e) => trusted(e) && talk.mute(!L.muted) });
+    const s = h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop');
+    const fix = h('div', { class: 'k-acts k-fix' });
+    const el = h('div', { class: 'k-talk' }, o, h('div', { class: 'k-word', role: 'status' }, title, sub), m, s, fix);
+    return {
+      el, orb: o, stop: s,
+      draw(v) {
+        text(title, v.title);
+        text(sub, v.sub);
+        sub.title = v.sub;
+        const works = talk.S?.phase === 'working' || (talk.S?.phase === 'asking' && talk.S.job?.state === 'running');
+        s.hidden = !works;
+        m.hidden = works && L.way !== 'hands';
+        const label = L.muted ? 'Unmute' : 'Mute';
+        redraw(m, label, () => icon(L.muted ? 'mic' : 'mic-off'));
+        m.setAttribute('aria-label', label);
+        m.title = label;
+        if (o) drawOrb(o, v.state);
+        const t = micTrouble({ ...L, muted: L.muted || L.way !== 'hands' });
+        fix.hidden = !t;
+        redraw(fix, t?.acts ?? [], () => (t?.acts ?? []).map(([id, l]) => button(id, l, '', id === 'sound' ? () => window.kriyaUniverse?.call('sound-settings') : () => (talk.mute(true), talk.mute(false)), fix)));
+      },
+    };
+  }
+  function drawOrb(o, state, inside = true) {
+    if (inside) redraw(o, state, () => orbInside(state));
+    const label = orbLabel(L);
+    o.setAttribute('aria-label', label);
+    o.title = label;
+  }
+  return { log, look, box, mode, crewEl, tries, orb, talker, asker, drawLog, drawBelow, belowOf, drawLook, drawRest, drawOrb, orbInside, showMe, DO, button };
+}
+
+// ================= on a computer =================
+
+export function mountKriya(el, desk) {
+  style();
+  const talk = talkFor(desk);
+  const { L } = talk;
+  const P = parts(desk, talk);
+  const mem = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY)) ?? {};
+    } catch {
+      return {};
+    }
+  })();
+  const formWas = desk.osPrefs?.get().form ?? mem.form; // the form is kept by Kriya, the place on this screen by the browser
+  const st = { form: FORMS.some(([f]) => f === formWas) ? formWas : 'float', big: mem.big ?? 'float', at: { float: mem.float ?? null, mini: mem.mini ?? null }, open: false };
+  const keep = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ form: st.form, big: st.big, float: st.at.float, mini: st.at.mini }));
+    } catch {}
+  };
+
+  const T = P.talker(true);
+  const forms = h('div', { class: 'k-forms', role: 'group', 'aria-label': 'Kriya’s window' }, FORMS.map(([f, label]) => h('button', { type: 'button', 'data-form': f, 'aria-label': label, title: label, onclick: () => (setForm(f), focusForm()) }, drawing(FORM_ICON[f]))));
+  const top = h('div', { class: 'k-top' }, mark(), h('b', {}, 'Kriya'), h('span', { class: 'k-sp' }), forms);
+  const miniOrb = P.orb();
+  miniOrb.append(mark());
+  const badge = h('span', { class: 'k-badge', 'aria-hidden': 'true' });
+  const grow = h('button', { type: 'button', class: 'k-grow', 'aria-label': 'Open Kriya’s window', title: 'Open the window', onclick: () => (setForm(st.big), focusForm()) }, icon('maximize'));
+  const bub = h('div', { class: 'k-bub', hidden: true });
+  const bubLook = h('p', { class: 'k-bub-look' });
+  const bubWord = h('b', { class: 'k-bub-word', role: 'status' });
+  const bubLog = h('div', { class: 'k-bub-log' });
+  const bubStop = h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop');
+  const bubBelow = h('div');
+  bub.append(bubLook, bubWord, bubLog, bubBelow, bubStop, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')), P.asker());
+  const mini = h('div', { class: 'k-mini' }, miniOrb, badge, grow, bub);
+  const ask = P.asker();
+  const below = h('div', { class: 'k-slot' }, P.box);
+  el.classList.add('kw');
+  el.setAttribute('role', 'region');
+  el.setAttribute('aria-label', 'Kriya');
+  el.replaceChildren(top, P.look, T.el, P.mode, P.crewEl, P.log, below, P.tries, ask, mini);
+
+  // ---- where it stands
+  const area = () => ({ w: el.parentElement.clientWidth, h: el.parentElement.clientHeight });
+  let told = '';
+  /** What the person is in, in this element's own pixels: desk.front().selection.rect, if the app says where it is. */
+  const cell = () => {
+    const r = desk.front()?.selection?.rect;
+    if (!r || typeof r !== 'object') return null;
+    const o = el.parentElement.getBoundingClientRect();
+    return { x: r.x - o.x, y: r.y - o.y, w: r.w ?? r.width ?? 0, h: r.h ?? r.height ?? 0 };
+  };
+  function place() {
+    const a = area();
+    if (!a.w) return;
+    let at = null;
+    if (st.form === 'float' || st.form === 'mini') {
+      const size = st.form === 'float' ? { w: FLOAT, h: el.offsetHeight } : { w: MINI, h: MINI };
+      const p = placeAt({ form: st.form, at: st.at[st.form], size, area: a, cell: drag ? null : cell(), front: !!desk.front() });
+      at = { ...p, w: size.w, h: st.form === 'float' ? el.offsetHeight : MINI };
+      el.style.translate = `${p.x}px ${p.y}px`;
+      el.classList.toggle('high', p.y < a.h / 2);
+      el.classList.toggle('lefty', p.x < 260);
+    } else el.style.translate = 'none';
+    // Its place, not where it is on the way there.
+    const o = el.parentElement.getBoundingClientRect();
+    const r = at ? { x: o.x + at.x, y: o.y + at.y, width: at.w, height: at.h } : el.getBoundingClientRect();
+    const wide = st.form === 'left' || st.form === 'right';
+    const now = { form: st.form, width: wide ? WIDE : 0, rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } };
+    if (JSON.stringify(now) === told) return;
+    told = JSON.stringify(now);
+    desk.setKriya?.(now);
+  }
+  let drag = null;
+  function draggable(handle, form) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (st.form !== form || e.button || !e.isPrimary || (form === 'float' && e.target.closest('button'))) return;
+      const o = el.parentElement.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const from = { x: e.clientX, y: e.clientY, l: r.x - o.x, t: r.y - o.y };
+      handle.setPointerCapture?.(e.pointerId); // at once: a quick pull is over an app's frame before the first move is seen
+      const move = (m) => {
+        if (!m.buttons) return end(); // let go where this page did not hear it
+        const [dx, dy] = [m.clientX - from.x, m.clientY - from.y];
+        if (!drag) {
+          if (Math.hypot(dx, dy) < 6) return;
+          drag = form;
+          miniOrb.drop();
+          el.classList.add('drag');
+        }
+        const a = area();
+        st.at[form] = [(from.l + dx) / a.w, (from.t + dy) / a.h];
+        place();
+      };
+      // An app's frame would take the pointer, and keep it, when the way leads over it.
+      const frames = document.querySelectorAll('iframe');
+      for (const f of frames) f.style.pointerEvents = 'none';
+      const end = () => {
+        for (const f of frames) f.style.pointerEvents = '';
+        for (const t of ['pointerup', 'pointercancel']) removeEventListener(t, end);
+        removeEventListener('pointermove', move);
+        if (!drag) return;
+        el.classList.remove('drag');
+        const a = area();
+        const q = el.getBoundingClientRect();
+        // Kept where it stood, inside the screen; let go near its own place, it goes back to it.
+        st.at[form] = nearHome({ form, x: q.x - o.x, y: q.y - o.y, size: { w: q.width, h: q.height }, area: a }) ? null : [(q.x - o.x) / a.w, (q.y - o.y) / a.h];
+        drag = null;
+        keep();
+        place();
+      };
+      addEventListener('pointermove', move);
+      for (const t of ['pointerup', 'pointercancel']) addEventListener(t, end);
+    });
+  }
+  draggable(top, 'float');
+  draggable(miniOrb, 'mini');
+
+  function setForm(f) {
+    if (!FORMS.some(([x]) => x === f) || f === st.form) return;
+    const a = el.getBoundingClientRect();
+    if (st.form !== 'mini') st.big = st.form;
+    st.form = f;
+    st.open = false;
+    keep();
+    desk.osPrefs?.keep('form', f);
+    draw();
+    P.log.scrollTop = P.log.scrollHeight;
+    const b = el.getBoundingClientRect();
+    if (!calm.matches && a.width && b.width) el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${Math.min(3, a.height / b.height)})`, transformOrigin: '0 0', opacity: 0.5 }, { transform: 'none', transformOrigin: '0 0', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  }
+  const focusForm = () => (st.form === 'mini' ? miniOrb : forms.querySelector(`[data-form="${st.form}"]`))?.focus({ preventScroll: true });
+  // The icon opens its small box when it is used; it has a line to type in.
+  miniOrb.addEventListener('click', () => {
+    if (el.classList.contains('drag')) return;
+    st.open = true;
+    draw();
+  });
+  const esc = (e) => {
+    if (e.key !== 'Escape' || !st.open || st.form !== 'mini') return;
+    st.open = false;
+    draw();
+  };
+  el.addEventListener('keydown', esc);
+
+  let asked = '';
+  function draw() {
+    const v = talk.view();
+    const S = talk.S;
+    el.dataset.form = st.form;
+    el.dataset.voice = v.state;
+    for (const b of forms.children) b.setAttribute('aria-pressed', String(b.dataset.form === st.form));
+    const float = st.form === 'float';
+    const b = P.belowOf();
+    // A question, and what is said with only the icon there, open its box by themselves; a result does not.
+    if (st.form === 'mini' && ((S?.ask && asked !== S.ask.id) || L.take)) st.open = true;
+    asked = S?.ask?.id ?? '';
+    el.toggleAttribute('data-asks', b?.kind === 'ask' || b?.kind === 'cut');
+    el.toggleAttribute('data-tight', float && !!b);
+    T.draw(v);
+    P.drawLook();
+    P.drawRest();
+    P.drawLog(float || st.form === 'mini');
+    P.drawBelow(b, st.form !== 'left' && st.form !== 'right');
+    // One conversation, one set of buttons: in the icon's box while that is what is open.
+    const inBub = st.form === 'mini';
+    if (inBub && P.log.parentElement !== bubLog) bubLog.append(P.log), bubBelow.append(P.box);
+    else if (!inBub && P.log.parentElement !== el) el.insertBefore(P.log, below), below.append(P.box);
+    P.drawOrb(miniOrb, v.state, false);
+    redraw(badge, v.state, () => P.orbInside(v.state));
+    bub.hidden = !(inBub && st.open);
+    text(bubLook, `Looking at: ${looking(desk.front())}`);
+    text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.sub].filter(Boolean).join(': '));
+    bubStop.hidden = T.stop.hidden;
+    place();
+  }
+  const offs = [talk.on(draw), ...['front', 'room', 'theme', 'apps'].map((t) => desk.on(t, draw))];
+  const size = new ResizeObserver(() => place());
+  size.observe(el.parentElement);
+  size.observe(el);
+  draw();
+
+  return {
+    form: () => st.form,
+    setForm,
+    focusInput() {
+      if (st.form === 'mini') (st.open = true), draw();
+      (st.form === 'mini' ? bub : el).querySelector(':scope > .k-ask input')?.focus();
+    },
+    /** The desk's: Ctrl+Alt+K handed over by an app's frame (down: true when the key goes down). */
+    talkKey: (down) => talk.key({}, down),
+    close() {
+      offs.forEach((f) => f?.());
+      size.disconnect();
+      el.replaceChildren();
+      talk.close();
+    },
+  };
+}
+
+// ================= on a phone =================
+
+/** The Kriya tab: the whole conversation. */
+export function mountConversation(el, desk) {
+  style();
+  const talk = talkFor(desk);
+  const P = parts(desk, talk);
+  const T = P.talker(false);
+  el.classList.add('kw');
+  el.dataset.form = 'phone';
+  el.setAttribute('role', 'region');
+  el.setAttribute('aria-label', 'Kriya');
+  el.replaceChildren(P.look, T.el, P.mode, P.crewEl, P.log, h('div', { class: 'k-slot' }, P.box), P.tries, P.asker());
+  function draw() {
+    const v = talk.view();
+    el.dataset.voice = v.state;
+    T.draw(v);
+    P.drawLook(() => (desk.showTab ? desk.showTab('desktop') : desk.front() && desk.openApp(desk.front().id)));
+    P.drawRest();
+    P.drawLog(false);
+    P.drawBelow();
+  }
+  const offs = [talk.on(draw), ...['front', 'phone', 'theme'].map((t) => desk.on(t, draw))];
+  const low = new ResizeObserver(() => (P.log.scrollTop = P.log.scrollHeight)); // the keyboard came up, or the tab was hidden
+  low.observe(P.log);
+  draw();
+  return {
+    focusInput: () => el.querySelector('.k-ask input').focus(),
+    close() {
+      offs.forEach((f) => f?.());
+      low.disconnect();
+      el.replaceChildren();
+    },
+  };
+}
+
+/** The round button between the tabs, and the strip above them: what is heard, what Kriya does, its answer, its question. */
+export function mountTalk(buttonEl, stripEl, desk) {
+  style();
+  const talk = talkFor(desk);
+  const { L } = talk;
+  const P = parts(desk, talk);
+  const o = P.orb();
+  buttonEl.classList.add('kw-orb');
+  buttonEl.replaceChildren(o);
+  stripEl.classList.add('kw-strip');
+  stripEl.setAttribute('role', 'status');
+  let shown = null; // the answer on show: { id, until }
+  let gone = '';
+  let t = null;
+  const offNew = talk.feed.on((what, m) => {
+    if (what !== 'new' || m.role !== 'assistant' || m.meta?.progress || /^\s*NO_REQUEST/i.test(m.text)) return;
+    const words = m.meta?.say ?? m.text.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
+    shown = { id: m.id, text: words.length > 160 ? `${words.slice(0, 159).trimEnd()}…` : words };
+    clearTimeout(t);
+    t = setTimeout(() => ((shown = null), draw()), 3500 + shown.text.length * 40);
+    draw();
+  });
+  const close = (key) => h('button', { type: 'button', class: 'k-ib', 'aria-label': 'Close', onclick: () => ((gone = key), (shown = null), draw()) }, icon('x'));
+  function draw() {
+    const v = talk.view();
+    buttonEl.dataset.voice = stripEl.dataset.voice = v.state;
+    P.drawOrb(o, v.state);
+    const b = P.belowOf();
+    const s = talk.S;
+    const key = b ? `${b.kind}|${b.title}|${s?.job?.id ?? ''}|${s?.phase}` : '';
+    const acts = () => (b?.acts.length ? h('div', { class: 'k-acts' }, b.acts.map(([id, label, look]) => P.button(id, label, look, P.DO[id], stripEl))) : null);
+    let what = null;
+    if (L.take || L.gotIt || (L.way === 'hands' && L.live)) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
+    else if (b?.kind === 'ask' || b?.kind === 'cut') what = [['q', b], () => [h('div', { class: 'k-say' }, h('b', {}, b.title), b.sub ? h('p', {}, b.sub) : null, b.warnings.map((w) => h('p', { class: 'warn' }, w)), acts())]];
+    else if (b?.kind === 'work') what = [['w', v.sub, b.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];
+    else if (L.note) what = [['n', L.note], () => [h('p', {}, L.note)]];
+    else if ((shown || b?.acts.length) && gone !== key) what = [['a', shown?.id, b], () => [h('div', { class: 'k-say' }, h('p', {}, shown?.text ?? (b.title || 'Done.')), acts()), close(key)]];
+    stripEl.hidden = !what;
+    redraw(stripEl, what?.[0] ?? null, () => what?.[1]() ?? []);
+  }
+  const offs = [talk.on(draw), offNew, desk.on('front', draw)];
+  draw();
+  return {
+    close() {
+      clearTimeout(t);
+      offs.forEach((f) => f?.());
+      buttonEl.replaceChildren();
+      stripEl.replaceChildren();
+    },
+  };
+}

@@ -1,0 +1,1 @@
+{ "id": "workforce", "name": "AI Workforce", "icon": "workforce", "order": 600, "status": "ready", "kind": "panel", "about": "All workers and what each one is working on now. Kriya directs them; this is for watching." }

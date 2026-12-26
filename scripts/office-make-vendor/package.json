@@ -1,0 +1,10 @@
+{
+  "name": "kriya-office-make-vendor",
+  "private": true,
+  "description": "Pinned packages for making new PowerPoint and Word files (the same ones as Claude's Office skills). Built into web/vendor/ooxml-make by scripts/build-office-make.mjs.",
+  "dependencies": {
+    "docx": "9.21.0",
+    "esbuild": "0.28.0",
+    "pptxgenjs": "4.0.1"
+  }
+}

@@ -3,13 +3,24 @@
 
 export const nativeFetch = window.fetch.bind(window);
 let token = '';
+// The OS view mounts these cards inside its own page (web/universe/panels/settings.js), whose web/panelauth.js has
+// already taken the meta: in the top window only, and only then, calls go through that module's panelFetch (its token
+// stays in its own scope; this module never sees it). A framed page still gets no token. A page that has its meta (the
+// Settings page itself) works exactly as before and never loads panelauth.js from here.
+let lent = null;
 {
   const m = document.querySelector('meta[name="upa-panel"]');
   if (m) {
     token = window.top === window ? m.getAttribute('content') || '' : '';
     m.remove();
-  }
+  } else if (window.top === window && location.pathname !== '/setup') lent = import('../panelauth.js').catch(() => null);
 }
+let lentHas = false;
+lent?.then((p) => (lentHas = !!p?.hasToken()));
+const send = async (path, init) => {
+  const p = lent && !token ? await lent : null;
+  return p ? p.panelFetch(path, init) : nativeFetch(path, { ...init, headers: { ...(init.headers ?? {}), 'x-upa-panel': token } });
+};
 let pageBootId = '';
 {
   const b = document.querySelector('meta[name="upa-boot"]');
@@ -42,13 +53,13 @@ if (!token && window.top === window && navigator.serviceWorker?.controller) {
  * isn't localhost gets no Sec-Fetch headers, so no token), a framed page. The page says so (web/one.js); the server
  * refuses with code 'panel-none' and says why.
  */
-export const canChange = () => !!token;
+export const canChange = () => !!token || lentHas;
 
 export async function api(path, body, method = body === undefined ? 'GET' : 'POST', raw = null) {
-  const headers = { 'x-upa-panel': token };
+  const headers = {};
   if (raw) headers['content-type'] = raw.type || 'application/octet-stream';
   else if (body !== undefined) headers['content-type'] = 'application/json';
-  const r = await nativeFetch(path, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), credentials: 'same-origin' });
+  const r = await send(path, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
   // NAT-FV1 F3: the first run (no password yet) answers every signed-in route 409 'pending' (server/one.ts), never
   // 401. Such a call fails here and the page stays where it is: no navigation, so no /setup ↔ /login cycle, by
@@ -130,4 +141,4 @@ addEventListener('focus', checkToken);
 addEventListener('online', checkToken);
 
 /** A fetch with the page's panel token, for the header's chips (web/onechrome.js, web/voicechip.js). */
-export const panelCall = (path, init = {}) => nativeFetch(path, { ...init, headers: { ...(init.headers ?? {}), 'x-upa-panel': token } });
+export const panelCall = (path, init = {}) => send(path, init);
