@@ -147,7 +147,10 @@ export async function mount(el, host) {
   }
 
   /** Orange frames on what Kriya just changed, on the slide shown (it goes to that slide when nothing changed here). */
+  let changed = null; // what Kriya changed last
+  host.on?.('place', () => showMarks(changed));
   function showMarks(marks) {
+    if (marks?.length) changed = marks;
     clearTimeout(marksTimer);
     for (const m of stageBox.querySelectorAll('.pres-mark')) m.remove();
     if (!marks?.length) return;

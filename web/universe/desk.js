@@ -2,7 +2,7 @@
 // Add New App. The parts know nothing else of the page.
 //   theme 'light'|'dark' · phone · room {left,right,bottom,over} px
 //   on(type, f) → unsubscribe; types: theme, phone, room, front, apps, state, kriya (her window's form or place)
-//   apps() · openApp(id, {path?, tab?}) · closeApp(id) · showDesktop(on?) · front()
+//   apps() · openApp(id, {path?, tab?, last?: to what Kriya changed last in it}) · closeApp(id) · showDesktop(on?) · front()
 //   addIcon({id,name,icon,kind,building?}) · updateIcon(id, patch) · removeIcon(id)
 //   say(text) · toast(text, {action?: {label, run}}) · menu(x, y, items) · dialog(el, {title}) → close
 //   api(path, opts) JSON in and out, throws {error, code} · setKriya({form, width, rect}) (Kriya's window calls it)

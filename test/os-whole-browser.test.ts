@@ -159,6 +159,23 @@ describe('The OS view, all parts together', () => {
     await p.context().close();
   });
 
+  test('Show me: a change in an app that is not in front pulls nobody away; one click goes to the changed cell', async () => {
+    await fresh();
+    const p = await open(WIDE);
+    await fromFiles(p, 'Made in the OS view', 'sales.csv', 'sheet');
+    await p.click('.dock [data-id="files"]');
+    d.play(one('sheet', 'Far down', [{ op: 'set', at: 'B180', value: 'far' }]));
+    await tell(p, 'Put far in B180 of the sheet');
+    await p.locator('#kriya [data-act="show"]').waitFor();
+    assert.equal(await p.getAttribute('.dock .front', 'data-id'), 'files', 'they stay where they are');
+    await p.waitForTimeout(450);
+    await p.click('#kriya [data-act="show"]');
+    assert.equal(await p.getAttribute('.dock .front', 'data-id'), 'sheet');
+    const f = p.frames().find((x) => /frame\.html/.test(x.url()))!;
+    await until(() => f.evaluate(() => { const s = document.querySelector('xlsx-editor')!.shadowRoot!.querySelector('.xg-scroller')!; return s.scrollTop > 1500 && s.scrollTop < 179 * 24; }), 'row 180 is on the screen');
+    await p.context().close();
+  });
+
   test('a folder linked as Look only: its file opens, nothing in it is changed, on the screen or on the disk', async () => {
     await fresh();
     const p = await open(WIDE);

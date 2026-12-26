@@ -122,7 +122,7 @@ const nameOf = (id) => apps.get(id)?.name ?? id;
 // What every part gets (desk.js).
 const D = makeDesk({
   apps: () => [...apps.values()].filter((a) => a.status !== 'coming').map((a) => ({ id: a.id, name: a.name, icon: a.icon, kind: a.kind, front: front === a.id, open: !!wins.get(a.id)?.on, working: busy(a.id) })),
-  open: (id, { path, tab } = {}) => openAt(id, path, tab),
+  open: (id, { path, tab, last } = {}) => openAt(id, path, tab, { last }),
   close: (id) => closeWin(id),
   desktop: (on) => showDesktop(on),
   front: () => (front ? { id: front, name: nameOf(front), title: wins.get(front)?.file ?? '', selection: S?.selection?.app === front ? { ...S.selection, ...rectOf(wins.get(front)) } : null } : null),
@@ -375,7 +375,7 @@ function show(id, { focus = true } = {}) {
   tellView();
 }
 /** desk.openApp: an app or a panel, at a file or a tab. stay: Kriya asked, so on a phone the tab stays as it is. */
-async function openAt(id, path, tab, { stay = false } = {}) {
+async function openAt(id, path, tab, { stay = false, last = false } = {}) {
   if (id === 'tool') return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path, undefined, { stay }) : false; // each tool has a window of its own
   const app = apps.get(id);
   if (!app || app.status === 'coming') return false;
@@ -389,6 +389,7 @@ async function openAt(id, path, tab, { stay = false } = {}) {
     await w.ready;
     if (w.panel && !fresh && (path || tab)) w.panel.go({ path, tab });
     else if (w.call && path) await w.call(crypto.randomUUID(), 'open', { path, name: path.split(/[\\/]/).at(-1) }), tellView(true);
+    if (last) w.tell?.({ t: 'place' }); // where Kriya changed something last
     return true;
   } catch (e) {
     desk.toast(e.message);

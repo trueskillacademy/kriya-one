@@ -213,6 +213,15 @@ test('Files writes nothing: no route for it, and a Look only share refuses every
   assert.equal(mayWrite(path.join(SHARED, 'via', 'brand new.txt')).ok, false);
   assert.equal(mayWrite(path.join(SHARED, 'ok.txt')).ok, true);
   assert.equal(mayWrite(path.join(HOME, '.ssh', 'id_ed25519')).ok, false);
+  // VS Code would edit it: such a folder is not among its folders, nor what is in it; one that may be changed is.
+  const vscode = await import('../server/vscode.ts');
+  const photos = (await get('browse')).body.folders.find((x: any) => x.name === 'Photos');
+  await post('link', { ticket: photos.ticket, mode: 'rw' });
+  assert.ok(vscode.roots().some((r) => r.path === path.join(HOME, 'Photos')));
+  assert.ok(!vscode.roots().some((r) => r.path.startsWith(path.join(HOME, 'Projects'))));
+  assert.equal(vscode.allowedFolder(path.join(HOME, 'Projects', 'deep')), null);
+  assert.equal(vscode.allowedFolder(path.join(SHARED, 'via')), null);
+  await post('unlink', { place: 's:Photos' });
   await post('unlink', { place: 's:Projects' });
   assert.equal(mayWrite(inRo).ok, false); // no longer linked at all: not a file Kriya may touch
 });

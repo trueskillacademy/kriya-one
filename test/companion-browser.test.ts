@@ -113,7 +113,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await panel.context().close();
   });
 
-  test('in the desktop app a Kriya Universe that is only hidden does not keep Companion from listening', async () => {
+  test('in the desktop app a the OS view that is only hidden does not keep Companion from listening', async () => {
     await go('idle');
     assert.equal((await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) })).status, 200);
     await go('notready');

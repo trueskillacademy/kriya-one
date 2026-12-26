@@ -7,7 +7,7 @@ import path from 'node:path';
 if (process.argv[1]?.endsWith(path.join('server', 'main.ts'))) {
   const home = process.env.UPA_HOME;
   const bin = path.join(home, 'fake-claude.mjs');
-  // The stand-in of Kriya Universe's tests, but its ordinary worker does what the brief asks for.
+  // The stand-in of the OS view's tests, but its ordinary worker does what the brief asks for.
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'fake-claude-universe.mjs'), 'utf8');
   const work = `if (tools.includes('finish')) {
       const dir = process.cwd(), slug = path.basename(dir);

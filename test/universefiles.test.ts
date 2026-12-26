@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 
-// The files of Kriya Universe's apps (server/universefiles.ts) over real HTTP.
+// The files of the OS view's apps (server/universefiles.ts) over real HTTP.
 const HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'upa-unifiles-')));
 const SHARED = path.join(HOME, 'person');
 const OUT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'upa-unifiles-out-')));

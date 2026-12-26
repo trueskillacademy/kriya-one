@@ -10,7 +10,7 @@ import { kriyaOne } from './universe-one.ts';
 
 const CSV = 'Region,October,November,December\nNorth,412,455,498\nSouth,388,402,431\nEast,295,318,340\nWest,460,471,502\nExport,160,174,190\n';
 
-describe('Kriya Universe: Sheet in the desk', () => {
+describe('The OS view: Sheet in the desk', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   let p: Page;
   let files = '';
@@ -25,9 +25,9 @@ describe('Kriya Universe: Sheet in the desk', () => {
     p.on('response', (r) => { if (/universe\/files/.test(r.url())) wrote.push(`${Date.now() % 1e6} ${r.status()} ${r.url().split('/files/')[1]!.replace(/path=[^&]*/, '')}`); });
     p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
     try {
-      await p.waitForSelector('#ask:not([hidden])', { timeout: 30_000 });
+      await p.waitForSelector('#kriya > .k-ask input', { timeout: 30_000 });
     } catch (e) {
-      throw new Error(`${(e as Error).message}\n${await p.locator('#cmp').innerText()}; ${wrote.join(' | ')}`);
+      throw new Error(`${(e as Error).message}\n${await p.locator('#kriya').innerText()}; ${wrote.join(' | ')}`);
     }
   });
   after(async () => void (await k?.close()));
@@ -43,12 +43,12 @@ describe('Kriya Universe: Sheet in the desk', () => {
     await p.setViewportSize({ width: 1400, height: 860 });
   };
 
-  test('only Sheet, Canvas and Workers are there; one request on a file; one Undo; a PDF with its fonts', async () => {
-    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['sheet', 'canvas', 'workers', 'desk']);
-    await p.fill('#ask-in', 'Open sales-q4.csv and add the quarter totals and a chart');
-    await p.press('#ask-in', 'Enter');
-    await p.locator('#work-title', { hasText: /Every region|Not done|didn/ }).waitFor({ timeout: 30_000 });
-    assert.match((await p.textContent('#work-title'))!, /Every region/);
+  test('the apps in their order; one request on a file; one Undo; a PDF with its fonts', async () => {
+    assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['sheet', 'presentation', 'document', 'files', 'whiteboard', 'workforce', 'settings', 'desk']);
+    await p.fill('#kriya > .k-ask input', 'Open sales-q4.csv and add the quarter totals and a chart');
+    await p.press('#kriya > .k-ask input', 'Enter');
+    await p.locator('#kriya .k-kri', { hasText: /Every region|Not done|didn/ }).first().waitFor({ timeout: 30_000 });
+    assert.match((await p.textContent('#kriya .k-log'))!, /Every region/);
     const f = frame();
     assert.equal(await f.evaluate(() => origin), 'null', 'no address of its own');
     assert.equal(await f.evaluate(() => { try { return document.cookie; } catch { return 'refused'; } }), 'refused');
@@ -63,7 +63,7 @@ describe('Kriya Universe: Sheet in the desk', () => {
     assert.equal(b.subarray(0, 5).toString(), '%PDF-');
     assert.match(b.toString('latin1'), /\/FontFile2/, 'the fonts are inside');
     await p.click('#undo');
-    await p.locator('#work-title', { hasText: /^Undone/ }).waitFor();
+    await p.locator('#kriya .k-below', { hasText: /Undone/ }).waitFor();
     assert.equal(await look(), 0);
     for (let i = 0; i < 80 && fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8') !== CSV; i++) await p.waitForTimeout(100);
     assert.equal(fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8').trim(), CSV.trim(), `the file is as it was; Sheet says: ${await f.locator('.sheet-bar').innerText()}; ${wrote.join(' | ')}`);

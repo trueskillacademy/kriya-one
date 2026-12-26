@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-// Kriya Universe in the desktop shell (desktop/universewin.mjs), with a fake Electron: full screen, Back, one window in front,
+// The OS view in the desktop shell (desktop/universewin.mjs), with a fake Electron: full screen, Back, one window in front,
 // one listener, switching off, lock and sleep, who may call; the tray entry; and main.mjs, the preload and the packagers.
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -45,7 +45,7 @@ function rig({ platform = 'linux' } = {}) {
   return { s, ctl, power, call };
 }
 
-describe('Kriya Universe’s window', () => {
+describe('The OS view’s window', () => {
   test('opens full screen on the screen Kriya is on; the main window is quiet before Companion closes, so it never listens in between', () => {
     const { s, ctl } = rig();
     const w = ctl.open(LOCAL);
@@ -160,7 +160,7 @@ describe('Kriya Universe’s window', () => {
   });
 });
 
-describe('Kriya Universe: wiring', () => {
+describe('The OS view: wiring', () => {
   const f = () => {};
   test('the tray entry: under the name the panel gives, local and remote, only while it is on', () => {
     for (const mode of ['local', 'remote']) {
@@ -183,6 +183,6 @@ describe('Kriya Universe: wiring', () => {
     assert.match(pre, /location\.pathname === '\/universe'/);
     for (const n of pre.match(/UNIVERSE_CALLS = \[([^\]]*)\]/)![1]!.matchAll(/'([\w-]+)'/g)) assert.match(read('desktop', 'universewin.mjs'), new RegExp(`\\b${n[1]}\\b`));
     for (const p of ['package-linux-native.sh', 'package-macos-native.sh', 'package-windows-native.ps1']) assert.ok(read('scripts', p).split('universewin.mjs').length >= 3, p);
-    for (const p of ['main.mjs', 'lib.mjs', 'preload.cjs', 'universewin.mjs']) assert.doesNotMatch(read('desktop', p), /['"`](?:Kriya Universe|OS view)['"`]/, p);
+    for (const p of ['main.mjs', 'lib.mjs', 'preload.cjs', 'universewin.mjs']) assert.doesNotMatch(read('desktop', p), /['"`](?:the OS view|OS view)['"`]/, p);
   });
 });

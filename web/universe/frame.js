@@ -80,6 +80,7 @@ async function run(m) {
 port.onmessage = ({ data: m }) => {
   if (m.t === 'look') return look(m);
   if (m.t === 'shown') return tell('shown', { on: m.on });
+  if (m.t === 'place') return tell('place'); // "Show me": to what Kriya changed last
   if (m.t === 'working') return void ((host.working = m.on), tell('working', { on: m.on }));
   if (m.t === 'focus') return document.hasFocus() ? takeFocus() : void (wanted = true);
   if (m.t === 'file') {

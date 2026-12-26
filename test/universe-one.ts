@@ -6,8 +6,8 @@ import type { BrowserContext } from 'playwright-core';
 import { launchChromium } from './fixtures.ts';
 import { agentPorts, freePort, killTracked, tmpDir } from './harness.ts';
 
-// A whole Kriya One, set up and signed in, for Kriya Universe's tests (universe-entry-browser, universe-panels-browser):
-// no engine runs; 24 workers in its list, one of them with a live terminal. `on`: Kriya Universe is on already.
+// A whole Kriya One, set up and signed in, for the OS view's tests (universe-entry-browser, universe-panels-browser):
+// no engine runs; 24 workers in its list, one of them with a live terminal. `on`: the OS view is on already.
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const worker = (id: string, name: string, o: object) => ({ id, name, task: 'x', approach: '', verification: '', folder: '/tmp', model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'ok', verification: 'ok', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: '2026-12-01T10:00:00.000Z', finishedAt: '2026-12-01T11:00:00.000Z', ...o });

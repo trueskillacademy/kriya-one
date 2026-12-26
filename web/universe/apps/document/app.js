@@ -74,7 +74,10 @@ export async function mount(el, host) {
     }
     return out;
   };
+  let changed = []; // what Kriya changed last
+  host.on?.('place', () => showMarks(changed));
   function showMarks(kids) {
+    if (kids.length) changed = kids;
     clearTimeout(marksTimer);
     for (const m of box.querySelectorAll('.office-mark')) m.remove();
     const ids = new Set(kids.flatMap(editorIds));

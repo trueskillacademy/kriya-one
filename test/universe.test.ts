@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { fakeMain, type MainTurn } from './universe-main.ts';
 
-// Kriya Universe's server side (server/universe.ts, universebridge.ts, universeapps.ts) over its real HTTP calls and
+// The OS view's server side (server/universe.ts, universebridge.ts, universeapps.ts) over its real HTTP calls and
 // socket, with the real verbs, approvals and store, a stand-in for the main
 // Kriya's session (universe-main.ts: real inbox, real turn events) and a fake page with two small apps.
 

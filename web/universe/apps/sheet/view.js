@@ -171,8 +171,22 @@ export class SheetView {
         if (last && last.sheet === p.s && overlaps(last.range, w)) continue;
         list.push({ clientId: list.length + 1, userName: '', userColor: getComputedStyle(this.el).getPropertyValue('--sheet-mark').trim() || '#E8930C', sheet: p.s, range: w });
       }
-    if (list.length) this.mark(list.slice(0, 30));
+    if (list.length) this.mark((this.last = list.slice(0, 30)));
   };
+  /** "Show me": the sheet and the first cell that Kriya changed last, marked again. */
+  async place() {
+    const at = this.last?.[0];
+    const sheet = at && this.session?.workbook.sheets[at.sheet];
+    if (!sheet) return;
+    if (this.core.activeSheet !== at.sheet) this.ed.setActiveSheet(at.sheet), await this.painted();
+    const m = createGridMetrics(sheet, { zoom: 100 });
+    const zoom = (this.ed.zoom || 100) / 100;
+    const box = this.ed.shadowRoot?.querySelector('.xg-scroller');
+    const [x, y] = [m.colLeft(at.range.start.col) * zoom, m.rowTop(at.range.start.row) * zoom];
+    if (box && (y < box.scrollTop || y > box.scrollTop + box.clientHeight * 0.8)) box.scrollTop = Math.max(0, y - box.clientHeight / 3);
+    if (box && (x < box.scrollLeft || x > box.scrollLeft + box.clientWidth * 0.7)) box.scrollLeft = Math.max(0, x - box.clientWidth / 3);
+    this.mark(this.last);
+  }
   mark(list) {
     clearTimeout(this.markTimer);
     this.marks = list;

@@ -52,6 +52,7 @@ export async function mount(el, host) {
     selected: () => host.emit('selection', view.held()),
     stands: (cell) => host.emit('caret', cell),
   });
+  host.on?.('place', () => void view.place());
   host.on?.('theme', (t) => view.theme(typeof t === 'string' ? t : t?.theme ?? host.theme));
 
   // A failure is told in the bar and never lost in the console.

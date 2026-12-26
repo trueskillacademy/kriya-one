@@ -90,7 +90,7 @@ In a frame with the canvas sandbox (`allow-scripts …`, no `allow-same-origin`)
 | `host.emit(type, data)` | events, below |
 | `host.theme` | `'light'` or `'dark'`; the frame's `<html data-theme>` follows, with Kriya's tokens (`--ts-*`) loaded |
 | `host.room` | `{ left, right, bottom, over }` in px. `left` and `right` are always 0: nothing is kept free for Kriya's window. `bottom`: always 0, an app’s window ends above the dock. `over`: `{ x, y, w, h }`, where Kriya's window (or its small button) is now, only so that something new is not put behind it. The app fills the whole frame; Kriya’s window floats on top of it. Put toolbars in the top 90 px, where the window does not start; the person can move it or make it small. Also as the CSS variable `--dock` on `<html>` |
-| `host.on(type, f)` | `'theme'`, `'room'`, `'shown'` (`{ on }`: whether the app is on the screen) |
+| `host.on(type, f)` | `'theme'`, `'room'`, `'shown'` (`{ on }`: whether the app is on the screen), `'place'` ("Show me": go to what Kriya changed last) |
 | `host.files` | section 6 |
 | `host.working` | `true` while Kriya works in this app |
 | `host.readonly` | `true`: view only for the person (section 9) |

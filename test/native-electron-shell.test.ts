@@ -102,7 +102,7 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // both features together came to 2352, so the budget is raised once to 2370.
     // COMPANION1 Companion's window (imports, installCompanion, tray item, preload keys): ~40 lines (its own logic is
     // desktop/companionwin.mjs, outside this count).
-    // Kriya Universe's window (imports, installUniverse, tray item, preload keys): ~35 lines (its own logic is
+    // The OS view's window (imports, installUniverse, tray item, preload keys): ~35 lines (its own logic is
     // desktop/universewin.mjs, outside this count).
     assert.ok(loc < 2450, `the shell stays thin (${loc} lines)`);
   });

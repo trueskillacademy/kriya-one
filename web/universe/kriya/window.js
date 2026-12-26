@@ -95,7 +95,7 @@ function parts(desk, talk) {
     const last = talk.S?.job?.sent.at(-1);
     if (!last) return;
     seenJob = talk.S.job.id;
-    desk.openApp(last.app);
+    desk.openApp(last.app, { last: true });
     talk.paint();
   }
   const log = h('div', { class: 'k-log', tabindex: '-1', role: 'log', 'aria-label': 'Conversation with Kriya' });

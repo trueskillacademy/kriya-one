@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for `claude` in Kriya Universe's tests with a whole Kriya One: an input box like the TUI. A prompt (bracketed
+// A stand-in for `claude` in the OS view's tests with a whole Kriya One: an input box like the TUI. A prompt (bracketed
 // paste + Enter) plays one request over the two test apps through the server's real MCP address: Kriya works in them
 // itself (app_open, app_do). FAKE_PACE stretches the pauses. No model, no login.
 import fs from 'node:fs';
