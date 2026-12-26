@@ -34,6 +34,7 @@ import * as oneShares from './oneshares.ts';
 import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
 import { NAME as UNIVERSE_NAME } from './universeapps.ts';
 import { UniverseError } from './universebridge.ts';
@@ -477,6 +478,7 @@ export function init() {
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
   universe.init({ read: readOwn, write: writeOwn }); // Kriya Universe (Beta): .one/universe.json
+  osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the question at the end of setup: .one/osdesk.json
   Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
   telegram.init({ read: readOwn, write: writeOwn });
   // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
@@ -2645,6 +2647,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         s.setupDone = true;
         // SET2: a new install's Settings start simple (Express); Advanced is one switch away.
         if (!s.prefs?.settingsMode) s.prefs = { ...(s.prefs ?? {}), settingsMode: 'express' };
+        osDesk.newInstallation(); // Classic or OS view: asked at its "Open chat" (/welcome)
         save();
         // Bug 3: In Kriya Native, apply the chosen engine directly to runtime config BEFORE readyHooks launch the
         // master, so the master starts immediately on Antigravity / Codex / Local / Claude with zero restart delay.
