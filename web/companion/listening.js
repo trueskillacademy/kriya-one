@@ -5,8 +5,10 @@
 // start, press to end). In the last two the microphone is shut at its source except while a sentence is being said.
 //   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other, take (being said now, with hold or press).
 //   o: { paint(), note(text), sentence(text, take id) → Promise, label, kind, meter: the element with the bars,
+//     asClassic: hands-free measures the room as Classic's does: every time the microphone opens, and nobody talks meanwhile
+//     (without it, Companion's: once, and what is said meanwhile is kept, web/handsfree.js keepHeard),
 //     keepFailed: a sentence that could not be written down or sent stays on this device (web/voicefailed.js: Resend) }
-import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, releaseMic, setHandsFree, startListening, stopListening, TAB, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, TAB, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { createEar, silenceWatch } from './companionlib.js';
 
@@ -18,12 +20,12 @@ export const UNCLEAR = 'I heard you, but couldn’t make out the words. Say it a
  */
 export const TAIL_MS = 300;
 
-export function wireListening(L, { paint, note, sentence, label, kind, meter, keepFailed = false }) {
+export function wireListening(L, { paint, note, sentence, label, kind, meter, keepFailed = false, asClassic = false }) {
   let began = 0; // when the sentence being heard began
   let ending = null; // it was ended; the last bit of it is still being recorded (TAIL_MS)
   const mic = {
     async open({ calibrate }) {
-      await setHandsFree(true, startTake, { calibrate, keepHeard: true });
+      await setHandsFree(true, startTake, asClassic ? { calibrate: true, shortWords: true } : { calibrate, keepHeard: true });
       return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
     },
     /** At once, at the source: a sentence being recorded or written down is dropped with it. */
@@ -233,5 +235,16 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       letGo();
     },
   };
-  return { ear, ways, silence, oneListener, began: () => began };
+  /**
+   * The room is measured again (Classic's Re-calibrate). A take that is open is dropped first: with the room louder than
+   * before it may be nothing but the room, and it would never end; the room is only heard between takes. False: not now.
+   */
+  function recalibrate() {
+    if (way !== 'hands' || ear.state !== 'open' || !handsFree()) return false;
+    if (voice.state === 'rec') void stopListening(false);
+    silence.reset();
+    if (L.mic === 'silent') L.mic = 'calibrating';
+    return recalibrateHandsFree();
+  }
+  return { ear, ways, silence, oneListener, recalibrate, began: () => began };
 }

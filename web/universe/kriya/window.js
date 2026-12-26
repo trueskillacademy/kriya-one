@@ -222,7 +222,8 @@ function parts(desk, talk) {
     const title = h('b');
     const sub = h('span');
     const fix = h('div', { class: 'k-acts k-fix' });
-    const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), crewEl, look, fix);
+    const again = h('button', { type: 'button', class: 'k-recal', 'data-recalibrate': '', title: 'Measure the room noise again', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), 'Re-calibrate');
+    const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), again, crewEl, look, fix);
     return {
       el,
       draw(v) {
@@ -233,6 +234,10 @@ function parts(desk, talk) {
         text(sub, more);
         sub.title = more;
         const t = micTrouble({ ...L, muted: L.muted || L.way !== 'hands' });
+        // Hands-free: the room can be measured again at any time, also while a sentence (or only the noise) is being heard.
+        again.hidden = L.way !== 'hands' || L.muted || !['calibrating', 'listening'].includes(L.mic);
+        again.toggleAttribute('data-busy', v.state === 'calibrating');
+        again.setAttribute('aria-disabled', String(v.state === 'calibrating'));
         // Something that has to be read has the line to itself; how to talk is only said where there is room.
         el.toggleAttribute('data-note', !!(L.note || t));
         el.toggleAttribute('data-quiet', v.state === 'ready' && !L.note && L.mic !== 'opening');
@@ -532,6 +537,7 @@ export function mountTalk(buttonEl, stripEl, desk) {
     if (L.take || L.gotIt || (L.way === 'hands' && L.live)) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (b?.kind === 'ask' || b?.kind === 'cut') what = [['q', b], () => [h('div', { class: 'k-say' }, h('b', {}, b.title), b.sub ? h('p', {}, b.sub) : null, b.warnings.map((w) => h('p', { class: 'warn' }, w)), acts())]];
     else if (b?.kind === 'work' || (talk.busy() && !L.note)) what = [['w', v.title, v.sub, b?.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b?.kind === 'work' && b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];
+    else if (v.state === 'calibrating') what = [['c'], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (L.note) what = [['n', L.note], () => [h('p', {}, L.note)]];
     else if ((shown || b?.acts.length) && gone !== key) what = [['a', shown?.id, b], () => [h('div', { class: 'k-say' }, h('p', {}, shown?.text ?? (b.title || 'Done.')), acts()), close(key)]];
     stripEl.hidden = !what;

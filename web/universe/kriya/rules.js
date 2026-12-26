@@ -59,11 +59,13 @@ export function voiceView(l, s, busy = false) {
   if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');
   // The microphone's own troubles, and who else has it, in Companion's words.
   if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);
+  // Classic's words (web/app/voice-ui.js). Before “Working”: it is short, and nothing is heard until it is over.
+  if (l.way === 'hands' && l.mic === 'calibrating') return v('calibrating', 'Calibrating background noise…', 'Stay quiet for a moment');
   if (working(s) || l.sending) return v('thinking', s?.job?.parts?.length ? 'Working' : 'Thinking', l.note || (s?.job && s.job.title !== 'Thinking' ? stepLine(s) : ''));
   if (busy && l.way !== 'hands') return v('thinking', 'Thinking', l.note || 'About something else. You can talk to me.');
   if (l.way === 'hands') {
-    if (l.mic === 'opening' || l.mic === 'calibrating') return v('ready', l.ear.title, l.ear.heard);
-    return v('listening', 'Listening', l.note || (busy ? 'I am busy with something else too' : 'Just talk'));
+    if (l.mic === 'opening') return v('ready', l.ear.title, l.ear.heard);
+    return v('listening', 'Listening', l.note || (l.measured ? 'Calibrated. Just talk' : busy ? 'I am busy with something else too' : 'Just talk'));
   }
   const how = l.phone ? `${l.way === 'hold' ? 'Hold' : 'Tap'} the round button and talk` : l.way === 'hold' ? 'Hold Space and talk' : 'Press Space and talk';
   return v('ready', 'Ready', l.note || how);

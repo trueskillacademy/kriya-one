@@ -61,8 +61,16 @@
 @keyframes k-turn { to { transform: rotate(1turn); } }
 .k-lv { display: flex; align-items: center; gap: 2.5px; height: 22px; }
 .k-lv i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; animation: k-lvl .6s infinite alternate ease-in-out; transform: scaleY(.3); }
+.k-lv i[style] { animation: none; transform: scaleY(calc(var(--l) / 4)); transition: transform .09s; }
 .k-lv i:nth-child(2) { animation-delay: -.45s; } .k-lv i:nth-child(3) { animation-delay: -.2s; } .k-lv i:nth-child(4) { animation-delay: -.33s; }
 @keyframes k-lvl { to { transform: scaleY(1); } }
+/* Measuring the room: amber, as in Classic. */
+:is(.kw, .kw-orb, .kw-strip)[data-voice="calibrating"] { --st: var(--ts-amber, #d97706); }
+[data-voice="calibrating"] .k-dot { animation: k-cal .9s infinite alternate ease-in-out; } @keyframes k-cal { from { opacity: .45; scale: .85; } to { opacity: 1; scale: 1.2; } }
+/* Small in the thin line; what a finger hits is 44 px high. */
+.k-recal { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600; white-space: nowrap; } .kw .k-recal { background: var(--k-well); } .kw .k-recal:hover { background: var(--k-well2); }
+.kw .k-recal svg { width: 13px; height: 13px; } .kw[data-form="phone"] .k-recal { min-height: 24px; } .kw[data-form="phone"] .k-recal::after { content: ''; position: absolute; inset: 0 -4px -20px; }
+[data-recalibrate][data-busy] { opacity: .6; cursor: default; } [data-recalibrate][data-busy] svg { animation: k-turn .9s linear infinite; }
 .k-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .k-word span:not(:empty)::before { content: ' '; } .k-word span { color: var(--ts-text-muted); }
 /* Kriya's state comes first; what it looks at gives way. A note or a trouble is read whole. */
 .k-talk[data-quiet] .k-word span { display: none; }

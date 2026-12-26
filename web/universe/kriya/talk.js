@@ -7,7 +7,7 @@ import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { gist } from '/ui/app/dom.js';
-import { isSpeaking, onSpeaking, repeatSpoken, setLastSpoken, speak, stopSpeaking } from '/ui/voice.js';
+import { isSpeaking, onHandsFree, onSpeaking, repeatSpoken, setLastSpoken, speak, stopSpeaking } from '/ui/voice.js';
 import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
@@ -46,21 +46,23 @@ function createTalk(desk) {
     painters.forEach((f) => f());
   };
   const feed = createFeed(desk);
-  // A page never opens the microphone by itself: hands-free begins muted, in every new window.
+  // Hands-free begins muted. It listens by itself only where the person left it listening and this page may use the
+  // microphone already (as Classic's hands-free does), see the end of this function.
   const L = {
     step: 'session', way: ['hands', 'hold', 'press'].find((w) => w === (desk.osPrefs?.get().talk ?? saved.way)) ?? 'hold', muted: false,
     mic: 'off', micLabel: '', hold: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
     heard: '', live: '', draft: '', gotIt: false, // draft: the words of the sentence so far, until it is a message
-    note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
+    note: '', measured: false, sending: 0, // measured: the room was, just now
+    speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
   };
   if (L.way === 'hands') L.muted = true;
   const offPhone = desk.on('phone', () => ((L.phone = !!desk.phone), paint()));
   let S = null; // the server's state (server/universe.ts state)
   let askAt = Infinity;
-  const meter = document.createElement('span'); // the bars are not drawn here; listening.js wants one
-  meter.append(document.createElement('i'));
+  // What hands-free hears, on the bars of every round button there is (window.js draws them).
+  const meter = { children: [1, 2, 3, 4].map((n) => ({ style: { setProperty: (k, v) => document.querySelectorAll(`.k-lv i:nth-child(${n})`).forEach((i) => i.style.setProperty(k, v)) } })) };
 
-  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t, take) => sentence(t, take), label: 'Kriya', kind: 'universe', meter, keepFailed: true });
+  const { ear, ways, oneListener, recalibrate, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t, take) => sentence(t, take), label: 'Kriya', kind: 'universe', meter, keepFailed: true, asClassic: true });
   ways.set(L.way);
   if (L.muted) ear.set('muted', true);
 
@@ -70,6 +72,14 @@ function createTalk(desk) {
     clearTimeout(note.t);
     if (text) note.t = setTimeout(() => L.note === text && note(''), 6000 + text.length * 40);
   }
+
+  // The end of the measuring is told, for a moment.
+  onHandsFree((h) => {
+    if (h.phase === 'listening' && h.on) (L.measured = true), clearTimeout(measuredT), (measuredT = setTimeout(() => ((L.measured = false), paint()), 2500));
+    else L.measured = false;
+    paint();
+  });
+  let measuredT = 0;
 
   // ---- what the server says
   let over = null; // the word about Kriya that was about work which is over by now
@@ -236,6 +246,7 @@ function createTalk(desk) {
     ways.cancel();
     if (on) stopSpeaking();
     L.muted = on;
+    if (L.way === 'hands') keep({ open: !on });
     if (on) L.live = '';
     note('');
     ear.set('muted', on);
@@ -351,10 +362,14 @@ function createTalk(desk) {
     }
     ear.set('start', false);
     paint();
+    if (L.way === 'hands' && L.muted && saved.open && !L.other && !L.closing && document.visibilityState === 'visible') {
+      const p = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
+      if (p?.state === 'granted' && L.muted && L.way === 'hands') mute(false);
+    }
   })();
 
   return {
-    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, mute, setWay, key, note, paint,
+    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, mute, recalibrate, setWay, key, note, paint,
     get S() {
       return S;
     },

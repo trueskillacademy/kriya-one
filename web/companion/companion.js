@@ -9,7 +9,7 @@
 import { cueSettings } from '../cue.js';
 import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
-import { handsFree, recalibrateHandsFree } from '../voice.js';
+import { handsFree } from '../voice.js';
 import { countdown, effortFor, effortLabel, isWorking, meaning, startFrom, view } from './companionlib.js';
 import { UNCLEAR, wireListening } from './listening.js';
 import { createSetup } from './setup.js';
@@ -186,7 +186,7 @@ async function again() {
 
 // ---------------------------------------------------------------- listening (listening.js)
 
-const { ear, silence, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: 'Companion', kind: 'companion', meter: $('meter') });
+const { ear, silence, oneListener, recalibrate, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: 'Companion', kind: 'companion', meter: $('meter') });
 const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
 let gotT = 0;
@@ -302,7 +302,7 @@ const DO = {
   wait: holdStart,
   reload: load,
   again,
-  retry: () => (L.mic === 'silent' && handsFree() ? (silence.reset(), (L.mic = 'calibrating'), recalibrateHandsFree(), paint()) : void ear.retry()),
+  retry: () => (L.mic === 'silent' && recalibrate() ? paint() : void ear.retry()),
   sound: () => shell?.call('sound-settings'),
   yes: () => decide(true),
   no: () => decide(false),
@@ -388,6 +388,8 @@ function paint() {
   const shown = document.activeElement === $('b-mute') && !v.mute;
   $('b-mute').hidden = !v.mute;
   $('b-mute').toggleAttribute('data-on', L.muted);
+  $('b-recal').hidden = !v.mute || L.muted || !handsFree() || !['calibrating', 'listening'].includes(L.mic);
+  $('b-recal').setAttribute('aria-disabled', String(L.mic === 'calibrating'));
   setIcon($('mute-ico'), L.muted ? 'mic' : 'mic-off');
   text($('mute-lbl'), L.muted ? 'Unmute mic' : 'Mute mic');
   earKey = drawActs($('ear-acts'), v.acts ?? [], earKey, '');
@@ -460,6 +462,8 @@ const focusIfLost = () => document.activeElement === document.body && document.h
 
 // ---------------------------------------------------------------- the window's own controls
 
+$('b-recal').append(icon('refresh-cw'));
+$('b-recal').onclick = () => void recalibrate();
 $('b-open').append(icon('maximize'));
 $('b-close').append(icon('x'));
 $('b-open').onclick = () => void leave('finish', 'open-kriya');
