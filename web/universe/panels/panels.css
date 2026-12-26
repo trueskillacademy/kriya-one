@@ -207,26 +207,23 @@
 .osp.phone .w-main { padding: 12px 14px calc(var(--dock, 0px) + 20px); }
 .osp.phone .w-row { min-height: 56px; }
 
-/* ---- Settings: today's cards (web/one/page.css + settings.css, moved under .set-cards) and the OS view's page ---- */
-.osp-set .osp-row .icon { width: 18px; height: 18px; }
-.osp-set .set-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow-y: auto; padding: 20px 26px calc(var(--dock, 0px) + 28px); }
-.osp-set .set-head { display: grid; gap: 6px; margin-bottom: 14px; max-width: 980px; }
-.osp-set .set-head h2 { font-size: 24px; }
-.osp-set .set-head .osp-quiet { padding: 0; }
-.osp-set .set-head h2:focus { outline: none; }
-.osp-set .set-pills { flex-wrap: wrap; width: fit-content; margin-top: 6px; }
-.osp-set .set-scope { min-height: 0 !important; background: none !important; }
-.osp-set .set-scope main.set-cards { width: auto; margin: 0; padding: 0; }
-.osp-set .os-page { max-width: 860px; }
-.osp-set .set-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--ts-border); flex-wrap: wrap; }
-.osp-set .set-row b { font-weight: 600; font-size: 15px; }
-.osp-set .set-row p { color: var(--ts-text-muted); margin-top: 2px; max-width: 520px; }
-/* page.css's plain buttons reach in here too */
-.osp-set .set-scope .osp-seg button { border: 0; box-shadow: none; background: none; }
-.osp-set .set-scope .osp-seg button[aria-pressed="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); }
-.osp-set .set-parts { display: grid; gap: 6px; }
-.osp.phone.osp-set .set-main { padding: 14px 14px calc(var(--dock, 0px) + 24px); }
-.osp.phone.osp-set .osp-seg { flex-wrap: wrap; }
+/* ---- Settings: Classic's own page (web/one.html, its styles moved under .set-root), measured by the window it stands in ---- */
+.oset { position: absolute; inset: 0; background: var(--ts-bg); }
+.oset[hidden] { display: none; }
+.oset dialog { --w: 100vw; --h: 100dvh; } /* it stands on the whole screen */
+.oset .set-page { position: absolute; inset: 0; right: var(--room, 0px); overflow: auto; overscroll-behavior: contain; container: window / inline-size; }
+/* The window has a title bar: of the page's own header only the save state is left, at the bottom, while there is something to say. */
+.oset .set-page .set-root > .top { height: 0; min-height: 0; padding: 0; border: 0; z-index: 4; }
+.oset .set-page .set-root > .top > :not(#save-state), .oset .set-page #save-state[data-state="saved"] { display: none; }
+.oset .set-page #save-state { position: absolute; right: 18px; top: calc(var(--h) - var(--dock, 0px) - 44px); box-shadow: 0 2px 10px rgb(0 0 0 / .2); }
+/* The OS view's own page. */
+.oset .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 12px 0; border-bottom: 1px solid var(--ts-border); flex-wrap: wrap; }
+.oset .set-row:last-child { border: 0; }
+.oset .set-row b { font-weight: 600; }
+.oset .set-row p { color: var(--ts-text-muted); margin: 2px 0 0; max-width: 520px; }
+.oset .set-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.oset .set-root .set-seg [aria-pressed="true"] { background: var(--ts-primary); border-color: var(--ts-primary); color: var(--ts-text-on-brand); }
+.oset .set-parts { display: grid; gap: 6px; }
 
 /* ---- tool: an installed tool's own page ---- */
 .osp-tool { display: block; }

@@ -16,6 +16,7 @@ import { liveDownloadSlot } from '../../downloads.js';
 import { icon } from '../../icons.js';
 import { api, panelCall } from '../core.js';
 import { busy, h, restartNotice, say } from '../ui.js';
+import { place } from '../place.js';
 
 const API = { openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible', both: 'OpenAI + Anthropic' };
 const KINDS = { coding: 'Coding', research: 'Research', mechanical: 'Mechanical' };
@@ -439,7 +440,7 @@ export function ossEngines(ctx) {
       });
     });
     d.addEventListener('close', () => d.remove());
-    document.body.append(d);
+    place.body.append(d);
     d.showModal();
     $name.focus();
   }

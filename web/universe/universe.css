@@ -129,7 +129,7 @@
 .busy-tag { display: none; flex: none; padding: 1px 8px; border-radius: 99px; background: var(--ts-accent); color: var(--ts-on-accent); font-size: 12px; font-weight: 600; }
 .win.busy .busy-tag { display: block; }
 .win.busy::after { content: ""; position: absolute; inset: 0; z-index: 5; border: 2px solid var(--mark); border-radius: inherit; pointer-events: none; }
-.win .msg { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
+.win .msg:not(.oset *) { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
 
 /* the bar of apps */
 .dock { position: absolute; z-index: 950; left: calc(50% + var(--kriya-left, 0px) / 2 - var(--kriya-right, 0px) / 2); bottom: 10px; translate: -50% 0; max-width: calc(100% - 12px); padding: 8px 10px 9px; border: 1px solid var(--rim); border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--drop); }

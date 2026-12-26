@@ -10,6 +10,7 @@
 import { canChange, takeRenewNote } from './one/core.js';
 import { load, onRender, render, S, setStep, step } from './one/state.js';
 import { $app, h } from './one/ui.js';
+import { place } from './one/place.js';
 import { renderSetup } from './one/setup.js';
 import { header, renderSettings } from './one/shell.js';
 
@@ -31,7 +32,7 @@ import { header, renderSettings } from './one/shell.js';
 // A page without a panel token can't change anything (R9: the assistant's web browser, a framed page, plain http from
 // another device): it says so at once rather than at the first Save.
 if (!canChange()) {
-  (document.querySelector('.s-layout') ?? document.getElementById('app'))?.before(h('p', { class: 'note readonly', role: 'note', 'data-readonly': '' },
+  (place.root.querySelector('.s-layout') ?? $app)?.before(h('p', { class: 'note readonly', role: 'note', 'data-readonly': '' },
     h('b', {}, 'Read-only here. '), 'Settings can only be changed by you, in your own browser: this page was opened without the settings key (by the assistant’s web browser, inside another page, or over plain http from another device; use HTTPS there).'));
 }
 

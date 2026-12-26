@@ -179,6 +179,10 @@ export function openMenu(anchor, items, { label = 'Menu', align = 'end' } = {}) 
 
 const FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
+let dialogHost = () => null;
+/** A page that stands inside another (Settings in the OS view) keeps its dialogs in itself: f() → its element, or null. */
+export const hostDialogs = (f) => (dialogHost = f);
+
 /**
  * A modal dialog. body: a string (paragraphs split on blank lines) or a Node. actions: [{ label, value, variant,
  * autofocus? }], in reading order (the last is the main one). tone: 'danger' colours the title. Resolves with the
@@ -225,7 +229,7 @@ export function dialog({ title, body = '', actions = [{ label: 'OK', value: true
       if (to && to.isConnected && typeof to.focus === 'function') to.focus();
       resolve(result);
     });
-    document.body.append(d);
+    (dialogHost() ?? document.body).append(d);
     d.showModal();
     onOpen?.(d);
     ((typeof focus === 'function' ? focus(d) : focus) ?? d.querySelector('[data-k-autofocus]') ?? btns[btns.length - 1] ?? d.querySelector(FOCUSABLE))?.focus();

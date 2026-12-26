@@ -13,10 +13,11 @@ import { carried, same, seed, swap } from '../kit/live.js';
 import { $app, advancedBanner, appWindow, h, modeSwitch } from './ui.js';
 import { cardAt, hintOf, MAKERS, resolve, search, sections, switchTarget, titleOf } from './sections.js';
 import { keepTheme } from '../themeprefs.js';
+import { byId, place } from './place.js';
 
 // The theme: web/kit/theme.js applies the user's pick (else the OS) before first paint; a pick is kept for the user
 // (server/one.ts appearance). The header's ◐ is a quick light / dark flip; every theme is in Settings → Appearance.
-document.getElementById('theme').addEventListener('click', () => flipTheme());
+byId('theme').addEventListener('click', () => flipTheme());
 keepTheme((theme) => (S ? api('/api/one/appearance', { theme }) : Promise.resolve()));
 /**
  * The ◐ flip (0.4.14): the opposite of what shows. When that is what the OS shows anyway, the pick is cleared and the
@@ -33,7 +34,7 @@ export function flipTheme() {
 }
 
 // The header's full-screen button, and "Open full screen" (web/onechrome.js); the engine and quota chips once set up.
-document.getElementById('fs-slot')?.replaceWith(fullscreenButton('icon-btn'));
+byId('fs-slot')?.replaceWith(fullscreenButton('icon-btn'));
 armOpenFullscreen();
 let chips = null;
 
@@ -45,17 +46,17 @@ export function header(v) {
       ?.replaceChildren(
         ...(chips = [
           ...headerChips({ call: panelCall }),
-          voiceWarnChip({ call: panelCall, open: () => (location.hash = '#settings/models/services') }),
+          voiceWarnChip({ call: panelCall, open: () => (place.hash = '#settings/models/services') }),
           downloadStatusChip({ call: panelCall }),
         ]),
       );
-  else if (v && !v.setupDone && !chips && !document.getElementById('one-downloads'))
-    document.getElementById('one-chips')?.append(downloadStatusChip({ call: panelCall }));
-  const brand = document.getElementById('brand');
+  else if (v && !v.setupDone && !chips && !byId('one-downloads'))
+    byId('one-chips')?.append(downloadStatusChip({ call: panelCall }));
+  const brand = byId('brand');
   brand.replaceChildren(v?.logo ? h('img', { class: 'mark tile', src: v.logo, alt: '' }) : '');
-  document.getElementById('name').textContent = v?.name ? `${v.name}${v.org ? ' · ' + v.org : ''}` : 'Kriya One';
-  document.getElementById('back').hidden = !v?.setupDone;
-  document.getElementById('help-link').hidden = !v?.setupDone;
+  byId('name').textContent = v?.name ? `${v.name}${v.org ? ' · ' + v.org : ''}` : 'Kriya One';
+  byId('back').hidden = !v?.setupDone;
+  byId('help-link').hidden = !v?.setupDone;
 }
 
 
@@ -64,8 +65,8 @@ export function header(v) {
 let current = { home: true }; // the route on the page
 /** The route in the hash, for the mode in force (web/one/routes.js resolve); an older address is rewritten. */
 function route() {
-  const r = resolve(decodeURIComponent(location.hash));
-  if (r.replace) history.replaceState(history.state, '', r.replace);
+  const r = resolve(decodeURIComponent(place.hash));
+  if (r.replace) place.rewrite(r.replace);
   return r;
 }
 
@@ -78,7 +79,7 @@ export function pickMode(m, to = null) {
   const from = current;
   void setMode(m);
   const target = to ?? switchTarget(from, m);
-  if (target && target !== location.hash) location.hash = target;
+  if (target && target !== place.hash) place.hash = target;
   else renderSettings();
 }
 
@@ -135,7 +136,7 @@ function searchBox({ name, value = '', placeholder = 'Search settings, e.g. voic
     if (e.isComposing || e.keyCode === 229) return; // an IME's Enter picks a candidate
     if (e.key === 'Enter') {
       const { here, more } = search($input.value);
-      if (here[0]) location.hash = here[0].href;
+      if (here[0]) place.hash = here[0].href;
       else if (more[0]) pickMode('advanced', more[0].href);
     } else if (e.key === 'Escape') ($input.value = ''), onQuery(''), show();
   });
@@ -146,22 +147,22 @@ function searchBox({ name, value = '', placeholder = 'Search settings, e.g. voic
 // "/" puts the caret in the search that is on the page (not while typing somewhere).
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  const box = [...document.querySelectorAll('.search input[type=search]')].find((x) => x.getClientRects().length);
+  const box = [...place.body.querySelectorAll('.search input[type=search]')].find((x) => x.getClientRects().length);
   if (box) (e.preventDefault(), box.focus());
 });
 
 // ---------------------------------------------------------------- the left nav (a strip of sections on a phone)
 
-const $nav = document.getElementById('s-nav');
+const $nav = byId('s-nav');
 // The header's real height (it wraps onto two lines on a phone) and the strip of sections under it: the strip sticks
 // right under the header, and a card a link lands on clears both (settings.css --s-top, --s-strip).
-const $top = document.querySelector('header.top');
+const $top = place.root.querySelector('header.top');
 if ($top && $nav && 'ResizeObserver' in window) {
   new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--s-top', `${Math.round($top.getBoundingClientRect().height)}px`);
-    document.documentElement.style.setProperty('--s-strip', `${Math.round($nav.getBoundingClientRect().height)}px`);
+    place.sized.style.setProperty('--s-top', `${Math.round($top.getBoundingClientRect().height)}px`);
+    place.sized.style.setProperty('--s-strip', `${Math.round($nav.getBoundingClientRect().height)}px`);
   }).observe($top);
-  new ResizeObserver(() => document.documentElement.style.setProperty('--s-strip', `${Math.round($nav.getBoundingClientRect().height)}px`)).observe($nav);
+  new ResizeObserver(() => place.sized.style.setProperty('--s-strip', `${Math.round($nav.getBoundingClientRect().height)}px`)).observe($nav);
 }
 let navSearch = null;
 let navRoute = null;
@@ -215,7 +216,7 @@ function nav(r) {
   navHints();
 }
 function navHints() {
-  for (const el of document.querySelectorAll('[data-nav-hint], [data-hint]')) {
+  for (const el of place.body.querySelectorAll('[data-nav-hint], [data-hint]')) {
     const t = hintOf(el.dataset.navHint ?? el.dataset.hint);
     if (el.textContent !== t) el.textContent = t;
   }
@@ -226,7 +227,7 @@ function navHints() {
 // ---------------------------------------------------------------- the save state (the pill in the header)
 
 // saved | saving… (an action runs) | unsaved (a field was changed and its Save not pressed) | error (the last action failed).
-const $save = document.getElementById('save-state');
+const $save = byId('save-state');
 const edits = new Map(); // a field → its value before the user changed it
 const before = new WeakMap();
 let running = 0;
@@ -239,7 +240,7 @@ const valueOf = (f) => (f.type === 'checkbox' ? String(f.checked) : f.value);
 const READS = /^(test|check|copy|calibrate|fetch|reindex|show|download|refresh|reload|cancel|new link|get a join code)/i;
 function saveState() {
   if (!$save) return;
-  $save.hidden = !document.body.classList.contains('s-on');
+  $save.hidden = !place.body.classList.contains('s-on');
   for (const [f, v] of edits) if (!f.isConnected || (v !== null && valueOf(f) === v)) edits.delete(f);
   const state = running ? 'saving' : failed ? 'error' : edits.size ? 'dirty' : 'saved';
   const [short, long] = { saved: ['saved', 'all changes saved'], saving: ['saving…', 'saving…'], dirty: ['unsaved', `unsaved · ${edits.size} field${edits.size === 1 ? '' : 's'}`], error: ['error', 'last action failed'] }[state];
@@ -293,7 +294,7 @@ if ($save) {
 
 /** The page's head: where it is, its name and line, the Express | Advanced switch, and (on a phone) the search. */
 function sechead({ sec = null, sub = null, kicker, title, summary }) {
-  const back = () => (prevRoute === 'home' ? history.back() : (location.hash = '#settings'));
+  const back = () => (prevRoute === 'home' ? place.back() : (place.hash = '#settings'));
   const box = sec ? searchBox({ name: 'settings-sec-search', placeholder: 'Search settings' }) : null;
   return h('div', { class: 'sechead' },
     sec ? h('nav', { class: 'crumbs small', 'aria-label': 'Breadcrumb' }, h('a', { href: '#settings' }, 'Settings'), h('span', { 'aria-hidden': 'true' }, ' › '), sec.subs.length > 1 ? h('a', { href: `#settings/${sec.id}` }, sec.name) : h('span', { 'aria-current': 'page' }, sec.name), sec.subs.length > 1 ? [h('span', { 'aria-hidden': 'true' }, ' › '), h('span', { 'aria-current': 'page' }, sub.title)] : null) : null,
@@ -404,12 +405,12 @@ export function renderSettings() {
   const first = !shownRoute;
   const samePage = $app.dataset.page === `${mode}:${page}` && !!$app.querySelector(':scope > .adv-banner') === !!r.adv;
   if (moved) (prevRoute = shownRoute), (shownRoute = now);
-  document.body.classList.add('s-on');
+  place.body.classList.add('s-on');
   $app.dataset.view = view;
   $app.dataset.page = `${mode}:${page}`;
   if (r.home) delete $app.dataset.sub;
   else $app.dataset.sub = r.sub.key;
-  document.title = pageTitle(r.home ? null : r.sec);
+  place.titled(pageTitle(r.home ? null : r.sec), r.home ? 'Settings' : r.sec.subs.length > 1 ? r.sub.title : r.sec.name);
   nav(r);
   // The same page: in place. (Another card of the same subsection: the page stays, and scrolls to it.)
   const kept = samePage && repaintSub(r);
@@ -433,7 +434,7 @@ export function renderSettings() {
       title.focus({ preventScroll: true });
     }
   } else {
-    scrollTo(0, 0);
+    place.toTop();
     // A page change by the keyboard or a screen reader lands on the new page's heading.
     if (!first) $app.querySelector('h1')?.focus({ preventScroll: true });
   }

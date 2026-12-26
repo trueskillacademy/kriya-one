@@ -113,35 +113,56 @@ export function borrow(classes) {
 }
 
 const scopedSheets = new Map();
+let lastSheet = Promise.resolve(); // they count in the order they were asked for, whichever arrives first
+// A selector list's parts: a comma inside (…) or […] is not between two of them.
+const parts = (list) => {
+  const out = [''];
+  let deep = 0;
+  for (const c of list) {
+    if ('(['.includes(c)) deep++;
+    else if (')]'.includes(c)) deep--;
+    if (c === ',' && !deep) out.push('');
+    else out[out.length - 1] += c;
+  }
+  return out;
+};
+/** A page's styles measured by the window it stands in: the width rules ask the container `window`, vw and vh are its own (--w, --h). */
+export const inWindow = (css) => css
+  .replace(/@media\s+(\((?:min|max)-width:[^{]*?)\s*\{/g, '@container window $1 {') // native-copy: allow (CSS's word)
+  .replace(/(?<![\w.#-])(\d*\.?\d+)[dsl]?v([wh])\b/g, (_, n, d) => `calc(${n} * var(--${d}) / 100)`);
 /**
  * A whole stylesheet of another page (Settings' web/one/page.css and settings.css), served as it is, its rules moved
- * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So the
- * cards look as in Settings and nothing of that page reaches the desktop.
+ * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So that
+ * page looks here as it does by itself, in a window of any width, and nothing of it reaches the desktop.
+ * `text`: the styles themselves, when they are no file.
  */
-export function scopedSheet(url, scope) {
+export function scopedSheet(url, scope, text = null) {
   const key = `${url} ${scope}`;
   if (scopedSheets.has(key)) return scopedSheets.get(key);
-  const p = fetch(url, { cache: 'force-cache' }).then((r) => r.text()).then(async (text) => {
+  const before = lastSheet;
+  const p = Promise.resolve(text ?? fetch(url).then((r) => r.text())).then(async (css) => {
     const sheet = new CSSStyleSheet();
-    await sheet.replace(text.replace(/@import[^;]+;/g, ''));
+    await sheet.replace(inWindow(css.replace(/@import[^;]+;/g, '')));
     const one = (sel) => {
       const s = sel.trim();
       const m = s.match(/^((?::root|html)(?:\[[^\]]*\]|:not\([^)]*\)|:is\([^)]*\))*)(\s+body)?(.*)$/);
-      if (m) return m[3].trim() ? `${m[1]} ${scope} ${m[3].trim()}` : `${m[1]} ${scope}`;
+      if (m) return m[3].trim() ? `${m[1]} ${scope}${m[2] && !/^\s/.test(m[3]) ? '' : ' '}${m[3].trim()}` : `${m[1]} ${scope}`;
       const b = s.match(/^body((?:\[[^\]]*\]|[.:#][\w-]+(?:\([^)]*\))?)*)(.*)$/);
       if (b) return `${scope}${b[1]}${b[2]}`;
       return `${scope} ${s}`;
     };
     const walk = (rules) => {
       for (const r of [...rules]) {
-        if (r instanceof CSSStyleRule) r.selectorText = r.selectorText.split(/,(?![^(]*\))/).map(one).join(', ');
+        if (r instanceof CSSStyleRule) r.selectorText = parts(r.selectorText).map(one).join(', ');
         else if (r.cssRules && !(r instanceof CSSKeyframesRule)) walk(r.cssRules);
       }
     };
     walk(sheet.cssRules);
+    await before;
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     return sheet;
   }).catch(() => null);
   scopedSheets.set(key, p);
+  lastSheet = p;
   return p;
 }

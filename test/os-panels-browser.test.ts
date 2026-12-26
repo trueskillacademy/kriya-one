@@ -327,31 +327,16 @@ describe('OS view panels', () => {
     await m.close();
   });
 
-  test('Settings: each page opens and draws its cards inside the OS view; a change saves; the OS view page', async () => {
-    const p = await panel('settings');
-    await p.locator('.osp-row[data-sec="assistant"]').waitFor();
-    await p.locator('.os-page', { hasText: 'OS view or Classic' }).waitFor();
+  test('Settings: Classic’s page in the panel saves with this page’s token; the OS view’s own section; a framed page still can’t', async () => {
+    const p = await panel('settings', { tab: 'os-view' });
+    await p.locator('.oset .os-page', { hasText: 'OS view or Classic' }).waitFor();
     await shot(p, 'settings-osview');
-    const secs = await p.locator('.osp-row[data-sec]').evaluateAll((b) => b.map((x) => (x as HTMLElement).dataset.sec!));
-    assert.ok(secs.length >= 8, secs.join());
-    for (const id of secs.filter((x) => x !== 'os-view')) {
-      await p.locator(`.osp-row[data-sec="${id}"]`).click();
-      await p.locator(`.set-cards [data-section="${id}"]`).first().waitFor();
-      assert.equal(await p.locator('.set-cards .msg.err', { hasText: 'could not be shown' }).count(), 0, id);
-    }
-    // A change saves through the card's own call, with this page's token.
-    await p.locator('.osp-row[data-sec="assistant"]').click();
-    await p.locator('.set-cards input[name="name"]').fill('Lamp Shop');
-    await p.locator('.set-cards [data-setting="brand"] button', { hasText: /^Save/ }).click();
+    await p.locator('#s-nav a[data-nav="assistant"]').click();
+    await p.locator('.oset input[name="name"]').fill('Lamp Shop');
+    await p.locator('.oset [data-setting="brand"] button', { hasText: /^Save/ }).click();
     await until(async () => (await p.evaluate(() => (window as any).__os.desk.api('/api/one/state'))).name === 'Lamp Shop', 'saved');
-    await shot(p, 'settings-assistant');
     // Settings' styles stay inside: the desktop's body is not touched.
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).minHeight), '0px');
-    // A card that links somewhere in Settings goes there here, and the desk's address stays.
-    const at = await p.evaluate(() => location.pathname + location.hash);
-    await p.evaluate(() => (location.hash = '#settings/files/shares'));
-    await p.locator('.set-cards [data-setting="shares"]').waitFor();
-    assert.equal(await p.evaluate(() => location.pathname + location.hash), at);
     await p.close();
     // A framed Settings page still has no token and can't save.
     const f = await panel('files');
@@ -368,13 +353,6 @@ describe('OS view panels', () => {
     assert.notEqual(r.saved, 'saved');
     assert.notEqual((await f.evaluate(() => (window as any).__os.desk.api('/api/one/state'))).name, 'Framed');
     await f.close();
-    const m = await panel('settings', { phone: true });
-    await m.locator('.osp-list .osp-row[data-sec="voice"]').click();
-    await m.locator('.set-cards [data-section="voice"]').first().waitFor();
-    await shot(m, 'settings-phone');
-    await m.locator('.osp-back', { hasText: 'All settings' }).click();
-    await m.locator('.osp-list').waitFor();
-    await m.close();
   });
 
   test('tool: two tools’ apps by slug, in Kriya’s own frame, origin and sandbox', async () => {

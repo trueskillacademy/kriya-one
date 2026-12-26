@@ -7,7 +7,7 @@ are from `/ui/one/…`: no framework, no build step.
 ## The layering
 
 ```
-core → state → feedback → ui → cards/* → sections → shell, setup → ../one.js (in-place updates: ../kit/live.js)
+place → core → state → feedback → ui → cards/* → sections → shell, setup → ../one.js (in-place updates: ../kit/live.js)
 ```
 
 A module imports only from modules to its **left** (and from the shared modules of `web/`: `icons.js`, `kit/kit.js`,
@@ -15,7 +15,7 @@ A module imports only from modules to its **left** (and from the shared modules 
 
 - a **card never imports** the shell, the sections, the setup or another card. What two cards share goes in `ui.js`;
 - a card that needs a **repaint** calls `render()` from `state.js` (`one.js` registers the painter with `onRender`);
-- a card that needs to **navigate** sets `location.hash` (`#settings/<category>/<card>`) or links to it;
+- a card that needs to **navigate** sets `place.hash` (`place.js`; `#settings/<category>/<card>`) or links to it. The same page also runs inside the OS view's window (`web/universe/panels/settings.js`), where the address is the desktop's: `place.js` says where the page stands, so look for the page's own elements in `place.root` and put a dialog of your own in `place.body`;
 - `S`, `M` and `step` are `export let`: importers read them live and **change them only through the setters** in
   `state.js` (`setS`, `reload`, `setM`, `setStep`). Changing a field (`S.vocab = …`) is fine;
 - `shell.js` and `setup.js` do not import each other: `one.js` picks which one paints.

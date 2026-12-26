@@ -4,6 +4,7 @@
 // overview, its AI sign-ins, folder access, updates). Past 8 computers the rest fold into one "+N more" node.
 import { M, S } from '../state.js';
 import { every, h, live, svg } from '../ui.js';
+import { place } from '../place.js';
 import { openMachine } from './machines.js';
 import { osOf, runningOn, seenText } from './machinedialog.js';
 
@@ -99,7 +100,7 @@ export function computersMapCard() {
     if (!g) return;
     if (g.dataset.node === 'add') return void document.querySelector('[data-setting="machines"] input, [data-setting="machines"] button.primary')?.scrollIntoView({ block: 'center' });
     if (g.dataset.node === 'more') return void document.querySelector('[data-setting="machines"] .mc-rows')?.scrollIntoView({ block: 'start' });
-    if (!openMachine(g.dataset.node)) location.hash = '#settings/computers/map';
+    if (!openMachine(g.dataset.node)) place.hash = '#settings/computers/map';
   };
   $fig.addEventListener('click', open);
   $fig.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(e)));

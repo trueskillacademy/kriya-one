@@ -206,6 +206,16 @@ export const SECTIONS = [
       { key: 'backup', title: 'Backup', cards: ['backup'], only: 'advanced', near: 'updates/backup' },
     ] },
 ];
+/**
+ * One more section, last in both modes: the OS view's own page, there only (web/universe/panels/settings.js).
+ * `words`: what the search finds it by. Its card's maker goes into MAKERS (web/one/sections.js) under the same id.
+ */
+export function addSection({ id, icon, name, summary, words }) {
+  if (CARDS[id]) return;
+  CARDS[id] = { title: name, words };
+  SECTIONS.push({ id, icon, name, summary, subs: [{ key: id, title: name, cards: [id] }] });
+  for (const mode of MODES) ORDER[mode].push(id);
+}
 /** The order of the sections in each mode (Express: 10 at most; Advanced: 15). */
 export const ORDER = {
   express: ['glance', 'assistant', 'signins', 'look', 'voice', 'devices', 'files', 'safety', 'coach', 'updates'],
