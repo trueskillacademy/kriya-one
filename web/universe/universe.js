@@ -558,6 +558,11 @@ function setTools({ tools: now }) {
   D.news();
 }
 const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
+/** Where a window's body stands once it is there: its own rectangle is another one while the window flies in. */
+function restAt(w) {
+  const at = w?.el.offsetParent?.getBoundingClientRect();
+  return at && { left: at.left + w.el.offsetLeft + w.body.offsetLeft, top: at.top + w.el.offsetTop + w.body.offsetTop, width: w.body.offsetWidth };
+}
 /** The desktop's own state, and Kriya's window with it. */
 async function setUpDesktop() {
   const st = first ?? (await desk.api('/api/os/desk/state'));
@@ -568,7 +573,7 @@ async function setUpDesktop() {
   // What it covers of an app, told to the app in the app's own px. `--room`: the width at the right that pages, slides and
   // lists keep free of the small window, when it stands there (frame.js sets the same for an app in a frame).
   const over = (r) => {
-    const b = front && wins.get(front)?.body.getBoundingClientRect();
+    const b = front && restAt(wins.get(front));
     room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
     const beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
     for (const w of wins.values()) w.body.style.setProperty('--room', `${beside}px`);

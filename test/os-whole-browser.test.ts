@@ -58,8 +58,8 @@ describe('The OS view, all parts together', () => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 60))) if (await Promise.resolve(f()).catch(() => false)) return;
     assert.fail(`never: ${what}`);
   };
-  const open = async (viewport: { width: number; height: number }) => {
-    const ctx: BrowserContext = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+  const open = async (viewport: { width: number; height: number }, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
+    const ctx: BrowserContext = await browser.newContext({ viewport, reducedMotion });
     ctx.setDefaultTimeout(9000);
     // Two calls of Kriya's that this desk's stand-in server has not.
     await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'none', asr: false, tts: false } }));
@@ -130,6 +130,32 @@ describe('The OS view, all parts together', () => {
         if (c.bytes) await until(() => !c.bytes!(), 'and in the file');
       }
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await p.context().close();
+    });
+  }
+
+  // Kriya's small window stands over the right side: what lies there makes room. Files did not when it came back to the front
+  // with nothing else changed: "Open in Sheets" lay under her window.
+  for (const size of [WIDE, PHONE]) {
+    test(`${size.width}x${size.height}: Files again after a request: the preview's buttons are free, a double click opens the file`, { timeout: 60_000 }, async () => {
+      await fresh();
+      const p = await open(size, 'no-preference'); // as most people have it: the windows fly in
+      await fromFiles(p, 'Made in the OS view', 'sales.csv', 'sheet');
+      d.play(async () => 'These are sales by region, for October and November, from the North and the South.');
+      await tell(p, 'What is this?');
+      await kriya(p).getByText('These are sales by region').first().waitFor();
+      await home(p);
+      await p.click('.dock [data-id="files"]');
+      const it = p.locator('#win-files .f-it[data-name="talk.pptx"]');
+      if (isPhone(p)) await p.locator('#win-files button[aria-label="Back to the folder"]').or(p.locator('#win-files button', { hasText: 'Back to the folder' })).first().click(); // as it was left: the preview
+      await it.click();
+      for (const name of [/^Open in Presentation/, /Download/]) {
+        const b = p.locator('#win-files .f-prev').getByRole('button', { name }).or(p.locator('#win-files .f-prev').getByRole('link', { name })).first();
+        await b.click({ trial: true }); // fails when anything lies over it
+      }
+      if (!isPhone(p)) await it.dblclick();
+      else await p.locator('#win-files').getByRole('button', { name: /^Open in / }).click();
+      await p.locator('#win-presentation header', { hasText: 'talk.pptx' }).waitFor();
       await p.context().close();
     });
   }
