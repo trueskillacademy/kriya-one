@@ -2,7 +2,7 @@
 <html lang="en-IN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>{{title}}</title>
 <meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="{{themeColorLight}}">
 <meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="{{themeColorDark}}">
@@ -18,8 +18,9 @@
 <link rel="stylesheet" href="{{kitHref}}">
 <link rel="stylesheet" href="/ui/companion/companion.css">
 <link rel="stylesheet" href="/ui/universe/universe.css">
+<link rel="stylesheet" href="/ui/universe/phone.css">
 </head>
-<body class="desk" data-name="{{universe}}">
+<body class="desk" data-name="{{universe}}" data-tab="desk">
 <header class="strip">
   <img class="mark" src="{{favicon}}" alt="" width="20" height="20"><h1 class="s-name">{{universe}}</h1><span class="exp">Experimental</span>
   <span class="s-front" id="s-front"></span>
@@ -28,6 +29,8 @@
   <button type="button" class="s-btn" id="focus" aria-pressed="false" title="Focus: the widgets go away"><span data-icon="moon"></span><span class="lbl">Focus</span></button>
   <button type="button" class="s-btn" id="back"><span data-icon="arrow-left"></span>Switch to Classic</button>
   <time id="s-time"></time>
+  <button type="button" class="s-btn ph-only" data-apps hidden><span class="n-apps"></span></button>
+  <button type="button" class="s-btn ph-only" data-more="desk" aria-label="More"><span data-icon="plus"></span></button>
 </header>
 <main class="area" id="area">
   <canvas class="wall" id="wall" aria-hidden="true"></canvas>
@@ -42,6 +45,7 @@
       <header class="cmp-top" id="drag">
         <img class="mark" src="{{favicon}}" alt="" width="20" height="20"><h2>Kriya</h2><span class="in" id="crew" hidden></span><span class="sp"></span>
         <button type="button" class="icon-btn" id="b-small" aria-label="Shrink Kriya’s window to a button" title="Shrink to a button (Ctrl+Alt+K)"><span data-icon="minimize-2"></span></button>
+        <button type="button" class="icon-btn ph-only" data-more="kriya" aria-label="More"><span data-icon="ellipsis"></span></button>
       </header>
       <div id="cmp-body">
         <div class="ear">
@@ -75,8 +79,12 @@
       </div>
     </section>
   </div>
+  <div id="kriya" hidden></div>
+  <div id="conv" hidden></div>
 </main>
 <nav class="dock" aria-label="Apps"><ul id="dock"></ul></nav>
+<div id="ph-strip" hidden></div>
+<nav id="tabs" aria-label="Kriya and the desktop"><button type="button" data-tab-to="kriya"><img src="{{favicon}}" alt="" width="24" height="24">Kriya</button><button type="button" id="talk"></button><button type="button" data-tab-to="desk"><span data-icon="layout-grid"></span>Desktop<span id="t-dot" hidden></span><span class="sr" id="t-new"></span></button></nav>
 <div class="gone" id="gone" role="alertdialog" aria-labelledby="gone-h" hidden><div><h2 id="gone-h">{{universe}} is open in another window</h2><p>It works in one window at a time.</p><button type="button" class="btn go" id="gone-here">Use it here</button></div></div>
 <dialog class="ask-leave" id="leaving" aria-labelledby="leave-h"><h2 id="leave-h">Kriya is still working</h2><p>If you go back now, the work stops. Finished steps stay.</p><div class="acts"><button type="button" class="btn go" id="leave-stay" autofocus>Stay here</button><button type="button" class="btn" id="leave-go">Stop and go back</button></div></dialog>
 <div class="sr" id="say" role="status"></div>

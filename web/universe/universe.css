@@ -33,7 +33,7 @@
 .strip time { flex: none; padding: 0 4px 0 8px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; }
 
 /* the desktop: what the bar and the bar of apps leave */
-.area { position: relative; min-width: 0; min-height: 0; overflow: clip; }
+.area { position: relative; min-width: 0; margin: 0 var(--kriya-right, 0px) 0 var(--kriya-left, 0px); min-height: 0; overflow: clip; }
 .wall { position: absolute; inset: 0; width: 100%; height: 100%; }
 .home, #icons, #widgets, .wins { position: absolute; inset: 0; }
 #icons, #widgets, .wins { bottom: var(--dock); pointer-events: none; }
@@ -120,7 +120,7 @@
 .win .msg { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
 
 /* the bar of apps */
-.dock { position: absolute; z-index: 950; left: 50%; bottom: 10px; translate: -50% 0; max-width: calc(100% - 12px); padding: 8px 10px 9px; border: 1px solid var(--rim); border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--drop); }
+.dock { position: absolute; z-index: 950; left: calc(50% + var(--kriya-left, 0px) / 2 - var(--kriya-right, 0px) / 2); bottom: 10px; translate: -50% 0; max-width: calc(100% - 12px); padding: 8px 10px 9px; border: 1px solid var(--rim); border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--drop); }
 .dock ul { display: flex; align-items: flex-end; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .dock li.gap { align-self: center; width: 1px; height: 38px; margin: 0 3px; background: var(--hair); }
 .dock button { position: relative; display: block; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 13px; background: none; }
@@ -302,17 +302,6 @@
 @media (max-width: 1050px) { .strip .exp { display: none; } }
 @media (max-width: 760px) {
   .busy-tag { display: none !important; }
-  .strip :is(.s-name, .s-front, time, .lbl) { display: none; }
-  .strip .s-btn { padding: 0 8px; }
-  .strip { gap: 2px; padding: 0 4px; }
-  #undo { max-width: 40vw; }
-  .cmp-in.cmp-page { left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(var(--dock) + 2px); width: auto; max-width: none; }
-  .cmp-in .cmp { max-height: 55dvh; }
-  .cmp-in.cmp-page.is-small { left: auto !important; width: 52px; bottom: calc(var(--dock) + 10px); }
-  .cmp-in.is-small .mini .stop { right: 64px; left: auto; }
-  .empty { max-width: calc(100% - 48px); }
-  .dock ul { gap: 4px; }
-  .dock li.gap { margin: 0; }
   .tabbar .find { width: 110px; }
 }
 @media (forced-colors: active) { .dock button.open::after { background: CanvasText; } }

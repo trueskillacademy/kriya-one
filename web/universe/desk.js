@@ -10,7 +10,7 @@ import { panelFetch } from '../panelauth.js';
 import { glyph } from './icons.js';
 
 const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state'];
-export const PHONE = '(max-width: 760px)';
+export const PHONE = '(max-width: 760px), (max-width: 950px) and (max-height: 480px)';
 
 /** page: { apps(), open(id, o), close(id), desktop(on), front(), say(text), bottom } · host: where menus and notes go. */
 export function makeDesk(page, host = document.body) {

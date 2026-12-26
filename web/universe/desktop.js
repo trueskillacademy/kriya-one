@@ -106,6 +106,8 @@ export function makeDesktop(desk, el, page) {
     const all = [...el.icons.children, ...[...drawn.values()].map((k) => k.el)];
     if (desk.phone) {
       for (const e of all) e.removeAttribute('style'), (e.hidden = false); // the phone's home screen is phone.css
+      const small = [...drawn.values()].map((k) => k.el).filter((e) => e.classList.contains('s')); // two small ones stand above the icons
+      for (const k of drawn.values()) k.el.classList.toggle('up', small.length > 1 && small.indexOf(k.el) >= 0 && small.indexOf(k.el) < 2);
       return;
     }
     const [w, h] = [el.icons.clientWidth, el.icons.clientHeight];
@@ -203,9 +205,10 @@ export function makeDesktop(desk, el, page) {
     ...(parts.newapp ? [{ label: 'Add New App', icon: 'plus', run: () => void newApp() }] : []),
     { label: 'Add widget', icon: 'layout-grid', run: addWidget },
     { label: 'Change wallpaper', icon: 'image', run: pickWall },
-    { label: 'Clean up', icon: 'tidy', run: cleanUp },
+    ...(desk.phone ? [] : [{ label: 'Clean up', icon: 'tidy', run: cleanUp }]),
     null,
     { label: kept.quiet ? 'End Focus' : 'Focus: hide the widgets', icon: 'moon', run: () => focus() },
+    ...(desk.phone ? page.more() : []),
   ];
   const newApp = async () => (await import('./newapp/newapp.js')).openNewApp(desk);
   function menuFor(target, x, y) {
@@ -224,6 +227,7 @@ export function makeDesktop(desk, el, page) {
   el.stage.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.win, input, textarea')) return;
     e.preventDefault();
+    if (desk.phone && e.pointerType !== 'mouse') return; // a finger's long press is phone.js
     const r = e.target.getBoundingClientRect(); // from the keyboard there is no place of its own
     menuFor(e.target, e.clientX || r.left + 20, e.clientY || r.top + 20);
   });

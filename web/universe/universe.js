@@ -15,6 +15,7 @@ import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
 import { makeDesk } from './desk.js';
 import { makeDesktop } from './desktop.js';
+import { makePhone } from './phone.js';
 import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
 import { clockText, dayText } from './widgets.js';
 import { DOCK, elsewhere, follows, needs, nextApp, resultKey, small as smallView, standAt, undoView, view } from './universelib.js';
@@ -158,8 +159,8 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top">${iconHtml(app.icon)}<b class="win-name"></b><span class="busy-tag">Kriya is working here</span><span class="sp"></span><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
-  el.querySelector('[data-win="aside"]').onclick = () => showDesktop(true);
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b><span class="busy-tag">Kriya is working here</span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  for (const k of ['aside', 'home']) el.querySelector(`[data-win="${k}"]`).onclick = () => showDesktop(true);
   const shut = el.querySelector('[data-win="close"]');
   shut.setAttribute('aria-label', `Close ${app.name}`);
   shut.onclick = () => void closeWin(id);
@@ -331,7 +332,7 @@ function swap(from, id, first, still) {
   if (old) old.classList.remove('off');
   let a;
   if (first || !old) {
-    const b = dockBtn(id).getBoundingClientRect();
+    const b = ((desk.phone && $('icons').querySelector(`[data-id="${id}"]`)) || dockBtn(id)).getBoundingClientRect();
     const r = $('area').getBoundingClientRect();
     e.style.zIndex = 2;
     a = e.animate([{ transform: `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
@@ -349,7 +350,7 @@ function setFront(id, first, still) {
   const from = front;
   if (from === id) return;
   front = L.front = id;
-  if (id) recent = [id, ...recent.filter((x) => x !== id)];
+  if (id) (recent = [id, ...recent.filter((x) => x !== id)]), phone.mark();
   place();
   drawDock(); // first, so that the icon the app grows from is there
   swap(from, id, first, still);
@@ -380,6 +381,7 @@ async function openAt(id, path, tab) {
   const w = win(id);
   const fresh = !w.panel;
   if (fresh) w.first = { path, tab }; // a panel that is only now being made starts there
+  phone.go('desk');
   show(id, app.kind === 'panel' && !Object.hasOwn(PANELS, id) ? null : tab);
   try {
     await w.ready;
@@ -511,10 +513,18 @@ function drawDock() {
     b.setAttribute('aria-label', `${L.nameOf(id)}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
   }
   $('area').classList.toggle('apps', !!front);
-  $('home').inert = !!front;
+  guard();
+  phone.draw();
   const title = (w) => (w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
   for (const w of wins.values()) text(w.el.querySelector('.win-name'), title(w));
   text($('s-front'), front ? title(wins.get(front)) : 'Desktop');
+}
+/** What isn't seen isn't reached by the keyboard or a screen reader either. */
+function guard() {
+  const onDesk = phone.onDesk;
+  $('home').inert = !!front || !onDesk;
+  $('wins').inert = $('dock').inert = !onDesk;
+  $('float').inert = $('conv').inert = desk.phone && onDesk;
 }
 let busyKey = '';
 function drawApps() {
@@ -530,8 +540,19 @@ async function setUpDesktop() {
   const st = await desk.api('/api/os/desk/state');
   if (st.parts.tool) for (const t of st.tools) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, icon: toolIcon(t.slug, t.name), kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
   drawDock();
+  if (st.parts.kriya) await brain();
   await desktop.begin(st);
   $('focus').setAttribute('aria-pressed', String(desktop.quiet));
+}
+
+/** Kriya's window of the OS view, once its file is there, takes the place of the one in this page. */
+async function brain() {
+  const m = await import('./kriya/window.js');
+  ear.set('closing', true); // one listener: theirs
+  $('float').hidden = true;
+  $('kriya').hidden = $('conv').hidden = false;
+  m.mountKriya($('kriya'), desk);
+  phone.brain(m);
 }
 
 // ---------------------------------------------------------------- the start step (as Companion's)
@@ -596,7 +617,7 @@ async function begin() {
   L.step = 'session';
   ear.set('start', false);
   paint();
-  if (document.activeElement === document.body) $('ask-in').focus();
+  if (document.activeElement === document.body && !desk.phone) $('ask-in').focus(); // on a phone the keyboard would jump up
 }
 async function again() {
   ear.set('start', true);
@@ -758,7 +779,7 @@ function drawRows(list) {
       n.textContent = x.name;
       const t = document.createElement('span');
       d.append(n, t);
-      const b = small('Show me', `Show me ${x.name}`, () => (show(x.app, null, { focus: false }), $('ask-in').focus()));
+      const b = small('Show me', `Show me ${x.name}`, () => (phone.go('desk'), show(x.app, null, { focus: false }), $('ask-in').focus()));
       li.append(i, d, b);
       rows.set(x.app, (r = { li, i, t, b }));
     }
@@ -849,8 +870,22 @@ function paint() {
     askAt = performance.now();
   }
   drawSmall(v);
+  drawPhone(w);
   tell(v);
   place();
+}
+/** The talk button, and the line above the tabs: only a question, work under way or a note stands there. */
+function drawPhone(w) {
+  if (!desk.phone) return;
+  const live = L.step === 'session';
+  phone.talk(L.muted, live);
+  const kriya = (label) => [label, () => phone.go('kriya')];
+  if (S?.phase === 'asking') phone.strip({ title: 'Kriya asks', text: w?.title, act: kriya('Answer') });
+  else if (w?.stop) phone.strip({ title: 'Working', text: w.title, act: ['Stop', () => void stopWork()] });
+  else if (L.step === 'start') phone.strip({ title: 'Kriya', text: 'Ready when you are.', act: kriya('Start') });
+  else if (L.step === 'failed') phone.strip({ title: 'Kriya', text: 'Did not start.', act: kriya('See why') });
+  else if (L.note) phone.strip({ title: 'Kriya', text: L.note });
+  else phone.strip(null);
 }
 /** The keyboard comes to Kriya: to what is asked, else to the line to type in; small, to its button. */
 function refocus() {
@@ -866,6 +901,7 @@ function kriyaKey() {
 }
 
 $('away-go').onclick = () => {
+  phone.go('desk');
   show(S.job.sent.at(-1).app, null, { focus: false });
   $('ask-in').focus();
 };
@@ -913,7 +949,7 @@ function shrink(on) {
 /** Small or open. Only a question that waits opens it by itself; answered, it is small again. */
 function drawSmall(v) {
   const need = needs(S, L);
-  const on = kept.small && !(need && need !== waved);
+  const on = kept.small && !desk.phone && !(need && need !== waved);
   if (on !== isSmall) {
     const had = float.contains(document.activeElement);
     isSmall = on;
@@ -942,7 +978,15 @@ const cellOf = (d) => (d && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(d[
 /** Put it where it belongs: where the person wants it, inside the desk, beside the cell they are in. */
 function place() {
   const a = $('area');
-  if (dragging || !a.clientWidth || isSmall === null) return;
+  if (dragging || !a.clientWidth || isSmall === null || float.hidden) return;
+  if (desk.phone) { // a tab of its own: it covers nothing
+    float.removeAttribute('style');
+    if (!room.over) return;
+    room = { ...room, over: null };
+    D.setRoom({ over: null });
+    for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+    return;
+  }
   const size = { w: float.offsetWidth, h: float.offsetHeight };
   // An app tells its cell from its own top left; the window it is in stands inside the desk.
   const body = front ? wins.get(front)?.body : null;
@@ -965,7 +1009,7 @@ new ResizeObserver(place).observe(float);
 /** Drag by the title, or the small button itself; a press that did not move is a click. */
 function draggable(t, moved) {
   t.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (e.target.closest('button') && e.target.closest('button') !== t) || innerWidth <= 760) return;
+    if (e.button !== 0 || (e.target.closest('button') && e.target.closest('button') !== t) || desk.phone) return;
     const a = $('area');
     const r = float.getBoundingClientRect();
     const dx = e.clientX - r.left;
@@ -1007,7 +1051,23 @@ $('b-open').onclick = (e) => {
   shrink(false);
   refocus();
 };
-const desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons'), widgets: $('widgets') }, { classic: () => back(), kriyaHome: () => !isSmall && atHome(kept.open) });
+const desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons'), widgets: $('widgets') }, { classic: () => back(), kriyaHome: () => (float.hidden ? desk.kriya.form === 'float' : !isSmall && atHome(kept.open)), more: () => phoneItems() });
+/** What the top line has on a wide screen. */
+const phoneItems = () => [
+  { label: TSKit.isDark() ? 'Light look' : 'Dark look', icon: TSKit.isDark() ? 'sun' : 'moon', run: () => TSKit.setMode(TSKit.isDark() ? 'light' : 'dark') },
+  ...(apps.has('settings') ? [{ label: 'Settings', icon: 'settings', run: () => void openAt('settings') }] : []),
+  { label: 'Switch to Classic', icon: 'arrow-left', run: () => void back() },
+];
+const phone = makePhone(desk, {
+  tab: was.tab,
+  keep: (tab) => remember({ tab }),
+  changed: () => (guard(), paint()),
+  items: (where) => (where === 'desk' ? desktop.deskItems() : phoneItems()),
+  longPress: (target, x, y) => desktop.menuFor(target, x, y),
+  talk: () => (L.step === 'session' ? $('b-mute').click() : phone.go('kriya')),
+  show: (id) => (phone.go('desk'), show(id)),
+  openApps: () => open().map((id) => ({ id, name: L.nameOf(id), icon: apps.get(id).icon, file: wins.get(id).file, front: front === id })),
+});
 $('focus').onclick = () => {
   desktop.focus();
   $('focus').setAttribute('aria-pressed', String(desktop.quiet));

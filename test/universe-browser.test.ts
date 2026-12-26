@@ -249,14 +249,18 @@ describe('Kriya Universe’s page', () => {
 
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
     await p.setViewportSize({ width: 390, height: 780 });
+    await p.click('#tabs [data-tab-to="kriya"]'); // Kriya and the desktop are two tabs there
     await started();
+    const fits = async (s: string) => {
+      const b = (await p.locator(s).boundingBox())!;
+      assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
+    };
+    for (const s of ['#ask-in', '#b-mute', '[data-more="kriya"]', '#talk']) await fits(s);
+    await p.click('#tabs [data-tab-to="desk"]');
     await p.click('.dock [data-id="test"]');
     await inside('test').locator('button').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    for (const s of ['#back', '#ask-in', '.dock [data-id="desk"]', '#b-mute']) {
-      const b = (await p.locator(s).boundingBox())!;
-      assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
-    }
+    for (const s of ['#win-test [data-win="home"]', '#win-test [data-win="close"]', '#talk']) await fits(s);
     assert.deepEqual(errors, []);
   });
 });
