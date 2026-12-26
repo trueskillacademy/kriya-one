@@ -53,8 +53,12 @@ test('a Kriya desktop app, made by a real Kriya One with a stand-in engine', { s
     await p.locator('.d-ico[title="Packing list"][data-state="ready"]').waitFor();
     assert.equal(await icon.count(), 1);
     if (process.env.NEWAPP_SHOTS) await p.screenshot({ path: path.join(process.env.NEWAPP_SHOTS, 'finished-icon.png') });
+    // The picture the person picked (a tick on green, the first choice), on the desktop and in the window.
+    const picked = await p.evaluate(async () => (await import('/ui/universe/icons.js' as any)).iconSrc('new:check:leaf'));
+    assert.equal(await icon.locator('img').getAttribute('src'), picked);
     await icon.click();
     await win.waitFor();
+    assert.equal(await win.locator('header img').first().getAttribute('src'), picked);
     console.log(`from the click to the opened app: ${Date.now() - clicked} ms`);
     const f = win.frameLocator('iframe:not([hidden])');
     await f.getByLabel('Item').fill('Blue mug');

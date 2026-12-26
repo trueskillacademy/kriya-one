@@ -80,7 +80,7 @@ function draw(desk) {
   for (const a of s.data.apps) {
     there.add(a.id);
     const was = s.seen.get(a.id);
-    const icon = { id: iconId(a.id), name: a.name, icon: appIcon(a.glyph, a.colour), kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : ''), tool: a.tool };
+    const icon = { id: iconId(a.id), name: a.name, icon: `new:${a.glyph}:${a.colour}`, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : ''), tool: a.tool };
     if (!was) desk.addIcon(icon);
     else if (was.state !== a.state || was.fill !== a.fill || was.step !== a.step) desk.updateIcon(icon.id, icon);
     if (was && was.state !== a.state) turned(desk, a);
