@@ -31,7 +31,7 @@ const M = {
 };
 function connect() {
   const t = panelQuery();
-  sock = new WebSocket(`ws://${location.host}/api/universe/ws?page=${crypto.randomUUID()}${t ? `&${t}` : ''}`);
+  sock = new WebSocket(`ws://${location.host}/api/universe/ws?take=1&page=${crypto.randomUUID()}${t ? `&${t}` : ''}`);
   sock.onopen = view;
   sock.onclose = () => setTimeout(connect, 300);
   sock.onmessage = async (e) => {

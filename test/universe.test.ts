@@ -75,12 +75,13 @@ class Page {
   handler: ((m: any) => any) | null = null;
   moved = false;
   closed = 0;
-  async connect(id = `page-${++n}-xxxxxx`) {
-    this.ws = new WebSocket(`${BASE.replace('http', 'ws')}/api/universe/ws?page=${id}`);
+  /** how: a page the person just opened takes the desk; '' connects again by itself. */
+  async connect(id = `page-${++n}-xxxxxx`, how = '&take=1') {
+    this.ws = new WebSocket(`${BASE.replace('http', 'ws')}/api/universe/ws?page=${id}${how}`);
     this.ws.onmessage = (e) => void this.on(JSON.parse(String(e.data)));
     this.ws.onclose = (e) => (this.closed = e.code);
     await new Promise((r, j) => ((this.ws.onopen = r), (this.ws.onerror = j)));
-    await until(() => this.state);
+    await until(() => this.state || this.moved);
     return this;
   }
   view(front: string | null = this.open.at(-1) ?? null) {
@@ -440,6 +441,30 @@ test('opened in another window: the older page is told and let go', async () => 
   const q = await desk();
   await until(() => p.moved && p.closed === 4409);
   assert.equal(q.moved, false);
+});
+
+test('a window that wakes up never takes the desk back by itself; only opening one or "Use it here" does', async () => {
+  const phone = await new Page().connect('page-phone-xxxx', '&take=1&tab=tab-phone');
+  phone.ws.close(); // asleep: it never hears that another window took the desk
+  await until(() => phone.closed);
+  const laptop = await new Page().connect('page-laptop-xxx', '&take=1&tab=tab-laptop');
+  const woke = await new Page().connect('page-phone-xxxx', '&tab=tab-phone');
+  await until(() => woke.closed === 4409);
+  assert.deepEqual([woke.moved, laptop.moved, laptop.closed], [true, false, 0]);
+  const again = await new Page().connect('page-phone-again', '&tab=tab-phone'); // the browser loaded its tab again
+  await until(() => again.closed === 4409);
+  // The laptop's own connection breaks: still its desk, for the page itself and for the same tab loaded again.
+  laptop.ws.close();
+  await until(() => laptop.closed);
+  const other = await new Page().connect('page-phone-xxxx', '&tab=tab-phone');
+  await until(() => other.closed === 4409);
+  const back = await new Page().connect('page-laptop-xxx', '&tab=tab-laptop');
+  assert.equal(back.moved, false);
+  const loaded = await new Page().connect('page-laptop-two', '&tab=tab-laptop');
+  assert.equal(loaded.moved, false);
+  const pressed = await new Page().connect('page-phone-three', '&tab=tab-phone&take=1');
+  await until(() => loaded.moved);
+  assert.equal(pressed.moved, false);
 });
 
 test('an answer is put into the contract’s shape', () => {

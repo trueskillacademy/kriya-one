@@ -58,8 +58,8 @@ describe('The OS view, all parts together', () => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 60))) if (await Promise.resolve(f()).catch(() => false)) return;
     assert.fail(`never: ${what}`);
   };
-  const open = async (viewport: { width: number; height: number }) => {
-    const ctx: BrowserContext = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+  const open = async (viewport: { width: number; height: number }, reducedMotion: 'reduce' | 'no-preference' = 'reduce') => {
+    const ctx: BrowserContext = await browser.newContext({ viewport, reducedMotion });
     ctx.setDefaultTimeout(9000);
     // Two calls of Kriya's that this desk's stand-in server has not.
     await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'none', asr: false, tts: false } }));
@@ -211,6 +211,67 @@ describe('The OS view, all parts together', () => {
     const no = (x: string) => /\b409\b.*\/api\/universe\/files\/write\?app=sheet/.test(x);
     assert.ok(bad.some(no));
     bad.splice(0, bad.length, ...bad.filter((x) => !no(x)));
+  });
+
+  // Kriya's small window stands over the right side: what lies there makes room. Files did not when it came back to the front
+  // with nothing else changed: "Open in Sheets" lay under her window.
+  for (const size of [WIDE, PHONE]) {
+    test(`${size.width}x${size.height}: Files again after a request: the preview's buttons are free, a double click opens the file`, { timeout: 60_000 }, async () => {
+      await fresh();
+      const p = await open(size, 'no-preference'); // as most people have it: the windows fly in
+      await fromFiles(p, 'Made in the OS view', 'sales.csv', 'sheet');
+      d.play(async () => 'These are sales by region, for October and November, from the North and the South.');
+      await tell(p, 'What is this?');
+      await kriya(p).getByText('These are sales by region').first().waitFor();
+      await home(p);
+      await p.click('.dock [data-id="files"]');
+      const it = p.locator('#win-files .f-it[data-name="talk.pptx"]');
+      if (isPhone(p)) await p.locator('#win-files button[aria-label="Back to the folder"]').or(p.locator('#win-files button', { hasText: 'Back to the folder' })).first().click(); // as it was left: the preview
+      await it.click();
+      for (const name of [/^Open in Presentation/, /Download/]) {
+        const b = p.locator('#win-files .f-prev').getByRole('button', { name }).or(p.locator('#win-files .f-prev').getByRole('link', { name })).first();
+        await b.click({ trial: true }); // fails when anything lies over it
+      }
+      if (!isPhone(p)) await it.dblclick();
+      else await p.locator('#win-files').getByRole('button', { name: /^Open in / }).click();
+      await p.locator('#win-presentation header', { hasText: 'talk.pptx' }).waitFor();
+      await p.context().close();
+    });
+  }
+
+  test('a phone that wakes up leaves the desk to the window that has it; only "Use it here" moves it', { timeout: 60_000 }, async () => {
+    await fresh();
+    const phone = await open(PHONE);
+    let asleep = false;
+    let wake = () => {};
+    await phone.routeWebSocket('**/api/universe/ws**', (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((m) => void (asleep || ws.send(m)));
+      server.onClose((code, reason) => void (asleep || ws.close({ code, reason })));
+      ws.onMessage((m) => void (asleep || server.send(m)));
+      wake = () => ((asleep = false), void ws.close({ code: 1001, reason: 'woke up' }));
+    });
+    const gone = (p: Page) => p.locator('#gone').isVisible();
+    await phone.reload(); // the same tab: it keeps the desk
+    await phone.waitForSelector('.d-ico[data-id="files"]');
+    await until(() => d.universe._test.bridge.open, 'the phone is connected');
+    assert.equal(await gone(phone), false);
+    asleep = true;
+    const laptop = await open(WIDE);
+    await laptop.waitForTimeout(400);
+    assert.deepEqual([await gone(phone), await gone(laptop)], [false, false], 'the phone has not heard of it');
+    wake();
+    await until(() => gone(phone), 'the phone says where the OS view is');
+    await phone.reload(); // as a browser does with a tab it had put away
+    await until(() => gone(phone), 'and says it again');
+    await laptop.waitForTimeout(1500);
+    assert.equal(await gone(laptop), false, 'nobody pressed anything: the laptop keeps it');
+    await phone.click('#gone-here');
+    await until(() => gone(laptop), 'a press moves it');
+    await phone.waitForSelector('.d-ico[data-id="files"]');
+    assert.equal(await gone(phone), false);
+    await phone.context().close();
+    await laptop.context().close();
   });
 
   test('Stop: what was finished stays, nothing half done; the person can’t type into the three apps', async () => {

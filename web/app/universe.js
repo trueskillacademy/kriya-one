@@ -26,7 +26,16 @@ export async function universeSetting(want = S.config?.universe ?? null) {
   const first = !opened;
   opened = true;
   if (first && want?.view === 'os' && S.viewer?.role !== 'shared' && location.pathname === '/' && !location.hash && !location.search) {
-    if (!desk) return void location.replace('/universe');
+    if (!desk) {
+      // The browser loaded this tab again by itself (or it was F5): the OS view then takes nothing from another window
+      // (web/universe/universe.js, `takes`).
+      if (document.wasDiscarded || ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)) {
+        try {
+          sessionStorage.setItem('kriya-universe', JSON.stringify({ ...JSON.parse(sessionStorage.getItem('kriya-universe') ?? '{}'), byItself: true }));
+        } catch {}
+      }
+      return void location.replace('/universe');
+    }
     setTimeout(go); // after the shell was told below that it is on
   }
   want &&= { name: want.name };

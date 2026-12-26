@@ -46,6 +46,14 @@ let desktop = null; // desktop.js and phone.js, made once the `desk` object is t
 let phone = null;
 let kWin = null; // Kriya's window
 
+// Who has the desk: one window at a time (server/universebridge.ts). This page takes it from another one only when the person
+// opened it or pressed "Use it here": not when the browser loads the tab again by itself (the entry in its history has our
+// mark then), nor when it connects again after a sleep. `tab` stays the same over a reload, so a reload keeps the desk.
+let takes = history.state?.desk !== true && !was.byItself ? true : was.here === true;
+if (!was.win || (takes && !was.here)) remember({ win: crypto.randomUUID() });
+remember({ here: null, byItself: null });
+history.replaceState({ ...history.state, desk: true }, '');
+
 // ---------------------------------------------------------------- the server
 
 async function api(path, body) {
@@ -73,9 +81,10 @@ let tries = 0;
 const tellServer = (m) => sock?.readyState === 1 && sock.send(JSON.stringify(m));
 function connect() {
   const q = panelQuery();
-  sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/universe/ws?page=${PAGE}${q ? `&${q}` : ''}`);
+  sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/universe/ws?page=${PAGE}&tab=${was.win}${takes ? '&take=1' : ''}${q ? `&${q}` : ''}`);
   sock.onopen = () => {
     tries = 0;
+    takes = false; // from now on it only connects again
     tellView(true);
   };
   sock.onmessage = (e) => {
@@ -106,7 +115,7 @@ function moved() {
   $('gone').hidden = false;
   $('gone-here').focus();
 }
-$('gone-here').onclick = () => location.reload();
+$('gone-here').onclick = () => (remember({ here: true }), location.reload());
 
 // ---------------------------------------------------------------- the apps: each in a frame of its own
 
@@ -558,17 +567,23 @@ function setTools({ tools: now }) {
   D.news();
 }
 const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
+/** Where a window's body stands once it is there: its own rectangle is another one while the window flies in. */
+function restAt(w) {
+  const at = w?.el.offsetParent?.getBoundingClientRect();
+  return at && { left: at.left + w.el.offsetLeft + w.body.offsetLeft, top: at.top + w.el.offsetTop + w.body.offsetTop, width: w.body.offsetWidth };
+}
 /** The desktop's own state, and Kriya's window with it. */
 async function setUpDesktop() {
   const st = first ?? (await desk.api('/api/os/desk/state'));
   setTools(st);
   $('kriya').hidden = $('conv').hidden = false;
   kWin = mountKriya($('kriya'), desk);
+  if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
   // What it covers of an app, told to the app in the app's own px. `--room`: the width at the right that pages, slides and
   // lists keep free of the small window, when it stands there (frame.js sets the same for an app in a frame).
   const over = (r) => {
-    const b = front && wins.get(front)?.body.getBoundingClientRect();
+    const b = front && restAt(wins.get(front));
     room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
     const beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
     for (const w of wins.values()) w.body.style.setProperty('--room', `${beside}px`);
