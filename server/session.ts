@@ -703,6 +703,8 @@ export class Session {
         store.flush();
         sent = true;
         await pasteAndSubmit(this.tmuxName, prompt);
+        // Stopped while the prompt was on its way in: that Escape came too early for it.
+        if (this.cancelled) await sendKeys(this.tmuxName, 'Escape').catch(() => {});
         this.open = !this.cancelled;
         const enterAgain = async () => {
           await sleep(1500);

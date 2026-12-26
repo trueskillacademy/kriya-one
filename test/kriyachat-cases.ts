@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { kriyaOne } from './universe-one.ts';
 
@@ -11,7 +11,8 @@ import { kriyaOne } from './universe-one.ts';
 
 const SHOTS = process.env.CHAT_SHOTS;
 
-for (const phone of [true, false]) {
+/** phone: on a phone, else on a computer. Two files, so that they run side by side (kriyachat-phone-browser, kriyachat-desk-browser). */
+export function chatCases(phone: boolean) {
   describe(`Kriya’s chat in the OS view, ${phone ? 'on a phone' : 'on a computer'}`, () => {
     let k: Awaited<ReturnType<typeof kriyaOne>>;
     let p: Page;
@@ -25,7 +26,7 @@ for (const phone of [true, false]) {
       if (!phone) await p.click('button[data-form="right"]');
       await p.waitForFunction((a) => !document.querySelector<HTMLElement>(`${a} #one-engine`)?.hidden, at);
     };
-    const idle = () => $('.k-ask .stop').waitFor({ state: 'hidden', timeout: 20_000 });
+    const idle = () => $('.k-ask .stop').waitFor({ state: 'hidden', timeout: 10_000 });
     const state = async () => (await (await k.ctx.request.get(`${k.base}/api/state`)).json()) as any;
     const shot = async (name: string) => {
       if (!SHOTS) return;
@@ -44,6 +45,16 @@ for (const phone of [true, false]) {
       await open();
     });
     after(async () => void (await k?.close()));
+    afterEach(async (t: any) => {
+      if (!process.env.CHAT_TRACE) return;
+      const s = await state();
+      console.log('TRACE', t.name.slice(0, 30), s.master.status, s.master.op, JSON.stringify(s.chat.slice(-6).map((m: any) => [m.role, m.text.slice(0, 40)])));
+    });
+    // Each case begins with the chat in front, whatever the one before left.
+    beforeEach(async () => {
+      await p.keyboard.press('Escape');
+      if (phone && !(await $('textarea').isVisible())) await p.click('[data-tab-to="kriya"]');
+    });
 
     test('one slim row and one thin line above the conversation; no suggestions', async () => {
       const top = await $('.k-log').evaluate((l, a) => l.getBoundingClientRect().top - document.querySelector(a)!.getBoundingClientRect().top, at);
@@ -58,7 +69,7 @@ for (const phone of [true, false]) {
 
     test('small text on a phone, 16 px where one types, 44 px for a finger', { skip: !phone }, async () => {
       await say('think 0 about size');
-      await $('.k-kri').waitFor({ timeout: 20_000 });
+      await $('.k-kri').waitFor({ timeout: 10_000 });
       const px = (s: string) => $(s).evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
       assert.deepEqual([await px('.k-kri'), await px('.k-you'), await px('textarea')], [14, 14, 16]);
       for (const s of ['.k-clip', '.k-send', '[data-tool="compact"]', '[data-tool="clear"]', '.k-gear', '#one-engine']) {
@@ -93,7 +104,7 @@ for (const phone of [true, false]) {
       await p.waitForFunction((a) => /Sonnet/.test(document.querySelector(`${a} #one-engine`)!.textContent!), at);
       await $('#one-engine').click();
       await menu.locator('.one-menu-more').click();
-      await p.locator('#win-settings', { hasText: 'AI engines' }).waitFor();
+            await p.locator('#win-settings', { hasText: 'Its AI brain' }).locator('[data-setting="brain"]').waitFor({ timeout: 10_000 });
       assert.match(p.url(), /\/universe/, 'still in the OS view');
       await shot('03-engine-setting');
       await p.click(phone ? '#win-settings [data-win="home"]' : '#win-settings [data-win="close"]');
@@ -131,12 +142,22 @@ for (const phone of [true, false]) {
       await $('.k-ask .stop').click();
       await idle();
       await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).master.status === 'idle');
+      // Straight away again, and pressed twice.
+      await classic.fill('#input', 'think 31 at once');
+      await classic.press('#input', 'Enter');
+      await $('.k-ask .stop').waitFor({ timeout: 6000 });
+      await $('.k-ask .stop').click();
+      await $('.k-ask .stop').click({ timeout: 300 }).catch(() => {}); // a second press does no harm
+      await idle();
+      await p.waitForTimeout(1600); // Kriya looks at its session every 1.5 s: it stays quiet
+      assert.equal((await state()).master.status, 'idle');
+      assert.ok(await $('.k-ask .stop').isHidden());
       await classic.close();
     });
 
     test('the steps: one line, live, that opens; kept with the answer, also after a reload', async () => {
       await say('steps please');
-      await $('.k-steps summary').waitFor({ timeout: 20_000 });
+      await $('.k-steps summary').waitFor({ timeout: 10_000 });
       await p.waitForFunction((a) => /^2 steps · /.test([...document.querySelectorAll(`${a} .k-steps summary`)].at(-1)!.textContent!), at, { timeout: 10_000 });
       await $('.k-steps summary').click(); // opened while it works: it stays open
       await p.waitForFunction((a) => /^3 steps · .*Record the release hold/.test([...document.querySelectorAll(`${a} .k-steps summary`)].at(-1)!.textContent!), at, { timeout: 10_000 });
@@ -144,7 +165,7 @@ for (const phone of [true, false]) {
       assert.equal(await p.locator(`${at} .k-steps li.fail`).count(), 1);
       await shot('12-steps-open');
       await $('.k-steps summary').click();
-      await p.locator(`${at} .k-kri`, { hasText: 'three beds' }).waitFor({ timeout: 20_000 });
+      await p.locator(`${at} .k-kri`, { hasText: 'three beds' }).waitFor({ timeout: 10_000 });
       await idle();
       await open();
       await p.locator(`${at} .k-steps summary`, { hasText: '3 steps' }).waitFor();
@@ -170,7 +191,7 @@ for (const phone of [true, false]) {
       await drop(`${at} .k-log`, 'drop', 'dropped.png');
       await p.waitForFunction((a) => document.querySelectorAll(`${a} .att-done`).length === 3, at);
       await say('look at these');
-      await p.locator(`${at} .k-kri`, { hasText: 'I have your file: ' }).waitFor({ timeout: 20_000 });
+      await p.locator(`${at} .k-kri`, { hasText: 'I have your file: ' }).waitFor({ timeout: 10_000 });
       const m = (await state()).chat.findLast((x: any) => x.role === 'user');
       assert.deepEqual(m.meta.attachments.map((a: any) => a.name), ['beds.txt', 'pasted.png', 'dropped.png']);
       assert.equal(fs.readFileSync(m.meta.attachments[0].path, 'utf8'), 'three beds');
@@ -208,7 +229,7 @@ for (const phone of [true, false]) {
       await p.waitForTimeout(150);
       assert.ok(await pill.isHidden(), 'nothing new yet');
       const top = () => $('.k-log').evaluate((l) => l.scrollTop);
-      await k.ctx.request.post(`${k.base}/api/chat`, { data: { text: 'think 0 from another place' }, headers: { 'x-upa-panel': await p.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="upa-panel"]')!.content) } });
+      await p.evaluate(async () => { const at = '/ui/app/api.js'; await (await import(at)).api('/api/chat', { text: 'think 0 from another place' }); });
       await pill.waitFor();
       assert.ok((await top()) < 5, 'what is read stays where it is');
       await shot('16-jump');

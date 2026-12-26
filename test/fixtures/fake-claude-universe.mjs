@@ -75,14 +75,13 @@ function tui() {
     const think = prompt.match(/\bthink (\d+)/)?.[1];
     if (think) return await sleep(think * 1000), 'I have thought about it.';
     if (/\bsteps\b/.test(prompt)) {
-      fs.rmSync(book, { force: true }); // this turn's steps only
       status();
       await step('Bash', { description: 'List the photos of the garden', command: 'ls' }, 1500);
       await step('Read', { file_path: '/shared/Garden plan.md' }, 1500, false);
       await step('Bash', { description: 'Record the release hold', command: 'date' }, 1500);
       return 'The plan has **three beds**. I noted the hold.';
     }
-    if (/Attached files:/.test(prompt)) return `I have your file: ${prompt.match(/Attached files:\n- (.*)/)[1].split('/').pop()}.`;
+    if (/Attached files:/.test(prompt)) return `I have your file: ${prompt.match(/Attached files:\s*- (.*)/)[1].split('/').pop()}.`;
     if (!tools.includes('app_do')) return 'Hello.';
     const act = async (app, label, commands, ms = 500) => (await sleep(ms), await call('app_do', { app, rev: 999, label, commands }));
     if (/quarter/i.test(prompt)) {
@@ -134,7 +133,7 @@ function tui() {
         if (!pasting && /\x1b(?!\[)/.test(buf)) {
           buf = '';
           ended++;
-          process.stdout.write('  ⎿ Interrupted by user\n\n');
+          process.stdout.write('\x1b[1A\x1b[2K  ⎿ Interrupted by user\n\n'); // the line that said Thinking goes, as in Claude Code
           box();
         }
         return;
@@ -146,6 +145,7 @@ function tui() {
       if (!text) continue;
       process.stdout.write('✢ Thinking… (1s)\n');
       const mine = ended;
+      fs.rmSync(book, { force: true }); // each turn's own steps only
       const reply = await turn(text).catch((e) => `error: ${e.message}`);
       if (mine !== ended) continue;
       process.stdout.write(`● ${reply}\n\n`);

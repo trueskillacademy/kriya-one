@@ -74,7 +74,7 @@ interface Turn {
   job: Job | null;
   /** It holds something else too (a Classic message, a worker's report): closing the OS view leaves it running. */
   shared: boolean;
-  stopped: boolean;
+  stopped: boolean; stoppedAt?: number;
   /** The engine is being asked to take a request into this turn. */
   joining?: boolean;
   /** Its beginning was not seen here: the server was restarted in the middle. */
@@ -681,13 +681,16 @@ async function halt(why: string, keepWaiting = false, all = false) {
   if (!keepWaiting) drop([...waiting]);
   const t = turn;
   const mine = !!t?.job && t.job === job && live();
+  // A second press while the turn is ending: another Escape would open Claude Code's own list of past messages.
+  const again = !!t?.stoppedAt && Date.now() - t.stoppedAt < 1500;
   if (t && (mine || all)) t.stopped = true;
+  if (t && all && !again) t.stoppedAt = Date.now();
   if (mine) forget([job!.id]);
   for (const [id, j] of workerJobs) if (j.state === 'running') delete f.given[id], workerJobs.delete(id);
   for (const j of on) finish(j, 'stopped', why);
   if (mine || all) {
     // Its words are only ours: the model needn't go on. Else it goes on with the rest, and is told. all: nothing goes on.
-    if (all ? deps.main.busy() : !t!.shared) void deps.main.interrupt().catch((e) => console.error(`${NAME}: Stop:`, e));
+    if (all ? (deps.main.busy() || t) && !again : !t!.shared) void deps.main.interrupt().catch((e) => console.error(`${NAME}: Stop:`, e));
     else if (!all && !t!.unseen) void deps.main.steer(`[${NAME}] The person pressed Stop: leave the request ${JSON.stringify(job!.name)}. Your other work goes on.`).catch(() => {});
   }
   await rolled;
@@ -698,7 +701,7 @@ async function halt(why: string, keepWaiting = false, all = false) {
  * message from Classic, a worker's report (Classic's Interrupt does the same).
  */
 export async function stop() {
-  const thinks = deps.main.busy();
+  const thinks = deps.main.busy() || !!turn;
   if (!working().length && !waiting.length && !question() && !thinks) return { stopped: false };
   await halt('Stopped', false, true);
   return { stopped: true };

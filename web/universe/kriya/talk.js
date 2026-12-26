@@ -72,11 +72,14 @@ function createTalk(desk) {
   }
 
   // ---- what the server says
+  let over = null; // the word about Kriya that was about work which is over by now
+  const master = () => (feed.master && feed.master === over ? { ...over, status: 'idle' } : feed.master);
   function take(s) {
     if (!s || typeof s.rev !== 'number' || (S && S.boot === s.boot && s.rev < S.rev)) return;
     if (s.ask?.id !== S?.ask?.id) (askAt = s.ask ? performance.now() : Infinity), s.ask && S && L.note && note('');
     // Its work here is over: what it told last about being busy was about that. The next word from it says more.
-    if (S?.phase === 'working' && s.phase !== 'working' && feed.master) (feed.busy = false), (feed.master = { ...feed.master, status: 'idle' });
+    // Only for a moment: it tells of a change only, so when it went straight on with something else, no word comes.
+    if (S?.phase === 'working' && s.phase !== 'working' && master()?.status === 'working') (over = feed.master), setTimeout(() => ((over = null), paint()), 1500);
     S = s;
     paint();
   }
@@ -354,10 +357,10 @@ function createTalk(desk) {
     get S() {
       return S;
     },
-    busy: () => isBusy(S, L, feed.master),
+    busy: () => isBusy(S, L, master()),
     staged: (o) => void (staged = o),
     setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
-    view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, feed.busy && !['working', 'asking'].includes(S?.phase)),
+    view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, master()?.status === 'working' && !['working', 'asking'].includes(S?.phase)),
     on: (f) => (painters.add(f), () => painters.delete(f)),
     close() {
       ways.cancel();

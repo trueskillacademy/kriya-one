@@ -17,7 +17,7 @@ export function createTools(desk, talk) {
   // ---- engine, model, effort: Classic's chip with its menu
   const [chip] = headerChips({
     call: panelFetch, cls: 'k-engine', touchPeek: false,
-    onSettings: () => desk.openApp('settings', { tab: 'assistant/engines' }),
+    onSettings: () => desk.openApp('settings', { tab: 'assistant/brain' }), // where the engine is chosen in the OS view's Settings
     chatModel: {
       master: () => feed.master, choices: () => feed.config?.modelChoices ?? [], api, toast, effortNow: true,
       load: async () => {

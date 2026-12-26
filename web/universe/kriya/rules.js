@@ -88,7 +88,7 @@ export const readsAloud = (m, s) => m?.role === 'assistant' && !m.meta?.progress
 /** A chat message as a row here: { id, who: 'you' | 'kriya' | 'line' | 'ask', … }, or null: not for this window. */
 export function row(m, state) {
   const meta = m.meta ?? {};
-  if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [] };
+  if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [], here: !!meta.universe };
   if (m.role === 'assistant') return /^\s*NO_REQUEST/i.test(m.text) ? null : { id: m.id, who: 'kriya', text: m.text, soft: !!meta.progress };
   if (m.role === 'activity') return meta.steps?.length ? { id: m.id, who: 'steps', meta: { steps: meta.steps } } : null;
   if (meta.kind === 'approval') {

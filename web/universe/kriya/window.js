@@ -133,7 +133,7 @@ function parts(desk, talk) {
     const all = rows(talk.feed.chat, talk.S);
     const list = short ? lastTwo(all) : all;
     const fresh = list.at(-1)?.id !== log.last;
-    const mine = fresh && list.at(-1)?.who === 'you';
+    const mine = fresh && !!list.at(-1)?.here; // said here: one goes along with it. From Classic or another device, one stays where one reads
     follow.update(() => patchLog(list));
     log.last = list.at(-1)?.id ?? '';
     if (mine) follow.toBottom();
