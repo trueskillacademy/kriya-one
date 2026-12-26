@@ -144,8 +144,12 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await started();
     await tell('Open the Test Table');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test');
+    // A new app's frame does not take a press in its first moment (Chromium gives it to the page around it): as slow as a person.
+    await p.waitForTimeout(250);
     await tell('open test notes');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
+    await inside('test2').locator('button').waitFor();
+    await p.waitForTimeout(250);
     await inside('test2').locator('button').click();
     await p.locator('#kriya .k-pt', { hasText: 'line 1' }).waitFor();
     await tell('mark this');
@@ -217,6 +221,9 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     const field = inside('test').locator('[name="text"]').first();
     await field.waitFor();
     const win = async () => (await p.locator('#kriya').boundingBox())!;
+    await p.click('#win-test [data-win="fill"]'); // an app that fills stays where it is: her window has to step aside
+    await p.waitForFunction(() => document.querySelector('#win-test [data-fills="true"]'));
+    await p.waitForTimeout(100);
     const a = (await field.boundingBox())!;
     const clear = (b: { x: number; y: number; width: number; height: number }) => a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height;
     // Its own place, by hand, is right on that line.
@@ -236,6 +243,13 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await p.click('.dock [data-id="test2"]');
     for (let i = 0; i < 60 && Math.abs((await win()).x - put.x) > 1; i++) await p.waitForTimeout(50);
     assert.ok(Math.abs((await win()).x - put.x) <= 1, 'back in its own place');
+    // At its own size the app stands beside her window, and the line in it is free as well.
+    await p.click('.dock [data-id="test"]');
+    await p.click('#win-test [data-win="fill"]');
+    await field.focus();
+    const apart = async () => { const [l, b] = [(await field.boundingBox())!, await win()]; return l.x + l.width <= b.x || l.x >= b.x + b.width || l.y + l.height <= b.y || l.y >= b.y + b.height; };
+    for (let i = 0; i < 60 && !(await apart()); i++) await p.waitForTimeout(50);
+    assert.ok(await apart(), `beside the line, at its own size: ${JSON.stringify([await field.boundingBox(), await win()])}`);
   });
 
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
