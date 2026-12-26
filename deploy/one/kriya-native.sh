@@ -1455,8 +1455,29 @@ sandbox_uninstall_offer() {
   fi
 }
 
+# The web browser tool's browser runs on its own, so it outlives Kriya (an update keeps the open pages). Uninstalling ends
+# it: only the one that this instance's own browserd.json names, and only while that process still is that browser.
+stop_tool_browser() {
+  _bj="$INSTDIR/agent/tool-data/web-browser/browserd/browserd.json"
+  [ -f "$_bj" ] || return 0
+  _bp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$_bj" | head -n 1)
+  [ -n "$_bp" ] || return 0
+  case "$(ps -ww -o args= -p "$_bp" 2>/dev/null)" in
+    *browserd.mjs*"$INSTDIR/agent/"*) ;;
+    *) return 0 ;;
+  esac
+  kill "$_bp" 2>/dev/null || return 0
+  _i=0
+  while kill -0 "$_bp" 2>/dev/null && [ "$_i" -lt 25 ]; do # it gives Chromium 3 s to close, then ends it
+    sleep 0.2
+    _i=$((_i + 1))
+  done
+  note "stopped the web browser tool's browser"
+}
+
 cmd_uninstall() {
   cmd_stop
+  stop_tool_browser
   if [ "$OS_NAME" = Darwin ]; then
     _pf=$(plist_file)
     if [ -f "$_pf" ]; then
