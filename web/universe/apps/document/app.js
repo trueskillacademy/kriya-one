@@ -248,7 +248,7 @@ export async function mount(el, host) {
 
   /** The selected paragraphs as Kriya's ids, and the text. */
   function selection() {
-    const r = ed.getSelectionRange?.();
+    const r = model && ed.getSelectionRange?.();
     if (!r) return null;
     const top = (id) => String(id).replace(/-r\d+c\d+p\d+$/, '');
     const index = (id) => model.blocks.findIndex((b) => b.id === top(id));

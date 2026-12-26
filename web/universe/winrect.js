@@ -40,8 +40,8 @@ export const sizeOf = (app, kept) => (isSized(app, kept) ? { width: kept.width, 
 export function winRect(app, chosen, area, her = null, kept = null) {
   const full = fullOf(area);
   const want = sizeOf(app, kept);
-  const w = Math.min(want.width, full.w);
-  const h = Math.min(want.height + TITLE, full.h);
+  const w = Math.min(want.width, full.w, kept?.capW ?? Infinity);
+  const h = Math.min(want.height + TITLE, full.h, kept?.capH ?? Infinity);
   const can = w < full.w || h < full.h;
   const fills = fillsArea(app, chosen);
   if (fills || !can) return { ...full, fills, whole: true, can };
@@ -63,10 +63,18 @@ function clearButtons(r, full, her) {
   const wide = Math.min(BUTTONS, r.w);
   const free = (x, y) => !hits({ x: x + r.w - wide, y, w: wide, h: TITLE }, her);
   if (free(r.x, r.y)) return r;
-  const to = [[her.x - GAP - r.w, r.y], [her.x + her.w + GAP - r.w + wide, r.y], [r.x, her.y + her.h + GAP], [r.x, her.y - TITLE - GAP]]
+  const to = [[her.x - GAP - r.w, r.y], [her.x + her.w + GAP - r.w + wide, r.y], [r.x, her.y + her.h + GAP], [r.x, her.y - TITLE - GAP], [r.x, full.y], [full.x, full.y], [full.x, r.y]]
     .filter(([x, y]) => x >= full.x && x + r.w <= full.x + full.w && y >= full.y && y + r.h <= full.y + full.h && free(x, y))
     .sort((a, b) => Math.hypot(a[0] - r.x, a[1] - r.y) - Math.hypot(b[0] - r.x, b[1] - r.y))[0];
-  return to ? { ...r, x: to[0], y: to[1] } : r;
+  if (to) return { ...r, x: to[0], y: to[1] };
+  // Nowhere as large as it is: smaller, in the largest place beside, under or over her.
+  const [right, bottom] = [full.x + full.w, full.y + full.h];
+  const [under, after] = [her.y + her.h + GAP, her.x + her.w + GAP];
+  const q = [[full.x, full.y, her.x - GAP - full.x, full.h], [after, full.y, right - after, full.h], [full.x, under, full.w, bottom - under], [full.x, full.y, full.w, her.y - GAP - full.y]]
+    .map(([x, y, w, h]) => ({ x, y, w: Math.min(w, r.w), h: Math.min(h, r.h) }))
+    .filter((o) => o.w >= SMALLEST.width && o.h >= SMALLEST.height + TITLE)
+    .sort((a, b) => b.w * b.h - a.w * a.h)[0];
+  return q ? { ...r, ...q } : r;
 }
 
 /**
@@ -88,6 +96,55 @@ export function pulled(from, how, dx, dy, area, her = null) {
     else b = Math.min(b, Math.max(from.y + from.h, her.y - GAP));
   }
   return { x: Math.round(l), y: Math.round(t), w: Math.round(r - l), h: Math.round(b - t) };
+}
+
+/** A window moved: all of it stays inside the area, so its title bar can always be reached. */
+export function shifted(from, dx, dy, area) {
+  const full = fullOf(area);
+  return { ...from, x: Math.round(between(from.x + dx, full.x, full.x + full.w - from.w)), y: Math.round(between(from.y + dy, full.y, full.y + full.h - from.h)) };
+}
+
+const NEAR = 24; // two title bars closer than this look like one
+const NUDGE = 32;
+const near = (a, b) => Math.abs(a.x - b.x) < NEAR && Math.abs(a.y - b.y) < NEAR;
+/**
+ * Where a window that opens goes when others are there: r: where it would stand by itself, others: their rectangles, those
+ * that fill the area left out; placed: the person has put it there. → null: there; or { cx, cy, capW?, capH? } for winRect.
+ * The place where it covers least of them and of their title bars, near the middle, up to a fifth smaller for it; if Kriya's
+ * window leaves none, a step down and right.
+ */
+export function freePlace(r, others, area, her = null, placed = false) {
+  if (r.whole || !others.length || (placed && !others.some((o) => near(r, o)))) return null;
+  const full = fullOf(area);
+  const at = (q) => ({ cx: part((q.x + q.w / 2 - full.x) / (full.w || 1)), cy: part((q.y + q.h / 2 - full.y) / (full.h || 1)), ...(q.w < r.w ? { capW: q.w } : {}), ...(q.h < r.h ? { capH: q.h } : {}) });
+  const over = (q, o) => Math.max(0, Math.min(q.x + q.w, o.x + o.w) - Math.max(q.x, o.x)) * Math.max(0, Math.min(q.y + q.h, o.y + o.h) - Math.max(q.y, o.y));
+  if (!placed) {
+    const steps = (from, to, own) => [...(own <= to ? [own] : []), to, ...Array.from({ length: Math.floor((to - from) / 20) + 1 }, (_, i) => from + i * 20)];
+    let best = null;
+    // Up to a fifth smaller, where that leaves more of the others to be seen.
+    for (const sw of [1, 0.9, LEAST]) for (const sh of [1, 0.9, LEAST]) {
+      const [w, h] = [Math.round(r.w * sw), Math.round(r.h * sh)];
+      for (const x of steps(full.x, full.x + full.w - w, r.x)) for (const y of steps(full.y, full.y + full.h - h, r.y)) {
+        const q = { x, y, w, h };
+        if (others.some((o) => near(q, o)) || (her && over(q, her))) continue;
+        let bad = (2 - sw - sh) * 600 + Math.hypot(x + w / 2 - r.x - r.w / 2, y + h / 2 - r.y - r.h / 2);
+        for (const o of others) {
+          const title = over(q, { ...o, h: TITLE }) / (o.w * TITLE);
+          bad += (over(q, o) / (o.w * o.h)) * 1000 + title * 500 + (title > 0.6 ? 2000 : 0); // its title bar gone: the worst
+        }
+        if (!best || bad < best.bad) best = { ...q, bad };
+      }
+    }
+    if (best) return at(best);
+  }
+  const edge = her && her.x > r.x + r.w / 2 && r.x + r.w <= her.x ? her.x - GAP : full.x + full.w;
+  for (const [sx, sy] of [[1, 1], [-1, 1], [1, 0], [0, 1], [-1, 0]]) for (let n = 1; n <= 8; n++) {
+    const [x, y] = [Math.max(full.x, r.x + sx * n * NUDGE), Math.max(full.y, r.y + sy * n * NUDGE)];
+    const q = { x, y, w: Math.min(r.w, edge - x), h: Math.min(r.h, full.y + full.h - y) };
+    const its = her ? clearButtons(q, full, her) : q; // where it will really stand
+    if (q.w >= r.w * LEAST && q.h >= r.h * LEAST && !others.some((o) => near(its, o))) return at(q);
+  }
+  return null;
 }
 
 const part = (v) => Math.round(between(v, 0, 1) * 1e6) / 1e6;

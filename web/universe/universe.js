@@ -1,5 +1,5 @@
 // The OS view's page (/universe, opened full screen by desktop/universewin.mjs, or as a page of the browser): the desktop
-// (desktop.js), its apps, one in front at a time, and Kriya's window (kriya/window.js), which is the main Kriya itself.
+// (desktop.js), its apps, each in a window, and Kriya's window (kriya/window.js), which is the main Kriya itself.
 // The server (server/universe.ts) has the requests; it calls the apps through this page: every call has an id, goes to the
 // app's frame and its answer back over the socket. Where the screen goes: universelib.js. On a phone: phone.js.
 //   - An app runs in a sandboxed frame of its own (frame.html) and reaches nothing but its `host`.
@@ -16,8 +16,8 @@ import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor } from './kriya/talk.js';
 import { clockText, dayText } from './widgets.js';
 import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
-import { addGrips } from './windowhands.js';
-import { isSized, keepRect, pulled, SMALLEST, TITLE, winRect } from './winrect.js';
+import { addGrips, pull } from './windowhands.js';
+import { BUTTONS, freePlace, isSized, keepRect, pulled, shifted, SMALLEST, TITLE, winRect } from './winrect.js';
 
 const $ = (id) => document.getElementById(id);
 const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
@@ -107,10 +107,12 @@ function connect() {
 /** A restart of Kriya takes this page's sign-in with it (server/panelauth.ts): it loads again. */
 async function renew() {
   if ((await tokenKnown()) !== false || Date.now() - (was.renewed ?? 0) < 20_000) return;
-  remember({ renewed: Date.now(), again: open() });
+  remember({ renewed: Date.now(), again: windowsNow() });
   leaving = true;
   location.reload();
 }
+/** The open windows, the back one first, with where they stand. */
+const windowsNow = () => [...open().filter((id) => !recent.includes(id)), ...recent.filter((id) => wins.get(id)?.on).reverse()].map((id) => ({ id, min: wins.get(id).min, at: wins.get(id).at }));
 /** Another window has the desk now. */
 function moved() {
   leaving = true;
@@ -126,13 +128,14 @@ const apps = new Map(); // id → app.json, in the order of the bar
 const wins = new Map(); // id → { el, app, on, inst, redo, file, ready, call(), tell() } or a panel { el, on, panel }
 let front = null;
 let recent = [];
+let inFrame = null; // the frame that had the keyboard when it was looked at last
 let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
 let room = { left: 0, right: 0, bottom: 0, over: null }; // of an app's own area: a window ends above the bar of apps
 let filled = {}; // app → its window fills the area, or not: what the person chose with the button in the title bar (kept by the server)
 let kept = {}; // app → the size and place its window was given, by hand or by Kriya (winrect.js; kept by the server too)
 let pulling = null; // { id, rect } while a window is pulled: nothing else moves it then
-let away = null; // the app that Show desktop put away: once more brings it back
+let away = []; // the apps that Show desktop put away, the front one first: once more brings them back
 const nameOf = (id) => apps.get(id)?.name ?? id;
 // What every part gets (desk.js).
 const D = makeDesk({
@@ -164,6 +167,11 @@ function rectOf(w) {
   return { rect: { ...w.cell, x: Math.round(b.left + w.cell.x), y: Math.round(b.top + w.cell.y) } };
 }
 const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
+/** Is its window on the screen? min: put away, by the person or because Kriya only works in it. A phone shows one app. */
+const visible = (id) => {
+  const w = wins.get(id);
+  return !!w?.on && (desk.phone ? id === front : !w.min);
+};
 const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
 
 function win(id) {
@@ -175,8 +183,11 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
-  for (const k of ['aside', 'home']) el.querySelector(`[data-win="${k}"]`).onclick = () => showDesktop(true);
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button><button type="button" class="win-menu" data-win="menu" aria-haspopup="menu">${iconHtml(app.icon)}</button><b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="min" title="Minimise">${glyph('minus')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  el.querySelector('[data-win="home"]').onclick = () => showDesktop(true);
+  el.querySelector('[data-win="min"]').setAttribute('aria-label', `Minimise ${app.name}`);
+  el.querySelector('[data-win="min"]').onclick = () => minimise(id);
+  handsOn(id, el);
   el.querySelector('[data-win="fill"]').onclick = () => fillWin(id);
   el.querySelector('[data-win="own"]').setAttribute('aria-label', `${app.name}: back to its own size`);
   el.querySelector('[data-win="own"]').onclick = () => {
@@ -188,7 +199,7 @@ function win(id) {
   shut.onclick = () => void closeWin(id);
   const body = el.lastElementChild;
   addGrips(el, { name: () => nameOf(id), hold: (how) => holdWin(id, how), by: (dw, dh) => growWin(id, dw, dh), own: () => ownWin(id) });
-  w = { el, body, app, on: false, file: '', redo: false, inst: '' };
+  w = { el, body, app, on: false, min: false, seen: false, file: '', redo: false, inst: '' };
   wins.set(id, w);
   $('wins').append(el);
   seeHer(true);
@@ -228,7 +239,7 @@ async function panel(w) {
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
   w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
-  w.panel.shown(front === w.app.id);
+  w.panel.shown(visible(w.app.id));
 }
 
 /** An app's frame, sandboxed under a token of its own; both sides talk over one channel that nobody else has. */
@@ -253,7 +264,7 @@ async function frame(w) {
       if (e.source !== el.contentWindow || e.data?.universe !== 'hello') return;
       removeEventListener('message', give);
       const styles = [...document.querySelectorAll('#tokens, link[rel="stylesheet"][href*="font"]')].map((l) => l.getAttribute('href')).filter((h) => h.startsWith('/'));
-      el.contentWindow.postMessage({ universe: 'init', app: { id: w.app.id, name: w.app.name }, module: w.app.module, readonly: !!w.app.readonly, styles, ...theme(), room }, '*', [port2]);
+      el.contentWindow.postMessage({ universe: 'init', app: { id: w.app.id, name: w.app.name }, module: w.app.module, readonly: !!w.app.readonly, styles, ...theme(), room: w.room ?? room }, '*', [port2]);
     };
     addEventListener('message', give);
     port.onmessage = ({ data: m }) => {
@@ -266,6 +277,12 @@ async function frame(w) {
       }
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'files') return void appFiles(w, port, m);
+      if (m.t === 'pressed') {
+        raise(w.app.id);
+        // Where the app keeps the press to itself (its toolbar), its page would not get the keyboard.
+        setTimeout(() => front === w.app.id && document.activeElement !== el && !w.el.inert && el.focus());
+        return;
+      }
       if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift, up: m.up });
     };
   });
@@ -273,7 +290,7 @@ async function frame(w) {
   const r = await made;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   await there;
-  w.tell({ t: 'shown', on: front === w.app.id });
+  w.tell({ t: 'shown', on: visible(w.app.id) });
 }
 function appEvent(w, type, data) {
   if (type === 'title') (w.file = String(data?.name ?? '').slice(0, 200)), drawDock(), tellView();
@@ -357,16 +374,20 @@ function seeHer(always) {
   const now = desk.kriya.form === 'float' && over ? { ...over, x: over.x - o.left, y: over.y - o.top } : null;
   if (!$('kriya').classList.contains('drag')) herNow = now;
   if (always || !now || !her) return void (her = now);
-  const w = front && wins.get(front)?.el;
-  if (!w || $('kriya').classList.contains('drag')) return;
-  const bar = { x: now.x - w.offsetLeft - w.offsetWidth + 150, y: now.y - w.offsetTop, w: now.w, h: now.h }; // from the buttons' corner
-  if (touches(bar, { width: 150, height: 44 })) her = now;
+  if ($('kriya').classList.contains('drag')) return;
+  const onButtons = ({ el: w }) => touches({ x: now.x - w.offsetLeft - w.offsetWidth + BUTTONS, y: now.y - w.offsetTop, w: now.w, h: now.h }, { width: BUTTONS, height: TITLE });
+  if ([...wins.keys()].filter(visible).some((id) => onButtons(wins.get(id)))) her = now;
 }
 /** null on a phone: there an app is the whole screen (phone.css). */
-const rectFor = (id, k = kept[id], f = filled[id]) => (desk.phone ? null : winRect(apps.get(id) ?? wins.get(id)?.app, f, field(), k?.cx === undefined ? her : herNow, k));
+const rectFor = (id, k = placeOf(id), f = filled[id]) => (desk.phone ? null : winRect(apps.get(id) ?? wins.get(id)?.app, f, field(), k?.cx === undefined ? her : herNow, k));
+/** Where it was put; `at`: only for as long as it is open, because others were there first. */
+const placeOf = (id) => {
+  const at = wins.get(id)?.at;
+  return at ? { ...kept[id], ...at } : kept[id];
+};
 const field = () => ({ w: $('wins').clientWidth, h: $('wins').clientHeight });
-/** The app in front leaves some of the desktop to be seen, and used, around it. */
-const around = () => !!front && rectFor(front)?.whole === false;
+/** The windows leave some of the desktop to be seen, and used, around them. */
+const around = () => !!front && [...wins.keys()].filter(visible).every((id) => rectFor(id)?.whole === false);
 function place(id) {
   const { el } = wins.get(id);
   const r = pulling?.id === id && !desk.phone ? pulling.rect : rectFor(id);
@@ -400,6 +421,7 @@ function fillWin(id) {
 function keepWin(id, k) {
   const { [id]: _, ...rest } = kept;
   const { [id]: __, ...fill } = filled;
+  if (wins.has(id)) wins.get(id).at = null;
   kept = k ? { ...rest, [id]: k } : rest;
   filled = k && apps.get(id).window?.fill === true ? { ...fill, [id]: false } : fill;
   desktop.save({ wins: kept, fill: filled });
@@ -413,22 +435,33 @@ const saySize = (id) => {
   if (b) sayWin(`${nameOf(id)}: ${Math.round(b.width)} wide, ${Math.round(b.height)} high`);
 };
 /** Pulled at an edge. A window that fills stops filling and goes with the pointer; its button brings it back. */
-function holdWin(id, how) {
+function holdWin(id, how, e) {
   let from = null;
   let rec = null;
   return {
-    start: () => ((from = rectFor(id)), (pulling = { id, rect: from }), wins.get(id).el.classList.add('pulled')),
+    start: () => {
+      from = rectFor(id);
+      if (how === 'move' && from.fills) {
+        // Taken at its title bar it gets its own size, under the pointer.
+        const o = $('wins').getBoundingClientRect();
+        const own = rectFor(id, placeOf(id), false);
+        if (!own.whole) from = { ...shifted({ ...own, x: e.clientX - o.left - (own.w * (e.clientX - o.left - from.x)) / from.w, y: from.y }, 0, 0, field()), freed: true };
+      }
+      pulling = { id, rect: from };
+      wins.get(id).el.classList.add('pulled');
+    },
     to: (dx, dy) => {
       if (!pulling || desk.phone) return;
-      const to = pulled(from, how, dx, dy, field(), herNow);
-      rec = ['x', 'y', 'w', 'h'].every((k) => to[k] === from[k]) ? null : keepRect(to, field(), apps.get(id), kept[id], from);
-      pulling.rect = rec ? rectFor(id, rec, false) : from; // as it will stand once it is let go
+      const to = how === 'move' ? shifted(from, dx, dy, field()) : pulled(from, how, dx, dy, field(), herNow);
+      rec = !from.freed && ['x', 'y', 'w', 'h'].every((k) => to[k] === from[k]) ? null : keepRect(to, field(), apps.get(id), kept[id], from);
+      // As it will stand once it is let go. While it is moved it goes under Kriya's window too, and gives way at the end.
+      pulling.rect = !rec ? from : how === 'move' ? to : rectFor(id, rec, false);
       tellRoom();
     },
     end: (done) => {
       pulling = null;
       wins.get(id)?.el.classList.remove('pulled');
-      if (done && rec && wins.has(id)) keepWin(id, rec), saySize(id);
+      if (done && rec && wins.has(id)) keepWin(id, rec), how === 'move' ? sayPlace(id) : saySize(id);
       else tellRoom();
     },
   };
@@ -451,23 +484,107 @@ function growWin(id, dw, dh) {
   saySize(id);
 }
 function ownWin(id) {
-  keepWin(id, null);
+  const { cx, cy } = kept[id] ?? {};
+  keepWin(id, cx === undefined ? null : { cx, cy }); // it stays where it is
+  const { [id]: _, ...fill } = filled;
+  if (_ !== undefined) (filled = fill), desktop.save({ fill }), tellRoom();
   saySize(id);
 }
 
-// ---------------------------------------------------------------- one app at a time
+const sayPlace = (id) => {
+  const { x, y } = rectFor(id) ?? {};
+  if (x !== undefined) sayWin(`${nameOf(id)}: ${Math.round(x)} from the left, ${Math.round(y)} from the top`);
+};
+/** The title bar: it moves the window, twice pressed it fills and back; its icon and the right mouse button have the menu. */
+function handsOn(id, el) {
+  const bar = el.querySelector('.win-top');
+  const menu = el.querySelector('[data-win="menu"]');
+  menu.setAttribute('aria-label', `${nameOf(id)}: window menu`);
+  const openMenu = (x, y) => {
+    const r = rectFor(id);
+    if (!r) return;
+    desk.menu(x, y, [
+      ...(r.whole && !r.can ? [] : [{ label: 'Move with the arrow keys', icon: 'move', run: () => moveKeys(id, menu) }, { label: 'Size with the arrow keys', icon: 'maximize', run: () => el.querySelector('.rs-se').focus() }]),
+      { label: r.fills ? 'Back to its own size' : 'Fill the desktop', icon: r.fills ? 'minimize' : 'maximize', off: !r.can, run: () => fillWin(id) },
+      { label: 'The app’s own size', icon: 'rotate-ccw', off: r.fills || !isSized(apps.get(id), kept[id]), run: () => ownWin(id) },
+      null,
+      { label: 'Minimise', icon: 'minus', run: () => minimise(id) },
+      { label: 'Close', icon: 'x', run: () => void closeWin(id) },
+    ]);
+  };
+  menu.onclick = () => {
+    const b = menu.getBoundingClientRect();
+    openMenu(b.left, b.bottom + 6);
+  };
+  bar.addEventListener('contextmenu', (e) => {
+    if (desk.phone) return;
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY);
+  });
+  bar.addEventListener('dblclick', (e) => !desk.phone && !e.target.closest('button') && rectFor(id)?.can && fillWin(id));
+  bar.addEventListener('pointerdown', (e) => {
+    if (desk.phone || e.target.closest('button:not(.win-menu)')) return;
+    if (!e.target.closest('button')) {
+      e.preventDefault();
+      if (!e.button && !el.contains(document.activeElement)) void focusApp(id);
+    }
+    pull(e, bar, { cursor: 'grabbing', ...holdWin(id, 'move', e) });
+  });
+}
+/** Moving by the keys: from the window's menu until Enter, Escape (back to where it was) or the keyboard goes elsewhere. */
+function moveKeys(id, at) {
+  const was = [kept, filled, wins.get(id).at];
+  const end = () => {
+    at.removeEventListener('keydown', key);
+    at.removeEventListener('blur', end);
+    wins.get(id)?.el.classList.remove('pulled');
+  };
+  const key = (e) => {
+    const n = e.shiftKey ? 4 : 20;
+    const d = { ArrowRight: [n, 0], ArrowLeft: [-n, 0], ArrowDown: [0, n], ArrowUp: [0, -n] }[e.key];
+    if (!d && !['Enter', 'Escape'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      [kept, filled, wins.get(id).at] = was;
+      desktop.save({ wins: kept, fill: filled });
+      tellRoom();
+    }
+    if (!d) return end(), sayPlace(id);
+    const from = rectFor(id, placeOf(id), false);
+    const to = shifted(from, ...d, field());
+    if (to.x !== from.x || to.y !== from.y) keepWin(id, keepRect(to, field(), apps.get(id), kept[id], from));
+    sayPlace(id);
+  };
+  at.focus();
+  at.addEventListener('keydown', key);
+  at.addEventListener('blur', end);
+  wins.get(id).el.classList.add('pulled');
+  sayWin(`Arrow keys move ${nameOf(id)}, with Shift in small steps. Enter: done. Escape: back.`);
+}
 
-/** The first time an app grows out of its icon; between open apps the screen slides sideways. */
+// ---------------------------------------------------------------- the windows: one in front, the others behind it; on a phone one at a time
+
+/** The first time an app grows out of its icon; on a phone the screen slides sideways between open apps. */
 function swap(from, id, first, still) {
+  const several = !desk.phone && [...wins.keys()].filter(visible).length > 1;
+  $('wins').classList.toggle('several', several);
   for (const [k, w] of wins) {
-    w.el.getAnimations().forEach((a) => a.cancel());
-    w.el.classList.toggle('off', k !== id);
-    w.el.inert = k !== id;
-    w.el.style.zIndex = '';
+    const on = visible(k);
+    if (k === id || !on) w.el.getAnimations().forEach((a) => a.cancel());
+    w.el.classList.toggle('off', !on);
+    w.el.classList.toggle('front', k === id);
+    w.el.inert = !on;
+    w.el.style.zIndex = desk.phone ? '' : `${1 + recent.length - recent.indexOf(k)}`;
+    if (w.seen === on) continue;
+    w.seen = on;
+    if (w.panel) w.panel.shown(on);
+    else w.tell?.({ t: 'shown', on });
   }
+  if (!desk.phone && !first) return; // it was on the screen already
   if (still || calm.matches || !id) return;
   const e = wins.get(id).el;
-  const old = from && wins.get(from)?.on ? wins.get(from).el : null;
+  const old = desk.phone && from && wins.get(from)?.on ? wins.get(from).el : null;
   const opt = { duration: 340, easing: 'cubic-bezier(.2, 0, 0, 1)' };
   if (old) old.classList.remove('off');
   let a;
@@ -475,7 +592,7 @@ function swap(from, id, first, still) {
     const b = ((desk.phone && $('icons').querySelector(`[data-id="${id}"]`)) || dockBtn(id)).getBoundingClientRect();
     const r = $('area').getBoundingClientRect();
     const [x, y] = [r.left + e.offsetLeft + e.offsetWidth / 2, r.top + e.offsetTop + e.offsetHeight / 2];
-    e.style.zIndex = 2;
+    if (desk.phone) e.style.zIndex = 2;
     a = e.animate([{ transform: `translate(${b.left + b.width / 2 - x}px, ${b.top + b.height / 2 - y}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
   } else {
     const order = [...apps.keys()];
@@ -490,24 +607,65 @@ function swap(from, id, first, still) {
 }
 function setFront(id, first, still) {
   const from = front;
-  if (from === id) return;
+  if (from === id && !first) return;
   front = id;
   if (id) (recent = [id, ...recent.filter((x) => x !== id)]), phone.mark();
   if (id) seeHer(true), place(id);
   drawDock(); // first, so that the icon the app grows from is there
+  // A frame behind the front window keeps no keyboard: so a press in it is news (watchFrames).
+  const a = document.activeElement;
+  if (a?.tagName === 'IFRAME' && a.closest('.win') && a.closest('.win') !== wins.get(id)?.el) a.blur(), (inFrame = null);
   swap(from, id, first, still);
-  for (const k of [from, id]) {
-    const w = k && wins.get(k);
-    if (w) w.panel ? w.panel.shown(k === id) : w.tell?.({ t: 'shown', on: k === id });
-  }
+  if (first) tellRoom();
+}
+/** The person is in this window now: a press or the keyboard, also in an app's own page. */
+function raise(id) {
+  if (id && id !== front && !desk.phone && visible(id)) setFront(id), tellRoom(false), tellView();
+}
+const idOfWin = (el) => [...wins].find(([, w]) => w.el === el)?.[0];
+for (const t of ['pointerdown', 'focusin']) $('wins').addEventListener(t, (e) => raise(idOfWin(e.target.closest('.win'))), true);
+/** A press inside a tool's page is never heard here; but then its frame has the keyboard, and that is seen. The apps of the OS view tell it (frame.js). */
+function watchFrames() {
+  const a = document.activeElement;
+  const now = a?.tagName === 'IFRAME' ? a : null;
+  if (now === inFrame) return;
+  inFrame = now;
+  if (now) raise(idOfWin(now.closest('.win')));
+}
+addEventListener('blur', () => setTimeout(watchFrames));
+setInterval(() => $('wins').classList.contains('several') && watchFrames(), 120); // from one frame to another there is no news at all
+/** The next one that is on the screen; on a phone the one before. */
+const nextFront = (but) => recent.find((x) => x !== but && wins.get(x)?.on && (desk.phone || !wins.get(x).min)) ?? null;
+function minimise(id) {
+  const w = wins.get(id);
+  if (!w || !visible(id)) return;
+  w.min = true;
+  leaveFront(id);
+  tellView();
+}
+/** A window went off the screen: the keyboard goes to the next one, or to its icon below. */
+function leaveFront(id) {
+  if (front !== id) return swap(front, front), drawDock(), tellRoom(false);
+  const to = nextFront(id);
+  setFront(to, false, true);
+  tellRoom(false);
+  if (to) void focusApp(to);
+  else (dockBtn(id) ?? dockBtn('desk')).focus();
 }
 /** Bring an app to the screen, because the person wants it there. */
 function show(id, { focus = true } = {}) {
   const app = apps.get(id);
   if (!app || app.status === 'coming') return;
   const w = win(id);
-  const first = !w.on;
+  const first = !w.on || (!desk.phone && w.min);
+  if (!w.on && !desk.phone) {
+    const others = [...wins.keys()].filter((x) => x !== id && visible(x)).map((x) => rectFor(x)).filter((r) => !r.whole);
+    seeHer(true);
+    w.at = null;
+    w.at = freePlace(rectFor(id), others, field(), herNow, kept[id]?.cx !== undefined);
+  }
   w.on = true;
+  w.min = false;
   setFront(id, first);
   if (S?.job?.sent.at(-1)?.app === id) sawLast = true;
   if (focus) void focusApp(id);
@@ -539,17 +697,21 @@ async function openAt(id, path, tab, { stay = false, last = false } = {}) {
     return false;
   }
 }
-/** Everything off the screen, and back to the same place. Nothing is closed. */
+/** Everything off the screen, and back to the same places. Nothing is closed. */
 function showDesktop(on = front !== null) {
   if (on) {
     if (!front) return;
-    away = front;
+    away = recent.filter(visible);
+    for (const id of away) wins.get(id).min = true;
     setFront(null);
-    dockBtn(away)?.focus();
+    dockBtn(away[0])?.focus();
   } else {
     if (front) return;
-    const to = wins.get(away)?.on ? away : recent.find((id) => wins.get(id)?.on);
-    if (to) return show(to);
+    const back = away.filter((id) => wins.get(id)?.on);
+    if (!back.length) back.push(...recent.filter((id) => wins.get(id)?.on).slice(0, 1));
+    if (!back.length) return;
+    if (!desk.phone) for (const id of back) wins.get(id).min = false;
+    return show(back[0]);
   }
   tellView();
 }
@@ -571,7 +733,7 @@ function go(id, lead) {
     if (to) return show(id, { focus: false });
   }
   if (!w.on) {
-    w.on = true;
+    w.on = w.min = true;
     drawDock();
     tellView();
   }
@@ -590,12 +752,7 @@ async function closeWin(id) {
   if (busy(id)) return desk.toast(`Kriya is working in ${w.app.name}. Stop the work first.`);
   w.on = false;
   recent = recent.filter((x) => x !== id && wins.get(x)?.on);
-  if (front === id) {
-    const to = recent[0] ?? null;
-    setFront(to, false, true);
-    if (to) void focusApp(to);
-    else (dockBtn(id) ?? dockBtn('desk')).focus();
-  }
+  leaveFront(id);
   drawDock();
   tellView();
   if (w.call) await Promise.race([w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
@@ -643,7 +800,8 @@ $('dock').onkeydown = (e) => {
 };
 function drawDock() {
   buildDock();
-  const back = !front && wins.get(away)?.on ? nameOf(away) : '';
+  const put = front ? [] : away.filter((id) => wins.get(id)?.on);
+  const back = put.length > 1 ? `${put.length} windows` : put.length ? nameOf(put[0]) : '';
   for (const b of $('dock').querySelectorAll('button')) {
     const { id } = b.dataset;
     if (id === 'desk') {
@@ -655,12 +813,13 @@ function drawDock() {
     const on = !!wins.get(id)?.on;
     b.classList.toggle('open', on);
     b.classList.toggle('front', front === id);
+    b.classList.toggle('min', on && !desk.phone && wins.get(id).min);
     b.classList.toggle('busy', busy(id));
     const n = id === 'workforce' ? waiting : 0;
     let mark = b.querySelector('.n');
     if (n && !mark) b.append((mark = Object.assign(document.createElement('span'), { className: 'n' })));
     if (mark) (mark.hidden = !n), text(mark, `${n}`);
-    b.setAttribute('aria-label', `${nameOf(id)}${n ? `, ${n} waiting for you` : ''}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
+    b.setAttribute('aria-label', `${nameOf(id)}${n ? `, ${n} waiting for you` : ''}${front === id ? ', in front' : !on ? '' : !desk.phone && wins.get(id).min ? ', open, minimised' : ', open'}${busy(id) ? ', Kriya is working here' : ''}`);
   }
   $('area').classList.toggle('apps', !!front);
   $('area').classList.toggle('around', around());
@@ -706,20 +865,24 @@ function restAt(w) {
   const at = w?.el.offsetParent?.getBoundingClientRect();
   return at && { left: at.left + w.el.offsetLeft + w.body.offsetLeft, top: at.top + w.el.offsetTop + w.body.offsetTop, width: w.body.offsetWidth, height: w.body.offsetHeight };
 }
-/** The windows in their places, and what Kriya's window covers of the app in front, told to the apps in the app's own px.
+/** The windows in their places, and what Kriya's window covers of each, told to the apps in the app's own px.
     `--room`: the width at the right that pages, slides and lists keep free of her small window, when it stands there
     (frame.js sets the same for an app in a frame). None where she does not reach a small window. */
 function tellRoom(always = true) {
   seeHer(always);
   arrange();
-  const b = front && restAt(wins.get(front));
   const { over: r } = desk.room;
-  const over = r && b ? { ...r, x: Math.round(r.x - b.left), y: Math.round(r.y - b.top) } : null;
-  room = { ...room, over: over && touches(over, b) ? over : null };
-  room.beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
   for (const w of wins.values()) {
-    w.body.style.setProperty('--room', `${room.beside}px`);
-    if (w.tell) void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+    const b = restAt(w);
+    const over = r && b ? { ...r, x: Math.round(r.x - b.left), y: Math.round(r.y - b.top) } : null;
+    const its = { ...room, over: over && touches(over, b) ? over : null };
+    its.beside = asideFor(desk.kriya.form, its.over, b?.width ?? 0);
+    w.body.style.setProperty('--room', `${its.beside}px`);
+    const k = JSON.stringify(its);
+    if (w.roomKey === k) continue;
+    w.roomKey = k;
+    w.room = its;
+    if (w.tell) void w.ready.then(() => w.tell({ t: 'look', room: w.room })).catch(() => {});
   }
 }
 /** The desktop's own state, and Kriya's window with it. */
@@ -732,6 +895,7 @@ async function setUpDesktop() {
   phone.brain({ mountConversation, mountTalk });
   if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();
   for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
+  desk.on('phone', () => swap(front, front)); // a wide screen shows them all, a narrow one the one in front
   desk.on('room', () => tellRoom(performance.now() - resizedAt < 500 && !$('kriya').classList.contains('drag'))); // with the page's size hers moves too, a moment later
   addEventListener('pointerup', () => setTimeout(() => tellRoom(false))); // her window was let go: it told its place before
   if (S) D.news(S); // the state that came before it was there
@@ -751,7 +915,14 @@ async function load() {
   drawDock();
   await setUpDesktop().catch((e) => (console.error(e), desk.toast('The desktop did not load all of its parts. Open this page again.')));
   $('set').hidden = !apps.has('settings');
-  for (const id of was.again ?? []) if (apps.has(id)) show(id, { focus: false });
+  for (const a of was.again ?? []) {
+    const { id, min, at } = typeof a === 'string' ? { id: a } : a; // a string: remembered by an older version
+    if (!apps.has(id)) continue;
+    if (min && !desk.phone) go(id, false);
+    else show(id, { focus: false });
+    wins.get(id).at = at ?? wins.get(id).at;
+  }
+  tellRoom();
   remember({ again: null });
 }
 

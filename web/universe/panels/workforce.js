@@ -34,7 +34,7 @@ const RANK = (x) => (x.status === 'asking' || x.status === 'waiting' ? 0 : x.on 
 export function mount(el, desk, opts = {}) {
   styles();
   void borrow(['term', 'term-box', 'k-follow', 'k-sr', 'wk-tx', 'wk-tx-pane', 'wk-tx-bar', 'wk-tx-counts', 'wk-tx-body', 'wk-tx-step', 'wk-tx-kind', 'wk-tx-name', 'wk-tx-text', 'wk-tx-when', 'wk-tx-note', 'wk-tx-earlier', 'wk-tx-latest', 'follow-pill']); // the screen and Transcript as in Classic
-  const two = twoPane(desk, { cls: 'osp-force', listLabel: 'Workers', backLabel: 'All workers' });
+  const two = twoPane(desk, { narrow: 600, cls: 'osp-force', listLabel: 'Workers', backLabel: 'All workers' });
   el.replaceChildren(two.el);
   let live = null;
   let at = null;

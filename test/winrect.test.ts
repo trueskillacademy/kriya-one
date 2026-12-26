@@ -8,7 +8,7 @@ import { loadApps, parseApp } from '../server/universeapps.ts';
 // How large an app's window is in the OS view and where it stands: what a manifest may say (server/oswindow.ts), and the one
 // place that makes a rectangle of it (web/universe/winrect.js).
 
-const { isSized, keepRect, MEDIUM, pulled, TITLE, winRect } = await import('../web/universe/winrect.js' as any);
+const { freePlace, isSized, keepRect, MEDIUM, pulled, shifted, TITLE, winRect } = await import('../web/universe/winrect.js' as any);
 const { asideFor, touches } = await import('../web/universe/universelib.js' as any);
 const calc = { window: { width: 360, height: 560 } };
 const sheet = { window: { width: 1160, height: 720, fill: true } };
@@ -132,4 +132,46 @@ test('put by hand it stays where it is; only its buttons are never under Kriya�
   const r = at(0.8, 0.3);
   assert.ok(r.x + r.w <= HER.x || r.y >= HER.y + HER.h || r.y + TITLE <= HER.y || r.x + r.w - 190 >= HER.x + HER.w, JSON.stringify(r));
   assert.ok(inside(r, AREA));
+});
+
+test('a window that opens beside others: inside the area, off Kriya’s window, never over one of them entirely; a place of the person’s own stays', () => {
+  const files = { window: { width: 1040, height: 660 } };
+  for (const [area, her] of [[{ w: 1920, h: 958 }, { x: 1584, y: 62, w: 314, h: 149 }], [AREA, { x: 1104, y: 62, w: 314, h: 149 }], [{ w: 1200, h: 640 }, null]] as const) {
+    const there: any[] = [winRect(calc, undefined, area, her)];
+    for (const app of [files, calc, files, calc, files]) {
+      const own = winRect(app, false, area, her);
+      const at = freePlace(own, there, area, her);
+      const r = winRect(app, false, area, her, at);
+      assert.ok(inside(r, area), JSON.stringify([area, r]));
+      if (her) assert.ok(!touches({ x: her.x - r.x, y: her.y - r.y, w: her.w, h: her.h }, { width: r.w, height: r.h }), JSON.stringify([her, r]));
+      for (const o of there) assert.ok(Math.abs(o.x - r.x) >= 20 || Math.abs(o.y - r.y) >= 20, JSON.stringify([o, r]));
+      if (there.length === 1) {
+        const [o] = there;
+        const wide = Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x));
+        assert.ok(wide < o.w * 0.6 || r.y >= o.y + TITLE || r.y + r.h <= o.y, `the first is still seen, its title bar at least: ${JSON.stringify([o, r])}`);
+      }
+      there.push(r);
+    }
+  }
+  const mine = { x: 40, y: 50, w: 360, h: 604 };
+  assert.equal(freePlace(mine, [{ x: 200, y: 60, w: 1040, h: 700 }], AREA, null, true), null);
+  assert.ok(freePlace(mine, [{ ...mine, x: 45 }], AREA, null, true), 'only when it would lie exactly on another');
+  assert.equal(freePlace(mine, [], AREA), null);
+});
+
+test('moved: as far as the area goes, its size stays', () => {
+  const r = { x: 540, y: 100, w: 360, h: 604 };
+  assert.deepEqual(shifted(r, 30, -20, AREA), { ...r, x: 570, y: 80 });
+  for (const [dx, dy] of [[-9999, -9999], [9999, 9999]]) assert.ok(inside(shifted(r, dx, dy, AREA), AREA));
+});
+
+test('wherever Kriya’s small window is, the buttons of a window are not under it, at every size of the page', () => {
+  const BTN = 190;
+  for (const area of [{ w: 1920, h: 958 }, AREA, { w: 1024, h: 646 }, { w: 860, h: 440 }]) for (const app of [calc, { window: { width: 1040, height: 660 } }, { window: { width: 860, height: 620 } }])
+    for (let x = 8; x + 314 <= area.w; x += 97) for (let y = 8; y + 149 <= area.h; y += 61) for (const kept of [null, { cx: 0.5, cy: 0.5 }, { cx: 1, cy: 0 }, { cx: 0, cy: 1 }]) {
+      const her = { x, y, w: 314, h: 149 };
+      const r = winRect(app, false, area, her, kept);
+      assert.ok(r.whole || inside(r, area), JSON.stringify([area, her, r]));
+      if (!r.whole) assert.ok(!touches({ x: her.x - (r.x + r.w - Math.min(BTN, r.w)), y: her.y - r.y, w: her.w, h: her.h }, { width: Math.min(BTN, r.w), height: TITLE }), JSON.stringify([area, her, kept, r]));
+    }
 });

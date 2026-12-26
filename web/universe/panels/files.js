@@ -11,7 +11,7 @@ const THUMB_MAX = 8 * 1024 * 1024;
 
 export function mount(el, desk, opts = {}) {
   styles();
-  const two = twoPane(desk, { cls: 'osp-files', listLabel: 'Folders', backLabel: 'All folders' });
+  const two = twoPane(desk, { narrow: 600, cls: 'osp-files', listLabel: 'Folders', backLabel: 'All folders' });
   el.replaceChildren(two.el);
   const S = { places: [], link: { can: false, why: '' }, at: null, dir: [], items: [], total: 0, more: false, view: 'tiles', sel: null, q: '', hits: null, linking: null, error: '' };
   let pv = null;

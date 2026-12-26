@@ -68,7 +68,7 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     assert.equal(await f.locator('#out').textContent(), '42');
     assert.equal(await p.locator('#home').evaluate((h: any) => !h.inert && getComputedStyle(h).visibility), 'visible');
     await start(p, 'files'); // an icon beside the window
-    assert.deepEqual(await seen(p), ['win-files']);
+    assert.deepEqual((await seen(p)).sort(), ['win-files', 'win-tool-calculator']);
   });
 
   test('one gap beside Kriya’s small window: the page leaves it where the window fills, the window itself where it has its size', async () => {
@@ -92,7 +92,7 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
       await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the page follows with the next picture
       const at = await box(p, page);
       assert.ok(at.x + at.width <= her.x && at.x + at.width > her.x - 20, `${id}: the page ends at her, once: ${JSON.stringify([at, her])}`);
-      for (const b of ['aside', 'fill', 'close']) await p.locator(`${w} [data-win="${b}"]`).click({ trial: true });
+      for (const b of ['min', 'fill', 'close']) await p.locator(`${w} [data-win="${b}"]`).click({ trial: true });
       const back = kept();
       await p.click(`${w} [data-win="fill"]`);
       await back;
@@ -141,16 +141,16 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     await p.click('.dock [data-id="sheet"]');
     const a = await area(p);
     assert.equal((await box(p, '#win-sheet')).width, a.width - 20);
-    assert.deepEqual(await seen(p), ['win-sheet']);
+    assert.deepEqual((await seen(p)).sort(), ['win-sheet', 'win-tool-calculator']);
     assert.equal(await p.locator('#home').evaluate((h: any) => h.inert), true);
     await p.click('.dock [data-id="tool:calculator"]');
-    assert.deepEqual(await seen(p), ['win-tool-calculator']);
+    assert.equal(await p.locator('.win.front').getAttribute('id'), 'win-tool-calculator');
     await p.waitForFunction(() => document.activeElement?.tagName === 'IFRAME');
     await p.locator('.dock [data-id="desk"]').focus(); // the keyboard is in the app's own page, which knows no shortcut of the desktop
     await p.keyboard.press('Control+Alt+KeyH');
     assert.deepEqual(await seen(p), [], 'Show desktop');
     await p.click('.dock [data-id="desk"]');
-    assert.deepEqual(await seen(p), ['win-tool-calculator'], 'and back');
+    assert.deepEqual((await seen(p)).sort(), ['win-sheet', 'win-tool-calculator'], 'and back');
     assert.equal((await box(p, CALC)).width, 360);
     await p.click(`${CALC} [data-win="close"]`);
     assert.deepEqual(await seen(p), ['win-sheet'], 'the one before it');
@@ -161,25 +161,16 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     await p.click('#win-sheet [data-win="close"]');
   });
 
-  test('with motion: a small window goes all the way off the screen, and is gone afterwards', async () => {
+  test('with motion: a window grows out of its icon; minimised it is gone at once, the one beside it stays', async () => {
     const p = await open();
     await p.emulateMedia({ reducedMotion: 'no-preference' });
-    // Both open already: only then does the screen slide from one to the other.
     await start(p, 'files');
-    await p.click('.dock [data-id="desk"]');
-    await start(p, 'tool:calculator');
+    await p.waitForFunction(() => !document.querySelector('#win-files')!.getAnimations().length);
+    await p.locator('.d-ico[data-id="tool:calculator"]').evaluate((b: any) => b.click());
+    assert.equal(await p.evaluate((s) => document.querySelector(s)!.getAnimations().length, CALC), 1);
     await p.waitForFunction((s) => !document.querySelector(s)!.getAnimations().length, CALC);
-    await p.evaluate(() => {
-      (window as any).__far = 0;
-      const el = document.querySelector('#win-tool-calculator')!;
-      const x = el.getBoundingClientRect().x;
-      const look = () => (((window as any).__far = Math.max((window as any).__far, Math.abs(el.getBoundingClientRect().x - x))), requestAnimationFrame(look));
-      look();
-    });
-    await p.click('.dock [data-id="files"]');
-    await p.waitForFunction(() => document.querySelector('#win-tool-calculator')!.classList.contains('off'));
+    await p.click(`${CALC} [data-win="min"]`);
     assert.deepEqual(await seen(p), ['win-files']);
-    assert.ok((await p.evaluate(() => (window as any).__far)) > 900, 'it left by the width of the area, not by its own');
   });
 
   test('a smaller page, and Kriya’s window at a side: the window stays inside and in the middle of what is free', async () => {
@@ -209,7 +200,10 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
       for (const id of ['files', 'workforce', 'settings']) {
         await p.click(`.dock [data-id="${id}"]`);
         await p.waitForTimeout(150);
-        assert.ok(await free(), `${id} at ${size.width}`);
+        for (const o of await seen(p)) if (o !== `win-${id}`) await p.evaluate((x) => document.querySelector<HTMLElement>(`#${x} [data-win="min"]`)!.click(), o);
+        let ok = false;
+        for (const end = Date.now() + 3000; !ok && Date.now() < end; await p.waitForTimeout(50)) ok = await free(); // her window follows the page's size a moment later
+        assert.ok(ok, `${id} at ${size.width}`);
       }
     }
     await p.setViewportSize({ width: 1440, height: 900 });

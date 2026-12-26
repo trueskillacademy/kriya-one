@@ -138,6 +138,18 @@
 .win.busy::after { content: ""; position: absolute; inset: 0; z-index: 5; border: 2px solid var(--mark); border-radius: inherit; pointer-events: none; }
 .win .msg:not(.oset *) { position: absolute; left: 24px; top: 24px; display: grid; gap: 12px; justify-items: start; max-width: 60ch; font-size: 15px; }
 
+.wins { isolation: isolate; } /* the windows lie on each other in here, all of them under the bar and Kriya's window */
+.win { outline: none; }
+.win-menu { flex: none; display: grid; padding: 0; border: 0; border-radius: 7px; background: none; }
+:root:not([data-phone]) .win-top { touch-action: none; user-select: none; }
+/* several on the screen: the one in front has a bar at its top, a bold name and the deeper shadow */
+.several .win:not(.front) { box-shadow: 0 8px 22px rgb(6 10 34 / .28), 0 0 0 1px var(--edge); }
+.several .win:not(.front) .win-top { background: var(--ts-surface-sunken); }
+.several .win:not(.front) .win-name { font-weight: 400; color: var(--ts-text-muted); }
+.several .win:not(.front) .win-top .icon-btn { opacity: .6; }
+.several .win.front .win-top::before { content: ""; position: absolute; left: 50%; top: 3px; width: 44px; height: 3px; margin-left: -22px; border-radius: 2px; background: var(--ts-text); opacity: .55; }
+.several .win:not(.front) .rs-se:not(:hover, :focus-visible)::after { opacity: 0; }
+
 /* where a window is taken to change its size: just outside its edge, so on no button and no scroll bar of the app */
 .rs { --take: 8px; position: absolute; padding: 0; border: 0; background: none; touch-action: none; }
 @media (pointer: coarse) { .rs { --take: 18px; } }
@@ -169,6 +181,7 @@
 .dock button::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 5px; height: 5px; translate: -50% 0; border-radius: 3px; }
 .dock button.open::after { background: var(--ts-text); }
 .dock button.front::after { width: 18px; background: var(--blue); }
+.dock button.min::after { background: none; border: 1px solid var(--ts-text); }
 .dock button.busy .app-ico { outline: 3px solid var(--mark); outline-offset: 2px; }
 .dock button.busy::before { content: "K"; position: absolute; z-index: 1; right: -7px; bottom: -4px; width: 20px; height: 20px; border-radius: 6px; background: var(--ts-accent); color: var(--ts-on-accent); font: 700 11px/20px var(--ts-font-display); text-align: center; }
 .dock .n { position: absolute; z-index: 1; right: -6px; top: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #C8323B; color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
