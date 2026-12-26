@@ -3,7 +3,8 @@
 // time, Kriya's own voice never heard, and one listener in a whole browser. The rules are companionlib.js createEar.
 // Three ways to talk (ways): 'hands' (all the time, each sentence by itself), 'hold' (from down to up) and 'press' (press to
 // start, press to end). In the last two the microphone is shut at its source except while a sentence is being said.
-//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other, take (being said now, with hold or press).
+//   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other, take (being said now, with hold or press),
+//      rec (hands-free: a take is open, from the moment the gate opens it until it ends or is dropped).
 //   o: { paint(), note(text), sentence(text, take id) → Promise, label, kind, meter: the element with the bars,
 //     asClassic: hands-free measures the room as Classic's does: every time the microphone opens, and nobody talks meanwhile
 //     (without it, Companion's: once, and what is said meanwhile is kept, web/handsfree.js keepHeard),
@@ -92,8 +93,10 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   onVoice((v) => {
     if (v.target && v.target.kind !== kind) return;
     const live = v.state === 'rec' ? v.live : '';
+    const rec = v.state === 'rec' && way === 'hands';
     const got = v.state === 'busy' || !!ending;
-    if (live === L.live && got === L.gotIt) return;
+    if (live === L.live && got === L.gotIt && rec === !!L.rec) return;
+    L.rec = rec;
     L.live = live;
     if (got !== L.gotIt && got) L.heard = '';
     L.gotIt = got;
@@ -216,7 +219,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       if (!L.take) return true;
       if (performance.now() - began < 300) return ways.cancel(), false;
       // Let go before the microphone was open: nothing was heard, so nothing is sent.
-      if (L.mic === 'opening') return ways.cancel(), note('The microphone was still opening. Wait for “Listening”, then talk.'), true;
+      if (L.mic === 'opening') return ways.cancel(), note('The microphone was still opening. Wait for “Recording”, then talk.'), true;
       if (voice.state !== 'rec') return letGo(), true;
       L.take = false;
       L.mic = 'off';

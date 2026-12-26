@@ -241,7 +241,7 @@ describe('Kriya’s window', () => {
     words = 'Add a row';
     await p.click('#bar');
     await p.keyboard.down('Space');
-    await voice('listening');
+    await voice('recording');
     await until(async () => (await liveMics()) === 1, 'the microphone');
     await shot('listening');
     await p.evaluate(() => (window as any).__say(0.6));
@@ -259,14 +259,14 @@ describe('Kriya’s window', () => {
     const o = (await p.locator('.k-ask .k-orb').boundingBox())!;
     await p.mouse.move(o.x + 20, o.y + 20);
     await p.mouse.down();
-    await voice('listening');
+    await voice('recording');
     await p.waitForTimeout(700);
     await p.mouse.up();
     await until(() => prompts().length === 2, 'sent by the button');
     await voice('ready');
     // Esc throws it away.
     await p.keyboard.down('Space');
-    await voice('listening');
+    await voice('recording');
     await p.waitForTimeout(500);
     await p.keyboard.press('Escape');
     await p.keyboard.up('Space');
@@ -323,7 +323,7 @@ describe('Kriya’s window', () => {
     for (const t of ['light', 'dark']) await p.evaluate((x) => (document.documentElement.dataset.theme = x), t), await p.screenshot({ path: `${process.env.CHAT_SHOTS}/${name}-${t}.png` });
     await p.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   };
-  const down = async () => (await p.keyboard.down('Space'), await voice('listening'));
+  const down = async () => (await p.keyboard.down('Space'), await voice('recording'));
 
   test('the words are there while they are said, in all three ways to talk, and go as they were said', async () => {
     for (const w of ['hold', 'press', 'hands']) {
@@ -417,7 +417,7 @@ describe('Kriya’s window', () => {
     await talkBy('press'); // the gear keeps the focus: Space talks all the same
     words = 'One';
     await p.keyboard.press('Space');
-    await voice('listening');
+    await voice('recording');
     await p.waitForTimeout(600);
     await p.keyboard.press('Space');
     await until(() => prompts().length === 1, 'by Space');
@@ -425,7 +425,7 @@ describe('Kriya’s window', () => {
     words = 'Two';
     await p.focus('#kriya > .k-ask textarea'); // Ctrl+Alt+K works while typing too
     await p.keyboard.press('Control+Alt+KeyK');
-    await voice('listening');
+    await voice('recording');
     await p.waitForTimeout(600);
     await p.keyboard.press('Control+Alt+KeyK');
     await until(() => prompts().length === 2, 'by Ctrl+Alt+K');
@@ -433,7 +433,7 @@ describe('Kriya’s window', () => {
     words = 'Three';
     const click = () => d.bus.publish({ type: 'clicker', machine: 'm', label: 'Clicker', ev: { type: 'action', action: 'talk' } } as any);
     click();
-    await voice('listening');
+    await voice('recording');
     await p.waitForTimeout(600);
     click();
     await until(() => prompts().length === 3, 'by the clicker');
@@ -572,7 +572,7 @@ describe('Kriya’s window', () => {
       const o = (await p.locator('#talk .k-orb').boundingBox())!;
       await p.mouse.move(o.x + 20, o.y + 20);
       await p.mouse.down();
-      await until(() => p.locator('#strip', { hasText: 'Listening' }).isVisible(), 'listening');
+      await until(() => p.locator('#strip', { hasText: 'Recording' }).isVisible(), 'recording');
       if (width === 390) await shot('listening', { phone: true });
       await p.waitForTimeout(700);
       await p.mouse.up();

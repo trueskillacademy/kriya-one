@@ -196,11 +196,11 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await p.keyboard.down('Control');
     await p.keyboard.down('Alt');
     await p.keyboard.down('KeyK'); // hold to talk, told to the window by the app's frame
-    await p.waitForSelector('#kriya[data-voice="listening"]');
+    await p.waitForSelector('#kriya[data-voice="recording"]');
     await p.keyboard.up('KeyK');
     await p.keyboard.up('Alt');
     await p.keyboard.up('Control');
-    await p.waitForSelector('#kriya:not([data-voice="listening"])');
+    await p.waitForSelector('#kriya:not([data-voice="recording"])');
     for (let i = 0; i < 60 && (await mic()) === 'live'; i++) await p.waitForTimeout(50);
     assert.notEqual(await mic(), 'live');
     const q = await ctx.newPage();

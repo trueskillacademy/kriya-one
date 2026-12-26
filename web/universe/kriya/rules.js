@@ -52,8 +52,9 @@ const working = (s) => s?.phase === 'working';
 export function voiceView(l, s, busy = false) {
   const v = (state, title, sub) => ({ state, title, sub });
   if (l.lost) return v('muted', 'No connection', 'I try again by myself.');
-  if (l.take && l.mic === 'opening') return v('ready', 'Opening the microphone', 'Talk when it says Listening');
-  if (l.take || (l.way === 'hands' && l.live)) return v('listening', 'Listening', l.live ? `“${l.live}”` : endHint(l));
+  if (l.take && l.mic === 'opening') return v('ready', 'Opening the microphone', 'Talk when it says Recording');
+  // A take is open: what is said now is kept, and sent when it ends. Red, and its own word (listening is green: nobody talks).
+  if (l.take || (l.way === 'hands' && l.rec)) return v('recording', 'Recording', l.live ? `“${l.live}”` : endHint(l));
   if (l.gotIt) return v('thinking', 'Got it', 'Writing it down');
   if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'I listen again after this' : '');
   if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');

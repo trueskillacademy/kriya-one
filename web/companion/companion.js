@@ -368,7 +368,7 @@ let askedAloud = '';
 function tell(v) {
   const w = v.work ?? {};
   const st = v.start;
-  const line = [v.title, L.live ? '' : v.heard, w.title, w.sub, w.many?.map((x) => x.text).join(', '), st && `${st.line.replace(/ \d$/, ' by itself in 3 seconds')}. ${modelLabel()}, effort ${effortLabel(st.effort)}`].filter(Boolean).join('. ');
+  const line = [v.title, L.live || v.ear === 'rec' ? '' : v.heard, w.title, w.sub, w.many?.map((x) => x.text).join(', '), st && `${st.line.replace(/ \d$/, ' by itself in 3 seconds')}. ${modelLabel()}, effort ${effortLabel(st.effort)}`].filter(Boolean).join('. ');
   const urgent = !!w.alert;
   if (line === (urgent ? askedAloud : spoken)) return;
   if (urgent) askedAloud = line;

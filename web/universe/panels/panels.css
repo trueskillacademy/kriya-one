@@ -230,5 +230,6 @@
 
 /* ---- tool: an installed tool's own page ---- */
 .osp-tool { display: block; }
-.osp-tool .tool-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+/* Kriya's small window stands on none of its buttons: what it covers at the right stays free, as in Kriya's own apps. */
+.osp-tool .tool-frame { position: absolute; inset: 0; width: calc(100% - var(--room, 0px)); height: 100%; border: 0; background: #fff; }
 .osp-tool .tool-none { padding: 28px; }

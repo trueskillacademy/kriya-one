@@ -26,6 +26,10 @@ describe('An app’s name is there once', () => {
     }
     return count;
   }, name);
+  const until = async (f: () => Promise<boolean>) => {
+    for (let i = 0; i < 60; i++, await new Promise((r) => setTimeout(r, 50))) if (await f()) return;
+    assert.fail('Kriya’s window covers the buttons');
+  };
   for (const phone of [false, true]) {
     test(phone ? 'on a phone' : 'on a computer', async () => {
       const p = await k.page('/universe');
@@ -46,6 +50,14 @@ describe('An app’s name is there once', () => {
       assert.equal(await tool.locator('.brand, .mark').filter({ visible: true }).count(), 0);
       const bar = (await tool.locator('header.bar').evaluate((e) => [e.getBoundingClientRect().height, e.scrollWidth - e.clientWidth])) as number[];
       assert.ok(bar[0]! <= 42 && bar[1]! <= 0, `one slim row, nothing cut off: ${bar}`);
+      if (!phone) {
+        // Kriya's small window, in its home place, stands on none of the tool's buttons.
+        await until(async () => {
+          const k = (await p.locator('#kriya').boundingBox())!;
+          const b = (await tool!.locator('#opts').boundingBox())!;
+          return b.x + b.width <= k.x;
+        });
+      }
       for (const id of ['back', 'reload', 'url', 'ground', 'ctl', 'opts']) assert.ok(await tool.locator(`#${id}`).isVisible(), id);
       await p.close();
     });

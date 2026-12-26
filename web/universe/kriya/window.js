@@ -92,7 +92,7 @@ function parts(desk, talk) {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     return b;
   }
-  const orbInside = (v) => (v === 'listening' ? bars() : icon(ORB[v] ?? 'mic'));
+  const orbInside = (v) => (v === 'recording' ? bars() : icon(ORB[v] ?? 'mic'));
 
   // ---- the conversation
   const DO = {
@@ -230,7 +230,7 @@ function parts(desk, talk) {
         const op = talk.feed.master?.op;
         text(title, op ? opLabel(op) : v.title);
         // The words being said are in the conversation, as they come.
-        const more = op ? '' : L.live && v.state === 'listening' ? endHint(L) : v.sub;
+        const more = op ? '' : L.live && v.state === 'recording' ? endHint(L) : v.sub;
         text(sub, more);
         sub.title = more;
         const t = micTrouble({ ...L, muted: L.muted || L.way !== 'hands' });
@@ -438,7 +438,7 @@ export function mountKriya(el, desk) {
     redraw(badge, v.state, () => P.orbInside(v.state));
     bub.hidden = !(inBub && st.open);
     text(bubLook, `Looking at: ${looking(desk.front())}`);
-    text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.sub].filter(Boolean).join(': '));
+    text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.state === 'recording' ? endHint(L) : v.sub].filter(Boolean).join(': ')); // the words themselves are in the conversation: told once, not at every word
     place();
   }
   const offs = [talk.on(draw), ...['front', 'room', 'theme', 'apps'].map((t) => desk.on(t, draw))];
@@ -535,7 +535,8 @@ export function mountTalk(buttonEl, stripEl, desk) {
     const key = b ? `${b.kind}|${b.title}|${s?.job?.id ?? ''}|${s?.phase}` : '';
     const acts = () => (b?.acts.length ? h('div', { class: 'k-acts' }, b.acts.map(([id, label, look]) => P.button(id, label, look, P.DO[id], stripEl))) : null);
     let what = null;
-    if (L.take || L.gotIt || (L.way === 'hands' && L.live)) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
+    if (v.state === 'recording') what = [['t'], () => [h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('b', {}, v.title), h('p', { 'aria-hidden': 'true' })]];
+    else if (L.take || L.gotIt) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (b?.kind === 'ask' || b?.kind === 'cut') what = [['q', b], () => [h('div', { class: 'k-say' }, h('b', {}, b.title), b.sub ? h('p', {}, b.sub) : null, b.warnings.map((w) => h('p', { class: 'warn' }, w)), acts())]];
     else if (b?.kind === 'work' || (talk.busy() && !L.note)) what = [['w', v.title, v.sub, b?.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b?.kind === 'work' && b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];
     else if (v.state === 'calibrating') what = [['c'], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
@@ -543,6 +544,8 @@ export function mountTalk(buttonEl, stripEl, desk) {
     else if ((shown || b?.acts.length) && gone !== key) what = [['a', shown?.id, b], () => [h('div', { class: 'k-say' }, h('p', {}, shown?.text ?? (b.title || 'Done.')), acts()), close(key)]];
     stripEl.hidden = !what;
     redraw(stripEl, what?.[0] ?? null, () => what?.[1]() ?? []);
+    // The words as they come are for the eyes: a screen reader is told once that it records.
+    if (v.state === 'recording') text(stripEl.querySelector('p'), v.sub);
   }
   const offs = [talk.on(draw), offNew, desk.on('front', draw)];
   draw();

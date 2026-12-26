@@ -25,8 +25,6 @@
 #tabs [aria-current] { background: var(--well-2); font-weight: 600; }
 #tabs :is(img, .icon) { width: 24px; height: 24px; border-radius: 6px; }
 #talk { display: grid; place-items: center; width: 58px; height: 58px; margin: auto; padding: 0; border: 0; border-radius: 50%; background: linear-gradient(160deg, #3E60DC, #0D2478); color: #fff; box-shadow: 0 4px 12px rgb(8 12 40 / .35), 0 0 0 3px var(--st, transparent); }
-#talk[data-voice="listening"] { --st: #12A06A; }
-#talk[data-voice="muted"] { --st: #C8323B; }
 #t-dot { position: absolute; left: calc(50% + 14px); top: 5px; width: 13px; height: 13px; border-radius: 50%; background: #F5A524; box-shadow: 0 0 0 2px var(--glass-2); }
 [data-phone] #ph-strip:not([hidden]):not(:empty) { grid-row: 3; z-index: 990; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 8px 6px 16px; background: var(--glass-2); box-shadow: 0 -1px 0 var(--hair); font-size: 15px; line-height: 1.35; }
 #ph-strip > b { font-weight: 600; }
