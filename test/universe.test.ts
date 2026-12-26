@@ -21,6 +21,7 @@ const io = {
   write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)),
 };
 const { store } = await import('../server/store.ts');
+const { paths } = await import('../server/config.ts');
 store.load();
 const universe = await import('../server/universe.ts');
 const reg = await import('../server/universeapps.ts');
@@ -282,18 +283,7 @@ test('Kriya is busy with something else: Claude Code takes the request into that
   assert.match(t.steered[0]!, /^\[you, in the OS view, while you work\] Add one\n\[on the screen\]/);
   assert.equal(p.state.phase, 'working');
   await add('one');
-  // Stop ends only the work in the app; the letter goes on.
-  await call('stop');
-  assert.equal(K.interrupts, 0);
-  assert.match(t.steered[1]!, /pressed Stop: leave the request/);
-  assert.equal((await add('late')).code, 'stopped');
-  assert.ok(!t.over);
-  assert.equal(store.state.inbox.length, 0);
-  // And a new request is taken again.
-  await say('Add two');
-  assert.equal(t.steered.length, 3);
-  assert.ok((await add('two')).rev);
-  t.end('The letter is done.');
+  t.end('The letter is done, and one is added.');
   await until(() => p.state.phase === 'done');
 
   K.steers = false;
@@ -303,6 +293,60 @@ test('Kriya is busy with something else: Claude Code takes the request into that
   assert.match(p.state.job.title, /busy with something else/);
   t2.end('ok');
   assert.match((await turnAt(2)).prompt, /Add three/);
+});
+
+test('Stop ends Kriya’s thinking whatever it is about: a message from Classic, also with a request from here in it', async () => {
+  const p = await desk('cards');
+  assert.equal((await call('stop')).stopped, false, 'nothing runs');
+  enqueue('you', 'Write a long letter');
+  const t = await turnAt();
+  assert.equal((await call('stop')).stopped, true);
+  assert.equal(K.interrupts, 1);
+  assert.ok(t.over);
+  enqueue('you', 'Another letter');
+  const t2 = await turnAt(1);
+  await say('Add one');
+  await until(() => p.state.phase === 'working');
+  assert.equal((await call('stop')).stopped, true);
+  assert.equal(K.interrupts, 2);
+  assert.ok(t2.over);
+  assert.equal(p.state.phase, 'stopped');
+});
+
+test('a message as long as in Classic, with its line breaks and its files; a file alone is a message too', async () => {
+  const p = await desk('cards');
+  const file = path.join(paths.uploads, 'u1-plan.txt');
+  fs.mkdirSync(paths.uploads, { recursive: true });
+  fs.writeFileSync(file, 'beds');
+  const long = `First line\nSecond line\n${'word '.repeat(6000)}end`;
+  assert.equal((await call('say', { text: long, id: 'long-1', via: 'typed', attachments: [{ path: file, name: 'plan.txt' }] })).status, 200);
+  const t = await turnAt();
+  assert.ok(t.prompt.includes(long));
+  assert.ok(t.prompt.includes(`Attached files:\n- ${file}`));
+  const m = store.chatMessages(5).filter((x) => x.role === 'user').at(-1)!;
+  assert.equal(m.text, long);
+  assert.deepEqual(m.meta?.attachments, [{ path: file, name: 'plan.txt' }]);
+  assert.ok(p.state.heard.length <= 600, 'the page is told the beginning');
+  t.end('ok');
+  await until(() => p.state.phase === 'done');
+  await call('say', { text: '', id: 'file-1', via: 'typed', attachments: [{ path: file, name: 'plan.txt' }] });
+  const t2 = await turnAt(1);
+  assert.ok(t2.prompt.startsWith('Attached files:'));
+  assert.equal(p.state.heard, 'plan.txt');
+  t2.end('ok');
+  await until(() => p.state.phase === 'done');
+  assert.equal((await call('say', { text: 'and this', id: 'file-2', via: 'typed', attachments: [{ path: '/etc/passwd', name: 'x' }] })).status, 400);
+  assert.equal((await call('say', { text: '', id: 'none-1', via: 'typed' })).status, 400);
+});
+
+test('a recording that is sent again is one message', async () => {
+  const p = await desk('cards');
+  const one = { text: 'Add one', id: 'take:abcdefgh-1', take: 'take:abcdefgh-1', via: 'voice' };
+  assert.equal((await call('say', one)).how, 'started');
+  assert.equal((await call('say', one)).how, 'duplicate');
+  assert.equal((await call('say', { ...one, id: 'other-id' })).how, 'duplicate');
+  (await turnAt()).end('ok');
+  await until(() => p.state.phase === 'done');
 });
 
 // ---------------------------------------------------------------- stop, go on, undo, restart
