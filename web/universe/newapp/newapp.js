@@ -134,8 +134,9 @@ export async function openNewApp(desk) {
     return void desk.toast(says(e));
   }
   const p = base(s);
-  const note = p.state === 'unavailable' ? 'Not available yet' : p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
-  const el = show(desk, 'What kind of app?', `<p class="na-sub">Pick one. Kriya builds it, you say what it should do.</p><div class="na-kinds">${Object.entries(KINDS).map(([k, d]) => `<button type="button" data-kind="${k}"><div class="pic">${PICTURES[k]}</div><div class="tx"><h3>${d.name}</h3><p>${desk.phone && k === 'native' ? `Made for ${HOST}, not for this phone.` : d.line}</p><p class="ex"><b>For example:</b> ${d.ex}</p>${k === 'native' && note ? `<p class="dn">${note}</p>` : ''}</div></button>`).join('')}</div>`);
+  // The third kind is offered once its parts are published for this system (server/osshellparts.ts), without a change here.
+  const note = p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
+  const el = show(desk, 'What kind of app?', `<p class="na-sub">Pick one. Kriya builds it, you say what it should do.</p><div class="na-kinds">${Object.entries(KINDS).filter(([k]) => k !== 'native' || p.state !== 'unavailable').map(([k, d]) => `<button type="button" data-kind="${k}"><div class="pic">${PICTURES[k]}</div><div class="tx"><h3>${d.name}</h3><p>${desk.phone && k === 'native' ? `Made for ${HOST}, not for this phone.` : d.line}</p><p class="ex"><b>For example:</b> ${d.ex}</p>${k === 'native' && note ? `<p class="dn">${note}</p>` : ''}</div></button>`).join('')}</div>`);
   el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => (b.dataset.kind === 'native' && !['have', 'loading'].includes(base(s).state) ? ready(desk) : form(desk, b.dataset.kind))));
 }
 

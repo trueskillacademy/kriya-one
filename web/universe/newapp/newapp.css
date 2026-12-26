@@ -16,6 +16,8 @@
 
 /* the three cards */
 .na-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 872px; max-width: 100%; }
+/* The native app is not offered yet: two cards. */
+.na-kinds:not(:has(> :nth-child(3))) { grid-template-columns: repeat(2, 1fr); width: 584px; }
 .na .na-kinds button { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; border-radius: 18px; background: var(--ts-surface-raised); box-shadow: 0 0 0 1px var(--ts-border), var(--ts-shadow-2); text-align: left; transition: transform .2s, box-shadow .2s; }
 .na .na-kinds button:hover { transform: translateY(-4px); box-shadow: 0 0 0 2px var(--ts-focus), var(--ts-shadow-3); }
 .na-kinds .pic { flex: none; height: 164px; }
@@ -66,7 +68,7 @@
 .na-phone .na-btn { min-height: 48px; font-size: 16px; }
 .na-phone .na-row .na-btn { flex: 1; }
 .na-phone .na-row .sp { display: none; }
-.na-phone .na-kinds { grid-template-columns: 1fr; gap: 12px; }
+.na.na-phone .na-kinds { grid-template-columns: 1fr; gap: 12px; width: 872px; }
 .na.na-phone .na-kinds button { display: grid; grid-template-columns: 112px minmax(0, 1fr); }
 .na-phone .na-kinds .pic { align-self: start; height: auto; aspect-ratio: 280 / 164; margin: 15px 0 0 12px; overflow: hidden; border-radius: 10px; }
 .na-phone .na-kinds .tx { padding: 12px 14px 13px; }
