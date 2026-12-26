@@ -71,6 +71,32 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     assert.deepEqual(await seen(p), ['win-files']);
   });
 
+  test('one gap beside Kriya’s small window: the page leaves it where the window fills, the window itself where it has its size', async () => {
+    const p = await open();
+    await start(p, 'tool:calculator');
+    for (const id of ['tool:calculator', 'settings']) {
+      const w = `#win-${id.replace(':', '-')}`;
+      if (id === 'settings') await p.click('#set'), await p.waitForSelector(`${w} #app[data-page]`);
+      const page = id === 'settings' ? `${w} .set-page` : `${w} iframe`;
+      const room = () => p.locator(`${w} .win-body`).evaluate((b: any) => parseFloat(b.style.getPropertyValue('--room')));
+      const her = await box(p, '#kriya');
+      const own = await box(p, w);
+      assert.ok(own.x + own.width <= her.x, `${id}: beside her`);
+      assert.equal(await room(), 0);
+      assert.equal((await box(p, page)).width, own.width, `${id}: the page has the whole window`);
+      await p.click(`${w} [data-win="fill"]`);
+      assert.ok((await room()) > 0);
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the page follows with the next picture
+      const at = await box(p, page);
+      assert.ok(at.x + at.width <= her.x && at.x + at.width > her.x - 20, `${id}: the page ends at her, once: ${JSON.stringify([at, her])}`);
+      for (const b of ['aside', 'fill', 'close']) await p.locator(`${w} [data-win="${b}"]`).click({ trial: true });
+      const kept = p.waitForResponse((r) => r.url().endsWith('/api/os/desk/layout'));
+      await p.click(`${w} [data-win="fill"]`);
+      await kept;
+    }
+    assert.deepEqual(k.errors, []);
+  });
+
   test('no size, or one that can’t be: a medium window, not the whole screen', async () => {
     const p = await open();
     for (const id of ['tool:no-size', 'tool:bad-size']) {
