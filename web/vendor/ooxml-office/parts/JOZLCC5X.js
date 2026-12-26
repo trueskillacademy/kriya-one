@@ -1,0 +1,1 @@
+import{v as a}from"./XYV6ZZPB.js";var l={color1:"#000000",color2:"#D9C3A5"},n={bright:70,contrast:-70},t=r=>r.kind==="luminance"&&r.brightness===n.bright/100&&r.contrast===n.contrast/100,c=(r,i)=>a(r.filter(o=>o.kind!=="grayscale"&&!t(o)&&!(o.kind==="standard"&&(o.name==="duotone"||o.name==="biLevel"))),i);export{l as a,c as b};

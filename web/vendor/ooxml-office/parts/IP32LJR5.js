@@ -1,0 +1,1 @@
+function o(l,a){let e;return{get(){if(e)return e.value;let t;try{t=JSON.parse(globalThis.localStorage?.getItem(l)??"null")}catch{}return a(t)},set(t){try{let r=globalThis.localStorage;if(r){r.setItem(l,JSON.stringify(t)),e=void 0;return}}catch{}e={value:t}}}}export{o as a};

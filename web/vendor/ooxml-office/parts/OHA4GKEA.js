@@ -1,0 +1,1 @@
+var o=[["draft","Draft"],["print","Print Layout"],["web","Web Layout"],["read","Read Mode"],["outline","Outline"],["focus","Focus"]];function r(e){return o.some(([t])=>t===e)}function u(e,t){let n=e.element.ownerDocument.createElement("style");return n.textContent=t,e.frame.append(n),n}export{o as a,r as b,u as c};

@@ -1,0 +1,1 @@
+function f(r){let n=r[0]===239&&r[1]===187&&r[2]===191?3:0;for(;n<64&&[9,10,13,32].includes(r[n]??-1);)n++;if([123,92,114,116,102,49].every((t,i)=>r[n+i]===t)){let t=r[n+6]??0;if(t<48||t>57)return n}}export{f as a};

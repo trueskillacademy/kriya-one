@@ -1,0 +1,1 @@
+function a(t){let e=Symbol.for(`ooxml-core.${t}`),o=globalThis,n=o[e];if(n instanceof WeakMap)return n;let r=new WeakMap;return Object.defineProperty(o,e,{value:r,configurable:!0,enumerable:!1}),r}export{a};

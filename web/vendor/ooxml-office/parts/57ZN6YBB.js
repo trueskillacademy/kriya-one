@@ -1,0 +1,1 @@
+var o,a;function i(){return o!==void 0}function r(t,n){o?.equationEdited(t,n)}function e(){if(!o)throw new Error("Word collaboration is not loaded: await prepareDocxCollaboration() before starting it.");return o}async function l(){o||(a??=import("./YMHLAJ2K.js").then(({docxCollaborationStack:t})=>o??=t,t=>{throw a=void 0,t}),await a)}export{i as a,r as b,e as c,l as d};
