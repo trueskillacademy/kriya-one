@@ -64,8 +64,8 @@ const localSource = (repo: string, file: string) => (LOCAL_SOURCES[repo] ? path.
 const hf = () => (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.co').replace(/\/+$/, '');
 
 /**
- * Base URL for optional voice files attached to our own Kriya One GitHub release (founder's rule: our own release,
- * never the author's site at run time). Kept in ONE constant; tests may override via KRIYA_RELEASE_ASSETS_BASE.
+ * Base URL for optional voice files attached to our own Kriya One GitHub release, never the author's site at run time.
+ * Kept in ONE constant; tests may override via KRIYA_RELEASE_ASSETS_BASE.
  */
 export const RELEASE_ASSETS_BASE_URL = 'https://github.com/trueskillacademy/kriya-one/releases/download/v0.5.9';
 const releaseAssetsBase = () => (process.env.KRIYA_RELEASE_ASSETS_BASE || RELEASE_ASSETS_BASE_URL).replace(/\/+$/, '');

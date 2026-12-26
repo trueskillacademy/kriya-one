@@ -89,7 +89,8 @@ skill back in. The memory browser refuses links planted in a skill folder.
   (Kriya One: an app put online on Firebase Hosting, `app_wizard` → `publish_plan` → preview → approval → live, and
   rollback; docs/kriya-one/PUBLISHING.md), and `3d-studio` (parametric 3D models on the canvas with interactive
   viewer, sliders, physics, load estimates, build guide, and STL/STEP/3MF export; bundled Open CASCADE WebAssembly
-  engine). Each is copied in once
+  engine), and `office-files` (.pptx, .docx and .xlsx files, checked before they are handed over; `server/officemake.ts`).
+  Each is copied in once
   when missing;
   one the user deleted stays deleted (`state/skills-bundled.json`).
 - On an update (0.4.16+), a bundled skill whose copy is still exactly one Kriya shipped (its fingerprint, recorded in
