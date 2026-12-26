@@ -354,8 +354,9 @@ export async function mount(el, host) {
 
   async function pdfNow() {
     bar.say('Making the PDF…');
-    const { path } = await exportPdf();
-    bar.say(`PDF made: ${path.split(/[\\/]/).at(-1)}`);
+    const { path, missing } = await exportPdf();
+    const name = path.split(/[\\/]/).at(-1);
+    bar.say(missing ? `PDF made: ${name}. Some text is not in it (slide ${missing}): there is no font here for its script` : `PDF made: ${name}`, !!missing);
   }
   async function exportPdf() {
     const { exportPptxFilePdf } = await import('../../../vendor/ooxml-office/presentation-pdf.js');
@@ -367,7 +368,9 @@ export async function mount(el, host) {
       r = await exportPptxFilePdf(await bytesNow());
     }
     const made = await host.files.create({ name: `${(file?.name ?? 'New presentation').replace(/\.\w+$/, '')}.pdf`, bytes: r.bytes });
-    return { path: made.path, pages: r.report?.pages };
+    // What the PDF had to leave out (text in a script none of its fonts has, such as Hindi or Kannada).
+    const slidesLeft = [...new Set((r.report?.omitted ?? []).flatMap((o) => o.slides ?? []))];
+    return { path: made.path, pages: r.report?.pages, ...(slidesLeft.length ? { missing: slidesLeft.join(', ') } : {}) };
   }
 
   const blank = async () => (await import('./blank.js')).blankPptx();

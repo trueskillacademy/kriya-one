@@ -283,6 +283,7 @@ test('Presentation: view only, slides change with a mark, undo, stop, saving, Hi
   const r = await app(page, 'exportPdf');
   assert.equal(fs.readFileSync(path.join(dir, 'deck.pdf')).subarray(0, 5).toString(), '%PDF-', JSON.stringify(r));
   assert.equal(r.pages, 4);
+  assert.equal(r.missing, '2', 'Kriya and the person are told that Hindi and Kannada text could not go into the PDF (no font here)');
   await page.close();
   clean();
 });
