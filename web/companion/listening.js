@@ -6,7 +6,7 @@
 //   L: the window's own state; this writes mic, micLabel, live, gotIt, heard, other, take (being said now, with hold or press).
 //   o: { paint(), note(text), sentence(text, take id) → Promise, label, kind, meter: the element with the bars,
 //     keepFailed: a sentence that could not be written down or sent stays on this device (web/voicefailed.js: Resend) }
-import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, releaseMic, setHandsFree, startListening, stopListening, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, releaseMic, setHandsFree, startListening, stopListening, TAB, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { createEar, silenceWatch } from './companionlib.js';
 
@@ -116,7 +116,9 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   }
   others.onmessage = (e) => {
     const { tab, on, sound } = e.data ?? {};
-    if (typeof tab !== 'string') return;
+    // This page's own voice comes back on the channel too: it is not another window's. A press while it reads aloud stops it
+    // and listens (it used to be swallowed, with no word about it).
+    if (typeof tab !== 'string' || tab === TAB) return;
     // Its claim comes as soon as it wants to speak, long before the first sound: deaf only while it sounds (told every 5 s).
     if (on && sound) heardOthers.set(tab, Date.now() + 7_000);
     else heardOthers.delete(tab);

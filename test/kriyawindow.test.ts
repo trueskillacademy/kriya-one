@@ -37,7 +37,7 @@ test('the states in words, for each way to talk', () => {
   assert.deepEqual(v({ take: true, live: 'add a row' }), ['listening', 'Listening', '“add a row”']);
   assert.deepEqual(v({ way: 'hands', mic: 'listening' }), ['listening', 'Listening', 'Just talk']);
   assert.deepEqual(v({ way: 'hands', muted: true }), ['muted', 'Muted', 'I cannot hear you']);
-  assert.deepEqual(v({ speaking: true, way: 'hands' }), ['speaking', 'Speaking', 'You can talk over me']);
+  assert.deepEqual(v({ speaking: true, way: 'hands' }), ['speaking', 'Speaking', 'I listen again after this']);
   assert.deepEqual(v({}, { phase: 'working', job: { title: 'Working in Sheets', parts: [{ s: 'working', t: 'Adding a total' }] } }), ['thinking', 'Working', 'Adding a total']);
   assert.equal(v({ mic: 'refused' })[1], 'E', 'a microphone’s trouble in its own words');
   assert.deepEqual(v({ take: true, mic: 'opening' }), ['ready', 'Opening the microphone', 'Talk when it says Listening'], 'not “Listening” before it does');

@@ -55,7 +55,7 @@ export function voiceView(l, s, busy = false) {
   if (l.take && l.mic === 'opening') return v('ready', 'Opening the microphone', 'Talk when it says Listening');
   if (l.take || (l.way === 'hands' && l.live)) return v('listening', 'Listening', l.live ? `“${l.live}”` : endHint(l));
   if (l.gotIt) return v('thinking', 'Got it', 'Writing it down');
-  if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'You can talk over me' : '');
+  if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'I listen again after this' : '');
   if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');
   // The microphone's own troubles, and who else has it, in Companion's words.
   if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);

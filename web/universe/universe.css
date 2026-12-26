@@ -18,7 +18,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 .desk { position: fixed; inset: 0; margin: 0; display: grid; grid-template: 34px minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; color: var(--ts-text); background: linear-gradient(light-dark(#2F63D6, #0A1238), light-dark(#F6B79A, #4A2B63) 62%, light-dark(#0B1C63, #050713)); font: 14px/1.4 var(--ts-font-sans); }
-.desk button { font: inherit; color: inherit; cursor: pointer; }
+.desk button:where(:not(.k-btn, .k-follow-pill)) { font: inherit; color: inherit; cursor: pointer; }
 .desk :is(p, h1, h2, h3) { margin: 0; }
 .desk :focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
 .app-ic { display: block; border-radius: 25%; }

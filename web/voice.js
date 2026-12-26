@@ -1047,7 +1047,8 @@ const taking = () => voice.state !== 'idle';
 // (pagehide); one that dies without a word (crashed, killed, its machine asleep) stops renewing its claim, which it
 // does every CLAIM_BEAT_MS while it speaks, so it holds the others up for OTHER_TAB_MS at most (a long line is
 // renewed, not cut short by the lapse).
-const TAB = Math.random().toString(36).slice(2);
+/** This page on the channel 'upa-voice'. */
+export const TAB = Math.random().toString(36).slice(2);
 export const OTHER_TAB_MS = 15_000;
 const CLAIM_BEAT_MS = 5_000;
 const otherTabs = new Map();

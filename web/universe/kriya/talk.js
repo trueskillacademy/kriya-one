@@ -60,7 +60,7 @@ function createTalk(desk) {
   const meter = document.createElement('span'); // the bars are not drawn here; listening.js wants one
   meter.append(document.createElement('i'));
 
-  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t, take) => sentence(t, take), label: 'Kriya', kind: 'companion', meter, keepFailed: true });
+  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t, take) => sentence(t, take), label: 'Kriya', kind: 'universe', meter, keepFailed: true });
   ways.set(L.way);
   if (L.muted) ear.set('muted', true);
 
@@ -178,7 +178,8 @@ function createTalk(desk) {
   initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => {} });
 
   // What could not be written down or sent: at the end of the conversation, with Resend, as in Classic.
-  initVoiceFailed({ api, toast: note, rerender: paint });
+  // Sent again later it is only words for Kriya: a late “yes” answers nothing that came since.
+  initVoiceFailed({ api, toast: note, rerender: paint, own: (r) => (r.kind === 'universe' ? spoken : null) });
 
   // ---- reading a reply aloud
   let early = '';

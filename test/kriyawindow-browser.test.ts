@@ -17,6 +17,7 @@ describe('Kriya’s window', () => {
   const errors: string[] = [];
   let words = ''; // what the stand-in speech-to-text makes of the next sentence
   let spoken: string[] = [];
+  let voiceOf: Buffer | null = null; // the sound of Kriya's voice; null: it has none
   before(async () => {
     [d, browser] = await Promise.all([fakeDesk(async () => 'Done.'), launchChromium({ mic: true })]);
   });
@@ -46,7 +47,7 @@ describe('Kriya’s window', () => {
     });
     await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
     await ctx.route('**/api/voice/transcribe', (r) => r.fulfill({ json: { text: words } }));
-    await ctx.route('**/api/voice/tts**', (r) => (spoken.push(decodeURIComponent(r.request().url() + (r.request().postData() ?? ''))), r.fulfill({ status: 500, body: '' })));
+    await ctx.route('**/api/voice/tts**', (r) => (spoken.push(decodeURIComponent(r.request().url() + (r.request().postData() ?? ''))), voiceOf ? r.fulfill({ contentType: 'audio/wav', body: voiceOf }) : r.fulfill({ status: 500, body: '' })));
     p = await ctx.newPage();
     p.on('pageerror', (e) => errors.push(String(e)));
     await p.goto(`${d.base}/kriya-stub${q}`);
@@ -61,6 +62,7 @@ describe('Kriya’s window', () => {
     d.store.resetChat([]);
     words = '';
     spoken = [];
+    voiceOf = null;
     await open();
   });
   const until = async (f: () => unknown, what: string, ms = 8000) => {
@@ -306,6 +308,108 @@ describe('Kriya’s window', () => {
     await p.keyboard.press('Space');
     assert.equal(await p.evaluate(() => (window as any).kriya.form()), 'right');
     assert.equal(await liveMics(), 0);
+  });
+
+  /** A quiet sound of so many seconds. */
+  const wav = (secs: number) => {
+    const n = Math.round(8000 * secs) * 2;
+    const b = Buffer.alloc(44 + n);
+    b.write('RIFF', 0), b.writeUInt32LE(36 + n, 4), b.write('WAVEfmt ', 8), b.writeUInt32LE(16, 16), b.writeUInt16LE(1, 20), b.writeUInt16LE(1, 22), b.writeUInt32LE(8000, 24), b.writeUInt32LE(16000, 28), b.writeUInt16LE(2, 32), b.writeUInt16LE(16, 34), b.write('data', 36), b.writeUInt32LE(n, 40);
+    for (let i = 0; i < n / 2; i++) b.writeInt16LE(Math.round(900 * Math.sin(i / 5)), 44 + i * 2);
+    return b;
+  };
+  const picture = async (name: string) => {
+    if (!process.env.CHAT_SHOTS) return;
+    for (const t of ['light', 'dark']) await p.evaluate((x) => (document.documentElement.dataset.theme = x), t), await p.screenshot({ path: `${process.env.CHAT_SHOTS}/${name}-${t}.png` });
+    await p.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  };
+  const down = async () => (await p.keyboard.down('Space'), await voice('listening'));
+
+  test('the words are there while they are said, in all three ways to talk, and go as they were said', async () => {
+    for (const w of ['hold', 'press', 'hands']) {
+      await talkBy(w);
+      if (w !== 'hands') await down();
+      if (w === 'press') await p.keyboard.up('Space');
+      if (w === 'hands') await until(async () => (await said()) === 'Listening', 'it listens');
+      words = `add a ${w} row`;
+      await p.evaluate(() => (window as any).__say(2.6));
+      await until(() => p.locator('#kriya .k-draft', { hasText: words }).isVisible(), `${w}: the words, live`);
+      if (w === 'hold') await picture('desktop-10-live');
+      if (w === 'hold') await p.keyboard.up('Space');
+      if (w === 'press') await p.keyboard.press('Space');
+      await until(() => prompts().some((x) => x.includes(words)), `${w}: sent`, 12_000);
+      await until(() => p.locator('#kriya .k-draft').isHidden(), `${w}: the message has taken their place`);
+      await voice(w === 'hands' ? 'listening' : 'ready');
+    }
+  });
+
+  test('the last word: it goes on recording a moment after one lets go', async () => {
+    words = 'to the end';
+    await down();
+    await p.evaluate(() => {
+      const w = window as any;
+      const [t] = w.__mics.slice(-1);
+      const stop = t.stop.bind(t);
+      w.__up = 0;
+      addEventListener('keyup', () => (w.__up = performance.now()), true);
+      t.stop = () => ((w.__shut = performance.now()), stop());
+    });
+    await p.waitForTimeout(700);
+    await p.keyboard.up('Space');
+    await until(() => p.evaluate(() => (window as any).__shut), 'the microphone goes off');
+    const ms = await p.evaluate(() => (window as any).__shut - (window as any).__up);
+    assert.ok(ms >= 290 && ms < 900, `${ms} ms`);
+    await until(() => prompts().some((x) => x.includes('to the end')), 'sent');
+  });
+
+  test('a press while Kriya reads an answer aloud: it stops reading and listens', async () => {
+    voiceOf = wav(6);
+    words = 'first';
+    await down();
+    await p.waitForTimeout(500);
+    await p.keyboard.up('Space');
+    await voice('speaking');
+    await down(); // its own voice is not another window's: this press was swallowed
+    words = 'second';
+    await p.waitForTimeout(500);
+    await p.keyboard.up('Space');
+    await until(() => prompts().some((x) => x.includes('second')), 'the second is heard');
+  });
+
+  test('read replies aloud, off: the answer to spoken words is only written', async () => {
+    await p.click('.k-gear');
+    await p.click('.kw-pop [data-aloud]');
+    await p.keyboard.press('Escape');
+    words = 'quietly';
+    await down();
+    await p.waitForTimeout(500);
+    await p.keyboard.up('Space');
+    await p.locator('#kriya .k-kri', { hasText: 'Done.' }).waitFor();
+    await p.waitForTimeout(400);
+    assert.deepEqual(spoken, []);
+  });
+
+  test('a recording that could not be sent is kept and offered again: the same sound, one message', async () => {
+    const sent: number[] = [];
+    let broken = true;
+    await ctx.route('**/api/voice/transcribe', (r) => (sent.push(r.request().postDataBuffer()?.length ?? 0), broken ? r.abort('connectionreset') : r.fulfill({ json: { text: 'keep this' } })));
+    await down();
+    await p.waitForTimeout(900);
+    await p.keyboard.up('Space');
+    const again = p.locator('#kriya .vf-resend');
+    await again.waitFor();
+    assert.match((await p.locator('.k-word').first().textContent())!, /recording is kept/);
+    await picture('desktop-14-resend');
+    await p.reload(); // it is on this device, not in the page
+    await p.waitForFunction(() => (window as any).ready);
+    await again.waitFor();
+    broken = false;
+    const was = sent.at(-1);
+    await again.click();
+    await until(() => prompts().filter((x) => x.includes('keep this')).length === 1, 'sent once');
+    assert.equal(sent.at(-1), was, 'the same recording');
+    await again.waitFor({ state: 'hidden' });
+    assert.equal(d.store.chatMessages(50).filter((m: any) => m.role === 'user').length, 1);
   });
 
   test('press to start, press to end: Space, Ctrl+Alt+K, the clicker; text is spoken only for what was spoken', async () => {

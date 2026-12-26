@@ -14,8 +14,8 @@
 
 :is(.kw, .kw-orb, .kw-strip, .kw-pop) *, .kw { box-sizing: border-box; }
 :is(.kw, .kw-orb, .kw-strip, .kw-pop) [hidden], .kw-strip[hidden] { display: none !important; }
-:is(.kw, .kw-orb, .kw-strip, .kw-pop) :is(button, textarea) { font: inherit; color: inherit; }
-:is(.kw, .kw-orb, .kw-strip, .kw-pop) button { cursor: pointer; background: none; border: 0; padding: 0; margin: 0; }
+:is(.kw, .kw-orb, .kw-strip, .kw-pop) :is(button, textarea):where(:not(.k-follow-pill)) { font: inherit; color: inherit; }
+:is(.kw, .kw-orb, .kw-strip, .kw-pop) button:where(:not(.k-follow-pill)) { cursor: pointer; background: none; border: 0; padding: 0; margin: 0; }
 :is(.kw, .kw-orb, .kw-strip, .kw-pop) :is(p, ul) { margin: 0; padding: 0; list-style: none; }
 :is(.kw, .kw-orb, .kw-strip, .kw-pop) b { font-weight: 600; }
 :is(.kw, .kw-orb, .kw-strip, .kw-pop) svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; display: block; flex: none; }

@@ -26,7 +26,8 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-const deps = { api: null, toast: () => {}, rerender: () => {} };
+// own(take): what sends a kept take of this page's own kind, also after a reload (Kriya's window in the OS view); or null.
+const deps = { own: () => null, api: null, toast: () => {}, rerender: () => {} };
 /** The failed takes (status 'failed'), and the ones a resend from here is sending. */
 let items = [];
 const sending = new Map(); // id → status line ("Sending… 40%", "Transcribing…")
@@ -101,10 +102,12 @@ function setStatus(id, s) {
 
 /** Where a resent take goes: its own target when this page has it, else the assistant (a spoken message). */
 function deliverFor(r) {
+  const own = deps.own(r);
+  if (own) return (text) => own(text, r.id);
   const t = targets.get(r.id);
   if (t?.deliver) return (text) => t.deliver(text, r.id);
   return async (text) => {
-    const said = r.kind === 'assistant' || !r.label ? text : `(said about “${r.label}”) ${text}`;
+    const said = ['assistant', 'universe'].includes(r.kind) || !r.label ? text : `(said about “${r.label}”) ${text}`;
     try {
       await deps.api('/api/chat', { text: said, voice: true, take: r.id });
     } catch (e) {
