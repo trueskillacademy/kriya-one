@@ -155,11 +155,11 @@ describe('Add New App: the server', () => {
   test('native app that needs more: asked before anything is built, and by the worker', async () => {
     const id = await add({ kind: 'native', name: 'Label printer', want: 'Talk to my USB label printer.' });
     const a = await f.until(id, 'question');
-    assert.deepEqual([a.more, a.workerId], ['usb', null]);
+    assert.deepEqual([a.more, a.workerId], ['USB', null]);
     assert.equal((await f.call('answer', { id, how: 'tools' })).code, 'unavailable');
     assert.equal((await f.call('answer', { id, how: 'without' })).status, 200);
     await f.until(id, 'building');
-    assert.match(f.job.last().a.task, /Leave out what needs usb/);
+    assert.match(f.job.last().a.task, /Leave out what needs USB/);
     await f.call('stop', { id });
     const b = await add({ kind: 'native', name: 'Fan', want: 'Turn the fan of this computer up and down.' });
     await f.until(b, 'building');

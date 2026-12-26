@@ -176,4 +176,4 @@ function checkPage(f: WebFile) {
 
 /** Words that mean the app must talk to a device or the system in a way the ready-made program can't. */
 const MORE = /\b(usb|serial port|com port|bluetooth|label printer|receipt printer|barcode scanner|scanner|smart ?card|nfc|midi|webcam|camera|gpio|kernel|driver)\b/i;
-export const needsMore = (want: string): string | null => want.match(MORE)?.[0].toLowerCase() ?? null;
+export const needsMore = (want: string): string | null => want.match(MORE)?.[0] ?? null;

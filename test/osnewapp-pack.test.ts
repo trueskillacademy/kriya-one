@@ -37,7 +37,7 @@ describe('names', () => {
   });
   test('taken: the next free one', () => assert.equal(slugOf('Timer', (s) => s === 'timer' || s === 'timer-2'), 'timer-3'));
   test('what needs more than the ready-made program', () => {
-    assert.equal(needsMore('Talk to my USB label printer'), 'usb');
+    assert.equal(needsMore('Talk to my USB label printer'), 'USB');
     assert.equal(needsMore('A timer that also works offline'), null);
   });
 });

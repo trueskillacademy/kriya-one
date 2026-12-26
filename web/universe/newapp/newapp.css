@@ -15,10 +15,10 @@
 .na .na-btn:disabled { opacity: .5; cursor: default; }
 
 /* the three cards */
-.na-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: min(872px, 100%); }
-.na .na-kinds button { overflow: hidden; border-radius: 18px; background: var(--ts-surface-raised); box-shadow: 0 0 0 1px var(--ts-border), var(--ts-shadow-2); text-align: left; transition: transform .2s, box-shadow .2s; }
+.na-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 872px; max-width: 100%; }
+.na .na-kinds button { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; border-radius: 18px; background: var(--ts-surface-raised); box-shadow: 0 0 0 1px var(--ts-border), var(--ts-shadow-2); text-align: left; transition: transform .2s, box-shadow .2s; }
 .na .na-kinds button:hover { transform: translateY(-4px); box-shadow: 0 0 0 2px var(--ts-focus), var(--ts-shadow-3); }
-.na-kinds .pic { height: 164px; }
+.na-kinds .pic { flex: none; height: 164px; }
 .na-kinds svg, .na-ready svg { display: block; width: 100%; height: 100%; }
 .na-kinds .tx { padding: 15px 17px 18px; }
 .na-kinds h3 { margin-bottom: 5px; font: 700 18px/1.3 var(--ts-font-display); }
@@ -27,7 +27,7 @@
 .na-kinds .dn { margin-top: 9px; font-size: 13px; font-weight: 600; }
 
 /* the one-time download */
-.na-ready { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 26px; align-items: center; width: min(660px, 100%); }
+.na-ready { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 26px; align-items: center; width: 660px; max-width: 100%; }
 .na-ready .pic { overflow: hidden; border-radius: 16px; }
 .na-ready p { font-size: 15px; line-height: 1.5; }
 .na-ready .size { margin: 12px 0; font-size: 22px; font-weight: 600; }
@@ -37,7 +37,7 @@
 .na-ld .ok { font-weight: 600; color: var(--na-good); }
 
 /* what it should do, name, icon */
-.na-form { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 26px; width: min(680px, 100%); margin: 0; }
+.na-form { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 26px; width: 680px; max-width: 100%; margin: 0; }
 .na-form > .na-ld { grid-column: 1 / -1; padding: 10px 14px; border-radius: 12px; background: var(--ts-surface-sunken); }
 .na-form :is(label, .lb) { display: block; margin-bottom: 5px; font-weight: 600; }
 .na-form :is(textarea, input) { display: block; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--ts-border-strong); border-radius: 10px; background: var(--ts-surface-sunken); color: inherit; font: inherit; resize: none; }
@@ -54,9 +54,11 @@
 .na-look small { font-size: 13px; font-weight: 500; }
 .na-form .na-row { grid-column: 1 / -1; margin-top: 0; }
 .na-err { flex: 1 1 200px; color: var(--na-bad); font-weight: 600; }
+.na-err:empty { display: none; }
+.na-form .na-row { justify-content: space-between; }
 
 /* one app: how far it is, why it failed, its question */
-.na-one { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 18px; width: min(520px, 100%); }
+.na-one { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 18px; width: 520px; max-width: 100%; }
 .na-one > img { grid-row: span 3; width: 72px; border-radius: 25%; }
 .na-one p { overflow-wrap: anywhere; font-size: 15px; }
 .na-one .na-row { grid-column: 1 / -1; }
@@ -65,7 +67,7 @@
 .na-phone .na-row .na-btn { flex: 1; }
 .na-phone .na-row .sp { display: none; }
 .na-phone .na-kinds { grid-template-columns: 1fr; gap: 12px; }
-.na-phone .na-kinds button { display: grid; grid-template-columns: 112px minmax(0, 1fr); }
+.na.na-phone .na-kinds button { display: grid; grid-template-columns: 112px minmax(0, 1fr); }
 .na-phone .na-kinds .pic { align-self: start; height: auto; aspect-ratio: 280 / 164; margin: 15px 0 0 12px; overflow: hidden; border-radius: 10px; }
 .na-phone .na-kinds .tx { padding: 12px 14px 13px; }
 .na-phone .na-kinds h3 { font-size: 17px; }
@@ -73,6 +75,7 @@
 .na-phone .na-ready { grid-template-columns: 1fr; gap: 16px; }
 .na-phone .na-ready .pic { height: 150px; }
 .na-phone .na-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.na-phone .na-err { flex-basis: 100%; order: -1; }
 .na-phone .na-form :is(textarea, input) { min-height: 46px; font-size: 16px; }
 .na-phone .na-pick .col { display: grid; place-items: center; width: 44px; height: 44px; }
 .na-phone .na-look { grid-template-columns: 56px minmax(0, 1fr); justify-content: start; justify-items: start; gap: 0 14px; padding: 10px 14px; text-align: left; }

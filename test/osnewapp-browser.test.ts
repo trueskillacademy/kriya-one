@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
-import { CHROME, launchChromium } from './fixtures.ts';
+import { launchChromium, needsChromium } from './fixtures.ts';
 import { tmpDir } from './harness.ts';
 import { fakeNewApp } from './osnewapp-fake.ts';
 
@@ -14,7 +13,7 @@ const SHOTS = process.env.NEWAPP_SHOTS;
 const WIDE = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 
-describe('Add New App: the page', { skip: !fs.existsSync(CHROME) && 'no Chromium' }, () => {
+describe('Add New App: the page', { skip: needsChromium }, () => {
   let f: Awaited<ReturnType<typeof fakeNewApp>>;
   let b: Browser;
   const errors: string[] = [];
@@ -111,6 +110,7 @@ describe('Add New App: the page', { skip: !fs.existsSync(CHROME) && 'no Chromium
     await tell(p, 'Workshop', 'Pick a date and leave a name.');
     await state(p, 'Workshop', 'asking');
     await icon(p, 'Workshop').click();
+    await p.waitForFunction(() => (window as any).calls.some((c: any) => c[0] === 'openApp'));
     const [, app, o] = (await calls(p)).find((c) => c[0] === 'openApp')!;
     assert.equal(app, 'whiteboard');
     f.canvas.setState(o.tab, { kind: 'app-wizard', phase: 'accepted', appId: 'workshop', title: 'Workshop', answers: { audience: 'anyone', data: 'browser', signIn: 'no', offlineKriya: true, device: 'phone' }, chosenStack: 'static' }, 'ui');

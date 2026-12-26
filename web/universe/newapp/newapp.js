@@ -176,7 +176,11 @@ function form(desk, kind, had = {}) {
     el.querySelector('.na-look span').textContent = name.value.trim() || 'New app';
   };
   look();
-  el.oninput = look;
+  el.oninput = (e) => {
+    look();
+    e.target.removeAttribute('aria-invalid');
+    el.querySelector('.na-err').textContent = '';
+  };
   el.querySelectorAll('.na-pick button').forEach((b) => (b.onclick = () => (Object.assign(pick, b.dataset), look())));
   el.querySelector('[data-back]').onclick = () => openNewApp(desk);
   if (loading) (s.live = () => (el.querySelector('.na-ld').innerHTML = loadHtml(base(s))))();
