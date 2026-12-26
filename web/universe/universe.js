@@ -13,6 +13,7 @@ import { UNCLEAR, wireListening } from '../companion/listening.js';
 import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
+import { makeDesk } from './desk.js';
 import { appIcon } from './icons.js';
 import { DOCK, elsewhere, follows, needs, nextApp, resultKey, small as smallView, standAt, undoView, view } from './universelib.js';
 
@@ -74,6 +75,7 @@ function take(st) {
   L.heard = S.heard ?? L.heard;
   drawApps();
   paint();
+  D.news(S);
 }
 
 let sock = null;
@@ -129,7 +131,19 @@ let recent = [];
 let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
 let room = { left: 0, right: 0, bottom: DOCK, over: null };
-const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') };
+const PANELS = { canvas: () => import('./panels/canvas.js'), workers: () => import('./panels/workers.js') }; // these two take the page's older object; every other panel gets `desk`
+let away = null; // the app that Show desktop put away: once more brings it back
+// What every part gets (desk.js).
+const D = makeDesk({
+  bottom: DOCK,
+  apps: () => [...apps.values()].filter((a) => a.status !== 'coming').map((a) => ({ id: a.id, name: a.name, icon: a.icon, kind: a.kind, front: front === a.id, open: !!wins.get(a.id)?.on, working: busy(a.id) })),
+  open: (id, { path, tab } = {}) => openAt(id, path, tab),
+  close: (id) => closeWin(id),
+  desktop: (on) => showDesktop(on),
+  front: () => (front ? { id: front, name: L.nameOf(front), title: wins.get(front)?.file ?? '', selection: S?.selection?.app === front ? S.selection : null } : null),
+  say: (text) => send(text, 'typed'),
+});
+const { desk } = D;
 const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
 const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
 
@@ -170,6 +184,14 @@ function message(text, label, act) {
   return d;
 }
 async function panel(w) {
+  if (!Object.hasOwn(PANELS, w.app.id)) {
+    const { mount } = await import(`./panels/${w.app.id}.js`);
+    const p = await mount(w.el, desk, w.first ?? {});
+    w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), tab: (tab) => (p.go({ tab }), true), focus: () => (w.el.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus(), close: () => p.close() };
+    w.file = p.title?.() ?? '';
+    w.panel.shown(front === w.app.id);
+    return;
+  }
   const m = await PANELS[w.app.id]();
   w.panel = await m.mount(w.el, { api: panelFetch, front: () => front === w.app.id && !document.hidden, title: (t) => ((w.file = t), drawDock()), nameOf: L.nameOf });
   if (front === w.app.id) w.panel.shown(true);
@@ -282,6 +304,7 @@ function tellView(always) {
   if (k === told && !always) return;
   told = k;
   tellServer(m);
+  D.news();
 }
 
 // ---------------------------------------------------------------- one app at a time
@@ -341,6 +364,39 @@ function show(id, tab, { focus = true } = {}) {
   if (tab) void w.ready.then(() => w.panel && !w.panel.tab(tab) && note(`I can’t find “${tab}” in ${app.name}.`)).catch(() => {});
   if (focus) void focusApp(id);
   drawDock();
+  tellView();
+  paint();
+}
+/** desk.openApp: an app or a panel, at a file or a tab. */
+async function openAt(id, path, tab) {
+  const app = apps.get(id);
+  if (!app || app.status === 'coming') return false;
+  const w = win(id);
+  const fresh = !w.panel;
+  if (fresh) w.first = { path, tab }; // a panel that is only now being made starts there
+  show(id, app.kind === 'panel' && !Object.hasOwn(PANELS, id) ? null : tab);
+  try {
+    await w.ready;
+    if (w.panel?.go && !fresh && (path || tab)) w.panel.go({ path, tab });
+    else if (w.call && path) await w.call(crypto.randomUUID(), 'open', { path });
+    return true;
+  } catch (e) {
+    note(e.message);
+    return false;
+  }
+}
+/** Everything off the screen, and back to the same place. Nothing is closed. */
+function showDesktop(on = front !== null) {
+  if (on) {
+    if (!front) return;
+    away = front;
+    setFront(null);
+    dockBtn(away)?.focus();
+  } else {
+    if (front) return;
+    const to = wins.get(away)?.on ? away : recent.find((id) => wins.get(id)?.on);
+    if (to) return show(to);
+  }
   tellView();
   paint();
 }
@@ -906,6 +962,7 @@ function place() {
   const over = { x: float.offsetLeft, y: float.offsetTop, ...size };
   if (JSON.stringify(over) === JSON.stringify(room.over)) return;
   room = { ...room, over };
+  D.setRoom({ over });
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
 }
 new ResizeObserver(place).observe($('area'));
