@@ -15,7 +15,8 @@ import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor } from './kriya/talk.js';
 import { clockText, dayText } from './widgets.js';
-import { asideFor, follows, nextApp, undoView } from './universelib.js';
+import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
+import { winRect } from './winrect.js';
 
 const $ = (id) => document.getElementById(id);
 const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
@@ -126,6 +127,7 @@ let recent = [];
 let kAt = null; // where Kriya was last seen working, in this request
 let sawLast = false; // the person was at the place of the last change since
 let room = { left: 0, right: 0, bottom: 0, over: null }; // of an app's own area: a window ends above the bar of apps
+let filled = {}; // app → its window fills the area, or not: what the person chose with the button in the title bar (kept by the server)
 let away = null; // the app that Show desktop put away: once more brings it back
 const nameOf = (id) => apps.get(id)?.name ?? id;
 // What every part gets (desk.js).
@@ -141,6 +143,7 @@ const D = makeDesk({
 });
 const { desk } = D;
 const first = await desk.api('/api/os/desk/state').catch(() => null); // what the server keeps of the desktop
+filled = first?.layout?.fill ?? {};
 desk.osPrefs = makePrefs(desk, {
   kept: first?.layout ?? {},
   save: (patch) => desktop.save(patch),
@@ -167,14 +170,17 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working here</span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button>${iconHtml(app.icon)}<b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="aside" title="Show desktop" aria-label="Show desktop">${glyph('desktop')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
   for (const k of ['aside', 'home']) el.querySelector(`[data-win="${k}"]`).onclick = () => showDesktop(true);
+  el.querySelector('[data-win="fill"]').onclick = () => fillWin(id);
   const shut = el.querySelector('[data-win="close"]');
   shut.setAttribute('aria-label', `Close ${app.name}`);
   shut.onclick = () => void closeWin(id);
   w = { el, body: el.lastElementChild, app, on: false, file: '', redo: false, inst: '' };
   wins.set(id, w);
   $('wins').append(el);
+  seeHer(true);
+  place(id);
   w.ready = app.kind === 'panel' ? panel(w) : frame(w);
   w.ready.catch((e) => {
     console.error(e);
@@ -327,6 +333,50 @@ function tellView(always) {
   D.news();
 }
 
+// ---------------------------------------------------------------- where a window stands (winrect.js decides)
+
+let her = null; // Kriya's small window, in px of #wins, as it was when the windows last made room for it
+/** always: false when only her window moved: the app stays where it is then, unless it lies on the title bar's buttons now. */
+function seeHer(always) {
+  const { over } = desk.room;
+  const o = $('wins').getBoundingClientRect();
+  const now = desk.kriya.form === 'float' && over ? { ...over, x: over.x - o.left, y: over.y - o.top } : null;
+  if (always || !now || !her) return void (her = now);
+  const w = front && wins.get(front)?.el;
+  if (!w || $('kriya').classList.contains('drag')) return;
+  const bar = { x: now.x - w.offsetLeft - w.offsetWidth + 150, y: now.y - w.offsetTop, w: now.w, h: now.h }; // from the buttons' corner
+  if (touches(bar, { width: 150, height: 44 })) her = now;
+}
+/** null on a phone: there an app is the whole screen (phone.css). */
+const rectFor = (id) => (desk.phone ? null : winRect(apps.get(id) ?? wins.get(id)?.app, Object.hasOwn(filled, id) ? filled[id] : undefined, { w: $('wins').clientWidth, h: $('wins').clientHeight }, her));
+/** The app in front leaves some of the desktop to be seen, and used, around it. */
+const around = () => !!front && rectFor(front)?.whole === false;
+function place(id) {
+  const { el } = wins.get(id);
+  const r = rectFor(id);
+  for (const [k, v] of [['left', r?.x], ['top', r?.y], ['width', r?.w], ['height', r?.h]]) el.style[k] = r ? `${v}px` : '';
+  const b = el.querySelector('[data-win="fill"]');
+  b.hidden = !r?.can; // the area is no larger than the window: there is nothing to choose
+  if (!r || b.dataset.fills === String(r.fills)) return;
+  b.dataset.fills = String(r.fills);
+  b.innerHTML = glyph(r.fills ? 'minimize' : 'maximize');
+  b.title = r.fills ? 'Back to its own size' : 'Fill the desktop';
+  b.setAttribute('aria-label', `${nameOf(id)}: ${r.fills ? 'back to its own size' : 'fill the desktop'}`);
+}
+/** Every window again: the page, Kriya's window, an app's size or the person's choice changed. */
+function arrange() {
+  for (const id of wins.keys()) place(id);
+  $('area').classList.toggle('around', around());
+  guard();
+}
+function fillWin(id) {
+  const to = !rectFor(id).fills;
+  const { [id]: _, ...rest } = filled;
+  filled = to === (apps.get(id).window?.fill === true) ? rest : { ...rest, [id]: to }; // as the app wants it: nothing to keep
+  desktop.save({ fill: filled });
+  tellRoom();
+}
+
 // ---------------------------------------------------------------- one app at a time
 
 /** The first time an app grows out of its icon; between open apps the screen slides sideways. */
@@ -346,13 +396,15 @@ function swap(from, id, first, still) {
   if (first || !old) {
     const b = ((desk.phone && $('icons').querySelector(`[data-id="${id}"]`)) || dockBtn(id)).getBoundingClientRect();
     const r = $('area').getBoundingClientRect();
+    const [x, y] = [r.left + e.offsetLeft + e.offsetWidth / 2, r.top + e.offsetTop + e.offsetHeight / 2];
     e.style.zIndex = 2;
-    a = e.animate([{ transform: `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
+    a = e.animate([{ transform: `translate(${b.left + b.width / 2 - x}px, ${b.top + b.height / 2 - y}px) scale(.05)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], opt);
   } else {
     const order = [...apps.keys()];
-    const d = order.indexOf(id) > order.indexOf(from) ? 100 : -100;
-    a = e.animate([{ transform: `translateX(${d}%)` }, { transform: 'none' }], opt);
-    old.animate([{ transform: 'none' }, { transform: `translateX(${-d}%)` }], opt);
+    // By the area's width, not their own: a small window goes all the way off the screen too.
+    const d = (order.indexOf(id) > order.indexOf(from) ? 1 : -1) * $('area').clientWidth;
+    a = e.animate([{ transform: `translateX(${d}px)` }, { transform: 'none' }], opt);
+    old.animate([{ transform: 'none' }, { transform: `translateX(${-d}px)` }], opt);
   }
   a.onfinish = () => {
     if (old && front === id) old.classList.add('off');
@@ -363,6 +415,7 @@ function setFront(id, first, still) {
   if (from === id) return;
   front = id;
   if (id) (recent = [id, ...recent.filter((x) => x !== id)]), phone.mark();
+  if (id) seeHer(true), place(id);
   drawDock(); // first, so that the icon the app grows from is there
   swap(from, id, first, still);
   for (const k of [from, id]) {
@@ -532,6 +585,7 @@ function drawDock() {
     b.setAttribute('aria-label', `${nameOf(id)}${n ? `, ${n} waiting for you` : ''}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
   }
   $('area').classList.toggle('apps', !!front);
+  $('area').classList.toggle('around', around());
   guard();
   phone.draw();
   const title = (w) => (w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
@@ -541,7 +595,7 @@ function drawDock() {
 /** What isn't seen isn't reached by the keyboard or a screen reader either. */
 function guard() {
   const onDesk = phone.onDesk;
-  $('home').inert = !!front || !onDesk;
+  $('home').inert = (!!front && !around()) || !onDesk;
   $('wins').inert = $('dock').inert = !onDesk;
   $('conv').inert = desk.phone && onDesk;
 }
@@ -562,15 +616,32 @@ function setTools({ tools: now }) {
     if (wins.get(id)?.on) void closeWin(id);
     apps.delete(id);
   }
-  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, get icon() { return desk.icons().find((i) => i.tool === t.slug)?.icon ?? toolIcon(t.slug, t.name); }, kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
+  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, get icon() { return desk.icons().find((i) => i.tool === t.slug)?.icon ?? toolIcon(t.slug, t.name); }, kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug, window: t.window });
   drawDock();
+  tellRoom();
   D.news();
 }
 const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
 /** Where a window's body stands once it is there: its own rectangle is another one while the window flies in. */
 function restAt(w) {
   const at = w?.el.offsetParent?.getBoundingClientRect();
-  return at && { left: at.left + w.el.offsetLeft + w.body.offsetLeft, top: at.top + w.el.offsetTop + w.body.offsetTop, width: w.body.offsetWidth };
+  return at && { left: at.left + w.el.offsetLeft + w.body.offsetLeft, top: at.top + w.el.offsetTop + w.body.offsetTop, width: w.body.offsetWidth, height: w.body.offsetHeight };
+}
+/** The windows in their places, and what Kriya's window covers of the app in front, told to the apps in the app's own px.
+    `--room`: the width at the right that pages, slides and lists keep free of her small window, when it stands there
+    (frame.js sets the same for an app in a frame). None where she does not reach a small window. */
+function tellRoom(always = true) {
+  seeHer(always);
+  arrange();
+  const b = front && restAt(wins.get(front));
+  const { over: r } = desk.room;
+  const over = r && b ? { ...r, x: Math.round(r.x - b.left), y: Math.round(r.y - b.top) } : null;
+  room = { ...room, over: over && touches(over, b) ? over : null };
+  room.beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
+  for (const w of wins.values()) {
+    w.body.style.setProperty('--room', `${room.beside}px`);
+    if (w.tell) void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+  }
 }
 /** The desktop's own state, and Kriya's window with it. */
 async function setUpDesktop() {
@@ -580,18 +651,10 @@ async function setUpDesktop() {
   kWin = mountKriya($('kriya'), desk);
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
-  // What it covers of an app, told to the app in the app's own px. `--room`: the width at the right that pages, slides and
-  // lists keep free of the small window, when it stands there (frame.js sets the same for an app in a frame).
-  const over = (r) => {
-    const b = front && restAt(wins.get(front));
-    room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
-    const beside = asideFor(desk.kriya.form, room.over, b?.width ?? 0);
-    for (const w of wins.values()) w.body.style.setProperty('--room', `${beside}px`);
-    room = { ...room, beside };
-    for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
-  };
-  desk.on('room', over);
-  desk.on('front', () => over(desk.room));
+  if (!first) (filled = st.layout.fill ?? {}), arrange();
+  for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
+  desk.on('room', () => tellRoom(false));
+  addEventListener('pointerup', () => setTimeout(() => tellRoom(false))); // her window was let go: it told its place before
   if (S) D.news(S); // the state that came before it was there
   await desktop.begin(st);
   $('focus').setAttribute('aria-pressed', String(desktop.quiet));
@@ -634,6 +697,7 @@ desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons
   tools: () => void newTools(),
   waiting: (n) => ((waiting = n), drawDock()),
   changed: () => desk.osPrefs.changed(),
+  inView: () => !front || around(),
 });
 /** What the top line has on a wide screen. */
 const phoneItems = () => [
@@ -658,6 +722,7 @@ $('focus').onclick = () => {
 const tick = () => text($('s-time'), `${dayText()}  ${clockText()}`);
 setInterval(tick, 1000);
 tick();
+new ResizeObserver(() => tellRoom()).observe($('wins')); // the page's size, or Kriya's window at a side
 addEventListener('ts-themechange', () => {
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});
 });

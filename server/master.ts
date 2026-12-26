@@ -168,7 +168,8 @@ function makingToolsReference() {
 Create \`${paths.userTools}/<slug>/manifest.json\` like
 \`{"slug","name","description","summary","mcp":{"command":"node","args":["mcp.mjs"]},"app":{"static":"app"},"secrets":[],"workers":false}\`
 (\`summary\`: a line or two for your instructions; \`description\`: the tool's full notes. \`app.start\` instead of
-\`app.static\` for a backend on \`$PORT\`). MCP servers can import the SDK from
+\`app.static\` for a backend on \`$PORT\`; an app also gets \`"window":{"width":360,"height":560}\`, the size its page
+opens at on the desktop of the OS view: decide it for the app, a calculator is about 360 x 560). MCP servers can import the SDK from
 \`${REPO}/node_modules/@modelcontextprotocol/sdk/…\` and get \`UPA_API\`, \`UPA_TOKEN\`, \`UPA_HOME\` and
 \`UPA_TOOL_DIR\` in their environment; they can call \`POST $UPA_API/api/agent/<verb>\` with
 \`Authorization: Bearer $UPA_TOKEN\` (same verbs as your upa tools). Look at \`${paths.repoTools}/music-player\` as

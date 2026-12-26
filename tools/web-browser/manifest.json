@@ -13,6 +13,7 @@
   "app": {
     "start": "start.sh"
   },
+  "window": { "width": 1200, "height": 760, "fill": true },
   "secrets": [],
   "services": [
     "vision"

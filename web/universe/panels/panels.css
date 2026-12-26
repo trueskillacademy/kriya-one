@@ -37,7 +37,7 @@
 .osp-row[aria-current] { background: var(--ts-primary) !important; color: var(--ts-text-on-brand); }
 .osp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .osp-back { display: none; }
-.osp-detail { flex: 1; min-height: 0; position: relative; display: flex; }
+.osp-detail { container: osp-pane / inline-size; flex: 1; min-height: 0; position: relative; display: flex; }
 .osp.phone .osp-list { width: 100%; border-right: 0; padding: 10px 14px calc(var(--dock, 0px) + 14px); }
 .osp.phone .osp-row { min-height: 48px; font-size: 16px; }
 .osp.phone[data-pane="list"] .osp-main, .osp.phone[data-pane="detail"] .osp-list { display: none; }
@@ -87,6 +87,9 @@
 .f-prev .shut { position: absolute; right: 10px; top: 9px; }
 .osp.phone .f-prev { position: absolute; inset: 0; width: auto; border: 0; z-index: 2; padding-top: 52px; }
 .osp.phone .f-prev .shut { left: 8px; right: auto; }
+/* a small window: the preview leaves the folder room for two in a row */
+@container osp-pane (max-width: 660px) { .osp:not(.phone) .f-prev { width: 250px; padding-inline: 14px; } }
+@container osp-pane (max-width: 480px) { .osp:not(.phone) .f-prev { position: absolute; inset: 0; width: auto; border: 0; z-index: 2; } }
 .pv-box { display: grid; gap: 10px; }
 .pv-head h3 { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 .pv-about { color: var(--ts-text-muted); font-size: 13px; }

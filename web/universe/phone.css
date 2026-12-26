@@ -68,7 +68,7 @@
 [data-phone] .win-top .sp { display: none; }
 [data-phone] .win-name { flex: 1; }
 [data-phone] .view-only { display: none; }
-[data-phone] .win-top [data-win="aside"] { display: none; }
+[data-phone] .win-top :is([data-win="aside"], [data-win="fill"]) { display: none; }
 @media (max-width: 380px) { [data-phone] .win-top .app-ic { display: none; } }
 
 /* menus and dialogs come within reach of the thumb */

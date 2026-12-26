@@ -6,6 +6,7 @@
   "summary": "Play local audio files on the canvas in a player and control it: play, pause, seek, volume, next/previous, loop, what's playing.",
   "mcp": { "command": "node", "args": ["mcp.mjs"] },
   "app": { "static": "app" },
+  "window": { "width": 460, "height": 640 },
   "secrets": [],
   "workers": false
 }

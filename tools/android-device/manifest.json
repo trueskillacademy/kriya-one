@@ -6,6 +6,7 @@
   "summary": "The user's Android phone (the Kriya app or a phone bridge; device_list shows them), driven step by step with its live screen on the canvas (device_show): device_read, device_act in plain words, device_tap / device_type, quick actions (alarm, timer, reminder, call, message, navigate, play, toggle) and phone macros. Sends, calls, payments and installs need an APPROVED request_approval passed as approval_id.",
   "mcp": { "command": "node", "args": ["mcp.mjs"] },
   "app": { "start": "start.sh" },
+  "window": { "width": 480, "height": 860 },
   "secrets": ["ANDROID_HELPER_TOKEN"],
   "services": ["vision"],
   "workers": true,

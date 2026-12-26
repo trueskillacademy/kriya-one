@@ -10,6 +10,7 @@ import { paths, REPO } from './config.ts';
 import * as guard from './guard.ts';
 import { enqueue } from './inbox.ts';
 import { trustedOwner } from './ownfile.ts';
+import { suggestWindow, windowRule } from './oswindow.ts';
 import * as fb from './publishfirebase.ts';
 import * as rules from './publishrules.ts';
 import { renderAppWizardHtml } from './publishwizard.ts';
@@ -571,7 +572,7 @@ function readInside(abs: string, root: string): Buffer {
 }
 
 /** A JSON file of the agent's folder, read as readInside does; null when it isn't there or isn't JSON. */
-function readJsonInside(folder: string, name: string): any {
+export function readJsonInside(folder: string, name: string): any {
   const f = path.join(folder, name);
   try {
     if (!fs.lstatSync(f).isFile()) return null;
@@ -586,7 +587,7 @@ function readJsonInside(folder: string, name: string): any {
  * link followed, checked to be in that very folder), then rename. Before: `<name>.<pid>.tmp`, a name the agent could
  * plant a link at, and writeFileSync followed it onto any file of the server's.
  */
-function writeInFolder(folder: string, name: string, text: string): boolean {
+export function writeInFolder(folder: string, name: string, text: string): boolean {
   const real = realOr(folder);
   if (!isAllowedFolder(real)) return false;
   const tmp = path.join(real, `.${name}.${crypto.randomBytes(8).toString('hex')}.tmp`);
@@ -1034,6 +1035,9 @@ export function openAppWizard(
     title,
     analysis,
     proposal,
+    /** If it becomes a Kriya tool: its manifest's `window`, a first guess. */
+    window: suggestWindow(`${title} ${desc}`),
+    window_note: `If it is built as a Kriya tool, put this into its manifest.json. ${windowRule(suggestWindow(`${title} ${desc}`))}`,
     projects: projects.map((p) => ({ projectId: p.projectId, displayName: p.displayName, sites: p.sites.map((x) => x.siteId) })),
     note:
       analysis.remainingQuestions.length > 0

@@ -1,1 +1,1 @@
-{ "id": "settings", "name": "Settings", "icon": "settings", "order": 990, "status": "ready", "kind": "panel", "about": "Kriya's settings, and the OS view's own: Kriya's window, the way to talk, the wallpaper, Classic or OS view, downloaded parts." }
+{ "id": "settings", "name": "Settings", "icon": "settings", "order": 990, "status": "ready", "window": { "width": 980, "height": 680 }, "kind": "panel", "about": "Kriya's settings, and the OS view's own: Kriya's window, the way to talk, the wallpaper, Classic or OS view, downloaded parts." }

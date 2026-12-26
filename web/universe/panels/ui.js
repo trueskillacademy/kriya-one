@@ -116,14 +116,15 @@ const scopedSheets = new Map();
 /**
  * A whole stylesheet of another page (Settings' web/one/page.css and settings.css), served as it is, its rules moved
  * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So the
- * cards look as in Settings and nothing of that page reaches the desktop.
+ * cards look as in Settings and nothing of that page reaches the desktop. Its rules for a narrow screen follow the panel's
+ * width instead (panels.css: the container osp-pane): a window can be narrow on a wide screen.
  */
 export function scopedSheet(url, scope) {
   const key = `${url} ${scope}`;
   if (scopedSheets.has(key)) return scopedSheets.get(key);
   const p = fetch(url, { cache: 'force-cache' }).then((r) => r.text()).then(async (text) => {
     const sheet = new CSSStyleSheet();
-    await sheet.replace(text.replace(/@import[^;]+;/g, ''));
+    await sheet.replace(text.replace(/@import[^;]+;/g, '').replace(/@media (?=\((?:min|max)-width: \d+px\) \{)/g, '@container osp-pane ')); // native-copy: allow (a rule of CSS)
     const one = (sel) => {
       const s = sel.trim();
       const m = s.match(/^((?::root|html)(?:\[[^\]]*\]|:not\([^)]*\)|:is\([^)]*\))*)(\s+body)?(.*)$/);

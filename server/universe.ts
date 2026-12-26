@@ -851,7 +851,7 @@ function changed() {
   bridge.tell({ type: 'state', ...state() });
 }
 
-const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens, readonly, hidden }) => ({ id, name, icon, status, kind, module, about, opens, readonly, hidden }));
+const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens, readonly, hidden, window }) => ({ id, name, icon, status, kind, module, about, opens, readonly, hidden, window }));
 /** `models`, `last`, `start`: a page made for the desk's own workers still asks; there is nothing to choose any more. */
 const options = () => ({ name: NAME, apps: publicApps(), started: true, models: [{ id: 'kriya', label: 'Kriya', efforts: ['medium'] }], last: { model: 'kriya', effort: 'medium', available: true } });
 

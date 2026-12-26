@@ -4,6 +4,7 @@
   "icon": "document",
   "order": 40,
   "status": "ready",
+  "window": { "width": 980, "height": 760, "fill": true },
   "module": "app.js",
   "about": "Word files (.docx): letters, reports, notes. View only for the person; Kriya writes and changes the text, headings, lists and tables, and makes a PDF.",
   "readonly": true,
