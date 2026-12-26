@@ -113,7 +113,7 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     await p.waitForFunction(() => (window as any).calls.some((c: any) => c[0] === 'openApp'));
     const [, app, o] = (await calls(p)).find((c) => c[0] === 'openApp')!;
     assert.equal(app, 'whiteboard');
-    f.canvas.setState(o.tab, { kind: 'app-wizard', phase: 'accepted', appId: 'workshop', title: 'Workshop', answers: { audience: 'anyone', data: 'browser', signIn: 'no', offlineKriya: true, device: 'phone' }, chosenStack: 'static' }, 'ui');
+    f.canvas.setState(o.tab, { kind: 'app-wizard', phase: 'accepted', appId: 'workshop', title: 'Workshop', answers: { audience: 'anyone', data: 'browser', signIn: 'no', offlineKriya: true, device: 'phone' }, chosenStack: 'static-hosting' }, 'ui');
     await state(p, 'Workshop', 'building');
     f.job.good();
     f.job.end('done');

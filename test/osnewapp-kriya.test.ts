@@ -36,7 +36,7 @@ test('a Kriya desktop app, made by a real Kriya One with a stand-in engine', { s
     console.log('states:', [...seen].join(' | '));
     const rec = JSON.parse(fs.readFileSync(path.join(k.home, 'tools', 'packing-list', 'manifest.json'), 'utf8'));
     assert.equal(rec.publish?.stack ?? JSON.parse(fs.readFileSync(path.join(k.home, 'tools', 'packing-list', 'app.json'), 'utf8')).stack, 'kriya-tool');
-    const opened = await k.agent('open_tool', { tool: 'packing-list', title: 'Packing list' });
+    const opened = await k.master('canvas_open_tool', { tool: 'packing-list', title: 'Packing list' });
     console.log('opened:', JSON.stringify(opened).slice(0, 200));
     await p.click('.dock [data-id="canvas"]');
     await p.locator('#win-canvas .tab', { hasText: 'Packing list' }).click();
