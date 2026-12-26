@@ -1,0 +1,1 @@
+{ "id": "tool", "name": "Tool", "icon": "app", "order": 900, "status": "ready", "kind": "panel", "hidden": true, "about": "The app of an installed tool (its slug is the tab), through Kriya's own frame, origin and sandbox." }

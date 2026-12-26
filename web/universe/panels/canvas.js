@@ -17,7 +17,10 @@ const make = (tag, props = {}, ...kids) => {
   return el;
 };
 
+let reviewReady = false;
+/** ctx: { title(t), point?: Point & say over the page (the OS view's Whiteboard: web/review.js, Kriya's own) }. */
 export async function mount(el, ctx) {
+  const rv = ctx.point ? await import('../../review.js') : null; // Kriya's Point & say, only where it is asked for
   await Promise.race([setCanvasConfig(), new Promise((r) => setTimeout(r, 1500))]); // where canvas pages live
   let at = null;
   let live = null;
@@ -43,6 +46,11 @@ export async function mount(el, ctx) {
   const say = (t) => (note.textContent = t);
   const note = make('span', { className: 'line-note' });
   note.setAttribute('role', 'status');
+  let pointBtn = null;
+  if (ctx.point && !reviewReady) {
+    reviewReady = true;
+    rv.initReview({ api, toast: (t) => (ctx.toast ? ctx.toast(t) : say(t)), onSent: () => {}, focusPanel: () => tabs.focus() });
+  }
 
   function draw() {
     const list = items();
@@ -56,10 +64,23 @@ export async function mount(el, ctx) {
     const many = !!item && item.kind !== 'tool' && item.versions.length > 1;
     vers.el.hidden = !many;
     vers.draw(many ? item.versions.map((v) => ({ id: v.n, name: `Version ${v.n}${v.n === newest(item) ? ', newest' : ''}`, title: `Version ${v.n}${v.note ? `: ${v.note}` : ''}` })).reverse() : [], many ? chosen(item) : null);
-    if (!item) return void body.append(make('p', { className: 'none', textContent: 'Nothing is open on the canvas. What Kriya puts there shows here too.' }));
+    if (!item) return void (review(null), body.append(make('p', { className: 'none', textContent: ctx.empty ?? 'Nothing is open on the canvas. What Kriya puts there shows here too.' })));
     page(item);
     for (const [id, f] of frames) f.el.hidden = id !== at;
     line(item);
+    review(item);
+  }
+  // Point & say over the page on the screen: only its newest version (a review is about what Kriya made last).
+  function review(item) {
+    if (!ctx.point) return;
+    const f = frames.get(item?.id);
+    const can = !!item && f?.el.tagName === 'IFRAME' && chosen(item) === item.current && !root.hidden;
+    if (can) rv.attachReview(body, { el: f.el, itemId: item.id, url: f.url }, item);
+    else rv.detachReview();
+    if (pointBtn) {
+      pointBtn.disabled = !can;
+      pointBtn.title = can ? 'Point & say: pin what should change and say it' : item && chosen(item) !== item.current ? 'Point at the newest version' : 'Nothing to point at';
+    }
   }
   function page(item) {
     const v = item.versions.find((x) => x.n === chosen(item));
@@ -90,7 +111,7 @@ export async function mount(el, ctx) {
   function line(item) {
     const a = item.approval?.status === 'pending' ? item.approval : null;
     const old = chosen(item) !== newest(item);
-    const key = JSON.stringify([item.id, old, a?.id]);
+    const key = JSON.stringify([item.id, old, a?.id, !!ctx.point]);
     if (key === lineKey) return;
     lineKey = key;
     note.textContent = '';
@@ -106,6 +127,10 @@ export async function mount(el, ctx) {
       // Nobody approves the newest version while an older one is on the screen.
       if (old) kids.push(make('button', { type: 'button', className: 'btn small go', textContent: 'Show the newest version', onclick: () => look(newest(item)) }));
       else kids.push(b('Approve', 'approve', 'go'), b('Request changes', 'changes', ''));
+    }
+    if (ctx.point) {
+      pointBtn ??= rv.pointButton();
+      kids.push(pointBtn);
     }
     bar.replaceChildren(...kids, note);
     root.classList.toggle('with-line', kids.length > 0);
@@ -131,14 +156,19 @@ export async function mount(el, ctx) {
   });
   draw();
   return {
-    shown: (on) => void (root.hidden = !on), // not drawn while another app is on the screen; the pages stay loaded
+    shown(on) {
+      root.hidden = !on; // not drawn while another app is on the screen; the pages stay loaded
+      if (ctx.point) review(items().find((i) => i.id === at));
+    },
     focus: () => tabs.focus(),
     tab(said) {
       const id = meant(items().map((i) => ({ id: i.id, name: i.title })), said);
       if (id) (at = id), draw();
       return !!id;
     },
+    at: () => at,
     close() {
+      if (ctx.point) rv.detachReview();
       live.stop();
       removeEventListener('message', onMessage);
     },

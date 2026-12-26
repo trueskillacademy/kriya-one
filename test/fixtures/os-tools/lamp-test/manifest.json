@@ -1,0 +1,9 @@
+{
+  "slug": "lamp-test",
+  "name": "Lamp Test",
+  "version": "1.0.0",
+  "description": "A tool with an app, for the OS view tests.",
+  "app": { "static": "app" },
+  "secrets": [],
+  "workers": false
+}

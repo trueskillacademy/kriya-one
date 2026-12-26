@@ -1,0 +1,1 @@
+{ "id": "whiteboard", "name": "Whiteboard", "icon": "whiteboard", "order": 500, "status": "ready", "kind": "panel", "about": "What Kriya put on the canvas, one tab each, with its versions. Point at something and say what to change." }
