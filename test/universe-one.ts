@@ -12,7 +12,7 @@ import { agentPorts, freePort, killTracked, tmpDir } from './harness.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const worker = (id: string, name: string, o: object) => ({ id, name, task: 'x', approach: '', verification: '', folder: '/tmp', model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'ok', verification: 'ok', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: '2026-12-01T10:00:00.000Z', finishedAt: '2026-12-01T11:00:00.000Z', ...o });
 
-export async function kriyaOne({ on, engine = false, pace = 1, testApps = true }: { on: boolean; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number; testApps?: boolean }) {
+export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, prepare }: { on: boolean; /** Puts something into its home before it starts. */ prepare?: (home: string) => void; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number; testApps?: boolean }) {
   const home = tmpDir('universe-panel');
   const port = await freePort(2);
   const base = `http://localhost:${port}`;
@@ -34,6 +34,7 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true }
     const r = spawnSync('tmux', ['-L', socket, 'new-session', '-d', '-s', `upa-w-${id}`, '-x', '120', '-y', '30', `i=0; while :; do i=$((i+1)); echo "${line} $i"; sleep 0.3; done`]);
     assert.equal(r.status, 0, String(r.stderr));
   }
+  prepare?.(home);
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_HOME: home, ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   let out = '';

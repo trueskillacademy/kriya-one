@@ -56,7 +56,7 @@ export const WIDGETS = {
     M: () => row(face(98), `<div><p class="big">${clockText()}</p><p class="under">${dayText({ weekday: 'long', day: 'numeric', month: 'long' })}</p></div>`),
   },
   workers: {
-    name: 'Workers now', opens: 'workers',
+    name: 'Workers now', opens: ['workforce', 'workers'],
     S: (d) => head('users', 'Workers') + big(d.working, 'working now'),
     M: (d) => head('users', 'Workers now', `<b>${d.working}</b>`) + `<div class="grow list">${d.list.slice(0, 3).map((w) => row(`<span class="dot ${w.state}"></span>`, `<b class="tx">${esc(w.name)}</b>`, `<span>${WORD[w.state]}</span>`)).join('') || '<small>No workers yet.</small>'}</div>`,
   },

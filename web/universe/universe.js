@@ -9,7 +9,6 @@ import { cueSettings } from '../cue.js';
 import { hydrateIcons, icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
 import { countdown, effortFor, effortLabel, meaning, startFrom } from '../companion/companionlib.js';
-import { UNCLEAR, wireListening } from '../companion/listening.js';
 import { wirePicks } from '../companion/startstep.js';
 import { SANDBOX } from '../canvasframe.js';
 import { handsFree, recalibrateHandsFree } from '../voice.js';
@@ -143,10 +142,21 @@ const D = makeDesk({
   open: (id, { path, tab } = {}) => openAt(id, path, tab),
   close: (id) => closeWin(id),
   desktop: (on) => showDesktop(on),
-  front: () => (front ? { id: front, name: L.nameOf(front), title: wins.get(front)?.file ?? '', selection: S?.selection?.app === front ? S.selection : null } : null),
+  front: () => (front ? { id: front, name: L.nameOf(front), title: wins.get(front)?.file ?? '', selection: S?.selection?.app === front ? { ...S.selection, ...rectOf(wins.get(front)) } : null } : null),
   say: (text) => send(text, 'typed'),
 });
 const { desk } = D;
+// Kriya's window of the OS view (kriya/window.js). Is its file there, then this page's own window (all of it from
+// #float: its start step, its listening, its key) is neither loaded nor active.
+const first = await desk.api('/api/os/desk/state').catch(() => null);
+const BRAIN = !!first?.parts.kriya;
+let kWin = null;
+/** Where the cell or line the person is in stands on the page, when the app told it (`caret`: in its own px). */
+function rectOf(w) {
+  if (!w?.cell) return {};
+  const b = w.body.getBoundingClientRect();
+  return { rect: { ...w.cell, x: Math.round(b.left + w.cell.x), y: Math.round(b.top + w.cell.y) } };
+}
 const open = () => [...apps.keys()].filter((id) => wins.get(id)?.on);
 const theme = () => ({ theme: TSKit.isDark() ? 'dark' : 'light', contrast: document.documentElement.dataset.contrast ?? '' });
 
@@ -194,7 +204,7 @@ function message(text, label, act) {
 async function panel(w) {
   if (!Object.hasOwn(PANELS, w.app.id)) {
     const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
-    const p = await mount(w.body, desk, { ...(w.app.tab ? { tab: w.app.tab } : {}), ...w.first });
+    const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
     w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), tab: (tab) => (p.go({ tab }), true), focus: () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus(), close: () => p.close() };
     w.file = p.title?.() ?? '';
     w.panel.shown(front === w.app.id);
@@ -240,7 +250,7 @@ async function frame(w) {
       }
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'files') return void appFiles(w, port, m);
-      if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift });
+      if (m.t === 'key') return void keys({ code: m.code, shiftKey: m.shift, up: m.up });
     };
   });
   w.body.append(el);
@@ -251,7 +261,7 @@ async function frame(w) {
 }
 function appEvent(w, type, data) {
   if (type === 'title') (w.file = String(data?.name ?? '').slice(0, 200)), drawDock(), tellView();
-  else if (type === 'caret') (w.cell = cellOf(data)), front === w.app.id && place();
+  else if (type === 'caret') (w.cell = cellOf(data)), front === w.app.id && (place(), D.news());
   else if (type === 'closed') closeWin(w.app.id);
   else if (['selection', 'personChanged', 'saved'].includes(type)) tellServer({ type: 'event', app: w.app.id, event: type, data });
 }
@@ -376,6 +386,8 @@ function show(id, tab, { focus = true } = {}) {
 }
 /** desk.openApp: an app or a panel, at a file or a tab. */
 async function openAt(id, path, tab) {
+  if (id === 'tool') return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path) : false; // each tool has a window of its own
+  if (!apps.has(id)) id = { whiteboard: 'canvas', workforce: 'workers' }[id] ?? id; // the panels these two take the place of
   const app = apps.get(id);
   if (!app || app.status === 'coming') return false;
   const w = win(id);
@@ -467,6 +479,8 @@ const dockBtn = (id) => $('dock').querySelector(`[data-id="${id}"]`);
 // In the bar: Kriya's own apps, Web Browser and Music, then what else is open, and Show desktop.
 const inDock = (a) => !a.tool || a.icon === 'browser' || a.icon === 'music';
 let dockKey = '';
+let waiting = 0; // workers that wait for the person
+const crewApp = () => ['workforce', 'workers'].find((id) => apps.has(id));
 function buildDock() {
   const usable = [...apps.values()].filter((a) => a.status !== 'coming');
   const list = [...usable.filter(inDock), null, ...usable.filter((a) => !inDock(a) && wins.get(a.id)?.on), { id: 'desk' }];
@@ -510,7 +524,11 @@ function drawDock() {
     b.classList.toggle('open', on);
     b.classList.toggle('front', front === id);
     b.classList.toggle('busy', busy(id));
-    b.setAttribute('aria-label', `${L.nameOf(id)}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
+    const n = id === crewApp() ? waiting : 0;
+    let mark = b.querySelector('.n');
+    if (n && !mark) b.append((mark = Object.assign(document.createElement('span'), { className: 'n' })));
+    if (mark) (mark.hidden = !n), text(mark, `${n}`);
+    b.setAttribute('aria-label', `${L.nameOf(id)}${n ? `, ${n} waiting for you` : ''}${front === id ? ', on the screen' : on ? ', open' : ''}${busy(id) ? ', Kriya is working here' : ''}`);
   }
   $('area').classList.toggle('apps', !!front);
   guard();
@@ -535,12 +553,23 @@ function drawApps() {
   busyKey = k;
   for (const [id, w] of wins) w.tell && void w.ready.then(() => w.tell({ t: 'working', on: busy(id) })).catch(() => {});
 }
-/** The desktop's own state, and every installed tool with an app: it opens in the panel "tool", once that is there. */
-async function setUpDesktop() {
-  const st = await desk.api('/api/os/desk/state');
-  if (st.parts.tool) for (const t of st.tools) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, icon: toolIcon(t.slug, t.name), kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
+/** Every installed tool with an app is an app here too: it opens in the panel "tool", once that is there. */
+function setTools({ parts, tools }) {
+  const now = parts.tool ? tools : [];
+  for (const [id, a] of apps) {
+    if (!a.tool || now.some((t) => t.slug === a.tab)) continue;
+    if (wins.get(id)?.on) void closeWin(id);
+    apps.delete(id);
+  }
+  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, icon: toolIcon(t.slug, t.name), kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
   drawDock();
-  if (st.parts.kriya) await brain();
+  D.news();
+}
+/** The desktop's own state. */
+async function setUpDesktop() {
+  const st = first ?? (await desk.api('/api/os/desk/state'));
+  setTools(st);
+  if (BRAIN) await brain();
   await desktop.begin(st);
   $('focus').setAttribute('aria-pressed', String(desktop.quiet));
 }
@@ -548,11 +577,19 @@ async function setUpDesktop() {
 /** Kriya's window of the OS view, once its file is there, takes the place of the one in this page. */
 async function brain() {
   const m = await import('./kriya/window.js');
-  ear.set('closing', true); // one listener: theirs
   $('float').hidden = true;
   $('kriya').hidden = $('conv').hidden = false;
-  m.mountKriya($('kriya'), desk);
+  kWin = m.mountKriya($('kriya'), desk);
   phone.brain(m);
+  if (S) D.news(S); // the state that came before it was there
+  // What it covers of an app, told to the app in the app's own px.
+  const over = (r) => {
+    const b = front && wins.get(front)?.body.getBoundingClientRect();
+    room = { ...room, over: r.over && b ? { ...r.over, x: Math.round(r.over.x - b.left), y: Math.round(r.over.y - b.top) } : null };
+    for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', room })).catch(() => {});
+  };
+  desk.on('room', over);
+  desk.on('front', () => over(desk.room));
 }
 
 // ---------------------------------------------------------------- the start step (as Companion's)
@@ -571,6 +608,7 @@ async function load() {
         for (const id of was.again ?? []) if (apps.has(id)) show(id, null, { focus: false });
         remember({ again: null });
       }
+      if (BRAIN) return; // starting is up to Kriya's window
       if (!L.options.checking || L.options.models.length) break;
       L.why = 'Kriya is still starting…';
       paint();
@@ -629,6 +667,8 @@ async function again() {
 // ---------------------------------------------------------------- talking and typing to Kriya
 
 // It never talks back: what Kriya has to say is short text in its window.
+const QUIET = { ear: { listening: false, set() {}, retry() {} }, silence: { reset() {} }, oneListener() {}, began: () => 0 };
+const { UNCLEAR, wireListening } = BRAIN ? { wireListening: () => QUIET } : await import('../companion/listening.js');
 const { ear, silence, oneListener, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: document.body.dataset.name, kind: 'companion', meter: $('meter') });
 const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
@@ -677,6 +717,7 @@ async function stopWork() {
 }
 /** One line under the microphone's state. It is told nowhere else, so it stays until the next request, button or question. */
 function note(t) {
+  if (BRAIN) return void (t && desk.toast(t));
   L.note = t;
   paint();
 }
@@ -805,7 +846,16 @@ function tell(v) {
   $(urgent ? 'say' : 'alert').textContent = '';
 }
 
+function drawUndo() {
+  const u = undoView(S);
+  text($('undo-lbl'), u.label);
+  $('undo').title = u.on ? u.label : '';
+  if (document.activeElement === $('undo') && !u.on) BRAIN ? kWin?.focusInput() : $('ask-in').focus();
+  $('undo').disabled = !u.on;
+}
 function paint() {
+  drawUndo();
+  if (BRAIN) return;
   const v = view(S, L);
   const w = v.work;
   $('cmp').dataset.ear = v.ear;
@@ -829,11 +879,6 @@ function paint() {
   if (at) text($('away-txt'), `The last change is in ${L.nameOf(at)}`);
   $('held').hidden = !S?.selection || L.step !== 'session';
   if (S?.selection) text($('held-txt'), `Selected in ${L.nameOf(S.selection.app)}: ${S.selection.label}`);
-  const u = undoView(S);
-  text($('undo-lbl'), u.label);
-  $('undo').title = u.on ? u.label : '';
-  if (document.activeElement === $('undo') && !u.on) $('ask-in').focus();
-  $('undo').disabled = !u.on;
 
   $('work').hidden = !w;
   $('work').toggleAttribute('data-asks', !!w?.asks); // no sound tells of a question: its box has to be noticed
@@ -1051,7 +1096,7 @@ $('b-open').onclick = (e) => {
   shrink(false);
   refocus();
 };
-const desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons'), widgets: $('widgets') }, { classic: () => back(), kriyaHome: () => (float.hidden ? desk.kriya.form === 'float' : !isSmall && atHome(kept.open)), more: () => phoneItems() });
+const desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons'), widgets: $('widgets') }, { classic: () => back(), kriyaHome: () => (float.hidden ? desk.kriya.form === 'float' : !isSmall && atHome(kept.open)), more: () => phoneItems(), tools: () => void desk.api('/api/os/desk/state').then(setTools).catch(() => {}), waiting: (n) => ((waiting = n), drawDock()) });
 /** What the top line has on a wide screen. */
 const phoneItems = () => [
   { label: TSKit.isDark() ? 'Light look' : 'Dark look', icon: TSKit.isDark() ? 'sun' : 'moon', run: () => TSKit.setMode(TSKit.isDark() ? 'light' : 'dark') },
@@ -1081,12 +1126,13 @@ addEventListener('ts-themechange', () => {
 
 // H, J and K lie side by side: the desktop and back, the next app, Kriya. None is a key of a browser or of an app.
 function keys(e) {
+  if (e.up) return void (e.code === 'KeyK' && kWin?.talkKey?.(false));
   if (e.code === 'KeyH') showDesktop();
   else if (e.code === 'KeyJ') step(e.shiftKey ? -1 : 1);
-  else if (e.code === 'KeyK') kriyaKey();
+  else if (e.code === 'KeyK') BRAIN ? kWin?.talkKey?.(true) : kriyaKey();
 }
 addEventListener('keydown', (e) => {
-  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code)) return;
+  if (!e.ctrlKey || !e.altKey || e.metaKey || !['KeyH', 'KeyJ', 'KeyK'].includes(e.code) || (BRAIN && e.code === 'KeyK')) return; // on the page itself her window hears it
   e.preventDefault();
   keys(e);
 }, true);
@@ -1123,6 +1169,7 @@ function setAway(why) {
 }
 if (shell) {
   shell.onEvent((m) => {
+    if (BRAIN) return void (m.type === 'leave' && leave()); // the microphone's news are for her window (`talk` always is)
     if (m.type === 'hold') {
       L.hold = m.who;
       ear.set('hold', !!m.who);

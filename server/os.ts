@@ -22,15 +22,31 @@ export type Route = (req: http.IncomingMessage, res: http.ServerResponse, url: U
 
 /** The parts that come with other files. One that isn't there answers 404. */
 const FILES: Record<string, string> = { files: 'osfiles.ts', newapp: 'osnewapp.ts' };
-const loaded = new Map<string, Promise<Route | null>>([['desk', Promise.resolve(desk.route)]]);
-function part(name: string): Promise<Route | null> {
+interface Part {
+  route: Route;
+  /** Called once, when Kriya's state is loaded. */
+  init?: () => unknown;
+}
+const loaded = new Map<string, Promise<Part | null>>([['desk', Promise.resolve({ route: desk.route })]]);
+function part(name: string): Promise<Part | null> {
   let p = loaded.get(name);
   if (!p && Object.hasOwn(FILES, name)) {
     const f = path.join(import.meta.dirname, FILES[name]!);
-    p = fs.existsSync(f) ? import(pathToFileURL(f).href).then((m) => (m as { route: Route }).route) : Promise.resolve(null);
+    p = fs.existsSync(f) ? import(pathToFileURL(f).href).then((m) => m as Part) : Promise.resolve(null);
     loaded.set(name, p);
   }
   return p ?? Promise.resolve(null);
+}
+
+/** After store.load(). One part's mistake keeps neither Kriya nor the other parts from starting. */
+export async function init() {
+  for (const name of Object.keys(FILES)) {
+    try {
+      await (await part(name))?.init?.();
+    } catch (e) {
+      console.error(`os ${name}: not started:`, e);
+    }
+  }
 }
 
 const signedIn = (who: Who): UniverseError | null =>
@@ -46,7 +62,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (m[1] === 'choice' && url.pathname === '/api/os/choice' && req.method === 'POST') return json(res, 200, await desk.choose((await readJson(req, 4096))?.view)), true;
     if (!universe.isOn()) throw new UniverseError(404, 'off', `${NAME} is off. Turn it on in Settings.`);
     const r = await part(m[1]!);
-    if (r && (await r(req, res, url, who, json, readJson))) return true;
+    if (r && (await r.route(req, res, url, who, json, readJson))) return true;
     throw new UniverseError(404, 'not_found', 'not found');
   } catch (e) {
     const c = e as { status?: number; code?: string; message: string };

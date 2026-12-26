@@ -138,7 +138,7 @@ function workersNow() {
   });
   const all = [...workersView().map((w) => one(w, false)), ...hostPanelView().workers.map((w) => one(w, true))];
   const rank = { waiting: 0, working: 1, ready: 2, done: 3, stopped: 4 } as Record<string, number>;
-  return { working: all.filter((w) => w.state === 'working').length, list: all.sort((a, b) => rank[a.state]! - rank[b.state]! || b.at.localeCompare(a.at)).slice(0, 4).map(({ at: _at, ...w }) => w) };
+  return { working: all.filter((w) => w.state === 'working').length, waiting: all.filter((w) => w.state === 'waiting').length, list: all.sort((a, b) => rank[a.state]! - rank[b.state]! || b.at.localeCompare(a.at)).slice(0, 4).map(({ at: _at, ...w }) => w) };
 }
 
 function approvalsNow() {
@@ -221,7 +221,8 @@ async function heatNow() {
 export async function widgets() {
   const [u, h] = await Promise.all([usageNow(), heatNow()]);
   const playing = playingNow();
-  return { clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
+  // `tools`: changes when a tool is installed, renamed or removed; the page then asks for its icons again.
+  return { tools: toolApps().map((t) => `${t.slug}:${t.name}`).join('|'), clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
 }
 
 /** Play, pause, next and previous: the state the music's page follows, as the canvas itself sets it. */

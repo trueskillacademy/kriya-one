@@ -7,10 +7,11 @@ import { boxOf, cellAt, FIRST, gridOf, placeIcons, placeWidgets } from './deskla
 import { glyph, iconHtml } from './icons.js';
 import { offered, WIDGETS } from './widgets.js';
 
-const LOOK_MS = 5000; // how often the widgets are asked for while the desktop is on the screen
+const LOOK_MS = 5000; // how often the widgets are asked for while the desktop is on the screen; behind an app every fourth time
 const make = (tag, cls, html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 
-/** page: { classic(): to Classic, kriyaHome(): her small window stands at its first place }; el: { stage, wall, icons, widgets } */
+/** page: { classic(): to Classic, kriyaHome(): her small window stands at its first place, more(): the phone's menu, tools(): the
+ *  installed tools changed, waiting(n): workers that wait for the person }; el: { stage, wall, icons, widgets } */
 export function makeDesktop(desk, el, page) {
   let kept = { scene: 'valley', quiet: false, icons: {}, widgets: null };
   let parts = {};
@@ -42,7 +43,13 @@ export function makeDesktop(desk, el, page) {
   addEventListener('pagehide', () => (clearTimeout(saveT), void send()));
 
   // ---- what is there
-  const list = () => [...desk.apps(), ...desk.icons()];
+  // A finished new app is one of Kriya's tools too: its own icon stands for both.
+  const list = () => {
+    const own = desk.icons();
+    return [...desk.apps().filter((a) => !own.some((i) => i.tool && a.id === `tool:${i.tool}`)), ...own];
+  };
+  const newApps = () => import('./newapp/newapp.js');
+  const launch = async (id) => (desk.icons().some((i) => i.id === id && i.kind === 'newapp') ? (await newApps()).openIcon(desk, id) : desk.openApp(id));
   const mine = () => (kept.widgets ?? FIRST).filter((w) => offered(data).includes(w.id)); // one whose source is away keeps its place for later
 
   function drawWall() {
@@ -56,7 +63,7 @@ export function makeDesktop(desk, el, page) {
     for (const a of all) {
       let b = [...el.icons.children].find((x) => x.dataset.id === a.id);
       const built = a.building === undefined ? null : Math.round(Math.max(0, Math.min(1, a.building)) * 100);
-      const key = JSON.stringify([a.name, a.icon, built]);
+      const key = JSON.stringify([a.name, a.icon, built, a.state, a.note]);
       if (!b) {
         b = make('button', 'd-ico');
         b.type = 'button';
@@ -67,8 +74,10 @@ export function makeDesktop(desk, el, page) {
       b.dataset.key = key;
       b.innerHTML = iconHtml(a.icon) + (built === null ? '' : `<span class="built" style="--built:${built}%"></span>`);
       b.append(Object.assign(make('span', 'nm'), { textContent: built === null ? a.name : `Being built, ${built}%` }));
+      if (a.note) b.append(Object.assign(make('span', 'nm note'), { textContent: a.note }));
+      b.dataset.state = a.state ?? '';
       b.title = a.name;
-      b.setAttribute('aria-label', built === null ? a.name : `${a.name}, is being built, ${built}%`);
+      b.setAttribute('aria-label', [a.name, built !== null && `is being built, ${built}%`, a.note].filter(Boolean).join(', '));
     }
     if (had) [...el.icons.children].find((x) => x.dataset.id === had)?.focus({ preventScroll: true });
     layout();
@@ -168,7 +177,7 @@ export function makeDesktop(desk, el, page) {
   // ---- clicks
   el.icons.onclick = (e) => {
     const b = e.target.closest('.d-ico');
-    if (b) void desk.openApp(b.dataset.id);
+    if (b) void launch(b.dataset.id);
   };
   const off = (id) => (save({ widgets: (kept.widgets ?? FIRST).filter((w) => w.id !== id) }), drawWidgets());
   const resize = (id) => (change(id, { size: mine().find((w) => w.id === id).size === 'M' ? 'S' : 'M', moved: latest() }), drawWidgets());
@@ -177,7 +186,10 @@ export function makeDesktop(desk, el, page) {
     if (!t) return;
     const id = t.dataset.w;
     const b = e.target.closest('[data-act]');
-    if (!b) return void (WIDGETS[id].opens && desk.openApp(WIDGETS[id].opens));
+    if (!b) {
+      const app = desk.apps().find((a) => WIDGETS[id].opens?.includes(a.id));
+      return void (app && desk.openApp(app.id));
+    }
     const act = b.dataset.act;
     if (act === 'off') off(id);
     else if (act === 'size') resize(id);
@@ -210,7 +222,7 @@ export function makeDesktop(desk, el, page) {
     { label: kept.quiet ? 'End Focus' : 'Focus: hide the widgets', icon: 'moon', run: () => focus() },
     ...(desk.phone ? page.more() : []),
   ];
-  const newApp = async () => (await import('./newapp/newapp.js')).openNewApp(desk);
+  const newApp = async () => (await newApps()).openNewApp(desk);
   function menuFor(target, x, y) {
     const wg = target.closest('.wg');
     const ic = target.closest('.d-ico');
@@ -220,7 +232,7 @@ export function makeDesktop(desk, el, page) {
     }
     if (ic) {
       const a = list().find((k) => k.id === ic.dataset.id);
-      return desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void desk.openApp(a.id) }, ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      return desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
     }
     desk.menu(x, y, deskItems());
   }
@@ -295,10 +307,16 @@ export function makeDesktop(desk, el, page) {
   }
 
   // ---- fresh data, only while someone can see it
-  const seen = () => !document.hidden && (!desk.front() || !data);
+  let turn = 0;
+  const seen = () => !document.hidden && (!data || !desk.front() || ++turn % 4 === 0);
   async function look() {
     const d = await desk.api('/api/os/desk/widgets').catch(() => null); // away for a moment: what is there stays
-    if (d) (data = d), drawWidgets();
+    if (!d) return;
+    const was = data;
+    data = d;
+    drawWidgets();
+    page.waiting(d.workers?.waiting ?? 0);
+    if (was && was.tools !== d.tools) page.tools();
   }
   setInterval(() => seen() && void look(), LOOK_MS);
   document.addEventListener('visibilitychange', () => seen() && void look());
@@ -325,6 +343,7 @@ export function makeDesktop(desk, el, page) {
       parts = state.parts ?? {};
       drawWall();
       drawIcons();
+      if (parts.newapp) newApps().then((m) => m.watchNewApps?.(desk)).catch((e) => console.error(e));
       return look();
     },
   };

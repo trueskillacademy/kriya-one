@@ -32,6 +32,9 @@
 #undo-lbl { overflow: hidden; text-overflow: ellipsis; }
 .strip time { flex: none; padding: 0 4px 0 8px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; }
 
+/* Kriya's window of the OS view places itself on the whole page (kriya/window.js); this only keeps it out of the grid */
+:where(#kriya) { position: absolute; }
+
 /* the desktop: what the bar and the bar of apps leave */
 .area { position: relative; min-width: 0; margin: 0 var(--kriya-right, 0px) 0 var(--kriya-left, 0px); min-height: 0; overflow: clip; }
 .wall { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -45,6 +48,7 @@
 .d-ico:hover .app-ic { transform: translateY(-2px) scale(1.05); }
 .d-ico:active .app-ic { transform: scale(.94); }
 .d-ico .nm { max-width: 114px; padding: 1px 6px; border-radius: 8px; background: rgb(9 15 48 / .5); color: #fff; font-size: 12px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-ico .note { margin-top: -3px; font-size: 11px; font-weight: 500; }
 .d-ico.moving { z-index: 5; }
 .d-ico .built { position: absolute; left: 28px; top: 6px; width: 60px; height: 60px; border-radius: 25%; background: radial-gradient(closest-side, rgb(9 15 48) 52%, transparent 54% 74%, rgb(9 15 48 / .58) 76%), conic-gradient(#FFC95C var(--built), rgb(255 255 255 / .3) 0); opacity: .85; }
 
@@ -133,6 +137,7 @@
 .dock button.front::after { width: 18px; background: var(--blue); }
 .dock button.busy .app-ico { outline: 3px solid var(--mark); outline-offset: 2px; }
 .dock button.busy::before { content: "K"; position: absolute; z-index: 1; right: -7px; bottom: -4px; width: 20px; height: 20px; border-radius: 6px; background: var(--ts-accent); color: var(--ts-on-accent); font: 700 11px/20px var(--ts-font-display); text-align: center; }
+.dock .n { position: absolute; z-index: 1; right: -6px; top: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #C8323B; color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
 .tip { position: absolute; left: 50%; bottom: calc(100% + 22px); translate: -50% 0; padding: 3px 10px; border-radius: 8px; background: var(--glass-2); box-shadow: 0 3px 12px rgb(0 0 0 / .25); font-size: 12px; font-weight: 600; white-space: nowrap; visibility: hidden; pointer-events: none; }
 .dock button:is(:hover, :focus-visible) .tip { visibility: visible; }
 @media (prefers-reduced-motion: no-preference) {

@@ -41,6 +41,7 @@ import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as os from './os.ts';
 import * as universe from './universe.ts';
 import * as oneHosts from './onehosts.ts';
 import * as jobs from './jobs.ts';
@@ -131,6 +132,8 @@ if (one.isOne()) coach.endStaleSessions();
 if (one.isOne()) companion.restore();
 // Kriya Universe: its workers of the last server are ended (universe.ts restore).
 if (one.isOne()) universe.restore();
+// The OS view's parts that keep something of their own (os.ts).
+if (one.isOne()) await os.init();
 // 0.4.14 (responsiveness, docs/RESPONSIVE.md) & L8 (cross-OS diagnostics): configure process.report cleanly across
 // Linux, macOS, and Windows (writes to <instDir>/logs/ via process.report.writeReport(); SIGUSR2 enabled only off Windows).
 lag.setJobsProbe(jobs.running);

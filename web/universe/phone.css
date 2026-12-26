@@ -1,5 +1,6 @@
 /* The OS view on a narrow screen. Everything needs :root[data-phone], which phone.js sets; the rest of the look is universe.css. */
-#tabs, #ph-strip, .ph-only { display: none; }
+#tabs, #ph-strip, #conv, .ph-only { display: none; }
+[data-phone] #kriya { display: none !important; }
 [data-phone] .desk { --tabs: calc(68px + env(safe-area-inset-bottom)); --dock: 0px; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
 [data-phone] :is(button, .wg, .d-ico) { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
 [data-phone] .icon-btn { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
@@ -46,7 +47,7 @@
 [data-phone] .ask { position: sticky; bottom: 0; margin: auto 10px 10px; padding: 3px 3px 3px 14px; border-radius: 14px; }
 [data-phone] .ask input { min-height: 44px; font-size: 16px; }
 [data-phone] #cmp-body .btn { min-height: 44px; padding-inline: 16px; font-size: 14px !important; }
-[data-phone] #conv:not([hidden]) { position: fixed; inset: 0 0 var(--tabs); z-index: 980; padding-top: env(safe-area-inset-top); overflow: hidden; background: var(--ts-surface); }
+[data-phone] #conv:not([hidden]) { display: block; position: fixed; inset: 0 0 var(--tabs); z-index: 980; padding-top: env(safe-area-inset-top); overflow: hidden; background: var(--ts-surface); }
 
 /* the home screen */
 [data-phone] .home { inset: 0 0 86px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; align-content: start; padding: 14px 14px 18px; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; }
