@@ -50,14 +50,16 @@ describe('Kriya Universe’s page', () => {
     await started();
     assert.equal(await p.textContent('#ear-title'), 'Muted');
     assert.equal(await mic(), 'off');
+    const rings = p.waitForFunction(() => { const w = window as any; w.__rings ??= new Set(); document.querySelectorAll('.dock .busy').forEach((b: any) => w.__rings.add(b.dataset.id)); return w.__rings.has('test') && w.__rings.has('test2'); });
     await tell('Put in the sales and write a summary');
     await says('many', /Test Table/);
     await says('crew', /2 workers/);
-    assert.deepEqual(await p.locator('.dock .busy').evaluateAll((l) => l.map((b: any) => b.dataset.id)), ['test', 'test2'], 'a ring around every app Kriya works in');
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
     assert.ok(await p.isVisible('#b-stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
     await says('work-title', /The table is filled in/);
+    await rings; // in the bar, around every app Kriya worked in
+    assert.equal(await p.locator('.dock .busy').count(), 0, 'and gone when it is done');
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [4, 3]);
     assert.equal(await inside('test').locator('.sum').textContent(), 'Total 1193');
     assert.equal(await p.textContent('#undo-lbl'), 'Undo: sales table and notes');
