@@ -11,9 +11,9 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
-## 0.5.9 (2026-12-24)
+## 0.5.9 (2026-12-26)
 
-> The Meeting Coach shows cards you decide, Kriya designs 3D parts on the canvas, a tiny voice is built in, Update now works on Linux, and Companion is here as a Beta. On Linux with 0.5.8, run the installer command once more to get this version.
+> Try the OS view, Kriya as a desktop (Experimental). The Meeting Coach shows cards you decide, Kriya designs 3D parts, a tiny voice is built in, Update now works on Linux, and Companion is here as a Beta. On Linux with 0.5.8, run the installer command once more to get this version.
 
 ### Voice
 
@@ -29,7 +29,8 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Browser & devices
 
 - **Companion (Beta)**: a small window that listens while it is open and works on your computer. It is in the ⋯ menu and in the tray or menu bar. Say what you want, add to it while it works, or say stop; it answers in short text. To let it use your apps, press Set it up once. It asks before it sends, pays or deletes, and never types passwords. You can switch it off in Settings → Devices → Machines.
-- **Kriya Universe (Beta, off by default)**: a full screen of apps that Kriya works in: Sheet for Excel and .csv files, Canvas for your open pages, and Workers to watch every worker live. Ask once, watch it happen, stop it at any moment, and take the whole request back with one Undo. Turn it on in Settings → Devices → Machines.
+- **OS view (Experimental)**: Kriya as a desktop with your apps, widgets and wallpapers, and as a home screen on the phone. Kriya works in the open app while you watch; one Undo takes back a whole request. New installations choose it at the end of setup. If you have Kriya already, you stay in Classic and can turn it on in Settings → Devices → Machines. Switch at any time: your work and your conversation are the same in both.
+- **Sheets, Document and Presentation (in the OS view)**: open Excel, Word and PowerPoint files to look at them, and tell Kriya what to change. You see it at once, and it is saved by itself. The files have not been tried in Microsoft Office yet, so keep a copy of important ones.
 - **Desktop control is now a part of Companion**: if you had it on, it keeps working. If you had switched it off, Companion asks first.
 - **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
 

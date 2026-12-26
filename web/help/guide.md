@@ -879,25 +879,34 @@ helpers can.
 
 ### OS view (Experimental)
 
-A full screen of apps that Kriya works in: **Sheet**, **Canvas** and **Workers**. It is off until you turn it on.
+Kriya as a desktop of apps, and as a home screen on the phone. Your work and your conversation are the same as in Classic.
 
-- **Turn it on:** Settings → Devices → Machines → **OS view (Experimental)**. Then open it from Kriya's top bar, the ⋯ menu or the tray. **Back
-  to Kriya** takes you back. In the desktop app the work goes on meanwhile; in a browser going back stops it.
-- **Kriya's window** floats on top. Type there, or unmute and say what you want. What Kriya has to say is short text; it
-  does not talk back. Drag it by its title. The button at its top makes it small and round; it still shows the microphone,
-  work and new results, with **Stop work** beside it. Click it to get the window back.
-- **Stop work** ends everything at once. A half-done step is taken back; finished steps stay. **Undo** takes back the
-  whole request and leaves what you changed yourself.
+- **Turn it on:** a new installation asks at the end of setup. Otherwise: Settings → Devices → Machines → **OS view (Experimental)**.
+  Then **Switch to OS view** is in Kriya's top bar and the ⋯ menu (**OS view** in the tray). **Switch to Classic** at the top takes you
+  back. Kriya remembers the view you used last.
+- **The desktop:** drag icons and widgets where you want them. Right-click it, or press and hold on a phone, to add a
+  widget, change the wallpaper or **Clean up**. **Focus** hides the widgets. **Show desktop** puts your apps away; click it
+  again to go back.
+- **Talk to Kriya:** hold Space, talk, and let go. In a text field Space stays a space; hold Ctrl+Alt+K there. You can also
+  choose hands-free, or press once to start and once to send. The microphone is off when the window says Ready or Muted.
+- **Kriya's window** stands left or right, floats, or is a small icon. It knows the app in front and what you selected there.
+  **Stop** ends the work at once. **Undo** takes back the whole last request. When Kriya changed something in another
+  app, **Show me** takes you there.
 - **Questions:** you can say yes to sending something. Deleting and paying need a click.
-- **Sheet** opens .xlsx and .csv files: "Open sales.xlsx and add totals and a chart." You can type at the same time. It saves by itself.
-  **First copy** brings back the file as it was; **PDF** makes each sheet one page wide. A .csv keeps only values, so
-  choose **Save a copy** to keep charts and formulas. Boxes to tick inside cells become TRUE or FALSE. Keep a copy of important files.
-- **Canvas** shows the pages open on Kriya's canvas, one tab each. Closing a page there closes it in Kriya's window too.
-  Under the tabs are that page's versions, the newest first; looking at an older one changes nothing.
-- **Workers** shows the live screen of every worker, on this computer and on joined ones. It is only for watching. **Show its
-  steps** lists what a worker did, also when it has finished.
-- **Keyboard:** Ctrl+Alt+H goes to the bar of apps, Ctrl+Alt+J to the next app, Ctrl+Alt+K to Kriya, and from there to the
-  small button. Arrow keys go through the tabs; Delete closes a canvas tab.
+- **Files:** the folders Kriya may see. Click a file to look at it. Sheets, documents and presentations open in their apps.
+  To add a folder, choose **Link a folder**, then **Look only** or **Look and change**. Look only means that Kriya is told
+  not to change anything there; it is not a lock. **Unlink** it any time.
+- **Sheets, Document and Presentation** are for looking: scroll, zoom, select and copy. Click something to show Kriya what
+  you mean, then ask for the change. It shows at once with a mark and is saved by itself. **First copy** brings back the
+  file as it was before the first change; **My version** brings back your latest. If another program changed the file,
+  Kriya does not write over it: press **Save a copy**. **PDF** makes a PDF beside the file.
+- **Limits of these files:** they have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
+  other Indian scripts for now. A .csv keeps only values: choose **Save a copy** to keep charts and formulas. Keep a copy
+  of important files.
+- **Whiteboard:** what Kriya made, one tab each, with older versions. **Point** lets you click on a page and say what to
+  change.
+- **AI Workforce:** every worker on the left. Click one to see its task and its last steps. **Stop** asks first.
+- **Settings** is an app too. Its page **OS view** has Kriya's window, the way to talk and the wallpaper.
 
 ### Open Kriya from other devices
 

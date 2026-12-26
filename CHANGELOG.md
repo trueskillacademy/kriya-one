@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-## 0.5.9 (2026-12-24)
+## 0.5.9 (2026-12-26)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
-without a download, **Update now** works on Linux, and Companion arrives as a Beta. Kriya Universe, a full screen of apps,
-is there to try (Beta, off by default).
+without a download, **Update now** works on Linux, and Companion arrives as a Beta. The OS view, Kriya as a desktop of
+apps, is there to try (Experimental).
 
 **On Linux with 0.5.8:** run the installer command once more to get 0.5.9
 (`curl -fsSL https://getkriya.in/install.sh | sh`). From 0.5.9 on, the **Update now** button does it.
@@ -74,13 +74,21 @@ is there to try (Beta, off by default).
 - Closing a window without saving asks for that by name: a yes for deleting something else does not cover it.
 - The Mac permission steps are correct now: turn on "node".
 
-### Kriya Universe (Beta, off by default)
+### OS view (Experimental)
 
-- **A full screen of apps that Kriya works in.** Ask once, watch it happen, stop it at any moment, and take the whole
-  request back with one **Undo**. It starts with **Sheet** for Excel and .csv files, **Canvas** for your open pages and
-  their versions, and **Workers** to watch every worker live.
-- Kriya's window floats on top and shrinks to a small round button. Answers are short text; it does not talk back.
-- Turn it on in **Settings → Devices → Machines**. Until then there is no button, no menu entry and no worker.
+- **Kriya as a desktop** with your apps, widgets and wallpapers, and as a home screen on the phone. A new installation asks
+  at the end of setup: Classic or OS view. If you have Kriya already, you stay in Classic; turn it on in **Settings →
+  Devices → Machines**. **Switch to OS view** and **Switch to Classic** change it at any time; your work and your
+  conversation are the same in both. While it is off, nothing of it loads.
+- **Kriya works in the open app.** Its window stands left or right, floats, or is a small icon. **Stop** ends the work at
+  once; **Undo** takes back the whole last request; **Show me** goes to what changed.
+- **Three ways to talk**: hands-free, hold Space, or press once to start and once to send.
+- **Sheets, Document and Presentation** open .xlsx and .csv, .docx and .pptx files to look at: scroll, zoom, select and copy.
+  Kriya changes the file, you see it at once, and it is saved by itself. **First copy** brings back the file as it was.
+- **Files, Whiteboard, AI Workforce and Settings** are apps, and so is every installed tool with a page. In Files you can link a
+  folder of your computer. **Look only** means that Kriya is told not to change anything there; it is not a lock.
+- **Known limits**: the files have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
+  other Indian scripts for now. Keep a copy of important files.
 
 ### Updates and install
 
@@ -97,6 +105,8 @@ is there to try (Beta, off by default).
   Debian or Ubuntu, Setup shows the `apt-get` command for them. **Retry** always tries again.
 - **Linux sandbox** (NAT-SANDBOXUX1): **Check again** says **Sandbox works** once it does. The "restarted" notice comes only
   after a real restart and no longer moves the page.
+- **Mac installer with `--name`**: a second Kriya that is not installed yet is no longer mistaken for the one that runs, and
+  its **Roll back** aims at its own folders.
 - **Stall reports** (NAT-STALLRPT1) are written where they should be, and a computer that slept is no longer reported as
   a stall.
 

@@ -36,7 +36,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **Changing the voice doesn't interrupt you**: a new voice model downloads first while the one before keeps working, and switching or restarting the voice engine no longer breaks what you are saying.
 - **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
 - **Companion (Beta)**: a small window that listens while it is open and works on your computer. It is in the ⋯ menu and in the tray or menu bar. Say what you want, add to it while it works, or say stop; it answers in short text. To let it use your apps, press Set it up once. It asks before it sends, pays or deletes, and never types passwords. You can switch it off in Settings → Devices → Machines.
-- **Kriya Universe (Beta, off by default)**: a full screen of apps that Kriya works in: Sheet for Excel and .csv files, Canvas for your open pages, and Workers to watch every worker live. Ask once, watch it happen, stop it at any moment, and take the whole request back with one Undo. Turn it on in Settings → Devices → Machines.
+- **OS view (Experimental)**: Kriya as a desktop with your apps, widgets and wallpapers, and as a home screen on the phone. Kriya works in the open app while you watch; one Undo takes back a whole request. New installations choose it at the end of setup. If you have Kriya already, you stay in Classic and can turn it on in Settings → Devices → Machines. Switch at any time: your work and your conversation are the same in both.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
