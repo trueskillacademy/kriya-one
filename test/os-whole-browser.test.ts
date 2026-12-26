@@ -289,4 +289,18 @@ describe('The OS view in a whole Kriya One', () => {
     await p.close();
     assert.deepEqual([k.errors, bad], [[], []]);
   });
+
+  // Settings' own code took the OS view for a page without its key and loaded it again after 3 s: the window was gone.
+  test('Settings stays open: opening it never loads the page again', { timeout: 60_000 }, async () => {
+    const p = await page('/universe');
+    await p.waitForSelector('.dock [data-id="settings"]');
+    await p.waitForFunction(() => !!navigator.serviceWorker?.controller, null, { timeout: 15_000 });
+    await p.evaluate(() => (sessionStorage.clear(), ((window as any).same = true)));
+    await p.click('.dock [data-id="settings"]');
+    await p.locator('#win-settings [data-row]').first().waitFor();
+    await p.waitForTimeout(4000); // the reload came after 3 s
+    assert.equal(await p.evaluate(() => (window as any).same), true, 'the same page still');
+    assert.equal(await p.locator('#win-settings').isVisible(), true);
+    await p.close();
+  });
 });

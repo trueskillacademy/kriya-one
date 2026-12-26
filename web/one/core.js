@@ -33,7 +33,9 @@ let pageBootId = '';
 // A top-level page without a token but under a service worker: an older worker served it with its own fetch(), which
 // the server doesn't count as a navigation (Kriya One before navigation preload). The new worker takes over at once
 // (skipWaiting, clients.claim); load the page once more through it. At most once in 20 s.
-if (!token && window.top === window && navigator.serviceWorker?.controller) {
+// Not in the OS view (`lent`): panelauth.js has the token there and does this itself; from here the page would load again
+// 3 s after Settings opens, and the window would be gone.
+if (!token && !lent && window.top === window && navigator.serviceWorker?.controller) {
   let recent = true;
   try {
     recent = Date.now() - Number(sessionStorage.getItem('kriya-sw-renew-at') || 0) < 20_000;
