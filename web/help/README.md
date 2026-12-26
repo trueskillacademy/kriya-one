@@ -27,4 +27,5 @@ The highlight: `GET /api/help` says whether this user (the staff uid, else `owne
   (no real data or secrets) and writes `img/*.webp` again. `--extra DIR` also saves the Help panel itself (light, dark,
   phone, the highlight before and after) for a review. `--v057 --extra DIR` takes only the screens new in 0.5.7 (hands-free,
   voice-only tabs, Dictation in any app and its pill, the Meeting Coach, Settings → Updates → Roll back), light and
-  dark.
+  dark. `--v059 --extra DIR` takes only the OS view (the question at the end of setup, the desktop, Files, Sheets,
+  Presentation, Document, Add New App), light and dark, at desktop and phone width.

@@ -34,6 +34,9 @@ const SANDBOX = argv.includes('--sandbox');
 // Coach, Settings → Updates → Roll back (and its question) and the Linux install.sh text, the clicker's full-screen
 // actions in ⋯ → Keyboard shortcuts. A fake microphone (Chromium's) feeds the pop-up.
 const V057 = argv.includes('--v057');
+// --v059: only the OS view, light and dark, desktop and phone, into --extra: the question at the end of setup, the desktop,
+// Files, Sheets, Presentation and Document with a made-up file each, and Add New App.
+const V059 = argv.includes('--v059');
 const W = 1440;
 const H = 900;
 const QUALITY = 0.8;
@@ -285,6 +288,7 @@ async function main() {
   // browser context below shows its own colorScheme (light for the steps, dark for the dark shots).
   await post('/api/one/appearance', { theme: 'system' });
   await seedCanvas();
+  if (V059) return v059();
 
   browser = await pw.launch({ executablePath: chromium() });
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'light', deviceScaleFactor: 1 });
@@ -713,6 +717,105 @@ async function v057() {
   }
   await b.close();
   console.log(`0.5.7 screens → ${EXTRA}:\n${shots.map((f) => `  ${f}`).join('\n')}`);
+}
+
+/** 0.5.9: the OS view, light and dark, at desktop and phone width (--v059 --extra DIR). */
+async function v059() {
+  if (!EXTRA) throw new Error('--v059 needs --extra DIR');
+  const dir = path.join(HOME, 'universe', 'files');
+  fs.mkdirSync(dir, { recursive: true });
+  const lib = (f) => import(path.join(REPO, 'web', 'vendor', 'ooxml-make', f));
+  const { default: Pptx } = await lib('pptxgenjs.mjs');
+  const D = await lib('docx.mjs');
+  const deck = new Pptx();
+  const first = deck.addSlide();
+  first.background = { color: '102672' };
+  first.addText('Workshop season', { x: 0.7, y: 1.7, w: 8.6, h: 1, fontSize: 44, bold: true, color: 'FFFFFF' });
+  first.addText('What we learned, and what comes next', { x: 0.7, y: 2.8, w: 8.6, h: 0.6, fontSize: 20, color: 'F5A524' });
+  deck.addSlide().addText('Three workshops, 64 people', { x: 0.7, y: 0.6, w: 8.6, h: 0.8, fontSize: 32, bold: true });
+  fs.writeFileSync(path.join(dir, 'Workshop season.pptx'), await deck.write({ outputType: 'nodebuffer' }));
+  const para = (t) => new D.Paragraph({ text: t, spacing: { after: 160 } });
+  fs.writeFileSync(path.join(dir, 'Welcome letter.docx'), await D.Packer.toBuffer(new D.Document({ sections: [{ children: [
+    new D.Paragraph({ text: 'Welcome to the workshop', heading: D.HeadingLevel.HEADING_1, spacing: { after: 200 } }),
+    para('We start on Saturday at ten. The room is open from half past nine, and there is tea.'),
+    para('Bring an apron and something to write with. Clay, tools and glazes are there.'),
+    para('If you can’t come, tell us by Thursday, so someone from the waiting list can have your place.'),
+  ] }] })));
+  const cmds = path.join(ROOT, 'sheet.json');
+  fs.writeFileSync(cmds, JSON.stringify([
+    { op: 'set', at: 'A1', rows: [['Workshop', 'October', 'November', 'December', 'Total'], ['Pottery', 412, 455, 498], ['Weaving', 388, 402, 431], ['Printing', 295, 318, 340]] },
+    { op: 'fill', at: 'E2:E4', formula: '=SUM(B2:D2)' },
+    { op: 'format', at: 'A1:E1', bold: true },
+  ]));
+  const made = spawnSync('node', [path.join(REPO, 'server', 'officemake.ts'), 'sheet', cmds, path.join(dir, 'Workshop income.xlsx')], { encoding: 'utf8' });
+  if (made.status) throw new Error(`the sheet: ${made.stdout}${made.stderr}`);
+  browser = await pw.launch({ executablePath: chromium() });
+  // The phone's 2x from the command line as well: with the emulated one alone, headless Chromium gives a sandboxed frame
+  // (Sheets, Presentation, Document) half its width.
+  const sharp = await pw.launch({ executablePath: chromium(), args: ['--force-device-scale-factor=2'] });
+  const errors = [];
+  const looks = [];
+  let state;
+  for (const [size, viewport] of [['desktop', { width: W, height: H }], ['phone', { width: 390, height: 844 }]]) for (const theme of ['light', 'dark']) {
+    const phone = size === 'phone';
+    const ctx = await (phone ? sharp : browser).newContext({ viewport, colorScheme: theme, deviceScaleFactor: phone ? 2 : 1, ...(phone ? { isMobile: true, hasTouch: true } : {}), storageState: state });
+    await realPaths(ctx);
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(`${size} ${theme}: ${e.message}`));
+    if (!state) {
+      await p.goto(`${BASE}/login`);
+      await p.fill('input[type=password]', PASSWORD);
+      await p.press('input[type=password]', 'Enter');
+      await p.waitForURL((u) => !u.pathname.startsWith('/login'));
+      state = await ctx.storageState();
+    }
+    looks.push({ p, phone, save: async (name) => (await p.waitForTimeout(700), webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, `os-view-${name}-${size}-${theme}.webp`))) });
+  }
+  // The question is asked once: all four pictures of it come before the answer.
+  for (const { p, save } of looks) {
+    await p.goto(`${BASE}/welcome`);
+    await p.waitForSelector('[data-pick="os"]');
+    await save('choice');
+  }
+  await looks[0].p.click('[data-pick="os"]');
+  await looks[0].p.waitForSelector('.d-ico[data-id="files"]');
+  for (const { p, phone, save } of looks) {
+    await p.bringToFront();
+    await p.goto(`${BASE}/universe`);
+    await p.waitForSelector('.d-ico[data-id="files"]');
+    await p.waitForTimeout(1200);
+    await save('desktop');
+    // Add New App: the kinds, then the words.
+    if (phone) await p.click('.strip [data-more]');
+    else await p.mouse.click(560, 640, { button: 'right' });
+    await p.getByRole('menuitem', { name: 'Add New App' }).click();
+    await p.getByRole('button', { name: /Kriya desktop app/ }).waitFor();
+    await save('new-app');
+    await p.keyboard.press('Escape');
+    // Beside the apps, not over them: with a question waiting, the floating window covers a part of Files.
+    if (!phone) await p.click('#kriya [data-form="right"]');
+    for (const [file, app] of [['Workshop income.xlsx', 'sheet'], ['Workshop season.pptx', 'presentation'], ['Welcome letter.docx', 'document']]) {
+      if (phone && app !== 'sheet') {
+        await p.click('[data-tab-to="desk"]');
+        const home = p.locator('.win:not(.off) [data-win="home"]');
+        if (await home.count()) await home.click();
+      }
+      await p.click('.dock [data-id="files"]');
+      const own = p.locator('#win-files .osp-list').getByText('Made in the OS view', { exact: true });
+      await p.waitForTimeout(500);
+      for (const back of ['Back to the folder', 'All folders']) if (phone && !(await own.isVisible())) await p.locator('#win-files button:visible', { hasText: back }).or(p.locator(`#win-files button[aria-label="${back}"]:visible`)).first().click({ timeout: 2000 }).catch(() => {});
+      await own.click();
+      await p.locator(`#win-files .f-it[data-name="${file}"]`).click();
+      if (app === 'sheet') await save('files');
+      await p.locator('#win-files').getByRole('button', { name: /^Open in / }).click();
+      await p.locator(`#win-${app} header`, { hasText: file }).waitFor();
+      await p.waitForTimeout(900);
+      await save(app);
+    }
+  }
+  await browser.close();
+  await sharp.close();
+  if (errors.length) throw new Error(`page errors:\n${errors.join('\n')}`);
 }
 
 main().then(() => process.exit(0), (e) => {
