@@ -315,6 +315,7 @@ describe('The OS view in a whole Kriya One', () => {
     assert.match(await listed(), /app_open/);
     let p = await page('/universe');
     await p.click('#set');
+    await p.click('#win-settings a[data-nav="os-view"]');
     const row = (n: string) => p.locator(`#win-settings [data-row="${n}"]`);
     const on = (n: string) => row(n).locator('[aria-pressed="true"]').textContent();
     assert.deepEqual([await on('Kriya’s window'), await on('Way to talk'), await on('Wallpaper')], ['Small window', 'Hold to talk', 'First light']);
@@ -360,7 +361,7 @@ describe('The OS view in a whole Kriya One', () => {
     await p.waitForFunction(() => !!navigator.serviceWorker?.controller, null, { timeout: 15_000 });
     await p.evaluate(() => (sessionStorage.clear(), ((window as any).same = true)));
     await p.click('.dock [data-id="settings"]');
-    await p.locator('#win-settings [data-row]').first().waitFor();
+    await p.locator('#win-settings #app[data-page]').waitFor();
     await p.waitForTimeout(4000); // the reload came after 3 s
     assert.equal(await p.evaluate(() => (window as any).same), true, 'the same page still');
     assert.equal(await p.locator('#win-settings').isVisible(), true);

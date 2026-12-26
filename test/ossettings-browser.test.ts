@@ -112,6 +112,7 @@ describe('Settings in the OS view is Classic’s page', () => {
     await p.locator(`${W} #save-state[data-state="dirty"]`).waitFor();
     await p.locator('#dock button[aria-label^="Files"]').first().click();
     await p.locator(W).waitFor({ state: 'hidden' });
+    await p.locator('#win-files .osp').first().waitFor();
     await p.click('#set');
     assert.equal(await name.inputValue(), 'Lamp Shop');
     await p.locator(`${W} [data-setting="brand"] button`, { hasText: /^Save/ }).click();
