@@ -1037,6 +1037,7 @@ export function openAppWizard(
     proposal,
     /** If it becomes a Kriya tool: its manifest's `window`, a first guess. */
     window: suggestWindow(`${title} ${desc}`),
+    live_note: 'Required: the open app follows what you change and you can work it (UPA.onData, UPA.onState, UPA.setState: the canvas-app skill, "Live both ways"). canvas_check checks it.',
     window_note: `If it is built as a Kriya tool, put this into its manifest.json. ${windowRule(suggestWindow(`${title} ${desc}`))}`,
     projects: projects.map((p) => ({ projectId: p.projectId, displayName: p.displayName, sites: p.sites.map((x) => x.siteId) })),
     note:

@@ -136,6 +136,25 @@ paths are the reliable way. Load scripts and styles relatively too (`<script src
 the server unless you pass `outside_origins` (https CDNs); bundle what you can. Make it look good light and dark
 (`color-scheme: light dark`).
 
+## Live both ways (required for every new app)
+
+An open app shows by itself what you change, and you can work it. Kriya gives each page it serves `window.UPA` (don't
+load it; in an app that also runs online write `window.UPA?.`):
+
+```js
+const load = async () => { items = await (await fetch('api/items')).json(); draw(); }; // in place: keep what is being typed
+UPA.onData(load);                                             // its data changed: by you, another window or device
+UPA.onState((s) => { filter = s.filter ?? filter; draw(); }); // you set what it shows; ignore what is missing
+const tell = () => UPA.setState({ filter });                  // once at the start, and when the person changes it
+load(); tell();
+```
+
+- To change its data, use its verbs or write its data files (or call its API): the open app follows within a second.
+- To work it: `canvas_set_state({ tool: "<slug>", state })`, and `canvas_get_state({ tool })` reads what it shows. Put
+  into the state what the person could pick: view, filter, date, selected entry, a calculator's input. No secrets.
+- `canvas_check` tries both (it only looks, nothing is written) and says `live: { data, state }`. For a new app `missing`
+  means not done. A page with no data and nothing to press is `not applicable`. An older app only gets a note.
+
 ## 2. Check before you show it
 
 If it has a `start.mjs` (or `start.sh`), run it once yourself first (`PORT=$PORT APP_DATA=<tmpdir>/<app>-test node start.mjs &`),
@@ -150,7 +169,7 @@ Then `canvas_show({title, folder})`. Read the answer:
   command jail refused a path). The canvas shows the same error page. Fix the cause and `canvas_show` again with the
   same `item_id` (a new version).
 
-**Never say it is done while canvas_check says blank, an error, or a failed request**, and never ask the user to look
+**Never say it is done while canvas_check says blank, an error, a failed request or not live**, and never ask the user to look
 and tell you what's wrong: canvas_check sees it.
 
 ## 3. A blank or broken canvas: how to debug

@@ -173,7 +173,8 @@ opens at on the desktop of the OS view: decide it for the app, a calculator is a
 \`${REPO}/node_modules/@modelcontextprotocol/sdk/…\` and get \`UPA_API\`, \`UPA_TOKEN\`, \`UPA_HOME\` and
 \`UPA_TOOL_DIR\` in their environment; they can call \`POST $UPA_API/api/agent/<verb>\` with
 \`Authorization: Bearer $UPA_TOKEN\` (same verbs as your upa tools). Look at \`${paths.repoTools}/music-player\` as
-an example. Then call \`reload_tools\`; the new MCP server is available from your next turn. Each tool folder is a
+an example. A new app has to be live both ways, and \`canvas_check\` checks it: \`UPA.onData(load)\`, \`UPA.onState(f)\` and
+\`UPA.setState({…})\` in its page (the canvas-app skill, "Live both ways"). Then call \`reload_tools\`; the new MCP server is available from your next turn. Each tool folder is a
 git repo: \`reload_tools\` commits your change (as Kriya) after snapshotting the tool's data, so keep a tool's data in
 its \`state/\` (or \`data/\`) folder, which git leaves out and the snapshot covers. If the data is a database, use
 SQLite (\`node:sqlite\`, built into Node 24) in \`state/\` and put \`"data": "sqlite"\` in the manifest, so the snapshot is
@@ -226,7 +227,7 @@ function canvasReference() {
 - \`canvas_open_tool\`: open a tool's app with a JSON state; \`canvas_set_state\` / \`canvas_get_state\` to drive it
   and read what the user changed. A tool item has one live version: a new state updates it in place.
 - Pages can include \`<script src="/_upa/bridge.js"></script>\` (injected automatically into HTML pages) and use
-  \`UPA.onState(fn)\`, \`UPA.setState(patch)\`, \`UPA.send(text, {data, image})\` (a message to you),
+  \`UPA.onState(fn)\`, \`UPA.setState(patch)\`, \`UPA.onData(load)\` (its data changed), \`UPA.send(text, {data, image})\` (a message to you),
   \`UPA.decide('approve'|'changes', comment)\` (asks the user: the panel confirms it in its own sheet; a page can't decide by
   itself) and \`UPA.fileUrl(absPath)\` (show a local file). Pages run on their own origin, apart from the panel: use
   relative paths for their files and \`UPA.fileUrl\` / \`UPA.url('/files?…')\` for others (root-relative URLs in the

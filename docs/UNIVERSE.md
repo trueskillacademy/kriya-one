@@ -144,3 +144,26 @@ The main Kriya works in the apps itself, with `app_open` (the guide comes with t
 - AI Workforce is watching only: Kriya alone directs the workers.
 
 `"readonly": true` (Sheets, Document, Presentation): `host.readonly` is true and the person can look, select and scroll; Kriya makes the changes.
+
+## 10. Live apps
+
+An open app shows what changed in its data, whoever changed it, and Kriya can set and read what it shows. In every window
+and on every device at once, in the OS view and in Classic, also minimised or behind another window.
+
+- **Seen where the data is.** `server/livedata.ts` watches an app's data folders (a tool's `state/`, a canvas app's
+  `$APP_DATA`, its folder in the shared one) once its page was served, and publishes `app.data` on the live stream
+  (`/api/events`; `/_upa/events` for a page opened by itself). `page` names the page whose own request did it (header
+  `x-upa-page`, never passed on to the app). An app that writes whenever it is read is slowed down after twelve rounds.
+- **A page that listens** calls `UPA.onData(load)`. **One that does not** (made before 0.5.9, no stream of its own) is
+  looked after by `web/bridge.js`: it asks again for what the page had read; is nothing different, nothing happens; else
+  the page hears `focus` and `visibilitychange`, and if it still does not ask again it is loaded behind the one on the
+  screen and takes its place, scrolled as it was. Never while the person types, has something unsaved, a dialog open,
+  something playing or a write on its way.
+- **After a lost connection** every open app is told once (`again: true`).
+- **What it shows**: `canvas_set_state` / `canvas_get_state` with `item_id`, or `tool` with a tool's slug. A window opened
+  from the dock has no canvas item; it takes one when Kriya asks (`{upa: 'adopt'}`), without being loaded again.
+- **Kriya's own apps**: Files hears of the folder on the screen and Presentation, Sheets and Document of their file over
+  the desk's own socket (`folder`, `file`; the panel stream carries no paths); an office file is loaded again only when
+  nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
+- **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
+  anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.

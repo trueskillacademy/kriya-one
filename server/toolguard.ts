@@ -8,6 +8,7 @@ import { enqueue } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { userToolJail } from './jail.ts';
 import { hardenedGitArgs, scrubbedEnv } from './safeenv.ts';
+import { store } from './store.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
 
 // The agent's own tools (UPA_HOME/tools/<slug>; the first-party tools in the image's tools/ are read-only and not
@@ -353,8 +354,12 @@ async function guardOnce(why: string) {
   return results;
 }
 
+/** A tool Kriya sees for the first time: it has to be live before it counts as done (livecheck.ts). Older ones only get a note. */
+const isNew = (slug: string) => store.update((s) => void (s.liveTools = [...(s.liveTools ?? []).filter((x) => x !== slug), slug].slice(-500)));
+
 async function guardOne(tool: Tool, why: string): Promise<string | null> {
   if (await ensureRepo(tool.dir)) {
+    if (tool.app) isNew(tool.slug);
     await commitAll(tool.dir, `Add ${tool.slug} (${why})`);
     return 'repo created';
   }

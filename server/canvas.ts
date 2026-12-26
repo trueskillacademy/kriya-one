@@ -229,6 +229,7 @@ export function showPage(a: ShowArgs) {
       id,
       title: a.title,
       kind: a.url ? 'url' : 'page',
+      ...(v.backend || (v.dir && fs.existsSync(path.join(v.dir, 'app.json'))) ? { live: true } : {}), // an app
       versions: [v],
       current: n,
       state: {},
@@ -529,6 +530,16 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
   bus.publish({ type: 'canvas.state', itemId: item.id, state: item.state, from: 'agent' });
   const lc = resolveItemLifecycle(item);
   return { item_id: item.id, version: item.current, url: itemUrl(item), lifecycle: lc.lifecycle, lifecycle_source: lc.lifecycleSource };
+}
+
+/**
+ * The item of a tool's open app: the newest one. An app opened from the OS view's dock has none until somebody asks:
+ * then it gets one here, without coming to the front, and the open window takes it as it is (web/universe/panels/tool.js).
+ */
+export function toolItem(slug: string, state?: Record<string, unknown>): { item: CanvasItem; made: boolean } {
+  const item = store.state.canvas.items.findLast((i) => !i.closed && i.kind === 'tool' && i.tool === slug);
+  if (item) return { item, made: false };
+  return { item: getItem(openTool({ tool: slug, focus: false, ...(state ? { state } : {}) }).item_id), made: true };
 }
 
 export function setState(id: string, patch: Record<string, unknown>, from: 'agent' | 'ui', replace = false) {

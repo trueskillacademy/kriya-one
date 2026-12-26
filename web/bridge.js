@@ -702,9 +702,9 @@
     onData(f) {
       dataListeners.push(f);
     },
-    /** For canvas_check: does this page listen? */
+    /** For canvas_check (server/livecheck.ts): what this page listens to, what it says it shows, and a change to try it with. */
     get live() {
-      return { data: dataListeners.length > 0 || follows, state: listeners.length > 0, reads: [...reads.keys()].map((u) => new URL(u, document.baseURI).pathname) };
+      return { onData: dataListeners.length > 0, state: listeners.length > 0, shown: { ...state }, tell: () => dataNews({ why: 'changed' }) };
     },
     get state() {
       return state;

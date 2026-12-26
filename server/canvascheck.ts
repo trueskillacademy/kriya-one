@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
 import { CanvasError, checkCanvasApp, getItem, itemUrl, type CanvasAppStatus } from './canvas.ts';
+import { lookLive, type Live } from './livecheck.ts';
 import { getBrowser } from './review.ts';
 import { hasChromium } from './runtime.ts';
 import { newId, store } from './store.ts';
+import { getTool } from './tools.ts';
 
 // SB1 (0.4.16): the assistant can't see its own canvas (it's behind the Kriya sign-in) and couldn't read a canvas
 // app's log, so every try needed the user to look and report back (a user's CRM app, Dec 2026). canvas_check loads an item
@@ -38,7 +40,15 @@ export interface CheckResult {
   failed_requests?: string[];
   screenshot?: string;
   screenshot_dark?: string;
+  /** An app: does it show by itself what Kriya changes, and can Kriya set and read what it shows? */
+  live?: Live;
   note?: string;
+}
+
+/** The same look at a tool's page or an item's, by its address. null: no browser here. */
+export async function liveOf(url: string): Promise<Live | null> {
+  if (!chromium() || !self) return null;
+  return lookLive({ ...self(), url });
 }
 
 const IGNORE = /\/favicon\.ico(\?|$)/;
@@ -119,6 +129,18 @@ export async function checkItem(a: { item_id?: string; screenshot?: boolean; dar
     if (why) {
       out.ok = false;
       out.problem = `${why}. ${out.failed_requests.some((f) => / \/(?!canvas\/)/.test(f)) ? 'A root-absolute path (/api/…) that 404s: use relative paths (fetch(\'api/…\')). ' : ''}Fix it and canvas_show again with item_id; don't tell the user it is done while it is blank.`;
+    }
+  }
+  // An app (not a page of words, not one of Kriya's own tools): live both ways. A new one has to be; an older one gets a note.
+  const tool = item.kind === 'tool' && item.tool ? getTool(item.tool) : null;
+  if (out.ok && (tool ? tool.source === 'user' : v?.backend || (v?.source && !v.entry?.match(/\.(md|png|jpe?g|pdf|svg|gif|webp)$/i)))) {
+    out.live = await lookLive({ ...s, url }).catch((e) => ({ data: 'not applicable' as const, state: 'not applicable' as const, note: `could not be looked at: ${(e as Error).message.split('\n')[0]}` }));
+    if (out.live.problem) {
+      const isNew = tool ? store.state.liveTools?.includes(tool.slug) : item.live;
+      if (isNew) {
+        out.ok = false;
+        out.problem = `the app is not live: ${out.live.problem}. Every new app has to be (the canvas-app skill, "Live both ways"): put it right and check again before you say it is done.`;
+      } else if (tool || v?.backend) out.note = `an older app that is not live: ${out.live.problem}. It works as before (what Kriya changes in its data still shows within about two seconds); offer to update it when the user wants.`;
     }
   }
   return out;

@@ -86,6 +86,40 @@ describe('Live data in open apps', () => {
     await open('listens');
   });
 
+  test('Kriya sets what an open app shows and reads it back: from the dock, minimised, behind, and in two windows', async () => {
+    const pressed = (x = p) => app('listens', x).locator('[data-filter][aria-pressed="true"]').getAttribute('data-filter');
+    // It has an item since Classic opened it; closed there, the window has none that is open.
+    for (const i of (await k.master('canvas_list', {})).items) await k.master('canvas_close', { item_id: i.id });
+    await p.click('#win-tool-tasks-listens .win-top [aria-label^="Close"]');
+    await open('listens');
+    await p.locator(`${win('listens')} iframe`).evaluate((e) => ((e as any).mark = true));
+    const first = await k.master('canvas_get_state', { tool: slug('listens') });
+    assert.deepEqual(first.state, { filter: 'all' }, JSON.stringify(first));
+    add('listens', 'Milk');
+    await until(has('listens', 'Milk'), 'Milk');
+    const from = performance.now();
+    const set = await k.master('canvas_set_state', { tool: slug('listens'), state: { filter: 'short' } });
+    await until(async () => (await pressed()) === 'short', 'Kriya’s filter');
+    console.log(`state set by Kriya: ${Math.round(performance.now() - from)} ms with the call`);
+    assert.equal(await app('listens').locator('li').count(), 1);
+    // The person changes it: Kriya reads that.
+    await app('listens').locator('[data-filter="all"]').click();
+    await until(async () => (await k.master('canvas_get_state', { tool: slug('listens') })).state.filter === 'all', 'read back');
+    await p.click(`${win('listens')} .win-top [aria-label^="Minimise"]`);
+    await k.master('canvas_set_state', { tool: slug('listens'), state: { filter: 'short' } });
+    await until(async () => (await pressed()) === 'short', 'minimised');
+    assert.equal(await p.locator(`${win('listens')} iframe`).evaluate((e) => (e as any).mark), true, 'never loaded again');
+    // Classic has the same item: both follow.
+    await k.master('canvas_open_tool', { tool: slug('listens'), item_id: set.item_id });
+    const inClassic = c.locator('iframe.frame:not([hidden])').contentFrame();
+    await until(async () => (await inClassic.locator('[data-filter="short"]').getAttribute('aria-pressed')) === 'true', 'Classic');
+    await k.master('canvas_set_state', { item_id: set.item_id, state: { filter: 'all' } });
+    await until(async () => (await pressed()) === 'all' && (await inClassic.locator('[data-filter="all"]').getAttribute('aria-pressed')) === 'true', 'both');
+    // The others were not touched.
+    assert.equal(await app('focus').locator('[data-filter="all"]').getAttribute('aria-pressed'), 'true');
+    await open('listens');
+  });
+
   test('half-typed words, an open dialog, the scroll and the chosen view stay; then it catches up', async () => {
     for (const kind of ['plain', 'focus'] as const) {
       await open(kind);

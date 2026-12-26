@@ -37,7 +37,7 @@ describe('Live data in Kriya’s own apps', () => {
   const inside = (app: string) => p.locator(`#win-${app} iframe`).contentFrame();
 
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false });
+    k = await kriyaOne({ on: true, engine: true, testApps: false, tools: 'music-player,file-downloader' });
     files = path.join(k.home, 'universe', 'files');
     fs.mkdirSync(files, { recursive: true });
     put('notes.txt', 'first words');
@@ -107,6 +107,21 @@ describe('Live data in Kriya’s own apps', () => {
     await inside('sheet').getByRole('button', { name: /Save a copy|Keep what you see/ }).waitFor();
     assert.equal(await sheet.evaluate((e: any) => String(e.core.session.workbook.sheets[0].rows.get(2)?.get(1)?.value)), '555');
     assert.match(fs.readFileSync(at('sales.csv'), 'utf8'), /888/);
+  });
+
+  test('Music Player and File Downloader, opened from the dock: Kriya reaches them there', async () => {
+    for (const [slug, state, sel, has] of [
+      ['music-player', { tracks: [{ path: '/none.mp3', title: 'A quiet song', artist: 'Nobody' }], index: 0 }, '#title', 'A quiet song'],
+      ['file-downloader', { title: 'Your report', files: [{ id: 'f1', name: 'report.pdf', size: 1200, url: 'x' }] }, 'body', 'report.pdf'],
+    ] as const) {
+      await p.evaluate((id) => document.querySelector<HTMLElement>(`[data-id="${id}"]`)!.click(), `tool:${slug}`);
+      const f = p.locator(`#win-tool-${slug} iframe`).contentFrame();
+      await f.locator(sel).first().waitFor();
+      const r = await k.master('canvas_set_state', { tool: slug, state });
+      assert.ok(r.item_id, JSON.stringify(r));
+      console.log(`${slug}: ${await until(async () => (await f.locator(sel).first().textContent())!.includes(has), has)} ms`);
+      assert.ok('state' in (await k.master('canvas_get_state', { tool: slug })));
+    }
   });
 
   test('Settings: a setting Kriya changed, with what is typed elsewhere on the page kept', async () => {

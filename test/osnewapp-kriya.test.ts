@@ -43,6 +43,7 @@ test('a Kriya desktop app, made by a real Kriya One with a stand-in engine', { s
     }
     assert.equal(a.state, 'ready', `${JSON.stringify(a)}\n${k.log().slice(-1500)}`);
     console.log('states:', [...seen].join(' | '));
+    assert.match(fs.readFileSync(path.join(k.home, 'tools', 'packing-list', 'app.js'), 'utf8'), /UPA\.onData/, 'sent back once, because it was not live');
     const rec = JSON.parse(fs.readFileSync(path.join(k.home, 'tools', 'packing-list', 'manifest.json'), 'utf8'));
     assert.equal(rec.publish?.stack ?? JSON.parse(fs.readFileSync(path.join(k.home, 'tools', 'packing-list', 'app.json'), 'utf8')).stack, 'kriya-tool');
     // The finished icon: one, and a click on it opens the app (it has opened by itself: nothing else was in front).

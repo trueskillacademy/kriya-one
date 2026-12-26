@@ -275,20 +275,29 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => canvas.openTool(a),
   },
   canvas_set_state: {
-    description: "Merge (or with replace=true, replace) a canvas item's JSON state. Tool apps and pages re-render from it.",
-    input: { item_id: z.string(), state: z.record(z.string(), z.unknown()), replace: z.boolean().optional() },
-    roles: masterOnly,
-    forTools: true,
-    run: (a) => ({ state: canvas.setState(a.item_id, a.state, 'agent', a.replace) }),
-  },
-  canvas_get_state: {
-    description: "Read a canvas item: its JSON state (including what the user changed in the app), versions and approval.",
-    input: { item_id: z.string() },
+    description: "Merge (or with replace=true, replace) a canvas item's JSON state: what an open app shows (its view, filter, what is selected). It follows at once, also minimised or behind another window. item_id, or tool: a tool's slug, for its app wherever it is open.",
+    input: { item_id: z.string().optional(), tool: z.string().optional(), state: z.record(z.string(), z.unknown()), replace: z.boolean().optional() },
     roles: masterOnly,
     forTools: true,
     run: (a) => {
-      const item = canvas.getItem(a.item_id);
-      return { ...canvas.itemView(item), state: item.state };
+      if (!a.item_id === !a.tool) throw new VerbError('give item_id or tool', 400);
+      const own = a.tool ? canvas.toolItem(a.tool, a.state) : null;
+      if (own?.made) return { item_id: own.item.id, state: own.item.state };
+      return { ...(own ? { item_id: own.item.id } : {}), state: canvas.setState(own?.item.id ?? a.item_id, a.state, 'agent', a.replace) };
+    },
+  },
+  canvas_get_state: {
+    description: "Read a canvas item: its JSON state (including what the user changed in the app), versions and approval. item_id, or tool: a tool's slug, for its open app.",
+    input: { item_id: z.string().optional(), tool: z.string().optional() },
+    roles: masterOnly,
+    forTools: true,
+    run: async (a) => {
+      if (!a.item_id === !a.tool) throw new VerbError('give item_id or tool', 400);
+      const own = a.tool ? canvas.toolItem(a.tool) : null;
+      const item = own?.item ?? canvas.getItem(a.item_id);
+      // Its window takes the item now and says what it shows.
+      for (const end = Date.now() + 1200; own?.made && !Object.keys(item.state ?? {}).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+      return { ...canvas.itemView(item), state: item.state, ...(own?.made && !Object.keys(item.state ?? {}).length ? { note: 'the app said nothing about what it shows: it is not open, or it does not tell' } : {}) };
     },
   },
   // Tools only (no role lists it in MCP): lets a tool's MCP server tell the master something happened, e.g. a
