@@ -6,7 +6,7 @@ import { config, paths } from './config.ts';
 import { killTree } from './killtree.ts';
 import * as cli from './engineinstall.ts';
 import { onPath, scrubbedEnv } from './safeenv.ts';
-import { endForeignServer, FOREIGN_SERVER_RE } from './tmuxforeign.ts';
+import { endForeignServer, FOREIGN_SERVER_RE, socketPath } from './tmuxforeign.ts';
 
 // "Sign in to Claude" from inside the agent (Kriya One, server/one.ts): the agent-side twin of the launchpad's
 // launchpad/server/claudelogin.ts, without `docker exec`. Claude Code's own `claude auth login` (the flow /login runs)
@@ -88,8 +88,16 @@ export const stripAnsi = (raw: string) =>
     .replace(/\r/g, '\n');
 
 /**
+ * Is the sign-in socket's whole path too long for a unix socket (107 bytes on Linux, 103 on macOS)? tmux then says
+ * "File name too long". The sign-in's name is longer than the sessions' (kriya-one-<name>), so with a long TMUX_TMPDIR
+ * the assistant runs and only the sign-ins could not start.
+ */
+export const signinSocketTooLong = (env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean =>
+  Buffer.byteLength(socketPath(socket(), env)) > (platform === 'darwin' ? 103 : 107);
+
+/**
  * Use direct child_process spawn instead of tmux on Windows (no tmux) or on native macOS/Linux hosts where tmux is
- * absent. Container mode always uses tmux.
+ * absent or its sign-in socket can't be made (path too long). Container mode always uses tmux.
  */
 export function useDirectSpawn(
   platform: NodeJS.Platform = process.platform,
@@ -99,6 +107,7 @@ export function useDirectSpawn(
   if (platform === 'win32') return true;
   const native = env.KRIYA_RUNTIME !== undefined ? env.KRIYA_RUNTIME === 'native' : config.runtime === 'native';
   if (!native) return false;
+  if (signinSocketTooLong(env, platform)) return true;
   const dirs = env === process.env && platform === process.platform ? loginPath() : env.PATH || '';
   return !findOnPath('tmux', dirs);
 }
