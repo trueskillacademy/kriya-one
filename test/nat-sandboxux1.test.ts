@@ -24,6 +24,6 @@ test('NAT-SANDBOXUX1: sandbox UI shows "✓ Sandbox works" after Check again and
   assert.match(sandboxSrc, /✓ Sandbox works/, 'sandbox.js must show "✓ Sandbox works" after successful Check again');
   assert.match(sandboxSrc, /data-sandbox-ok/, 'sandbox.js must render a data-sandbox-ok confirmation element');
 
-  const oneHtml = fs.readFileSync(path.join(REPO, 'web/one.html'), 'utf8');
+  const oneHtml = fs.readFileSync(path.join(REPO, 'web/one/page.css'), 'utf8'); // the page's styles (web/one.html links it)
   assert.match(oneHtml, /\.note\.renewed\s*\{[^}]*position:\s*fixed/, '.note.renewed must be position: fixed so it never shifts the page');
 });
