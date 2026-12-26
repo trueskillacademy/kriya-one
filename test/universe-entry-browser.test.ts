@@ -21,9 +21,9 @@ describe('Kriya Universe: the way in and back', () => {
     await settings.waitForSelector('[data-universe-beta="on"]');
     await settings.close();
     await p.waitForSelector('#btn-universe:not([hidden])');
-    assert.match((await p.textContent('#btn-universe'))!, /Kriya Universe/);
+    assert.match((await p.textContent('#btn-universe'))!, /OS view/);
     await p.locator('#btn-more, [aria-label="More"], .more-btn').first().click();
-    await p.getByRole('menuitem', { name: /Kriya Universe/ }).or(p.locator('[data-id="universe"], [data-act="universe"]')).first().waitFor();
+    await p.getByRole('menuitem', { name: /OS view/ }).or(p.locator('[data-id="universe"], [data-act="universe"]')).first().waitFor();
     await p.keyboard.press('Escape');
     await p.click('#btn-universe');
     await p.waitForURL(`${k.base}/universe`);

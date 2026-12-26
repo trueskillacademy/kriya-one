@@ -1,0 +1,150 @@
+// Kriya's window in the OS view, without a page (test/kriyawindow.test.ts runs this in node): where it stands, what it says
+// it is doing, what its conversation shows, which buttons a request has, and what is read aloud. The page part is
+// window.js; talking is talk.js; the server's side is server/universe.ts.
+
+/** The window's sizes, and the lines at the top that it keeps clear of: the desk's own line, and an app's title line. */
+export const WIDE = 348;
+export const FLOAT = 314;
+export const MINI = 60;
+export const TOP = 34;
+export const HIGH = 92;
+
+export const FORMS = [['left', 'Fix to the left'], ['right', 'Fix to the right'], ['float', 'Small window'], ['mini', 'Icon only']];
+export const WAYS = [['hands', 'Hands-free'], ['hold', 'Hold'], ['press', 'Press, press']];
+
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * Where the small window or the icon stands: { x, y }, in its area. at: [x, y] as parts of the area, where the person put
+ * it, or null: the small window at the top right below an app's title line, the icon at the bottom right in the dock's
+ * band. cell: what the person is in (a cell, a text), in the area's pixels: the window steps aside for it.
+ */
+export function placeAt({ form, at, size, area, cell = null, front = false }) {
+  const fit = (x, y) => ({ x: Math.round(Math.max(6, Math.min(x, area.w - size.w - 6))), y: Math.round(Math.max(TOP + 4, Math.min(y, area.h - size.h - 6))) });
+  const home = at ? fit(at[0] * area.w, at[1] * area.h) : form === 'float' ? fit(area.w - size.w - (front ? 22 : 16), front ? HIGH + 4 : 48) : fit(area.w - 80, area.h - 76);
+  const free = (p) => !cell || !hit({ ...p, ...size }, cell);
+  if (free(home)) return home;
+  const gap = 12;
+  const beside = [[cell.x - size.w - gap, home.y], [cell.x + cell.w + gap, home.y], [home.x, cell.y + cell.h + gap], [home.x, cell.y - size.h - gap]].map(([x, y]) => fit(x, y));
+  return beside.find(free) ?? home;
+}
+/** Dropped close to where it stands by itself: it goes back there, and follows the window's size again. */
+export const nearHome = ({ form, x, y, size, area }) => form === 'float' && x > area.w - size.w - 46 && y < 130;
+
+/** "Sheets, Budget.xlsx", or the desktop. front: desk.front(). */
+export const looking = (front) => (front ? [front.name, front.title && front.title !== front.name ? front.title : ''].filter(Boolean).join(', ') : 'your desktop');
+/** What the person points at, in words, or ''. */
+export function pointing(front, state) {
+  const s = front?.selection;
+  const label = typeof s === 'string' ? s : s?.label ?? (state?.selection?.app === front?.id ? state?.selection?.label : '');
+  return label ? String(label).slice(0, 80) : '';
+}
+
+// ---------------------------------------------------------------- talking
+
+const working = (s) => s?.phase === 'working';
+/**
+ * The state in one word, and two lines for it. l: { way, muted, take, live, gotIt, mic, note, sending, speaking, phone, lost,
+ * ear: companionlib earView of the same l }, s: the server's state, busy: Kriya works on something that is not from here.
+ */
+export function voiceView(l, s, busy = false) {
+  const v = (state, title, sub) => ({ state, title, sub });
+  if (l.lost) return v('muted', 'No connection', 'I try again by myself.');
+  const tap = l.phone ? 'Tap' : 'Press';
+  if (l.take || (l.way === 'hands' && l.live)) return v('listening', 'Listening', l.live ? `“${l.live}”` : l.way === 'hold' ? 'Let go when you are done' : `${tap} again when you are done`);
+  if (l.gotIt) return v('thinking', 'Got it', 'Writing it down');
+  if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'You can talk over me' : '');
+  if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');
+  // The microphone's own troubles, and who else has it, in Companion's words.
+  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);
+  if (working(s) || l.sending) return v('thinking', s?.job?.parts?.length ? 'Working' : 'Thinking', l.note || (s?.job && s.job.title !== 'Thinking' ? stepLine(s) : 'One moment'));
+  if (l.way === 'hands') {
+    if (l.mic === 'opening' || l.mic === 'calibrating') return v('ready', l.ear.title, l.ear.heard);
+    return v('listening', 'Listening', l.note || (busy ? 'I am busy with something else too' : 'Just talk'));
+  }
+  const how = l.phone ? `${l.way === 'hold' ? 'Hold' : 'Tap'} the round button and talk` : l.way === 'hold' ? 'Hold Space and talk' : 'Press Space and talk';
+  return v('ready', 'Ready', l.note || (busy ? 'I am busy with something else. You can talk to me.' : how));
+}
+/** The step that runs, in a few words. */
+export function stepLine(s) {
+  const p = s?.job?.parts?.findLast?.((x) => x.s === 'working');
+  return p?.t || s?.job?.title || 'One moment';
+}
+/** What the round button does now, for the ones who can't see it. */
+export const orbLabel = (l) => (l.muted ? 'Unmute' : l.way === 'hands' ? 'Mute' : l.take ? 'End talking' : l.way === 'hold' ? 'Hold to talk' : 'Start talking');
+
+/** Is this reply read aloud here? Only one to something that was said here by voice; never "that was not for me". */
+export const readsAloud = (m, s) => m?.role === 'assistant' && !m.meta?.progress && !m.meta?.background && !m.meta?.notRequest && !/^\s*NO_REQUEST/i.test(m.text ?? '') && !!s?.job?.here && s.job.via === 'voice';
+
+// ---------------------------------------------------------------- the conversation
+
+/** A chat message as a row here: { id, who: 'you' | 'kriya' | 'line' | 'ask', … }, or null: not for this window. */
+export function row(m, state) {
+  const meta = m.meta ?? {};
+  if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [] };
+  if (m.role === 'assistant') return /^\s*NO_REQUEST/i.test(m.text) ? null : { id: m.id, who: 'kriya', text: m.text, soft: !!meta.progress };
+  if (m.role === 'activity') return null; // the steps are under "Working"
+  if (meta.kind === 'approval') {
+    const a = meta.approval ?? {};
+    // The one of an app is the question below the conversation; decided ones stay as a line.
+    if (a.status === 'pending') return a.universe || state?.ask?.id === a.id ? null : { id: m.id, who: 'ask', text: a.title ?? m.text, detail: a.details ?? '', to: a.outward?.recipients ?? [], warnings: a.warnings ?? [], approval: a.id };
+    return { id: m.id, who: 'line', text: `${{ approved: 'You said yes', cancelled: 'No longer needed' }[a.status] ?? 'You said no'}: ${a.title ?? m.text}` };
+  }
+  if (meta.kind === 'compact') return { id: m.id, who: 'line', text: 'Older messages are folded into a summary.' };
+  return m.text ? { id: m.id, who: 'line', text: m.text, bad: !!meta.error, worker: meta.workerId ?? null } : null;
+}
+export const rows = (chat, state) => chat.map((m) => row(m, state)).filter(Boolean);
+/** The small window: the last words of each side. */
+export function lastTwo(all) {
+  const i = all.findLastIndex((r) => r.who === 'you');
+  const after = all.slice(i + 1).filter((r) => r.who !== 'line' || r.bad);
+  return [...(i >= 0 ? [all[i]] : []), ...after.slice(-1)];
+}
+
+/**
+ * What is below the conversation: a question, the running request, or what can be done with the last one.
+ * { kind: 'ask' | 'work' | 'cut' | 'done' | 'note', title, sub, warnings, to, acts: [[id, label, look]], next } or null.
+ */
+export function below(s, front, seen = false) {
+  if (!s) return null;
+  const next = (s.waiting ?? []).map((w) => ({ id: w.id, text: w.text }));
+  if (s.phase === 'asking' && s.ask) {
+    const told = `${s.ask.question} ${s.ask.detail}`.toLowerCase();
+    const to = (s.ask.recipients ?? []).filter((x) => !told.includes(x.toLowerCase()));
+    const about = !s.ask.voiceAllowed && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}. ` : '';
+    return { kind: 'ask', title: s.ask.question, sub: `${to.length ? `To ${to.join(', ')}. ` : ''}${about}${s.ask.detail ?? ''}`.trim(), warnings: s.ask.warnings ?? [], acts: [['yes', s.ask.voiceAllowed ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'Not now', '']], next };
+  }
+  if (working(s)) return { kind: 'work', title: s.job?.title ?? 'Thinking', sub: '', warnings: [], acts: away(s, front, false), next };
+  if (s.phase === 'cut') return { kind: 'cut', title: 'Kriya was restarted before this was done', sub: `“${s.cut}”`, warnings: [], acts: [['cut-go', 'Do it again', 'go'], ['cut-leave', 'Leave it', '']], next };
+  const acts = [...(s.undo ? [['undo', 'Undo', '']] : []), ...(s.redo ? [['redo', 'Put it back', '']] : []), ...(s.phase !== 'note' && s.job?.goOn ? [['go-on', 'Go on', 'go']] : []), ...away(s, front, seen)];
+  if (s.phase === 'note' && s.note) return { kind: 'note', title: s.note.title, sub: s.note.sub ?? '', warnings: [], acts, next };
+  if (s.phase === 'stopped' || s.phase === 'failed') return { kind: 'note', title: s.phase === 'stopped' ? 'Stopped' : s.job.title, sub: s.phase === 'stopped' ? (s.job.title !== 'Stopped' ? s.job.title : s.job.steps ? 'What was finished is still there.' : 'Nothing was changed.') : '', warnings: [], acts, next };
+  return acts.length || next.length ? { kind: 'done', title: '', sub: '', warnings: [], acts, next } : null;
+}
+/** "Show me": the last change is somewhere the person does not look. */
+function away(s, front, seen) {
+  const last = s.job?.sent?.at(-1)?.app;
+  return last && last !== front?.id && !seen && s.job.state !== 'undone' ? [['show', 'Show me', '']] : [];
+}
+
+/** Three sentences to try for the app in front. They are only examples of what can be said. */
+const TRY = {
+  desktop: ['Open a new table', 'What did you do today?', 'Show me the files'],
+  sheet: ['Add a total row', 'Sort by the last column', 'Make a chart of this'],
+  presentation: ['Make this title shorter', 'Add a slide about risks', 'Use warmer colours'],
+  document: ['Make this shorter', 'Turn this into a list', 'Add a summary at the top'],
+  whiteboard: ['Add a note: call the printer', 'Show the newest page'],
+  workforce: ['Who is working now?', 'Give this to a worker'],
+  files: ['Open the newest file', 'Find a file by what is in it'],
+  settings: ['Make it dark', 'Speak slower'],
+  other: ['What is this?', 'Show the desktop', 'Open a new table'],
+};
+export const examples = (front) => TRY[front ? (TRY[front.id] ? front.id : 'other') : 'desktop'];
+
+/** "2 workers are busy, 1 waits for you", or ''. */
+export function crew(workers, given = []) {
+  const busy = workers.filter((w) => ['working', 'starting'].includes(w.status)).length;
+  const asks = workers.filter((w) => w.status === 'waiting').length;
+  if (!busy && !asks) return '';
+  return [busy ? `${busy} ${busy === 1 ? 'worker is' : 'workers are'} busy${given.length ? ` (${given.map((g) => g.name).join(', ')})` : ''}` : '', asks ? `${asks} ${asks === 1 ? 'waits' : 'wait'} for an answer` : ''].filter(Boolean).join(', ');
+}

@@ -16,7 +16,7 @@ const LOCAL = { mode: 'local', base: 'http://127.0.0.1:19700/' };
 const REMOTE = { mode: 'remote', base: 'https://kriya.example.com/' };
 
 function rig({ platform = 'linux' } = {}) {
-  const s: any = { log: [], told: [], timers: [], made: [] };
+  const s: any = { log: [], told: [], timers: [], made: [], keys: {} };
   const main: any = { isDestroyed: () => false, getNormalBounds: () => ({ x: 1500, y: 50, width: 900, height: 600 }) };
   const power: any = new EventEmitter();
   const make = (o: any) => {
@@ -24,7 +24,7 @@ function rig({ platform = 'linux' } = {}) {
     Object.assign(w, {
       o, gone: false, visible: false, min: false, full: false,
       webContents: Object.assign(new EventEmitter(), { send: (_c: string, m: any) => (s.told.push(m), s.log.push(`desk:${m.type}:${m.on ?? m.who ?? m.why ?? ''}`)) }),
-      isDestroyed: () => w.gone, isMinimized: () => w.min, restore: () => (w.min = false), isFullScreen: () => w.full,
+      isDestroyed: () => w.gone, isMinimized: () => w.min, isFocused: () => w.focused === true, restore: () => (w.min = false), isFullScreen: () => w.full,
       setFullScreen: (on: boolean) => ((w.full = on), on || queueMicrotask(() => w.emit('leave-full-screen'))),
       show: () => (w.visible = true), hide: () => (w.visible = false), focus: () => s.log.push('focus'),
       loadURL: async (u: string) => ((w.url = u), (w.loads = (w.loads ?? 0) + 1)),
@@ -38,6 +38,7 @@ function rig({ platform = 'linux' } = {}) {
   const ctl = uw.createUniverse({
     make, main: () => main, platform, power, showMain: () => s.log.push('main'), closeCompanion: () => s.log.push('companion closed'),
     screen: { getDisplayMatching: () => ({ workArea: RIGHT }), getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
+    shortcuts: { register: (k: string, f: () => void) => ((s.keys[k] = f), true), unregister: (k: string) => delete s.keys[k] },
     onOpen: (on: boolean) => s.log.push(`quiet:${on}`), later: (f: () => void) => s.timers.push(f), watchLock: (f: any) => ((s.lock = f), () => (s.lock = null)),
   });
   const call = (w: any, name: string, from = w.url) => ctl.call(w.webContents, from, name);
@@ -122,6 +123,33 @@ describe('Kriya Universe’s window', () => {
     s.lock(true);
     assert.deepEqual(s.told.at(-1), { type: 'away', why: 'locked' });
   });
+  test('Ctrl+Alt+K from every other program: the page is told; hidden, the main window is quiet for that sentence', () => {
+    const { s, ctl, call } = rig();
+    const key = () => s.keys['Control+Alt+K'];
+    assert.equal(key(), undefined, 'not taken while there is no desk');
+    const w = ctl.open(LOCAL);
+    w.emit('focus');
+    assert.equal(key(), undefined, 'the page has the key itself: holding works there');
+    w.emit('blur');
+    key()();
+    assert.deepEqual(s.told.at(-1), { type: 'talk', hidden: false });
+    call(w, 'back');
+    s.log.length = 0;
+    key()();
+    assert.deepEqual(s.log, ['quiet:true', 'desk:talk:'], 'the main window lets go first');
+    assert.deepEqual(s.told.at(-1), { type: 'talk', hidden: true });
+    call(w, 'talk-done');
+    assert.equal(s.log.at(-1), 'quiet:false');
+    call(w, 'talk-done');
+    assert.equal(s.log.length, 3, 'once');
+    ctl.lend(true);
+    assert.equal(key(), undefined, 'Companion is open: it is Companion’s');
+    ctl.lend(false);
+    assert.ok(key());
+    ctl.close();
+    s.timers.splice(0).forEach((f: () => void) => f());
+    assert.equal(key(), undefined, 'given back');
+  });
   test('only its own page, on the Kriya it was opened from, may call it, and only by the listed names', () => {
     const { ctl, call } = rig();
     const w = ctl.open(LOCAL);
@@ -155,6 +183,6 @@ describe('Kriya Universe: wiring', () => {
     assert.match(pre, /location\.pathname === '\/universe'/);
     for (const n of pre.match(/UNIVERSE_CALLS = \[([^\]]*)\]/)![1]!.matchAll(/'([\w-]+)'/g)) assert.match(read('desktop', 'universewin.mjs'), new RegExp(`\\b${n[1]}\\b`));
     for (const p of ['package-linux-native.sh', 'package-macos-native.sh', 'package-windows-native.ps1']) assert.ok(read('scripts', p).split('universewin.mjs').length >= 3, p);
-    for (const p of ['main.mjs', 'lib.mjs', 'preload.cjs', 'universewin.mjs']) assert.doesNotMatch(read('desktop', p), /['"`]Kriya Universe['"`]/, p);
+    for (const p of ['main.mjs', 'lib.mjs', 'preload.cjs', 'universewin.mjs']) assert.doesNotMatch(read('desktop', p), /['"`](?:Kriya Universe|OS view)['"`]/, p);
   });
 });

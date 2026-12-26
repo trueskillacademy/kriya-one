@@ -130,7 +130,7 @@ for (const t of one.takeNotices()) store.postChat('event', t, { kind: 'notice' }
 if (one.isOne()) coach.endStaleSessions();
 // Companion: what ran when the last server ended waits for "carry on" (companion.ts restore).
 if (one.isOne()) companion.restore();
-// Kriya Universe: its workers of the last server are ended (universe.ts restore).
+// The OS view: which of its requests goes on, and which one the restart lost (universe.ts restore).
 if (one.isOne()) universe.restore();
 // The OS view's parts that keep something of their own (os.ts).
 if (one.isOne()) await os.init();

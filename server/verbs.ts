@@ -95,6 +95,10 @@ export interface Verb {
   cliOnly?: boolean;
   /** It changes nothing at all, here or elsewhere: Claude Code runs such calls at the same time, any other one by one (mcp.ts). Checked verb by verb. */
   readOnly?: boolean;
+  /** Fields that are there only at times (inputOf). */
+  more?: () => z.ZodRawShape;
+  /** Claude Code has it in mind from the start instead of behind its tool search: one round less before the first use. */
+  alwaysLoad?: boolean;
   run: (args: any, caller: Caller, ctx?: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
@@ -422,7 +426,16 @@ export const VERBS: Record<string, Verb> = {
       untrusted: z.boolean().optional().describe('It works on untrusted content (mail, outside pages): it may only read and report (no send/publish/upload, vault, shell)'),
     },
     roles: masterOnly,
-    run: (a) => workers.spawnWorker(a),
+    // The OS view (universe.ts): one app of it for a longer job. Listed only while it is on.
+    more: (): z.ZodRawShape => (universe.isOn() ? { app: z.string().max(20).optional().describe('OS view: the one app it works in, by id (only when the job is inside that app)') } : {}),
+    run: (a) => {
+      if (!a.app) return workers.spawnWorker(a);
+      const { app, ...rest } = a;
+      const how = universe.mayGive(app, rest);
+      const w = workers.spawnWorker({ ...rest, task: rest.task + how });
+      universe.give(app, w.worker_id);
+      return { ...w, app };
+    },
   },
   list_engines: {
     description: 'Kriya One: the engines signed in on this computer (account, models, effort options, quota left, what each is good for), the open-source engines (a harness on the user\'s own model: spawn_worker({engine: id}) when ready), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
@@ -1097,43 +1110,43 @@ export const VERBS: Record<string, Verb> = {
     roles: workerOnly,
     run: (a, c) => workers.finish(c.workerId!, a),
   },
-  // ---- Kriya Universe (universe.ts): only for its own workers (allowed()).
-  app_work: {
-    description: 'Hand parts of the request to app workers. Parts in one call run at the same time; the answer has every result. Call it again for parts that need these results.',
-    input: {
-      name: z.string().min(1).max(80).describe('2 to 5 words for the whole request, on the Undo button'),
-      facts: z.string().max(6000).optional().describe('What every part must agree on: numbers, names, the message, the order'),
-      parts: z.array(z.object({ app: z.string().max(20).describe('The app’s id'), task: z.string().min(1).max(4000).describe('What the person should get, in plain words'), file: z.string().max(1000).optional().describe('A file to open in it, by name or path') })).min(1).max(6),
+  // ---- The OS view (universe.ts): only while it is on; for Kriya, and app_open, app_look, app_do for a worker that was
+  // given an app (allowed()). Short on purpose: Kriya always has them in mind while the view is on.
+  app_open: {
+    get description() {
+      return `OS view: open an app, or a file in it, to work in it live. Apps: ${universe.appIds()}. Without \`app\`: the one in front. Gives rev, a summary and, the first time, the app's guide.`;
     },
-    roles: [],
-    timeoutMs: universe.WORK_MS,
-    run: (a, c) => universe.appWork(a, c.workerId),
-  },
-  app_show: {
-    description: 'Bring an app to the screen.',
-    input: { app: z.string().max(20), tab: z.string().max(200).optional().describe('Canvas or Workers: the item or worker, by name or id') },
-    roles: [],
-    run: (a, c) => universe.appShow(a, c.workerId),
-  },
-  open: {
-    description: 'Open your app, or a file in it. Gives the app’s guide (once), a short summary and rev.',
-    input: { file: z.string().max(1000).optional() },
-    roles: [],
+    input: { app: z.string().max(20).optional(), file: z.string().max(1000).optional().describe('Name or path'), guide: z.boolean().optional().describe('Give the guide again') },
+    roles: masterOnly,
+    enabled: universe.isOn,
+    alwaysLoad: true,
     run: (a, c) => universe.appCall('open', a, c.workerId),
   },
-  look: {
-    description: 'Read a part of what is open; the guide says what `what` can be. Short unless you give max.',
-    input: { what: z.string().max(500).optional(), max: z.number().int().min(200).max(12_000).optional().describe('Characters') },
-    roles: [],
+  app_look: {
+    description: 'OS view: read a part of what is open in the app. The guide says what `what` can be.',
+    input: { app: z.string().max(20).optional(), what: z.string().max(500).optional(), max: z.number().int().min(200).max(12_000).optional().describe('Characters') },
+    roles: masterOnly,
     readOnly: true,
+    enabled: universe.isOn,
+    alwaysLoad: true,
     run: (a, c) => universe.appCall('look', a, c.workerId),
   },
-  do: {
-    description: 'Many changes at once, all or none, as one undo step. The guide has the commands.',
-    input: { rev: z.number().int().describe('The newest rev you were given'), label: z.string().min(1).max(80).describe('2 to 5 plain words the person sees'), commands: z.array(z.record(z.string(), z.unknown())).min(1).max(2000) },
-    roles: [],
+  app_do: {
+    description: 'OS view: change what is open in the app: many changes at once, all or none, one undo step. The guide has the commands.',
+    input: { app: z.string().max(20).optional(), rev: z.number().int().describe('The newest rev you were given'), label: z.string().min(1).max(80).describe('2 to 5 plain words the person sees'), commands: z.array(z.record(z.string(), z.unknown())).min(1).max(2000) },
+    roles: masterOnly,
+    enabled: universe.isOn,
+    alwaysLoad: true,
     timeoutMs: universe.ASK_MS + 60_000,
     run: (a, c) => universe.appCall('do', a, c.workerId),
+  },
+  app_show: {
+    description: 'OS view: bring an app to the screen, only when the person asks to see it.',
+    input: { app: z.string().max(20), tab: z.string().max(200).optional().describe('The page, worker or tool in it') },
+    roles: masterOnly,
+    enabled: universe.isOn,
+    alwaysLoad: true,
+    run: (a, c) => universe.appShow(a, c.workerId),
   },
 };
 
@@ -1144,6 +1157,9 @@ export class VerbError extends Error {
     this.status = status;
   }
 }
+
+/** A call's fields, those that are there only at times with them. */
+export const inputOf = (v: Verb) => (v.more ? { ...v.input, ...v.more() } : v.input);
 
 /** Who a bearer token belongs to. */
 export function callerForToken(token: string | undefined): Caller | null {
@@ -1165,14 +1181,10 @@ function isSlimWorker(caller?: Caller): boolean {
 }
 
 /** The role's verbs; the standing Companion worker (by the server's record) may also ask for an approval, and has nobody to report to. */
-const UNIVERSE_VERBS: Record<string, 'kriya' | 'app'> = { app_work: 'kriya', app_show: 'kriya', open: 'app', look: 'app', do: 'app' };
-const universeKind = (workerId: string | null) => {
-  const k = universe.deskWorker(workerId);
-  return k === 'kriya' ? 'kriya' : k ? 'app' : null;
-};
+/** What a worker that was given an app may do with it (universe.ts checks which app it is). */
+const APP_VERBS = new Set(['app_open', 'app_look', 'app_do']);
 const allowed = (name: string, v: Verb, caller?: Pick<Caller, 'role' | 'workerId'>) =>
-  // Kriya Universe's own workers get their few calls and nothing else; nobody else gets those (universe.ts checks again).
-  UNIVERSE_VERBS[name] ? caller?.role === 'worker' && UNIVERSE_VERBS[name] === universeKind(caller.workerId) : caller?.role === 'worker' && universeKind(caller.workerId) ? false : caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
+  APP_VERBS.has(name) && caller?.role === 'worker' ? universe.hasApp(caller.workerId) : caller && caller.role === 'worker' && companion.isCompanion(caller.workerId) ? name === 'request_approval' || (v.roles.includes('worker') && !['finish', 'ask_master', 'ask_master_wait', 'automation_approval'].includes(name)) : v.roles.includes(caller?.role ?? 'worker');
 
 /** Verbs listed in a role's MCP server (cliOnly verbs are never listed; slim workers get only progress / finish / ask_master). */
 export const verbsFor = (role: Caller['role'], caller?: Caller) => {
@@ -1230,7 +1242,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   } catch (e) {
     throw new VerbError((e as Error).message, 403);
   }
-  const parsed = z.object(v.input).safeParse(args ?? {});
+  const parsed = z.object(inputOf(v)).safeParse(args ?? {});
   if (!parsed.success) throw new VerbError(parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; '));
   const ms = verbDeadline(name, parsed.data);
   const ac = new AbortController();

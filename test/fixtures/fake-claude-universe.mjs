@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for `claude` in Kriya Universe's tests with a whole Kriya One: an input box like the TUI. A prompt (bracketed
-// paste + Enter) plays one request over the two test apps through the server's real MCP address: Kriya (it has app_work)
-// divides it, an app's worker (it has do) does its part. FAKE_PACE stretches the pauses. No model, no login.
+// paste + Enter) plays one request over the two test apps through the server's real MCP address: Kriya works in them
+// itself (app_open, app_do). FAKE_PACE stretches the pauses. No model, no login.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -47,12 +47,6 @@ function tui() {
   async function turn(prompt) {
     const tools = (await ask('tools/list', {})).tools.map((t) => t.name);
     fs.writeFileSync(path.join(state, 'fake-tools.json'), JSON.stringify(tools));
-    if (tools.includes('app_work')) {
-      await sleep(300);
-      const a = await call('app_work', { name: 'sales table and notes', parts: [{ app: 'test', task: 'Put in the sales by region' }] });
-      await call('app_work', { name: 'sales table and notes', facts: String(a?.results?.[0]?.from_the_worker ?? ''), parts: [{ app: 'test', task: 'Mark the best region' }, { app: 'test2', task: 'Write a short summary' }] });
-      return 'The table is filled in, the best region is marked, and the summary is in the notes.';
-    }
     if (tools.includes('finish')) {
       // An ordinary worker at work, for something to watch in the Workers app.
       const files = ['src/checkout.ts', 'src/cart.ts', 'test/checkout.test.ts', 'src/prices.ts'];
@@ -63,15 +57,15 @@ function tui() {
       }
       return 'Done.';
     }
-    const act = async (label, commands, ms = 500) => (await sleep(ms), await call('do', { rev: 999, label, commands }));
+    if (!tools.includes('app_do')) return 'Hello.';
+    const act = async (app, label, commands, ms = 500) => (await sleep(ms), await call('app_do', { app, rev: 999, label, commands }));
     if (/quarter/i.test(prompt)) {
       // Sheet: open the file the person named, totals, then a chart (apps/sheet/guide.js).
-      const asked = prompt.match(/\[(?:your part|request[^\]]*)\] (.*)/)?.[1] ?? prompt;
-      const name = asked.match(/[\w-]+\.(?:xlsx|csv)/)?.[0];
-      let { rev } = await call('open', name ? { file: name } : {});
+      const name = prompt.match(/[\w-]+\.(?:xlsx|csv)/)?.[0];
+      let { rev } = await call('app_open', { app: 'sheet', ...(name ? { file: name } : {}) });
       const label = 'Totals and chart';
       const step = async (l, commands) => {
-        const r = await call('do', { rev, label: l, commands });
+        const r = await call('app_do', { app: 'sheet', rev, label: l, commands });
         rev = r?.rev ?? rev;
         return r;
       };
@@ -80,15 +74,14 @@ function tui() {
       const r = await step(label, [{ op: 'chart', kind: 'column', title: 'Quarter sales by region', x: 'A2:A6', y: ['E1:E6'] }]);
       return !r?.stepId && !r?.rev ? `Not done: ${JSON.stringify(r)}` : 'Every region and month has its total, and the chart is beside the table.';
     }
-    if (/sales by region/.test(prompt)) {
-      await act('Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }]);
-      await act('Adding the rest', [{ op: 'add', text: 'West', value: 265 }, { op: 'add', text: 'East', value: 198 }]);
-      return 'Four regions, the total is 1193. North is the best with 420.';
-    }
-    if (/Mark the best/.test(prompt)) return await act('Marking North', [{ op: 'mark', id: 'L1', on: true }], 900), 'North is marked.';
-    await act('Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
-    await act('Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
-    return 'The summary has three lines.';
+    if (!/sales/.test(prompt)) return 'Hello.';
+    await call('app_open', { app: 'test' });
+    await act('test', 'Adding the regions', [{ op: 'add', text: 'North', value: 420 }, { op: 'add', text: 'South', value: 310 }]);
+    await act('test', 'Adding the rest', [{ op: 'add', text: 'West', value: 265 }, { op: 'add', text: 'East', value: 198 }]);
+    await call('app_open', { app: 'test2' });
+    await act('test2', 'Writing the first line', [{ op: 'add', text: 'Sales came to 1193 in the quarter.' }]);
+    await act('test2', 'Writing the rest', [{ op: 'add', text: 'North leads with 420, which is 35% of all sales.' }, { op: 'add', text: 'East is the smallest with 198.' }], 900);
+    return 'The table is filled in, and the summary is in the notes.';
   }
   const rule = '─'.repeat(60);
   const box = () => process.stdout.write(rule + '\n❯ \n' + rule + '\n  Sonnet 5.6\n');

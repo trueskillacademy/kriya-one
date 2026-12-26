@@ -262,12 +262,12 @@ export function createCompanion(d) {
     for (const [e, f] of Object.entries(power)) d.power.on(e, f);
     for (const [e, f] of Object.entries(screens)) d.screen.on(e, f);
     if (d.platform === 'linux') stopLock = d.watchLock?.((on) => setAway('locked', on)) ?? null;
+    d.onOpen?.(true); // the main window lets go of the microphone before this page can ask for it, and the OS view of the shortcut
     try {
       shortcutOk = d.shortcuts.register(SHORTCUT, () => (live()?.isFocused() ? giveBack() : take())) === true;
     } catch {
       shortcutOk = false;
     }
-    d.onOpen?.(true); // the main window lets go of the microphone before this page can ask for it
     const m = d.main();
     if (m && !m.isDestroyed() && m.isVisible() && !m.isMinimized()) m.minimize();
     win.loadURL(url).catch((e) => log(`companion: ${url} did not load: ${e?.message || e}`));
@@ -373,7 +373,7 @@ export function createCompanion(d) {
 /**
  * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, globalShortcut, ipcMain, powerMonitor,
  * screen, shell }. o: { file, windowOptions(), title, main(), showMain(), coachWindow(), target() → the active Kriya,
- * allowed(ev) → the IPC came from its panel, onOpen(open), alsoHold(who, on) (Kriya Universe's window), ozone, quitting(), menuChanged(), save(file, state), log }.
+ * allowed(ev) → the IPC came from its panel, onOpen(open), alsoHold(who, on) (The OS view's window), ozone, quitting(), menuChanged(), save(file, state), log }.
  */
 export function installCompanion(e, o) {
   const platform = process.platform;
@@ -400,7 +400,7 @@ export function installCompanion(e, o) {
     onOpen: (open) => {
       const m = o.main();
       if (m && !m.isDestroyed()) m.webContents.send('kriya:companion-open', open);
-      o.onOpen?.(open); // after that: Kriya Universe makes way, and the main window must not listen in between
+      o.onOpen?.(open); // after that: the OS view makes way, and the main window must not listen in between
     },
   });
   const { info, 'open-kriya': back } = ctl.calls;

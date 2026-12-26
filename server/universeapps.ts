@@ -6,7 +6,7 @@ import { paths } from './config.ts';
 // No state here (universe.ts holds it).
 
 /** The visible name, in this one place: the pages, the menus and the desktop app get it from the server. */
-export const NAME = 'Kriya Universe';
+export const NAME = 'OS view';
 
 export interface Small {
   say: string[];
@@ -113,13 +113,4 @@ export function smallThing(said: unknown, apps: App[], front: string | null): Me
   const a = usable.find((x) => x.id === front);
   const s = a?.small.find((x) => x.say.includes(t));
   return s ? { do: 'app', app: a!.id, label: s.label, commands: s.do } : null;
-}
-
-/** The one app a request can only be about, so that no orchestrator is needed; null: Kriya divides it. */
-export function onlyApp(said: string, apps: App[], open: string[]): string | null {
-  const able = apps.filter((a) => a.kind === 'app' && a.status !== 'coming');
-  const here = able.filter((a) => open.includes(a.id));
-  if (here.length !== 1) return able.length === 1 ? able[0]!.id : null;
-  const t = ` ${plain(said)} `;
-  return apps.some((a) => a !== here[0] && t.includes(` ${plain(a.name)} `)) ? null : here[0]!.id;
 }

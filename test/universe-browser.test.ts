@@ -26,6 +26,7 @@ describe('Kriya Universe’s page', () => {
     await ctx?.close();
     await d.universe.stop();
     d.universe._test.crash();
+    d.kriya.reset();
     d.play(SCENE(0.4));
     ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 1360, height: 820 }, reducedMotion: 'reduce' });
     p = await ctx.newPage();
@@ -33,9 +34,6 @@ describe('Kriya Universe’s page', () => {
     await p.goto(`${d.base}/universe`);
   });
   const started = async () => {
-    await p.waitForSelector('[data-do="start"]');
-    await p.waitForTimeout(450);
-    await p.click('[data-do="start"]');
     await p.waitForSelector('#ask:not([hidden])');
   };
   const tell = async (t: string) => (await p.fill('#ask-in', t), await p.press('#ask-in', 'Enter'));
@@ -46,14 +44,13 @@ describe('Kriya Universe’s page', () => {
   const mic = () => p.evaluate(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState ?? 'off');
   const act = (id: string) => p.waitForSelector(`[data-do="${id}"]`).then(() => p.waitForTimeout(450)).then(() => p.click(`[data-do="${id}"]`));
 
-  test('a request over two apps: the screen follows, both at once, one Undo for all of it, and back again', async () => {
+  test('a request over two apps: the screen follows, one Undo for all of it, and back again', async () => {
     await started();
     assert.equal(await p.textContent('#ear-title'), 'Muted');
     assert.equal(await mic(), 'off');
     const rings = p.waitForFunction(() => { const w = window as any; w.__rings ??= new Set(); document.querySelectorAll('.dock .busy').forEach((b: any) => w.__rings.add(b.dataset.id)); return w.__rings.has('test') && w.__rings.has('test2'); });
     await tell('Put in the sales and write a summary');
     await says('many', /Test Table/);
-    await says('crew', /2 workers/);
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
     assert.ok(await p.isVisible('#b-stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
@@ -62,9 +59,9 @@ describe('Kriya Universe’s page', () => {
     assert.equal(await p.locator('.dock .busy').count(), 0, 'and gone when it is done');
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [4, 3]);
     assert.equal(await inside('test').locator('.sum').textContent(), 'Total 1193');
-    assert.equal(await p.textContent('#undo-lbl'), 'Undo: sales table and notes');
+    assert.equal(await p.textContent('#undo-lbl'), 'Undo: Put in the sales and write a summary');
     await p.click('#undo');
-    await says('work-title', /^Undone: sales table and notes/);
+    await says('work-title', /^Undone: Put in the sales and write a summary/);
     assert.deepEqual([await lines('test'), await lines('test2')], [[], []]);
     await act('redo');
     await says('work-title', /^Put back/);
@@ -72,17 +69,17 @@ describe('Kriya Universe’s page', () => {
   });
 
   test('Stop in the middle: at once, the open step is not there, finished ones stay; Go on, then one Undo', async () => {
-    let n = 0;
-    const script: Script = async (key, _prompt, verb) => {
-      if (key === 'kriya') return await verb('app_work', { name: 'both', parts: [{ app: 'test', task: 'a' }, { app: 'test2', task: 'b' }] }), 'Done.';
-      await verb('do', { rev: 999, label: 'First', commands: [{ op: 'add', text: `${key} ${++n}` }] });
-      await verb('do', { rev: 999, label: 'Second', commands: [{ op: 'add', text: 'half' }, { op: 'wait', ms: 9000 }] });
+    d.play(async (_t, verb) => {
+      for (const app of ['test', 'test2']) {
+        await verb('app_open', { app });
+        await verb('app_do', { app, rev: 999, label: 'First', commands: [{ op: 'add', text: app }] });
+      }
+      await verb('app_do', { app: 'test2', rev: 999, label: 'Second', commands: [{ op: 'add', text: 'half' }, { op: 'wait', ms: 9000 }] });
       return 'ok';
-    };
-    d.play(script);
+    });
     await started();
     await tell('Do both');
-    await p.waitForFunction(() => document.querySelectorAll('#many li').length === 2 && [...document.querySelectorAll('#many li')].every((l) => /Second/.test(l.textContent!)));
+    await says('many', /Second/);
     const t0 = Date.now();
     await p.click('#b-stop');
     await says('work-title', /Stopped/);
@@ -90,7 +87,7 @@ describe('Kriya Universe’s page', () => {
     await p.waitForTimeout(300);
     assert.deepEqual([(await lines('test')).length, (await lines('test2')).length], [1, 1]);
     assert.ok(!(await lines('test')).includes('half'));
-    d.play(async (key, prompt, verb) => (key === 'kriya' ? (assert.match(prompt, /go on/), await verb('app_work', { name: 'both', parts: [{ app: 'test', task: 'a' }] }), 'All there.') : (await verb('do', { rev: 999, label: 'Rest', commands: [{ op: 'add', text: 'rest' }] }), 'ok')));
+d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), await verb('app_do', { app: 'test', rev: 999, label: 'Rest', commands: [{ op: 'add', text: 'rest' }] }), 'All there.'));
     await act('go-on');
     await says('work-title', /All there/);
     await p.click('#undo');
@@ -104,7 +101,7 @@ describe('Kriya Universe’s page', () => {
     await inside('test2').locator('button').click();
     await inside('test2').locator('[name="text"]').fill('mine');
     assert.equal(await front(), 'test2');
-    d.play(async (key, _p, verb) => (key === 'kriya' ? (await verb('app_work', { name: 'one line', parts: [{ app: 'test', task: 'a' }] }), 'Done.') : (await verb('do', { rev: 999, label: 'Adding', commands: [{ op: 'add', text: 'x', value: 1 }] }), 'ok')));
+    d.play(async (_t, verb) => (await verb('app_open', { app: 'test' }), await verb('app_do', { app: 'test', rev: 999, label: 'Adding', commands: [{ op: 'add', text: 'x', value: 1 }] }), 'Done.'));
     await p.evaluate(() => fetch('/x').catch(() => {})); // nothing: the keyboard is still in the app
     await p.evaluate(async () => {
       const { panelFetch } = await import('/ui/panelauth.js' as any);
@@ -122,7 +119,7 @@ describe('Kriya Universe’s page', () => {
   });
 
   test('sending asks first in Kriya’s window; a script’s click decides nothing; No sends nothing', async () => {
-    d.play(async (key, _p, verb) => (key === 'kriya' ? (await verb('app_work', { name: 'send', parts: [{ app: 'test2', task: 'a' }] }), 'ok') : JSON.stringify(await verb('do', { rev: 999, label: 'Sending', commands: [{ op: 'send', to: 'priya@example.com' }] }))));
+    d.play(async (t, verb) => (/The person said yes/.test(t.prompt) ? 'It is sent.' : (await verb('app_open', { app: 'test2' }), await verb('app_do', { app: 'test2', rev: 999, label: 'Sending', commands: [{ op: 'send', to: 'priya@example.com' }] }), 'I have asked you.')));
     await started();
     await tell('Send the notes and the table');
     await says('work-title', /Send these lines to priya@example.com/);
@@ -133,7 +130,7 @@ describe('Kriya Universe’s page', () => {
     assert.ok(await yes.isVisible());
     assert.deepEqual(await lines('test2'), []);
     await yes.click();
-    await says('work-title', /^ok$/);
+    await says('work-title', /^It is sent/);
     assert.deepEqual(await lines('test2'), ['Sent to priya@example.com']);
     await tell('Send it again to both');
     await act('no');
@@ -163,7 +160,6 @@ describe('Kriya Universe’s page', () => {
     await tell('close this app');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
     await p.waitForFunction(() => !document.getElementById('win-test'));
-    assert.equal(d.universe._test.hands().has('test'), false, 'its worker went with it');
   });
 
   test('an app is cut off: no cookie, no page around it, no call of Kriya’s, nothing outside', async () => {

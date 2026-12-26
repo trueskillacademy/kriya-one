@@ -35,7 +35,7 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
     assert.equal(r.status, 0, String(r.stderr));
   }
   prepare?.(home);
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_HOME: home, ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_HOME: home, KRIYA_DIR: path.join(home, 'Kriya'), ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   let out = '';
   if (!testApps) delete env.KRIYA_UNIVERSE_TEST;
@@ -43,7 +43,7 @@ export async function kriyaOne({ on, engine = false, pace = 1, testApps = true, 
     const cfg = path.join(home, 'claude');
     fs.mkdirSync(cfg);
     fs.writeFileSync(path.join(cfg, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-for-a-test' } }));
-    Object.assign(env, { UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-universe.mjs'), CLAUDE_CONFIG_DIR: cfg, FAKE_PACE: String(pace) });
+    Object.assign(env, { UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-universe.mjs'), CLAUDE_CONFIG_DIR: cfg, FAKE_PACE: String(pace), KRIYA_NATIVE_GUARD: 'unguarded' }); // no real engine: a machine whose sandbox is not set up can run it
     delete env.UPA_NO_AGENTS;
   }
   const server: ChildProcess = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

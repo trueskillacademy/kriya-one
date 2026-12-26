@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<!-- A stand-in for the desk page, for the tests of Kriya's window (test/kriyawindow-browser.test.ts): the `desk` object of
+     the contract, two small apps that only keep lines, and an app area. Not part of the product. -->
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kriya’s window</title>
+<link rel="icon" href="{{favicon}}"><link rel="stylesheet" href="{{tokensHref}}">{{canvasMeta}}
+<style>
+body { margin: 0; height: 100dvh; overflow: hidden; font: 14px/1.4 system-ui; background: linear-gradient(150deg, #5E93EC, #B9C9F8 60%, #FFDCC2); color: #0b1433; } :root[data-theme="dark"] body { background: linear-gradient(150deg, #0A1030, #2B3A78); color: #edeff4; }
+#os { position: absolute; inset: 0; } #bar { height: 34px; padding: 6px 14px; box-sizing: border-box; background: #fff9; } :root[data-theme="dark"] #bar { background: #0008; }
+#win { position: absolute; inset: 42px 12px 86px; border-radius: 14px; background: var(--ts-surface); padding: 54px 20px 20px; box-shadow: 0 10px 30px #0003; } #win[hidden] { display: none; } #cell { position: absolute; width: 90px; height: 24px; outline: 2px solid #1c3eba; }
+#dock { position: absolute; left: 50%; bottom: 12px; translate: -50%; padding: 8px 14px; border-radius: 18px; background: #fffb; } #tabs { display: none; }
+.phone #dock { display: none; } .phone #os { bottom: 68px; } .phone #tabs { position: absolute; inset: auto 0 0; height: 68px; display: grid; grid-template-columns: 1fr 84px 1fr; align-items: center; justify-items: center; background: var(--ts-surface); } .phone #strip { position: absolute; left: 0; right: 0; bottom: 68px; } .phone #kriya[data-off] { visibility: hidden; }
+</style></head>
+<body>
+<div id="os"><div id="bar">OS view</div><section id="win" hidden><b id="name"></b><ul id="lines"></ul><input id="field" aria-label="A field"><div id="cell" hidden></div></section><div id="dock">apps</div><div id="kriya"></div></div>
+<div id="strip" hidden></div><div id="tabs"><button id="t-k">Kriya</button><span id="talk"></span><button id="t-d">Desktop</button></div>
+<script type="module" src="/kriya-stub.js"></script></body></html>

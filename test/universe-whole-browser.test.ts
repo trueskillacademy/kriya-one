@@ -26,9 +26,7 @@ describe('Kriya Universe with a whole Kriya One and a stand-in engine', () => {
   };
 
   test('start, one request over two apps, Undo of all of it', async () => {
-    await seen(async () => void (await p.waitForSelector('[data-do="start"]', { timeout: 20_000 })));
-    await p.waitForTimeout(450);
-    await p.click('[data-do="start"]');
+    await seen(async () => void (await p.waitForSelector('#ask:not([hidden])', { timeout: 20_000 })));
     await p.fill('#ask-in', 'Put in the sales and write a summary');
     await p.keyboard.press('Enter');
     await seen(() => says(/The table is filled in/, 25_000));
@@ -36,6 +34,6 @@ describe('Kriya Universe with a whole Kriya One and a stand-in engine', () => {
     await p.click('#undo');
     await says(/^Undone/);
     assert.deepEqual([await lines('test'), await lines('test2')], [0, 0]);
-    assert.match(k.log(), /universe: 2 app\(s\)/);
+    assert.match(k.log(), /OS view: 4 step\(s\)/);
   });
 });
