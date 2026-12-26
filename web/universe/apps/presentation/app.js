@@ -41,7 +41,18 @@ export async function mount(el, host) {
   main.setAttribute('aria-label', 'Slide');
   const notes = h('div', { className: 'pres-notes' });
   notes.setAttribute('aria-label', 'Notes');
-  const body = h('div', { className: 'pres-body office-page' }, list, main);
+  // Under the slide: where one is, and the way to the one before and after.
+  const arrow = (label, d, by) => {
+    const b = h('button', { type: 'button', title: label, onclick: () => go(current + by) });
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+    return b;
+  };
+  const [before, after] = [arrow('Previous slide', 'm15 18-6-6 6-6', -1), arrow('Next slide', 'm9 18 6-6-6-6', 1)];
+  const count = h('span');
+  count.setAttribute('role', 'status');
+  const pager = h('div', { className: 'pres-pager' }, before, count, after);
+  const body = h('div', { className: 'pres-body office-page' }, list, h('div', { className: 'pres-mid' }, main, pager));
   el.append(body, notes);
   if (viewOnly) guardViewOnly(body);
 
@@ -100,6 +111,10 @@ export async function mount(el, host) {
     stageBox.replaceChildren(stage);
     notes.textContent = slide.notes ?? '';
     bar.zoomText(scale * 100);
+    count.textContent = `${current + 1} of ${slides.length}`;
+    // Not `disabled`: at the last slide the keyboard would lose its place.
+    before.setAttribute('aria-disabled', String(current === 0));
+    after.setAttribute('aria-disabled', String(current === slides.length - 1));
     for (const [i, b] of [...list.children].entries()) b.setAttribute('aria-current', String(i === current));
     list.children[current]?.scrollIntoView({ block: 'nearest' });
     drawPick();

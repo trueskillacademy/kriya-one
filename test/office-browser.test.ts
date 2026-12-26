@@ -253,6 +253,20 @@ test('Presentation: view only, slides change with a mark, undo, stop, saving, Hi
   await tryToType(page, '.pres-main');
   await page.waitForTimeout(1500);
   assert.ok(fs.readFileSync(path.join(dir, 'deck.pptx')).equals(before), 'nothing written by typing');
+  // Where one is, and one slide on or back.
+  const at = () => page.locator('.pres-pager').innerText();
+  const [back, on] = ['Previous slide', 'Next slide'].map((name) => page.getByRole('button', { name, exact: true }));
+  assert.match(await at(), /^\s*1 of 3\s*$/);
+  assert.equal(await back!.getAttribute('aria-disabled'), 'true');
+  await on!.click();
+  await on!.click();
+  assert.match(await at(), /3 of 3/);
+  assert.equal(await on!.getAttribute('aria-disabled'), 'true');
+  await on!.click({ force: true }); // it says it is off, and does nothing
+  assert.match(await at(), /3 of 3/);
+  await back!.click();
+  assert.match(await at(), /2 of 3/);
+  assert.equal(await page.locator('.pres-list [aria-current="true"]').getAttribute('aria-label'), 'Slide 2');
   // Pointing: a click selects a thing; copy gives its text.
   await page.evaluate(() => (globalThis as any).officeTry.app.go(1));
   const look2 = await app(page, 'look', { what: 's2' });
@@ -266,6 +280,7 @@ test('Presentation: view only, slides change with a mark, undo, stop, saving, Hi
   await page.waitForSelector('.pres-mark');
   const b = await step(page, [{ op: 'slide.add', after: 's3', title: 'Thanks' }]);
   assert.equal(await page.evaluate(() => (globalThis as any).officeTry.app.current()), 's4', 'the new slide is shown');
+  assert.match(await at(), /4 of 4/);
   await until(async () => (await pptSlides('deck.pptx')).length === 4, 'saved by itself');
   const u = await app(page, 'undo', a.stepId);
   assert.deepEqual([u.undone, u.left], [true, 0]);
@@ -300,6 +315,8 @@ test('Presentation: first copy, file changed elsewhere, dark and phone width', {
   await step(page, [{ op: 'text', at: 's1.e2', text: 'Mine' }]);
   await page.waitForSelector('button:text-is("Save a copy")', { timeout: 8000 });
   const w = await page.evaluate(() => document.querySelector('.pres-list')!.getBoundingClientRect().width);
+  const pager = (await page.locator('.pres-pager').boundingBox())!;
+  assert.ok(pager.y + pager.height <= (await page.locator('.pres-list').boundingBox())!.y + 1 && pager.x >= 0 && pager.x + pager.width <= 390, 'the arrows stand between the slide and the small slides');
   assert.ok(w > 300, 'on a phone the slides line up under the slide');
   await page.close();
   clean(/409/);
