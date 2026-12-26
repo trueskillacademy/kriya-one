@@ -5,6 +5,7 @@ import { icon } from '/ui/icons.js';
 import { onVoice, stopListening, voice } from '/ui/voice.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api } from '/ui/app/api.js';
+import { enterSends, growBox } from '/ui/app/growbox.js';
 import { attachments } from '/ui/app/attachments.js';
 import { sent } from '/ui/app/cues.js';
 import { $input, h, toast } from '/ui/app/dom.js';
@@ -15,27 +16,8 @@ import { viaOf } from '/ui/app/via.js';
 const $form = document.getElementById('composer');
 const $atts = document.getElementById('attachments');
 
-// The box grows with its text: by CSS where the browser can (field-sizing: content, in style.css; up to ~8 lines),
-// by this script elsewhere, with .is-scrollable gating overflow-y so no scrollbar ever shows at rest or short text.
-const CSS_SIZED = typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content');
-export function fitInput() {
-  const maxH = parseFloat(getComputedStyle($input).maxHeight) || 180;
-  if (!CSS_SIZED) {
-    $input.style.height = 'auto';
-    if ($input.value.length > 0) $input.style.height = `${Math.min($input.scrollHeight, maxH)}px`;
-  }
-  const needsScroll = $input.value.length > 0 && $input.scrollHeight > maxH + 2;
-  $input.classList.toggle('is-scrollable', needsScroll);
-}
-$input.addEventListener('input', fitInput);
-window.addEventListener('resize', fitInput);
-fitInput();
-$input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    $form.requestSubmit();
-  }
-});
+export const fitInput = growBox($input);
+enterSends($input, $form);
 // The shared send (web/app/talk.js voiceActions, on window.kriyaVoice: talk.js imports this module, so not imported back).
 const sendRecording = (via) => (window.kriyaVoice ? window.kriyaVoice.send(via) : stopListening(true));
 $form.addEventListener('submit', (e) => {

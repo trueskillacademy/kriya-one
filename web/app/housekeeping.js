@@ -13,6 +13,8 @@ export function ctxTitle(m, ctx) {
 // Amber from the compaction level (or 80 % without one), red from 95 %.
 export const ctxLevel = (m, ctx) => (ctx >= 95 ? 'bad' : ctx >= (m.autoCompactPct > 0 ? Math.min(80, m.autoCompactPct) : 80) ? 'warn' : '');
 
+export const opLabel = (op) => ({ compacting: 'Compacting…', clearing: 'Clearing…', switching: 'Switching model…' })[op] ?? 'Clearing…';
+
 /** Asks, then compacts. */
 export async function compactChat({ api, toast }) {
   if (!(await confirm({ title: 'Compact the conversation?', message: 'The assistant saves what matters to memory and writes a summary. The chat keeps only the last 3 messages; the assistant continues from the summary.', ok: 'Compact' }))) return;

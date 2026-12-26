@@ -90,7 +90,7 @@ describe('The OS view, all parts together', () => {
   };
   const tell = async (p: Page, t: string) => {
     if (isPhone(p)) await p.click('[data-tab-to="kriya"]');
-    const at = isPhone(p) ? '#conv .k-ask input' : '#kriya > .k-ask input';
+    const at = isPhone(p) ? '#conv .k-ask textarea' : '#kriya > .k-ask textarea';
     await p.fill(at, t);
     await p.press(at, 'Enter');
   };
@@ -209,7 +209,7 @@ describe('The OS view, all parts together', () => {
     });
     await tell(p, 'Add the rows');
     await p.locator('#kriya .k-word', { hasText: 'First row' }).waitFor();
-    await p.click('#kriya .k-talk .stop');
+    await p.click('#kriya .k-ask .stop');
     await p.locator('#kriya .k-below', { hasText: 'Stopped' }).waitFor({ timeout: 1500 });
     assert.equal(over, false);
     assert.match(JSON.stringify(await d.kriya.verb('app_look', { app: 'sheet', what: 'A1:C5' })), /East/);
@@ -335,10 +335,12 @@ describe('The OS view in a whole Kriya One', () => {
     await p.evaluate(() => localStorage.clear()); // it is Kriya that keeps it, not this browser
     await p.reload();
     await p.waitForSelector('#kriya [data-form="right"][aria-pressed="true"]');
-    await p.waitForSelector('#kriya [data-way="press"][aria-pressed="true"]');
+    await p.click('#kriya .k-gear');
+    await p.waitForSelector('.kw-pop [data-way="press"][aria-checked="true"]');
+    await p.keyboard.press('Escape');
     assert.equal(await p.getAttribute('#area', 'data-scene'), 'paper');
-    await p.fill('#kriya > .k-ask input', 'Hello from the desktop');
-    await p.press('#kriya > .k-ask input', 'Enter');
+    await p.fill('#kriya > .k-ask textarea', 'Hello from the desktop');
+    await p.press('#kriya > .k-ask textarea', 'Enter');
     await p.locator('#kriya .k-you', { hasText: 'Hello from the desktop' }).waitFor();
     await p.click('#back');
     // No engine here: the request still waits for its answer, so leaving is asked about.

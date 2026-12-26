@@ -5,12 +5,13 @@ import { clickerFromHost, initClicker } from '/ui/clicker.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
-import { ORIGIN } from '/ui/app/api.js';
+import { api, ORIGIN } from '/ui/app/api.js';
 import { gist } from '/ui/app/dom.js';
 import { isSpeaking, onSpeaking, repeatSpoken, setLastSpoken, speak, stopSpeaking } from '/ui/voice.js';
 import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
+import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
-import { readsAloud, voiceView } from './rules.js';
+import { isBusy, readsAloud, voiceView } from './rules.js';
 
 const KEY = 'kriya-os-talk';
 const shell = window.kriyaUniverse ?? null; // the desktop app around the page; none in a browser
@@ -39,13 +40,18 @@ function createTalk(desk) {
     } catch {}
   };
   const painters = new Set();
-  const paint = () => painters.forEach((f) => f());
+  const paint = () => {
+    if (L.live) L.draft = L.live;
+    else if (!L.take && !L.gotIt && !L.sending) L.draft = '';
+    painters.forEach((f) => f());
+  };
   const feed = createFeed(desk);
   // A page never opens the microphone by itself: hands-free begins muted, in every new window.
   const L = {
     step: 'session', way: ['hands', 'hold', 'press'].find((w) => w === (desk.osPrefs?.get().talk ?? saved.way)) ?? 'hold', muted: false,
     mic: 'off', micLabel: '', hold: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
-    heard: '', live: '', gotIt: false, note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
+    heard: '', live: '', draft: '', gotIt: false, // draft: the words of the sentence so far, until it is a message
+    note: '', sending: 0, speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
   };
   if (L.way === 'hands') L.muted = true;
   const offPhone = desk.on('phone', () => ((L.phone = !!desk.phone), paint()));
@@ -54,7 +60,7 @@ function createTalk(desk) {
   const meter = document.createElement('span'); // the bars are not drawn here; listening.js wants one
   meter.append(document.createElement('i'));
 
-  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t) => sentence(t), label: 'Kriya', kind: 'companion', meter });
+  const { ear, ways, oneListener, began } = wireListening(L, { paint, note: (t) => note(t), sentence: (t, take) => sentence(t, take), label: 'Kriya', kind: 'companion', meter, keepFailed: true });
   ways.set(L.way);
   if (L.muted) ear.set('muted', true);
 
@@ -69,6 +75,8 @@ function createTalk(desk) {
   function take(s) {
     if (!s || typeof s.rev !== 'number' || (S && S.boot === s.boot && s.rev < S.rev)) return;
     if (s.ask?.id !== S?.ask?.id) (askAt = s.ask ? performance.now() : Infinity), s.ask && S && L.note && note('');
+    // Its work here is over: what it told last about being busy was about that. The next word from it says more.
+    if (S?.phase === 'working' && s.phase !== 'working' && feed.master) (feed.busy = false), (feed.master = { ...feed.master, status: 'idle' });
     S = s;
     paint();
   }
@@ -84,19 +92,24 @@ function createTalk(desk) {
   const plainError = (e) => (e?.code || e?.status ? String(e.error ?? e.message) : 'Kriya didn’t answer. Try again.');
 
   // ---- a request
-  /** Sent once, however often it has to be tried: the server counts an id once. Resolves false when it was refused. */
-  async function say(text, via = 'typed') {
+  let gaveUp = 0; // Stop while a message was still on its way: it is not tried again
+  /**
+   * Sent once, however often it has to be tried: the server counts an id once. Resolves false when it was refused.
+   * o: { files: [{ path, name }], take: the recording it was said in (sent again, it is still one message) }
+   */
+  async function say(text, via = 'typed', { files = [], take: from = '' } = {}) {
     const said = String(text ?? '').trim();
-    if (!said) return false;
+    if (!said && !files.length) return false;
     if (via === 'typed') stopSpeaking();
     note('');
     L.sending++;
     paint();
-    const id = crypto.randomUUID();
+    const id = from || crypto.randomUUID();
+    const until = gaveUp;
     try {
       for (let i = 0; i < 4; i++) {
         try {
-          const r = await post('say', { text: said, id, via });
+          const r = await post('say', { text: said, id, via, ...(files.length ? { attachments: files.map((a) => ({ path: a.path, name: a.name })) } : {}), ...(from ? { take: from } : {}) });
           if (r.act) act(r.act);
           else if (r.how === 'small' && r.stopped === false) note('Nothing is running.');
           else if (r.how === 'small' && r.done === false) note(r.title);
@@ -104,6 +117,7 @@ function createTalk(desk) {
         } catch (e) {
           if (e?.code || e?.status) return note(plainError(e)), false;
           await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+          if (until !== gaveUp) return note('Not sent.'), false;
         }
       }
       note('That did not reach Kriya. Try again.');
@@ -124,7 +138,9 @@ function createTalk(desk) {
     }
   }
   /** What was said. Stop, and the answer to a question on the screen, never go to a model. */
-  async function sentence(said) {
+  const wasSaid = new Set(); // recordings that got as far as a message: sent again, they are that message
+  async function sentence(said, take) {
+    if (take && wasSaid.has(take)) return spoken(said, take);
     if (ways.shut()) return '';
     const m = meaning(said, { ask: S?.ask, askAt, began: began(), phase: S?.phase });
     if (m.do === 'note') return note(m.text || UNCLEAR), '';
@@ -134,12 +150,22 @@ function createTalk(desk) {
     else {
       const r = await approvalFromChat(said).catch((e) => String(e.message ?? e));
       if (r) note(r);
-      else void say(said, 'voice');
+      else return spoken(said, take);
     }
     return '';
   }
+  /** To Kriya, with the files that wait in the box. Not taken: the recording is kept, with Resend (web/voicefailed.js). */
+  async function spoken(said, take) {
+    if (take) wasSaid.add(take);
+    const files = (await staged?.take()) ?? [];
+    if (await say(said, 'voice', { files, take })) return '';
+    staged?.back(files);
+    throw new Error(L.note || 'That did not reach Kriya.');
+  }
+  let staged = null; // the message box (composer.js): { take() → its files, back(files) }
   async function stop() {
     stopSpeaking();
+    gaveUp++;
     const r = await ask('stop');
     if (r && !r.stopped) note('Nothing is running.');
   }
@@ -148,11 +174,15 @@ function createTalk(desk) {
   const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: { decision: yes ? 'approve' : 'changes', comment: yes ? null : 'No' } }).catch((e) => note(plainError(e)));
   initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => {} });
 
+  // What could not be written down or sent: at the end of the conversation, with Resend, as in Classic.
+  initVoiceFailed({ api, toast: note, rerender: paint });
+
   // ---- reading a reply aloud
   let early = '';
   const canRead = () => L.aloud && !L.other && document.visibilityState !== 'hidden';
   feed.on((what, x) => {
     if (what === 'early' && canRead() && S?.job?.state === 'running' && readsAloud({ role: 'assistant', text: x.say, meta: x.meta }, S)) (early = x.say), void speak(x.say);
+    if (what === 'new' && x.role === 'user') L.draft = L.live;
     if (what === 'new' && readsAloud(x, S)) {
       const words = x.meta?.say ?? gist(x.text);
       setLastSpoken(words);
@@ -324,6 +354,8 @@ function createTalk(desk) {
     get S() {
       return S;
     },
+    busy: () => isBusy(S, L, feed.master),
+    staged: (o) => void (staged = o),
     setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
     view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, feed.busy && !['working', 'asking'].includes(S?.phase)),
     on: (f) => (painters.add(f), () => painters.delete(f)),

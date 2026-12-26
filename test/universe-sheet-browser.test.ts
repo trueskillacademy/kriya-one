@@ -26,7 +26,7 @@ describe('The OS view: Sheet in the desk', () => {
     // The brand's fonts (server/brand.ts) are the one thing Kriya's pages ask for elsewhere, Classic too.
     p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url()) && !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(r.url())) outside.push(r.url()); });
     try {
-      await p.waitForSelector('#kriya > .k-ask input', { timeout: 30_000 });
+      await p.waitForSelector('#kriya > .k-ask textarea', { timeout: 30_000 });
     } catch (e) {
       throw new Error(`${(e as Error).message}\n${await p.locator('#kriya').innerText()}; ${wrote.join(' | ')}`);
     }
@@ -52,8 +52,8 @@ describe('The OS view: Sheet in the desk', () => {
     await p.locator('#win-files .f-it[data-name="sales-q4.csv"]').click();
     await p.locator('#win-files').getByRole('button', { name: /^Open in / }).click();
     await p.locator('#win-sheet header', { hasText: 'sales-q4.csv' }).waitFor();
-    await p.fill('#kriya > .k-ask input', 'Open sales-q4.csv and add the quarter totals and a chart');
-    await p.press('#kriya > .k-ask input', 'Enter');
+    await p.fill('#kriya > .k-ask textarea', 'Open sales-q4.csv and add the quarter totals and a chart');
+    await p.press('#kriya > .k-ask textarea', 'Enter');
     await p.locator('#kriya .k-kri', { hasText: /Every region|Not done|didn/ }).first().waitFor({ timeout: 30_000 });
     assert.match((await p.textContent('#kriya .k-log'))!, /Every region/);
     const f = frame();

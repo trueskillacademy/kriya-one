@@ -50,12 +50,12 @@ describe('The OS view on a phone', () => {
     const w = (await p.locator('#win-workforce').boundingBox())!;
     assert.deepEqual([w.x, w.y, w.width], [0, 0, 390]);
     await p.click('[data-tab-to="kriya"]');
-    assert.ok(await p.isVisible('#conv .k-ask input'));
+    assert.ok(await p.isVisible('#conv .k-ask textarea'));
     await p.locator('#win-workforce .w-main h2').first().waitFor({ state: 'hidden' });
-    await p.fill('#conv .k-ask input', 'half a sentence');
+    await p.fill('#conv .k-ask textarea', 'half a sentence');
     await p.click('[data-tab-to="desk"]');
     assert.match((await p.locator('#win-workforce .w-main h2').first().textContent())!, /Tax research/);
-    assert.equal(await p.inputValue('#conv .k-ask input'), 'half a sentence');
+    assert.equal(await p.inputValue('#conv .k-ask textarea'), 'half a sentence');
     await p.click('#win-workforce [data-win="home"]');
     await p.click('.dock [data-id="whiteboard"]');
     await p.click('#win-whiteboard [data-apps]');

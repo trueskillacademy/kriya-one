@@ -11,13 +11,11 @@ import { paceChip } from '/ui/usagepaceui.js';
 import { api } from '/ui/app/api.js';
 import { setView } from '/ui/app/canvas.js';
 import { h, toast } from '/ui/app/dom.js';
-import { clearChat, compactChat, ctxLevel, ctxTitle } from '/ui/app/housekeeping.js';
+import { clearChat, compactChat, ctxLevel, ctxTitle, opLabel } from '/ui/app/housekeeping.js';
 import { reveal } from '/ui/app/layout.js';
 import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, S, workersTitle } from '/ui/app/state.js';
 import { renderBlob } from '/ui/app/status-dot.js';
-
-const opLabel = (op) => ({ compacting: 'Compacting…', clearing: 'Clearing…', switching: 'Switching model…' })[op] ?? 'Clearing…';
 
 // The compact top bar (Settings → Display; item 71): on unless turned off in this browser.
 export let compactBar = true;

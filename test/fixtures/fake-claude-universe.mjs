@@ -4,7 +4,6 @@
 // itself (app_open, app_do). FAKE_PACE stretches the pauses. No model, no login. For the chat's own parts: "think N" thinks
 // for N seconds, "steps" makes three steps of its own kind (in the transcript, as Claude Code writes them), Escape ends a turn.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 process.title = 'claude';
@@ -35,9 +34,9 @@ function tui() {
     const data = t.match(/^data: (.*)$/m)?.[1] ?? t;
     return JSON.parse(data).result;
   }
-  // The transcript, where Kriya reads the steps (server/claudetranscript.ts).
-  const book = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'projects', fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-'), `${sid}.jsonl`);
-  fs.mkdirSync(path.dirname(book), { recursive: true });
+  // The transcript, where Kriya reads the steps (server/session.ts runTurn).
+  const book = path.join(state, `transcript-${sid}.jsonl`); // in the throwaway's own folder: status.json says where
+  const status = () => fs.writeFileSync(path.join(state, 'status.json'), JSON.stringify({ session_id: sid, transcript_path: book, model: { id: 'sonnet', display_name: 'Sonnet' }, cost: { total_cost_usd: 0 }, context_window: { used_percentage: used } }));
   const note = (type, content) => fs.appendFileSync(book, JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n');
   let steps = 0;
   const step = async (name, input, ms, ok = true) => {
@@ -76,6 +75,8 @@ function tui() {
     const think = prompt.match(/\bthink (\d+)/)?.[1];
     if (think) return await sleep(think * 1000), 'I have thought about it.';
     if (/\bsteps\b/.test(prompt)) {
+      fs.rmSync(book, { force: true }); // this turn's steps only
+      status();
       await step('Bash', { description: 'List the photos of the garden', command: 'ls' }, 1500);
       await step('Read', { file_path: '/shared/Garden plan.md' }, 1500, false);
       await step('Bash', { description: 'Record the release hold', command: 'date' }, 1500);
@@ -149,7 +150,7 @@ function tui() {
       if (mine !== ended) continue;
       process.stdout.write(`● ${reply}\n\n`);
       box();
-      fs.writeFileSync(path.join(state, 'status.json'), JSON.stringify({ session_id: sid, model: { id: 'sonnet', display_name: 'Sonnet' }, cost: { total_cost_usd: 0 }, context_window: { used_percentage: used } }));
+      status();
       fs.writeFileSync(path.join(state, 'stop.json'), JSON.stringify({ session_id: sid, last_assistant_message: reply }));
     }
   });

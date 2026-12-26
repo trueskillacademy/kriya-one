@@ -40,7 +40,9 @@ test('the states in words, for each way to talk', () => {
   assert.deepEqual(v({ speaking: true, way: 'hands' }), ['speaking', 'Speaking', 'You can talk over me']);
   assert.deepEqual(v({}, { phase: 'working', job: { title: 'Working in Sheets', parts: [{ s: 'working', t: 'Adding a total' }] } }), ['thinking', 'Working', 'Adding a total']);
   assert.equal(v({ mic: 'refused' })[1], 'E', 'a microphone’s trouble in its own words');
-  assert.match(String(v({}, null, true)[2]), /busy with something else\. You can talk/);
+  assert.deepEqual(v({ take: true, mic: 'opening' }), ['ready', 'Opening the microphone', 'Talk when it says Listening'], 'not “Listening” before it does');
+  assert.deepEqual(v({}, null, true), ['thinking', 'Thinking', 'About something else. You can talk to me.']);
+  assert.match(String(v({ way: 'hands', mic: 'listening' }, null, true)[2]), /busy with something else too/);
   assert.equal(v({ lost: true })[1], 'No connection');
 });
 
@@ -65,16 +67,30 @@ test('read aloud: only the answer to something said here; never room talk or a C
   assert.equal(R.readsAloud({ ...m, meta: { progress: true } }, S()), false);
 });
 
-test('the conversation: both sides, questions of others with their buttons, no inner steps; the small window has the last words', () => {
+test('the conversation: both sides, questions of others with their buttons, the steps; the small window has the last words', () => {
   const chat = [
-    { id: '1', role: 'user', text: 'Hi' }, { id: '2', role: 'assistant', text: 'Hello.' }, { id: '3', role: 'activity', text: '', meta: { steps: [] } },
+    { id: '1', role: 'user', text: 'Hi' }, { id: '2', role: 'assistant', text: 'Hello.' }, { id: '3', role: 'activity', text: '', meta: { steps: [] } }, { id: '3b', role: 'activity', text: '', meta: { steps: [{ tool: 'Bash', text: '$ ls' }] } },
     { id: '4', role: 'event', text: 'Publish?', meta: { kind: 'approval', approval: { id: 'a1', status: 'pending', title: 'Publish the page?' } } },
     { id: '5', role: 'event', text: 'x', meta: { kind: 'approval', approval: { id: 'a2', status: 'pending', title: 'App', universe: true } } },
     { id: '6', role: 'user', text: 'Add one' }, { id: '7', role: 'assistant', text: 'NO_REQUEST' }, { id: '8', role: 'assistant', text: 'Added.' },
   ];
   const rows = R.rows(chat, null);
-  assert.deepEqual(rows.map((r: any) => [r.id, r.who]), [['1', 'you'], ['2', 'kriya'], ['4', 'ask'], ['6', 'you'], ['8', 'kriya']]);
+  assert.deepEqual(rows.map((r: any) => [r.id, r.who]), [['1', 'you'], ['2', 'kriya'], ['3b', 'steps'], ['4', 'ask'], ['6', 'you'], ['8', 'kriya']]);
   assert.deepEqual(R.lastTwo(rows).map((r: any) => r.id), ['6', '8']);
+  assert.deepEqual(R.lastTwo(rows.slice(0, 3)).map((r: any) => r.id), ['1', '3b'], 'while it works: the steps');
+  assert.deepEqual(R.lastTwo([...rows.slice(0, 1), rows[2], rows[1]]).map((r: any) => r.id), ['1', '3b', '2'], 'then the answer after them');
+});
+
+test('Stop is there whenever Kriya thinks or works, on whatever it is', () => {
+  const busy = (s: object | null, l: object = {}, m: object | null = null) => R.isBusy(s, L(l), m);
+  assert.equal(busy(null), false);
+  assert.equal(busy({ phase: 'done' }, {}, { status: 'idle', op: null }), false);
+  assert.equal(busy({ phase: 'working' }), true);
+  assert.equal(busy({ phase: 'asking', job: { state: 'running' } }), true);
+  assert.equal(busy({ phase: 'asking', job: { state: 'done' } }), false);
+  assert.equal(busy({ phase: 'done' }, { sending: 1 }), true);
+  assert.equal(busy({ phase: 'idle' }, {}, { status: 'working' }), true, 'a message from Classic, a worker’s report');
+  assert.equal(busy({ phase: 'idle' }, {}, { status: 'idle', op: 'compacting' }), true);
 });
 
 test('what it looks at, in words', () => {

@@ -9,7 +9,7 @@ export function createFeed(desk) {
   const listeners = new Set();
   const tell = (what, x) => listeners.forEach((f) => f(what, x));
   const feed = {
-    chat: [], workers: [], approvals: new Map(), busy: false, lost: false, loaded: false,
+    chat: [], workers: [], approvals: new Map(), master: null, config: null, busy: false, lost: false, loaded: false,
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
     pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
     close() {
@@ -32,6 +32,7 @@ export function createFeed(desk) {
       feed.chat = s.chat.slice(-KEEP);
       feed.workers = alive(s.workers);
       feed.approvals = new Map((s.approvals ?? []).map((a) => [a.id, a]));
+      feed.master = s.master ?? null;
       feed.busy = s.master?.status === 'working';
       feed.loaded = true;
       feed.config = s.config;
@@ -48,7 +49,7 @@ export function createFeed(desk) {
       tell(i < 0 && e.type === 'chat' ? 'new' : 'chat', e.message);
     } else if (e.type === 'chat.reset') (feed.chat = e.messages.slice(-KEEP)), tell('all');
     else if (e.type === 'say.early') tell('early', e);
-    else if (e.type === 'master') (feed.busy = e.status?.status === 'working'), tell('busy');
+    else if (e.type === 'master') (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
     else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
     else if (e.type === 'clicker') tell('clicker', e);

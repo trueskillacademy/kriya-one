@@ -1,4 +1,5 @@
 // The steps of one turn as one line that opens ("2 steps · Record the release hold"): the chat of Classic and of the OS view.
+import { h } from '/ui/app/dom.js';
 import { keyed } from '/ui/kit/live.js';
 
 export const stepsLine = (steps) => `${steps.length} step${steps.length === 1 ? '' : 's'} · ${steps.at(-1)?.text ?? ''}`;

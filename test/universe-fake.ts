@@ -41,6 +41,11 @@ export async function fakeDesk(script: Script, port = 0) {
   };
   const who = (q: http.IncomingMessage) => ({ owner: origin.cookieAllowed(q), panel: panelAuth.fromPanel(q, new URL(q.url!, 'http://x')) });
   const extra: { route: ((q: http.IncomingMessage, r: http.ServerResponse, u: URL) => Promise<boolean>) | null } = { route: null };
+  // Kriya's session as the main panel tells of it, and what the window asks of it (server/http.ts /api/master/…).
+  const master: Record<string, unknown> = { model: 'Opus 5.6', modelId: 'claude-opus-5-6', effort: 'medium', harness: 'claude', contextPct: 41, autoCompactPct: 80, op: null };
+  const view = () => ({ ...master, status: kriya.now ? 'working' : 'idle' });
+  const asked: [string, any][] = [];
+  const models = [{ id: 'claude-opus-5-6', alias: 'opus', label: 'Opus 5.6' }, { id: 'claude-sonnet-5-6', alias: 'sonnet', label: 'Sonnet 5.6' }];
   const server = http.createServer(async (req, res) => {
     let url = new URL(req.url!, 'http://x');
     try {
@@ -63,7 +68,18 @@ export async function fakeDesk(script: Script, port = 0) {
       }
       if (p === '/kriya-stub.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'kriya-stub.js')));
       if (p === '/vendor/marked.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(import.meta.dirname, '..', 'node_modules', 'marked', 'lib', 'marked.esm.js')));
-      if (p === '/api/state') return json(res, 200, { chat: store.chatMessages(), workers: store.state.workers, approvals: store.state.approvals.filter((a) => a.status === 'pending'), master: { status: kriya.now ? 'working' : 'idle' }, config: {} });
+      if (p === '/api/state') return json(res, 200, { chat: store.chatMessages(), workers: store.state.workers, approvals: store.state.approvals.filter((a) => a.status === 'pending'), master: view(), config: { modelChoices: models } });
+      if (p === '/api/one/header') return json(res, 200, { engine: { id: 'claude', label: 'Claude Code', model: 'claude-opus-5-6', modelLabel: 'Opus 5.6', effort: 'medium' }, models: [] });
+      if (p.startsWith('/api/master/') && panelAuth.fromPanel(req)) {
+        if (p.endsWith('/models')) return json(res, 200, { models });
+        asked.push([p.slice(12), await readJson(req)]);
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/chat' && panelAuth.fromPanel(req)) return asked.push(['chat', await readJson(req)]), json(res, 200, { message: store.postChat('user', asked.at(-1)![1].text) });
+      if (p === '/api/upload' && req.method === 'POST') {
+        const { saveUpload } = await import('../server/files.ts');
+        return json(res, 200, await saveUpload(String(req.headers['x-filename']), req, 1e8));
+      }
       if (p === '/api/panel') return json(res, 200, { panel: panelAuth.fromPanel(req) });
       if (p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream' }).write('retry: 200\n\n');
@@ -94,7 +110,9 @@ export async function fakeDesk(script: Script, port = 0) {
   server.on('upgrade', (q, s, h) => void universe.upgrade(q, s, h, who(q)));
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   return {
-    server, bus, canvas, home: HOME,
+    server, bus, canvas, home: HOME, asked,
+    /** Kriya's session says something new of itself. */
+    tell: (o: Record<string, unknown> = {}) => (Object.assign(master, o), bus.publish({ type: 'master', status: view() } as any)),
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
     play: (s: Script) => void (kriya.script = s),
     async close() {

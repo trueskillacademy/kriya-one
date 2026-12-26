@@ -331,7 +331,7 @@ test('a message as long as in Classic, with its line breaks and its files; a fil
   await until(() => p.state.phase === 'done');
   await call('say', { text: '', id: 'file-1', via: 'typed', attachments: [{ path: file, name: 'plan.txt' }] });
   const t2 = await turnAt(1);
-  assert.ok(t2.prompt.startsWith('Attached files:'));
+  assert.match(t2.prompt, /Attached files:\n- /);
   assert.equal(p.state.heard, 'plan.txt');
   t2.end('ok');
   await until(() => p.state.phase === 'done');

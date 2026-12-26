@@ -26,8 +26,8 @@ describe('The OS view with a whole Kriya One and a stand-in engine', () => {
   };
 
   test('start, one request over two apps, Undo of all of it', async () => {
-    await seen(async () => void (await p.waitForSelector('#kriya > .k-ask input', { timeout: 20_000 })));
-    await p.fill('#kriya > .k-ask input', 'Put in the sales and write a summary');
+    await seen(async () => void (await p.waitForSelector('#kriya > .k-ask textarea', { timeout: 20_000 })));
+    await p.fill('#kriya > .k-ask textarea', 'Put in the sales and write a summary');
     await p.keyboard.press('Enter');
     await seen(() => says(/The table is filled in/, 25_000));
     assert.deepEqual([await lines('test'), await lines('test2')], [4, 3]);
