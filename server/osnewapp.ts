@@ -6,7 +6,7 @@ import path from 'node:path';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { paths } from './config.ts';
-import { inboxEvents, type InboxItem } from './inbox.ts';
+import { inboxEvents } from './inbox.ts';
 import { cleanName, cleanWant, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng } from './osnewappicon.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
@@ -216,7 +216,7 @@ bus.on('event', (e: any) => {
   }
 });
 // The page then tells the main Kriya "Proceed to build it". This one is being built already: it must not start twice.
-inboxEvents.prependListener('item', (item: InboxItem) => {
+inboxEvents.prependListener('item', (item: { id: string; from: string; text: string }) => {
   const id = item.from.match(/^canvas ([\w-]+) /)?.[1];
   const r = id && item.text.startsWith('App setup accepted for ') ? all().find((x) => x.itemId === id && x.accepted) : null;
   if (r) store.update((s) => void (s.inbox = s.inbox.filter((x) => x !== item && x.id !== item.id)));

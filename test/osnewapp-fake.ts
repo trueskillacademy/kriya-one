@@ -1,0 +1,120 @@
+// "Add New App" (web/universe/newapp/) with the real server/osnewapp.ts behind it, a stub of the desk, and a worker that
+// is played by the test. The parts for native apps come from a small server on this computer. Dev and tests only.
+//   node test/osnewapp-fake.ts [port]     to look at it: the worker plays by itself
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+const WEB = path.resolve(import.meta.dirname, '..', 'web');
+export const TOOL_START = `import http from 'node:http';\nhttp.createServer((q, r) => r.setHeader('content-type', 'text/html').end('<!doctype html><h1>Packing list</h1>')).listen(Number(process.env.PORT), '127.0.0.1');\n`;
+
+export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32' | 'linux'; published?: boolean; home?: string } = {}) {
+  const HOME = o.home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'upa-newapp-'));
+  const system = o.system ?? 'darwin';
+  Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: process.env.KRIYA_NATIVE_GUARD ?? 'off', UPA_TOOLS: 'none', UPA_NO_AGENTS: '1', UPA_TMUX_SOCKET: `upa-test-newapp-${process.pid}` });
+  fs.mkdirSync(path.join(HOME, '.one'), { recursive: true });
+  const [{ store }, newapp, workers, parts, pack, publish, canvas, one] = await Promise.all([import('../server/store.ts'), import('../server/osnewapp.ts'), import('../server/workers.ts'), import('../server/osshellparts.ts'), import('../server/osshellpack.ts'), import('../server/publish.ts'), import('../server/canvas.ts'), import('../server/one.ts')]);
+  store.load();
+  publish.init({ read: one.readOwn, write: one.writeOwn } as any);
+
+  // the download
+  const shell = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'tiny.exe'));
+  const body = Buffer.concat([shell, crypto.randomBytes(3 * 1024 * 1024)]);
+  const down = { gate: null as Promise<void> | null, status: 200, asked: 0 };
+  const files = http.createServer(async (q, r) => {
+    down.asked++;
+    if (down.status !== 200) return void r.writeHead(down.status).end();
+    const at = Number(q.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+    r.writeHead(at ? 206 : 200, { 'content-length': body.length - at, ...(at ? { 'content-range': `bytes ${at}-${body.length - 1}/${body.length}` } : {}) });
+    const half = Math.max(at, body.length >> 1);
+    r.write(body.subarray(at, half));
+    if (down.gate) await down.gate;
+    r.end(body.subarray(half));
+  });
+  await new Promise<void>((ok) => files.listen(0, '127.0.0.1', ok));
+  const pin = { file: 'shell', size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') };
+  const p = parts.createParts({ dir: path.join(HOME, '.one', 'app-parts'), platform: system, arch: 'x64', pins: { [`${system}-x64`]: o.published === false ? null : pin }, url: `http://127.0.0.1:${(files.address() as AddressInfo).port}/v`, waitMs: 5 });
+
+  // the worker
+  const jobs: { id: string; a: any }[] = [];
+  const started: [string, string[]][] = [];
+  const auto = { on: false };
+  const write = (dir: string, all: Record<string, string>) => Object.entries(all).forEach(([f, t]) => (fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }), fs.writeFileSync(path.join(dir, f), t)));
+  const job = {
+    last: () => jobs.at(-1)!,
+    say: (text: string) => workers.progress(jobs.at(-1)!.id, text),
+    end: (status: 'done' | 'failed' | 'blocked', summary = 'ok') => workers.finish(jobs.at(-1)!.id, { status, summary }),
+    /** What a good worker leaves in the folder. */
+    good() {
+      const { folder } = jobs.at(-1)!.a;
+      const slug = path.basename(folder);
+      if (/a Kriya tool/.test(jobs.at(-1)!.a.task)) write(folder, { 'manifest.json': JSON.stringify({ slug, name: slug, description: 'x', app: { start: 'start.mjs' }, secrets: [], workers: false }), 'start.mjs': TOOL_START });
+      else if (/normal program/.test(jobs.at(-1)!.a.task)) write(folder, { 'web/index.html': '<!doctype html><script src="a.js"></script>', 'web/a.js': '1', 'native.json': '{"permissions":["files"],"why":{"files":"To save your notes."}}' });
+      else write(folder, { 'index.html': '<!doctype html><h1>Workshop sign-up</h1>' });
+    },
+  };
+  newapp._setDeps({
+    parts: () => p,
+    pack: (a) => pack.packApp({ ...a, places: pack.placesFor(system, path.join(HOME, 'home'), {}), run: async () => ({ ok: true, out: '' }) }),
+    start: (f, a) => void started.push([f, a]),
+    spawn: ((a: any) => {
+      const id = `wfake${jobs.length + 1}`;
+      jobs.push({ id, a });
+      store.update((s) => void s.workers.push({ id, name: a.name, task: a.task, approach: a.approach, verification: a.verification, folder: a.folder, model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'working', progress: [], result: null, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: new Date().toISOString(), finishedAt: null } as any));
+      if (auto.on) void (async () => {
+        for (const t of ['1/4 Two screens are enough', '2/4 The first screen works', '3/4 Everything is built', '4/4 Every button tried']) await new Promise((r) => setTimeout(r, 1500)), job.say(t);
+        job.good();
+        job.end('done');
+      })();
+      return { worker_id: id, folder: a.folder };
+    }) as any,
+  });
+
+  const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+  const json = (r: http.ServerResponse, s: number, b: unknown) => void r.writeHead(s, { 'content-type': 'application/json' }).end(JSON.stringify(b));
+  const readJson = async (q: http.IncomingMessage, limit = 1e6) => {
+    let b = '';
+    for await (const d of q) if ((b += d).length > limit) throw Object.assign(new Error('too large'), { status: 413 });
+    return b ? JSON.parse(b) : {};
+  };
+  const server = http.createServer(async (q, r) => {
+    const url = new URL(q.url!, 'http://x');
+    try {
+      if (url.pathname.startsWith('/api/os/newapp/')) return await newapp.route(q, r, url, { owner: true, panel: true }, json, readJson);
+      const f = url.pathname === '/' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.html') : url.pathname === '/desk.js' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.js') : path.join(WEB, path.normalize(url.pathname.replace(/^\/ui\//, '/')));
+      if (!fs.existsSync(f)) return void r.writeHead(404).end();
+      r.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'content-security-policy': "script-src 'self'; object-src 'none'; img-src 'self' data: blob:" }).end(fs.readFileSync(f));
+    } catch (e) {
+      json(r, 500, { error: String(e) });
+    }
+  });
+  await new Promise<void>((ok) => server.listen(o.port ?? 0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (name: string, b?: unknown) => {
+    const r = await fetch(`${url}/api/os/newapp/${name}`, b === undefined ? {} : { method: 'POST', body: JSON.stringify(b) });
+    return { status: r.status, ...((await r.json()) as any) };
+  };
+  return {
+    HOME, url, call, job, jobs, auto, down, parts: p, started, store, newapp, canvas, publish, workers,
+    app: async (id: string) => (await call('list')).apps.find((a: any) => a.id === id),
+    async until(id: string, ...states: string[]) {
+      for (const t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 20))) {
+        const a = (await call('list')).apps.find((x: any) => x.id === id);
+        if (states.includes(a?.state)) return a;
+      }
+      throw new Error(`never ${states}: ${JSON.stringify((await call('list')).apps.find((x: any) => x.id === id))}`);
+    },
+    close() {
+      for (const s of [server, files]) s.closeAllConnections(), s.close();
+    },
+  };
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const f = await fakeNewApp({ port: Number(process.argv[2]) || 19850 });
+  f.auto.on = true;
+  console.log(f.url);
+}
