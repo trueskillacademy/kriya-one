@@ -376,7 +376,10 @@ function show(id, { focus = true } = {}) {
 }
 /** desk.openApp: an app or a panel, at a file or a tab. stay: Kriya asked, so on a phone the tab stays as it is. */
 async function openAt(id, path, tab, { stay = false, last = false } = {}) {
-  if (id === 'tool') return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path, undefined, { stay }) : false; // each tool has a window of its own
+  if (id === 'tool') {
+    if (!apps.has(`tool:${tab}`)) await newTools(); // finished a moment ago: this page has not heard of it yet
+    return apps.has(`tool:${tab}`) ? openAt(`tool:${tab}`, path, undefined, { stay }) : false; // each tool has a window of its own
+  }
   const app = apps.get(id);
   if (!app || app.status === 'coming') return false;
   if (path && busy(id)) return desk.toast(`Kriya is working in ${app.name}. Stop the work first.`), false;
@@ -542,17 +545,19 @@ function drawApps() {
   busyKey = k;
   for (const [id, w] of wins) w.tell && void w.ready.then(() => w.tell({ t: 'working', on: busy(id) })).catch(() => {});
 }
-/** Every installed tool with an app is an app here too: it opens in the panel "tool". */
+/** Every installed tool with an app is an app here too: it opens in the panel "tool". One made with Add New App keeps the
+    icon the person picked, in its window and the dock too. */
 function setTools({ tools: now }) {
   for (const [id, a] of apps) {
     if (!a.tool || now.some((t) => t.slug === a.tab)) continue;
     if (wins.get(id)?.on) void closeWin(id);
     apps.delete(id);
   }
-  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, icon: toolIcon(t.slug, t.name), kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
+  for (const t of now) apps.set(`tool:${t.slug}`, { id: `tool:${t.slug}`, name: t.name, about: t.about, get icon() { return desk.icons().find((i) => i.tool === t.slug)?.icon ?? toolIcon(t.slug, t.name); }, kind: 'panel', status: 'ready', tool: true, panel: 'tool', tab: t.slug });
   drawDock();
   D.news();
 }
+const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
 /** The desktop's own state, and Kriya's window with it. */
 async function setUpDesktop() {
   const st = first ?? (await desk.api('/api/os/desk/state'));
@@ -611,7 +616,7 @@ desktop = makeDesktop(desk, { stage: $('area'), wall: $('wall'), icons: $('icons
   classic: () => back(),
   kriyaHome: () => desk.kriya.form === 'float',
   more: () => phoneItems(),
-  tools: () => void desk.api('/api/os/desk/state').then(setTools).catch(() => {}),
+  tools: () => void newTools(),
   waiting: (n) => ((waiting = n), drawDock()),
   changed: () => desk.osPrefs.changed(),
 });

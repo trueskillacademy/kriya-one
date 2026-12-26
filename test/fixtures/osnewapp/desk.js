@@ -1,4 +1,5 @@
 // The `desk` of CONTRACT.md, as small as it can be: icons, menu, dialog, toast, api. What it was asked is in `calls`.
+import { iconSrc } from '/ui/universe/icons.js';
 import { openIcon, openNewApp, watchNewApps } from '/ui/universe/newapp/newapp.js';
 const $ = (s) => document.querySelector(s);
 const icons = new Map();
@@ -11,7 +12,7 @@ const draw = (i) => {
   if (!b) $('#icons').append((b = Object.assign(document.createElement('button'), { id: i.id, className: 'ico' })));
   b.toggleAttribute('data-building', i.building !== undefined);
   b.dataset.state = i.state;
-  b.replaceChildren(Object.assign(new Image(), { src: i.icon, alt: '' }), ...(i.building !== undefined ? [Object.assign(document.createElement('progress'), { max: 1, value: i.building })] : []), i.name, Object.assign(document.createElement('small'), { textContent: i.note ?? '' }));
+  b.replaceChildren(Object.assign(new Image(), { src: iconSrc(i.icon), alt: '' }), ...(i.building !== undefined ? [Object.assign(document.createElement('progress'), { max: 1, value: i.building })] : []), i.name, Object.assign(document.createElement('small'), { textContent: i.note ?? '' }));
   b.onclick = () => openIcon(desk, i.id);
 };
 const desk = (window.desk = {

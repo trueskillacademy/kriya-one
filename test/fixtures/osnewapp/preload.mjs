@@ -1,7 +1,5 @@
-// Loaded before a throwaway Kriya One (test/osnewapp-kriya.test.ts): puts "Add New App" on the panel's address, as the OS
-// view's server does, and an engine that builds a small Kriya app. Nothing of Kriya itself is changed.
+// Loaded before a throwaway Kriya One (test/osnewapp-kriya.test.ts): an engine that builds a small Kriya app. Nothing of Kriya itself is changed.
 import fs from 'node:fs';
-import module from 'node:module';
 import path from 'node:path';
 
 if (process.argv[1]?.endsWith(path.join('server', 'main.ts'))) {
@@ -22,21 +20,14 @@ if (process.argv[1]?.endsWith(path.join('server', 'main.ts'))) {
       `;
   const made = src.replace("if (tools.includes('finish')) {", () => work);
   if (made === src) throw new Error('the stand-in engine changed');
-  fs.writeFileSync(bin, made, { mode: 0o755 });
+  // With the guard on (NEWAPP_GUARD=bwrap) an engine sees only its own places: this one needs a Node there.
+  const guarded = process.env.KRIYA_NATIVE_GUARD !== 'unguarded';
+  if (guarded) fs.copyFileSync(process.execPath, path.join(home, 'node'));
+  fs.writeFileSync(bin, guarded ? made.replace(/^#!.*/, `#!${path.join(home, 'node')}`) : made, { mode: 0o755 });
   const cfg = path.join(home, 'claude');
   fs.mkdirSync(cfg, { recursive: true });
   fs.writeFileSync(path.join(cfg, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-for-a-test' } }));
   Object.assign(process.env, { UPA_CLAUDE_BIN: bin, CLAUDE_CONFIG_DIR: cfg });
   delete process.env.UPA_NO_AGENTS;
   delete process.env.NODE_OPTIONS;
-  const at = "if (side === 'panel' && !entered && one.isOne() && (await universe.publicRoute(";
-  module.registerHooks({
-    load(url, ctx, next) {
-      const r = next(url, ctx);
-      if (!url.endsWith('/server/http.ts')) return r;
-      const s = String(r.source);
-      if (!s.includes(at)) throw new Error('http.ts changed');
-      return { ...r, source: s.replace(at, () => `if (side === 'panel' && !entered && one.isOne() && p.startsWith('/api/os/newapp/')) return void (await (await import('./osnewapp.ts')).route(req, res, url, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req) }, json, readJson));\n  ${at}`) };
-    },
-  });
 }

@@ -67,7 +67,7 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     await shot(p, 'form-light');
     await p.getByRole('button', { name: 'Build it' }).click();
     await state(p, 'Packing list', 'building');
-    assert.equal(await p.locator('dialog').count(), 0);
+    await p.locator('dialog').waitFor({ state: 'detached' });
     const bar = icon(p, 'Packing list').locator('progress');
     const at = await bar.evaluate((e: any) => e.value);
     f.job.say('2/4 The first screen works');
@@ -186,6 +186,24 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     f.job.end('done');
     await state(p, 'Hard one', 'ready');
     await p.close();
+  });
+
+  test('the native app is not offered while its parts are not published', async () => {
+    for (const size of [WIDE, PHONE]) {
+      const p = await desk(size);
+      // What the server says on a system without published parts (osshellparts.ts: no pin; osnewapp-parts.test.ts).
+      await p.route('**/api/os/newapp/list', async (r) => {
+        const a = await r.fetch();
+        const j = await a.json();
+        await r.fulfill({ response: a, json: { ...j, parts: j.parts.map((x: object) => ({ ...x, state: 'unavailable', size: null })) } });
+      });
+      await cards(p);
+      assert.deepEqual(await p.locator('.na-kinds h3').allTextContents(), ['Kriya desktop app', 'Publishable web app']);
+      assert.equal(await p.getByText(/Native|Not available yet/).count(), 0);
+      await fits(p);
+      await shot(p, `cards-two-${size.width}`);
+      await p.close();
+    }
   });
 
   test('phone: all three cards, the download goes to the computer, a build to its end', async () => {

@@ -23,7 +23,8 @@ describe('The OS view: Sheet in the desk', () => {
     fs.writeFileSync(path.join(files, 'sales-q4.csv'), CSV);
     p = await k.page('/universe');
     p.on('response', (r) => { if (/universe\/files/.test(r.url())) wrote.push(`${Date.now() % 1e6} ${r.status()} ${r.url().split('/files/')[1]!.replace(/path=[^&]*/, '')}`); });
-    p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
+    // The brand's fonts (server/brand.ts) are the one thing Kriya's pages ask for elsewhere, Classic too.
+    p.on('request', (r) => { if (!r.url().startsWith(k.base.split(':').slice(0, 2).join(':')) && !/^(data|blob):/.test(r.url()) && !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(r.url())) outside.push(r.url()); });
     try {
       await p.waitForSelector('#kriya > .k-ask input', { timeout: 30_000 });
     } catch (e) {
@@ -45,6 +46,12 @@ describe('The OS view: Sheet in the desk', () => {
 
   test('the apps in their order; one request on a file; one Undo; a PDF with its fonts', async () => {
     assert.deepEqual(await p.locator('#dock [data-id]').evaluateAll((l) => l.map((x) => x.getAttribute('data-id'))), ['files', 'presentation', 'sheet', 'document', 'whiteboard', 'workforce', 'settings', 'desk']);
+    // The person opens the file, then types: Kriya's session changes what is open.
+    await p.click('#dock [data-id="files"]');
+    await p.locator('#win-files .osp-list').getByText('Made in the OS view', { exact: true }).click();
+    await p.locator('#win-files .f-it[data-name="sales-q4.csv"]').click();
+    await p.locator('#win-files').getByRole('button', { name: /^Open in / }).click();
+    await p.locator('#win-sheet header', { hasText: 'sales-q4.csv' }).waitFor();
     await p.fill('#kriya > .k-ask input', 'Open sales-q4.csv and add the quarter totals and a chart');
     await p.press('#kriya > .k-ask input', 'Enter');
     await p.locator('#kriya .k-kri', { hasText: /Every region|Not done|didn/ }).first().waitFor({ timeout: 30_000 });
@@ -54,6 +61,9 @@ describe('The OS view: Sheet in the desk', () => {
     assert.equal(await f.evaluate(() => { try { return document.cookie; } catch { return 'refused'; } }), 'refused');
     const look = async () => (await f.evaluate(() => (document.querySelector('xlsx-editor') as any).core.session.workbook.sheets[0].drawings.length));
     assert.equal(await look(), 1, 'the chart');
+    const file = () => fs.readFileSync(path.join(files, 'sales-q4.csv'), 'utf8');
+    for (let i = 0; i < 80 && !/Quarter/.test(file()); i++) await p.waitForTimeout(100);
+    assert.match(file(), /Quarter[^]*North,412,455,498,"1,365"/, 'the totals are in the file by themselves');
     await shot('sheet');
     // The PDF: made in the frame, with the fonts in it, saved by the server.
     await p.frameLocator('#win-sheet iframe').getByRole('button', { name: /PDF/ }).click();

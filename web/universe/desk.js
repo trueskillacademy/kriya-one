@@ -103,7 +103,10 @@ export function makeDesk(page, host = document.body) {
     d.setAttribute('aria-label', title ?? '');
     const close = () => d.open && d.close();
     x.onclick = close;
-    d.onclick = (e) => e.target === d && close(); // beside it
+    // Braces: a handler that returns false takes away what the click does by itself, here sending a form in the dialog.
+    d.onclick = (e) => {
+      if (e.target === d) close(); // beside it
+    };
     d.onclose = () => d.remove();
     host.append(d);
     d.showModal();
