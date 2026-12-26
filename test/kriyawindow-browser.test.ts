@@ -56,6 +56,7 @@ describe('Kriya’s window', () => {
     await d.universe.stop();
     d.universe._test.crash();
     d.kriya.reset();
+    d.play(async () => 'Done.');
     d.store.update((s) => ((s.approvals = []), (s.workers = [])));
     d.store.resetChat([]);
     words = '';
@@ -150,9 +151,11 @@ describe('Kriya’s window', () => {
     assert.equal(d.kriya.turns.length, 1);
     go();
     await until(() => p.locator('.k-kri', { hasText: 'sunny' }).isVisible(), 'Classic’s answer');
+    await p.waitForTimeout(420);
     await p.click('[data-act="undo"]');
     await until(async () => !(await lines()).length, 'undone');
     await until(() => p.locator('.k-below', { hasText: 'Undone: Add one' }).isVisible(), 'said so');
+    await p.waitForTimeout(420);
     await p.click('[data-act="redo"]');
     await until(async () => (await lines()).length === 1, 'back again');
   });
@@ -256,6 +259,7 @@ describe('Kriya’s window', () => {
     await p.waitForTimeout(700);
     await p.mouse.up();
     await until(() => prompts().length === 2, 'sent by the button');
+    await voice('ready');
     // Esc throws it away.
     await p.keyboard.down('Space');
     await voice('listening');
@@ -276,12 +280,18 @@ describe('Kriya’s window', () => {
       assert.equal(await liveMics(), 0);
     }
     assert.equal(await said(), 'Ready');
+    // Walking with the keyboard, Space presses the button one is on.
+    await p.click('#bar');
+    await p.focus('button[data-form="left"]');
+    await p.keyboard.press('Tab');
+    await p.keyboard.press('Space');
+    assert.equal(await p.evaluate(() => (window as any).kriya.form()), 'right');
+    assert.equal(await liveMics(), 0);
   });
 
   test('press to start, press to end: Space, Ctrl+Alt+K, the clicker; text is spoken only for what was spoken', async () => {
     await p.click('button[data-form="right"]');
-    await p.click('[data-way="press"]');
-    await p.click('#bar');
+    await p.click('[data-way="press"]'); // the button keeps the focus: Space talks all the same
     words = 'One';
     await p.keyboard.press('Space');
     await voice('listening');
@@ -337,6 +347,39 @@ describe('Kriya’s window', () => {
     await voice('muted');
     assert.equal(await liveMics(), 0);
     void stopped;
+  });
+
+  test('in the desktop app, Ctrl+Alt+K from another program: a sentence while the desk is hidden, then the microphone is shut and the shell is told', async () => {
+    await ctx.addInitScript(() => {
+      const w = window as any;
+      w.shellCalls = [];
+      w.kriyaUniverse = { onEvent: (f: any) => (w.shell = f), call: async (n: string) => (w.shellCalls.push(n), n === 'info' ? { platform: 'linux', hold: null, away: null } : undefined) };
+    });
+    await p.reload();
+    await p.waitForFunction(() => (window as any).shell && (window as any).desk?.kriya);
+    const tell = (m: object) => p.evaluate((x) => (window as any).shell(x), m);
+    const done = () => p.evaluate(() => (window as any).shellCalls.filter((n: string) => n === 'talk-done').length);
+    await tell({ type: 'shown', on: true });
+    await tell({ type: 'shown', on: false });
+    for (const [i, way] of (['hold', 'hands'] as const).entries()) {
+      if (way === 'hands') {
+        await tell({ type: 'shown', on: true });
+        await p.click('button[data-form="right"]');
+        await p.click('[data-way="hands"]');
+        await p.click('.k-talk [aria-label="Mute"]');
+        await tell({ type: 'shown', on: false });
+      }
+      assert.equal(await liveMics(), 0, way);
+      words = `From outside, ${way}`;
+      await tell({ type: 'talk', hidden: true });
+      await until(async () => (await liveMics()) === 1, `${way}: it listens`);
+      await p.waitForTimeout(600);
+      await tell({ type: 'talk', hidden: true });
+      await until(() => prompts().length === i + 1, `${way}: sent`);
+      await until(async () => (await done()) === i + 1, `${way}: the shell is told`);
+      assert.equal(await liveMics(), 0, way);
+    }
+    assert.equal(await p.locator('#kriya[data-voice="muted"]').count(), 1, 'muted, as it was before');
   });
 
   test('two windows: only one listens, in every way of talking', async () => {

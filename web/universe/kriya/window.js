@@ -40,10 +40,12 @@ function redraw(el, key, make) {
   const k = JSON.stringify(key);
   if (el.k === k) return false;
   el.k = k;
-  const had = el.contains(document.activeElement) ? document.activeElement.dataset.act ?? '' : null;
+  const at = document.activeElement;
+  const had = at !== el && el.contains(at) ? at.dataset.act ?? '' : null; // el itself stays, with its focus
   el.replaceChildren(...[make()].flat().filter(Boolean));
   el.changed = performance.now();
-  if (had !== null) (el.querySelector(`[data-act="${CSS.escape(had)}"]`) ?? el.closest('.kw')?.querySelector('.k-ask input'))?.focus({ preventScroll: true });
+  // Its button is gone: to the conversation, never into a text line, where Space would no longer talk.
+  if (had !== null) (el.querySelector(`[data-act="${CSS.escape(had)}"]`) ?? el.closest('.kw')?.querySelector('.k-log'))?.focus({ preventScroll: true });
   return true;
 }
 

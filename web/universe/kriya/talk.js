@@ -216,6 +216,8 @@ function createTalk(desk) {
 
   // ---- keys: Space while nothing takes text, and Ctrl+Alt+K everywhere in the page
   let space = false;
+  let walks = false; // the focus was last moved with the keyboard, not by a click
+  addEventListener('pointerdown', () => (walks = false), true);
   let combo = false;
   const K = (e) => e.code === 'KeyK' && e.ctrlKey && e.altKey && !e.metaKey;
   /** From the desk too: an app's frame hands over the keys that are the desk's. */
@@ -225,6 +227,7 @@ function createTalk(desk) {
   }
   addEventListener('keydown', (e) => {
     if (e.isTrusted === false) return;
+    if (e.key === 'Tab' || e.key.startsWith('Arrow')) walks = true;
     if (K(e)) {
       e.preventDefault();
       e.stopPropagation();
@@ -232,8 +235,8 @@ function createTalk(desk) {
       return;
     }
     if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing() && !document.querySelector('dialog[open], [role="menu"]:not([hidden])')) {
-      // Someone who walks with the keyboard presses the button they are on.
-      if (!space && document.activeElement?.matches('button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible')) return;
+      // Someone who walks with the keyboard presses the button they are on; after a click on a button, Space talks.
+      if (!space && walks && document.activeElement?.matches(':is(button, a, [role="tab"], summary, [tabindex="0"]):not(.k-orb)')) return;
       e.preventDefault();
       if (!e.repeat && !space) (space = true), down();
       return;
@@ -268,9 +271,9 @@ function createTalk(desk) {
   function talkOutside() {
     if (outside) return end();
     outside = true;
+    if (L.way === 'hands') ways.set('press'); // first: hands-free must not begin to listen by itself
     if (L.muted) ear.set('muted', false);
     ear.set('closing', false);
-    if (L.way === 'hands') ways.set('press');
     if (!begin()) outsideDone();
   }
   /** Said, written down and handed over (or thrown away): as it was before. */
