@@ -6,6 +6,7 @@ import { followScroll, keyed } from '/ui/kit/live.js';
 import { speak, stopLine } from '/ui/voice.js';
 import { failedNodes } from '/ui/voicefailed.js';
 import { api } from '/ui/app/api.js';
+import { patchActivity } from '/ui/app/steps.js';
 import { tapDecide } from '/ui/app/approvals.js';
 import { openHandoff } from '/ui/browserhandoff.js';
 import { focusItem } from '/ui/app/canvas.js';
@@ -93,20 +94,6 @@ function renderMessage(m) {
 
 // The assistant's steps of a turn arrive one by one in the same message: its node is patched (the line of the summary,
 // the new steps appended), not redrawn, so an open list stays open where it is and nothing above the reader moves.
-const stepsLine = (steps) => `${steps.length} step${steps.length === 1 ? '' : 's'} · ${steps.at(-1)?.text ?? ''}`;
-function patchActivity(el, m) {
-  const steps = m.meta?.steps ?? [];
-  const summary = el.querySelector('summary');
-  if (summary.textContent !== stepsLine(steps)) summary.textContent = stepsLine(steps);
-  keyed(el.querySelector('ol'), steps, {
-    key: (_, i) => i,
-    create: (s) => h('li', { class: s.ok === false ? 'fail' : '' }, s.text),
-    update: (li, s) => {
-      if (li.textContent !== s.text) li.textContent = s.text;
-      li.className = s.ok === false ? 'fail' : '';
-    },
-  });
-}
 
 // A browser hand-off (server/browserhandoff.ts): one quiet line for its whole life, updated in place by reminders and
 // the end (0.4.10 W3). While it waits, a link shows the live view on this device (its banner is where to act).
