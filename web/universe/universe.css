@@ -121,6 +121,8 @@
 .win-top { display: flex; flex: none; align-items: center; gap: 9px; height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface-raised); }
 .win-top .app-ic { width: 24px; height: 24px; }
 .win-name { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-only { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 8px; background: var(--ts-surface-sunken); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.view-only svg { width: 14px; height: 14px; }
 .win-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .win-body > iframe { display: block; width: 100%; height: 100%; border: 0; }
 .busy-tag { display: none; flex: none; padding: 1px 8px; border-radius: 99px; background: var(--ts-accent); color: var(--ts-on-accent); font-size: 12px; font-weight: 600; }

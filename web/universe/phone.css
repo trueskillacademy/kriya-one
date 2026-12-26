@@ -67,6 +67,7 @@
 [data-phone] .win-top .icon-btn.ph-only:not([hidden]) { display: grid; }
 [data-phone] .win-top .sp { display: none; }
 [data-phone] .win-name { flex: 1; }
+[data-phone] .view-only { display: none; }
 [data-phone] .win-top [data-win="aside"] { display: none; }
 @media (max-width: 380px) { [data-phone] .win-top .app-ic { display: none; } }
 

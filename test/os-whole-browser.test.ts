@@ -163,6 +163,8 @@ describe('The OS view, all parts together', () => {
     await fresh();
     const p = await open(WIDE);
     await fromFiles(p, 'Made in the OS view', 'sales.csv', 'sheet');
+    assert.match(await p.innerText('#win-sheet .win-top'), /View only\. Tell Kriya what to change\./);
+    assert.equal(await p.locator('#win-files .view-only').count(), 0);
     await p.click('.dock [data-id="files"]');
     d.play(one('sheet', 'Far down', [{ op: 'set', at: 'B180', value: 'far' }]));
     await tell(p, 'Put far in B180 of the sheet');
