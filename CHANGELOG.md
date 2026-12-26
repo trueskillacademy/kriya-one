@@ -34,6 +34,8 @@ apps, is there to try (Experimental).
 - **3D Studio** (`3d-studio`, built in): ask for a physical part or gadget and get an interactive page on the canvas:
   sizes with sliders, physics (**Try it**), estimated loads (**Simulate**), build steps, and STL, STEP and 3MF files.
   It works offline; Open CASCADE (LGPL-2.1) is included as separate, replaceable files.
+- **Kriya makes Office files** (`office-files`, built in): ask for a presentation, a document or a spreadsheet, or a change to
+  one. Each .pptx, .docx or .xlsx is checked before you get it. They have not been tried in Microsoft Office yet.
 
 ### Voice
 

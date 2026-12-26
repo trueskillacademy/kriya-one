@@ -25,6 +25,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Workers & engines
 
 - **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
+- **Kriya makes Office files**: ask for a presentation, a document or a spreadsheet and get a .pptx, .docx or .xlsx file. Kriya checks each file before it gives it to you. They have not been tried in Microsoft Office yet.
 
 ### Browser & devices
 

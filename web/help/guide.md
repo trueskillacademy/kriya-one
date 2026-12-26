@@ -362,6 +362,8 @@ them (up to 200 MB each), with a progress bar, cancel and retry. A message waits
   *assistant*), so your outputs are in `~/Kriya/<name>/shared/Outputs`.
 - Ask “let me download …” and the assistant opens the **file downloader** on the canvas: previews, **Download**,
   **Copy link** and **Download all as .zip**. Download links last 7 days and only work for you, signed in.
+- Ask for a presentation, a document or a spreadsheet and you get a .pptx, .docx or .xlsx file, checked before you get it.
+  These files have not been tried in Microsoft Office yet: look them over before you send them on.
 
 ### Your own folders
 
