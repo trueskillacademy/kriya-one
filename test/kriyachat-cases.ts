@@ -28,6 +28,12 @@ export function chatCases(phone: boolean) {
     };
     const idle = () => $('.k-ask .stop').waitFor({ state: 'hidden', timeout: 10_000 });
     const state = async () => (await (await k.ctx.request.get(`${k.base}/api/state`)).json()) as any;
+    /** Kriya itself says so (a predicate of waitForFunction that is async is always true). */
+    const until = async (f: (s: any) => unknown, what: string, ms = 10_000) => {
+      for (const end = Date.now() + ms; Date.now() < end; await p.waitForTimeout(80)) if (f(await state())) return;
+      assert.fail(`never: ${what}`);
+    };
+    const quiet = () => until((s) => s.master.status === 'idle', 'Kriya is idle');
     const shot = async (name: string) => {
       if (!SHOTS) return;
       for (const theme of ['light', 'dark']) {
@@ -125,7 +131,7 @@ export function chatCases(phone: boolean) {
       await $('.k-ask .stop').click();
       await idle();
       assert.ok(Date.now() - t0 < 9000, 'not after 30 seconds');
-      await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).master.status === 'idle');
+      await quiet();
     });
 
     test('Stop is there for what was asked in Classic too, and ends it', async () => {
@@ -139,17 +145,16 @@ export function chatCases(phone: boolean) {
         await p.locator('#ph-strip .stop').waitFor(); // over the desktop as well
         await p.click('[data-tab-to="kriya"]');
       }
-      await $('.k-ask .stop').click();
-      await idle();
-      await p.waitForFunction(async () => (await (await fetch('/api/state')).json()).master.status === 'idle');
-      // Straight away again, and pressed twice.
+      // The next message is there already while that one is ending; Stop is pressed again: it is meant for this one too.
       await classic.fill('#input', 'think 31 at once');
-      await classic.press('#input', 'Enter');
-      await $('.k-ask .stop').waitFor({ timeout: 6000 });
       await $('.k-ask .stop').click();
-      await $('.k-ask .stop').click({ timeout: 300 }).catch(() => {}); // a second press does no harm
+      await classic.press('#input', 'Enter');
+      await until((s) => s.chat.some((m: any) => m.text === 'think 31 at once'), 'the second message');
+      await $('.k-ask .stop').click();
+      await $('.k-ask .stop').click({ timeout: 300 }).catch(() => {}); // once more does no harm
       await idle();
-      await p.waitForTimeout(1600); // Kriya looks at its session every 1.5 s: it stays quiet
+      await quiet();
+      await p.waitForTimeout(2500); // Kriya looks at its session every 1.5 s: it stays quiet
       assert.equal((await state()).master.status, 'idle');
       assert.ok(await $('.k-ask .stop').isHidden());
       await classic.close();
@@ -215,7 +220,7 @@ export function chatCases(phone: boolean) {
       assert.ok(await $('textarea').evaluate((t) => t.scrollHeight > t.clientHeight && getComputedStyle(t).overflowY === 'auto'));
       const long = `think 0\n${'many words '.repeat(900)}the end`;
       await say(long);
-      await p.waitForFunction(async (t) => (await (await fetch('/api/state')).json()).chat.some((m: any) => m.text === t), long);
+      await until((s) => s.chat.some((m: any) => m.text === long), 'the whole message');
       assert.equal(await $('textarea').inputValue(), '');
       assert.equal(await h(), one, 'small again');
       await p.waitForTimeout(500);
@@ -296,7 +301,7 @@ export function chatCases(phone: boolean) {
       assert.ok((await state()).chat.length > 0, 'Cancel clears nothing');
       await $('[data-tool="clear"]').click();
       await dlg.getByRole('button', { name: 'Clear' }).click();
-      await p.waitForFunction(async () => !(await (await fetch('/api/state')).json()).chat.some((x: any) => x.role === 'user'), undefined, { timeout: 15_000 });
+      await until((s) => !s.chat.some((x: any) => x.role === 'user'), 'cleared', 15_000);
       await p.waitForFunction((a) => !document.querySelector(`${a} .k-you`), at);
       assert.deepEqual(k.errors, []);
     });

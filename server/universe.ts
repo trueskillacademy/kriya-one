@@ -332,6 +332,9 @@ function began(items: InboxItem[]) {
   const mine = waiting.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
   waiting = waiting.filter((r) => !mine.includes(r));
   turn = { job: null, shared: items.length > mine.length, stopped: false, unseen: false };
+  // Stop was pressed again while the turn before this one was ending: it was meant for this one too.
+  if (Date.now() - stopNext < 3000) setTimeout(() => void stop(), 50);
+  stopNext = 0;
   const on = now?.same ?? items.map((i) => goesOn.get(i.id)).find((j) => j);
   for (const i of items) goesOn.delete(i.id);
   if (on) {
@@ -700,9 +703,11 @@ async function halt(why: string, keepWaiting = false, all = false) {
  * Stop, as the person means it: Kriya is quiet after it. Its thinking ends whatever it is about: a request from here, a
  * message from Classic, a worker's report (Classic's Interrupt does the same).
  */
+let stopNext = 0;
 export async function stop() {
   const thinks = deps.main.busy() || !!turn;
   if (!working().length && !waiting.length && !question() && !thinks) return { stopped: false };
+  if (turn?.stoppedAt && !waiting.length && store.state.inbox.length) stopNext = Date.now();
   await halt('Stopped', false, true);
   return { stopped: true };
 }
