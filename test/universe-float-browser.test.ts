@@ -85,7 +85,11 @@ describe('Kriya Universe: Kriya’s window floats and gets out of the way', () =
 
   test('the cell the person is in is never behind the window, the button or the bar of apps', async () => {
     const f = p.frames().find((x) => /frame\.html/.test(x.url()))!;
-    const cell = () => f.evaluate(() => { const r = [...document.querySelector('xlsx-editor')!.shadowRoot!.querySelectorAll('.xg-outline')].map((e) => e.getBoundingClientRect()).find((b) => b.width)!; return { x: r.x, y: r.y + (parent === window ? 0 : 44), width: r.width, height: r.height }; });
+    const cell = async () => {
+      const at = (await p.locator('#win-sheet iframe').boundingBox())!; // the app's window stands inside the desk
+      const c = await f.evaluate(() => { const r = [...document.querySelector('xlsx-editor')!.shadowRoot!.querySelectorAll('.xg-outline')].map((e) => e.getBoundingClientRect()).find((b) => b.width)!; return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+      return { ...c, x: c.x + at.x, y: c.y + at.y };
+    };
     const clear = async (sel: string) => { const [a, b] = [await cell(), await box(sel)]; return a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height; };
     const home = await box('#float');
     // Right along row 5, under the window's place.

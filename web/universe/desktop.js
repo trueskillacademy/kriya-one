@@ -48,7 +48,8 @@ export function makeDesktop(desk, el, page) {
     const own = desk.icons();
     return [...desk.apps().filter((a) => !own.some((i) => i.tool && a.id === `tool:${i.tool}`)), ...own];
   };
-  const newApps = () => import('./newapp/newapp.js');
+  const NEWAPP = './newapp/newapp.js'; // comes with Add New App; asked for only when the server says it is there
+  const newApps = () => import(NEWAPP);
   const launch = async (id) => (desk.icons().some((i) => i.id === id && i.kind === 'newapp') ? (await newApps()).openIcon(desk, id) : desk.openApp(id));
   const mine = () => (kept.widgets ?? FIRST).filter((w) => offered(data).includes(w.id)); // one whose source is away keeps its place for later
 

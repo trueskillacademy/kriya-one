@@ -12,7 +12,7 @@ const TOOLS = ['hum-remix:Hum Remix', 'home-audio:Home Audio', 'web-browser:Web 
 const WIDGETS = {
   tools: 'x', clock: {}, workers: { working: 2, waiting: 1, list: [{ id: '1', name: 'Photo names', state: 'waiting' }, { id: '2', name: 'Fair film', state: 'working' }, { id: '3', name: 'Shop page', state: 'working' }] },
   approvals: { count: 2, list: [{ id: 'a1', title: 'Rename 214 photos', details: 'Photo names is waiting', warned: false }] }, autos: { list: [{ id: '1', name: 'Weekly stock check', at: at(11, 0) }, { id: '2', name: 'Answer drafts for the inbox', at: at(14, 30) }, { id: '3', name: 'Copy of all files', at: at(18, 0) }] },
-  usage: { fiveHour: { utilization: 42, resetsAt: Date.now() / 1000 + 7200 }, sevenDay: { utilization: 63, resetsAt: Date.now() / 1000 + 200_000 } }, heat: { gpu: [55, 57, 56, 60, 63, 61, 62, 61], cpu: [48, 50, 49, 53, 55, 52, 53, 52] },
+  usage: { fiveHour: { usedPct: 42, resetsAt: Date.now() / 1000 + 7200 }, sevenDay: { usedPct: 63, resetsAt: Date.now() / 1000 + 200_000 } }, heat: { gpu: [55, 57, 56, 60, 63, 61, 62, 61], cpu: [48, 50, 49, 53, 55, 52, 53, 52] },
   playing: { item: 'c1', title: 'Slow Lantern', artist: 'Paper Harbour', playing: true, index: 0, count: 5 },
 };
 async function full(p: Page) {

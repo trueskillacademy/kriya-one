@@ -47,7 +47,7 @@
 .d-ico .app-ic { width: 60px; height: 60px; filter: drop-shadow(0 4px 7px rgb(8 12 40 / .34)); pointer-events: none; transition: transform .2s var(--spring); }
 .d-ico:hover .app-ic { transform: translateY(-2px) scale(1.05); }
 .d-ico:active .app-ic { transform: scale(.94); }
-.d-ico .nm { max-width: 114px; padding: 1px 6px; border-radius: 8px; background: rgb(9 15 48 / .5); color: #fff; font-size: 12px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-ico .nm { max-width: 128px; padding: 1px 5px; border-radius: 8px; background: rgb(9 15 48 / .5); color: #fff; font-size: 12px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .d-ico .note { margin-top: -3px; font-size: 11px; font-weight: 500; }
 .d-ico.moving { z-index: 5; }
 .d-ico .built { position: absolute; left: 28px; top: 6px; width: 60px; height: 60px; border-radius: 25%; background: radial-gradient(closest-side, rgb(9 15 48) 52%, transparent 54% 74%, rgb(9 15 48 / .58) 76%), conic-gradient(#FFC95C var(--built), rgb(255 255 255 / .3) 0); opacity: .85; }

@@ -576,7 +576,8 @@ async function setUpDesktop() {
 
 /** Kriya's window of the OS view, once its file is there, takes the place of the one in this page. */
 async function brain() {
-  const m = await import('./kriya/window.js');
+  const WINDOW = './kriya/window.js'; // asked for only when the server says it is there
+  const m = await import(WINDOW);
   $('float').hidden = true;
   $('kriya').hidden = $('conv').hidden = false;
   kWin = m.mountKriya($('kriya'), desk);

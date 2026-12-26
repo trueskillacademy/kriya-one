@@ -90,6 +90,7 @@ describe('The OS view on a phone', () => {
     await p.setViewportSize({ width: 1280, height: 720 });
     await p.waitForSelector('#cmp', { state: 'visible' });
     assert.ok(await p.isHidden('#tabs'), 'turned wide: the desktop');
+    assert.equal(await p.locator('.ph-only').evaluateAll((l) => l.filter((x) => x.getClientRects().length).length), 0, 'nothing of the phone in the wide view');
     assert.deepEqual([k.errors, bad], [[], []]);
   });
 
