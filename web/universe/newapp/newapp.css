@@ -1,0 +1,83 @@
+/* "Add New App": inside the desk's dialog. Its colours are the desk's; what the desk may not have is named here with a fallback. */
+.na { --na-well: var(--well, rgb(11 20 51 / .065)); --na-well-2: var(--well-2, rgb(11 20 51 / .12)); --na-track: var(--track, rgb(11 20 51 / .13)); --na-blue: var(--blue, #1C3EBA); --na-good: var(--good, #16784F); --na-bad: #B3261E; color: var(--ts-text); font: 14px/1.45 var(--ts-font-sans); text-align: left; }
+:root[data-theme="dark"] .na { --na-well: var(--well, rgb(255 255 255 / .075)); --na-well-2: var(--well-2, rgb(255 255 255 / .14)); --na-track: var(--track, rgb(255 255 255 / .16)); --na-blue: var(--blue, #8FA6F5); --na-good: var(--good, #4CC78F); --na-bad: #FFB4AB; }
+.na *, .na { box-sizing: border-box; }
+.na :is(p, h3) { margin: 0; }
+.na button { font: inherit; color: inherit; cursor: pointer; border: 0; padding: 0; background: none; }
+.na :focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.na-sub { margin-bottom: 16px !important; }
+.na-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+.na-row .sp { flex: 1; }
+.na .na-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 15px; border-radius: 10px; background: var(--na-well); font-weight: 600; white-space: nowrap; }
+.na .na-btn:hover { background: var(--na-well-2); }
+.na .na-btn.go { background: var(--ts-primary); color: #fff; }
+.na .na-btn.go:hover { background: var(--ts-primary-hover); }
+.na .na-btn:disabled { opacity: .5; cursor: default; }
+
+/* the three cards */
+.na-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 872px; max-width: 100%; }
+.na .na-kinds button { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; border-radius: 18px; background: var(--ts-surface-raised); box-shadow: 0 0 0 1px var(--ts-border), var(--ts-shadow-2); text-align: left; transition: transform .2s, box-shadow .2s; }
+.na .na-kinds button:hover { transform: translateY(-4px); box-shadow: 0 0 0 2px var(--ts-focus), var(--ts-shadow-3); }
+.na-kinds .pic { flex: none; height: 164px; }
+.na-kinds svg, .na-ready svg { display: block; width: 100%; height: 100%; }
+.na-kinds .tx { padding: 15px 17px 18px; }
+.na-kinds h3 { margin-bottom: 5px; font: 700 18px/1.3 var(--ts-font-display); }
+.na-kinds .ex { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--ts-border); font-size: 13px; }
+.na-kinds .ex b { font-weight: 600; }
+.na-kinds .dn { margin-top: 9px; font-size: 13px; font-weight: 600; }
+
+/* the one-time download */
+.na-ready { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 26px; align-items: center; width: 660px; max-width: 100%; }
+.na-ready .pic { overflow: hidden; border-radius: 16px; }
+.na-ready p { font-size: 15px; line-height: 1.5; }
+.na-ready .size { margin: 12px 0; font-size: 22px; font-weight: 600; }
+.na-ld { display: grid; gap: 5px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.na-ld .bar { display: block; height: 7px; overflow: hidden; border-radius: 4px; background: var(--na-track); }
+.na-ld .bar i { display: block; height: 100%; border-radius: 4px; background: var(--na-blue); }
+.na-ld .ok { font-weight: 600; color: var(--na-good); }
+
+/* what it should do, name, icon */
+.na-form { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 26px; width: 680px; max-width: 100%; margin: 0; }
+.na-form > .na-ld { grid-column: 1 / -1; padding: 10px 14px; border-radius: 12px; background: var(--ts-surface-sunken); }
+.na-form :is(label, .lb) { display: block; margin-bottom: 5px; font-weight: 600; }
+.na-form :is(textarea, input) { display: block; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--ts-border-strong); border-radius: 10px; background: var(--ts-surface-sunken); color: inherit; font: inherit; resize: none; }
+.na-form [aria-invalid="true"] { border-color: var(--na-bad); }
+.na-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.na .na-pick button { padding: 3px; border-radius: 14px; }
+.na-pick img { display: block; width: 46px; height: 46px; border-radius: 25%; }
+.na-pick i { display: block; width: 26px; height: 26px; border-radius: 50%; }
+.na .na-pick .col { border-radius: 50%; }
+.na-pick [aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ts-focus); }
+.na-look { display: grid; place-content: center; justify-items: center; gap: 10px; min-width: 0; padding: 14px; border-radius: 18px; background: linear-gradient(160deg, #6FA6F5, #FFDCC2); color: #0B1433; font-weight: 600; text-align: center; }
+.na-look img { width: 108px; border-radius: 25%; filter: drop-shadow(0 10px 18px rgb(8 12 40 / .4)); }
+.na-look span { max-width: 100%; overflow-wrap: anywhere; }
+.na-look small { font-size: 13px; font-weight: 500; }
+.na-form .na-row { grid-column: 1 / -1; margin-top: 0; }
+.na-err { flex: 1 1 200px; color: var(--na-bad); font-weight: 600; }
+.na-err:empty { display: none; }
+.na-form .na-row { justify-content: space-between; }
+
+/* one app: how far it is, why it failed, its question */
+.na-one { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 18px; width: 520px; max-width: 100%; }
+.na-one > img { grid-row: span 3; width: 72px; border-radius: 25%; }
+.na-one p { overflow-wrap: anywhere; font-size: 15px; }
+.na-one .na-row { grid-column: 1 / -1; }
+
+.na-phone .na-btn { min-height: 48px; font-size: 16px; }
+.na-phone .na-row .na-btn { flex: 1; }
+.na-phone .na-row .sp { display: none; }
+.na-phone .na-kinds { grid-template-columns: 1fr; gap: 12px; }
+.na.na-phone .na-kinds button { display: grid; grid-template-columns: 112px minmax(0, 1fr); }
+.na-phone .na-kinds .pic { align-self: start; height: auto; aspect-ratio: 280 / 164; margin: 15px 0 0 12px; overflow: hidden; border-radius: 10px; }
+.na-phone .na-kinds .tx { padding: 12px 14px 13px; }
+.na-phone .na-kinds h3 { font-size: 17px; }
+.na-phone .na-kinds .ex { margin-top: 7px; padding-top: 7px; }
+.na-phone .na-ready { grid-template-columns: 1fr; gap: 16px; }
+.na-phone .na-ready .pic { height: 150px; }
+.na-phone .na-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.na-phone .na-err { flex-basis: 100%; order: -1; }
+.na-phone .na-form :is(textarea, input) { min-height: 46px; font-size: 16px; }
+.na-phone .na-pick .col { display: grid; place-items: center; width: 44px; height: 44px; }
+.na-phone .na-look { grid-template-columns: 56px minmax(0, 1fr); justify-content: start; justify-items: start; gap: 0 14px; padding: 10px 14px; text-align: left; }
+.na-phone .na-look img { grid-row: span 2; width: 56px; }
+@media (prefers-reduced-motion: reduce) { .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }

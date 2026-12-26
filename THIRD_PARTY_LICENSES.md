@@ -127,6 +127,7 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/pdfview/pdfjs-4.10.38/cmaps/` | Adobe CMaps (part of the PDF.js distribution) | BSD-3-Clause (`cmaps/LICENSE`) |
 | `web/pdfview/pdfjs-4.10.38/standard_fonts/` | Foxit fonts (PDFium) and Liberation Sans (part of the PDF.js distribution) | BSD-3-Clause (`LICENSE_FOXIT`), SIL Open Font License 1.1 (`LICENSE_LIBERATION`) |
 | `web/fonts/` | IBM Plex Sans and Mono, Roboto Slab, Chakra Petch, JetBrains Mono (latin subsets, woff2, from Google Fonts), self-hosted for canvas pages | SIL Open Font License 1.1 (`web/fonts/LICENSES.md`) |
+| `server/vendor-winres/` | resedit 3.1.1 and pe-library 2.0.3, Copyright (c) 2018-2026 jet (what is changed: its `README.md`) | MIT (`LICENSE` in each folder) |
 | `web/qrcode.mjs` | QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase | MIT (notice in the file; text below) |
 | `web/icons.js`, `web/help/help.js`, `brands/kriya/kit.js` (inlined icon paths) | Lucide icons (lucide.dev), Copyright (c) Lucide Contributors; parts from Feather, Copyright (c) Cole Bemis | ISC (Lucide), MIT (Feather); texts below |
 | `web/icons/*.svg` (`claude.svg`, `anthropic.svg`, `openai.svg`, `googlegemini.svg`) | Simple Icons 16.41.0 (simpleicons.org) | CC0-1.0 (SVG files; underlying vendor marks remain trademarks of Anthropic, OpenAI and Google — see `web/icons/NOTES.md`) |

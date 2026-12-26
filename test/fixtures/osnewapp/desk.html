@@ -1,0 +1,10 @@
+<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Desk (stub)</title>
+<link rel="stylesheet" href="/ui/kit/tokens.css"><style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 var(--ts-font-sans);color:var(--ts-text)}
+#desk{position:fixed;inset:0;background:linear-gradient(160deg,#6FA6F5,#B9C9F8 60%,#FFDCC2)}:root[data-theme=dark] #desk{background:linear-gradient(160deg,#0A1236,#2A2A66 65%,#5a3c66)}
+#icons{display:flex;flex-wrap:wrap;gap:20px;padding:40px 24px}.ico{position:relative;width:96px;border:0;background:none;color:#fff;font:600 13px var(--ts-font-sans);text-shadow:0 1px 4px #000a;cursor:pointer}.ico img{width:64px;border-radius:25%;display:block;margin:0 auto 6px}
+.ico[data-building] img{opacity:.55}.ico progress{display:block;width:64px;height:6px;margin:0 auto 4px;accent-color:#F5A524}.ico small{display:block;font-weight:500}
+#menu{position:absolute;padding:6px;border-radius:14px;background:var(--ts-surface);box-shadow:var(--ts-shadow-3)}#menu button{display:block;padding:9px 14px;border:0;background:none;color:inherit;font:inherit}
+dialog{border:0;padding:22px 24px 24px;max-width:min(940px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border-radius:22px;background:var(--ts-surface);color:var(--ts-text);box-shadow:0 30px 90px #0408}dialog::backdrop{background:#05091e73}dialog header{display:flex;gap:12px;margin-bottom:4px}dialog header h2{flex:1;margin:0;font:700 24px/1.25 var(--ts-font-display)}dialog header button{width:36px;height:36px;border:0;border-radius:10px;background:none;color:inherit;font-size:20px}
+#toast{position:fixed;left:50%;bottom:24px;translate:-50% 0;padding:12px 18px;border-radius:12px;background:#0B1433;color:#fff}#toast:empty{display:none}#toast button{margin-left:14px;border:0;background:none;color:#FFC95C;font:inherit;font-weight:600}
+</style></head><body><main id="desk"><div id="icons"></div></main><div id="toast" role="status"></div><script type="module" src="/desk.js"></script></body></html>
