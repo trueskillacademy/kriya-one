@@ -33,7 +33,9 @@ export function mount(el, desk, opts = {}) {
     slug = s;
     setTitle(t.name);
     const item = live?.state.canvas.items.find((i) => i.kind === 'tool' && i.tool === s);
-    const url = `/tools/${encodeURIComponent(s)}/app/${item ? `?item=${encodeURIComponent(item.id)}` : ''}`;
+    // os=1: Kriya's own tools leave their name out, the window has it. A tool the person made is loaded as it is.
+    const q = new URLSearchParams({ ...(item ? { item: item.id } : {}), ...(t.source === 'builtin' ? { os: '1' } : {}) }).toString();
+    const url = `/tools/${encodeURIComponent(s)}/app/${q && `?${q}`}`;
     frame = make('iframe', { className: 'tool-frame', title: t.name, allow: FRAME_ALLOW });
     loadFrame(frame, url);
     frame.addEventListener('load', () => greet(frame));

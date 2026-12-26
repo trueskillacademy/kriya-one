@@ -537,6 +537,7 @@ function drawDock() {
   const title = (w) => (w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
   for (const w of wins.values()) text(w.el.querySelector('.win-name'), title(w));
   text($('s-front'), front ? title(wins.get(front)) : 'Desktop');
+  $('s-front').classList.toggle('named', !!front); // the window itself has the name: here only for who can't see it
 }
 /** What isn't seen isn't reached by the keyboard or a screen reader either. */
 function guard() {
