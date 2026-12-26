@@ -68,8 +68,13 @@
 :is(.kw, .kw-orb, .kw-strip)[data-voice="calibrating"] { --st: var(--ts-amber, #d97706); }
 [data-voice="calibrating"] .k-dot { animation: k-cal .9s infinite alternate ease-in-out; } @keyframes k-cal { from { opacity: .45; scale: .85; } to { opacity: 1; scale: 1.2; } }
 /* Small in the thin line; what a finger hits is 44 px high. */
-.k-recal { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600; white-space: nowrap; } .kw .k-recal { background: var(--k-well); } .kw .k-recal:hover { background: var(--k-well2); }
+.k-recal { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 22px; white-space: nowrap; } .kw .k-recal { padding: 0 9px; border-radius: 11px; font-size: 12px; font-weight: 600; background: var(--k-well); } .kw .k-recal:hover { background: var(--k-well2); }
 .kw .k-recal svg { width: 13px; height: 13px; } .kw[data-form="phone"] .k-recal { min-height: 24px; } .kw[data-form="phone"] .k-recal::after { content: ''; position: absolute; inset: 0 -4px -20px; }
+/* The whole line is for what it says while it measures. */
+.k-talk[data-cal] :is(.k-look, .k-crew, .k-recal span) { display: none; } .kw .k-talk[data-cal] .k-recal { padding: 0 5px; } .k-talk[data-cal] .k-word { flex: 1; font-size: 12px; }
+.k-recal:not([hidden]) ~ .k-look .k-pre { display: none; }
+.k-talk:not([data-cal], [data-note]):has(.k-recal:not([hidden])) .k-word { flex: 0 1 auto; }
+.kw:not([data-form="phone"]) .k-talk[data-cal] .k-recal { position: absolute; opacity: 0; pointer-events: none; } /* the keyboard stays on it */
 [data-recalibrate][data-busy] { opacity: .6; cursor: default; } [data-recalibrate][data-busy] svg { animation: k-turn .9s linear infinite; }
 .k-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .k-word span:not(:empty)::before { content: ' '; } .k-word span { color: var(--ts-text-muted); }
 /* Kriya's state comes first; what it looks at gives way. A note or a trouble is read whole. */

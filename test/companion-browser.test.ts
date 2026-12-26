@@ -210,6 +210,24 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     return { p, takes };
   }
 
+  test('a loud steady room behind a microphone that opens with silence: no take; Re-calibrate; then a sentence ends by itself', { timeout: 60_000 }, async () => {
+    const { p, takes } = await hear([[0.001, 0.3], [0.02, 60]]);
+    const mic = () => p.evaluate(async () => { const v = await import('/ui/voice.js' as any); return { ...v.handsFreeState(), voice: v.voice.state }; });
+    await until(async () => (await mic()).phase === 'listening', 'measured');
+    assert.ok((await mic()).thresholdDb > -40, JSON.stringify(await mic()));
+    for (let i = 0; i < 15; i++, await p.waitForTimeout(100)) assert.equal((await mic()).voice, 'idle');
+    await p.evaluate(() => (window as any).__say([[0.08, 60]]));
+    await until(async () => (await mic()).voice === 'rec', 'the room got louder than the threshold');
+    await p.click('#b-recal');
+    await say(p, 'ear-title', /Calibrating/);
+    await until(async () => (await mic()).phase === 'listening', 'measured again');
+    for (let i = 0; i < 10; i++, await p.waitForTimeout(100)) assert.equal((await mic()).voice, 'idle');
+    assert.equal(takes.length, 0, 'the noise went to nobody');
+    await p.evaluate(() => (window as any).__say([[0.9, 1.5], [0.08, 30]]));
+    await until(async () => takes.length > 0, 'the sentence');
+    await p.context().close();
+  });
+
   test('someone who talks right after Start is heard from the first word, and a softer sentence later too', { timeout: 60_000 }, async () => {
     const { p, takes } = await hear([[0.001, 0.15], [0.3, 0.25], [0.001, 0.2], [0.3, 1.8]]);
     await until(async () => takes.length > 0, 'the first sentence');

@@ -202,7 +202,7 @@ function parts(desk, talk) {
     const at = pointing(f, talk.S);
     redraw(look, [f?.id, looking(f), at, !!go], () => {
       const pic = f && desk.iconHtml ? h('span', { class: 'k-app', html: desk.iconHtml(f.id) }) : icon(f ? 'layout-grid' : 'monitor');
-      const words = h('span', { class: 'k-tx' }, h('span', {}, 'Looking at: ', h('em', {}, looking(f))), at ? h('span', { class: 'k-pt' }, `You point at ${at}`) : null);
+      const words = h('span', { class: 'k-tx' }, h('span', {}, h('span', { class: 'k-pre' }, 'Looking at: '), h('em', {}, looking(f))), at ? h('span', { class: 'k-pt' }, `You point at ${at}`) : null);
       return go ? h('button', { type: 'button', class: 'k-go', onclick: go }, pic, words, icon('chevron-right')) : [pic, words];
     });
   }
@@ -222,7 +222,7 @@ function parts(desk, talk) {
     const title = h('b');
     const sub = h('span');
     const fix = h('div', { class: 'k-acts k-fix' });
-    const again = h('button', { type: 'button', class: 'k-recal', 'data-recalibrate': '', title: 'Measure the room noise again', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), 'Re-calibrate');
+    const again = h('button', { type: 'button', class: 'k-recal', 'data-recalibrate': '', title: 'Measure the room noise again', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), h('span', {}, 'Re-calibrate'));
     const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), again, crewEl, look, fix);
     return {
       el,
@@ -238,6 +238,7 @@ function parts(desk, talk) {
         again.hidden = L.way !== 'hands' || L.muted || !['calibrating', 'listening'].includes(L.mic);
         again.toggleAttribute('data-busy', v.state === 'calibrating');
         again.setAttribute('aria-disabled', String(v.state === 'calibrating'));
+        el.toggleAttribute('data-cal', v.state === 'calibrating');
         // Something that has to be read has the line to itself; how to talk is only said where there is room.
         el.toggleAttribute('data-note', !!(L.note || t));
         el.toggleAttribute('data-quiet', v.state === 'ready' && !L.note && L.mic !== 'opening');

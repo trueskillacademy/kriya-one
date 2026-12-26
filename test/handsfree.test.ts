@@ -237,6 +237,18 @@ describe('COMPANION1: someone already talks while the room is measured (keepHear
     assert.ok(det.thresholdDb <= -25, String(det.thresholdDb));
     assert.equal(starts.length, 1);
   });
+  test('a microphone that opens with silence, then a loud steady room: that is no voice; the same threshold as without it', () => {
+    for (const silentMs of [100, 300, 450]) {
+      const of = (keepHeard: boolean) => {
+        const starts: number[] = [];
+        const det: any = new HandsFreeDetector({ keepHeard, onStart: (ago?: number) => void starts.push(ago ?? 0) } as any);
+        feedMs(det, 6000, (i) => (i * 32 < silentMs ? new Float32Array(512) : noiseFrame(0.03, i)));
+        return { starts, thresholdDb: det.thresholdDb };
+      };
+      assert.deepEqual(of(true).starts, [], `${silentMs} ms: it took the room for a voice, and that take never ended`);
+      assert.equal(of(true).thresholdDb, of(false).thresholdDb);
+    }
+  });
   test('a quiet, a noisy and a very loud steady room, nobody talking: the same threshold with and without it, no take', () => {
     for (const room of [0.002, 0.03, 0.12]) {
       const [a, b] = [run(false, 9e9, 0, room), run(true, 9e9, 0, room)];
