@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 
 // The OS view: the way from the server to the open page and back. A call has an id, a time limit and a size limit; the
-// answer comes over the page's own socket (universe.ts). One page at a time has the desk; the newest one gets it.
+// answer comes over the page's own socket (universe.ts). One page at a time has the desk, and only a person moves it: a
+// page they just opened, or "Use it here". A page that connects again by itself (a laptop or phone that woke up, a tab the
+// browser loaded again) gets it back only if no other window had it since.
 // An answer that comes after its time (or after Stop) is dropped, and a step it did after all is taken back.
 
 export class UniverseError extends Error {
@@ -73,16 +75,24 @@ interface Pending {
 export function createBridge(d: { onEvent?: (app: string, type: string, data: unknown) => void; onView?: (v: any) => void; onPage?: (there: boolean) => void } = {}) {
   let conn: Conn | null = null;
   let page = '';
+  let tab = '';
   const pending = new Map<string, Pending>();
   /** Calls given up whose step, if it was done after all, is taken back. */
   const late = new Map<string, string>();
   let waiters: (() => void)[] = [];
 
-  function attach(c: Conn, id: string) {
+  /** `tab`: the browser's tab, the same after a reload. `take`: the person opened it, or pressed "Use it here". */
+  function attach(c: Conn, id: string, o: { tab?: string; take?: boolean } = {}): boolean {
+    if (page && page !== id && !o.take && !(o.tab && o.tab === tab)) {
+      c.send('{"type":"moved"}');
+      c.close(4409, 'open in another window');
+      return false;
+    }
     const other = conn && conn !== c ? conn : null;
     if (page && page !== id) failAll('desk_closed', 'The desk was loaded again, or opened in another window.');
     conn = c;
     page = id;
+    tab = o.tab ?? '';
     if (other) {
       other.send('{"type":"moved"}');
       other.close(4409, 'open in another window');
@@ -91,6 +101,7 @@ export function createBridge(d: { onEvent?: (app: string, type: string, data: un
     // The same page, connected again: what it was asked and may not have heard. It answers an id once.
     for (const p of pending.values()) c.send(JSON.stringify({ type: 'call', id: p.id, app: p.app, method: p.method, args: p.args, ms: TIME[p.method] }));
     d.onPage?.(true);
+    return true;
   }
   function detach(c: Conn) {
     if (conn !== c) return;

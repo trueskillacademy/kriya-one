@@ -932,7 +932,7 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
   }
 }
 
-/** GET /api/universe/ws?page=<id>: the desk's page. Calls to the apps and the state go out, answers and events come in. */
+/** GET /api/universe/ws?page=<id>&tab=<id>[&take=1]: the desk's page (tab, take: universebridge.ts attach). Calls to the apps and the state go out, answers and events come in. */
 export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, who: Who): boolean {
   const u = new URL(req.url ?? '/', 'http://local');
   if (u.pathname !== '/api/universe/ws') return false;
@@ -940,10 +940,13 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer,
   if (no) return ws.refuse(socket, no.status, no.message), true;
   const page = u.searchParams.get('page') ?? '';
   if (!/^[\w-]{8,64}$/.test(page)) return ws.refuse(socket, 400, 'which page?'), true;
+  const tab = u.searchParams.get('tab') ?? '';
   const c = ws.accept(req, socket, head, { maxText: 256 * 1024, maxBinary: 1024 });
   if (!c) return true;
+  const had = bridge.page;
+  if (!bridge.attach(c, page, { tab: /^[\w-]{8,64}$/.test(tab) ? tab : '', take: u.searchParams.get('take') === '1' })) return true;
   conns.add(c);
-  if (page !== bridge.page) (view = noView()), (selection = null);
+  if (page !== had) (view = noView()), (selection = null);
   const keep = setInterval(() => c.ping(), 25_000);
   keep.unref();
   c.on('close', () => {
@@ -952,7 +955,6 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer,
     bridge.detach(c);
   });
   c.on('text', (t: string) => (/^\{"type":"ping"/.test(t) ? c.send('{"type":"pong"}') : bridge.message(c, t)));
-  bridge.attach(c, page);
   c.send(JSON.stringify({ type: 'state', ...state() }));
   return true;
 }

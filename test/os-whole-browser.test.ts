@@ -160,6 +160,41 @@ describe('The OS view, all parts together', () => {
     });
   }
 
+  test('a phone that wakes up leaves the desk to the window that has it; only "Use it here" moves it', { timeout: 60_000 }, async () => {
+    await fresh();
+    const phone = await open(PHONE);
+    let asleep = false;
+    let wake = () => {};
+    await phone.routeWebSocket('**/api/universe/ws**', (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((m) => void (asleep || ws.send(m)));
+      server.onClose((code, reason) => void (asleep || ws.close({ code, reason })));
+      ws.onMessage((m) => void (asleep || server.send(m)));
+      wake = () => ((asleep = false), void ws.close({ code: 1001, reason: 'woke up' }));
+    });
+    const gone = (p: Page) => p.locator('#gone').isVisible();
+    await phone.reload(); // the same tab: it keeps the desk
+    await phone.waitForSelector('.d-ico[data-id="files"]');
+    await until(() => d.universe._test.bridge.open, 'the phone is connected');
+    assert.equal(await gone(phone), false);
+    asleep = true;
+    const laptop = await open(WIDE);
+    await laptop.waitForTimeout(400);
+    assert.deepEqual([await gone(phone), await gone(laptop)], [false, false], 'the phone has not heard of it');
+    wake();
+    await until(() => gone(phone), 'the phone says where the OS view is');
+    await phone.reload(); // as a browser does with a tab it had put away
+    await until(() => gone(phone), 'and says it again');
+    await laptop.waitForTimeout(1500);
+    assert.equal(await gone(laptop), false, 'nobody pressed anything: the laptop keeps it');
+    await phone.click('#gone-here');
+    await until(() => gone(laptop), 'a press moves it');
+    await phone.waitForSelector('.d-ico[data-id="files"]');
+    assert.equal(await gone(phone), false);
+    await phone.context().close();
+    await laptop.context().close();
+  });
+
   test('Stop: what was finished stays, nothing half done; the person can’t type into the three apps', async () => {
     await fresh();
     const p = await open(WIDE);
