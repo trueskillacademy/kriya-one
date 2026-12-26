@@ -87,6 +87,9 @@ apps, is there to try (Experimental).
   Kriya changes the file, you see it at once, and it is saved by itself. **First copy** brings back the file as it was.
 - **Files, Whiteboard, AI Workforce and Settings** are apps, and so is every installed tool with a page. In Files you can link a
   folder of your computer. **Look only** means that Kriya is told not to change anything there; it is not a lock.
+- **Add New App**: right-click the desktop (**+** at the top on a phone), choose a Kriya desktop app or a web app others can
+  open, say what it should do, and pick a name and an icon. A worker builds it while the icon fills up; then it opens from
+  your desktop. Programs that install on your computer are not offered yet.
 - **Known limits**: the files have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
   other Indian scripts for now. Keep a copy of important files.
 

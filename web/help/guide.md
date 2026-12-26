@@ -906,6 +906,9 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
 - **Whiteboard:** what Kriya made, one tab each, with older versions. **Point** lets you click on a page and say what to
   change.
 - **AI Workforce:** every worker on the left. Click one to see its task and its last steps. **Stop** asks first.
+- **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
+  **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
+  The icon fills up while Kriya works; click it to see the work or to stop. When it is ready, it opens from its icon.
 - **Settings** is an app too. Its page **OS view** has Kriya's window, the way to talk and the wallpaper.
 
 ### Open Kriya from other devices
