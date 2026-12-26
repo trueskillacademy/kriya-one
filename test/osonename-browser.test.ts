@@ -9,7 +9,11 @@ import { kriyaOne } from './universe-one.ts';
 
 describe('An app’s name is there once', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
-  before(async () => void (k = await kriyaOne({ on: true, testApps: false, tools: 'web-browser,music-player' })));
+  before(async () => {
+    k = await kriyaOne({ on: true, testApps: false, tools: 'web-browser,music-player' });
+    // Only its page is looked at: its live view would start a real browser.
+    await k.ctx.route('**/tools/web-browser/app/api/**', (r) => r.abort());
+  });
   after(async () => void (await k?.close()));
   /** How often it can be seen, outside Kriya's own window and the bar of apps. */
   const seen = (p: Page, name: string) => p.evaluate((n) => {
@@ -34,8 +38,10 @@ describe('An app’s name is there once', () => {
         assert.equal(await seen(p, name!), 1, name);
         assert.match((await p.locator('#s-front').textContent())!, new RegExp(name!), 'told to who cannot see it');
       }
-      const tool = p.frames().find((f) => f.url().includes('/tools/web-browser/app/'))!;
       await p.locator('#dock [data-id="tool:web-browser"]').evaluate((b: HTMLElement) => b.click());
+      let tool = p.frames().find((f) => f.url().includes('/tools/web-browser/app/'));
+      for (let i = 0; i < 100 && !tool; i++, await p.waitForTimeout(50)) tool = p.frames().find((f) => f.url().includes('/tools/web-browser/app/'));
+      assert.ok(tool, 'the tool’s page is there');
       await tool.locator('#url').waitFor();
       assert.equal(await tool.locator('.brand, .mark').filter({ visible: true }).count(), 0);
       const bar = (await tool.locator('header.bar').evaluate((e) => [e.getBoundingClientRect().height, e.scrollWidth - e.clientWidth])) as number[];
