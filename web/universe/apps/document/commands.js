@@ -99,10 +99,15 @@ function spliceText(p, from, to, put, style = {}) {
       out.push(r);
       continue;
     }
-    last = r;
     const a = pos;
     const b = pos + r.text.length;
     pos = b;
+    if (!r.text.length) {
+      // An empty run holds a footnote mark, a picture or a field: it stays unless it is inside what is replaced.
+      if (a <= from || a >= to) out.push(r);
+      continue;
+    }
+    last = r;
     if (a < from) out.push({ ...r, text: r.text.slice(0, Math.min(r.text.length, from - a)) });
     if (!placed && from >= a && from < b) {
       if (put) out.push({ ...fmtOf(r), ...style, text: put });
@@ -111,7 +116,8 @@ function spliceText(p, from, to, put, style = {}) {
     if (b > to && b > from) out.push({ ...r, text: r.text.slice(Math.max(0, to - a)) });
   }
   if (!placed && put) out.push({ ...(last ? fmtOf(last) : {}), ...style, text: put });
-  p.runs = out.filter((r) => typeof r.text !== 'string' || r.text.length || r.break);
+  const kept = new Set(p.runs ?? []);
+  p.runs = out.filter((r) => typeof r.text !== 'string' || r.text.length || r.break || (kept.has(r) && !r.text));
 }
 
 /** Puts `fmt` on text[from..to) of a paragraph, splitting runs where needed. */
@@ -220,7 +226,14 @@ export async function runCommands(blocks, commands, ctx) {
         const [i] = blocksAt(blocks, c.at, ctx);
         const p = para(blocks, i, 'use "cell" for a table');
         if (plain(c.text).includes('\n')) fail('"text" is one paragraph: for more, use "insert" with "paragraphs"');
-        spliceText(p, 0, textOf(p).length, plain(c.text));
+        // Only the part that differs is replaced: the look, links and footnote marks of the rest stay.
+        const was = textOf(p);
+        const now = plain(c.text);
+        let a = 0;
+        while (a < was.length && a < now.length && was[a] === now[a]) a++;
+        let z = 0;
+        while (z < was.length - a && z < now.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+        if (was !== now) spliceText(p, a, was.length - z, now.slice(a, now.length - z));
         marks.add(p.kid);
         checks.push(`${p.kid}: ${plain(c.text).slice(0, 60)}`);
         break;
