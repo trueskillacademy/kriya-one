@@ -105,7 +105,7 @@ Events (`host.emit`). They never interrupt a worker; they come with its next ans
 
 The desk draws around the app: the top line (app, file name, Undo), the orange frame while Kriya works, the dock. The app draws no title bar.
 
-**Its window.** `web/universe/winrect.js` alone decides where a window stands: at the app's size, centred in the area that Kriya's fixed window and the dock leave; smaller when the area is smaller; or over the whole area. The title bar's button changes between the two, and the choice is kept per app by the server (`fill` in `.one/osdesk.json`). On a phone an app is always the whole screen. So an app must look right at its own size and when it fills a large screen: follow the frame's width (`@media` in a frame does), and in a panel use container queries, never `@media` on the width, which is the whole screen's there.
+**Its window.** `web/universe/winrect.js` alone decides where a window stands: at the app's size, centred in the area that Kriya's fixed window and the dock leave; smaller when the area is smaller; or over the whole area. Where Kriya's small window would lie on it, it stands beside her window, up to a fifth narrower; with too little room for that it keeps to the top, so that its title bar stays free. The title bar's button changes between the two, and the choice is kept per app by the server (`fill` in `.one/osdesk.json`). On a phone an app is always the whole screen. So an app must look right at its own size and when it fills a large screen: follow the frame's width (`@media` in a frame does), and in a panel use container queries, never `@media` on the width, which is the whole screen's there.
 
 ## 6. Files
 
