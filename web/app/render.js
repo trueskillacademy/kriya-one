@@ -59,7 +59,7 @@ function flush() {
   if (d.has('workers')) painters.fleet?.();
   // NAT-WSTRIP1: the worker strip above the composer follows worker updates and selection/view changes.
   if (d.has('workers') || d.has('workerStrip') || d.has('canvas') || d.has('tabs')) painters.workerStrip?.();
-  if (d.has('chat')) painters.chat();
+  if (d.has('chat')) painters.chat?.();
   if (S.loaded) booted();
   catchingUp = false;
   if (laterToast) toast(...laterToast);

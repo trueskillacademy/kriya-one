@@ -22,20 +22,21 @@ import { voiceWarnChip } from '/ui/voicechip.js';
 import { onUnheard } from '/ui/voicefocus.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { pendingMap } from '/ui/app/approvals.js';
-import { focusItem, frame, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
+import { takeCanvas } from '/ui/app/canvasnews.js';
+import { focusItem, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
 import { chatToBottomNext, upsertMessage } from '/ui/app/chat.js';
 import { tryPrompt } from '/ui/app/composer.js';
 import { turnStarted } from '/ui/app/cues.js';
 import { $input, $messages, h, toast } from '/ui/app/dom.js';
 import { companionSetting } from '/ui/app/companion.js';
 import { universeSetting } from '/ui/app/universe.js';
-import { canvasNews, reveal } from '/ui/app/layout.js';
+import { reveal } from '/ui/app/layout.js';
 import { renderMaster, setOneChips } from '/ui/app/master-status.js';
 import { speakEarly } from '/ui/app/read-aloud.js';
-import { booted, invalidate, settle, toastLater } from '/ui/app/render.js';
+import { booted, invalidate, settle } from '/ui/app/render.js';
 import { $voiceOpts } from '/ui/app/settings-menu.js';
 import { loadModels } from '/ui/app/models.js';
-import { focusedItem, reviewOn, S } from '/ui/app/state.js';
+import { focusedItem, S } from '/ui/app/state.js';
 import { talkClick } from '/ui/app/talk.js';
 import { refreshPublishApps } from '/ui/app/publish.js';
 import { renderTools } from '/ui/app/tools.js';
@@ -145,33 +146,9 @@ function connect() {
         invalidate('master');
         break;
       }
-      case 'canvas': {
-        const prevFocus = S.canvas.focus;
-        const prev = new Map(S.canvas.items.map((i) => [i.id, i]));
-        const known = new Set(prev.keys());
-        const pendingId = (i) => (i?.approval?.status === 'pending' ? i.approval.id : null);
-        if (S.loaded && e.items.some((i) => !prev.has(i.id) || i.versions.length > prev.get(i.id).versions.length || (pendingId(i) && pendingId(i) !== pendingId(prev.get(i.id))))) canvasNews();
-        const wasReview = reviewOn();
-        S.canvas = { items: e.items, focus: e.focus, review: e.review ?? null };
-        if (reviewOn() !== wasReview) {
-          invalidate('review');
-          if (e.review?.by === 'agent') toastLater(reviewOn() ? 'Review mode on · Esc to leave' : 'Review mode off', 2500);
-        } else if (reviewOn()) {
-          // The item under review got a new version (it shows by itself), or another item is now in focus. A burst
-          // shows only the last of these, with the render.
-          const it = e.items.find((i) => i.id === e.focus);
-          const was = prev.get(e.focus);
-          if (it && e.focus !== prevFocus) toastLater(it.title, 1800);
-          else if (it && was && it.versions.length > was.versions.length) toastLater(`${it.title} · v${it.versions.at(-1).n}${it.versions.at(-1).note ? ` · ${it.versions.at(-1).note}` : ''}`, 2500);
-        }
-        // Something new (or newly focused) by the assistant: show it.
-        if (e.focus !== prevFocus || e.items.some((i) => !known.has(i.id))) S.view = null;
-        // Approval cards in the chat link to items (their key includes the item, so only those redraw).
-        invalidate(S.view ? 'tabs' : 'canvas', 'chat');
-        void refreshPublishApps();
-        if (frame) frame.el.contentWindow?.postMessage({ upa: 'item', itemId: frame.itemId }, '*');
+      case 'canvas':
+        takeCanvas(e);
         break;
-      }
       case 'approval':
         // Decided, cancelled or new (item 96): the bar, the dot and the voice approvals follow at once.
         applyApproval(S.approvals, e.approval);

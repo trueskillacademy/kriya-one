@@ -4,7 +4,7 @@
 [data-phone] #kriya { display: none !important; }
 [data-phone] .desk { --tabs: calc(68px + env(safe-area-inset-bottom)); --dock: 0px; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
 [data-phone] :is(button, .wg, .d-ico) { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
-[data-phone] .icon-btn { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
+[data-phone] .icon-btn:where(:not(.wbx *)) { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
 
 /* the top line: name, open apps, the menu. An app has its own */
 [data-phone] .strip { grid-row: 1; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 14px; font-size: 15px; }

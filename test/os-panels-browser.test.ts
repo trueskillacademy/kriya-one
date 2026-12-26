@@ -259,48 +259,38 @@ describe('OS view panels', () => {
     await m.close();
   });
 
-  test('Whiteboard: canvas items as tabs, versions under each, Point & say on the newest; the phone: list, board, back', async () => {
+  test('Whiteboard: canvas items as tabs, Point & say, the arrow keys; the phone has the same', async () => {
     const html = (t: string) => `<!doctype html><title>${t}</title><h1 id="h" style="margin:40px">${t}</h1>`;
     const a = await k.agent('canvas_show', { title: 'Lamp plan', html: html('Plan one') });
     assert.ok(!a.error, JSON.stringify(a));
     await k.agent('canvas_show', { title: 'Mood', html: html('Mood one') });
     await k.agent('canvas_show', { item_id: a.item_id, title: 'Lamp plan', html: html('Plan two'), note: 'bigger lamp' });
     const p = await panel('whiteboard', { tab: 'Lamp plan' });
-    await p.locator('.tab[aria-selected="true"]', { hasText: 'Lamp plan' }).waitFor();
-    assert.equal(await p.locator('.tabbar:not(.versions) .tab').count(), 2);
-    const page = p.locator('.tab-body > iframe:not([hidden])').last().contentFrame(); // the newest frame (the one before goes once it loaded)
+    await p.locator('#item-tabs .active', { hasText: 'Lamp plan' }).waitFor();
+    assert.equal(await p.locator('#item-tabs > button').count(), 2);
+    const front = '.canvas-body > iframe.frame:not([hidden])';
+    const page = p.locator(front).last().contentFrame(); // the newest frame (the one before goes once it loaded)
     await page.locator('#h', { hasText: 'Plan two' }).waitFor();
-    assert.match((await p.locator('.tab-body > iframe').first().getAttribute('sandbox'))!, /allow-scripts/);
-    assert.match((await p.locator('.tab-body > iframe:not([hidden])').getAttribute('src'))!, /\/_c\/[\w-]{32}\/canvas\//);
-    assert.deepEqual(await p.locator('.ver').allTextContents(), ['Version 2, newest', 'Version 1']);
-    // Point & say on the newest version: pin something on the page.
-    const point = p.locator('.ps-toggle');
-    assert.equal(await point.isDisabled(), false);
+    assert.match((await p.locator(front).last().getAttribute('sandbox'))!, /allow-scripts/);
+    assert.match((await p.locator(front).last().getAttribute('src'))!, /\/_c\/[\w-]{32}\/canvas\//);
+    const point = p.locator('.item-bar .ps-toggle');
     await point.click();
     await until(async () => (await point.getAttribute('aria-pressed')) === 'true', 'point mode on');
-    const box = (await p.locator('.tab-body > iframe:not([hidden])').boundingBox())!;
+    const box = (await p.locator(front).last().boundingBox())!;
     await p.mouse.click(box.x + 120, box.y + 60);
     await p.locator('.ps-pin').first().waitFor();
     await shot(p, 'whiteboard-point');
     await point.click();
-    // An older version is only for this window, and nobody points at it.
-    await p.locator('.ver', { hasText: 'Version 1' }).click();
-    await page.locator('#h', { hasText: 'Plan one' }).waitFor();
-    assert.equal(await point.isDisabled(), true);
-    // Keyboard: arrows go through the tabs.
-    await p.locator('.tab[aria-selected="true"]').focus();
+    await p.locator('#item-tabs .active').focus();
     await p.keyboard.press('ArrowRight');
-    await p.locator('.tab[aria-selected="true"]', { hasText: 'Mood' }).waitFor();
+    await p.locator('#item-tabs .active', { hasText: 'Mood' }).waitFor();
     await page.locator('#h', { hasText: 'Mood one' }).waitFor();
     await shot(p, 'whiteboard');
     await p.close();
     const m = await panel('whiteboard', { phone: true });
-    await m.locator('.osp-list .osp-row', { hasText: 'Mood' }).waitFor();
-    await shot(m, 'whiteboard-phone-list');
-    await m.locator('.osp-list .osp-row', { hasText: 'Lamp plan' }).click();
-    await m.frameLocator('.tab-body > iframe:not([hidden])').locator('#h', { hasText: 'Plan two' }).waitFor();
-    await m.locator('.osp-back', { hasText: 'All boards' }).click();
-    await m.locator('.osp-list .osp-row', { hasText: 'Mood' }).waitFor();
+    await m.locator('#item-tabs > button', { hasText: 'Lamp plan' }).click();
+    await m.locator(front).last().contentFrame().locator('#h', { hasText: 'Plan two' }).waitFor();
+    await shot(m, 'whiteboard-phone');
     await m.close();
   });
 

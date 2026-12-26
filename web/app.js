@@ -65,6 +65,7 @@ import '/ui/app/composer.js';
 import { wireUpdates } from '/ui/app/updates.js';
 import '/ui/app/talk.js';
 import { watchIdle } from '/ui/app/idle.js';
+import '/ui/app/canvashere.js';
 import '/ui/app/canvas.js';
 import '/ui/app/terminal.js';
 import '/ui/app/devterm.js';

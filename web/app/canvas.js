@@ -11,19 +11,16 @@ import { syncPhoneKeys } from '/ui/phonekeys.js';
 import { attachReview, detachReview, pointButton } from '/ui/review.js';
 import { api } from '/ui/app/api.js';
 import { tapDecide } from '/ui/app/approvals.js';
-import { fitInput } from '/ui/app/composer.js';
-import { sent } from '/ui/app/cues.js';
-import { $body, $input, h, toast } from '/ui/app/dom.js';
+import { place } from '/ui/app/canvasplace.js';
+import { h, toast } from '/ui/app/dom.js';
 import { FRAME_ALLOW, viewable } from '/ui/app/framed.js';
-import { markActive, watchFrame } from '/ui/app/idle.js';
-import { reveal } from '/ui/app/layout.js';
 import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, reviewOn, S, workersTitle } from '/ui/app/state.js';
-import { renderBlob } from '/ui/app/status-dot.js';
 
 // ---------------- canvas ----------------
 
 const $tabs = document.getElementById('item-tabs');
+const $body = document.getElementById('canvas-body');
 export let frame = null; // { itemId, el, url }: the page on screen (others read it; only this module sets it)
 let viewTimer = null;
 /** A view's poll (the workers' screen, the terminal): stopped at the next canvas render. */
@@ -108,7 +105,7 @@ export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).filter
   ...v,
   active: S.view === v.id,
   ...(v.id === 'workers' ? { badge: activeWorkers(), badgeTitle: workersTitle(), tag: activeHostWorkers() ? `${activeHostWorkers()} host` : null } : { badge: 0 }),
-  run: () => (setView(v.id), reveal('canvas')),
+  run: () => (setView(v.id), place.reveal('canvas')),
 })).concat(S.mode === 'one' ? [{ id: 'one-settings', icon: 'settings', label: 'Kriya One settings', active: false, badge: 0, run: () => (location.href = '/setup') }] : []);
 const $viewChip = document.getElementById('view-chip');
 
@@ -164,7 +161,7 @@ function patchTab(el, fresh) {
 export function renderCanvas() {
   if (reviewOn()) S.view = null;
   renderTabs();
-  renderBlob();
+  place.dot();
   clearInterval(viewTimer);
   viewTimer = null;
   if (viewShown !== S.view) {
@@ -178,7 +175,7 @@ export function renderCanvas() {
   if (!item) {
     frame = null;
     detachReview();
-    return $body.replaceChildren(reviewOn() ? reviewUi.empty() : emptyCanvas());
+    return $body.replaceChildren(reviewOn() ? reviewUi.empty() : place.empty?.() ?? emptyCanvas());
   }
   renderItem(item);
 }
@@ -196,7 +193,7 @@ const STARTERS = [
 const FLOW = [['mic', 'You ask once', 'by voice or text'], ['bot', 'Agents team up', 'Claude Code · Antigravity · Codex'], ['layers', 'Results land here', 'in tabs, side by side']];
 
 function emptyCanvas() {
-  const ask = (t) => (($input.value = t), fitInput(), reveal('chat'), $input.focus());
+  const ask = (t) => place.compose(t);
   // The brand's mark (light and dark surfaces) above the desk.
   const b = S.brand ?? {};
   const mark = b.logo?.mark ?? b.logo?.markDark;
@@ -230,12 +227,15 @@ function renderItem(item) {
     dropLeaving();
     if (frame?.el && $body.contains(frame.el)) frame.el.remove();
     frame = { itemId: item.id, el: frameBlockedCard(item, url, blocked), url: key };
+  } else if (place.frames?.get(item.id)?.url === key && $body.contains(place.frames.get(item.id).el)) {
+    dropLeaving();
+    frame = place.frames.get(item.id); // it stayed loaded behind the others
   } else if (!frame || frame.itemId !== item.id || frame.url !== key || !$body.contains(frame.el)) {
     const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW, ...(item.kind === 'tool' && item.tool === 'vscode' ? { 'data-kriya-keys': 'capture' } : {}) });
     loadFrame(el, url);
     el.addEventListener('load', () => greet(el));
-    watchFrame(el);
-    if (frame && $body.contains(frame.el) && frame.el.offsetHeight) coverWhileLoading(frame.el, el);
+    place.watchFrame(el);
+    if (frame && $body.contains(frame.el) && frame.el.offsetHeight && (!place.frames || frame.itemId === item.id)) coverWhileLoading(frame.el, el);
     else {
       // Nothing to cover with: the canvas background until the page is there, not a blank frame first.
       dropLeaving();
@@ -246,6 +246,11 @@ function renderItem(item) {
     }
     frame = { itemId: item.id, el, url: key };
   }
+  if (place.frames) {
+    place.frames.set(item.id, frame);
+    for (const f of place.frames.values()) f.el.hidden = f !== frame;
+  }
+  const behind = (el) => !!place.frames && [...place.frames.values()].some((f) => f.el === el);
   // (data-item / data-approval: a kept node's handlers are bound to its item and approval, so a bar is only kept for the same ones.)
   const bar = review ? reviewUi.ctl(item) : h('div', { class: 'item-bar', 'data-item': item.id },
     h('span', { class: 'kind' }, item.kind),
@@ -306,7 +311,7 @@ function renderItem(item) {
     if (focused) now.focus({ preventScroll: true });
   }
   // Nor is a node that is drawn again as it is (review mode's approval bar) taken out: that would lose a click under way.
-  for (const c of [...$body.children]) if (c !== leaving && !keep.includes(c)) c.remove();
+  for (const c of [...$body.children]) if (c !== leaving && !keep.includes(c) && !behind(c)) c.remove();
   if (!$body.contains(frame.el)) $body.append(frame.el);
   const frameIdx = keep.indexOf(frame.el);
   for (let i = frameIdx - 1; i >= 0; i--) {
@@ -364,13 +369,15 @@ function dropLeaving() {
 onCanvasOrigin((at) => {
   if (frame && /\/_c\//.test(frame.el.getAttribute('src') ?? '') && !frame.el.src.startsWith(at)) {
     frame = null;
+    place.frames?.clear();
     renderCanvas();
   }
 });
 
 // Forward state changes to the page showing that item (the bridge listens for these).
 export function postToFrame(msg) {
-  if (frame && frame.itemId === msg.itemId) frame.el.contentWindow?.postMessage(msg, '*');
+  const f = frame?.itemId === msg.itemId ? frame : place.frames?.get(msg.itemId);
+  f?.el.contentWindow?.postMessage(msg, '*');
 }
 
 // UPA.decide from the canvas page on screen (web/bridge.js): the page can't decide by itself (server/panelauth.ts).
@@ -403,7 +410,7 @@ function confirmDecision(item, a, decision, comment) {
       if (!trusted(e) || yes.disabled) return;
       yes.disabled = true;
       try {
-        const r = await sent(api(`/api/approvals/${a.id}`, { decision, comment: comment || null }));
+        const r = await place.sent(api(`/api/approvals/${a.id}`, { decision, comment: comment || null }));
         done({ approval: { id: r.id, status: r.status, comment: r.comment ?? null } });
       } catch (err) {
         done({ error: err.message });
@@ -420,7 +427,7 @@ function confirmDecision(item, a, decision, comment) {
         h('div', { class: 'small muted' }, 'Only you decide it: confirm here, in the panel.'),
         h('div', { class: 'row' }, no, yes)));
     confirming = el;
-    document.body.append(el);
+    place.popups.append(el);
     setTimeout(() => (yes.disabled = false), CONFIRM_ARM_MS);
   });
 }
@@ -435,7 +442,7 @@ export function step(d) {
 }
 
 // A canvas page in its own origin tells the panel about input itself (web/bridge.js).
-window.addEventListener('message', (e) => e.data?.upa === 'activity' && frame && e.source === frame.el.contentWindow && markActive());
+window.addEventListener('message', (e) => e.data?.upa === 'activity' && frame && e.source === frame.el.contentWindow && place.active());
 
 // ---------------- splitter ----------------
 
@@ -444,7 +451,7 @@ try {
   const w = localStorage.getItem('upa.chatW');
   if (w) document.documentElement.style.setProperty('--chat-w', w);
 } catch {}
-splitter.addEventListener('pointerdown', (e) => {
+splitter?.addEventListener('pointerdown', (e) => {
   splitter.classList.add('drag');
   splitter.setPointerCapture(e.pointerId);
   // The iframe would swallow pointer events while dragging.

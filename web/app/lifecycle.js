@@ -4,6 +4,7 @@
 import { icon } from '/ui/icons.js';
 import { api } from '/ui/app/api.js';
 import { focusItem, hasVersions, registerItemLifecycle, registerTabsUpdate } from '/ui/app/canvas.js';
+import { place } from '/ui/app/canvasplace.js';
 import { h, toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
 
@@ -108,7 +109,7 @@ function openLifecyclePopover(anchor, itemId) {
     group,
     hintEl,
   );
-  document.body.append(el);
+  place.popups.append(el);
   positionPopup(el, anchor, 'start');
   anchor.setAttribute('aria-expanded', 'true');
 
@@ -210,7 +211,7 @@ async function closeAllTemporary() {
   closingTemp = true;
   renderDrawerBody();
   try {
-    const r = await api('/api/canvas/close-temporary', {});
+    const r = await api('/api/canvas/close-temporary', place.part ? { ids: S.canvas.items.map((i) => i.id) } : {});
     const n = r?.count ?? tempCount;
     toast(n ? `Closed ${n} temporary tab${n === 1 ? '' : 's'} · files kept` : 'No temporary tabs to close', 2600);
     if (activeFilter === 'temporary') activeFilter = 'all';
@@ -331,6 +332,7 @@ function renderDrawerBody() {
     h('div', { class: 'cd-list' }, rows),
     foot,
   );
+  place.listed(drawer);
 }
 
 function openDrawer() {
@@ -338,7 +340,7 @@ function openDrawer() {
   if (drawer) return closeDrawer(true);
   drawer = h('div', { id: 'canvas-drawer', class: 'cd-drawer', role: 'dialog', 'aria-label': 'Open canvases' });
   renderDrawerBody();
-  document.body.append(drawer);
+  place.popups.append(drawer);
   const r = $btn.getBoundingClientRect();
   drawer.style.top = `${Math.round(r.bottom + 4)}px`;
   drawer.style.right = `${Math.round(Math.max(8, innerWidth - r.right))}px`;
@@ -364,6 +366,7 @@ function syncDrawer() {
   if (drawer) renderDrawerBody();
 }
 registerTabsUpdate(syncDrawer);
+place.shut = () => (closePopover(false), closeDrawer(false));
 
 if ($btn) {
   $btn.addEventListener('click', (e) => {

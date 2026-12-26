@@ -11,7 +11,7 @@ export type UpaEvent =
   | { type: 'chat.reset'; messages: ChatMessage[] }
   | { type: 'master'; status: SessionView }
   | { type: 'activity'; who: string; text: string; tool?: string }
-  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown }
+  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown; opened?: string }
   | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui' }
   | { type: 'approval'; approval: unknown }
   | { type: 'workers'; workers: unknown[] }

@@ -53,6 +53,7 @@ export function createFeed(desk) {
     else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
     else if (e.type === 'clicker') tell('clicker', e);
+    else if (e.type === 'canvas' && e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
   }
   // The same stream and the same name for this tab as Classic's panel: a clicker's presses find the page in front.
   es = new EventSource(`/api/events?tab=${ORIGIN}`);

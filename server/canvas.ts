@@ -67,9 +67,10 @@ export function canvasView() {
   return { items: store.state.canvas.items.filter((i) => !i.closed).map(itemView), focus: store.state.canvas.focus, review: reviewModeView() };
 }
 
-export function publishCanvas() {
+/** opened: the assistant just brought this item to the front (the OS view shows a tool in its own window then). */
+export function publishCanvas(opened?: string) {
   const v = canvasView();
-  bus.publish({ type: 'canvas', items: v.items, focus: v.focus, review: v.review });
+  bus.publish({ type: 'canvas', items: v.items, focus: v.focus, review: v.review, ...(opened ? { opened } : {}) });
 }
 
 export function getItem(id: string): CanvasItem {
@@ -474,6 +475,7 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
   if (!tool) throw new CanvasError(`no tool "${a.tool}" (see list_tools)`);
   if (!tool.app) throw new CanvasError(`tool "${a.tool}" has no app`);
   const ts = now();
+  const before = { focus: store.state.canvas.focus, open: store.state.canvas.items.some((i) => i.id === a.item_id && !i.closed) };
   const existing = a.item_id ? getItem(a.item_id) : null;
   const autoLc = () => classifyCanvasLifecycle({ kind: 'tool', tool: tool.slug, title: a.title ?? existing?.title ?? tool.name });
   const item = store.update((s) => {
@@ -523,7 +525,7 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
     if (a.focus !== false) s.canvas.focus = item.id;
     return item;
   });
-  publishCanvas();
+  publishCanvas(a.focus !== false && !(before.focus === item.id && before.open) ? item.id : undefined);
   bus.publish({ type: 'canvas.state', itemId: item.id, state: item.state, from: 'agent' });
   const lc = resolveItemLifecycle(item);
   return { item_id: item.id, version: item.current, url: itemUrl(item), lifecycle: lc.lifecycle, lifecycle_source: lc.lifecycleSource };
@@ -562,12 +564,12 @@ export function setLifecycle(id: string, lifecycle: CanvasLifecycle) {
   return itemView(item);
 }
 
-/** CV2: non-destructively close every open temporary canvas tab (never deletes files or stored versions). */
-export function closeTemporaryItems(): { closed: string[]; count: number } {
+/** CV2: non-destructively close every open temporary canvas tab (never deletes files or stored versions). only: of these. */
+export function closeTemporaryItems(only: string[] | null = null): { closed: string[]; count: number } {
   const closed: string[] = [];
   store.update((s) => {
     for (const item of s.canvas.items) {
-      if (item.closed) continue;
+      if (item.closed || (only && !only.includes(item.id))) continue;
       if (resolveItemLifecycle(item).lifecycle !== 'temporary') continue;
       item.closed = true;
       closed.push(item.id);

@@ -946,7 +946,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p === '/api/canvas/close-temporary') {
     if (method !== 'POST') throw new HttpError(405, 'POST');
     if (entered || !panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
-    return json(res, 200, { ok: true, ...canvas.closeTemporaryItems() });
+    const ids = (await readJson(req).catch(() => null))?.ids; // the OS view's Whiteboard: only what it shows
+    return json(res, 200, { ok: true, ...canvas.closeTemporaryItems(Array.isArray(ids) ? ids.map(String) : null) });
   }
 
   // CV2: user sets a canvas item's lifecycle (temporary | permanent | undecided); sticky over future updates.

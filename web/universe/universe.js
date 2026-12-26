@@ -230,6 +230,7 @@ function message(text, label, act) {
 }
 async function panel(w) {
   w.body.addEventListener('os-title', (e) => {
+    w.quiet = e.target.dataset?.titles === 'own'; // the app itself shows what is open: here only its name
     w.file = String(e.detail ?? '').slice(0, 200);
     drawDock();
     tellView();
@@ -697,6 +698,10 @@ async function openAt(id, path, tab, { stay = false, last = false } = {}) {
     return false;
   }
 }
+/** Kriya brought an item of its canvas to the front: a tool's app has a window of its own here (panels/whiteboard.js leaves it out). */
+desk.putInFront = (item) => {
+  if (item?.kind === 'tool') void openAt('tool', undefined, item.tool, { stay: true });
+};
 /** Everything off the screen, and back to the same places. Nothing is closed. */
 function showDesktop(on = front !== null) {
   if (on) {
@@ -825,7 +830,7 @@ function drawDock() {
   $('area').classList.toggle('around', around());
   guard();
   phone.draw();
-  const title = (w) => (w.file && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
+  const title = (w) => (w.file && !w.quiet && w.file !== w.app.name ? `${w.app.name}: ${w.file}` : w.app.name);
   for (const w of wins.values()) text(w.el.querySelector('.win-name'), title(w));
   text($('s-front'), front ? title(wins.get(front)) : 'Desktop');
   $('s-front').classList.toggle('named', !!front); // the window itself has the name: here only for who can't see it

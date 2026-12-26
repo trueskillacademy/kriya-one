@@ -5,8 +5,10 @@ import { dialog, openMenu } from '/ui/kit/kit.js';
 import { icon } from '/ui/icons.js';
 import { api } from '/ui/app/api.js';
 import { itemMenuExtras, registerItemMenu, registerView, setView } from '/ui/app/canvas.js';
-import { $body, h, toast, toastAction } from '/ui/app/dom.js';
+import { h, toast, toastAction } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
+
+const $body = document.getElementById('canvas-body');
 
 const size = (b) => (b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(2)} GB`);
 const count = (n) => `${n} file${n === 1 ? '' : 's'}`;

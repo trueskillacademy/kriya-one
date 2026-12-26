@@ -5,8 +5,8 @@
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .sp { flex: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.icon-btn { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--ts-radius-sm); background: none; }
-.icon-btn:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.icon-btn:where(:not(.wbx *)) { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--ts-radius-sm); background: none; }
+.icon-btn:where(:not(.wbx *)):hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-full); background: var(--ts-surface); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .btn:hover { background: var(--ts-surface-sunken); }
 :root { color-scheme: light dark; --dock: 88px; --mark: light-dark(#E8930C, #F5A524);
@@ -233,64 +233,8 @@
 .ask-leave p { margin: 8px 0 16px; }
 .ask-leave::backdrop { background: rgb(6 13 40 / .45); }
 
-/* the tabs of Whiteboard. They fill the whole area: Kriya's window and the bar of apps float on top. Its place at the
-   start is under the two rows of controls; what scrolls can be scrolled clear of the bar of apps. */
-.tabbed { display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; background: var(--ts-surface); }
-.tabbar { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 8px; border-bottom: 1px solid var(--ts-border); }
-.tabs { display: flex; flex: 1; gap: 2px; min-width: 0; margin: 0; padding: 4px 2px 0; overflow-x: auto; scrollbar-width: none; align-self: end; }
-/* more tabs that way: an arrow, and the row fades out towards it */
-.tabs.more-l { mask-image: linear-gradient(90deg, transparent, #000 40px); }
-.tabs.more-r { mask-image: linear-gradient(270deg, transparent, #000 40px); }
-.tabs.more-l.more-r { mask-image: linear-gradient(90deg, transparent, #000 40px calc(100% - 40px), transparent); }
-.tabbar .turn { display: grid; flex: none; place-items: center; width: 28px; height: 30px; padding: 0; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); }
-.tabbar .turn:disabled { cursor: default; border-color: transparent; background: none; }
-.tabbar .turn:disabled .icon { opacity: .35; }
-.tabbar .turn:not(:disabled):hover { background: var(--ts-surface-sunken); }
-.tabbar .turn .icon { width: 16px; height: 16px; }
-.tabbar :is(.tab, .ver) { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; max-width: 220px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: none; font-size: 13px; }
-.tabbar :is(.tab, .ver):hover { background: var(--ts-surface-sunken); }
-.tabbar :is(.tab, .ver)[aria-selected="true"] { border-color: var(--ts-border-strong); background: var(--ts-primary-tint); font-weight: 600; }
-.tabbar :is(.tab, .ver):focus-visible { outline-offset: -3px; }
-:is(.tab, .ver) span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ts-text); }
-.tab .dot.on { border-color: var(--mark); background: var(--mark); }
-.tabbar .find { flex: none; width: 170px; min-height: 30px; padding: 0 10px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); color: inherit; font: inherit; font-size: 13px; }
-.tabbar .find::placeholder { color: var(--ts-text); opacity: 1; }
-.tabbar .many-n { flex: none; font-size: 13px; }
-.tab-body { grid-row: 4; position: relative; min-height: 0; overflow: hidden; }
-/* a page's last lines: at its end the wheel moves the page itself up, clear of the bar of apps */
-.tab-body.pages { overflow-y: auto; scrollbar-width: none; }
-.tab-body.pages:has(> iframe)::after { content: ""; position: absolute; top: 100%; width: 1px; height: var(--dock); }
-.tab-body > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
-.tab-body > iframe.off { visibility: hidden; }
-.tabbed[hidden] { display: none !important; }
-.tab-body > :is(.none, .site-card) { padding: 24px; font-size: 15px; }
-
-/* the versions of the chosen canvas page: a row of its own under the tabs, one step in */
-.tabbar[hidden], .tabbar.versions .find, .tabbar.versions .many-n { display: none; }
-.tabbar.versions { min-height: 40px; padding: 0 8px 0 20px; background: var(--ts-surface-sunken); }
-.versions .row-name { flex: none; font-size: 13px; }
-.tabbar.versions .tabs { align-self: center; gap: 6px; padding: 4px 2px; }
-.tabbar.versions .ver { min-height: 28px; padding: 0 12px; border: 1px solid var(--ts-border-strong); border-radius: 99px; background: var(--ts-surface); max-width: 280px; }
-.tabbar.versions .ver[aria-selected="true"] { border-color: transparent; background: var(--ts-primary); color: var(--ts-text-on-brand); font-weight: 600; }
-
-/* the line under them: a question */
-.item-line { display: none; align-items: center; gap: 10px; min-height: 40px; padding: 4px 12px; border-bottom: 1px solid var(--ts-border); font-size: 13px; }
-.with-line .item-line { display: flex; }
-.empty-tabs :is(.item-line, .tabbar) { display: none; }
-.item-line .q { font-weight: 600; }
-.desk .item-line .btn { min-height: 30px; padding: 0 12px; border: 1px solid var(--ts-border-strong); border-radius: 99px; background: var(--ts-surface); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.desk .item-line .btn:hover { background: var(--ts-surface-sunken); }
-.desk .item-line .btn.go { border-color: transparent; background: var(--ts-primary); color: var(--ts-text-on-brand); }
-.tab-x { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -6px; border-radius: 5px; overflow: visible !important; }
-.tab-x:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
-.tab-x .icon { width: 13px; height: 13px; }
-.tabbar :is(.tab, .ver) { cursor: pointer; user-select: none; }
-.tab-body > [hidden] { display: none !important; }
-
 @media (max-width: 1050px) { .strip .exp { display: none; } }
 @media (max-width: 760px) {
   .busy-tag { display: none !important; }
-  .tabbar .find { width: 110px; }
 }
 @media (forced-colors: active) { .dock button.open::after { background: CanvasText; } }
