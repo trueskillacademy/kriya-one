@@ -72,7 +72,14 @@
     if (r) r.sum = text === null || text.length > 4e6 ? null : sumOf(text);
   }
   function answered(url, r) {
-    if (r.ok && !r.bodyUsed && TEXT.test(r.headers.get('content-type') ?? '')) r.clone().text().then((t) => note(url, t), () => {});
+    if (!r.ok || r.bodyUsed || dataListeners.length || follows || !TEXT.test(r.headers.get('content-type') ?? '')) return;
+    // A second reading of it, given up when it is long or never ends (a stream): then it counts as different each time.
+    const body = r.clone().body?.pipeThrough(new TextDecoderStream()).getReader();
+    void (async () => {
+      let t = '';
+      for (let x; body && !(x = await body.read()).done; ) if ((t += x.value).length > 4e6) return void body.cancel().catch(() => {});
+      if (body) note(url, t);
+    })().catch(() => {});
   }
   const pageId = Math.random().toString(36).slice(2, 14).padEnd(12, '0'); // names this page's own writes (server/livedata.ts)
   const ownServer = (u) => {
@@ -612,7 +619,7 @@
     const out = [];
     await Promise.all(list.map(async (url) => {
       try {
-        const r = await nativeFetch(url, { cache: 'no-store' });
+        const r = await nativeFetch(url, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
         if (!r.ok || !TEXT.test(r.headers.get('content-type') ?? '')) return;
         const sum = sumOf(await r.text());
         const had = reads.get(url);
