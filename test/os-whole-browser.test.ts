@@ -123,7 +123,8 @@ describe('The OS view, all parts together', () => {
         assert.match(JSON.stringify(await seen()), c.has, c.app);
         await until(() => !fs.readFileSync(path.join(files, c.file)).equals(was), `${c.file} is saved by itself`);
         if (c.bytes) assert.ok(c.bytes());
-        await p.waitForTimeout(450);
+        // A press counts once the box has stood still for 0.4 s; it is drawn again when Kriya's words have ended.
+        await until(() => kriya(p).locator('.k-below').evaluate((b) => performance.now() - (b as unknown as { changed: number }).changed > 450), 'the box stands still');
         await kriya(p).locator('[data-act="undo"]').click();
         await kriya(p).locator('.k-below', { hasText: /Undone/ }).waitFor();
         assert.doesNotMatch(JSON.stringify(await seen()), c.has, `${c.app}: taken back`);
@@ -133,6 +134,84 @@ describe('The OS view, all parts together', () => {
       await p.context().close();
     });
   }
+
+  // The apps wrote a change 1.2 s after it: a page closed sooner after Undo left the changed file, and the change was back.
+  test('what is done is in the file: a change by Kriya, Undo, First copy and My version, with the page closed at once', { timeout: 90_000 }, async () => {
+    const cases = [
+      { file: 'sales.csv', app: 'sheet', commands: [{ op: 'set', at: 'A4', value: 'East' }], look: 'A1:C5', has: /East/ },
+      { file: 'review.docx', app: 'document', commands: [{ op: 'text', at: 'b1', text: 'Quarterly review' }], look: '', has: /Quarterly review/ },
+      { file: 'talk.pptx', app: 'presentation', commands: [{ op: 'textbox', at: 's1', text: 'Hello shops', x: 60, y: 60, w: 400, h: 60 }], look: 's1', has: /Hello shops/ },
+    ];
+    await fresh();
+    const wrong: string[] = [];
+    // The page is gone right after `last`; then the file is opened again: is the change in it?
+    const after = async (c: (typeof cases)[number], what: string, want: boolean, last: (p: Page) => Promise<unknown>) => {
+      const p = await open(WIDE);
+      await fromFiles(p, 'Made in the OS view', c.file, c.app);
+      await last(p);
+      await p.context().close();
+      const q = await open(WIDE);
+      await fromFiles(q, 'Made in the OS view', c.file, c.app);
+      const there = c.has.test(JSON.stringify(await d.kriya.verb('app_look', { app: c.app, what: c.look })));
+      if (there !== want) wrong.push(`${c.app}, ${what}: the change is ${there ? 'still' : 'not'} in the file`);
+      await q.context().close();
+    };
+    const change = async (c: (typeof cases)[number], p: Page) => {
+      let ended = false; // the page before this one has left its own Undo on the screen
+      d.play(async (t, verb) => {
+        const said = await one(c.app, 'Changing it', c.commands)(t, verb);
+        ended = true;
+        return said;
+      });
+      await tell(p, `Change ${c.file}`);
+      await until(() => ended, 'Kriya changed it');
+      await kriya(p).locator('[data-act="undo"]').waitFor();
+    };
+    for (const c of cases) {
+      await after(c, 'after Undo', false, async (p) => {
+        await change(c, p);
+        await p.waitForTimeout(1600); // the change itself is saved
+        await kriya(p).locator('[data-act="undo"]').click();
+        await kriya(p).locator('.k-below', { hasText: /Undone/ }).waitFor();
+      });
+      await after(c, 'after a change by Kriya', true, (p) => change(c, p));
+      const bar = (p: Page) => p.frameLocator(`#win-${c.app} iframe`);
+      await after(c, 'after First copy', false, async (p) => {
+        await bar(p).locator('button', { hasText: 'First copy' }).click();
+        await bar(p).getByText('This is the first copy', { exact: false }).waitFor();
+      });
+      await after(c, 'after My version', true, async (p) => {
+        await change(c, p);
+        await bar(p).locator('button', { hasText: 'First copy' }).click();
+        await bar(p).getByText('This is the first copy', { exact: false }).waitFor();
+        await bar(p).locator('button', { hasText: 'My version' }).click();
+        await bar(p).getByText('Your version is back').waitFor();
+      });
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  test('a change that could not be written is not told as saved: Kriya hears it, and the other program’s file stays', async () => {
+    await fresh();
+    const p = await open(WIDE);
+    await fromFiles(p, 'Made in the OS view', 'sales.csv', 'sheet');
+    let got: any;
+    d.play(async (_t, verb) => {
+      const o = await verb('app_open', { app: 'sheet' });
+      fs.writeFileSync(path.join(files, 'sales.csv'), 'theirs,1\r\n');
+      got = await verb('app_do', { app: 'sheet', rev: o.rev, label: 'East', commands: [{ op: 'set', at: 'A4', value: 'East' }] });
+      return 'Done.';
+    });
+    await tell(p, 'Add East');
+    await until(() => got, 'Kriya’s step is answered');
+    assert.match(got.not_saved, /Sheets: Not saved: another program changed this file/);
+    assert.equal(fs.readFileSync(path.join(files, 'sales.csv'), 'utf8'), 'theirs,1\r\n');
+    await p.context().close();
+    // The server's no is meant here; anything else is left for the last test.
+    const no = (x: string) => /\b409\b.*\/api\/universe\/files\/write\?app=sheet/.test(x);
+    assert.ok(bad.some(no));
+    bad.splice(0, bad.length, ...bad.filter((x) => !no(x)));
+  });
 
   test('Stop: what was finished stays, nothing half done; the person can’t type into the three apps', async () => {
     await fresh();

@@ -148,6 +148,7 @@ export async function mount(el, host) {
     bar.firstBtn.hidden = !file?.first && !mine;
     bar.firstBtn.textContent = mine ? 'My version' : 'First copy';
     bar.firstBtn.title = mine ? 'Go back to the version you had before' : 'Go back to the file as it was before the first change here';
+    bar.firstBtn.setAttribute('aria-label', bar.firstBtn.title);
   };
 
   async function write() {
@@ -306,7 +307,10 @@ export async function mount(el, host) {
     redo: (id) => steps.redo(id),
     stop: async () => steps.stop(),
     async save() {
-      await write();
+      await write().catch((e) => {
+        bar.say(e.message, true); // the person sees it here, and whoever asked is told
+        throw e;
+      });
       return { saved: dirty === clean };
     },
     exportPdf,

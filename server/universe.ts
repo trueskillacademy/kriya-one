@@ -452,6 +452,16 @@ async function openApp(app: string, file?: string) {
   return bridge.call(app, 'open', what);
 }
 
+/**
+ * What was changed in these apps is written to its file before anything says that it is done: the page may be closed the
+ * moment after (an app by itself writes a little later). Returns what could not be written, in the app's own words.
+ */
+async function written(ids: string[]): Promise<string> {
+  const no: string[] = [];
+  for (const id of new Set(ids)) if (appOf(id)?.opens?.length) await bridge.call(id, 'save').catch((e) => no.push(`${nameOf(id)}: ${(e as Error).message}`));
+  return no.join(' ');
+}
+
 const news = (app: string) => {
   const s = [...(since.get(app) ?? [])];
   since.delete(app);
@@ -519,23 +529,25 @@ export async function appCall(method: AppCall, a: any, workerId: string | null):
       }
       if (!(await question)) return refusal(e !== epoch ? stopped() : new UniverseError(403, 'needs_yes', 'Not done: the person did not say yes.'));
       if (e !== epoch) throw stopped();
-      return done(j, app, label, await approvedDo(app, args, o.ask));
+      return await done(j, app, label, await approvedDo(app, args, o.ask));
     }
-    return done(j, app, label, o);
+    return await done(j, app, label, o);
   } catch (err) {
     if (err instanceof UniverseError) return refusal(err);
     throw err;
   }
 }
-function done(j: Job, app: App, label: string, o: any) {
+async function done(j: Job, app: App, label: string, o: any) {
   if (o.stopped) return refusal(stopped());
+  let unsaved = '';
   if (o.conflict) return { error: 'Nothing was changed: the person changed the same spot.', code: 'conflict', from_the_file: { conflict: o.conflict }, rev: o.rev };
   if (o.stepId) {
     j.steps.push({ app: app.id, inst: view.inst[app.id] ?? '', id: o.stepId, label });
     j.first ??= Date.now() - j.at;
     changed();
+    unsaved = await written([app.id]);
   }
-  return { rev: o.rev, ...(o.ids ? { ids: o.ids } : {}), ...(o.check ? { from_the_file: { check: o.check } } : {}), ...news(app.id) };
+  return { rev: o.rev, ...(unsaved ? { not_saved: unsaved } : {}), ...(o.ids ? { ids: o.ids } : {}), ...(o.check ? { from_the_file: { check: o.check } } : {}), ...news(app.id) };
 }
 
 export function appShow(a: { app: string; tab?: string }, workerId: string | null) {
@@ -614,7 +626,7 @@ async function answered(j: Job, app: App, args: { label: string }, k: Question, 
   if (!yes) return void (note = { icon: 'circle-help', title: `Not done: ${k.title || k.action}` }), changed();
   let r: any;
   try {
-    r = done(j, app, args.label, await approvedDo(app, args, k));
+    r = await done(j, app, args.label, await approvedDo(app, args, k));
   } catch (err) {
     r = { error: (err as Error).message };
   }
@@ -732,13 +744,14 @@ export const undo = () =>
     }
     jobs = jobs.filter((x) => x !== j);
     const where = [...new Set(j.steps.map((s) => s.app))].filter((a) => did.has(a) && !lost.has(a));
+    const unsaved = await written(where);
     if (where.length) undone.push(j);
     if (job === j) j.state = 'undone';
     const gone = lost.size ? `${list([...lost])} was closed or loaded again since, so its part could not be taken back.` : '';
     const still = kept.size ? `Some of the work in ${list([...kept])} is still there: another file was opened, or the first copy brought back, since.` : '';
     note = {
       icon: 'rotate-ccw', title: where.length ? `Undone: ${j.name}` : 'This can’t be undone any more',
-      sub: [left ? `I left ${left === 1 ? '1 thing' : `${left} things`}, as you changed ${left === 1 ? 'it' : 'them'}.` : where.length ? `Taken back in ${list(where)}. What you typed yourself is still there.` : '', gone, still].filter(Boolean).join(' '),
+      sub: [left ? `I left ${left === 1 ? '1 thing' : `${left} things`}, as you changed ${left === 1 ? 'it' : 'them'}.` : where.length ? `Taken back in ${list(where)}. What you typed yourself is still there.` : '', unsaved, gone, still].filter(Boolean).join(' '),
     };
     for (const a of where) since.set(a, new Set([...(since.get(a) ?? []), `took back “${j.name}”`]));
     changed();
@@ -752,6 +765,7 @@ export const redo = () =>
     if (!canRedo(j)) return { redone: false };
     let left = 0;
     for (const s of j!.steps) left += await bridge.call(s.app, 'redo', s.id).then((r) => r.left + (r.done ? 0 : 1), () => 1);
+    await written(j!.steps.map((s) => s.app));
     undone = undone.filter((x) => x !== j);
     jobs.push(j!);
     if (job === j) j!.state = 'done';
@@ -773,6 +787,7 @@ async function small(said: string, m: { app: string; label: string; commands: Re
   if (o.ask || o.conflict || o.stopped) return { done: false, title: 'That did not work.' };
   const ms = Date.now() - t0;
   if (o.stepId) {
+    await written([m.app]);
     const j = newJob(said, 'typed', newId('u'), { name: m.label.toLowerCase(), state: 'done', title: m.label, steps: [{ app: m.app, inst: view.inst[m.app] ?? '', id: o.stepId, label: m.label }], at: t0, first: ms, total: ms });
     jobs = [...jobs, j].slice(-20);
     undone = [];

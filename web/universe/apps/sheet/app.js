@@ -237,7 +237,10 @@ export async function mount(el, host) {
     stop: async () => (doc ? doc.stop() : { rolledBack: false }),
     async save() {
       view.commitTyping();
-      await write();
+      await write().catch((e) => {
+        view.say(e.message, true); // the person sees it here, and whoever asked is told
+        throw e;
+      });
       return { saved: dirty === clean };
     },
     exportPdf,
