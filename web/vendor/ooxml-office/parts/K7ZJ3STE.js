@@ -1,0 +1,1 @@
+function n(t){let e;return async(a,r)=>{if(!e)try{e=await t()}catch(l){r?.(l);return}a(e)}}var o=n(()=>import("./AWLSXGY5.js"));async function c(t){let e="svg[data-word-art-envelope]",a=[...t.matches(e)?[t]:[],...t.querySelectorAll(e)];a.length&&await o(({bendWordArtSvg:r})=>{for(let l of a)r(l)})}export{n as a,c as b};

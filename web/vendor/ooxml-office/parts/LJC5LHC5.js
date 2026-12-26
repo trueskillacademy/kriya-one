@@ -1,0 +1,1 @@
+var a=/[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\uD800-\uDFFF]|_(?=x[\dA-Fa-f]{4}_)/gu,x=/[\0-\x08\x0B-\x1F\uFFFE\uFFFF\uD800-\uDFFF]|_(?=x[\dA-Fa-f]{4}_)/gu,t=F=>"_x"+F.charCodeAt(0).toString(16).toUpperCase().padStart(4,"0")+"_",_=(F,e={})=>F.replace(e.carriageReturn?x:a,t),u=/_x([\da-f]{4})_/gi,d=F=>F.replace(u,(e,r)=>String.fromCharCode(parseInt(r,16)));export{_ as a,d as b};

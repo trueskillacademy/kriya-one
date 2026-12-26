@@ -1,0 +1,40 @@
+/* Document and Presentation. Kriya's tokens (--ts-*) come from the desk's frame, or from the try page. */
+.office-app {
+  --office-mark: #E8930C; --office-bad: #B3261E; --office-ground: #EEF1F5;
+  position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--office-ground); color: var(--ts-text);
+  font: 400 13px/1.4 var(--ts-font-sans);
+}
+:root[data-theme="dark"] .office-app { --office-ground: #15181E; --office-mark: #F5A524; --office-bad: #FF9A90; }
+.office-app [hidden] { display: none !important; }
+.office-bar { display: flex; align-items: center; gap: 2px; flex: none; min-height: 40px; padding: 2px 10px; background: var(--ts-surface); border-bottom: 1px solid var(--ts-border); }
+.office-bar button { min-width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.office-bar button:hover { background: var(--ts-surface-sunken); }
+.office-app :is(button, [tabindex]):focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+.office-bar .office-word { font-weight: 600; white-space: nowrap; }
+.office-zoom { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.office-saved { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; white-space: nowrap; }
+.office-saved.office-bad { font-weight: 600; color: var(--office-bad); }
+.office-page { flex: 1; min-height: 0; position: relative; }
+.office-page docx-editor { display: block; position: absolute; inset: 0; padding-bottom: var(--dock, 0px); }
+/* Presentation: the slides in a column on the left, the chosen one large. */
+.pres-body { flex: 1; min-height: 0; display: flex; }
+.pres-list { flex: none; width: 188px; overflow-y: auto; padding: 10px 10px calc(10px + var(--dock, 0px)); display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--ts-border); background: var(--ts-surface); }
+.pres-list button { position: relative; display: block; padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; overflow: hidden; }
+.pres-list button[aria-current="true"] { border-color: var(--ts-focus); }
+.pres-list button .pres-n { position: absolute; left: 4px; top: 2px; font-size: 11px; color: var(--ts-text-muted, #667); background: var(--ts-surface); border-radius: 4px; padding: 0 4px; }
+.pres-list .pres-thumb { pointer-events: none; transform-origin: 0 0; }
+.pres-main { flex: 1; min-width: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 24px calc(24px + var(--dock, 0px)); }
+.pres-stage { position: relative; flex: none; box-shadow: 0 2px 12px rgb(0 0 0 / .18); background: #fff; transform-origin: 0 0; }
+.pres-stage-box { position: relative; flex: none; }
+.pres-notes { flex: none; max-height: 22%; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--ts-border); background: var(--ts-surface); white-space: pre-wrap; font-size: 13px; }
+.pres-notes:empty { display: none; }
+.office-mark { position: absolute; z-index: 5; pointer-events: none; border: 2px solid var(--office-mark); border-radius: 4px; background: color-mix(in srgb, var(--office-mark) 14%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .office-mark { animation: office-mark-in .25s ease-out; } }
+@keyframes office-mark-in { from { opacity: 0; } }
+.pres-mark { position: absolute; pointer-events: none; border: 2px solid var(--office-mark); border-radius: 4px; background: color-mix(in srgb, var(--office-mark) 14%, transparent); transition: opacity .4s; }
+.pres-sel { position: absolute; pointer-events: none; border: 2px solid var(--ts-focus); border-radius: 3px; }
+@media (max-width: 700px) {
+  .pres-body { flex-direction: column-reverse; }
+  .pres-list { width: auto; height: 96px; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-top: 1px solid var(--ts-border); padding: 8px; }
+  .pres-main { padding: 12px; }
+}

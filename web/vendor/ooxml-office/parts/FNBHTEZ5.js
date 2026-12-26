@@ -1,0 +1,1 @@
+var n=new Date(Date.UTC(1980,0,1)),a={next(){let r=globalThis.crypto;return r?.getRandomValues?r.getRandomValues(new Uint32Array(1))[0]??0:Math.floor(Math.random()*4294967296)}};function o(r,t,e){return t+r.next()%(e-t+1)}export{a,o as b};

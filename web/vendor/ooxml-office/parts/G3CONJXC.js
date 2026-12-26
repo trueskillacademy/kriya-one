@@ -1,0 +1,1 @@
+function u(f,r){let t=f.length;if(t!==r.length)return!1;let e=0;if(t>=64){let n=new DataView(f.buffer,f.byteOffset,t),i=new DataView(r.buffer,r.byteOffset,t);for(;e+4<=t;e+=4)if(n.getUint32(e,!0)!==i.getUint32(e,!0))return!1}for(;e<t;e++)if(f[e]!==r[e])return!1;return!0}export{u as a};

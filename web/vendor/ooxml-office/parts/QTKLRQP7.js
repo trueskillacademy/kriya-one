@@ -1,0 +1,1 @@
+import{d as l}from"./UUALD4KM.js";import{b as n}from"./V23VTC73.js";async function p(o,a){let{paths:r,refs:s}=l(a);if(r.size===0)return a;let m=new Map;return await Promise.all(Array.from(r).map(async e=>{try{let t=await o.getImageData(e);t&&m.set(e,t)}catch{}})),a.map(e=>{let t=n(e.elements,m,s);return t===e.elements?e:{...e,elements:t}})}export{p as a};

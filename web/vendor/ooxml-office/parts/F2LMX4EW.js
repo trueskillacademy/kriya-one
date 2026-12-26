@@ -1,0 +1,1 @@
+var o=524288e3,i=65536,s=class extends Error{code="ZIP_BOMB";uncompressedBytes;limit;entryCount;loadLimit;actual;constructor(r,t){super(r),this.name="ZipBombError",this.uncompressedBytes=t.uncompressedBytes,this.limit=t.limit,this.entryCount=t.entryCount,this.loadLimit=t.loadLimit,this.actual=t.actual}};export{o as a,i as b,s as c};

@@ -1,0 +1,1 @@
+import{o,t as u}from"./PSM5JATG.js";var i="http://www.w3.org/2000/svg";function a(){return o(`<svg xmlns="${i}"/>`).documentElement}function m(e,n){for(let[r,t]of Object.entries(n))e.setAttribute(r,String(t))}function c(e,n,r={}){let t=u(e.ownerDocument,i,n);return m(t,r),e.appendChild(t)}export{a,m as b,c};

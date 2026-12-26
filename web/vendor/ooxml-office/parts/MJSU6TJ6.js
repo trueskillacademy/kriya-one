@@ -1,0 +1,1 @@
+var e=1048576,a=Object.freeze({maxProjectBytes:64*e,maxStreamBytes:4*e,maxTotalBytes:32*e,maxModules:1024,maxReferences:1024,maxRecordBytes:64*1024,maxEntries:8192,maxModuleChars:2*e,maxTotalChars:16*e});export{a};

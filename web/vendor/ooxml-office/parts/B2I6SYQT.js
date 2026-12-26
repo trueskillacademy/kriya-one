@@ -1,0 +1,1 @@
+import{la as i}from"./4LBHXTQ5.js";var m=/^image\/(?:png|jpe?g|gif|bmp|webp)$/u;function t(a){let e=i(a);return e?.base64&&m.test(e.mime)?e.mime:void 0}function p(a){let e=i(a);return e?.base64&&e.mime==="image/svg+xml"?e.mime:void 0}export{t as a,p as b};

@@ -1,0 +1,1 @@
+function e(s){return[s.blocks,...(s.sections??[]).flatMap(t=>[t.headers,t.footers].flatMap(o=>Object.values(o??{}).flatMap(a=>a?[a.blocks]:[]))),...Object.values(s.footnoteSeparators??{}).map(t=>t.blocks),...[...s.footnotes??[],...s.endnotes??[]].map(t=>t.blocks)]}export{e as a};

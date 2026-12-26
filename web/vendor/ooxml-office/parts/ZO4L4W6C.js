@@ -1,0 +1,1 @@
+function h({numberingCatalog:s},d){let t=s?.nums??{},n,r=()=>n||(n=new Set(s?.shared),s?.shared||d.descendants(({attrs:e})=>{e.numId&&n.add(String(e.numId))}),n);return e=>!e||Object.hasOwn(t,String(e))||r().has(String(e))}export{h as a};
