@@ -84,7 +84,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
     const url = new URL(q.url!, 'http://x');
     try {
       if (url.pathname.startsWith('/api/os/newapp/')) return await newapp.route(q, r, url, { owner: true, panel: true }, json, readJson);
-      const f = url.pathname === '/' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.html') : url.pathname === '/desk.js' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.js') : path.join(WEB, path.normalize(url.pathname.replace(/^\/ui\//, '/')));
+      const f = url.pathname === '/' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.html') : url.pathname === '/ui/kit/tokens.css' ? path.join(WEB, '..', 'brands', 'kriya', 'tokens.css') : url.pathname === '/desk.js' ? path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'desk.js') : path.join(WEB, path.normalize(url.pathname.replace(/^\/ui\//, '/')));
       if (!fs.existsSync(f)) return void r.writeHead(404).end();
       r.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'content-security-policy': "script-src 'self'; object-src 'none'; img-src 'self' data: blob:" }).end(fs.readFileSync(f));
     } catch (e) {

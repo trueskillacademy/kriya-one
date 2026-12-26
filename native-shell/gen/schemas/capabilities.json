@@ -1,1 +1,0 @@
-{"shell":{"identifier":"shell","description":"What the app page may call: only the program's own commands","local":true,"windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}}

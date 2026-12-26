@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice notes</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<h1>Voice notes</h1>
+<fieldset>
+<legend>What to record</legend>
+<label><input type="checkbox" id="mic" checked> My voice</label>
+<label><input type="checkbox" id="pc"> The computer’s sound</label>
+</fieldset>
+<button id="rec" type="button">Record</button>
+<meter id="level" min="0" max="1" value="0" aria-label="Loudness"></meter>
+<p id="say" role="status"></p>
+<h2>Recordings</h2>
+<ul id="list"></ul>
+</body>
+</html>

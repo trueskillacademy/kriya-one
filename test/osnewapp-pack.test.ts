@@ -173,3 +173,10 @@ describe('packed', () => {
     assert.deepEqual(fs.readdirSync(path.join(at.mac.programs, 'Voice notes.app')), []);
   });
 });
+
+test('the sample "Voice notes" passes the same checks as every app', () => {
+  const dir = path.join(import.meta.dirname, '..', 'native-shell', 'sample');
+  const app = readAppFile(JSON.parse(fs.readFileSync(path.join(dir, 'native.json'), 'utf8')), { name: 'Voice notes', slug: 'voice-notes' });
+  assert.ok('microphone' in app.permissions || (app.permissions as any).includes?.('microphone'));
+  assert.deepEqual(readWebFiles(path.join(dir, 'web')).map((f) => f.rel).sort(), ['app.js', 'index.html', 'style.css']);
+});
