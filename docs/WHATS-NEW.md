@@ -11,7 +11,7 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
-## 0.5.9 (2026-12-26)
+## 0.5.9 (2026-12-27)
 
 > Try the OS view, Kriya as a desktop (Experimental). The Meeting Coach shows cards you decide, Kriya designs 3D parts, a tiny voice is built in, Update now works on Linux, and Companion is here as a Beta. On Linux with 0.5.8, run the installer command once more to get this version.
 
@@ -38,6 +38,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Add New App (in the OS view)**: right-click the desktop (on a phone press +), choose the kind of app, say what it should do, pick a name and an icon. Kriya builds it, the icon shows how far it is, and the app opens from your desktop. Kriya checks that a new app shows changes by itself before you get it.
 - **Desktop control is now a part of Companion**: if you had it on, it keeps working. If you had switched it off, Companion asks first.
 - **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
+- **Known limits in some older apps (in the OS view and on the canvas)**: a change Kriya makes within about a quarter of a second of your own save shows only with the next change, or when you open the app again. Nothing is lost. Letters you type in the instant such an app refreshes can be lost.
 
 ### Install
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.5.9 (2026-12-26)
+## 0.5.9 (2026-12-27)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
 without a download, **Update now** works on Linux, and Companion arrives as a Beta. The OS view, Kriya as a desktop of
@@ -102,7 +102,9 @@ apps, is there to try (Experimental).
   your desktop. A new app has to show changes by itself while it is open: Kriya checks that before you get it. Programs that
   install on your computer are not offered.
 - **Known limits**: the files have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
-  other Indian scripts for now. Keep a copy of important files.
+  other Indian scripts for now. Keep a copy of important files. In some older apps, a change Kriya makes within about a
+  quarter of a second of your own save shows only with the next change, or when you open the app again; nothing is lost.
+  Letters you type in the instant such an app refreshes can be lost.
 
 ### Updates and install
 
