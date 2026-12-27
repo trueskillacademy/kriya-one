@@ -193,7 +193,7 @@ export function mount(el, desk, opts = {}) {
       seen.observe(pv);
     }
     const about = it.kind === 'folder' ? 'Folder' : it.kind === 'outside' ? 'A link to a place outside this folder' : `${kindWord(it.kind)}, ${sizeText(it.size)}`;
-    const b = make('button', { type: 'button', className: 'f-it', onclick: () => pick(it, dir), ondblclick: () => it.kind !== 'folder' && OPENS[it.kind] && openIn(it, dir) },
+    const b = make('button', { type: 'button', className: 'f-it', onclick: () => ((pressed = { it, dir }), pick(it, dir)) },
       pv, make('b', { textContent: it.name }),
       make('small', { textContent: where ? `in ${[place.name, ...where].join(' › ')}` : S.view === 'list' ? about : it.kind === 'folder' ? 'Folder' : whenText(it.at) }),
       S.view === 'list' && !where ? make('small', { className: 'when', textContent: whenText(it.at) }) : null);
@@ -248,6 +248,16 @@ export function mount(el, desk, opts = {}) {
     closePreview();
     void load();
   }
+  // The first press shows the preview (or the folder) and the files move: the second press of a double-click counts for
+  // the file that got the first one, whatever lies under the pointer by then.
+  let pressed = null;
+  two.el.addEventListener('click', (e) => {
+    if (e.detail < 2) return void (pressed = null); // a new press, or the keyboard
+    if (!pressed) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.detail === 2) openIn(pressed.it, pressed.dir);
+  }, true);
   function pick(it, dir) {
     if (it.kind === 'outside') return;
     if (it.kind === 'folder') return openDir([...dir, it.name]);
