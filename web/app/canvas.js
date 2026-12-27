@@ -2,7 +2,7 @@
 // page that stays while the next one loads, and a canvas page's UPA.decide confirmed in the panel's own sheet.
 // The views and review mode draw into it through registerView / registerReviewUi. Also the splitter on its left edge.
 import { syncBrowserView } from '/ui/browserscroll.js';
-import { greet, loadFrame, onCanvasOrigin, putBack, tellData } from '/ui/canvasframe.js';
+import { greet, loadFrame, onCanvasOrigin, putBack, refocus, tellData } from '/ui/canvasframe.js';
 import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { openTour } from '/ui/kit/tour.js';
@@ -408,7 +408,7 @@ window.addEventListener('message', (e) => {
     f.el.remove();
     f.el = el;
     renderCanvas(); // the bar and Point & say take the new page
-    if (had) el.focus({ preventScroll: true });
+    if (had) el.focus({ preventScroll: true }), refocus(el, e.data.keep);
   });
   f.el.after(el);
 });

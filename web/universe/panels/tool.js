@@ -5,7 +5,7 @@
 // there was one, it takes the item as soon as Kriya makes it or sets something in it (adopt), without being loaded again.
 import { api } from '../../app/api.js';
 import { FRAME_ALLOW } from '../../app/framed.js';
-import { greet, loadFrame, onCanvasOrigin, putBack, rescope, setCanvasConfig, tellData } from '../../canvasframe.js';
+import { greet, loadFrame, onCanvasOrigin, putBack, refocus, rescope, setCanvasConfig, tellData } from '../../canvasframe.js';
 import { watch } from './live.js';
 import { make, styles } from './ui.js';
 
@@ -64,7 +64,7 @@ export function mount(el, desk, opts = {}) {
       el.addEventListener('load', () => greet(el));
       frame = el;
       was.remove();
-      if (had) el.focus({ preventScroll: true });
+      if (had) el.focus({ preventScroll: true }), refocus(el, e.data.keep);
     });
     root.append(el);
   }

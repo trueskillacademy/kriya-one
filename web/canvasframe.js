@@ -161,3 +161,6 @@ export const putBack = (next, keep) => new Promise((ok) => {
   addEventListener('message', on);
   next.addEventListener('load', () => (greet(next), next.contentWindow?.postMessage({ upa: 'keep', keep }, '*')), { once: true });
 });
+
+/** Shown now, and its frame has the keyboard: the cursor goes back into its field (the browser drops it while unseen). */
+export const refocus = (el, keep) => keep.focus && el.contentWindow?.postMessage({ upa: 'refocus', at: keep.focus }, '*');

@@ -692,6 +692,7 @@
     if (!embedded || e.source !== window.parent || !d) return;
     if (d.upa === 'data') dataNews(d);
     else if (d.upa === 'adopt' && /^[\w-]{1,40}$/.test(d.itemId)) void adopt(d.itemId).catch((x) => console.warn('UPA: could not take the item', x));
+    else if (d.upa === 'refocus' && typeof d.at === 'string') document.hasFocus() && [null, document.body].includes(focused()) && document.querySelector(d.at)?.focus({ preventScroll: true }); // not when the person went elsewhere
     else if (d.upa === 'keep' && d.keep) void putBack(d.keep).catch(() => {}).then(() => window.parent.postMessage({ upa: 'kept' }, '*'));
   });
   if (!embedded) {
