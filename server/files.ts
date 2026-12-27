@@ -8,8 +8,22 @@ import { newId, store } from './store.ts';
 
 // Files the UI may read (/files, attachments) and uploads (the panel's /api/upload, a device's /api/voice/upload).
 
+// Where Kriya's own folders really are, when a link leads to them (macOS: /var is /private/var). Looked up once: a folder
+// swapped for a link later on opens nothing. Not for the workers' folders below: they could put a link there themselves.
+const realRoots = new Map<string, string>();
+function realRoot(r: string): string {
+  const abs = path.resolve(r);
+  try {
+    if (!realRoots.has(abs)) realRoots.set(abs, fs.realpathSync(abs));
+  } catch {
+    /* not there (yet) */
+  }
+  return realRoots.get(abs) ?? abs;
+}
+
 function fileRoots() {
-  const roots = [paths.home, paths.repoTools, ...config.fileRoots];
+  const own = [paths.home, paths.repoTools, ...config.fileRoots];
+  const roots = [...own, ...own.map(realRoot)];
   for (const w of store.state.workers) roots.push(w.folder, ...w.extraDirs);
   return roots.map((r) => path.resolve(r));
 }
