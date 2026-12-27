@@ -197,6 +197,7 @@ export function earView(l) {
   if (l.mic === 'silent') return { ear: 'bad', icon: 'mic', title: 'I hear nothing', heard: 'The microphone is on, but no sound comes in.', mute: true };
   if (l.mic === 'opening') return { ear: 'on', icon: 'mic', title: 'Turning the microphone on', heard: 'Speak when it says Listening.', mute: true };
   if (l.mic === 'calibrating') return { ear: 'cal', icon: 'mic', title: 'Calibrating to the room', heard: 'Stay quiet for a moment.', mute: true };
+  if (l.rec) return { ear: 'rec', icon: 'mic', title: 'Recording', heard: l.live ? `“${l.live}”` : 'I send it when you pause.', mute: true };
   if (l.gotIt) return { ear: 'on', icon: 'mic', title: 'Got it', heard: l.heard ? says : 'Writing it down…', mute: true };
   return { ear: 'on', icon: 'mic', title: 'Listening', heard: l.live ? `“${l.live}”` : l.note || says, mute: true };
 }

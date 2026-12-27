@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A stand-in for `claude` in the OS view's tests with a whole Kriya One: an input box like the TUI. A prompt (bracketed
 // paste + Enter) plays one request over the two test apps through the server's real MCP address: Kriya works in them
-// itself (app_open, app_do). FAKE_PACE stretches the pauses. No model, no login.
+// itself (app_open, app_do). FAKE_PACE stretches the pauses. No model, no login. For the chat's own parts: "think N" thinks
+// for N seconds, "steps" makes three steps of its own kind (in the transcript, as Claude Code writes them), Escape ends a turn.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,6 +34,19 @@ function tui() {
     const data = t.match(/^data: (.*)$/m)?.[1] ?? t;
     return JSON.parse(data).result;
   }
+  // The transcript, where Kriya reads the steps (server/session.ts runTurn).
+  const book = path.join(state, `transcript-${sid}.jsonl`); // in the throwaway's own folder: status.json says where
+  const status = () => fs.writeFileSync(path.join(state, 'status.json'), JSON.stringify({ session_id: sid, transcript_path: book, model: { id: 'sonnet', display_name: 'Sonnet' }, cost: { total_cost_usd: 0 }, context_window: { used_percentage: used } }));
+  const note = (type, content) => fs.appendFileSync(book, JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n');
+  let steps = 0;
+  const step = async (name, input, ms, ok = true) => {
+    const id = `tool-${Date.now()}-${++steps}`;
+    note('assistant', [{ type: 'tool_use', id, name, input }]);
+    await sleep(ms);
+    note('user', [{ type: 'tool_result', tool_use_id: id, content: ok ? 'ok' : 'failed', is_error: !ok }]);
+  };
+  let ended = 0; // Escape was pressed: what still runs of that turn says nothing any more
+  let used = 41;
   const call = async (name, input) => {
     const r = await ask('tools/call', { name, arguments: input });
     const t = r?.content?.map((c) => c.text).join('') ?? '';
@@ -57,6 +71,17 @@ function tui() {
       }
       return 'Done.';
     }
+    if (/asked to compact the conversation/.test(prompt)) return (await sleep(600), (used = 6), 'Summary: we talked about steps and a photo.');
+    const think = prompt.match(/\bthink (\d+)/)?.[1];
+    if (think) return await sleep(think * 1000), 'I have thought about it.';
+    if (/\bsteps\b/.test(prompt)) {
+      status();
+      await step('Bash', { description: 'List the photos of the garden', command: 'ls' }, 1500);
+      await step('Read', { file_path: '/shared/Garden plan.md' }, 1500, false);
+      await step('Bash', { description: 'Record the release hold', command: 'date' }, 1500);
+      return 'The plan has **three beds**. I noted the hold.';
+    }
+    if (/Attached files:/.test(prompt)) return `I have your file: ${prompt.match(/Attached files:\s*- (.*)/)[1].split('/').pop()}.`;
     if (!tools.includes('app_do')) return 'Hello.';
     const act = async (app, label, commands, ms = 500) => (await sleep(ms), await call('app_do', { app, rev: 999, label, commands }));
     if (/quarter/i.test(prompt)) {
@@ -104,17 +129,28 @@ function tui() {
         pasting = !pasting;
         continue;
       }
-      if (cr === -1) return;
+      if (cr === -1) {
+        if (!pasting && /\x1b(?!\[)/.test(buf)) {
+          buf = '';
+          ended++;
+          process.stdout.write('\x1b[1A\x1b[2K  ⎿ Interrupted by user\n\n'); // the line that said Thinking goes, as in Claude Code
+          box();
+        }
+        return;
+      }
       prompt += buf.slice(0, cr);
       buf = buf.slice(cr + 1);
       const text = prompt.trim();
       prompt = '';
       if (!text) continue;
       process.stdout.write('✢ Thinking… (1s)\n');
+      const mine = ended;
+      fs.rmSync(book, { force: true }); // each turn's own steps only
       const reply = await turn(text).catch((e) => `error: ${e.message}`);
+      if (mine !== ended) continue;
       process.stdout.write(`● ${reply}\n\n`);
       box();
-      fs.writeFileSync(path.join(state, 'status.json'), JSON.stringify({ session_id: sid, model: { id: 'sonnet', display_name: 'Sonnet' }, cost: { total_cost_usd: 0 }, context_window: { used_percentage: 1 } }));
+      status();
       fs.writeFileSync(path.join(state, 'stop.json'), JSON.stringify({ session_id: sid, last_assistant_message: reply }));
     }
   });

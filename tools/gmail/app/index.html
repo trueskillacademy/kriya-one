@@ -7,6 +7,8 @@
      load the app's scripts (server/panelauth.ts scriptGate) --><meta name="referrer" content="same-origin">
 <title>Gmail</title>
 <link rel="icon" href="data:,">
+<!-- In a window of the OS view its title bar has the name: the page leaves its own out (app.css [data-os]). -->
+<script>if (new URLSearchParams(location.search).has('os')) document.documentElement.dataset.os = '';</script>
 <script src="/_upa/bridge.js"></script>
 <link rel="stylesheet" href="/brand/tokens.css">
 <link rel="stylesheet" href="app.css">

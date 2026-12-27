@@ -4,8 +4,9 @@ import { icon } from '../icons.js';
 import { api, nativeFetch } from './core.js';
 import { announce, track } from './feedback.js';
 import { modeOf, S } from './state.js';
+import { byId } from './place.js';
 
-export const $app = document.getElementById('app');
+export const $app = byId('app');
 
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);

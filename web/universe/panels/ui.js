@@ -41,16 +41,18 @@ export function styles() {
 export const button = (label, onclick, { cls = 'btn', icon: i, attrs } = {}) => make('button', { type: 'button', className: cls, onclick, attrs }, i ? ic(i) : null, label ? make('span', { textContent: label }) : null);
 
 /**
- * The phone's two steps in one panel: the list, then the detail with a way back. On a computer both show side by side.
+ * Two steps in one panel on a phone, and in a window narrower than `narrow` px: the list, then the detail with a way back.
+ * Otherwise both show side by side.
  * → { el, list, detail, back, show('list'|'detail'), at() }
  */
-export function twoPane(desk, { cls, listLabel, backLabel }) {
+export function twoPane(desk, { cls, listLabel, backLabel, narrow = 0 }) {
   const list = make('nav', { className: 'osp-list', attrs: { 'aria-label': listLabel } });
   const back = make('button', { type: 'button', className: 'osp-back', onclick: () => show('list') }, ic('arrow-left'), make('span', { textContent: backLabel }));
   const detail = make('section', { className: 'osp-detail' });
   const el = make('div', { className: `osp osp-two ${cls}` }, list, make('div', { className: 'osp-main' }, back, detail));
   let at = 'list';
-  const phone = () => !!desk.phone;
+  let slim = false;
+  const phone = () => !!desk.phone || slim;
   function show(which, focus = true) {
     at = which;
     el.dataset.pane = which;
@@ -62,7 +64,13 @@ export function twoPane(desk, { cls, listLabel, backLabel }) {
   sync();
   show('list', false);
   const off = desk.on?.('phone', sync);
-  return { el, list, detail, back, show, at: () => at, off: () => off?.() };
+  const size = new ResizeObserver(() => {
+    if (!el.offsetWidth) return; // put away: as it was
+    slim = el.offsetWidth < narrow;
+    sync();
+  });
+  if (narrow) size.observe(el);
+  return { el, list, detail, back, show, at: () => at, off: () => (off?.(), size.disconnect()) };
 }
 
 export const sizeText = (n) => (n < 1024 ? `${n} bytes` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`);
@@ -113,35 +121,56 @@ export function borrow(classes) {
 }
 
 const scopedSheets = new Map();
+let lastSheet = Promise.resolve(); // they count in the order they were asked for, whichever arrives first
+// A selector list's parts: a comma inside (…) or […] is not between two of them.
+const parts = (list) => {
+  const out = [''];
+  let deep = 0;
+  for (const c of list) {
+    if ('(['.includes(c)) deep++;
+    else if (')]'.includes(c)) deep--;
+    if (c === ',' && !deep) out.push('');
+    else out[out.length - 1] += c;
+  }
+  return out;
+};
+/** A page's styles measured by the window it stands in: the width rules ask the container `window`, vw and vh are its own (--w, --h). */
+export const inWindow = (css) => css
+  .replace(/@media\s+(\((?:min|max)-width:[^{]*?)\s*\{/g, '@container window $1 {') // native-copy: allow (CSS's word)
+  .replace(/(?<![\w.#-])(\d*\.?\d+)[dsl]?v([wh])\b/g, (_, n, d) => `calc(${n} * var(--${d}) / 100)`);
 /**
  * A whole stylesheet of another page (Settings' web/one/page.css and settings.css), served as it is, its rules moved
- * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So the
- * cards look as in Settings and nothing of that page reaches the desktop.
+ * under `scope`: `:root`, `html` and `body` become the scope element, everything else is looked for inside it. So that
+ * page looks here as it does by itself, in a window of any width, and nothing of it reaches the desktop.
+ * `text`: the styles themselves, when they are no file.
  */
-export function scopedSheet(url, scope) {
+export function scopedSheet(url, scope, text = null) {
   const key = `${url} ${scope}`;
   if (scopedSheets.has(key)) return scopedSheets.get(key);
-  const p = fetch(url, { cache: 'force-cache' }).then((r) => r.text()).then(async (text) => {
+  const before = lastSheet;
+  const p = Promise.resolve(text ?? fetch(url).then((r) => r.text())).then(async (css) => {
     const sheet = new CSSStyleSheet();
-    await sheet.replace(text.replace(/@import[^;]+;/g, ''));
+    await sheet.replace(inWindow(css.replace(/@import[^;]+;/g, '')));
     const one = (sel) => {
       const s = sel.trim();
       const m = s.match(/^((?::root|html)(?:\[[^\]]*\]|:not\([^)]*\)|:is\([^)]*\))*)(\s+body)?(.*)$/);
-      if (m) return m[3].trim() ? `${m[1]} ${scope} ${m[3].trim()}` : `${m[1]} ${scope}`;
+      if (m) return m[3].trim() ? `${m[1]} ${scope}${m[2] && !/^\s/.test(m[3]) ? '' : ' '}${m[3].trim()}` : `${m[1]} ${scope}`;
       const b = s.match(/^body((?:\[[^\]]*\]|[.:#][\w-]+(?:\([^)]*\))?)*)(.*)$/);
       if (b) return `${scope}${b[1]}${b[2]}`;
       return `${scope} ${s}`;
     };
     const walk = (rules) => {
       for (const r of [...rules]) {
-        if (r instanceof CSSStyleRule) r.selectorText = r.selectorText.split(/,(?![^(]*\))/).map(one).join(', ');
+        if (r instanceof CSSStyleRule) r.selectorText = parts(r.selectorText).map(one).join(', ');
         else if (r.cssRules && !(r instanceof CSSKeyframesRule)) walk(r.cssRules);
       }
     };
     walk(sheet.cssRules);
+    await before;
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     return sheet;
   }).catch(() => null);
   scopedSheets.set(key, p);
+  lastSheet = p;
   return p;
 }

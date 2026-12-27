@@ -241,9 +241,12 @@ export function engineLogo(id) {
  * The two chips for a header. `call(path, init)` is the page's own fetch with its panel token; `cls`: the page's chip
  * classes. Optional `chatModel` ({ master, choices, api, toast }) enables the unified Claude model/effort/chat/phone
  * dropdown directly inside `#one-engine` on the chat page (NAT-UI3), eliminating any duplicate model chip.
+ * For Kriya's window in the OS view (web/universe/kriya/tools.js): `onSettings`: the link to the engine settings calls it
+ * instead of leaving the page; `touchPeek: false`: a first tap opens the menu; `chatModel.effortNow`: a press on an effort
+ * changes it at once, the model and the chat stay.
  * Returns the elements; they keep themselves up to date.
  */
-export function headerChips({ call, cls = 'chip', chatModel = null }) {
+export function headerChips({ call, cls = 'chip', chatModel = null, onSettings = null, touchPeek = true }) {
   const $engine = document.createElement('button');
   $engine.type = 'button';
   $engine.className = `${cls} one-engine`;
@@ -344,6 +347,21 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     }
   };
 
+  /** Below the chip, or above it where there is no room below. */
+  const put = (cap) => {
+    const r = $engine.getBoundingClientRect();
+    const low = innerHeight - r.bottom - 12;
+    const up = low < 240 && r.top - 12 > low;
+    if (up) menu.style.bottom = `${Math.round(innerHeight - r.top + 6)}px`;
+    else menu.style.top = `${Math.round(r.bottom + 6)}px`;
+    menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)))}px`;
+    if (up) menu.style.maxHeight = `${r.top - 12}px`;
+    else if (cap) menu.style.maxHeight = `${Math.max(240, low)}px`;
+  };
+  const toSettings = (a) => {
+    if (onSettings) a.addEventListener('click', (e) => (e.preventDefault(), close(), onSettings()));
+    return a;
+  };
   const close = () => {
     menu?.remove();
     menu = null;
@@ -433,6 +451,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
               e.stopPropagation();
               effort = x;
               sync();
+              if (chatModel.effortNow && x !== m?.effort) void go({ model: m.modelId || m.model, effort: x, mode: 'keep' }, `${m.model} (${x})`);
             },
           },
           x,
@@ -514,6 +533,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
       { href: '/setup#settings/assistant/engines', class: 'one-menu-more', role: 'menuitem' },
       'Switch AI engine, sign-in & settings…',
     );
+    toSettings(more);
 
     menu = el(
       'div',
@@ -536,10 +556,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
       more,
     );
     document.body.append(menu);
-    const r = $engine.getBoundingClientRect();
-    menu.style.top = `${Math.round(r.bottom + 6)}px`;
-    menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)))}px`;
-    menu.style.maxHeight = `${Math.max(240, innerHeight - r.bottom - 12)}px`;
+    put(true);
     $engine.setAttribute('aria-expanded', 'true');
     syncFull();
     addEventListener('pointerdown', outside, true);
@@ -579,13 +596,12 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
     more.href = '/setup#settings/assistant/engines';
     more.className = 'one-menu-more';
     more.textContent = 'Engine settings, effort, sign-in…';
+    toSettings(more);
     const n = document.createElement('p');
     n.className = 'one-menu-note';
     menu.append(head, list, n, more);
     document.body.append(menu);
-    const r = $engine.getBoundingClientRect();
-    menu.style.top = `${Math.round(r.bottom + 6)}px`;
-    menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)))}px`;
+    put(false);
     $engine.setAttribute('aria-expanded', 'true');
     syncFull();
     addEventListener('pointerdown', outside, true);
@@ -634,7 +650,7 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
   $engine.addEventListener('pointerdown', (e) => (touched = e.pointerType === 'touch'));
   $engine.addEventListener('click', () => {
     if (!v) return;
-    if (touched && !menu && !$engine.classList.contains('peek')) return peek(true);
+    if (touchPeek && touched && !menu && !$engine.classList.contains('peek')) return peek(true);
     peek(false);
     open();
   });

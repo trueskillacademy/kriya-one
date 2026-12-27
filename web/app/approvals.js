@@ -2,7 +2,7 @@
 import { trusted } from '/ui/panelauth.js';
 import { collectPending } from '/ui/pendingapprovals.js';
 import { api } from '/ui/app/api.js';
-import { sent } from '/ui/app/cues.js';
+import { place } from '/ui/app/canvasplace.js';
 import { S } from '/ui/app/state.js';
 
 /**
@@ -14,7 +14,7 @@ export function tapDecide(e, id, body) {
     console.warn('approval: ignored a click that did not come from the user');
     return Promise.resolve(null);
   }
-  return sent(api(`/api/approvals/${id}`, body));
+  return place.sent(api(`/api/approvals/${id}`, body));
 }
 
 /**

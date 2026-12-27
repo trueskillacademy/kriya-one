@@ -145,3 +145,7 @@ textarea:focus, .field:focus-within { border-color: var(--primary); }
   .r-subject { font-size: 18px; }
   .btn { padding: 7px 11px; }
 }
+
+/* In a window of the OS view (?os=1) the window has the name. */
+[data-os] .brand > :is(.logo, .logo + span) { display: none; }
+[data-os] .top { padding-block: 6px; }

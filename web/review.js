@@ -461,6 +461,9 @@ function renderBar() {
   if (!R.bar) return;
   if (!R.on) return void R.bar.remove();
   const p = R.pins[R.active];
+  const old = R.bar.querySelector('.ps-input');
+  const caret = p && old === document.activeElement && R.noteFor === p ? [old.selectionStart, old.selectionEnd] : null; // being written in: it goes on after the redraw
+  R.noteFor = p;
   const note = h('input', { class: 'ps-input', type: 'text', placeholder: p ? `Note for pin ${p.n} (or hold Talk and say it)` : 'Click the canvas to drop a pin, drag for a box', 'aria-label': p ? `Note for pin ${p.n}` : 'Note', disabled: !p });
   if (p) note.value = p.note;
   note.addEventListener('input', () => {
@@ -493,6 +496,7 @@ function renderBar() {
   ].filter(Boolean));
   // Below the canvas, like the approval bar.
   if (R.bar.parentElement !== R.body || R.bar.previousElementSibling !== R.frame.el) R.frame.el.after(R.bar);
+  if (caret) note.focus({ preventScroll: true }), note.setSelectionRange(...caret);
 }
 
 function render() {

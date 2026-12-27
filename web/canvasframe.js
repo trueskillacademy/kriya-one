@@ -129,3 +129,35 @@ export function greet(el) {
   const t = tokens.get(el);
   if (t) el.contentWindow?.postMessage({ upa: 'canvas-token', token: t }, '*');
 }
+
+/**
+ * The page in `el` becomes `url` (a tool's page, now with its canvas item) without being loaded again: a new token for
+ * it, then the item's id for its bridge.
+ */
+export async function rescope(el, url, itemId) {
+  const t = newToken();
+  const r = await panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  tokens.set(el, t);
+  greet(el);
+  el.contentWindow?.postMessage({ upa: 'adopt', itemId }, '*');
+}
+
+/** An app's data changed (the `app.data` event), or may have (why: 'again', after a lost connection): its page is told. */
+export const tellData = (el, e = {}) => el?.contentWindow?.postMessage({ upa: 'data', page: e.page ?? null, why: e.why ?? 'changed' }, '*');
+
+/**
+ * A page that can't follow changes asked to be loaded again ({upa:'reload', keep}): `next`, already in the page over or
+ * under it, waits unseen until its own page is there and back where the old one was. → when it can be shown.
+ */
+export const putBack = (next, keep) => new Promise((ok) => {
+  const end = setTimeout(done, 5000);
+  const on = (e) => e.source === next.contentWindow && e.data?.upa === 'kept' && done();
+  function done() {
+    clearTimeout(end);
+    removeEventListener('message', on);
+    ok();
+  }
+  addEventListener('message', on);
+  next.addEventListener('load', () => (greet(next), next.contentWindow?.postMessage({ upa: 'keep', keep }, '*')), { once: true });
+});

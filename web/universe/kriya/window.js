@@ -4,11 +4,18 @@
 // and tells the desk its place with desk.setKriya({ form, width, rect }).
 //   el: a child of the element that fills the whole screen, above the desk and below menus. Its place is this file's.
 import { fileLink, h, md } from '/ui/app/dom.js';
+import { opLabel } from '/ui/app/housekeeping.js';
+import { patchActivity } from '/ui/app/steps.js';
 import { icon } from '/ui/icons.js';
+import { followScroll } from '/ui/kit/live.js';
 import { trusted } from '/ui/panelauth.js';
+import { failedNodes } from '/ui/voicefailed.js';
 import { micTrouble } from '/ui/companion/companionlib.js';
-import { below, crew, examples, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WAYS, WIDE } from './rules.js';
+import { borrowStyles } from './borrow.js';
+import { createComposer } from './composer.js';
+import { below, crew, endHint, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WIDE } from './rules.js';
 import { talkFor } from './talk.js';
+import { createTools } from './tools.js';
 
 const KEY = 'kriya-os-window';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -32,7 +39,9 @@ const bars = () => h('span', { class: 'k-lv' }, h('i'), h('i'), h('i'), h('i'));
 const mark = () => h('img', { class: 'k-mark', src: document.querySelector('link[rel="icon"]')?.href ?? '/favicon.ico', alt: '', draggable: 'false' });
 function style() {
   if (document.getElementById('kriya-css')) return;
-  document.head.append(h('link', { id: 'kriya-css', rel: 'stylesheet', href: '/ui/universe/kriya/kriya.css' }));
+  document.head.append(h('link', { rel: 'stylesheet', href: '/ui/voicefailed.css' }), h('link', { id: 'kriya-css', rel: 'stylesheet', href: '/ui/universe/kriya/kriya.css' }));
+  // In this order, as on Classic's page.
+  void borrowStyles('/ui/style.css', ['.lp-menu', '.vo-menu', '.vo-opt', '.model-menu', '.attachments', '.compose-note', 'dialog.settings', '.set-head', '.set-body']).then(() => borrowStyles('/ui/onechrome.css', ['.one-menu', '.one-engine-full']));
 }
 const text = (el, t) => el.textContent !== t && (el.textContent = t);
 /** Drawn again only when what it shows changed: the focus and a press under way stay. */
@@ -83,7 +92,7 @@ function parts(desk, talk) {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     return b;
   }
-  const orbInside = (v) => (v === 'listening' ? bars() : icon(ORB[v] ?? 'mic'));
+  const orbInside = (v) => (v === 'recording' ? bars() : icon(ORB[v] ?? 'mic'));
 
   // ---- the conversation
   const DO = {
@@ -99,10 +108,18 @@ function parts(desk, talk) {
     talk.paint();
   }
   const log = h('div', { class: 'k-log', tabindex: '-1', role: 'log', 'aria-label': 'Conversation with Kriya' });
+  const logBox = h('div', { class: 'k-follow k-logbox' }, log); // the box of "Jump to latest" (web/kit/live.js), as in Classic
+  const follow = followScroll(log, { pill: true, threshold: 80 });
+  const draft = h('div', { class: 'k-you k-draft', 'aria-hidden': 'true' }); // the words as they are heard
   const drawn = new Map(); // id → { key, el }
   function rowEl(r) {
     if (r.who === 'you') return h('div', { class: 'k-you' }, r.text, (r.files ?? []).map((f) => h('a', { class: 'k-file', href: fileLink(f.path), target: '_blank', rel: 'noopener' }, f.name)));
     if (r.who === 'kriya') return h('div', { class: `k-kri${r.soft ? ' soft' : ''}`, html: md(r.text) });
+    if (r.who === 'steps') {
+      const el = h('div', { class: 'k-steps' }, h('details', {}, h('summary'), h('ol')));
+      patchActivity(el, r);
+      return el;
+    }
     if (r.who === 'ask') {
       const box = h('div', { class: 'k-kri k-q' }, h('b', {}, r.text), r.to.length ? h('p', {}, `To ${r.to.join(', ')}`) : null, r.detail ? h('p', {}, r.detail) : null, r.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)));
       box.changed = performance.now();
@@ -115,16 +132,21 @@ function parts(desk, talk) {
   function drawLog(short) {
     const all = rows(talk.feed.chat, talk.S);
     const list = short ? lastTwo(all) : all;
-    const low = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     const fresh = list.at(-1)?.id !== log.last;
-    const mine = fresh && list.at(-1)?.who === 'you';
+    const mine = fresh && !!list.at(-1)?.here; // said here: one goes along with it. From Classic or another device, one stays where one reads
+    follow.update(() => patchLog(list));
+    log.last = list.at(-1)?.id ?? '';
+    if (mine) follow.toBottom();
+  }
+  function patchLog(list) {
     let at = null;
     const keep = new Set(list.map((r) => r.id));
     for (const [id, d] of drawn) if (!keep.has(id)) d.el.remove(), drawn.delete(id);
     for (const r of list) {
       const key = JSON.stringify(r);
       let d = drawn.get(r.id);
-      if (!d || d.key !== key) {
+      if (d && d.key !== key && r.who === 'steps') patchActivity(d.el, r), (d.key = key); // an open list stays open
+      else if (!d || d.key !== key) {
         const el = rowEl(r);
         if (d) d.el.replaceWith(el);
         else if (log.last) el.classList.add('new');
@@ -134,8 +156,16 @@ function parts(desk, talk) {
       if (next !== d.el) log.insertBefore(d.el, next);
       at = d.el;
     }
-    log.last = list.at(-1)?.id ?? '';
-    if (low || mine) log.scrollTop = log.scrollHeight;
+    // After the messages: what was not sent, and what is being said now.
+    const end = [...failedNodes(), ...(talk.L.draft ? [draft] : [])];
+    text(draft, talk.L.draft);
+    const own = new Set([...end, ...[...drawn.values()].map((d) => d.el)]);
+    for (const el of [...log.children]) if (!own.has(el)) el.remove();
+    for (const el of end) {
+      const next = at ? at.nextSibling : log.firstChild;
+      if (next !== el) log.insertBefore(el, next);
+      at = el;
+    }
   }
   log.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
@@ -149,6 +179,7 @@ function parts(desk, talk) {
     return below(s, desk.front(), seenJob === s?.job?.id);
   }
   function drawBelow(b = belowOf(), small = false) {
+    if (b?.kind === 'work' && !b.acts.length && !(b.next.length && !small)) b = null;
     box.hidden = !b;
     if (!b) return void redraw(box, null, () => []);
     if (box.dataset.kind !== b.kind) box.dataset.kind = b.kind;
@@ -156,7 +187,7 @@ function parts(desk, talk) {
     if (b.kind === 'ask') box.setAttribute('role', 'alert');
     else box.removeAttribute('role');
     redraw(box, [b, small], () => [
-      b.kind === 'work' && small ? null : b.title ? h('b', {}, b.title) : null,
+      b.title ? h('b', {}, b.title) : null,
       b.sub ? h('p', {}, b.sub) : null,
       b.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)),
       b.next.length && !small ? h('ul', { class: 'k-next' }, b.next.map((n) => h('li', {}, h('span', {}, `Next: ${n.text}`), h('button', { type: 'button', class: 'k-ib', 'aria-label': `Take out: ${n.text}`, onclick: () => talk.ask('remove', { id: n.id }) }, icon('x'))))) : null,
@@ -171,66 +202,49 @@ function parts(desk, talk) {
     const at = pointing(f, talk.S);
     redraw(look, [f?.id, looking(f), at, !!go], () => {
       const pic = f && desk.iconHtml ? h('span', { class: 'k-app', html: desk.iconHtml(f.id) }) : icon(f ? 'layout-grid' : 'monitor');
-      const words = h('span', { class: 'k-tx' }, h('span', {}, 'Looking at: ', h('em', {}, looking(f))), at ? h('span', { class: 'k-pt' }, `You point at ${at}`) : null);
+      const words = h('span', { class: 'k-tx' }, h('span', {}, h('span', { class: 'k-pre' }, 'Looking at: '), h('em', {}, looking(f))), at ? h('span', { class: 'k-pt' }, `You point at ${at}`) : null);
       return go ? h('button', { type: 'button', class: 'k-go', onclick: go }, pic, words, icon('chevron-right')) : [pic, words];
     });
   }
 
-  // ---- how to talk, the workers, examples, the line to type in
-  const mode = h('div', { class: 'k-mode', role: 'group', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, label)));
-  const crewEl = h('button', { type: 'button', class: 'k-crew', onclick: () => desk.openApp('workforce') }, h('span', { class: 'k-dot' }), h('span', { class: 'k-tx' }), icon('chevron-right'));
-  const tries = h('div', { class: 'k-try' });
-  function asker() {
-    const input = h('input', { type: 'text', 'aria-label': 'Tell Kriya what to do', placeholder: 'Type to Kriya', autocomplete: 'off', enterkeyhint: 'send', maxlength: '4000' });
-    const form = h('form', { class: 'k-ask' }, input, h('button', { class: 'k-ib', 'aria-label': 'Send' }, icon('send')));
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const said = input.value.trim();
-      if (!said || !trusted(e)) return;
-      input.value = '';
-      void talk.say(said, 'typed').then((ok) => {
-        if (!ok && !input.value) input.value = said; // refused: the words are not lost
-      });
-    };
-    return form;
-  }
-  function drawRest() {
-    for (const b of mode.children) {
-      b.setAttribute('aria-pressed', String(b.dataset.way === L.way));
-      if (b.dataset.way === 'press') text(b, L.phone ? 'Tap, tap' : 'Press, press');
-    }
+  // ---- the workers, in a word
+  const crewEl = h('button', { type: 'button', class: 'k-crew', onclick: () => desk.openApp('workforce') }, icon('bot'), h('b'));
+  function drawCrew() {
     const c = crew(talk.feed.workers, talk.S?.given);
     crewEl.hidden = !c;
-    text(crewEl.children[1], c);
-    const ex = examples(desk.front());
-    redraw(tries, ex, () => [h('b', {}, 'For example'), ...ex.map((t) => h('button', { type: 'button', onclick: (e) => trusted(e) && talk.say(t, 'typed') }, `“${t}”`))]);
+    if (!c) return;
+    crewEl.title = c;
+    crewEl.setAttribute('aria-label', `${c}. Open AI Workforce`);
+    text(crewEl.lastChild, String(talk.feed.workers.filter((w) => ['working', 'starting', 'waiting'].includes(w.status)).length));
   }
-  // ---- the state in words, with Mute or Stop
-  function talker(withOrb) {
-    const o = withOrb ? orb() : null;
+  // ---- one thin line: the state in words, and what Kriya looks at
+  function stateLine() {
     const title = h('b');
     const sub = h('span');
-    const m = h('button', { type: 'button', class: 'k-ib', onclick: (e) => trusted(e) && talk.mute(!L.muted) });
-    const s = h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop');
     const fix = h('div', { class: 'k-acts k-fix' });
-    const el = h('div', { class: 'k-talk' }, o, h('div', { class: 'k-word', role: 'status' }, title, sub), m, s, fix);
+    const again = h('button', { type: 'button', class: 'k-recal', 'data-recalibrate': '', title: 'Measure the room noise again', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), h('span', {}, 'Re-calibrate'));
+    const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), again, crewEl, look, fix);
     return {
-      el, orb: o, stop: s,
+      el,
       draw(v) {
-        text(title, v.title);
-        text(sub, v.sub);
-        sub.title = v.sub;
-        const works = talk.S?.phase === 'working' || (talk.S?.phase === 'asking' && talk.S.job?.state === 'running');
-        s.hidden = !works;
-        m.hidden = works && L.way !== 'hands';
-        const label = L.muted ? 'Unmute' : 'Mute';
-        redraw(m, label, () => icon(L.muted ? 'mic' : 'mic-off'));
-        m.setAttribute('aria-label', label);
-        m.title = label;
-        if (o) drawOrb(o, v.state);
+        const op = talk.feed.master?.op;
+        text(title, op ? opLabel(op) : v.title);
+        // The words being said are in the conversation, as they come.
+        const more = op ? '' : L.live && v.state === 'recording' ? endHint(L) : v.sub;
+        text(sub, more);
+        sub.title = more;
         const t = micTrouble({ ...L, muted: L.muted || L.way !== 'hands' });
+        // Hands-free: the room can be measured again at any time, also while a sentence (or only the noise) is being heard.
+        again.hidden = L.way !== 'hands' || L.muted || !['calibrating', 'listening'].includes(L.mic);
+        again.toggleAttribute('data-busy', v.state === 'calibrating');
+        again.setAttribute('aria-disabled', String(v.state === 'calibrating'));
+        el.toggleAttribute('data-cal', v.state === 'calibrating');
+        // Something that has to be read has the line to itself; how to talk is only said where there is room.
+        el.toggleAttribute('data-note', !!(L.note || t));
+        el.toggleAttribute('data-quiet', v.state === 'ready' && !L.note && L.mic !== 'opening');
         fix.hidden = !t;
         redraw(fix, t?.acts ?? [], () => (t?.acts ?? []).map(([id, l]) => button(id, l, '', id === 'sound' ? () => window.kriyaUniverse?.call('sound-settings') : () => (talk.mute(true), talk.mute(false)), fix)));
+        drawCrew();
       },
     };
   }
@@ -240,7 +254,7 @@ function parts(desk, talk) {
     o.setAttribute('aria-label', label);
     o.title = label;
   }
-  return { log, look, box, mode, crewEl, tries, orb, talker, asker, drawLog, drawBelow, belowOf, drawLook, drawRest, drawOrb, orbInside, showMe, DO, button };
+  return { log, logBox, follow, look, box, orb, stateLine, drawLog, drawBelow, belowOf, drawLook, drawOrb, orbInside, showMe, DO, button };
 }
 
 // ================= on a computer =================
@@ -265,9 +279,12 @@ export function mountKriya(el, desk) {
     } catch {}
   };
 
-  const T = P.talker(true);
+  const T = P.stateLine();
+  const tools = createTools(desk, talk);
+  const orb = P.orb();
+  const C = createComposer(talk, el, { tools: [tools.gear, tools.compact, tools.clear], orb });
   const forms = h('div', { class: 'k-forms', role: 'group', 'aria-label': 'Kriya’s window' }, FORMS.map(([f, label]) => h('button', { type: 'button', 'data-form': f, 'aria-label': label, title: label, onclick: () => (setForm(f), focusForm()) }, drawing(FORM_ICON[f]))));
-  const top = h('div', { class: 'k-top' }, mark(), h('b', {}, 'Kriya'), h('span', { class: 'k-sp' }), forms);
+  const top = h('div', { class: 'k-top' }, mark(), tools.chip, h('span', { class: 'k-sp' }), forms);
   const miniOrb = P.orb();
   miniOrb.append(mark());
   const badge = h('span', { class: 'k-badge', 'aria-hidden': 'true' });
@@ -276,16 +293,14 @@ export function mountKriya(el, desk) {
   const bubLook = h('p', { class: 'k-bub-look' });
   const bubWord = h('b', { class: 'k-bub-word', role: 'status' });
   const bubLog = h('div', { class: 'k-bub-log' });
-  const bubStop = h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop');
   const bubBelow = h('div');
-  bub.append(bubLook, bubWord, bubLog, bubBelow, bubStop, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')), P.asker());
+  bub.append(bubLook, bubWord, bubLog, bubBelow, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')));
   const mini = h('div', { class: 'k-mini' }, miniOrb, badge, grow, bub);
-  const ask = P.asker();
   const below = h('div', { class: 'k-slot' }, P.box);
   el.classList.add('kw');
   el.setAttribute('role', 'region');
   el.setAttribute('aria-label', 'Kriya');
-  el.replaceChildren(top, P.look, T.el, P.mode, P.crewEl, P.log, below, P.tries, ask, mini);
+  el.replaceChildren(top, T.el, P.logBox, below, C.el, mini);
 
   // ---- where it stands
   const area = () => ({ w: el.parentElement.clientWidth, h: el.parentElement.clientHeight });
@@ -321,17 +336,21 @@ export function mountKriya(el, desk) {
   let drag = null;
   function draggable(handle, form) {
     handle.addEventListener('pointerdown', (e) => {
-      if (st.form !== form || e.button || !e.isPrimary || (form === 'float' && e.target.closest('button'))) return;
+      if (st.form !== form || e.button || !e.isPrimary || (form === 'float' && e.target.closest('.k-forms'))) return;
       const o = el.parentElement.getBoundingClientRect();
       const r = el.getBoundingClientRect();
       const from = { x: e.clientX, y: e.clientY, l: r.x - o.x, t: r.y - o.y };
-      handle.setPointerCapture?.(e.pointerId); // at once: a quick pull is over an app's frame before the first move is seen
+      // At once: a quick pull is over an app's frame before the first move is seen. On the model's name a press is a press
+      // until it moves (its menu opens), so there it waits.
+      const onName = form === 'float' && !!e.target.closest('button');
+      if (!onName) handle.setPointerCapture?.(e.pointerId);
       const move = (m) => {
         if (!m.buttons) return end(); // let go where this page did not hear it
         const [dx, dy] = [m.clientX - from.x, m.clientY - from.y];
         if (!drag) {
           if (Math.hypot(dx, dy) < 6) return;
           drag = form;
+          if (onName) handle.setPointerCapture?.(e.pointerId), handle.addEventListener('click', (c) => c.stopPropagation(), { capture: true, once: true });
           miniOrb.drop();
           el.classList.add('drag');
         }
@@ -372,7 +391,7 @@ export function mountKriya(el, desk) {
     keep();
     desk.osPrefs?.keep('form', f);
     draw();
-    P.log.scrollTop = P.log.scrollHeight;
+    P.follow.toBottom();
     const b = el.getBoundingClientRect();
     if (!calm.matches && a.width && b.width) el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${Math.min(3, a.height / b.height)})`, transformOrigin: '0 0', opacity: 0.5 }, { transform: 'none', transformOrigin: '0 0', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }
@@ -406,19 +425,20 @@ export function mountKriya(el, desk) {
     el.toggleAttribute('data-tight', float && !!b);
     T.draw(v);
     P.drawLook();
-    P.drawRest();
+    P.drawOrb(orb, v.state);
+    tools.draw();
+    C.draw();
     P.drawLog(float || st.form === 'mini');
     P.drawBelow(b, st.form !== 'left' && st.form !== 'right');
     // One conversation, one set of buttons: in the icon's box while that is what is open.
     const inBub = st.form === 'mini';
-    if (inBub && P.log.parentElement !== bubLog) bubLog.append(P.log), bubBelow.append(P.box);
-    else if (!inBub && P.log.parentElement !== el) el.insertBefore(P.log, below), below.append(P.box);
+    if (inBub && P.logBox.parentElement !== bubLog) bubLog.append(P.logBox), bubBelow.append(P.box), bubLook.before(tools.chip), bub.append(C.el);
+    else if (!inBub && P.logBox.parentElement !== el) el.insertBefore(P.logBox, below), below.append(P.box), top.children[0].after(tools.chip), below.after(C.el);
     P.drawOrb(miniOrb, v.state, false);
     redraw(badge, v.state, () => P.orbInside(v.state));
     bub.hidden = !(inBub && st.open);
     text(bubLook, `Looking at: ${looking(desk.front())}`);
-    text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.sub].filter(Boolean).join(': '));
-    bubStop.hidden = T.stop.hidden;
+    text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.state === 'recording' ? endHint(L) : v.sub].filter(Boolean).join(': ')); // the words themselves are in the conversation: told once, not at every word
     place();
   }
   const offs = [talk.on(draw), ...['front', 'room', 'theme', 'apps'].map((t) => desk.on(t, draw))];
@@ -432,13 +452,14 @@ export function mountKriya(el, desk) {
     setForm,
     focusInput() {
       if (st.form === 'mini') (st.open = true), draw();
-      (st.form === 'mini' ? bub : el).querySelector(':scope > .k-ask input')?.focus();
+      C.focus();
     },
     /** The desk's: Ctrl+Alt+K handed over by an app's frame (down: true when the key goes down). */
     talkKey: (down) => talk.key({}, down),
     close() {
       offs.forEach((f) => f?.());
       size.disconnect();
+      tools.close();
       el.replaceChildren();
       talk.close();
     },
@@ -452,30 +473,31 @@ export function mountConversation(el, desk) {
   style();
   const talk = talkFor(desk);
   const P = parts(desk, talk);
-  const T = P.talker(false);
+  const T = P.stateLine();
+  const tools = createTools(desk, talk);
+  const C = createComposer(talk, el);
   el.classList.add('kw');
   el.dataset.form = 'phone';
   el.setAttribute('role', 'region');
   el.setAttribute('aria-label', 'Kriya');
-  el.replaceChildren(P.look, T.el, P.mode, P.crewEl, P.log, h('div', { class: 'k-slot' }, P.box), P.tries, P.asker());
+  el.replaceChildren(h('div', { class: 'k-bar' }, tools.chip, h('span', { class: 'k-sp' }), tools.compact, tools.clear, tools.gear), T.el, P.logBox, h('div', { class: 'k-slot' }, P.box), C.el);
   function draw() {
     const v = talk.view();
     el.dataset.voice = v.state;
     T.draw(v);
     P.drawLook(() => (desk.showTab ? desk.showTab('desktop') : desk.front() && desk.openApp(desk.front().id)));
-    P.drawRest();
+    tools.draw();
+    C.draw();
     P.drawLog(false);
     P.drawBelow();
   }
   const offs = [talk.on(draw), ...['front', 'phone', 'theme'].map((t) => desk.on(t, draw))];
-  const low = new ResizeObserver(() => (P.log.scrollTop = P.log.scrollHeight)); // the keyboard came up, or the tab was hidden
-  low.observe(P.log);
   draw();
   return {
-    focusInput: () => el.querySelector('.k-ask input').focus(),
+    focusInput: C.focus,
     close() {
       offs.forEach((f) => f?.());
-      low.disconnect();
+      tools.close();
       el.replaceChildren();
     },
   };
@@ -513,13 +535,17 @@ export function mountTalk(buttonEl, stripEl, desk) {
     const key = b ? `${b.kind}|${b.title}|${s?.job?.id ?? ''}|${s?.phase}` : '';
     const acts = () => (b?.acts.length ? h('div', { class: 'k-acts' }, b.acts.map(([id, label, look]) => P.button(id, label, look, P.DO[id], stripEl))) : null);
     let what = null;
-    if (L.take || L.gotIt || (L.way === 'hands' && L.live)) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
+    if (v.state === 'recording') what = [['t'], () => [h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('b', {}, v.title), h('p', { 'aria-hidden': 'true' })]];
+    else if (L.take || L.gotIt) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (b?.kind === 'ask' || b?.kind === 'cut') what = [['q', b], () => [h('div', { class: 'k-say' }, h('b', {}, b.title), b.sub ? h('p', {}, b.sub) : null, b.warnings.map((w) => h('p', { class: 'warn' }, w)), acts())]];
-    else if (b?.kind === 'work') what = [['w', v.sub, b.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];
+    else if (b?.kind === 'work' || (talk.busy() && !L.note)) what = [['w', v.title, v.sub, b?.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b?.kind === 'work' && b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];
+    else if (v.state === 'calibrating') what = [['c'], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (L.note) what = [['n', L.note], () => [h('p', {}, L.note)]];
     else if ((shown || b?.acts.length) && gone !== key) what = [['a', shown?.id, b], () => [h('div', { class: 'k-say' }, h('p', {}, shown?.text ?? (b.title || 'Done.')), acts()), close(key)]];
     stripEl.hidden = !what;
     redraw(stripEl, what?.[0] ?? null, () => what?.[1]() ?? []);
+    // The words as they come are for the eyes: a screen reader is told once that it records.
+    if (v.state === 'recording') text(stripEl.querySelector('p'), v.sub);
   }
   const offs = [talk.on(draw), offNew, desk.on('front', draw)];
   draw();

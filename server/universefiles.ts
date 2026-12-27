@@ -4,8 +4,10 @@ import type http from 'node:http';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { allowedFile } from './files.ts';
+import { onScreen } from './livedata.ts';
 import { lookOnly } from './osfiles.ts';
 import { store } from './store.ts';
+import { tellPage } from './universe.ts';
 
 // The files of the OS view's apps: read, write, create, and the first copy of each file. The desk calls `route`
 // after it has checked sign-in, the panel's token and the app; `resolve` turns what a worker or the person called a
@@ -169,10 +171,17 @@ async function create(app: string, asked: string, data: Buffer) {
       throw e;
     }
     const real = fs.realpathSync(file);
-    if (endingOf(name) !== 'pdf') grant(app, real);
+    if (endingOf(name) !== 'pdf') grant(app, real), follow(app, real);
     return { path: real, name: path.basename(real), stamp: stampOf(data) };
   }
   throw new FileError(409, 'exists', 'There are too many files with this name.');
+}
+
+/** The open file: when another program changes it, its app hears of it (and loads it again when nothing in it is unsaved). */
+function follow(app: string, real: string) {
+  onScreen(`${app} ${real}`, path.dirname(real), path.basename(real), () => {
+    readWhole(real).then((now) => tellPage({ type: 'file', app, path: real, stamp: stampOf(now) }), () => {}); // gone: said when it is saved
+  });
 }
 
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, url: URL, app: string): Promise<void> {
@@ -192,7 +201,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const real = fileFor(app, q('path'));
       const now = await readWhole(real);
       const kept = fs.existsSync(firstOf(real));
-      if (what === 'read') grant(app, real);
+      if (what === 'read') grant(app, real), follow(app, real);
       else if (!granted.get(app)?.has(real)) throw new FileError(403, 'not_open', 'This file is not open here.');
       return answer({ path: real, name: path.basename(real), stamp: stampOf(now), first: kept, ...(lookOnly(real) ? { lookOnly: true } : {}) }, what === 'first' && kept ? await readWhole(firstOf(real)) : now);
     }

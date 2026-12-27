@@ -887,13 +887,26 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   Then **Switch to OS view** is in Kriya's top bar and the ⋯ menu (**OS view** in the tray). **Switch to Classic** at the top takes you
   back. Kriya remembers the view you used last.
 - **The desktop:** drag icons and widgets where you want them. Right-click it, or press and hold on a phone, to add a
-  widget, change the wallpaper or **Clean up**. **Focus** hides the widgets. **Show desktop** puts your apps away; click it
-  again to go back.
-- **Talk to Kriya:** hold Space, talk, and let go. In a text field Space stays a space; hold Ctrl+Alt+K there. You can also
-  choose hands-free, or press once to start and once to send. The microphone is off when the window says Ready or Muted.
+  widget, change the wallpaper or **Clean up**. **Focus** hides the widgets.
+- **Windows:** move a window by its title bar. Pull any edge or corner to change its size; the round arrow gives it back its own
+  size. The four corners fill the desktop, the line puts the window away, and its icon in the dock brings it back. **Show
+  desktop** in the dock puts all windows away; press it again to bring them back. Press the app's icon in the title bar for
+  a menu you can also use with the keyboard. On a phone, an app always has the whole screen.
+- **Open apps follow Kriya:** ask Kriya to add, change or show something in an app: you see it at once, without opening the app
+  again. While you are typing in it, it waits until you are done. This works in every window and on every device you are
+  signed in on.
+- **Talking and writing to Kriya:** at the top of Kriya's window you see the model; press it to change the model, the effort or
+  the AI engine. Write in the box below: it grows as you type, and Shift+Enter starts a new line. The paper clip adds
+  files; you can also paste or drop them. While Kriya thinks or works, **Stop** is in the message box. The line "3 steps"
+  shows what Kriya did; press it to open it. The percentage beside Compact shows how full the conversation is: **Compact**
+  keeps a summary, **Clear** starts afresh.
+- **Your voice:** the gear holds the voice settings: Hands-free, Hold, or Tap to start and tap to send, and whether replies are
+  read aloud. Green: Kriya is listening. Red: it is recording what you say. Grey with a crossed-out microphone: muted.
+  When hands-free starts, Kriya measures the noise for 1–2 seconds: stay quiet while it says "Calibrating background
+  noise…". If the room gets louder or quieter, press **Re-calibrate**. A recording that cannot be sent stays in the chat
+  with **Resend**.
 - **Kriya's window** stands left or right, floats, or is a small icon. It knows the app in front and what you selected there.
-  **Stop** ends the work at once. **Undo** takes back the whole last request. When Kriya changed something in another
-  app, **Show me** takes you there.
+  **Undo** takes back the whole last request. When Kriya changed something in another app, **Show me** takes you there.
 - **Questions:** you can say yes to sending something. Deleting and paying need a click.
 - **Files:** the folders Kriya may see. Click a file to look at it. Sheets, documents and presentations open in their apps.
   To add a folder, choose **Link a folder**, then **Look only** or **Look and change**. Look only means that Kriya is told
@@ -905,13 +918,14 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
 - **Limits of these files:** they have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
   other Indian scripts for now. A .csv keeps only values: choose **Save a copy** to keep charts and formulas. Keep a copy
   of important files.
-- **Whiteboard:** what Kriya made, one tab each, with older versions. **Point** lets you click on a page and say what to
-  change.
+- **Whiteboard:** what Kriya made, one tab each, as in Classic, with the older versions. **Point** (Point & say) lets you click on a page
+  and say what to change; **Review** collects several such notes. Apps that have a window of their own are not shown here.
 - **AI Workforce:** every worker on the left. Click one to see its task and its last steps. **Stop** asks first.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
-  The icon fills up while Kriya works; click it to see the work or to stop. When it is ready, it opens from its icon.
-- **Settings** is an app too. Its page **OS view** has Kriya's window, the way to talk and the wallpaper.
+  The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
+  is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
+- **Settings** is the same page as in Classic. Its last section, **OS view**, has Kriya's window, the way to talk and the wallpaper.
 
 ### Open Kriya from other devices
 

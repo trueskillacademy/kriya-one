@@ -82,16 +82,25 @@ apps, is there to try (Experimental).
   at the end of setup: Classic or OS view. If you have Kriya already, you stay in Classic; turn it on in **Settings →
   Devices → Machines**. **Switch to OS view** and **Switch to Classic** change it at any time; your work and your
   conversation are the same in both. While it is off, nothing of it loads.
-- **Kriya works in the open app.** Its window stands left or right, floats, or is a small icon. **Stop** ends the work at
-  once; **Undo** takes back the whole last request; **Show me** goes to what changed.
-- **Three ways to talk**: hands-free, hold Space, or press once to start and once to send.
+- **Kriya works in the open app**, and you watch. **Stop** ends the work at once; **Undo** takes back the whole last request;
+  **Show me** goes to what changed.
+- **Your apps stay up to date.** Ask Kriya to add or change something, and the open app shows it at once, in every window and
+  on every device. Kriya can also set a filter or open an entry in it for you. While you type in it, it waits.
+- **Several windows at once.** Move them, pull any edge to change the size, put them away and bring them back. Each app opens
+  at a size that suits it, and Kriya remembers yours.
+- **Kriya's chat** has the model, the effort, **Compact** and **Clear** in its window. Attach files, see the steps, and press
+  **Stop** at any time.
+- **Three ways to talk**: hands-free, hold, or tap to start and tap to send. Green while Kriya listens, red while it records
+  you, grey when muted. Hands-free measures the room's noise first, and a recording that could not be sent can be sent again.
 - **Sheets, Document and Presentation** open .xlsx and .csv, .docx and .pptx files to look at: scroll, zoom, select and copy.
   Kriya changes the file, you see it at once, and it is saved by itself. **First copy** brings back the file as it was.
-- **Files, Whiteboard, AI Workforce and Settings** are apps, and so is every installed tool with a page. In Files you can link a
+- **Files, AI Workforce and every installed tool with a page** are apps too. The **Whiteboard** has everything Classic has: tabs,
+  versions, **Point & say** and **Review**. **Settings** is the full page, with Express and Advanced. In Files you can link a
   folder of your computer. **Look only** means that Kriya is told not to change anything there; it is not a lock.
 - **Add New App**: right-click the desktop (**+** at the top on a phone), choose a Kriya desktop app or a web app others can
   open, say what it should do, and pick a name and an icon. A worker builds it while the icon fills up; then it opens from
-  your desktop. Programs that install on your computer are not offered yet.
+  your desktop. A new app has to show changes by itself while it is open: Kriya checks that before you get it. Programs that
+  install on your computer are not offered.
 - **Known limits**: the files have not been tried in Microsoft Office. A presentation's PDF leaves out Hindi, Kannada and
   other Indian scripts for now. Keep a copy of important files.
 

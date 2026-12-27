@@ -1,7 +1,7 @@
 ---
 name: office-files
-description: "Makes, changes and checks Office files: slides (.pptx), reports and letters (.docx), Excel sheets (.xlsx)."
-when_to_use: "make me a presentation about our sales; turn these notes into slides; write a Word report; a letter as a .docx; make an Excel sheet of these numbers; change the title on slide 3 of this deck; fix the table in this document"
+description: "Make or change Office files (.docx, .pptx, .xlsx), check and open them."
+when_to_use: "a deck, slides, a report, a letter, a spreadsheet or a table to download; make me a presentation about our sales; turn these notes into slides; write a Word report; a letter as a .docx; make an Excel sheet of these numbers; change the title on slide 3 of this deck; fix the table in this document"
 metadata:
   kriya-source: bundled
   kriya-updated: "2026-12-26T00:00:00.000Z"

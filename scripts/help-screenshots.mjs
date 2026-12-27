@@ -280,6 +280,7 @@ const noRing = (page) => page.evaluate(() => document.querySelectorAll('.shot-ri
 
 async function main() {
   seed();
+  if (V059) seedTasks();
   await start();
   const code = log.match(/setup code: ([\w-]+)/)?.[1];
   await post('/api/one/setup/password', { code, password: PASSWORD });
@@ -719,6 +720,19 @@ async function v057() {
   console.log(`0.5.7 screens → ${EXTRA}:\n${shots.map((f) => `  ${f}`).join('\n')}`);
 }
 
+/** A small app of the person's own for the OS view's pictures: a list that shows changes by itself. */
+const TASKS = path.join(HOME, 'tools', 'workshop-list');
+const tasks = (list) => fs.writeFileSync(path.join(TASKS, 'state', 'items.json'), JSON.stringify(list.map((text) => ({ text }))));
+const FIRST = ['Order clay for Saturday', 'Print the name badges', 'Ask Asha about the kiln'];
+function seedTasks() {
+  fs.cpSync(path.join(REPO, 'test', 'fixtures', 'taskbook'), TASKS, { recursive: true });
+  const page = path.join(TASKS, 'index.html');
+  fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace("HOW = 'plain'", "HOW = 'listens'"));
+  fs.writeFileSync(path.join(TASKS, 'manifest.json'), JSON.stringify({ slug: 'workshop-list', name: 'Workshop list', description: 'What is still to do.', summary: 'What is still to do.', app: { start: 'start.mjs' }, window: { width: 420, height: 420 }, secrets: [], workers: false }));
+  fs.mkdirSync(path.join(TASKS, 'state'), { recursive: true });
+  tasks(FIRST);
+}
+
 /** 0.5.9: the OS view, light and dark, at desktop and phone width (--v059 --extra DIR). */
 async function v059() {
   if (!EXTRA) throw new Error('--v059 needs --extra DIR');
@@ -812,6 +826,38 @@ async function v059() {
       await p.waitForTimeout(900);
       await save(app);
     }
+    if (phone) {
+      await p.click('[data-tab-to="desk"]');
+      const home = p.locator('.win:not(.off) [data-win="home"]');
+      if (await home.count()) await home.click();
+    } else await p.click('#dock [data-id="desktop"], #dock [data-act="desktop"], #dock [aria-label*="desktop" i]');
+    // An open app follows what changes behind it: before and after.
+    const press = (id) => p.evaluate((x) => document.querySelector(`[data-id="${x}"]`).click(), id);
+    await press('tool:workshop-list');
+    const list = p.locator('#win-tool-workshop-list iframe.tool-frame:not([style*="hidden"])').contentFrame();
+    await list.locator('li', { hasText: 'kiln' }).waitFor();
+    await save('live-before');
+    tasks([...FIRST, 'Buy tea and biscuits']);
+    await list.locator('li', { hasText: 'biscuits' }).waitFor();
+    await save('live-after');
+    tasks(FIRST);
+    if (!phone) {
+      // Several windows, one of them pulled wider at its corner.
+      await press('files');
+      await p.waitForTimeout(500);
+      const at = await p.locator('#win-tool-workshop-list').boundingBox();
+      await press('tool:workshop-list');
+      await p.mouse.move(at.x + at.width + 4, at.y + at.height + 4);
+      await p.mouse.down();
+      await p.mouse.move(at.x + at.width + 90, at.y + at.height + 60, { steps: 6 });
+      await save('resize');
+      await p.mouse.up();
+      await save('windows');
+      await p.click('#win-tool-workshop-list [data-win="own"]');
+    } else await p.locator('.win:not(.off) [data-win="home"]').click();
+    await press('whiteboard');
+    await p.waitForSelector('.wbx .tabs');
+    await save('whiteboard');
   }
   await browser.close();
   await sharp.close();

@@ -148,3 +148,19 @@ button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; 
 .pinbar b { color: var(--ts-text); }
 .pinbar .kind { font: 600 10px var(--ts-font-sans); letter-spacing: .03em; text-transform: uppercase; padding: 1px 6px; border-radius: var(--ts-radius-full); background: rgba(245,165,36,.22); color: var(--ts-text); }
 @media (prefers-reduced-motion: reduce) { .optsmenu input[type="checkbox"], .optsmenu input[type="checkbox"]::after { transition: none; } }
+
+/* In a window of the OS view (?os=1): the window has the name, this has only the controls, in one slim row. */
+[data-os] :is(.bar .mark, .brand) { display: none; }
+[data-os] .bar { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
+[data-os] .nav { margin-left: 0; }
+[data-os] .urlbar { order: 0; flex: 1 1 60px; min-width: 60px; }
+/* On a phone everything stays in that row: how elements are found is a small mark, and the address has the row while one types. */
+@media (max-width: 760px) {
+  [data-os] .bar { gap: 5px; }
+  [data-os] .nav { gap: 0; } [data-os] .nav button { width: 28px; }
+  [data-os] .urlbar { gap: 5px; padding: 0 9px; }
+  [data-os] .gsel { padding: 0; } [data-os] .gsel select { width: 26px; height: 26px; padding: 0; color: transparent; background-position: calc(50% - 2px) center, calc(50% + 2px) center; }
+  [data-os] .audio input[type=range] { display: none; }
+  [data-os] .ctl { margin-left: 0; padding-inline: 9px; }
+  [data-os] .bar:has(.urlbar input:focus) > :not(.urlbar) { display: none; }
+}

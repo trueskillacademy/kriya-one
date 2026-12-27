@@ -109,3 +109,7 @@ body.agentoff .phone canvas { filter: grayscale(1) opacity(.35); }
 @keyframes kspulse { 0% { border-color: var(--ts-amber); } 100% { border-color: var(--ts-border); } }
 @media (prefers-reduced-motion: reduce) { .kshint.go { animation: none; } }
 @media (max-width: 600px) { .kshint { max-width: 62%; font-size: 11px; padding: 2px 8px; } }
+
+/* In a window of the OS view (?os=1) the window has the name; a phone of one's own keeps its own. */
+[data-os] :is(.bar .mark, body:not(.real) .brand) { display: none; }
+[data-os] .bar { padding-block: 4px; }

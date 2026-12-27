@@ -37,7 +37,7 @@
 .osp-row[aria-current] { background: var(--ts-primary) !important; color: var(--ts-text-on-brand); }
 .osp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .osp-back { display: none; }
-.osp-detail { flex: 1; min-height: 0; position: relative; display: flex; }
+.osp-detail { container: osp-pane / inline-size; flex: 1; min-height: 0; position: relative; display: flex; }
 .osp.phone .osp-list { width: 100%; border-right: 0; padding: 10px 14px calc(var(--dock, 0px) + 14px); }
 .osp.phone .osp-row { min-height: 48px; font-size: 16px; }
 .osp.phone[data-pane="list"] .osp-main, .osp.phone[data-pane="detail"] .osp-list { display: none; }
@@ -87,6 +87,9 @@
 .f-prev .shut { position: absolute; right: 10px; top: 9px; }
 .osp.phone .f-prev { position: absolute; inset: 0; width: auto; border: 0; z-index: 2; padding-top: 52px; }
 .osp.phone .f-prev .shut { left: 8px; right: auto; }
+/* a small window: the preview leaves the folder room for two in a row */
+@container osp-pane (max-width: 660px) { .osp:not(.phone) .f-prev { width: 250px; padding-inline: 14px; } }
+@container osp-pane (max-width: 480px) { .osp:not(.phone) .f-prev { position: absolute; inset: 0; width: auto; border: 0; z-index: 2; } }
 .pv-box { display: grid; gap: 10px; }
 .pv-head h3 { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 .pv-about { color: var(--ts-text-muted); font-size: 13px; }
@@ -127,50 +130,6 @@
 .osp.phone .f-it { min-height: 44px; }
 @media (prefers-reduced-motion: no-preference) { .f-prev:not([hidden]) { animation: osp-slide .2s ease-out; } @keyframes osp-slide { from { transform: translateX(24px); opacity: 0; } } }
 
-/* ---- Whiteboard (canvas.js inside .osp-board): tabs as in the mockup, the versions a row under them ---- */
-.osp-board { --mono: var(--ts-font-mono); --sans: var(--ts-font-sans); }
-.osp-board:not(.phone) .osp-list { display: none; }
-.osp-board .b-box { flex: 1; margin-right: var(--room, 0px); min-width: 0; position: relative; }
-.osp-board .tabbed { position: absolute; inset: 0; display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); background: radial-gradient(circle at 1px 1px, var(--ts-border-strong) 1px, transparent 1.3px) 0 0 / 24px 24px, var(--ts-surface); }
-.osp-board .tabbar { display: flex; align-items: flex-end; gap: 3px; min-height: 44px; padding: 7px 12px 0; background: var(--ts-surface-sunken); border-bottom: 1px solid var(--ts-border); }
-.osp-board .tabbar .tabs { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.osp-board .tabbar :is(.tab, .ver) { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; max-width: 240px; min-height: 36px; padding: 0 16px; border-radius: 9px 9px 0 0; font-weight: 500; cursor: pointer; user-select: none; }
-.osp-board .tabbar :is(.tab, .ver) span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.osp-board .tabbar .tab:hover { background: var(--well); }
-.osp-board .tabbar .tab[aria-selected="true"] { background: var(--ts-surface); font-weight: 600; box-shadow: 0 0 0 1px var(--ts-border), 0 2px 0 var(--ts-surface); }
-.osp-board .tabbar .tab:focus-visible, .osp-board .tabbar .ver:focus-visible { outline: 3px solid var(--ts-focus); outline-offset: -3px; }
-.osp-board .tab .dot { display: none; }
-.osp-board .tab-x { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -8px; border-radius: 5px; }
-.osp-board .tab-x:hover { background: var(--well); }
-.osp-board .tab-x .icon { width: 13px; height: 13px; }
-.osp-board .tabbar .turn { display: grid; place-items: center; width: 28px; height: 32px; align-self: center; border-radius: 8px; }
-.osp-board .tabbar .turn:disabled { opacity: .3; }
-.osp-board .tabbar .find { flex: none; width: 160px; min-height: 30px; margin: 0 0 6px auto; padding: 0 10px; border: 1px solid var(--ts-border-strong); border-radius: 9px; background: var(--ts-surface); color: inherit; font: inherit; }
-.osp-board .tabbar .many-n { align-self: center; margin-bottom: 6px; font-size: 13px; color: var(--ts-text-muted); }
-.osp-board .tabbar.versions { align-items: center; min-height: 42px; padding: 0 12px 0 20px; background: var(--ts-surface); }
-.osp-board .tabbar.versions .find, .osp-board .tabbar.versions .many-n { display: none; }
-.osp-board .versions .row-name { font-size: 13px; font-weight: 600; color: var(--ts-text-muted); margin-right: 6px; }
-.osp-board .tabbar.versions .tabs { align-items: center; gap: 6px; padding: 4px 2px; }
-.osp-board .tabbar.versions .ver { min-height: 28px; padding: 0 12px; border-radius: 99px; box-shadow: 0 0 0 1px var(--ts-border-strong); background: var(--ts-surface); font-size: 13px; max-width: 280px; }
-.osp-board .tabbar.versions .ver[aria-selected="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); box-shadow: none; font-weight: 600; }
-.osp-board .item-line { display: none; align-items: center; gap: 10px; min-height: 44px; padding: 4px 12px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface); font-size: 13px; flex-wrap: wrap; }
-.osp-board .with-line .item-line { display: flex; }
-.osp-board .empty-tabs :is(.item-line, .tabbar) { display: none; }
-.osp-board .item-line .q { font-weight: 600; }
-.osp-board .item-line .btn { min-height: 32px; padding: 0 12px; border-radius: 99px; box-shadow: 0 0 0 1px var(--ts-border-strong); background: var(--ts-surface); font-size: 13px; font-weight: 600; }
-.osp-board .item-line .btn.go { background: var(--ts-primary); color: var(--ts-text-on-brand); box-shadow: none; }
-.osp-board .ps-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 14px; border-radius: 99px; box-shadow: 0 0 0 1px var(--ts-border-strong); background: var(--ts-surface); font-weight: 600; }
-.osp-board .ps-toggle:disabled { opacity: .45; }
-.osp-board .ps-toggle .icon { width: 16px; height: 16px; }
-.osp-board .ps-toggle.on { background: color-mix(in srgb, var(--ts-amber, #F5A524) 24%, var(--ts-surface)); box-shadow: 0 0 0 2px var(--ts-amber, #F5A524); }
-.osp-board .line-note { color: var(--ts-text-muted); }
-.osp-board .tab-body { grid-row: 4; position: relative; min-height: 0; overflow: hidden; }
-.osp-board .tab-body > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
-.osp-board .tab-body > [hidden] { display: none !important; }
-.osp-board .tab-body > :is(.none, .site-card) { margin: 20px; padding: 10px 14px; border-radius: 10px; background: var(--ts-surface); font-size: 16px; color: var(--ts-text-muted); width: fit-content; max-width: 560px; }
-.osp-board .tabbed[hidden] { display: none !important; }
-.osp-board.phone .tabbar:not(.versions) { display: none; }
-.osp-board.phone .tabbar.versions { overflow-x: auto; }
 
 /* ---- AI Workforce ---- */
 .osp-force .osp-list { width: 272px; gap: 3px; }
@@ -207,28 +166,52 @@
 .osp.phone .w-main { padding: 12px 14px calc(var(--dock, 0px) + 20px); }
 .osp.phone .w-row { min-height: 56px; }
 
-/* ---- Settings: today's cards (web/one/page.css + settings.css, moved under .set-cards) and the OS view's page ---- */
-.osp-set .osp-row .icon { width: 18px; height: 18px; }
-.osp-set .set-main { flex: 1; margin-right: var(--room, 0px); min-width: 0; overflow-y: auto; padding: 20px 26px calc(var(--dock, 0px) + 28px); }
-.osp-set .set-head { display: grid; gap: 6px; margin-bottom: 14px; max-width: 980px; }
-.osp-set .set-head h2 { font-size: 24px; }
-.osp-set .set-head .osp-quiet { padding: 0; }
-.osp-set .set-head h2:focus { outline: none; }
-.osp-set .set-pills { flex-wrap: wrap; width: fit-content; margin-top: 6px; }
-.osp-set .set-scope { min-height: 0 !important; background: none !important; }
-.osp-set .set-scope main.set-cards { width: auto; margin: 0; padding: 0; }
-.osp-set .os-page { max-width: 860px; }
-.osp-set .set-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--ts-border); flex-wrap: wrap; }
-.osp-set .set-row b { font-weight: 600; font-size: 15px; }
-.osp-set .set-row p { color: var(--ts-text-muted); margin-top: 2px; max-width: 520px; }
-/* page.css's plain buttons reach in here too */
-.osp-set .set-scope .osp-seg button { border: 0; box-shadow: none; background: none; }
-.osp-set .set-scope .osp-seg button[aria-pressed="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); }
-.osp-set .set-parts { display: grid; gap: 6px; }
-.osp.phone.osp-set .set-main { padding: 14px 14px calc(var(--dock, 0px) + 24px); }
-.osp.phone.osp-set .osp-seg { flex-wrap: wrap; }
+/* ---- Settings: Classic's own page (web/one.html, its styles moved under .set-root), measured by the window it stands in ---- */
+.oset { position: absolute; inset: 0; background: var(--ts-bg); }
+.oset[hidden] { display: none; }
+.oset dialog { --w: 100vw; --h: 100dvh; } /* it stands on the whole screen */
+.oset .set-page { position: absolute; inset: 0; right: var(--room, 0px); overflow: auto; overscroll-behavior: contain; container: window / inline-size; }
+/* The window has a title bar: of the page's own header only the save state is left, at the bottom, while there is something to say. */
+.oset .set-page .set-root > .top { height: 0; min-height: 0; padding: 0; border: 0; z-index: 4; }
+.oset .set-page .set-root > .top > :not(#save-state), .oset .set-page #save-state[data-state="saved"] { display: none; }
+.oset .set-page #save-state { position: absolute; right: 18px; top: calc(var(--h) - var(--dock, 0px) - 44px); box-shadow: 0 2px 10px rgb(0 0 0 / .2); }
+/* The OS view's own page. */
+.oset .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 12px 0; border-bottom: 1px solid var(--ts-border); flex-wrap: wrap; }
+.oset .set-row:last-child { border: 0; }
+.oset .set-row b { font-weight: 600; }
+.oset .set-row p { color: var(--ts-text-muted); margin: 2px 0 0; max-width: 520px; }
+.oset .set-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.oset .set-root .set-seg [aria-pressed="true"] { background: var(--ts-primary); border-color: var(--ts-primary); color: var(--ts-text-on-brand); }
+.oset .set-parts { display: grid; gap: 6px; }
 
 /* ---- tool: an installed tool's own page ---- */
 .osp-tool { display: block; }
-.osp-tool .tool-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+/* Kriya's small window stands on none of its buttons: what it covers at the right stays free, as in Kriya's own apps. */
+.osp-tool .tool-frame { position: absolute; inset: 0; width: calc(100% - var(--room, 0px)); height: 100%; border: 0; background: #fff; }
 .osp-tool .tool-none { padding: 28px; }
+
+/* ---- Whiteboard: Classic's canvas in the window (whiteboard.js); its own look comes from Classic's stylesheet, under .wbx ---- */
+.wb-holder { position: absolute; inset: 0; display: flex; background: var(--ts-bg); }
+.wb { position: absolute; inset: 0; right: var(--room, 0px); display: flex; container: window / inline-size; }
+/* !important: Classic fixes its page to the screen on a phone. */
+.wb > .wbx { position: relative !important; inset: auto !important; flex: 1; min-width: 0; width: auto !important; height: 100% !important; display: flex; overflow: clip; }
+.wbx .canvas-body > .frame[hidden] { display: none; }
+/* The ⋯ stays on the bar at a phone's width too: the version's words give way. */
+@container window (max-width: 480px) { .wbx .item-bar select { flex: 0 1 130px; min-width: 60px; } }
+.wb-none { margin: 0; padding: 32px 34px; max-width: 420px; color: var(--ts-text-muted); font: 16px/1.5 var(--ts-font-sans); }
+/* What opens over the page stands on the whole screen, above every window. */
+.wb-pops { position: fixed; inset: 0; z-index: 1050; pointer-events: none; container: window / inline-size; }
+.wb-pops > .wbx { --w: 100vw; --h: 100dvh; display: contents; }
+.wb-pops > .wbx > * { pointer-events: auto; }
+.wbx .wb-find { margin: 0 12px 8px; min-height: 34px; padding: 0 10px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); color: var(--ts-text); }
+.wbx .cd-row[hidden] { display: none; }
+/* Review mode: the page over the whole desktop, Kriya's window stays on it. */
+.wb-review .strip, .wb-review .dock { visibility: hidden; }
+.wb-review .area { overflow: visible; }
+.wb-review .wins { bottom: 0; }
+.wb-review #win-whiteboard { left: 0 !important; top: -34px !important; width: 100% !important; height: calc(100% + 34px) !important; border-radius: 0; z-index: 9999 !important; }
+.wb-review[data-phone] #win-whiteboard { top: 0 !important; height: 100% !important; }
+.wb-review #win-whiteboard > :is(.win-top, .rs) { display: none; }
+.wb-review #win-whiteboard .win-body { border-radius: 0; }
+.wb-review .wb { right: 0; }
+.wb-review .wbx .review-ctl { margin-right: var(--beside, 0px); }

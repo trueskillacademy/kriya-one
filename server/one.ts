@@ -5,6 +5,7 @@ import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import * as appInstall from './appinstall.ts';
+import { bus } from './bus.ts';
 import * as claudeLogin from './claudelogin.ts';
 import { claudeKnownModels, claudeModelsSoon } from './claudemodels.ts';
 import * as engines from './enginelogin.ts';
@@ -394,6 +395,13 @@ export function writeOwn(name: string, data: unknown) {
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
   fs.chmodSync(tmp, 0o600);
   fs.renameSync(tmp, p);
+  settingsSaved();
+}
+/** Settings pages that are open hear of it, once for a row of writes. */
+let savedSoon: NodeJS.Timeout | null = null;
+export function settingsSaved() {
+  savedSoon ??= setTimeout(() => ((savedSoon = null), bus.publish({ type: 'settings' })), 60);
+  savedSoon.unref?.();
 }
 
 const save = () => writeOwn('one.json', st);
@@ -1166,6 +1174,7 @@ export function setUiTheme(theme: unknown, by = 'the panel') {
   if (s.appearance?.theme === theme) return { theme };
   s.appearance = { ...(s.appearance ?? {}), theme: theme as UiTheme };
   save();
+  universe.tellPage({ type: 'theme', theme }); // the OS view, when it is open, at once
   console.log(`kriya-one: theme ${theme} (${by})`);
   return { theme };
 }
@@ -2083,7 +2092,7 @@ registerOneSetting({
   shape: '"system" (follow the computer\'s light / dark) | "light" | "dark" | "hc-light" | "hc-dark" (high contrast)',
   approval: 'none',
   get: () => (st ? (st.appearance?.theme ?? 'system') : undefined),
-  set: (v) => (setUiTheme(v, 'settings_change'), { note: 'the pages change when they are next opened' }),
+  set: (v) => (setUiTheme(v, 'settings_change'), { note: 'the OS view changes at once, other pages when they are next opened' }),
 });
 registerOneSetting({
   key: 'voice.fallback',

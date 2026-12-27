@@ -99,6 +99,8 @@ export function toolIcon(slug, name) {
 
 // ================= Small line icons the panel's own set doesn't have =================
 const LINE = {
+  minus: '<path d="M5 12h14"/>',
+  move: '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
   play: '<path d="M6 4.5v15l13-7.5z"/>', pause: '<path d="M8 5v14M16 5v14"/>',
   next: '<path d="M5 4.5v15l10-7.5zM19 5v14"/>', prev: '<path d="M19 4.5v15L9 12zM5 5v14"/>',
   image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',

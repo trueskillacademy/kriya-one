@@ -165,3 +165,7 @@ body.playing .list li.cur .eq i { animation: eq .9s ease-in-out infinite alterna
   .chip.state.playing i, body.playing .list li.cur .eq i { animation: none; }
   .ctl { transition: none; }
 }
+
+/* In a window of the OS view (?os=1) the window has the name. */
+[data-os] .brand { display: none; }
+[data-os] .top { padding-block: 6px; }

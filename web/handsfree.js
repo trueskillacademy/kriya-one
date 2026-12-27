@@ -19,8 +19,15 @@ const TALK_SPREAD_DB = 15; // a voice with pauses in it, from the quiet end to t
 const TALK_ONLY_DB = 6; // a voice without any pause, when all of it is loud
 const TALK_ONLY_FROM_DB = -30;
 const UNDER_VOICE_DB = 12; // then the threshold stays this far under it
-/** The levels of a room (sorted) in which somebody talked: { room: its quiet moments, voice: its middle }, else null. */
-function talkedOver(sorted) {
+// A microphone that opens gives nothing, or next to nothing, for some tenths of a second. What follows is the room when it
+// comes up once and then stays: no voice keeps within this for a second.
+const ROOM_SPREAD_DB = 6;
+/** The levels of a room in which somebody talked: { room: its quiet moments, voice: its middle }, else null. */
+function talkedOver(levels) {
+  const sorted = [...levels].sort((a, b) => a - b);
+  const near = sorted[Math.floor(sorted.length * 0.5)] - ROOM_SPREAD_DB;
+  const open = levels.slice(levels.findIndex((l) => l >= near)).sort((a, b) => a - b);
+  if (open[Math.min(open.length - 1, Math.floor(open.length * 0.95))] - open[Math.floor(open.length * 0.1)] < ROOM_SPREAD_DB && open.length * FRAME_MS >= 1000) return null;
   const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
   const spread = at(0.95) - at(0.1);
   const talked = (at(0.95) >= DEFAULT_THRESHOLD_DB && spread >= TALK_SPREAD_DB) || (at(0.1) >= TALK_ONLY_FROM_DB && spread >= TALK_ONLY_DB);
@@ -193,7 +200,7 @@ export class HandsFreeDetector {
         const sorted = [...this._calLevels].sort((a, b) => a - b);
         const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? DEFAULT_THRESHOLD_DB;
         const heard = this.keepHeard ? this._calLevels : [];
-        const talk = heard.length ? talkedOver(sorted) : null;
+        const talk = heard.length ? talkedOver(heard) : null;
         const cal = talk ? Math.min(calibrateMicDb(talk.room, this.marginDb), Math.round(Math.max(talk.voice, TALK_ONLY_FROM_DB) - UNDER_VOICE_DB)) : calibrateMicDb(this._calLevels, this.marginDb);
         this.noiseFloorDb = Math.round(p50);
         this.thresholdDb = Math.max(this.minThresholdDb, cal ?? DEFAULT_THRESHOLD_DB);

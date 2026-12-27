@@ -459,7 +459,11 @@ describe('review mode in Chromium', { skip }, () => {
     const t = (await page.frameLocator('iframe.frame').locator('#title').boundingBox())!;
     await page.mouse.click(t.x + 60, t.y + t.height / 2);
     await page.locator('.ps-pin[data-n="1"]').waitFor();
-    await page.locator('.ps-input').fill('one line, please');
+    // Typed while the bar is drawn again (the page's answer about the pin does that): nothing of it is lost.
+    await page.locator('.ps-input').focus();
+    await page.keyboard.type('one line');
+    await page.evaluate(async () => (await import('/ui/review.js' as any)).pointApi.set(true));
+    await page.keyboard.type(', please');
     await page.keyboard.press('Enter');
     // Esc leaves point mode first, review mode stays.
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());

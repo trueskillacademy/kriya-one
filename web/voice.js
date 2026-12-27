@@ -501,8 +501,8 @@ export async function startListening(target, hint) {
         pauseSec: handsFreePauseSec(),
         initialThresholdDb: thresh,
         skipCalibration: true,
-        // Companion: a word that was long enough to start a take is one (“Stop.”). It must not wait for the next sentence.
-        ...(listen.keepHeard && fromVad ? { minSpeechMs: 200 } : {}),
+        // Companion and the OS view: a word that was long enough to start a take is one (“Stop.”). It must not wait for the next sentence.
+        ...(listen.shortWords && fromVad ? { minSpeechMs: 200 } : {}),
         onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause'),
       });
       rec.vad.setTtsPlaying(speaking);
@@ -740,7 +740,7 @@ function fallbackNotice() {
 // nothing else is going on. When you start talking, a take starts by itself (with the second before it, so the
 // first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance.
 // Detection is muted while Kriya's own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
-const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null, keepHeard: false, redo: 0 };
+const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null, keepHeard: false, shortWords: false, redo: 0 };
 const hfListeners = new Set();
 const emitHf = () => {
   const snap = handsFreeState();
@@ -840,8 +840,9 @@ export function recalibrateHandsFree() {
  * Turn hands-free listening on (start: what a take is, e.g. talking to the assistant) or off.
  * keepHeard (Companion, COMPANION1): its user presses Start and speaks, so somebody may talk while the room is measured
  * (web/handsfree.js). That sentence is kept, and the room is measured again, unseen, once it is over.
+ * shortWords (Companion, the OS view): one short word (“Stop.”) is a sentence of its own.
  */
-export async function setHandsFree(on, start, { calibrate = true, keepHeard = false } = {}) {
+export async function setHandsFree(on, start, { calibrate = true, keepHeard = false, shortWords = keepHeard } = {}) {
   if (!on || !micAvailable()) return void stopHandsFree();
   listen.start = start;
   if (listen.on) {
@@ -849,7 +850,7 @@ export async function setHandsFree(on, start, { calibrate = true, keepHeard = fa
     return;
   }
   listen.on = true;
-  Object.assign(listen, { keepHeard, redo: 0 });
+  Object.assign(listen, { keepHeard, shortWords, redo: 0 });
   const doCalibrate = calibrate || listen.thresholdDb === null;
   listen.phase = doCalibrate ? 'calibrating' : 'listening';
   micFailed = '';
@@ -1047,7 +1048,8 @@ const taking = () => voice.state !== 'idle';
 // (pagehide); one that dies without a word (crashed, killed, its machine asleep) stops renewing its claim, which it
 // does every CLAIM_BEAT_MS while it speaks, so it holds the others up for OTHER_TAB_MS at most (a long line is
 // renewed, not cut short by the lapse).
-const TAB = Math.random().toString(36).slice(2);
+/** This page on the channel 'upa-voice'. */
+export const TAB = Math.random().toString(36).slice(2);
 export const OTHER_TAB_MS = 15_000;
 const CLAIM_BEAT_MS = 5_000;
 const otherTabs = new Map();

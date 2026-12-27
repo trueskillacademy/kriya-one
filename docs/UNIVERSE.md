@@ -13,6 +13,7 @@ The OS view (Experimental, off by default) is a desktop of web apps that Kriya w
   "icon": "sheet",
   "order": 10,
   "status": "ready",
+  "window": { "width": 1160, "height": 720, "fill": true },
   "module": "app.js",
   "about": "Tables, sums and charts. Opens Excel files.",
   "opens": ["xlsx", "csv"],
@@ -22,6 +23,7 @@ The OS view (Experimental, off by default) is a desktop of web apps that Kriya w
 
 - `id`: `^[a-z][a-z0-9]{1,15}$`, the folder's name. `icon`: a name in `web/universe/icons.js` (add yours).
 - `status`: `ready`; `test` (shown only with `KRIYA_UNIVERSE_TEST=1`, which only tests set); `coming` (not shown anywhere yet; needs no module).
+- `window`: the size its window opens at on a desktop. `width` (280 to 2000) and `height` (200 to 1400) are whole numbers, in px, of the app's own page; the title bar (44 px) comes on top. `"fill": true`: it opens over the whole area, and the size is the one the title bar's button goes back to. A size that breaks these rules is ignored; without one the window is 900 x 620. An installed tool says the same in its `manifest.json` (section 9).
 - `about`: one line, at most 200 characters. It is all the orchestrator knows of the app, so say what it is good for.
 - `small`: sentences that go straight to the app without a model. Compared in lower case without punctuation, whole sentence only. `do` is the `commands` of a normal `do`; `selection` as a range means what the person has selected.
 - `module`: an ES module, loaded by the desk's `web/universe/frame.html` in the sandbox (section 5).
@@ -89,7 +91,7 @@ In a frame with the canvas sandbox (`allow-scripts …`, no `allow-same-origin`)
 | `host.app` | `{ id, name }` |
 | `host.emit(type, data)` | events, below |
 | `host.theme` | `'light'` or `'dark'`; the frame's `<html data-theme>` follows, with Kriya's tokens (`--ts-*`) loaded |
-| `host.room` | `{ left, right, bottom, over }` in px. `left` and `right` are always 0: nothing is kept free for Kriya's window. `bottom`: always 0, an app’s window ends above the dock. `over`: `{ x, y, w, h }`, where Kriya's window (or its small button) is now, only so that something new is not put behind it. The app fills the whole frame; Kriya’s window floats on top of it. Put toolbars in the top 90 px, where the window does not start; the person can move it or make it small. Also as the CSS variable `--dock` on `<html>` |
+| `host.room` | `{ left, right, bottom, over }` in px. `left` and `right` are always 0: nothing is kept free for Kriya's window. `bottom`: always 0, an app’s window ends above the dock. `over`: `{ x, y, w, h }`, where Kriya's window (or its small button) is now, only so that something new is not put behind it. `over` is `null` where her window does not touch the app's window. The app fills the whole frame; Kriya’s window floats on top of it. Put toolbars in the top 90 px, where the window does not start; the person can move it or make it small. Also as the CSS variable `--dock` on `<html>` |
 | `host.on(type, f)` | `'theme'`, `'room'`, `'shown'` (`{ on }`: whether the app is on the screen), `'place'` ("Show me": go to what Kriya changed last) |
 | `host.files` | section 6 |
 | `host.working` | `true` while Kriya works in this app |
@@ -102,6 +104,10 @@ Events (`host.emit`). They never interrupt a worker; they come with its next ans
 - `saved` `{ name }`, `closed` `{}`, `title` `{ name }` (the file name in the top line).
 
 The desk draws around the app: the top line (app, file name, Undo), the orange frame while Kriya works, the dock. The app draws no title bar.
+
+**Its window.** `web/universe/winrect.js` alone decides where a window stands: at the app's size, centred in the area that Kriya's fixed window and the dock leave; smaller when the area is smaller; or over the whole area. Where Kriya's small window would lie on it, it stands beside her window, up to a fifth narrower; with too little room for that it keeps to the top, so that its title bar stays free. The title bar's button changes between the two, and the choice is kept per app by the server (`fill` in `.one/osdesk.json`). The person changes the size at the window's edges and corners (`windowhands.js`), or with the arrow keys on its lower right corner; Kriya with `app_window`. Both write one record per app (`wins` there: `width`, `height`, the middle as parts of the desktop, and `of`, the app's own size it was given instead of), so whoever was last is right; once the app itself says another size, that is the newer one. A pull never loads the app again.
+
+**Several windows.** On a computer or a tablet every open app has its window on the desktop; on a phone only the one in front. `recent` in `universe.js` is their order, `min` says that one is put away: by the person, by Show desktop, or because Kriya only works in it. A window is moved at its title bar, or with the arrow keys from the menu at its icon; its place is kept in the same record as its size. One that opens beside others gets the place where it covers least of them (`freePlace`), for as long as it is open. A press or the keyboard in a window brings it to the front, in an app's own page too: `frame.js` tells each press, and for a tool's page, which is not ours, its frame having the keyboard is the sign. An app hears `shown` with `on: false` only when it is put away, not when another window lies over it. Being behind loads nothing again. Nothing may count on the screen's width: `twoPane` (`panels/ui.js`) takes one column below 600 px of its own window. On a phone an app is always the whole screen. So an app must look right at its own size and when it fills a large screen: follow the frame's width (`@media` in a frame does), and in a panel use container queries, never `@media` on the width, which is the whole screen's there.
 
 ## 6. Files
 
@@ -123,7 +129,7 @@ They become `POST /api/universe/files/<read|write|create|first>?app=<id>&path=�
 
 ## 7. The agents' side
 
-The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
+The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`; `app_window` tells and sets the size of an app's window. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
 
 ## 8. Trying an app without the desk
 
@@ -132,8 +138,32 @@ The main Kriya works in the apps itself, with `app_open` (the guide comes with t
 ## 9. Panels: the apps the desk's own page draws
 
 `app.json` has `"kind": "panel"`: `web/universe/panels/<id>.js` is loaded into the desk's page, not into a frame. No guide, no `do`. It exports `mount(el, desk, { path, tab })` and answers `{ shown(on), go({ path, tab }), title(), focus?(), close() }`; a bubbling `os-title` event tells a new name for the top line.
-- **Files**, **Whiteboard**, **AI Workforce**, **Settings**, and **tool**, which shows one installed tool (`tab`: its slug). `"hidden": true` keeps `tool` itself out of the dock and the desktop: each tool has an icon of its own.
-- Whiteboard shows the same items as Kriya's canvas. The same item in both windows is two live pages of one item, as with two browser tabs.
+- **Files**, **Whiteboard**, **AI Workforce**, **Settings**, and **tool**, which shows one installed tool (`tab`: its slug). `"hidden": true` keeps `tool` itself out of the dock and the desktop: each tool has an icon of its own. Its `manifest.json` may have `window`, as in section 1: `{ "slug": "calculator", "app": { "static": "app" }, "window": { "width": 360, "height": 560 } }`. Add New App, the app wizard and the canvas-app skill have the size decided for each new app (`server/oswindow.ts`).
+- Whiteboard is Classic's own canvas below the panel's two rows: its markup (`web/index.html`), styles (`scopedSheet`) and modules (`web/app/canvas.js`, `lifecycle.js`, `deletes.js`, `publish.js`, `review-mode.js`) run in the window; `web/app/canvasplace.js` tells them where they stand (Classic fills it in `canvashere.js`). Change the canvas there and both have it. One shared state: open tabs, the one in front, version, lifecycle, review mode. The same item in both is two live pages of one item, as with two browser tabs.
+- One rule for what Whiteboard shows (`hasWindow`): an item whose tool has a window of its own here is not in it, and nothing done in Whiteboard touches it. When Kriya brings such an item to the front (the `canvas` event's `opened`), its own window comes.
 - AI Workforce is watching only: Kriya alone directs the workers.
 
 `"readonly": true` (Sheets, Document, Presentation): `host.readonly` is true and the person can look, select and scroll; Kriya makes the changes.
+
+## 10. Live apps
+
+An open app shows what changed in its data, whoever changed it, and Kriya can set and read what it shows. In every window
+and on every device at once, in the OS view and in Classic, also minimised or behind another window.
+
+- **Seen where the data is.** `server/livedata.ts` watches an app's data folders (a tool's `state/`, a canvas app's
+  `$APP_DATA`, its folder in the shared one) once its page was served, and publishes `app.data` on the live stream
+  (`/api/events`; `/_upa/events` for a page opened by itself). `page` names the page whose own request did it (header
+  `x-upa-page`, never passed on to the app). An app that writes whenever it is read is slowed down after twelve rounds.
+- **A page that listens** calls `UPA.onData(load)`. **One that does not** (made before 0.5.9, no stream of its own) is
+  looked after by `web/bridge.js`: it asks again for what the page had read; is nothing different, nothing happens; else
+  the page hears `focus` and `visibilitychange`, and if it still does not ask again it is loaded behind the one on the
+  screen and takes its place, scrolled as it was. Never while the person types, has something unsaved, a dialog open,
+  something playing or a write on its way.
+- **After a lost connection** every open app is told once (`again: true`).
+- **What it shows**: `canvas_set_state` / `canvas_get_state` with `item_id`, or `tool` with a tool's slug. A window opened
+  from the dock has no canvas item; it takes one when Kriya asks (`{upa: 'adopt'}`), without being loaded again.
+- **Kriya's own apps**: Files hears of the folder on the screen and Presentation, Sheets and Document of their file over
+  the desk's own socket (`folder`, `file`; the panel stream carries no paths); an office file is loaded again only when
+  nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
+- **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
+  anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.

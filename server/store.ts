@@ -77,6 +77,8 @@ export interface CanvasItem {
   lifecycle?: CanvasLifecycle;
   lifecycleSource?: CanvasLifecycleSource;
   lifecycleReason?: string;
+  /** An app made since apps have to be live (livecheck.ts). */
+  live?: boolean;
 }
 
 export interface Approval {
@@ -223,6 +225,8 @@ export interface State {
   carryOver: string | null;
   // The watchdog's settings, the master's watches and the log of checks (watchdog.ts).
   watchdog?: WatchdogState;
+  /** The user's tools that were made since apps have to be live (livecheck.ts), by slug. */
+  liveTools?: string[];
   // The last auto-compaction of the master's conversation (autocompact.ts).
   autoCompact?: { lastAt?: string };
   // The harness the master last ran on (item 46): a change starts a new conversation with the last messages.

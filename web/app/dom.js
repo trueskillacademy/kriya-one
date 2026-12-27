@@ -66,8 +66,12 @@ export const $body = document.getElementById('canvas-body');
 // The toast (#toast): one line at the bottom for a few seconds, optionally with one button.
 const $toast = document.getElementById('toast');
 let toastT = null;
+let toastBy = null;
+/** Another page that uses these modules says it its own way (the OS view): f(text, action?). */
+export const toastVia = (f) => (toastBy = f);
 
 export function toast(text, ms = 3500) {
+  if (toastBy) return void toastBy(text);
   $toast.textContent = text;
   $toast.hidden = false;
   clearTimeout(toastT);
@@ -76,6 +80,7 @@ export function toast(text, ms = 3500) {
 
 /** A toast with one button (item 78: Skip the replies that waited). */
 export function toastAction(text, a, ms = 8000) {
+  if (toastBy) return void toastBy(text, a);
   toast(text, ms);
   if (!a?.action) return;
   const b = document.createElement('button');

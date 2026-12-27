@@ -1,5 +1,5 @@
 // What a canvas item's frame loads and may use: the canvas pane (web/app/canvas.js) and the OS view's Canvas
-// (web/universe/panels/canvas.js).
+// (web/app/canvasplace.js).
 import { imageViewer, isImage, pdfViewer } from '/ui/app/dom.js';
 
 // What canvas content may use (the browser still asks the user for the microphone, camera, location…). Canvas pages

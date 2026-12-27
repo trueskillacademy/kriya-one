@@ -1,10 +1,11 @@
 // The app of an installed tool in the OS view (Hum Remix, Home Audio, Web Browser, Music and every tool with an app):
 // the panel `tool`, its tab the tool's slug. The page is the tool's own (/tools/<slug>/app/), loaded through Kriya's own
 // frame, canvas origin and sandbox (web/canvasframe.js, web/app/framed.js), as on the canvas. When that tool is open
-// on Kriya's canvas too, it is the same item (?item=), so both share its state, as two tabs of Kriya do.
+// on Kriya's canvas too, it is the same item (?item=), so both share its state, as two tabs of Kriya do. Opened before
+// there was one, it takes the item as soon as Kriya makes it or sets something in it (adopt), without being loaded again.
 import { api } from '../../app/api.js';
 import { FRAME_ALLOW } from '../../app/framed.js';
-import { greet, loadFrame, onCanvasOrigin, setCanvasConfig } from '../../canvasframe.js';
+import { greet, loadFrame, onCanvasOrigin, putBack, rescope, setCanvasConfig, tellData } from '../../canvasframe.js';
 import { watch } from './live.js';
 import { make, styles } from './ui.js';
 
@@ -17,12 +18,57 @@ export function mount(el, desk, opts = {}) {
   let frame = null;
   let live = null;
   let tools = null;
+  let itemId = null;
+  let next = null; // the same page loaded anew behind this one
   const setTitle = (t) => {
     title = t;
     desk.title?.(t);
     el.dispatchEvent(new CustomEvent('os-title', { detail: t, bubbles: true }));
   };
   const none = (t) => root.replaceChildren(make('p', { className: 'pv-none tool-none', textContent: t }));
+
+  let own = false;
+  const urlOf = () => {
+    const q = new URLSearchParams({ ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}) }).toString();
+    return `/tools/${encodeURIComponent(slug)}/app/${q && `?${q}`}`;
+  };
+  function adopt(id) {
+    if (!frame || !id || id === itemId) return;
+    itemId = id;
+    void rescope(frame, urlOf(), id).catch((e) => console.warn('the app did not take its item', e));
+  }
+  function news(what, e) {
+    if (!frame) return;
+    const mine = (id) => live?.state.canvas.items.find((i) => i.id === id && i.kind === 'tool' && i.tool === slug)?.id;
+    if (what === 'again') tellData(frame, { why: 'again' });
+    else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
+    else if (what === 'canvas.state') {
+      if (e.from === 'agent') adopt(mine(e.itemId));
+      if (e.itemId === itemId) frame.contentWindow?.postMessage({ upa: 'state', itemId, state: e.state, from: e.from }, '*');
+    } else if (what === 'canvas') {
+      const open = live.state.canvas.items.filter((i) => i.kind === 'tool' && i.tool === slug);
+      adopt(mine(e.opened) ?? (open.some((i) => i.id === itemId) ? null : open.at(-1)?.id));
+    }
+  }
+  // An app that can't follow changes itself: its page again behind this one, then in its place, scrolled as it was.
+  function again(e) {
+    if (e.data?.upa !== 'reload' || !e.data.keep || !frame || next || e.source !== frame.contentWindow) return;
+    const was = frame;
+    const el = (next = make('iframe', { className: 'tool-frame', title: was.title, allow: FRAME_ALLOW, style: 'visibility: hidden' }));
+    loadFrame(el, urlOf());
+    void putBack(el, e.data.keep).then(() => {
+      next = null;
+      if (frame !== was || !was.isConnected) return el.remove();
+      const had = document.activeElement === was;
+      el.removeAttribute('style');
+      el.addEventListener('load', () => greet(el));
+      frame = el;
+      was.remove();
+      if (had) el.focus({ preventScroll: true });
+    });
+    root.append(el);
+  }
+  addEventListener('message', again);
 
   async function open(s) {
     if (typeof s !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(s)) return none('There is no such app.');
@@ -32,18 +78,19 @@ export function mount(el, desk, opts = {}) {
     if (!t || !t.hasApp || t.error) return none(t?.error ? `${t.name} has a problem: it can’t open now.` : 'This app is not installed.');
     slug = s;
     setTitle(t.name);
-    const item = live?.state.canvas.items.find((i) => i.kind === 'tool' && i.tool === s);
-    const url = `/tools/${encodeURIComponent(s)}/app/${item ? `?item=${encodeURIComponent(item.id)}` : ''}`;
+    const item = live?.state.canvas.items.findLast((i) => i.kind === 'tool' && i.tool === s);
+    itemId = item?.id ?? null;
+    own = t.source === 'builtin';
+    // os=1: Kriya's own tools leave their name out, the window has it. A tool the person made is loaded as it is.
     frame = make('iframe', { className: 'tool-frame', title: t.name, allow: FRAME_ALLOW });
-    loadFrame(frame, url);
+    loadFrame(frame, urlOf());
     frame.addEventListener('load', () => greet(frame));
-    frame.dataset.url = url;
     root.replaceChildren(frame);
   }
 
   const ready = (async () => {
     await Promise.race([setCanvasConfig(), new Promise((r) => setTimeout(r, 1500))]); // where canvas pages live
-    live = await watch(() => {}).catch(() => null);
+    live = await watch(news).catch(() => null);
     await open(opts.tab);
   })().catch((e) => none(e?.message || 'The app did not open.'));
   // The canvas origin came after the first load: load the page there.
@@ -65,6 +112,7 @@ export function mount(el, desk, opts = {}) {
     title: () => title,
     focus: () => frame?.focus(),
     close() {
+      removeEventListener('message', again);
       live?.stop();
       frame?.remove();
     },

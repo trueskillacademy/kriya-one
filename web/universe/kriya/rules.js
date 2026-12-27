@@ -11,6 +11,8 @@ export const HIGH = 92;
 
 export const FORMS = [['left', 'Fix to the left'], ['right', 'Fix to the right'], ['float', 'Small window'], ['mini', 'Icon only']];
 export const WAYS = [['hands', 'Hands-free'], ['hold', 'Hold'], ['press', 'Press, press']];
+/** What each way means, for the voice settings behind the gear. */
+export const wayHint = (w, phone) => ({ hands: 'I listen all the time', hold: phone ? 'Hold the round button while you talk' : 'Hold Space or the round button while you talk', press: phone ? 'Tap to start, tap again to send' : 'Press to start, press again to send' })[w];
 
 const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -50,21 +52,29 @@ const working = (s) => s?.phase === 'working';
 export function voiceView(l, s, busy = false) {
   const v = (state, title, sub) => ({ state, title, sub });
   if (l.lost) return v('muted', 'No connection', 'I try again by myself.');
-  const tap = l.phone ? 'Tap' : 'Press';
-  if (l.take || (l.way === 'hands' && l.live)) return v('listening', 'Listening', l.live ? `“${l.live}”` : l.way === 'hold' ? 'Let go when you are done' : `${tap} again when you are done`);
+  if (l.take && l.mic === 'opening') return v('ready', 'Opening the microphone', 'Talk when it says Recording');
+  // A take is open: what is said now is kept, and sent when it ends. Red, and its own word (listening is green: nobody talks).
+  if (l.take || (l.way === 'hands' && l.rec)) return v('recording', 'Recording', l.live ? `“${l.live}”` : endHint(l));
   if (l.gotIt) return v('thinking', 'Got it', 'Writing it down');
-  if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'You can talk over me' : '');
+  if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'I listen again after this' : '');
   if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');
   // The microphone's own troubles, and who else has it, in Companion's words.
   if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);
-  if (working(s) || l.sending) return v('thinking', s?.job?.parts?.length ? 'Working' : 'Thinking', l.note || (s?.job && s.job.title !== 'Thinking' ? stepLine(s) : 'One moment'));
+  // Classic's words (web/app/voice-ui.js). Before “Working”: it is short, and nothing is heard until it is over.
+  if (l.way === 'hands' && l.mic === 'calibrating') return v('calibrating', 'Calibrating background noise…', 'Stay quiet for a moment');
+  if (working(s) || l.sending) return v('thinking', s?.job?.parts?.length ? 'Working' : 'Thinking', l.note || (s?.job && s.job.title !== 'Thinking' ? stepLine(s) : ''));
+  if (busy && l.way !== 'hands') return v('thinking', 'Thinking', l.note || 'About something else. You can talk to me.');
   if (l.way === 'hands') {
-    if (l.mic === 'opening' || l.mic === 'calibrating') return v('ready', l.ear.title, l.ear.heard);
-    return v('listening', 'Listening', l.note || (busy ? 'I am busy with something else too' : 'Just talk'));
+    if (l.mic === 'opening') return v('ready', l.ear.title, l.ear.heard);
+    return v('listening', 'Listening', l.note || (l.measured ? 'Calibrated. Just talk' : busy ? 'I am busy with something else too' : 'Just talk'));
   }
   const how = l.phone ? `${l.way === 'hold' ? 'Hold' : 'Tap'} the round button and talk` : l.way === 'hold' ? 'Hold Space and talk' : 'Press Space and talk';
-  return v('ready', 'Ready', l.note || (busy ? 'I am busy with something else. You can talk to me.' : how));
+  return v('ready', 'Ready', l.note || how);
 }
+/** How a sentence that is being said ends. */
+export const endHint = (l) => (l.way === 'hands' ? 'I send it when you pause' : l.way === 'hold' ? 'Let go when you are done' : `${l.phone ? 'Tap' : 'Press'} again when you are done`);
+/** Kriya thinks or works, on whatever it is: then Stop is there. s: the server's state, l: talk.js L, master: Kriya's session. */
+export const isBusy = (s, l, master) => working(s) || (s?.phase === 'asking' && s.job?.state === 'running') || !!l?.sending || master?.status === 'working' || !!master?.op;
 /** The step that runs, in a few words. */
 export function stepLine(s) {
   const p = s?.job?.parts?.findLast?.((x) => x.s === 'working');
@@ -81,9 +91,9 @@ export const readsAloud = (m, s) => m?.role === 'assistant' && !m.meta?.progress
 /** A chat message as a row here: { id, who: 'you' | 'kriya' | 'line' | 'ask', … }, or null: not for this window. */
 export function row(m, state) {
   const meta = m.meta ?? {};
-  if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [] };
+  if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [], here: !!meta.universe };
   if (m.role === 'assistant') return /^\s*NO_REQUEST/i.test(m.text) ? null : { id: m.id, who: 'kriya', text: m.text, soft: !!meta.progress };
-  if (m.role === 'activity') return null; // the steps are under "Working"
+  if (m.role === 'activity') return meta.steps?.length ? { id: m.id, who: 'steps', meta: { steps: meta.steps } } : null;
   if (meta.kind === 'approval') {
     const a = meta.approval ?? {};
     // The one of an app is the question below the conversation; decided ones stay as a line.
@@ -94,11 +104,13 @@ export function row(m, state) {
   return m.text ? { id: m.id, who: 'line', text: m.text, bad: !!meta.error, worker: meta.workerId ?? null } : null;
 }
 export const rows = (chat, state) => chat.map((m) => row(m, state)).filter(Boolean);
-/** The small window: the last words of each side. */
+/** The small window: the last words of each side, and the steps between them. */
 export function lastTwo(all) {
   const i = all.findLastIndex((r) => r.who === 'you');
   const after = all.slice(i + 1).filter((r) => r.who !== 'line' || r.bad);
-  return [...(i >= 0 ? [all[i]] : []), ...after.slice(-1)];
+  const steps = after.findLast((r) => r.who === 'steps');
+  const last = after.at(-1);
+  return [...(i >= 0 ? [all[i]] : []), ...(steps && steps !== last ? [steps] : []), ...(last ? [last] : [])];
 }
 
 /**
@@ -114,7 +126,8 @@ export function below(s, front, seen = false) {
     const about = !s.ask.voiceAllowed && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}. ` : '';
     return { kind: 'ask', title: s.ask.question, sub: `${to.length ? `To ${to.join(', ')}. ` : ''}${about}${s.ask.detail ?? ''}`.trim(), warnings: s.ask.warnings ?? [], acts: [['yes', s.ask.voiceAllowed ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'Not now', '']], next };
   }
-  if (working(s)) return { kind: 'work', title: s.job?.title ?? 'Thinking', sub: '', warnings: [], acts: away(s, front, false), next };
+  // What it does is in the line at the top and in the steps: only what can be done is here.
+  if (working(s)) return { kind: 'work', title: '', sub: '', warnings: [], acts: away(s, front, false), next };
   if (s.phase === 'cut') return { kind: 'cut', title: 'Kriya was restarted before this was done', sub: `“${s.cut}”`, warnings: [], acts: [['cut-go', 'Do it again', 'go'], ['cut-leave', 'Leave it', '']], next };
   const acts = [...(s.undo ? [['undo', 'Undo', '']] : []), ...(s.redo ? [['redo', 'Put it back', '']] : []), ...(s.phase !== 'note' && s.job?.goOn ? [['go-on', 'Go on', 'go']] : []), ...away(s, front, seen)];
   if (s.phase === 'note' && s.note) return { kind: 'note', title: s.note.title, sub: s.note.sub ?? '', warnings: [], acts, next };
@@ -126,20 +139,6 @@ function away(s, front, seen) {
   const last = s.job?.sent?.at(-1)?.app;
   return last && last !== front?.id && !seen && s.job.state !== 'undone' ? [['show', 'Show me', '']] : [];
 }
-
-/** Three sentences to try for the app in front. They are only examples of what can be said. */
-const TRY = {
-  desktop: ['Open a new table', 'What did you do today?', 'Show me the files'],
-  sheet: ['Add a total row', 'Sort by the last column', 'Make a chart of this'],
-  presentation: ['Make this title shorter', 'Add a slide about risks', 'Use warmer colours'],
-  document: ['Make this shorter', 'Turn this into a list', 'Add a summary at the top'],
-  whiteboard: ['Add a note: call the printer', 'Show the newest page'],
-  workforce: ['Who is working now?', 'Give this to a worker'],
-  files: ['Open the newest file', 'Find a file by what is in it'],
-  settings: ['Make it dark', 'Speak slower'],
-  other: ['What is this?', 'Show the desktop', 'Open a new table'],
-};
-export const examples = (front) => TRY[front ? (TRY[front.id] ? front.id : 'other') : 'desktop'];
 
 /** "2 workers are busy, 1 waits for you", or ''. */
 export function crew(workers, given = []) {

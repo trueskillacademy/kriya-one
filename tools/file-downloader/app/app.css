@@ -169,3 +169,8 @@ input:focus-visible + .box { outline: 1px solid var(--cyan); outline-offset: 2px
   .card, .card.flash { animation: none; }
   .chip.state.busy i { animation: none; }
 }
+
+/* In a window of the OS view (?os=1) the window has the name. */
+[data-os] .brand { display: none; }
+[data-os] .top { padding-block: 6px; }
+[data-os] .bar { top: 39px; }

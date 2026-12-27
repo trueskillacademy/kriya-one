@@ -4,11 +4,13 @@ import type { Duplex } from 'node:stream';
 import { bus, type UpaEvent } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { isNoRequest, isSpokenYes, voiceAllowed } from './companionrules.ts';
+import { resolveAttachments, withFiles, type Attachment } from './files.ts';
 import * as guard from './guard.ts';
 import { harnessInfo, newHarnessSession } from './harness.ts';
 import { enqueue, turnEvents, type TurnEnd } from './inbox.ts';
 import * as ws from './linkws.ts';
 import { newId, store, type Approval, type InboxItem, type Worker } from './store.ts';
+import { claimTake } from './takes.ts';
 import { scanInjection, scanText } from './untrusted.ts';
 import { loadApps, NAME, plain, shown, smallThing, type App } from './universeapps.ts';
 import { createBridge, UniverseError, type Method } from './universebridge.ts';
@@ -41,6 +43,8 @@ interface Request {
   id: string;
   said: string;
   via: Via;
+  /** What was attached to it. */
+  files?: Attachment[];
   /** Its item in Kriya's inbox. */
   item: string;
 }
@@ -68,9 +72,9 @@ interface Job {
 /** One turn of the main session, as far as this file has to know it. */
 interface Turn {
   job: Job | null;
-  /** It holds something else too (a Classic message, a worker's report): Stop leaves it running. */
+  /** It holds something else too (a Classic message, a worker's report): closing the OS view leaves it running. */
   shared: boolean;
-  stopped: boolean;
+  stopped: boolean; stoppedAt?: number;
   /** The engine is being asked to take a request into this turn. */
   joining?: boolean;
   /** Its beginning was not seen here: the server was restarted in the middle. */
@@ -112,7 +116,8 @@ export interface Deps {
 export const fileHooks: { route: ((req: http.IncomingMessage, res: http.ServerResponse, url: URL, app: string) => Promise<void>) | null; resolve: ((name: string) => Promise<{ path: string; name: string } | null>) | null } = { route: null, resolve: null };
 
 const FILE = 'universe.json';
-const TEXT_MAX = 4000;
+/** What the page is told of a request: its words can be as long as in Classic. */
+const HEARD_MAX = 600;
 export const ASK_MS = 9 * 60_000;
 /** The page went without a word while work runs: how long it may take to come back (a reload). */
 const goneMs = () => Number(process.env.KRIYA_UNIVERSE_GONE_MS) || 8_000;
@@ -180,7 +185,8 @@ const nameOf = (id: string) => appOf(id)?.name ?? id;
 const list = (ids: string[]) => ids.map(nameOf).join(', ').replace(/, (?=[^,]*$)/, ' and ');
 const seen = (): Seen => ({ apps, open: view.open, files: view.files, front: view.front, selection });
 const live = () => job?.state === 'running';
-const short = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n - 2).trimEnd()}…` : s);
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+const short = (s: string, n = 40) => ((s = oneLine(s)).length > n ? `${s.slice(0, n - 2).trimEnd()}…` : s);
 const workerOf = (id: string): Worker | null => store.state.workers.find((w) => w.id === id) ?? null;
 const ENDED = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
 
@@ -234,11 +240,11 @@ export function init(o: Io, d: Partial<Deps> = {}) {
 // ---------------------------------------------------------------- a request
 
 /** What Kriya reads of a request: the words, what is on the screen, and once in a conversation how such a message is meant. */
-function message(said: string): string {
+function message(said: string, files: Attachment[] = []): string {
   const t = told();
   const first = t.first ? '' : FIRST;
   t.first = true;
-  return [said, onScreen(seen()), first].filter(Boolean).join('\n');
+  return [withFiles(said, files).trim(), onScreen(seen()), first].filter(Boolean).join('\n');
 }
 function told() {
   const conv = deps.main.conversation();
@@ -247,13 +253,18 @@ function told() {
 }
 
 async function say(b: any) {
-  const said = String(b?.text ?? '').replace(/\s+/g, ' ').trim();
+  const said = String(b?.text ?? '').replace(/\r\n?/g, '\n').trim();
+  // The files of the message, as POST /api/chat takes them (server/http.ts).
+  const { attachments: files, dropped } = resolveAttachments(b?.attachments);
+  if (dropped) throw new UniverseError(400, 'bad_request', 'A file could not be attached (20 at most). Remove it and send again.');
   const id = String(b?.id ?? '');
   const via: Via = b?.via === 'voice' ? 'voice' : 'typed';
-  if (!said || said.length > TEXT_MAX || !/^[\w-]{1,64}$/.test(id)) throw new UniverseError(400, 'bad_request', `Give a text of at most ${TEXT_MAX} characters and a message id.`);
+  if ((!said && !files.length) || !/^[\w:.-]{1,100}$/.test(id)) throw new UniverseError(400, 'bad_request', 'Give a text or a file, and a message id.');
   if (f.seen.includes(id)) return { how: 'duplicate' };
   f.seen = [...f.seen, id].slice(-300);
-  const m = smallThing(said, apps, view.front);
+  // A recording that is sent again (“Resend”) carries its first id, here and in Classic: one message, not two.
+  if (via === 'voice' && !(await claimTake(b.take)).ok) return { how: 'duplicate' };
+  const m = files.length ? null : smallThing(oneLine(said), apps, view.front);
   if (m) {
     if (m.do === 'stop') return { how: 'small', ...(await stop()) };
     if (m.do === 'undo') return { how: 'small', ...(await undo()) };
@@ -262,23 +273,23 @@ async function say(b: any) {
     if (m.do === 'open' || m.do === 'close' || m.do === 'next') return { how: 'small', act: m };
     if (m.do === 'app') return { how: 'small', ...(await small(said, m)) };
   }
-  return ask(said, via, id);
+  return ask(said, via, id, message(said, files), undefined, files);
 }
 
-async function ask(said: string, via: Via, id = newId('u'), words = message(said), same?: Job) {
+async function ask(said: string, via: Via, id = newId('u'), words = message(said), same?: Job, files: Attachment[] = []) {
   if (!live()) before = { job, undone, note };
   note = null;
   cutOff = null;
-  store.postChat('user', said, { universe: { via, id }, ...(via === 'voice' ? { voice: true } : {}) });
+  store.postChat('user', said, { ...(files.length ? { attachments: files } : {}), universe: { via, id }, ...(via === 'voice' ? { voice: true } : {}) });
   // Busy with something that is not a request from here: the turn that runs can take it, with some engines.
   if (turn && !turn.unseen && (!turn.job || (turn.shared && turn.job.state !== 'running'))) {
     const t = turn;
-    const j = newJob(said, via, id);
+    const j = newJob(said || nameOfFiles(files), via, id);
     Object.assign(t, { job: j, shared: true, stopped: false, joining: true });
     const took = await deps.main.steer(`[you${via === 'voice' ? ' (spoken)' : ''}, in the ${NAME}, while you work] ${words}`).catch(() => false);
     t.joining = false;
     if (took) {
-      f.open = [...f.open, { id, said, via, item: '' }];
+      f.open = [...f.open, { id, said, via, files, item: '' }];
       if (turn === t && t.job === j) show(j);
       changed();
       return { how: 'started' };
@@ -286,13 +297,15 @@ async function ask(said: string, via: Via, id = newId('u'), words = message(said
     if (t.job === j) t.job = null;
   }
   const soon = !turn && !waiting.length;
-  const r: Request = { id, said, via, item: '' };
+  const r: Request = { id, said, via, files, item: '' };
   waiting.push(r);
   f.open = [...f.open, r];
   put(via === 'voice' ? 'you (spoken)' : 'you', words, r, same);
   changed();
   return { how: soon ? 'started' : 'next' };
 }
+const nameOfFiles = (files: Attachment[] = []) => files.map((a) => a.name).join(', ');
+const heardOf = (r: Request) => r.said || nameOfFiles(r.files);
 /** Into Kriya's inbox. An idle Kriya begins with it inside enqueue, before its id is known here: `adding` is it then. */
 let adding: { r?: Request; same?: Job } | null = null;
 function put(from: string, words: string, r?: Request, same?: Job) {
@@ -320,6 +333,9 @@ function began(items: InboxItem[]) {
   const mine = waiting.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
   waiting = waiting.filter((r) => !mine.includes(r));
   turn = { job: null, shared: items.length > mine.length, stopped: false, unseen: false };
+  // Stop was pressed again while the turn before this one was ending: it was meant for this one too.
+  if (Date.now() - stopNext < 3000) setTimeout(() => void stop(), 50);
+  stopNext = 0;
   const on = now?.same ?? items.map((i) => goesOn.get(i.id)).find((j) => j);
   for (const i of items) goesOn.delete(i.id);
   if (on) {
@@ -327,7 +343,7 @@ function began(items: InboxItem[]) {
     jobs = jobs.filter((j) => j !== on);
     turn.shared = items.length > Math.max(1, mine.length);
     show((turn.job = Object.assign(on, { state: 'running', title: 'Going on', at: Date.now(), first: null, total: null })));
-  } else if (mine.length) show((turn.job = newJob(mine.map((r) => r.said).join(' '), mine.at(-1)!.via, mine[0]!.id)));
+  } else if (mine.length) show((turn.job = newJob(mine.map(heardOf).join(' '), mine.at(-1)!.via, mine[0]!.id)));
   changed();
 }
 function ended(e: TurnEnd) {
@@ -550,6 +566,10 @@ async function done(j: Job, app: App, label: string, o: any) {
   return { rev: o.rev, ...(unsaved ? { not_saved: unsaved } : {}), ...(o.ids ? { ids: o.ids } : {}), ...(o.check ? { from_the_file: { check: o.check } } : {}), ...news(app.id) };
 }
 
+/** The apps that have a window of their own, with the size each says (osdesk.ts). */
+export const sizedApps = () => apps.filter((x) => x.status !== 'coming' && !x.hidden).map((x) => ({ id: x.id, name: x.name, window: x.window }));
+export const tellPage = (m: { type: string; [k: string]: unknown }) => void (bridge.open && bridge.tell(m));
+
 export function appShow(a: { app: string; tab?: string }, workerId: string | null) {
   if (workerId) throw new UniverseError(403, 'refused', 'Only Kriya may do that.');
   if (!f.on) throw new UniverseError(404, 'off', `${NAME} is off.`);
@@ -671,7 +691,7 @@ function drop(rs: Request[]) {
   forget(rs.map((r) => r.id));
 }
 /** From here on nothing of the running work in the apps counts any more. Resolves once the open steps are rolled back. */
-async function halt(why: string, keepWaiting = false) {
+async function halt(why: string, keepWaiting = false, all = false) {
   epoch++;
   const on = working();
   const busy = [...new Set(on.flatMap((j) => j.parts.filter((p) => p.s === 'working').map((p) => p.app)))];
@@ -681,23 +701,31 @@ async function halt(why: string, keepWaiting = false) {
   if (!keepWaiting) drop([...waiting]);
   const t = turn;
   const mine = !!t?.job && t.job === job && live();
-  if (mine) {
-    t!.stopped = true;
-    forget([job!.id]);
-  }
+  // A second press while the turn is ending: another Escape would open Claude Code's own list of past messages.
+  const again = !!t?.stoppedAt && Date.now() - t.stoppedAt < 1500;
+  if (t && (mine || all)) t.stopped = true;
+  if (t && all && !again) t.stoppedAt = Date.now();
+  if (mine) forget([job!.id]);
   for (const [id, j] of workerJobs) if (j.state === 'running') delete f.given[id], workerJobs.delete(id);
   for (const j of on) finish(j, 'stopped', why);
-  if (mine) {
-    // Its words are only ours: the model needn't go on. Else it goes on with the rest, and is told.
-    if (!t!.shared) void deps.main.interrupt().catch((e) => console.error(`${NAME}: Stop:`, e));
-    else if (!t!.unseen) void deps.main.steer(`[${NAME}] The person pressed Stop: leave the request ${JSON.stringify(job!.name)}. Your other work goes on.`).catch(() => {});
+  if (mine || all) {
+    // Its words are only ours: the model needn't go on. Else it goes on with the rest, and is told. all: nothing goes on.
+    if (all ? (deps.main.busy() || t) && !again : !t!.shared) void deps.main.interrupt().catch((e) => console.error(`${NAME}: Stop:`, e));
+    else if (!all && !t!.unseen) void deps.main.steer(`[${NAME}] The person pressed Stop: leave the request ${JSON.stringify(job!.name)}. Your other work goes on.`).catch(() => {});
   }
   await rolled;
   changed();
 }
+/**
+ * Stop, as the person means it: Kriya is quiet after it. Its thinking ends whatever it is about: a request from here, a
+ * message from Classic, a worker's report (Classic's Interrupt does the same).
+ */
+let stopNext = 0;
 export async function stop() {
-  if (!working().length && !waiting.length && !question()) return { stopped: false };
-  await halt('Stopped');
+  const thinks = deps.main.busy() || !!turn;
+  if (!working().length && !waiting.length && !question() && !thinks) return { stopped: false };
+  if (turn?.stoppedAt && !waiting.length && store.state.inbox.length) stopNext = Date.now();
+  await halt('Stopped', false, true);
   return { stopped: true };
 }
 
@@ -815,20 +843,20 @@ export function state() {
   const phase = a ? 'asking' : live() || waiting.length ? 'working' : cutOff ? 'cut' : note ? 'note' : j ? j.state : 'idle';
   // A request that waits: for Kriya to begin, or for what it does now.
   const next = live() ? waiting : waiting.slice(1);
-  const soon = !live() && waiting[0] ? { id: waiting[0].id, name: short(waiting[0].said), state: 'running', title: turn || deps.main.busy() ? 'Kriya is busy with something else. This is next.' : 'Thinking', parts: [], steps: 0, sent: [], first: null, total: null, goOn: false, lead: null, via: waiting[0].via, here: true } : null;
+  const soon = !live() && waiting[0] ? { id: waiting[0].id, name: short(heardOf(waiting[0])), state: 'running', title: turn || deps.main.busy() ? 'Kriya is busy with something else. This is next.' : 'Thinking', parts: [], steps: 0, sent: [], first: null, total: null, goOn: false, lead: null, via: waiting[0].via, here: true } : null;
   const given = Object.entries(f.given).map(([app, w]) => ({ app, worker: w, name: workerOf(w)?.name ?? w, text: workerJobs.get(app)?.title ?? 'Starting' }));
   return {
     boot: BOOT, rev, name: NAME, phase, started: true,
-    heard: live() ? j!.said : waiting[0]?.said ?? j?.said ?? null,
+    heard: (live() ? j!.said : waiting[0] ? heardOf(waiting[0]) : j?.said)?.slice(0, HEARD_MAX) ?? null,
     job: soon ?? (j && { id: j.id, name: j.name, state: j.state, title: j.title, parts: j.parts.map((p) => ({ ...p })), lead: j.parts[0]?.app ?? null, steps: j.steps.length, sent: j.steps.map((s) => ({ app: s.app, label: s.label })).slice(-40), first: j.first, total: j.total, goOn: canGoOn(), via: j.via, here: j.here }),
     given,
     workers: {},
     /** Where Kriya or a worker is at work now: the ring in the dock. */
     working: [...new Set([...working().flatMap((x) => x.parts.filter((p) => p.s === 'working').map((p) => p.app)), ...given.map((g) => g.app)])],
-    waiting: next.map(({ id, said }) => ({ id, text: said })),
+    waiting: next.map((r) => ({ id: r.id, text: heardOf(r).slice(0, HEARD_MAX) })),
     note: live() || waiting.length ? null : note,
     ask: a ? { id: a.id, question: a.title, detail: a.details, action: a.outward?.action ?? '', target: a.outward?.target ?? null, recipients: a.outward?.recipients ?? [], voiceAllowed: voiceAllowed(a), warnings: a.warnings ?? [] } : null,
-    cut: cutOff?.said ?? null,
+    cut: cutOff ? heardOf(cutOff).slice(0, HEARD_MAX) : null,
     error: null,
     selection: selection && { app: selection.app, label: selection.label },
     front: view.front && { id: view.front, name: nameOf(view.front), file: view.files[view.front] ?? '' },
@@ -843,7 +871,7 @@ function changed() {
   bridge.tell({ type: 'state', ...state() });
 }
 
-const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens, readonly, hidden }) => ({ id, name, icon, status, kind, module, about, opens, readonly, hidden }));
+const publicApps = () => apps.map(({ id, name, icon, status, kind, module, about, opens, readonly, hidden, window }) => ({ id, name, icon, status, kind, module, about, opens, readonly, hidden, window }));
 /** `models`, `last`, `start`: a page made for the desk's own workers still asks; there is nothing to choose any more. */
 const options = () => ({ name: NAME, apps: publicApps(), started: true, models: [{ id: 'kriya', label: 'Kriya', efforts: ['medium'] }], last: { model: 'kriya', effort: 'medium', available: true } });
 
@@ -852,7 +880,7 @@ function cut(b: any) {
   const r = cutOff;
   if (!r) return {};
   cutOff = null;
-  if (b?.again) return ask(r.said, r.via);
+  if (b?.again) return ask(r.said, r.via, newId('u'), message(r.said, r.files), undefined, r.files);
   changed();
   return {};
 }
@@ -895,7 +923,7 @@ export function restore() {
   f.open = [...waiting];
   if (rest.length && deps.main.busy()) {
     f.open = [...rest, ...waiting];
-    show(newJob(rest.map((r) => r.said).join(' '), rest[0]!.via, rest[0]!.id, { title: 'Kriya was restarted and goes on' }));
+    show(newJob(rest.map(heardOf).join(' '), rest[0]!.via, rest[0]!.id, { title: 'Kriya was restarted and goes on' }));
     turn = { job, shared: false, stopped: false, unseen: true };
     watchUnseen();
   } else if (rest.length) cutOff = rest.at(-1)!;
@@ -937,7 +965,7 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     }
     const call = Object.hasOwn(CALLS, name) ? CALLS[name]! : null;
     if (!call || req.method !== 'POST') throw new UniverseError(404, 'not_found', 'not found');
-    const r = await call(await readJson(req, 64 * 1024));
+    const r = await call(await readJson(req, name === 'say' ? undefined : 64 * 1024)); // a message: as long as in Classic;
     return json(res, 200, { ...(r as object), state: state() }), true;
   } catch (e) {
     const c = e as UniverseError;

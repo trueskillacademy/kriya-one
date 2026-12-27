@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>File Downloader</title>
 <link rel="icon" href="data:,">
+<!-- In a window of the OS view its title bar has the name: the page leaves its own out (app.css [data-os]). -->
+<script>if (new URLSearchParams(location.search).has('os')) document.documentElement.dataset.os = '';</script>
 <script src="/_upa/bridge.js"></script>
 <link rel="stylesheet" href="/_upa/fonts/fonts.css">
 <link rel="stylesheet" href="app.css">

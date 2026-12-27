@@ -90,7 +90,7 @@ describe('The OS view, all parts together', () => {
   };
   const tell = async (p: Page, t: string) => {
     if (isPhone(p)) await p.click('[data-tab-to="kriya"]');
-    const at = isPhone(p) ? '#conv .k-ask input' : '#kriya > .k-ask input';
+    const at = isPhone(p) ? '#conv .k-ask textarea' : '#kriya > .k-ask textarea';
     await p.fill(at, t);
     await p.press(at, 'Enter');
   };
@@ -288,7 +288,7 @@ describe('The OS view, all parts together', () => {
     });
     await tell(p, 'Add the rows');
     await p.locator('#kriya .k-word', { hasText: 'First row' }).waitFor();
-    await p.click('#kriya .k-talk .stop');
+    await p.click('#kriya .k-ask .stop');
     await p.locator('#kriya .k-below', { hasText: 'Stopped' }).waitFor({ timeout: 1500 });
     assert.equal(over, false);
     assert.match(JSON.stringify(await d.kriya.verb('app_look', { app: 'sheet', what: 'A1:C5' })), /East/);
@@ -394,6 +394,7 @@ describe('The OS view in a whole Kriya One', () => {
     assert.match(await listed(), /app_open/);
     let p = await page('/universe');
     await p.click('#set');
+    await p.click('#win-settings a[data-nav="os-view"]');
     const row = (n: string) => p.locator(`#win-settings [data-row="${n}"]`);
     const on = (n: string) => row(n).locator('[aria-pressed="true"]').textContent();
     assert.deepEqual([await on('Kriya’s window'), await on('Way to talk'), await on('Wallpaper')], ['Small window', 'Hold to talk', 'First light']);
@@ -414,10 +415,12 @@ describe('The OS view in a whole Kriya One', () => {
     await p.evaluate(() => localStorage.clear()); // it is Kriya that keeps it, not this browser
     await p.reload();
     await p.waitForSelector('#kriya [data-form="right"][aria-pressed="true"]');
-    await p.waitForSelector('#kriya [data-way="press"][aria-pressed="true"]');
+    await p.click('#kriya .k-gear');
+    await p.waitForSelector('.kw-pop [data-way="press"][aria-checked="true"]');
+    await p.keyboard.press('Escape');
     assert.equal(await p.getAttribute('#area', 'data-scene'), 'paper');
-    await p.fill('#kriya > .k-ask input', 'Hello from the desktop');
-    await p.press('#kriya > .k-ask input', 'Enter');
+    await p.fill('#kriya > .k-ask textarea', 'Hello from the desktop');
+    await p.press('#kriya > .k-ask textarea', 'Enter');
     await p.locator('#kriya .k-you', { hasText: 'Hello from the desktop' }).waitFor();
     await p.click('#back');
     // No engine here: the request still waits for its answer, so leaving is asked about.
@@ -437,7 +440,7 @@ describe('The OS view in a whole Kriya One', () => {
     await p.waitForFunction(() => !!navigator.serviceWorker?.controller, null, { timeout: 15_000 });
     await p.evaluate(() => (sessionStorage.clear(), ((window as any).same = true)));
     await p.click('.dock [data-id="settings"]');
-    await p.locator('#win-settings [data-row]').first().waitFor();
+    await p.locator('#win-settings #app[data-page]').waitFor();
     await p.waitForTimeout(4000); // the reload came after 3 s
     assert.equal(await p.evaluate(() => (window as any).same), true, 'the same page still');
     assert.equal(await p.locator('#win-settings').isVisible(), true);

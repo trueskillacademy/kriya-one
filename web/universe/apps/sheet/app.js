@@ -4,6 +4,7 @@ import { createWorkbook } from '../../../vendor/ooxml-sheet/core.js';
 import { lostInCsv, readCsv, writeCsv } from './csv.js';
 import { SheetDoc } from './doc.js';
 import { guide } from './guide.js';
+import { keepScroll } from '../document/office-ui.js';
 import { SheetView } from './view.js';
 import { loadXlsx, saveXlsx } from './xlsx.js';
 import { cellName } from './refs.js';
@@ -229,6 +230,27 @@ export async function mount(el, host) {
         show(workbook, got.name);
       } else if (!doc) show(blank(), 'New sheet.xlsx');
       return { docId: doc.docId, rev: doc.rev, summary: doc.summary() };
+    },
+    /** Another program wrote the open file: it is loaded again where the person was, unless something here is not saved. */
+    async changed({ path, stamp }) {
+      while (saving) await saving.catch(() => {});
+      const same = () => doc && file?.path === path && file.stamp !== stamp && dirty === clean && !stuck && !doc.open && !view.typingAt();
+      if (!same()) return;
+      const got = await host.files.read(path);
+      if (!same() || got.stamp === file.stamp) return;
+      const { workbook, csv } = await read(got);
+      if (!same()) return;
+      const { rev } = doc;
+      const at = view.at();
+      const back = keepScroll(view.el);
+      file = { path: got.path, name: got.name, stamp: got.stamp, first: !!got.first, ...(csv ? { csv } : {}) };
+      mine = null;
+      show(workbook, got.name);
+      doc.rev = rev + 1;
+      doc.replaced = doc.rev; // Kriya looks again before the next step
+      view.goTo(at);
+      await back();
+      view.say('Another program changed this file. This is the new version');
     },
     look: (q) => doc.look(q),
     do: (x) => doc.do(x),

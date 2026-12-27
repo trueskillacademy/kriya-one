@@ -573,8 +573,9 @@ describe('S12–S15 · bin/kriya-native-shell.mjs (real wrapper, pass-through bw
     assert.ok(!r.stdout.includes('upa-secret') && !r.stdout.includes('tool-secret'));
   });
 
+  // nproc 0: the stand-in sandbox has no user namespace, so a cap would count every thread of this user (S15 tests the cap).
   test('S14: writable per-worker caches (npm/pip/go/XDG) inside the worker tmp; HOME untouched', () => {
-    const plan = { ...ng.resolveNativeGuardPlan({ id: 'cache', cwd }, { role: 'shell' }), useScope: false };
+    const plan = { ...ng.resolveNativeGuardPlan({ id: 'cache', cwd }, { role: 'shell', nproc: 0 }), useScope: false };
     ng.ensurePlanDirs(plan);
     const r = runShell(writePlan(plan), ['-c', 'for v in XDG_CACHE_HOME npm_config_cache PIP_CACHE_DIR GOCACHE; do eval d=\\$$v; mkdir -p "$d" && touch "$d/ok" && echo "$v=$d"; done']);
     assert.equal(r.status, 0, r.stderr);

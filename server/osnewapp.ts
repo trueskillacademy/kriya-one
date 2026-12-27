@@ -5,10 +5,12 @@ import type http from 'node:http';
 import path from 'node:path';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
+import { liveOf } from './canvascheck.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
 import { cleanName, cleanWant, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng } from './osnewappicon.ts';
+import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
 import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
 import * as publish from './publish.ts';
@@ -54,6 +56,8 @@ interface Rec {
   without: boolean;
   /** Where the finished program is started. */
   open: string | null;
+  /** How often it was sent back because it was not live. */
+  again?: number;
   createdAt: string;
 }
 
@@ -64,6 +68,8 @@ export interface Deps {
   spawn: typeof spawnWorker;
   pack: (a: PackArgs) => ReturnType<typeof packApp>;
   start: (file: string, args: string[]) => void;
+  /** Is what was built live both ways (livecheck.ts)? null: it can't be looked at here. */
+  live: (url: string) => ReturnType<typeof liveOf>;
 }
 let list: Rec[] | null = null;
 let parts: Parts | null = null;
@@ -76,6 +82,7 @@ const deps: Deps = {
     c.on('error', (e) => console.error(`newapp: ${path.basename(file)} did not start: ${e.message}`));
     c.unref();
   },
+  live: liveOf,
 };
 export const _setDeps = (d: Partial<Deps>) => void Object.assign(deps, d);
 
@@ -226,27 +233,30 @@ inboxEvents.prependListener('item', (item: { id: string; from: string; text: str
 
 const DATA = (r: Rec) => `The app's name and what it should do are the person's own words, as data:\n${JSON.stringify({ name: r.name, what_it_should_do: r.want })}`;
 const LOOK = 'It must look good in light and dark, work with the keyboard, and fit a narrow and a wide window. Short, plain words. No sample data that looks real.';
+/** Live both ways: checked by Kriya before the app counts as done. `UPA` is there in every page Kriya serves. */
+const LIVE = (own: boolean) => `REQUIRED, and Kriya checks it: the open app follows Kriya, and Kriya can work it. window.UPA is given to the page by Kriya${own ? '' : ' (not when the app is online: write window.UPA?.…)'}; don't load it yourself.\n${own ? '- One function load() fetches the data and draws it in place, without losing what is being typed. UPA.onData(load): Kriya calls it when the data changed elsewhere.\n' : ''}- UPA${own ? '' : '?'}.onState((s) => …) shows what is in s (the view, filter, date, selected entry, input: whatever the app can show; ignore what is missing), and UPA${own ? '' : '?'}.setState({…}) says the same once at the start and each time the person changes it.`;
 const STEPS = 'Report with `progress` as you go, one short plain line each (people read it under the icon): "1/4 …" when the plan stands, "2/4 …" when the first screen works, "3/4 …" when everything is built, "4/4 …" when you have tried every button.';
 
 function brief(r: Rec): { task: string; approach: string; verification: string } {
   const f = folderOf(r);
+  const size = suggestWindow(`${r.name} ${r.want}`);
   if (r.tool)
     return {
       task: `Build a Kriya desktop app (a Kriya tool) in ${f}.\n\n${DATA(r)}`,
-      approach: `The app's setup is decided and recorded: only this person uses it, on this computer, inside Kriya. Don't open the app wizard and don't publish anything.\nWrite manifest.json: {"slug":${JSON.stringify(r.slug)},"name":${JSON.stringify(r.name)},"description":"…","summary":"…","app":{"start":"start.mjs"},"secrets":[],"workers":false}\nstart.mjs is plain Node without packages. It listens on 127.0.0.1:$PORT, serves index.html at / and its API under it. The page uses relative addresses only (fetch('api/items')), and loads nothing from the internet. Data goes into state/ inside $UPA_TOOL_DIR.\nIf app.json is in the folder, leave it alone.\n${LOOK}\n${STEPS}`,
-      verification: 'Start it with a PORT of your own, open every screen, save something, start it again and see that it is still there. Kriya starts it once more itself before the person gets it.',
+      approach: `The app's setup is decided and recorded: only this person uses it, on this computer, inside Kriya. Don't open the app wizard and don't publish anything.\nWrite manifest.json: {"slug":${JSON.stringify(r.slug)},"name":${JSON.stringify(r.name)},"description":"…","summary":"…","app":{"start":"start.mjs"},"window":${JSON.stringify(size)},"secrets":[],"workers":false}\n${windowRule(size)}\nstart.mjs is plain Node without packages. It listens on 127.0.0.1:$PORT, serves index.html at / and its API under it. The page uses relative addresses only (fetch('api/items')), and loads nothing from the internet. Data goes into state/ inside $UPA_TOOL_DIR.\n${LIVE(true)}\nIf app.json is in the folder, leave it alone.\n${LOOK}\n${STEPS}`,
+      verification: 'Start it with a PORT of your own, open every screen at the size you wrote as "window", save something, start it again and see that it is still there. Kriya starts it once more itself before the person gets it.',
     };
   if (r.kind === 'web') {
     const app = publish.getApp(r.slug);
     return {
       task: `Build a web app that can be published later, in ${f}.\n\n${DATA(r)}`,
-      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LOOK}\n${STEPS}`,
+      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LIVE(false)}\n${LOOK}\n${STEPS}`,
       verification: 'Open index.html through a small local server, use every button at 390 and 1280 pixels width, and look for errors in the browser. Kriya looks at it itself before the person gets it.',
     };
   }
   return {
     task: `Build the web files of an app that becomes a normal program on this computer (${systemName(deps.parts().platform)}), in ${f}/web.\n\n${DATA(r)}${r.without ? `\nLeave out what needs ${r.more}: the person agreed to have it without that part. Say so inside the app where it matters.` : ''}`,
-    approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone", "computer-sound"\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":{"width":1000,"height":700}}. Nothing else goes in it.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
+    approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone", "computer-sound"\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":${JSON.stringify(size)}}. Nothing else goes in it. "window" is the size its window opens at: decide it for this app (${size.width} x ${size.height} is a first guess; a calculator is about 360 x 560), at least 320 x 240.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
     verification: 'Open web/index.html through a small local server with a stand-in for window.app and use every button, also with every request refused. Kriya checks the files and the list itself and makes the program.',
   };
 }
@@ -274,17 +284,44 @@ workerHooks.end.push((w, how, detail) => {
   return true;
 });
 
+/** The builder left the window's size out, or wrote one that can't be: Kriya's own first guess goes into the manifest. */
+function giveWindow(r: Rec) {
+  try {
+    const m = publish.readJsonInside(folderOf(r), 'manifest.json');
+    if (!m || typeof m !== 'object' || Array.isArray(m) || windowOf(m.window)?.width) return; // no proper manifest: the check says so
+    publish.writeInFolder(folderOf(r), 'manifest.json', `${JSON.stringify({ ...m, window: { ...suggestWindow(`${r.name} ${r.want}`), ...(m.window?.fill === true ? { fill: true } : {}) } }, null, 2)}\n`);
+  } catch (e) {
+    console.error(`newapp: the window size of ${r.slug} was not written: ${(e as Error).message}`); // it opens at a medium size
+  }
+}
+
+/**
+ * A new app has to be live both ways (livecheck.ts). One that is not goes back to a worker with the reason, twice at
+ * most; then the person hears why it is not ready. True: it is with the worker again.
+ */
+async function sentBack(r: Rec, url: string, still: () => boolean): Promise<boolean> {
+  const live = await deps.live(url).catch((e) => (console.error(`newapp: ${r.slug}: not looked at: ${(e as Error).message}`), null));
+  if (!live?.problem || !still()) return false;
+  if ((r.again ?? 0) >= 2) throw new NewAppError(422, 'check', `It does not follow what Kriya changes: ${live.problem}`);
+  r.again = (r.again ?? 0) + 1;
+  r.why = `Kriya looked at it: ${live.problem}`;
+  build(r);
+  return true;
+}
+
 /** Kriya's own look at what was built. */
 async function check(r: Rec) {
   set(r, { state: 'checking', why: null });
   const still = () => all().includes(r) && r.state === 'checking';
   try {
     if (r.tool) {
+      giveWindow(r);
       await guardTools('new app');
       const t = getTool(r.slug);
       if (!t?.app) throw new NewAppError(422, 'check', 'The app has no proper manifest.json, so Kriya can’t open it.');
       const wrong = await startCheck(t);
       if (wrong) throw new NewAppError(422, 'check', `The app did not start: ${wrong}`);
+      if (await sentBack(r, `/tools/${r.slug}/app/`, still)) return;
     } else if (r.kind === 'web') {
       if (!fs.existsSync(path.join(folderOf(r), 'index.html'))) throw new NewAppError(422, 'check', 'The app has no first page (index.html).');
       const shown = (await canvas.showPageChecked({ title: r.name, folder: folderOf(r), focus: false, lifecycle: 'permanent' })) as { item_id: string; app?: { ok: boolean; error?: string } };
@@ -292,6 +329,7 @@ async function check(r: Rec) {
         canvas.closeItem(shown.item_id);
         throw new NewAppError(422, 'check', `The app did not start: ${shown.app.error ?? 'no reason given'}`);
       }
+      if (await sentBack(r, canvas.itemUrl(canvas.getItem(shown.item_id)), still)) return void canvas.closeItem(shown.item_id);
       r.itemId = shown.item_id;
     } else {
       const f = folderOf(r);
@@ -362,7 +400,7 @@ const CALLS: Record<string, (b: any) => unknown> = {
     if (r.state !== 'failed' && r.state !== 'stopped') throw new NewAppError(409, 'busy', 'It is being built already.');
     if (r.kind === 'native' && deps.parts().list()[0]!.state === 'none') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
     const why = r.why;
-    set(r, { state: 'waiting' });
+    set(r, { state: 'waiting', again: 0 });
     r.why = why; // the next worker is told what went wrong
     void begin(r);
     return { app: view(r) };

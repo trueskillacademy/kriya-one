@@ -7,16 +7,14 @@ import { scrollPage } from '/ui/pagescroll.js';
 import { pickForReview } from '/ui/pendingapprovals.js';
 import { isPhoneView, phoneScroll } from '/ui/phonekeys.js';
 import { pointApi, pointButton } from '/ui/review.js';
-import { stopListening, voice } from '/ui/voice.js';
+import { voice } from '/ui/voice.js';
 import { api } from '/ui/app/api.js';
 import { pendingApprovals, tapDecide } from '/ui/app/approvals.js';
 import { focusItem, frame, hasVersions, registerReviewUi, renderCanvas, step } from '/ui/app/canvas.js';
+import { place } from '/ui/app/canvasplace.js';
 import { h, toast } from '/ui/app/dom.js';
 import { registerPainter } from '/ui/app/render.js';
 import { reviewOn, S } from '/ui/app/state.js';
-import { blobOpen, renderBlob } from '/ui/app/status-dot.js';
-import { talkToItem } from '/ui/app/talk.js';
-import { $updates } from '/ui/app/updates.js';
 
 // ---------------- review mode ----------------
 // One canvas item, the focused one, fills the whole screen: no chat, top bar or tab row. A small dot bottom left shows
@@ -27,12 +25,12 @@ import { $updates } from '/ui/app/updates.js';
 
 const REVIEW_KEY = 'upa.review';
 const $reviewBtn = document.getElementById('btn-review');
-const updatesHome = { parent: $updates.parentElement, next: $updates.nextSibling };
+const updatesHome = place.updates && { parent: place.updates.parentElement, next: place.updates.nextSibling };
 let fsOurs = false; // this tab asked for browser full screen (so leaving it ends review mode, and review off leaves it)
 
 function applyReview() {
   const on = reviewOn();
-  document.body.classList.toggle('review', on);
+  place.root.classList.toggle('review', on);
   $reviewBtn.setAttribute('aria-pressed', String(on));
   $reviewBtn.classList.toggle('on', on);
   try {
@@ -40,10 +38,10 @@ function applyReview() {
   } catch {}
   if (!on) {
     leaveFullscreen();
-    if ($updates.parentElement !== updatesHome.parent) updatesHome.parent.insertBefore($updates, updatesHome.next);
-    blobOpen(false);
+    if (updatesHome && place.updates.parentElement !== updatesHome.parent) updatesHome.parent.insertBefore(place.updates, updatesHome.next);
+    place.dotLabel(false);
   }
-  renderBlob();
+  place.dot();
 }
 
 /** From this panel (button, R, Esc, ⋯ menu, clicker). gesture: a user action, which may enter browser full screen. */
@@ -55,7 +53,7 @@ export async function setReviewMode(on, gesture = false) {
   applyReview();
   renderCanvas();
   try {
-    await api('/api/review-mode', { on });
+    await api('/api/review-mode', { on, ...(on && place.part ? { item_id: S.canvas.focus } : {}) });
   } catch (e) {
     S.canvas.review = before;
     applyReview();
@@ -130,15 +128,14 @@ export function scrollEnd(d) {
 
 /** The few controls review mode keeps, top right: the item and its version, talk, Point & say, the updates, leave. */
 function reviewCtl(item) {
-  const talk = () => (voice.state === 'rec' ? stopListening(true) : voice.state === 'idle' && talkToItem());
   // own-head: the phone's live view shows its own title in its header, so no second one here (web/phonekeys.js).
   return h('div', { class: `review-ctl${isPhoneView(item) ? ' own-head' : ''}`, role: 'toolbar', 'aria-label': 'Review mode' },
-    $updates,
+    place.updates,
     h('span', { class: 'rc-title', title: `${item.title}${hasVersions(item) ? ` · v${item.current}` : ''}` }, h('span', { class: 't' }, item.title), hasVersions(item) ? h('span', { class: 'v' }, `v${item.current}`) : null),
     // The clicker's ▲ ▼ scroll the page here, so switching items is these two (and Alt PageUp / PageDown).
     S.canvas.items.length > 1 ? h('button', { type: 'button', class: 'ghost icon-btn rc-prev', title: 'Previous item (Alt PageUp)', 'aria-label': 'Previous item', onclick: () => step(-1) }, icon('chevron-up')) : null,
     S.canvas.items.length > 1 ? h('button', { type: 'button', class: 'ghost icon-btn rc-next', title: 'Next item (Alt PageDown)', 'aria-label': 'Next item', onclick: () => step(1) }, icon('chevron-down')) : null,
-    h('button', { type: 'button', class: `ghost icon-btn rc-talk${voice.state === 'rec' ? ' rec' : ''}`, title: 'Talk about this item (press again to send)', 'aria-label': 'Talk about this item', onclick: talk }, icon('mic')),
+    h('button', { type: 'button', class: `ghost icon-btn rc-talk${voice.state === 'rec' ? ' rec' : ''}`, title: 'Talk about this item (press again to send)', 'aria-label': 'Talk about this item', onclick: () => place.talk() }, icon('mic')),
     pointButton(),
     h('button', { type: 'button', class: 'ghost icon-btn rc-exit', title: 'Leave review mode (Esc)', 'aria-label': 'Leave review mode', onclick: () => setReviewMode(false, true) }, icon('minimize-2')),
   );
@@ -190,7 +187,7 @@ export function startReviewMode() {
   // R toggles, Esc leaves (first point mode, when that is on). Keys the clicker, a menu or a dialog took don't count.
   // In review mode Alt + PageUp / PageDown switch items (the clicker's ▲ ▼, plain PageUp / PageDown, scroll the page).
   window.addEventListener('keydown', (e) => {
-    if (keyCaptured(e.target)) return;
+    if (keyCaptured(e.target) || !place.keys()) return;
     if (reviewOn() && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'PageDown' || e.key === 'PageUp') && !document.querySelector('dialog[open]')) {
       e.preventDefault();
       if (!e.repeat) step(e.key === 'PageUp' ? -1 : 1);

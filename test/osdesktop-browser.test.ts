@@ -100,7 +100,7 @@ describe('The OS view’s desktop', () => {
     await p.click('.dock [data-id="desk"]');
     assert.equal(await front(), null);
     await p.waitForSelector('.d-ico[data-id="sheet"]', { state: 'visible' });
-    assert.equal(await p.getAttribute('.dock [data-id="desk"]', 'aria-label'), `Back to ${await p.textContent('.dock [data-id="workforce"] .tip')}`);
+    assert.equal(await p.getAttribute('.dock [data-id="desk"]', 'aria-label'), 'Back to 2 windows');
     await p.keyboard.press('Control+Alt+KeyH');
     assert.equal(await front(), 'workforce');
     assert.equal(await p.locator('#win-workforce .w-main h2').first().textContent().then((t) => /Tax research/.test(t!)), true, 'the same place');

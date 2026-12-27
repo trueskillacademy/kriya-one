@@ -80,6 +80,8 @@ ThreadingHTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
 const INDEX = `<!doctype html><html><head><meta charset="utf-8"><title>Expenses</title><link rel="stylesheet" href="style.css"></head>
 <body><h1>Expense tracker</h1><ul id="list"></ul><script src="app.js"></script></body></html>`;
 const APP_JS = `fetch('api/expenses').then((r) => r.json()).then((rows) => { for (const e of rows) { const li = document.createElement('li'); li.textContent = e.what + ' ' + e.amount; document.getElementById('list').append(li); } });`;
+/** The same, live as a new app has to be (server/livecheck.ts). */
+const LIVE_JS = `const load = () => fetch('api/expenses').then((r) => r.json()).then((rows) => document.getElementById('list').replaceChildren(...rows.map((e) => Object.assign(document.createElement('li'), { textContent: e.what + ' ' + e.amount })))); UPA.onData(load); load();`;
 
 before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
@@ -223,7 +225,7 @@ test('SB1: canvas_show of a localhost URL is refused with the right way to show 
 });
 
 test('SB1: canvas_check lets the assistant see its own canvas item as the user does', { skip: CHROME ? false : 'needs Chromium (CHROMIUM_PATH)' }, async () => {
-  const dir = appFolder('check', { 'index.html': INDEX, 'app.js': APP_JS, 'style.css': 'h1{color:#c00}', 'server.py': SERVER_PY, 'start.sh': '#!/bin/bash\nexec python3 server.py\n' });
+  const dir = appFolder('check', { 'index.html': INDEX, 'app.js': LIVE_JS, 'style.css': 'h1{color:#c00}', 'server.py': SERVER_PY, 'start.sh': '#!/bin/bash\nexec python3 server.py\n' });
   const r = await agent('canvas_show', { title: 'Check', folder: dir });
   assert.equal(r.body.app?.ok, true);
   const tok = await canvasToken(r.body.url);
@@ -234,6 +236,7 @@ test('SB1: canvas_check lets the assistant see its own canvas item as the user d
   // What the user sees, after its scripts ran: the row the app fetched with a relative path.
   assert.match(c.body.text, /Expense tracker/);
   assert.match(c.body.text, /books 450/);
+  assert.deepEqual(c.body.live, { data: 'ok', state: 'not applicable' });
   assert.deepEqual(c.body.failed_requests, []);
   assert.ok(c.body.screenshot && fs.existsSync(c.body.screenshot), c.body.screenshot);
   // A blank page is called blank.

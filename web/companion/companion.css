@@ -50,6 +50,8 @@ html:has(> .cmp-page) { background: transparent; }
 [data-ear="cal"] .meter i { display: none; }
 [data-ear="cal"] .meter i:first-child { display: block; width: 100%; height: 100%; border-radius: 0; transform-origin: left; animation: fill 1.7s linear both; }
 @keyframes fill { from { transform: scaleX(.05); } to { transform: none; } }
+/* being recorded: the usual red, with the word “Recording” */
+[data-ear="rec"] .ear-ico { background: #D92D20; color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, #D92D20 35%, transparent); } [data-ear="rec"] .ear-txt strong::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: #D92D20; }
 /* muted: another icon, another word, a striped band across the row and a filled button. Not only a colour. */
 [data-ear="off"] .ear { margin-top: 4px; padding-block: 8px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ts-text) 13%, transparent) 0 7px, transparent 7px 14px); border-block: 1px solid var(--ts-border-strong); }
 [data-ear="off"] .ear-ico { border-radius: 8px; background: var(--ts-text); color: var(--ts-surface); }

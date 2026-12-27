@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tasks</title><style>body { margin: 0; padding: 12px; font: 16px sans-serif; } li { height: 40px; } dialog { padding: 20px; }</style></head>
+<body>
+<form id="add"><input id="new" placeholder="Add a task"><button>Add</button></form>
+<nav><button type="button" data-filter="all" aria-pressed="true">All</button><button type="button" data-filter="short" aria-pressed="false">Short</button><button type="button" id="ask">Ask</button></nav>
+<ul id="list"></ul>
+<dialog id="dlg"><p>Sure?</p><button id="no">No</button></dialog>
+<script>
+  const HOW = 'plain'; // the test writes: plain, focus or listens
+  const $ = (id) => document.getElementById(id);
+  let items = [], filter = 'all';
+  window.loads = 0;
+  const render = () => {
+    $('list').replaceChildren(...items.filter((i) => filter === 'all' || i.text.length < 6).map((i) => Object.assign(document.createElement('li'), { textContent: i.text })));
+    document.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.filter === filter));
+  };
+  const load = async () => ((items = await (await fetch('api/items')).json()), window.loads++, render());
+  $('add').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $('new').value;
+    $('new').value = '';
+    items = await (await fetch('api/items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })).json();
+    render();
+  };
+  document.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => ((filter = b.dataset.filter), render(), HOW === 'listens' && UPA.setState({ filter }))));
+  $('ask').onclick = () => $('dlg').showModal();
+  $('no').onclick = () => $('dlg').close();
+  if (HOW === 'focus') addEventListener('focus', load);
+  if (HOW === 'listens') {
+    UPA.onData(load);
+    UPA.onState((s) => ((filter = s.filter ?? filter), render()));
+    UPA.setState({ filter });
+  }
+  load();
+</script>
+</body>
+</html>

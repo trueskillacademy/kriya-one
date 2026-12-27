@@ -34,10 +34,10 @@ describe('The OS view’s page', () => {
     await p.goto(`${d.base}/universe`);
   });
   const started = async () => {
-    await p.waitForSelector('#kriya .k-ask input');
+    await p.waitForSelector('#kriya .k-ask textarea');
     await p.waitForSelector('.dock [data-id="test2"]');
   };
-  const tell = async (t: string) => (await p.fill('#kriya > .k-ask input', t), await p.press('#kriya > .k-ask input', 'Enter'));
+  const tell = async (t: string) => (await p.fill('#kriya > .k-ask textarea', t), await p.press('#kriya > .k-ask textarea', 'Enter'));
   /** Kriya's window says it: its talk line, what is below the conversation, or its last answer. */
   const says = (re: RegExp, ms = 8000) => p.waitForFunction((x) => new RegExp(x).test(['.k-word', '.k-below', '.k-log'].map((q) => document.querySelector(`#kriya ${q}`)?.textContent ?? '').join('\n')), re.source, { timeout: ms });
   const inside = (id: string) => p.frameLocator(`#win-${id} iframe`);
@@ -54,7 +54,7 @@ const act = (id: string) => p.waitForSelector(`#kriya [data-act="${id}"]`).then(
     await tell('Put in the sales and write a summary');
     await says(/Adding the regions/);
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/working.png` });
-    assert.ok(await p.isVisible('#kriya .k-talk .stop'));
+    assert.ok(await p.isVisible('#kriya .k-ask .stop'));
     assert.equal(await p.textContent('#undo-lbl'), 'Stop and undo');
     await says(/The table is filled in/);
     await rings; // in the bar, around every app Kriya worked in
@@ -84,7 +84,7 @@ const act = (id: string) => p.waitForSelector(`#kriya [data-act="${id}"]`).then(
     await tell('Do both');
     await says(/Second/);
     const t0 = Date.now();
-    await p.click('#kriya .k-talk .stop');
+    await p.click('#kriya .k-ask .stop');
     await says(/Stopped/);
     assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
     await p.waitForTimeout(300);
@@ -136,7 +136,7 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     assert.deepEqual(await lines('test2'), ['Sent to priya@example.com']);
     await tell('Send it again to both');
     await act('no');
-    await p.waitForFunction(() => (document.querySelector('#kriya .k-talk .stop') as HTMLElement).hidden);
+    await p.waitForFunction(() => (document.querySelector('#kriya .k-ask .stop') as HTMLElement).hidden);
     assert.equal((await lines('test2')).length, 1);
   });
 
@@ -144,8 +144,12 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await started();
     await tell('Open the Test Table');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test');
+    // A new app's frame does not take a press in its first moment (Chromium gives it to the page around it): as slow as a person.
+    await p.waitForTimeout(250);
     await tell('open test notes');
     await p.waitForFunction(() => document.querySelector('.dock .front')?.getAttribute('data-id') === 'test2');
+    await inside('test2').locator('button').waitFor();
+    await p.waitForTimeout(250);
     await inside('test2').locator('button').click();
     await p.locator('#kriya .k-pt', { hasText: 'line 1' }).waitFor();
     await tell('mark this');
@@ -196,11 +200,11 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await p.keyboard.down('Control');
     await p.keyboard.down('Alt');
     await p.keyboard.down('KeyK'); // hold to talk, told to the window by the app's frame
-    await p.waitForSelector('#kriya[data-voice="listening"]');
+    await p.waitForSelector('#kriya[data-voice="recording"]');
     await p.keyboard.up('KeyK');
     await p.keyboard.up('Alt');
     await p.keyboard.up('Control');
-    await p.waitForSelector('#kriya:not([data-voice="listening"])');
+    await p.waitForSelector('#kriya:not([data-voice="recording"])');
     for (let i = 0; i < 60 && (await mic()) === 'live'; i++) await p.waitForTimeout(50);
     assert.notEqual(await mic(), 'live');
     const q = await ctx.newPage();
@@ -217,6 +221,9 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     const field = inside('test').locator('[name="text"]').first();
     await field.waitFor();
     const win = async () => (await p.locator('#kriya').boundingBox())!;
+    await p.click('#win-test [data-win="fill"]'); // an app that fills stays where it is: her window has to step aside
+    await p.waitForFunction(() => document.querySelector('#win-test [data-fills="true"]'));
+    await p.waitForTimeout(100);
     const a = (await field.boundingBox())!;
     const clear = (b: { x: number; y: number; width: number; height: number }) => a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height;
     // Its own place, by hand, is right on that line.
@@ -236,17 +243,24 @@ d.play(async (t, verb) => (assert.match(t.prompt, /Go on with this request/), aw
     await p.click('.dock [data-id="test2"]');
     for (let i = 0; i < 60 && Math.abs((await win()).x - put.x) > 1; i++) await p.waitForTimeout(50);
     assert.ok(Math.abs((await win()).x - put.x) <= 1, 'back in its own place');
+    // At its own size the app stands beside her window, and the line in it is free as well.
+    await p.click('.dock [data-id="test"]');
+    await p.click('#win-test [data-win="fill"]');
+    await field.focus();
+    const apart = async () => { const [l, b] = [(await field.boundingBox())!, await win()]; return l.x + l.width <= b.x || l.x >= b.x + b.width || l.y + l.height <= b.y || l.y >= b.y + b.height; };
+    for (let i = 0; i < 60 && !(await apart()); i++) await p.waitForTimeout(50);
+    assert.ok(await apart(), `beside the line, at its own size: ${JSON.stringify([await field.boundingBox(), await win()])}`);
   });
 
   test('phone width: everything can be reached, nothing is wider than the screen', async () => {
     await p.setViewportSize({ width: 390, height: 780 });
     await p.click('#tabs [data-tab-to="kriya"]'); // Kriya and the desktop are two tabs there
-    await p.waitForSelector('#conv .k-ask input');
+    await p.waitForSelector('#conv .k-ask textarea');
     const fits = async (s: string) => {
       const b = (await p.locator(s).boundingBox())!;
       assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y + b.height <= 780, s);
     };
-    for (const s of ['#conv .k-ask input', '#talk']) await fits(s);
+    for (const s of ['#conv .k-ask textarea', '#talk']) await fits(s);
     await p.click('#tabs [data-tab-to="desk"]');
     await p.click('.d-ico[data-id="test"]');
     await inside('test').locator('button').waitFor();

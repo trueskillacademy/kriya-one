@@ -11,7 +11,7 @@ const LOOK_MS = 5000; // how often the widgets are asked for while the desktop i
 const make = (tag, cls, html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 
 /** page: { classic(): to Classic, kriyaHome(): her small window stands at its first place, more(): the phone's menu, tools(): the
- *  installed tools changed, waiting(n): workers that wait for the person, changed(): the wallpaper }; el: { stage, wall, icons, widgets } */
+ *  installed tools changed, waiting(n): workers that wait for the person, changed(): the wallpaper, inView(): some of the desktop is seen }; el: { stage, wall, icons, widgets } */
 export function makeDesktop(desk, el, page) {
   let kept = { scene: 'valley', quiet: false, icons: {}, widgets: null };
   let data = null;
@@ -30,6 +30,11 @@ export function makeDesktop(desk, el, page) {
     clearTimeout(saveT);
     saveT = setTimeout(send, 250);
   }
+  /** The server told something newer than what is kept here. */
+  const heard = (patch) => {
+    Object.assign(kept, patch);
+    for (const k of Object.keys(patch)) delete unsaved[k];
+  };
   async function send() {
     const body = unsaved;
     unsaved = {};
@@ -312,7 +317,7 @@ export function makeDesktop(desk, el, page) {
 
   // ---- fresh data, only while someone can see it
   let turn = 0;
-  const seen = () => !document.hidden && (!data || !desk.front() || ++turn % 4 === 0);
+  const seen = () => !document.hidden && (!data || page.inView() || ++turn % 4 === 0);
   async function look() {
     const d = await desk.api('/api/os/desk/widgets').catch(() => null); // away for a moment: what is there stays
     if (!d) return;
@@ -337,7 +342,7 @@ export function makeDesktop(desk, el, page) {
   }).observe(el.stage);
 
   return {
-    layout, focus, menuFor, deskItems, save, setScene,
+    layout, focus, menuFor, deskItems, save, heard, setScene,
     get scene() {
       return kept.scene;
     },

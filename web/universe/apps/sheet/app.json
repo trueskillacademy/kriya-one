@@ -4,6 +4,7 @@
   "icon": "sheets",
   "order": 30,
   "status": "ready",
+  "window": { "width": 1160, "height": 720, "fill": true },
   "module": "app.js",
   "about": "Tables, sums and charts. Opens and saves Excel files (.xlsx) and .csv, and makes a PDF.",
   "readonly": true,

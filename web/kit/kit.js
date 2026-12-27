@@ -126,6 +126,9 @@ let openOne = null;
  * { heading }. opts: { label (aria-label), align: 'end' | 'start' }. Returns { el, close }. Clicking outside, Esc,
  * Tab, a resize or picking an item closes it; the anchor gets aria-expanded and the focus back.
  */
+let menuHost = () => null;
+/** The same for menus: f(anchor) → the element they stand in, or null. */
+export const hostMenus = (f) => (menuHost = f);
 export function openMenu(anchor, items, { label = 'Menu', align = 'end' } = {}) {
   openOne?.close(false);
   const el = h('div', { class: 'k-menu', role: 'menu', 'aria-label': label });
@@ -143,7 +146,7 @@ export function openMenu(anchor, items, { label = 'Menu', align = 'end' } = {}) 
       el.append(b);
     }
   }
-  document.body.append(el);
+  (menuHost(anchor) ?? document.body).append(el);
   const r = anchor.getBoundingClientRect();
   const below = innerHeight - r.bottom - 8;
   const up = el.offsetHeight > below && r.top > below;
@@ -178,6 +181,11 @@ export function openMenu(anchor, items, { label = 'Menu', align = 'end' } = {}) 
 // ---------------------------------------------------------------- dialog and confirm
 
 const FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+const dialogHosts = [];
+const dialogHost = () => dialogHosts.map((f) => f()).find(Boolean) ?? null;
+/** A page that stands inside another (Settings, Whiteboard in the OS view) keeps its dialogs in itself: f() → its element, or null. */
+export const hostDialogs = (f) => dialogHosts.push(f);
 
 /**
  * A modal dialog. body: a string (paragraphs split on blank lines) or a Node. actions: [{ label, value, variant,
@@ -225,7 +233,7 @@ export function dialog({ title, body = '', actions = [{ label: 'OK', value: true
       if (to && to.isConnected && typeof to.focus === 'function') to.focus();
       resolve(result);
     });
-    document.body.append(d);
+    (dialogHost() ?? document.body).append(d);
     d.showModal();
     onOpen?.(d);
     ((typeof focus === 'function' ? focus(d) : focus) ?? d.querySelector('[data-k-autofocus]') ?? btns[btns.length - 1] ?? d.querySelector(FOCUSABLE))?.focus();

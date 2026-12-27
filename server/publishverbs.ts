@@ -18,7 +18,8 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     description:
       'Open the New App Wizard ON THE CANVAS starting from the user’s plain-English app description. ' +
       'First analyzes the description to infer the data layer (browser storage / serverless Firestore + Google sign-in with NO server instance cost / relational SQL Postgres) ' +
-      'and asks ONLY the questions it cannot infer, then shows a proposal card with the chosen variant, why, free vs. paid costs, and alternatives so the user can accept or change before building.',
+      'and asks ONLY the questions it cannot infer, then shows a proposal card with the chosen variant, why, free vs. paid costs, and alternatives so the user can accept or change before building. ' +
+      'Its answer also has `window`, a first guess for the size the app opens at on the desktop: it goes into the manifest.json of a Kriya tool.',
     input: {
       title: z.string().min(1).max(80).describe('Short name of the app the user asked to build (e.g. "Daily Calorie Counter")'),
       app_id: z.string().max(64).optional().describe('Optional lowercase slug (e.g. "calorie-counter"); derived from title if omitted'),

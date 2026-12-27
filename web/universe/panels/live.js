@@ -1,30 +1,32 @@
-// What Canvas and Workers show: Kriya's own state and its stream of changes (GET /api/state, /api/events), as the main
+// What Whiteboard and AI Workforce show: Kriya's own state and its stream of changes (GET /api/state, /api/events), as the main
 // window has them. Open only while one of the two is.
 import { api } from '../../app/api.js';
+import { applyApproval } from '../../pendingapprovals.js';
 
-const S = { canvas: { items: [], focus: null }, workers: [], hostWorkers: { workers: [] } };
+const S = { canvas: { items: [], focus: null }, workers: [], hostWorkers: { workers: [] }, viewer: null, approvals: new Map() };
 const watchers = new Set();
 let es = null;
 const changed = (what, e) => watchers.forEach((f) => f(what, e));
 
 async function load() {
   const s = await api('/api/state');
-  Object.assign(S, { canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers });
+  Object.assign(S, { canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, viewer: s.viewer ?? null, approvals: new Map((s.approvals ?? []).map((a) => [a.id, a])) });
   changed('all');
 }
 function connect() {
   let first = true;
   es = new EventSource('/api/events');
   es.onopen = () => {
-    if (!first) void load().catch(() => {}); // a break: what was missed
+    if (!first) void load().then(() => changed('again'), () => {}); // a break: what was missed
     first = false;
   };
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    if (e.type === 'canvas') S.canvas = { items: e.items, focus: e.focus };
+    if (e.type === 'canvas') S.canvas = { items: e.items, focus: e.focus, review: e.review ?? null };
     else if (e.type === 'workers') S.workers = e.workers;
     else if (e.type === 'host-workers') S.hostWorkers = { workers: e.workers };
-    else if (e.type !== 'canvas.state') return;
+    else if (e.type === 'approval') applyApproval(S.approvals, e.approval);
+    else if (!['canvas.state', 'publish', 'tools', 'app.data', 'settings'].includes(e.type)) return;
     changed(e.type, e);
   };
 }

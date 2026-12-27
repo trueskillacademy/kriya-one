@@ -11,8 +11,12 @@ export type UpaEvent =
   | { type: 'chat.reset'; messages: ChatMessage[] }
   | { type: 'master'; status: SessionView }
   | { type: 'activity'; who: string; text: string; tool?: string }
-  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown }
+  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown; opened?: string }
   | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui' }
+  // An app's data changed (livedata.ts); page: the page whose own request did it.
+  | { type: 'app.data'; tool?: string; itemId?: string; page?: string }
+  // Something in Settings was saved, here or anywhere: what, the page asks for itself.
+  | { type: 'settings' }
   | { type: 'approval'; approval: unknown }
   | { type: 'workers'; workers: unknown[] }
   | { type: 'host-workers'; note: string | null; workers: unknown[]; approvals: unknown[] }
