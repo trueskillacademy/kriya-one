@@ -178,16 +178,17 @@ describe('NAT-HANDSFREE1: HandsFreeDetector with synthetic audio streams', () =>
 });
 
 describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
-  test('clampPauseSec enforces 0.8–3.0 s range and defaults to 1.2 s', () => {
-    assert.equal(PAUSE_SEC_MIN, 0.8);
+  test('clampPauseSec: 0.5 to 3.0 s in steps of 0.1, 0.6 s for who saved none; a saved value stays', () => {
+    assert.equal(PAUSE_SEC_MIN, 0.5);
     assert.equal(PAUSE_SEC_MAX, 3.0);
-    assert.equal(PAUSE_SEC_DEFAULT, 1.2);
+    assert.equal(PAUSE_SEC_DEFAULT, 0.6);
     assert.equal(CALIBRATE_MS_DEFAULT, 1500);
-    assert.equal(clampPauseSec(undefined), 1.2);
-    assert.equal(clampPauseSec(null), 1.2);
-    assert.equal(clampPauseSec(''), 1.2);
-    assert.equal(clampPauseSec('bad'), 1.2);
-    assert.equal(clampPauseSec(0.2), 0.8);
+    assert.equal(clampPauseSec(undefined), 0.6);
+    assert.equal(clampPauseSec(null), 0.6);
+    assert.equal(clampPauseSec(''), 0.6);
+    assert.equal(clampPauseSec('bad'), 0.6);
+    assert.equal(clampPauseSec(0.2), 0.5);
+    for (const v of ['0.8', '1.2', '0.5', '3']) assert.equal(clampPauseSec(v), Number(v), 'as it was saved');
     assert.equal(clampPauseSec(5.5), 3.0);
     assert.equal(clampPauseSec(1.6), 1.6);
   });
@@ -204,6 +205,29 @@ describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { native: { autoStop: true } } }), true);
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { browser: { handsFree: true } } }), true);
     assert.equal(migrateHandsFreeSetting({ savedNew: null, savedLegacy: null, serverStatus: { engine: 'servers' } }), false);
+  });
+});
+
+describe('the measuring tells how far it is', () => {
+  test('progress goes from 0 to 1 with the sound that was measured, waits while Kriya speaks, and starts again', () => {
+    const det: any = new HandsFreeDetector({ calibrateMs: 1500 } as any);
+    const room = (ms: number) => { for (let t = 0; t < ms; t += 32) det.feed(new Float32Array(512).fill(0.002), 16000); };
+    assert.equal(det.progress, 0);
+    room(750);
+    assert.ok(Math.abs(det.progress - 0.5) < 0.03, String(det.progress));
+    det.setTtsPlaying(true);
+    const half = det.progress;
+    room(500);
+    assert.equal(det.progress, half);
+    det.setTtsPlaying(false);
+    det.setPauseSec(1.4); // changed meanwhile: nothing is measured again
+    assert.equal(det.progress, half);
+    room(1200);
+    assert.equal(det.state, 'listening');
+    assert.equal(det.progress, 1);
+    assert.equal(det.gate.silenceFrames, Math.ceil(1400 / 32));
+    det.recalibrate();
+    assert.equal(det.progress, 0);
   });
 });
 

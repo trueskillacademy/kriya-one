@@ -98,7 +98,7 @@ export async function fakeDesk(script: Script, port = 0) {
       if (!entered && extra.route && (await extra.route(req, res, url))) return;
       if (!entered && (await osview.route(req, res, url, json, readJson, who(req)))) return;
       if (!entered && (await universe.publicRoute(req, res, url, json, readJson, who(req)))) return;
-      const f = p.startsWith('/ui/') ? path.join(import.meta.dirname, '..', 'web', p.slice(4)) : p.startsWith('/brand/') ? brand.brandFile(brand.loadBrand(), p.slice(7)) : null;
+      const f = p === '/sw.js' ? path.join(import.meta.dirname, '..', 'web', 'sw.js') : p.startsWith('/ui/') ? path.join(import.meta.dirname, '..', 'web', p.slice(4)) : p.startsWith('/brand/') ? brand.brandFile(brand.loadBrand(), p.slice(7)) : null;
       if (!f || !fs.existsSync(f) || p.includes('..')) return json(res, 404, { error: 'not found' });
       if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', origin.UNIVERSE_CSP);
       res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' }).end(fs.readFileSync(f));

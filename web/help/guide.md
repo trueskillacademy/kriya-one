@@ -88,8 +88,8 @@ them for the break reminders.
 - **Hands-free**: Settings menu (sliders) → **Hands-free: send automatically when I stop talking** (or Settings →
   Voice): talk any time and a pause sends it, whichever way voice runs (this browser, the built-in voice or a speech
   server). It first measures the room's background noise for a second or two (**Calibrating background noise…**, then
-  **Listening**); **Re-calibrate** measures again after the room changes. **Pause before sending** (0.8–3 seconds) sets
-  how long a pause sends. It doesn't listen while Kriya is speaking.
+  **Listening**); **Re-calibrate** measures again after the room changes. **Silence before sending** (0.5–3
+  seconds, usually 0.6) sets how long Kriya waits after your last word. It doesn't listen while Kriya is speaking.
 - On a presentation clicker the main button (**Tab**) talks too (twice: about the item on screen). Once this browser
   has seen the clicker's own keys (▲ or ▼), or a Kriya Host sends the clicker's presses, a press runs once: the
   keyboard's Tab and the clicker's are never both run. See [Clicker](#clicker).
@@ -130,7 +130,7 @@ Settings says so.
 ### Where speech runs
 
 Settings → **Voice**. In Express that is one page: **Talk to your assistant** (on or off), **Your assistant’s voice**,
-**Language you speak**, **Hands-free** and **Try it**. Advanced has four parts: **Voice**, **How voice runs here**,
+**Language you speak**, **Hands-free**, **Silence before sending** and **Try it**. Advanced has four parts: **Voice**, **How voice runs here**,
 **Models** and **Words to get right**.
 
 **Voice** (Advanced) is where speech runs:
@@ -618,8 +618,8 @@ device you sign in on. The **Theme** button in the top bar switches through them
 ### Voice
 
 In Express, one page: **Talk to your assistant** (on or off), **Your assistant’s voice**, **Language you speak**,
-**Hands-free** and **Try it**. In Advanced: **Voice** (where speech runs, and the **minimum mic level** for
-hands-free), **How voice runs here**, **Models** and **Words to get right** (the vocabulary). See
+**Hands-free**, **Silence before sending** and **Try it**. In Advanced: **Voice** (where speech runs, **Silence before
+sending** and the **minimum mic level** for hands-free), **How voice runs here**, **Models** and **Words to get right** (the vocabulary). See
 [Where speech runs](#where-speech-runs).
 
 ### Dictation in any app
@@ -907,9 +907,15 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   keeps a summary, **Clear** starts afresh.
 - **Your voice:** the gear holds the voice settings: Hands-free, Hold, or Tap to start and tap to send, and whether replies are
   read aloud. Green: Kriya is listening. Red: it is recording what you say. Grey with a crossed-out microphone: muted.
-  When hands-free starts, Kriya measures the noise for 1–2 seconds: stay quiet while it says "Calibrating background
-  noise…". If the room gets louder or quieter, press **Re-calibrate**. A recording that cannot be sent stays in the chat
+  When you choose Hands-free in the gear, that row opens: a bar shows how far Kriya is with measuring the room's noise (1–2
+  seconds, stay quiet), then that it is ready, or why it could not measure. If the room gets louder or quieter, press
+  **Re-calibrate**. A recording that cannot be sent stays in the chat
   with **Resend**.
+- **Silence before sending**, in the same row, is how long Kriya waits after your last word: 0.6 seconds, or what you choose
+  from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. The same setting is in Settings → Voice.
+- **As an app on your phone:** in Chrome, open the OS view, then the menu (⋮) → **Install app**. It opens without the
+  browser's bar, in the view you used last. If an older Kriya icon shows the browser's bar, remove that icon first.
+  On the desktop, right-click it → **Install as app**.
 - **While it records:** **Send** ends the recording and sends it at once, together with what you typed. **Mute** sends what you
   said, then turns the microphone off. The small **✕** beside "Recording", or Esc, throws it away.
 - **Kriya keeps recording after you stop?** The room got louder. Press **Send**, then **Re-calibrate**.

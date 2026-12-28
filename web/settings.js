@@ -428,9 +428,9 @@ export function openSettings(o, tab = 'clicker') {
       name: 'hands-free-pause',
       min: String(PAUSE_SEC_MIN),
       max: String(PAUSE_SEC_MAX),
-      step: '0.2',
+      step: '0.1',
       value: String(cur),
-      'aria-label': 'Pause before sending (seconds)',
+      'aria-label': 'Silence before sending (seconds)',
       oninput: (e) => {
         const v = setHandsFreePauseSec(Number(e.target.value));
         out.textContent = `${v.toFixed(1)} s`;
@@ -438,7 +438,7 @@ export function openSettings(o, tab = 'clicker') {
       onchange: () => saved(st),
     });
     return h('div', { class: 'set-row', 'data-set': 'hands-free-pause' },
-      h('div', {}, h('b', {}, 'Pause before sending'), h('div', { class: 'small muted' }, 'How long to wait after you stop talking before sending automatically (0.8–3.0 seconds).')),
+      h('div', {}, h('b', {}, 'Silence before sending'), h('div', { class: 'small muted' }, 'How long to wait after you stop talking before sending automatically (0.5–3.0 seconds, usually 0.6).')),
       withStatus(st, h('span', { class: 'hf-pause-ctl' }, slider, out)));
   };
   const sendRecRow = () => h('div', { class: 'set-row', 'data-set': 'send-rec' },

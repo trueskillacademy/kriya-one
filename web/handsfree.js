@@ -4,9 +4,9 @@
 
 import { calibrateMicDb, dbfs, MIC_DB_MAX, MIC_DB_MIN, resample, VadGate } from './browservoicelib.js';
 
-export const PAUSE_SEC_MIN = 0.8;
+export const PAUSE_SEC_MIN = 0.5;
 export const PAUSE_SEC_MAX = 3.0;
-export const PAUSE_SEC_DEFAULT = 1.2;
+export const PAUSE_SEC_DEFAULT = 0.6;
 export const CALIBRATE_MS_DEFAULT = 1500;
 export const TTS_GUARD_MS = 250;
 export const DEFAULT_THRESHOLD_DB = -45;
@@ -49,7 +49,7 @@ export function closeCut(pcm, { thresholdDb = DEFAULT_THRESHOLD_DB, before, afte
   return first < 0 ? null : pcm.slice(Math.max(0, first - Math.round(before * 16000)), Math.min(pcm.length, last + Math.round(after * 16000)));
 }
 
-/** Clamp a pause-before-sending value (seconds) to [0.8, 3.0], rounded to 0.1 s. */
+/** Clamp a silence-before-sending value (seconds) to [0.5, 3.0], rounded to 0.1 s; the default where none is saved. */
 export function clampPauseSec(v) {
   if (v === null || v === undefined || v === '') return PAUSE_SEC_DEFAULT;
   const n = Number(v);
@@ -123,6 +123,11 @@ export class HandsFreeDetector {
 
   get speaking() {
     return this.gate.speaking;
+  }
+
+  /** How much of the room is measured by now: 0 to 1 (1 also when nothing is being measured). */
+  get progress() {
+    return this.state === 'calibrating' ? Math.min(1, (this._calLevels.length * FRAME_MS) / this.calibrateMs) : 1;
   }
 
   setPauseSec(sec) {

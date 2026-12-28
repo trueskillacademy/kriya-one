@@ -768,7 +768,7 @@ export function hushListening(on) {
   listen.vad?.setTtsPlaying(hushed || speaking);
   rec.vad?.setTtsPlaying(hushed || speaking);
 }
-export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb });
+export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb, progress: listen.phase === 'calibrating' ? (listen.vad?.progress ?? 0) : 1 });
 export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(f));
 // HANDSFREE-PREROLL1 (0.5.8): the audio before the VAD fired that a hands-free take starts with (was 0.6 s, and only
 // on WAV uploads). The VAD needs ~224 ms of speech to fire, and a short first word ("Hey", "So") with a pause after it
@@ -779,7 +779,7 @@ const RING_S = PREROLL_S + 1;
 // Where words said while the room is measured are kept (keepHeard), it goes back over the measuring too.
 const RING_KEEP_S = RING_S + CALIBRATE_MS_DEFAULT / 1000 + 0.5;
 // After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs:
-// with the default 1.2 s pause it keeps 0.45 s after the last loud frame (a soft word ending under the VAD's
+// with the default 0.6 s of silence it keeps 0.25 s after the last loud frame (a soft word ending under the VAD's
 // threshold), and the take is sent 0.25 s later than a WAV one. The Opus upload is no longer than before: the same
 // length, PREROLL_S earlier (the pre-roll in, most of the trailing pause out).
 const TAIL_MARGIN_S = 0.25;

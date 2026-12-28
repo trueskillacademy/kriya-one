@@ -2,7 +2,7 @@
 // installed from the browser (the PWA) is the window; Kriya Host joined with --clicker brings the clicker (and, with
 // desktop control, the PC itself). SET2: the retired Kriya Desktop pairing is gone (the installed app replaces it).
 import { openFullscreen, setOpenFullscreen } from '../../onechrome.js';
-import { initAppInstall } from '../../appinstall.js';
+import { initAppInstall, takeOffer } from '../../appinstall.js';
 import { panelCall } from '../core.js';
 import { modeOf } from '../state.js';
 import { appWindow, busy, h, msg, say } from '../ui.js';
@@ -17,6 +17,7 @@ addEventListener('beforeinstallprompt', (e) => {
 });
 export function desktopCard() {
   const installed = appWindow();
+  installPrompt ??= takeOffer();
   const $m = msg();
   const $install = h('button', { type: 'button', class: 'primary', name: 'install-app', hidden: !installPrompt, onclick: () => {
     if (!installPrompt) return;

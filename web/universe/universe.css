@@ -17,7 +17,7 @@
   --spring: cubic-bezier(.22, 1.2, .36, 1); --soft: cubic-bezier(.2, 0, 0, 1); }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-.desk { position: fixed; inset: 0; margin: 0; display: grid; grid-template: 34px minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; color: var(--ts-text); background: linear-gradient(light-dark(#2F63D6, #0A1238), light-dark(#F6B79A, #4A2B63) 62%, light-dark(#0B1C63, #050713)); font: 14px/1.4 var(--ts-font-sans); }
+.desk { position: fixed; inset: 0; margin: 0; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); display: grid; grid-template: max(34px, var(--tb-h, 0px)) minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; color: var(--ts-text); background: linear-gradient(light-dark(#2F63D6, #0A1238), light-dark(#F6B79A, #4A2B63) 62%, light-dark(#0B1C63, #050713)); font: 14px/1.4 var(--ts-font-sans); }
 .desk button:where(:not(.k-btn, .k-follow-pill)) { font: inherit; color: inherit; cursor: pointer; }
 .desk :is(p, h1, h2, h3) { margin: 0; }
 .desk :focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
@@ -25,6 +25,10 @@
 
 /* the top line */
 .strip { position: relative; z-index: 30; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 12px; font-size: 13px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); box-shadow: 0 1px 0 var(--hair); }
+/* The installed app with its title bar's room taken over (web/onechrome.js watchTitlebar sets --tb-*): this line is the title
+   bar then, clear of the window's own buttons on either side, and what is not a button moves the window. */
+[data-wco="on"]:not([data-phone]) .strip { padding-left: calc(var(--tb-x, 0px) + 12px); padding-right: calc(100vw - var(--tb-x, 0px) - var(--tb-w, 100vw) + 12px); -webkit-app-region: drag; app-region: drag; }
+[data-wco="on"] .strip button { -webkit-app-region: no-drag; app-region: no-drag; }
 .strip .mark { flex: none; border-radius: 5px; }
 .s-name { margin: 0 4px !important; font: 600 13px/1 var(--ts-font-sans); white-space: nowrap; }
 .exp { flex: none; padding: 1px 7px; border-radius: 9px; background: var(--ts-amber-500); color: var(--ts-ink); font-size: 11px; font-weight: 600; }

@@ -234,7 +234,7 @@ html.voice-only-on .toast { z-index: 1060; }
 }
 .hf-recal:hover { border-color: var(--ts-border-strong); background: var(--ts-surface-sunken); }
 
-/* Settings → Voice: Pause before sending slider + live value */
+/* Settings → Voice: Silence before sending slider + live value */
 .hf-pause-ctl {
   display: inline-flex;
   align-items: center;

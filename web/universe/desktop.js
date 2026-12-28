@@ -1,5 +1,6 @@
 // The OS view's desktop: wallpaper, icons, widgets, the right-click menu, Focus. What stands where is desklayout.js, what a
 // widget shows widgets.js; both are kept by the server (/api/os/desk/), so the desktop is the same in every browser.
+import { installMenuItem, openInstallDialog } from '../appinstall.js';
 import { trusted } from '../panelauth.js';
 import { keepTheme } from '../themeprefs.js';
 import { paintWall, SCENES } from './art.js';
@@ -224,6 +225,7 @@ export function makeDesktop(desk, el, page) {
     ...(desk.phone ? [] : [{ label: 'Clean up', icon: 'tidy', run: cleanUp }]),
     null,
     { label: kept.quiet ? 'End Focus' : 'Focus: hide the widgets', icon: 'moon', run: () => focus() },
+    ...(installMenuItem() ? [{ label: 'Install as app', icon: 'download', run: () => void openInstallDialog() }] : []),
     ...(desk.phone ? page.more() : []),
   ];
   const newApp = async () => (await newApps()).openNewApp(desk);

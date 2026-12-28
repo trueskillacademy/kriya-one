@@ -68,7 +68,7 @@ describe('The OS view’s desktop', () => {
 
   test('right-click: Add New App and the rest; a widget is made small, removed and added again; the night wallpaper', async () => {
     await p.mouse.click(620, 560, { button: 'right' });
-    assert.deepEqual((await p.getByRole('menuitem').allTextContents()).map((t) => t.trim()), ['Add New App', 'Add widget', 'Change wallpaper', 'Clean up', 'Focus: hide the widgets']);
+    assert.deepEqual((await p.getByRole('menuitem').allTextContents()).map((t) => t.trim()), ['Add New App', 'Add widget', 'Change wallpaper', 'Clean up', 'Focus: hide the widgets', 'Install as app']);
     await p.keyboard.press('Escape');
     await p.locator('[data-w="workers"]').click({ button: 'right' });
     await p.getByRole('menuitem', { name: 'Make it small' }).click();

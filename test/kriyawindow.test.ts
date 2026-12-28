@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // @ts-expect-error a page's module, without types
 import * as R from '../web/universe/kriya/rules.js';
+// @ts-expect-error a page's module, without types
+import { earView } from '../web/companion/companionlib.js';
 
 // Kriya's window in the OS view, the rules without a page: where it stands, what it says, its buttons, what is read aloud.
 
@@ -101,4 +103,21 @@ test('what it looks at, in words', () => {
   assert.equal(R.pointing({ id: 'sheet', selection: { label: 'B4' } }, null), 'B4');
   assert.equal(R.pointing({ id: 'sheet' }, { selection: { app: 'sheet', label: 'B5' } }), 'B5');
   assert.equal(R.pointing({ id: 'doc' }, { selection: { app: 'sheet', label: 'B5' } }), '');
+});
+
+test('the gear: how the measuring of the room goes, in plain words, and why it could not', () => {
+  const v = (o: object) => { const l: any = { step: 'session', way: 'hands', muted: false, mic: 'listening', phone: false, ...o }; return R.measureView({ ...l, ear: earView(l) }); };
+  assert.deepEqual(v({ mic: 'opening' }), v({ mic: 'calibrating' }));
+  assert.deepEqual(v({ mic: 'calibrating' }), { state: 'measuring', title: 'Measuring the room’s noise…', sub: 'Stay quiet for a moment' });
+  assert.match(v({ mic: 'calibrating', speaking: true }).sub, /speaking/);
+  assert.equal(v({}).state, 'ready');
+  assert.equal(v({ rec: true, live: 'hello' }).state, 'ready');
+  for (const [mic, why] of [['refused', /does not let Kriya use the microphone/], ['missing', /can’t find a microphone/], ['failed', /did not start/], ['silent', /no sound comes in/]] as const) {
+    const x = v({ mic });
+    assert.equal(x.state, 'failed');
+    assert.equal(x.title, 'I could not measure the room’s noise');
+    assert.match(x.sub, why);
+  }
+  assert.match(v({ hold: 'meeting', mic: 'off' }).sub, /Meeting Coach/);
+  assert.equal(v({ muted: true, mic: 'off' }).state, 'off');
 });

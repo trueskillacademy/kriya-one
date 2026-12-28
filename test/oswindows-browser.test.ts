@@ -20,6 +20,7 @@ describe('Several windows in the OS view', { skip: needsChromium }, () => {
   after(async () => void (await k?.close()));
   afterEach(async () => {
     await Promise.all(k.ctx.pages().map((p) => p.close()));
+    await new Promise((r) => setTimeout(r, 200)); // a page's last save goes out while it closes
     const f = path.join(k.home, '.one', 'osdesk.json');
     const l = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')).layout : {};
     for (const id of Object.keys({ ...l.wins, ...l.fill })) await k.master('app_window', { app: id.replace('tool:', ''), own: true });

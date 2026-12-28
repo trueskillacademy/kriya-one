@@ -50,6 +50,7 @@ export function handsFreeCases(phone: boolean) {
     let engine = 'native';
     const takes: { type: string; body: Buffer }[] = [];
     const sent: string[] = [];
+    let writing = 0; // how long writing it down takes
     const at = phone ? '#conv' : '#kriya';
     const $ = (s: string) => p.locator(`${at} ${s}`).first();
     const line = async () => $('.k-word').evaluate((w) => [...w.children].map((c) => c.textContent).filter(Boolean).join(' '));
@@ -124,6 +125,7 @@ export function handsFreeCases(phone: boolean) {
       await k.ctx.route('**/api/voice/transcribe**', async (r) => {
         const whole = await p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state !== 'rec').catch(() => true);
         if (whole) takes.push({ type: r.request().headers()['content-type'] ?? '', body: r.request().postDataBuffer()! });
+        if (whole && writing) await new Promise((f) => setTimeout(f, writing));
         await r.fulfill({ json: { text: whole ? 'open my notes' : '' } }).catch(() => {});
       });
       await k.ctx.route('**/api/universe/say', (r) => (sent.push(r.request().postDataJSON().text), r.fulfill({ json: { ok: true } })));
@@ -138,18 +140,41 @@ export function handsFreeCases(phone: boolean) {
     test('choosing hands-free measures the room first, in Classic’s words; noise alone then starts nothing', async () => {
       const high = (await $('.k-log').boundingBox())!.height;
       assert.equal(await $('.k-recal').isVisible(), false, 'only in hands-free');
+      await p.evaluate(() => {
+        const w = window as any;
+        w.__told = [];
+        new MutationObserver(() => { const t = document.querySelector('.kw-pop [role="status"]')?.textContent; if (t && t !== w.__told.at(-1)) w.__told.push(t); }).observe(document.body, { childList: true, characterData: true, subtree: true });
+      });
       await chooseHands();
       await until(async () => /^Calibrating background noise… Stay quiet for a moment$/.test(await line()), 'it says that it measures', 3000);
-      const pop = p.locator('.kw-pop [data-recalibrate]');
-      assert.match(await pop.innerText(), /Calibrating background noise…/);
+      const pop = p.locator('.kw-pop');
+      const part = pop.locator('.k-hands');
+      assert.ok(await part.isVisible(), 'the row opened in place, and the gear stays open');
+      assert.equal(await part.locator('.k-cal b').textContent(), 'Measuring the room’s noise…');
+      // The bar is the measuring's own: it only goes up, and is full when the measuring is over.
+      const bar = part.locator('[role="progressbar"]');
+      assert.ok(await bar.isVisible());
+      const seen: number[] = [];
+      // The wait is changed meanwhile, and the measuring goes on.
+      await part.locator('[data-step="1"]').click();
+      assert.equal(await part.locator('output').textContent(), '0.7 s');
+      assert.equal((await mic()).phase, 'calibrating');
+      await shot('19-measuring');
+      while ((await mic()).phase === 'calibrating') seen.push(Number(await bar.getAttribute('aria-valuenow').catch(() => 100)));
+      assert.ok(seen.length > 2 && seen.every((x, i) => !i || x >= seen[i - 1]!), seen.join());
+      assert.ok(new Set(seen).size > 2 && seen.some((x) => x > 10 && x < 95), seen.join());
       await listening();
       await until(async () => (await line()) === 'Listening Calibrated. Just talk', 'it says that it is done', 1500);
-      assert.match(await pop.innerText(), /Re-calibrate\s+Done\. I am listening/);
+      assert.equal(await part.locator('.k-cal b').textContent(), 'Ready');
+      assert.equal(await bar.isVisible(), false);
+      assert.match(await part.locator('[data-recalibrate]').innerText(), /Re-calibrate/);
+      assert.deepEqual(await p.evaluate(() => (window as any).__told), ['Measuring the room’s noise… Stay quiet for a moment', 'Ready. The room’s noise is measured. Just talk'], 'each is told once');
+      await part.locator('[data-step="-1"]').click();
       await nothing(2500);
       await shot('18-gear');
       await p.keyboard.press('Escape');
-      assert.equal((await $('.k-log').boundingBox())!.height, high, 'the conversation keeps its height');
-      assert.equal(await line(), 'Listening Just talk');
+      await until(async () => (await line()) === 'Listening Just talk', 'the word that it is done goes away', 1500);
+      assert.equal((await $('.k-log').boundingBox())!.height, high, `the conversation keeps its height: ${await $('.k-talk').innerText()}`);
       await shot('18-listening');
     });
 
@@ -189,7 +214,7 @@ export function handsFreeCases(phone: boolean) {
         new MutationObserver(() => word.textContent !== told && w.__log.push(['told', (told = word.textContent!), performance.now()])).observe(word, { childList: true, characterData: true, subtree: true });
       }, [orb, at]);
       const [n, m] = [takes.length, sent.length];
-      const said = p.evaluate(() => (window as any).__say([[0, 0.4], [0.7, 0], [1.4, 0.4], [2.2, 0]]));
+      const said = p.evaluate(() => (window as any).__say([[0, 0.4], [0.7, 0], [1.1, 0.4], [1.9, 0]]));
       await until(async () => (await look()) === 'recording', 'red', 2000);
       assert.equal(await colour(), red);
       assert.equal(await $('.k-word b').textContent(), 'Recording');
@@ -242,6 +267,100 @@ export function handsFreeCases(phone: boolean) {
       await listening();
       assert.ok((await mic()).thresholdDb < up - 15, 'the threshold comes down with the room');
       await sentence();
+    });
+
+    test('opened again: the same part with the last result, and nothing is measured; another way closes it', async () => {
+      const phases = () => p.evaluate(async () => { const v = await import('/ui/voice.js' as any); const w = window as any; w.__phases ??= (v.onHandsFree((h: any) => w.__phases.push(h.phase)), []); return w.__phases as string[]; });
+      await phases();
+      await $('.k-gear').click();
+      const part = p.locator('.kw-pop .k-hands');
+      assert.equal(await part.locator('.k-cal b').textContent(), 'Ready');
+      assert.equal(await p.locator('.kw-pop [role="status"]').textContent(), '', 'nothing new is told');
+      await p.waitForTimeout(500);
+      assert.deepEqual(await phases(), [], 'not measured again');
+      await p.click('.kw-pop [data-way="hold"]');
+      assert.equal(await part.isVisible(), false);
+      assert.equal(await p.locator('.kw-pop').count(), 1, 'the gear stays');
+      await p.click('.kw-pop [data-way="hands"]');
+      assert.ok(await part.isVisible());
+      await listening();
+      await p.keyboard.press('Escape');
+    });
+
+    test('“Silence before sending”: 0.6 s, by click and by key, kept, used at once, and the same in Settings', async () => {
+      const kept = () => p.evaluate(() => localStorage.getItem('upa.handsFreePauseSec'));
+      const waits = () => p.evaluate(async () => (await import('/ui/voiceprefs.js' as any)).handsFreePauseSec());
+      await p.evaluate(() => localStorage.removeItem('upa.handsFreePauseSec'));
+      assert.equal(await waits(), 0.6);
+      await $('.k-gear').click();
+      const ctl = p.locator('.kw-pop .silence-step');
+      assert.equal(await ctl.getAttribute('aria-label'), 'Silence before sending');
+      assert.equal(await ctl.locator('output').textContent(), '0.6 s');
+      const [less, more] = [ctl.locator('[data-step="-1"]'), ctl.locator('[data-step="1"]')];
+      if (phone) for (const b of [less, more]) { const r = (await b.boundingBox())!; assert.ok(r.width >= 44 && r.height >= 44, JSON.stringify(r)); }
+      await less.focus();
+      await p.keyboard.press('Enter');
+      await p.keyboard.press('Enter'); // 0.5 is the least
+      assert.equal(await kept(), '0.5');
+      assert.equal(await less.getAttribute('aria-disabled'), 'true');
+      assert.ok(await less.evaluate((b) => b === document.activeElement), 'the keyboard stays on it');
+      await more.focus();
+      for (let i = 0; i < 15; i++) await p.keyboard.press('Enter');
+      assert.equal(await kept(), '2');
+      await p.keyboard.press('Escape');
+      // A sentence that is being said has it at once: 2 s now, 0.5 s below.
+      const ends = async () => { const n = takes.length; await p.evaluate(() => (window as any).__say()); const t = Date.now(); await until(() => takes.length > n, 'the take ended', 6000); return Date.now() - t; };
+      const slow = await ends();
+      await until(async () => (await mic()).voice === 'idle', 'idle');
+      await p.evaluate(async () => (await import('/ui/voiceprefs.js' as any)).setHandsFreePauseSec(0.5));
+      const quick = await ends();
+      assert.ok(slow > 1800 && slow - quick > 800, `${slow} and ${quick} ms`);
+      await until(async () => (await mic()).voice === 'idle', 'idle');
+      // Settings → Voice, in Express and in Advanced: the same value, changed there and seen in the gear.
+      await $('.k-gear').click();
+      await p.click('.kw-pop .k-more');
+      const W = '#win-settings';
+      for (const [mode, from, to] of [['express', '0.5 s', '0.6 s'], ['advanced', '0.6 s', '0.7 s']]) {
+        await p.locator(`${W} .mode-seg input[value="${mode}"]`).waitFor({ state: 'attached', timeout: 20_000 });
+        await p.evaluate(async (m) => (document.querySelector(`#win-settings .mode-seg input[value="${m}"]`) as HTMLElement).click(), mode);
+        await p.waitForSelector(`${W} #app[data-page^="${mode}:"]`);
+        await p.evaluate(async (m) => { (await import('/ui/one/place.js' as any)).place.hash = m === 'express' ? '#settings/voice/basics' : '#settings/voice/voice'; }, mode);
+        const box = p.locator(`${W} [data-silence]`);
+        await box.scrollIntoViewIfNeeded();
+        assert.match(await box.innerText(), /Silence before sending/);
+        assert.equal(await box.locator('output').textContent(), from);
+        await shot(`20-settings-${mode}`);
+        await box.locator('[data-step="1"]').click();
+        assert.equal(await box.locator('output').textContent(), to);
+        const [s, c] = await p.locator(`${W} .set-page`).evaluate((e) => [e.scrollWidth, e.clientWidth]);
+        assert.ok(s! <= c!, `${mode}: ${s} in ${c}`);
+      }
+      assert.equal(await waits(), 0.7);
+      await p.click(phone ? `${W} [data-win="home"]` : `${W} [data-win="close"]`);
+      if (phone) await p.click('[data-tab-to="kriya"]');
+      await $('.k-gear').click();
+      assert.equal(await ctl.locator('output').textContent(), '0.7 s');
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => localStorage.removeItem('upa.handsFreePauseSec'));
+    });
+
+    test('the microphone is not allowed: the part says that it could not measure, and why; Try again', async () => {
+      await p.evaluate(() => { const m = navigator.mediaDevices as any; (window as any).__get = m.getUserMedia; m.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
+      await $('.k-gear').click();
+      await p.click('.kw-pop [data-mute]');
+      const part = p.locator('.kw-pop .k-hands');
+      assert.match(await part.locator('.k-cal').innerText(), /Microphone off/);
+      await p.click('.kw-pop [data-mute]');
+      await until(async () => (await part.locator('.k-cal').getAttribute('data-cal-state')) === 'failed', 'it says so');
+      assert.match(await part.locator('.k-cal').innerText(), /I could not measure the room’s noise\s+This computer does not let Kriya use the microphone/);
+      await shot('19-failed');
+      await p.evaluate(() => { (navigator.mediaDevices as any).getUserMedia = (window as any).__get; });
+      const again = part.locator('[data-recalibrate]');
+      assert.match(await again.innerText(), /Try again/);
+      await again.click();
+      await listening();
+      assert.equal(await part.locator('.k-cal b').textContent(), 'Ready');
+      await p.keyboard.press('Escape');
     });
 
     test('Mute, then on again: the room is measured again; muted stays muted when the page is opened again', async () => {

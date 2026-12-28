@@ -205,6 +205,12 @@ let shortFromServer = '';
 const appName = () => nameFromServer || 'Kriya One';
 const shortName = () => shortFromServer || 'Kriya One';
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** The browser's own offer, for a page that came after it (Settings in the OS view); it is used once. */
+export const takeOffer = () => {
+  const e = deferred;
+  deferred = null;
+  return e;
+};
 const canPrompt = () => typeof navigator.install === 'function' || !!deferred;
 
 /** Ask the browser to install it (from a click: the browser wants a user's action). → 'accepted' | 'dismissed' | 'unavailable'. */

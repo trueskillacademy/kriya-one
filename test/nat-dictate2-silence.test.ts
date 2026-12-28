@@ -4,7 +4,7 @@
 //   desktop/dictation.mjs   setting stopOnSilence (dictation.json), sent with 'start'; the pill's silence() call stops
 //                           the take exactly as a second press does (listening → transcribing, 'stop' to the pill)
 //   web/dictatesilence.js   the pill's detector: a short calibration (the user starts talking right away), the pause
-//                           of Settings → Voice → "Pause before sending", fires once
+//                           of Settings → Voice → "Silence before sending", fires once
 //   web/one/cards/dictation.js  the switch "Stop when I stop talking"
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

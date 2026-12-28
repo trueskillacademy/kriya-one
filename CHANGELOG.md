@@ -4,11 +4,23 @@
 
 ## 0.5.10 (2026-12-28)
 
-In the OS view, Send and Mute finish what you are saying, the row of workers is back, a page Kriya shows comes to the front,
-and the phone's screen stays on. Kriya Host updates always update the right Kriya Host and say the real reason when they stop.
+Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is
+back, a page Kriya shows comes to the front, the phone's screen stays on, and Kriya installs as a real app. Kriya Host updates always update the right Kriya Host and say the real reason when they stop.
+
+### Voice
+
+- **Hands-free sends sooner**: it waits 0.6 seconds after your last word (it was 1.2). **Silence before sending** goes from 0.5
+  to 3 seconds in steps of 0.1. A value you saved stays. It counts for Companion and for dictation too.
+- **Silence before sending is easy to find**: in Settings → Voice (Express and Advanced), also in the OS view, and in the gear of
+  Kriya's window. A change works at once.
 
 ### OS view (Experimental)
 
+- **Hands-free opens in the gear**: a bar shows how far Kriya is with measuring the room's noise, then that it is ready, or why
+  it could not measure, with **Re-calibrate** and **Silence before sending**.
+- **Kriya installs as an app from the OS view too** (OSPWA1): one app, the same as from Classic, without the browser's bar. It
+  opens in the view you used last. Before, a phone only made a bookmark. If you have such an icon, remove it and install again. On a
+  phone held sideways nothing lies under the camera.
 - **Send and Mute finish what you are saying** (OSVOICE1): press **Send** while hands-free records, and it goes at once,
   together with what you typed and the files in the box, as one message. **Mute** sends what you said, then turns the
   microphone off. With nothing said, nothing is sent.

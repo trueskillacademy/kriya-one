@@ -4,7 +4,7 @@
 //   sendSendsRecording   boolean                      the composer's Send also sends a take being recorded; default on
 //   voiceOnly            boolean                      the panel was last in voice-only mode (it opens in it again)
 //   handsFreeAutoSend    boolean                      Hands-free: send automatically when I stop talking (all voice modes)
-//   handsFreePauseSec    number (0.8–3.0)             pause before sending, in seconds (default 1.2 s)
+//   handsFreePauseSec    number (0.5–3.0)             silence before sending, in seconds (default 0.6 s)
 //   voiceOnlyMode        'tap' | 'hands-free'         voice-only mode's two choices (Hands-free / Tap to talk)
 // onVoicePrefs(f) is told of every change (f(key, value)).
 
@@ -72,7 +72,7 @@ export function setHandsFreeAutoSend(on) {
   for (const f of listeners) f('handsFreeAutoSend', v);
 }
 
-/** NAT-HANDSFREE1: pause before sending in seconds (0.8–3.0 s, default 1.2 s). */
+/** NAT-HANDSFREE1: silence before sending in seconds (0.5–3.0 s, default 0.6 s). */
 export function handsFreePauseSec() {
   return clampPauseSec(read('handsFreePauseSec'));
 }

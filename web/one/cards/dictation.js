@@ -45,7 +45,7 @@ export function dictationCard({ bridge = appBridge() } = {}) {
     name: 'dictation-enabled',
     onChange: (on) => save({ enabled: on }, (r) => (on ? `On: press ${label(r.hotkey)} in any app to start, and again to paste.` : 'Off.')),
   });
-  // 0.5.7: stop by itself after a pause (NAT-HANDSFREE1's detector; the pause is Voice → "Pause before sending").
+  // 0.5.7: stop by itself after a pause (NAT-HANDSFREE1's detector; the pause is Voice → "Silence before sending").
   // Pressing the shortcut again always works too.
   const $silence = toggle({
     label: 'Stop when I stop talking',

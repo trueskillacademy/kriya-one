@@ -7,12 +7,16 @@
 // One exception: the Help (/help and the files it loads: web/help/, its stylesheets, marked) is kept in a cache as it is
 // loaded, network first, so it still opens when the server can't be reached; the offline page links it then. /help
 // itself comes from the navigation like any page; the worker fetch()es only the help's own files (never a panel page).
-const VERSION = 5; // a byte change makes the browser install this worker again (skipWaiting, clients.claim)
+const VERSION = 6; // a byte change makes the browser install this worker again (skipWaiting, clients.claim)
 const HELP_CACHE = 'kriya-help-v1';
 const isHelp = (u) => u.origin === self.location.origin && (u.pathname === '/help' || u.pathname.startsWith('/ui/help/') || u.pathname === '/vendor/marked.js' || u.pathname === '/ui/kit/theme.js' || u.pathname === '/ui/pwa.js' || u.pathname === '/ui/onechrome.css' || u.pathname.startsWith('/brand/'));
 const preload = () => self.registration.navigationPreload;
 const store = () => (typeof caches === 'undefined' ? null : caches);
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  // What a page sends never waits for this worker to start: the last save of a page that is closing is on time.
+  if (e.addRoutes) e.waitUntil(Promise.resolve(e.addRoutes({ condition: { requestMethod: 'POST' }, source: 'network' })).catch(() => {}));
+});
 self.addEventListener('activate', (e) => e.waitUntil(Promise.all([preload()?.enable().catch(() => {}), self.clients.claim(), store()?.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('kriya-help-') && k !== HELP_CACHE).map((k) => store().delete(k))))])));
 
 const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

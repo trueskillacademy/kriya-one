@@ -30,13 +30,13 @@ by [True Skill Academy](https://trueskillacademy.com)
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
 ## What's new in 0.5.10
 
+- **Hands-free sends sooner**: Kriya waits 0.6 seconds after your last word instead of 1.2. Change it in Settings → Voice → Silence before sending, from 0.5 to 3 seconds. A value you saved stays.
+- **Hands-free opens in the gear (in the OS view)**: see how far Kriya is with measuring the room's noise, and set the silence right there.
 - **Send and Mute finish what you are saying (in the OS view)**: press Send while Kriya records and it goes at once, together with what you typed. Mute sends what you said, then turns the microphone off.
 - **Throw a recording away (in the OS view)** with the small ✕ beside "Recording", or Esc.
 - **The phone's screen stays on while you use the OS view**: change it in Settings → Voice → Keep screen awake.
 - **Files go along with what you say (in the OS view)**: on a computer, files in the message box are now sent with your spoken message too.
 - **The row of workers is back (in the OS view)**: above the message box on a phone, and when Kriya's window is at a side. Press one to open it; on a phone, hold it for details.
-- **A page Kriya shows comes to the front (in the OS view)**: the Whiteboard opens with it. It waits while you type or talk. Background jobs only show a note.
-- **Two quick taps go home (in the OS view)**: on a phone, tap twice on a bar or an empty place to go to the home screen. Your apps stay open.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 

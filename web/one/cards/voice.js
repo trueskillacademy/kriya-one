@@ -8,6 +8,7 @@ import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, live, msg, restartNotice, say } from '../ui.js';
 import { languageOptions } from './services.js';
+import { silenceRow } from './voicesimple.js';
 
 /**
  * next: the setup's "Save and continue" (null in the settings). warm: the setup's own next step when the voice runs in
@@ -73,7 +74,9 @@ export function voiceCard(next, warm = null) {
   const $save = h('button', { class: 'primary', type: 'submit' }, next ? 'Save and continue' : 'Save');
   const radio = (val, title, text, disabled = false) =>
     h('label', { class: `choice${disabled ? ' off' : ''}` }, h('input', { type: 'radio', name: 'voice-mode', value: val, checked: mode === val, disabled, onchange: () => ((mode = val), sync()) }), h('span', {}, h('b', {}, title), h('span', { class: 'muted small' }, text)));
+  const $silence = next ? null : silenceRow(h); // the first run asks only what it needs
   const sync = () => {
+    if ($silence) $silence.hidden = mode === 'off';
     const onServers = mode === 'servers';
     $fields.hidden = !onServers;
     servers.setEnabled(onServers);
@@ -172,6 +175,7 @@ export function voiceCard(next, warm = null) {
     radio('servers', 'Voice servers', 'Your speech-to-text and text-to-speech servers (Models & services), on your network or this machine (localhost works): speech-to-text over the Kriya speech protocol (POST /v1/transcribe) or an OpenAI-compatible API (POST /v1/audio/transcriptions); text-to-speech over POST /v1/tts and GET /v1/voices; GET /health.'),
     $fields,
     radio('off', 'Off', 'Type only. You can turn voice on later in the settings.'),
+    $silence,
     h('div', { class: 'row' }, $download, $test, $save),
     modelState({ match: (k) => /^(voice|browser)\./.test(k), call: panelCall }),
     $result,

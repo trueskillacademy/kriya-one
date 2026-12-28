@@ -280,8 +280,13 @@ function fillTemplate(file: string, values: Values) {
 /** Kriya One is an installable app (Chrome/Edge "Install", Safari "Add to Dock"/"Add to Home Screen"): its pages link
  * the web app manifest and register the service worker (web/pwa.js, web/sw.js). Not in a launchpad: there the
  * launchpad's own page is the installed app and the panel sits in its frame. */
-const pwaHead = (): Values[string] =>
-  config.mode === 'one' ? { v: '<link rel="manifest" href="/manifest.webmanifest">\n<script src="/ui/pwa.js" defer></script>\n<link rel="stylesheet" href="/ui/onechrome.css">', raw: true } : { v: null };
+const INSTALLABLE = '<link rel="manifest" href="/manifest.webmanifest">\n<script src="/ui/pwa.js" defer></script>';
+const pwaHead = (): Values[string] => (config.mode === 'one' ? { v: `${INSTALLABLE}\n<link rel="stylesheet" href="/ui/onechrome.css">`, raw: true } : { v: null });
+/** The OS view's pages (OSPWA1): the same app, without the styles of Classic's header. A page that links no manifest is
+ *  put on a phone's home screen as a bookmark, with the browser's bar on top. */
+const osPwaHead = (): Values[string] => (config.mode === 'one' ? { v: INSTALLABLE, raw: true } : { v: null });
+/** What the phone draws above the OS view (its status bar) goes with the view's own top line (universe.css --glass-2). */
+const OS_BAR = { light: '#FCFDFF', dark: '#151822' };
 
 /** Which Kriya One this is, when several run on one machine (install.sh --name, --display-name, --accent): each one
  *  is a separate person's assistant and installs as its own app, e.g. "Kriya One · Therapist" with a green dot. */
@@ -482,13 +487,14 @@ export function renderUniverse(name: string, meta: string, b: Brand = loadBrand(
   const href = (n: string | null) => assetUrl(b, n);
   const values: Values = {
     title: { v: `${name} · ${withInstance(b.name === 'Kriya' || b.name === 'Kriya One' ? 'Kriya One' : `${b.name} · Kriya One`)}` },
-    themeColorLight: { v: b.themeColor.light },
-    themeColorDark: { v: b.themeColor.dark },
+    themeColorLight: { v: OS_BAR.light },
+    themeColorDark: { v: OS_BAR.dark },
     favicon: { v: href(b.favicon) },
     fontsLink: { v: fontsLink(b.fontsCss), raw: true },
     tokensHref: { v: href(b.tokens) },
     kitHref: { v: href(b.kitCss) },
     accentHref: { v: href(b.accentCss) },
+    pwa: osPwaHead(),
     savedTheme: savedTheme(),
     universe: { v: name },
     brandName: { v: b.name },

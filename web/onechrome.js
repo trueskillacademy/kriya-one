@@ -118,7 +118,7 @@ export const titlebarTipWanted = () => false;
  * getTitlebarAreaRect) on every geometrychange, so web/onechrome.css keeps the header clear of the window's buttons
  * (left on macOS, right on Windows and Linux) even where the env(titlebar-area-*) values lag. And the tip, once.
  */
-function watchTitlebar() {
+export function watchTitlebar() {
   const o = wco();
   if (!o) return;
   const sync = () => {

@@ -7,7 +7,10 @@ import { icon } from '/ui/icons.js';
 import { headerChips } from '/ui/onechrome.js';
 import { panelFetch, trusted } from '/ui/panelauth.js';
 import { failedCount, openFailedRecordings } from '/ui/voicefailed.js';
-import { WAYS, wayHint } from './rules.js';
+import { earView } from '/ui/companion/companionlib.js';
+import { SILENCE_HINT, SILENCE_LABEL, silenceStep } from '/ui/silencestep.js';
+import { handsFreeState } from '/ui/voice.js';
+import { measureView, WAYS, wayHint } from './rules.js';
 
 /** Returns { chip, compact, clear, gear, draw() }: the elements, for whoever lays them out. */
 export function createTools(desk, talk) {
@@ -35,10 +38,14 @@ export function createTools(desk, talk) {
   // ---- the voice settings
   const gear = h('button', { type: 'button', class: 'k-tool k-gear', 'aria-label': 'Voice settings', title: 'Voice settings', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (pop ? shut() : open()) }, icon('settings'));
   let pop = null;
+  let step = null; // the stepper in it
+  let told = null; // what a screen reader heard last about the measuring
   function shut(back = true) {
     if (!pop) return;
     pop.remove();
+    step.close();
     pop = null;
+    wordsLive(true);
     gear.setAttribute('aria-expanded', 'false');
     removeEventListener('pointerdown', outside, true);
     removeEventListener('keydown', onKey, true);
@@ -46,18 +53,38 @@ export function createTools(desk, talk) {
   }
   const outside = (e) => !pop.contains(e.target) && !gear.contains(e.target) && shut(false);
   const onKey = (e) => e.key === 'Escape' && (e.stopPropagation(), shut());
-  function open() {
-    const ways = h('div', { class: 'k-ways', role: 'radiogroup', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', role: 'radio', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, icon('check'), h('span', {}, h('b', {}, w === 'press' && L.phone ? 'Tap, tap' : label), h('small', {}, wayHint(w, L.phone))))));
-    const aloud = h('button', { type: 'button', role: 'switch', 'data-aloud': '', onclick: () => talk.setAloud(!L.aloud) }, h('span', {}, h('b', {}, 'Read replies aloud'), h('small', {}, 'The answer to what you said')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
-    const mute = h('button', { type: 'button', role: 'switch', 'data-mute': '', onclick: (e) => trusted(e) && talk.mute(!L.muted) }, h('span', {}, h('b', {}, 'Microphone off'), h('small', {}, 'I cannot hear you until you turn it on')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
-    const again = h('button', { type: 'button', 'data-recalibrate': '', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), h('span', {}, h('b', {}, 'Re-calibrate'), h('small')));
-    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, again, h('hr'), aloud, mute,
-      failedCount() ? h('button', { type: 'button', onclick: () => (shut(), openFailedRecordings()) }, `Recordings not sent (${failedCount()})`) : null,
-      h('button', { type: 'button', class: 'k-more', onclick: () => (shut(), desk.openApp('settings', { tab: 'voice' })) }, 'More voice settings'));
-    document.body.append(pop);
+  // While the gear is open it tells about the measuring itself; the window's own line would tell it a second time.
+  const wordsLive = (on) => document.querySelectorAll('.k-word').forEach((w) => w.setAttribute('aria-live', on ? 'polite' : 'off'));
+  /** The part below “Hands-free”, open while that is chosen: the measuring and its result, Re-calibrate, and the silence. */
+  function handsPart() {
+    step = silenceStep();
+    const again = h('button', { type: 'button', 'data-recalibrate': '', onclick: (e) => trusted(e) && (measureView(seen()).state === 'failed' ? (talk.mute(true), talk.mute(false)) : talk.recalibrate()) }, icon('refresh-cw'), h('span'));
+    return h('div', { class: 'k-hands', role: 'group', 'aria-label': 'Hands-free' },
+      h('div', { class: 'k-cal' }, h('span', {}, h('b'), h('small')), again),
+      h('div', { class: 'k-bar', role: 'progressbar', 'aria-label': 'Measuring the room’s noise', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i')),
+      h('div', { class: 'k-silence' }, h('span', {}, h('b', {}, SILENCE_LABEL), h('small', {}, SILENCE_HINT)), step.el));
+  }
+  const seen = () => ({ ...L, ear: earView({ ...L, hint: '' }) });
+  /** Beside the gear, on the side with more room; again when the part for hands-free opens or closes. */
+  function place() {
+    Object.assign(pop.style, { maxHeight: '', top: '', bottom: '' });
     const r = gear.getBoundingClientRect();
     const up = innerHeight - r.bottom < pop.offsetHeight + 14 && r.top > innerHeight - r.bottom;
     Object.assign(pop.style, { left: `${Math.round(Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8)))}px`, maxHeight: `${Math.round((up ? r.top : innerHeight - r.bottom) - 14)}px`, ...(up ? { bottom: `${Math.round(innerHeight - r.top + 6)}px` } : { top: `${Math.round(r.bottom + 6)}px` }) });
+  }
+  function open() {
+    const ways = h('div', { class: 'k-ways', role: 'radiogroup', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', role: 'radio', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, icon('check'), h('span', {}, h('b', {}, w === 'press' && L.phone ? 'Tap, tap' : label), h('small', {}, wayHint(w, L.phone))))));
+    ways.firstChild.after(handsPart()); // “Hands-free” is the first
+    const aloud = h('button', { type: 'button', role: 'switch', 'data-aloud': '', onclick: () => talk.setAloud(!L.aloud) }, h('span', {}, h('b', {}, 'Read replies aloud'), h('small', {}, 'The answer to what you said')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    const mute = h('button', { type: 'button', role: 'switch', 'data-mute': '', onclick: (e) => trusted(e) && talk.mute(!L.muted) }, h('span', {}, h('b', {}, 'Microphone off'), h('small', {}, 'I cannot hear you until you turn it on')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, mute,
+      failedCount() ? h('button', { type: 'button', onclick: () => (shut(), openFailedRecordings()) }, `Recordings not sent (${failedCount()})`) : null,
+      h('button', { type: 'button', class: 'k-more', onclick: () => (shut(), desk.openApp('settings', { tab: 'voice' })) }, 'More voice settings'));
+    document.body.append(pop);
+    told = L.way === 'hands' ? measureView(seen()).state : null; // it was so before: nothing new to tell
+    wordsLive(false);
+    drawHands();
+    place();
     gear.setAttribute('aria-expanded', 'true');
     addEventListener('pointerdown', outside, true);
     addEventListener('keydown', onKey, true);
@@ -65,6 +92,37 @@ export function createTools(desk, talk) {
     pop.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
   }
 
+  function drawHands() {
+    const part = pop.querySelector('.k-hands');
+    const on = L.way === 'hands';
+    const moved = part.hidden === on;
+    part.hidden = !on;
+    if (moved) place();
+    if (!on) return void (told = null);
+    const v = measureView(seen());
+    const cal = part.querySelector('.k-cal');
+    cal.dataset.calState = v.state;
+    const say = (el, t) => el.textContent !== t && (el.textContent = t);
+    say(cal.querySelector('b'), v.title);
+    say(cal.querySelector('small'), v.sub);
+    const again = part.querySelector('[data-recalibrate]');
+    again.hidden = v.state === 'off';
+    again.setAttribute('aria-disabled', String(v.state === 'measuring'));
+    say(again.querySelector('span'), v.state === 'failed' ? 'Try again' : 'Re-calibrate');
+    const bar = part.querySelector('.k-bar');
+    bar.hidden = v.state !== 'measuring';
+    if (!bar.hidden) {
+      // The measuring's own count of the sound it has heard (web/handsfree.js), not a clock.
+      const n = Math.round(100 * handsFreeState().progress);
+      bar.setAttribute('aria-valuenow', String(n));
+      bar.firstChild.style.width = `${n}%`;
+      cancelAnimationFrame(drawHands.next);
+      drawHands.next = requestAnimationFrame(() => pop && drawHands());
+    }
+    if (told === v.state) return;
+    told = v.state;
+    if (v.state !== 'off') say(pop.querySelector('.k-say'), `${v.title}${/…$/.test(v.title) ? '' : '.'} ${v.sub}`);
+  }
   function draw() {
     const m = feed.master;
     chip.syncMaster?.();
@@ -78,13 +136,7 @@ export function createTools(desk, talk) {
     compact.disabled = clear.disabled = !!m?.op;
     if (!pop) return;
     for (const b of pop.querySelectorAll('[data-way]')) b.setAttribute('aria-checked', String(b.dataset.way === L.way));
-    const again = pop.querySelector('[data-recalibrate]');
-    const measuring = L.mic === 'calibrating';
-    again.hidden = L.way !== 'hands' || L.muted;
-    again.toggleAttribute('data-busy', measuring);
-    again.setAttribute('aria-disabled', String(measuring));
-    again.querySelector('b').textContent = measuring ? 'Calibrating background noise…' : 'Re-calibrate';
-    again.querySelector('small').textContent = measuring ? 'Stay quiet for a moment' : L.measured ? 'Done. I am listening' : 'Measure room noise for 1–2 seconds';
+    drawHands();
     pop.querySelector('[data-aloud]').setAttribute('aria-checked', String(L.aloud));
     pop.querySelector('[data-mute]').setAttribute('aria-checked', String(L.muted));
   }

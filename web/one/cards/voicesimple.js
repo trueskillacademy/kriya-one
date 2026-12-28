@@ -5,6 +5,7 @@
 import { browserPanel } from '../../onevoice.js';
 import { DEFAULT_TTS, TTS_MODELS, WHISPER_LANGUAGES } from '../../browservoicelib.js';
 import { toggle } from '../../kit/kit.js';
+import { SILENCE_HINT, SILENCE_LABEL, silenceStep } from '../../silencestep.js';
 import { modelState, savedText } from '../../modelstate.js';
 import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
@@ -14,6 +15,9 @@ import { busy, h, live, msg, pill, say } from '../ui.js';
 const where = () => S.voice.effective ?? 'off';
 /** On: back to what was in use (the background voice when this computer has it, else this browser). */
 const onMode = () => (S.voice.nativeAvailable ? 'native' : 'browser');
+
+/** “Silence before sending”, kept in this browser and used at once (also in Advanced › Voice). */
+export const silenceRow = (h) => h('div', { class: 'silence-row', 'data-silence': '' }, h('span', {}, h('b', {}, SILENCE_LABEL), h('span', { class: 'muted small' }, `For hands-free. ${SILENCE_HINT}. Kept in this browser.`)), silenceStep().el);
 
 export function voiceSimpleCard() {
   const $m = msg();
@@ -75,6 +79,7 @@ export function voiceSimpleCard() {
       say($m, `It didn’t work: ${err.message}`, 'err');
     }
   };
+  const $silence = silenceRow(h);
   function draw() {
     const c = cfg();
     const on = c.mode !== 'off';
@@ -99,6 +104,7 @@ export function voiceSimpleCard() {
       on ? h('div', { class: 'grid2' }, h('label', {}, 'Your assistant’s voice', $voice), h('label', {}, 'Language you speak', $lang)) : null,
       on ? $state : null,
       on ? $hands : null,
+      on ? $silence : null,
       on ? h('div', { class: 'row' }, $test) : null,
       $result,
       $m,

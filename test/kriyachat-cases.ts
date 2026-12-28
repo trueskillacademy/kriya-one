@@ -261,6 +261,7 @@ export function chatCases(phone: boolean) {
       assert.equal(await p.locator('[data-way]').count(), 0, 'not on the screen by itself');
       await $('.k-gear').click();
       const pop = p.locator('.kw-pop');
+      assert.equal(await pop.locator('.k-hands').isVisible(), false, 'closed while another way is chosen');
       assert.deepEqual(await pop.locator('[data-way] b').allTextContents(), ['Hands-free', 'Hold', phone ? 'Tap, tap' : 'Press, press']);
       assert.equal(await pop.locator('[data-aloud]').getAttribute('aria-checked'), 'true');
       await shot('05-gear');

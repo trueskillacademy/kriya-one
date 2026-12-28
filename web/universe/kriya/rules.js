@@ -71,6 +71,17 @@ export function voiceView(l, s, busy = false) {
   const how = l.phone ? `${l.way === 'hold' ? 'Hold' : 'Tap'} the round button and talk` : l.way === 'hold' ? 'Hold Space and talk' : 'Press Space and talk';
   return v('ready', 'Ready', l.note || how);
 }
+/**
+ * Hands-free, behind the gear: the measuring of the room. l: as for voiceView.
+ * { state: 'measuring' | 'ready' | 'failed' | 'off', title, sub }; failed: it could not measure, and sub says why.
+ */
+export function measureView(l) {
+  if (l.muted) return { state: 'off', title: 'Microphone off', sub: 'I measure the room’s noise when you turn it on' };
+  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return { state: 'failed', title: 'I could not measure the room’s noise', sub: l.ear.heard };
+  if (['opening', 'calibrating'].includes(l.mic)) return { state: 'measuring', title: 'Measuring the room’s noise…', sub: l.speaking ? 'I go on when I have finished speaking' : 'Stay quiet for a moment' };
+  if (l.mic !== 'listening') return { state: 'off', title: 'Microphone off', sub: '' };
+  return { state: 'ready', title: 'Ready', sub: 'The room’s noise is measured. Just talk' };
+}
 /** How a sentence that is being said ends. */
 export const endHint = (l) => (l.way === 'hands' ? 'I send it when you pause' : l.way === 'hold' ? 'Let go when you are done' : `${l.phone ? 'Tap' : 'Press'} again when you are done`);
 /** Kriya thinks or works, on whatever it is: then Stop is there. s: the server's state, l: talk.js L, master: Kriya's session. */

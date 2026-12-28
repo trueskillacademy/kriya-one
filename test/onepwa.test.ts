@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { renderIndex, renderLogin, renderOne, webManifest } from '../server/brand.ts';
+import { renderIndex, renderLogin, renderOne, renderUniverse, renderWelcome, webManifest } from '../server/brand.ts';
 import { config } from '../server/config.ts';
 
 // Kriya One as an installable web app: its pages link the manifest and register the service worker, the manifest
@@ -72,6 +72,16 @@ function loadWorker(opts: { preload: boolean; enabled?: boolean }) {
   return { handlers, navigate, fetched: () => fetched };
 }
 
+test('what a page sends goes past the worker, where the browser can; elsewhere the worker installs as before', async () => {
+  const w = loadWorker({ preload: true });
+  const routes: unknown[] = [];
+  const waits: unknown[] = [];
+  w.handlers.install!({ addRoutes: async (r: unknown) => void routes.push(r), waitUntil: (p: unknown) => waits.push(p) });
+  await Promise.all(waits);
+  assert.deepEqual(routes, [{ condition: { requestMethod: 'POST' }, source: 'network' }]);
+  w.handlers.install!({ waitUntil: () => assert.fail('nothing to wait for') });
+});
+
 test('the service worker serves pages only from navigation preload, never from its own fetch()', async () => {
   const sw = fs.readFileSync(path.join(REPO, 'web', 'sw.js'), 'utf8');
   // fetch() only for the Help's own files (isHelp, never a navigation): the test below counts it.
@@ -133,4 +143,15 @@ test('the settings page title names Kriya One once', () => {
   const title = one.match(/<title>([^<]*)<\/title>/)?.[1] ?? '';
   assert.equal((title.match(/Kriya One/g) ?? []).length, 1, title);
   assert.doesNotMatch(title, /Kriya One · Kriya$/);
+});
+
+test('the OS view and the question after setup link the same manifest and worker, from the one place Classic uses', () => {
+  for (const page of [() => renderUniverse('OS view', ''), () => renderWelcome('OS view')]) {
+    const one = asMode('one', page);
+    assert.equal((one.match(/<link rel="manifest" href="\/manifest\.webmanifest">/g) ?? []).length, 1);
+    assert.equal((one.match(/<script src="\/ui\/pwa\.js" defer><\/script>/g) ?? []).length, 1);
+    assert.doesNotMatch(one, /onechrome\.css|\{\{pwa\}\}/, 'without the styles of Classic’s header');
+    assert.doesNotMatch(asMode('multi', page), /manifest|pwa\.js|\{\{pwa\}\}/);
+  }
+  assert.equal(webManifest().id, '/', 'one app: the id it always had');
 });

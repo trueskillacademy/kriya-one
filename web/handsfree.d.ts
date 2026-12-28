@@ -38,6 +38,7 @@ export class HandsFreeDetector {
     onEnd?: (() => void) | null;
     onCalibrated?: ((info: { thresholdDb: number; noiseFloorDb: number; clean: boolean }) => void) | null;
   });
+  readonly progress: number;
   setPauseSec(sec: number): void;
   setMinDb(db: number): void;
   setTtsPlaying(playing: boolean): void;

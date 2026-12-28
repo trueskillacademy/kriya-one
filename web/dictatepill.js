@@ -29,7 +29,7 @@ async function startRec(stopOnSilence) {
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'rec');
   const chunks = [];
-  // "Stop when I stop talking": the pause of Settings → Voice → "Pause before sending" (this Kriya's saved value).
+  // "Stop when I stop talking": the pause of Settings → Voice → "Silence before sending" (this Kriya's saved value).
   const end = stopOnSilence ? silenceStopper({ pauseSec: handsFreePauseSec(), onEnd: () => void bridge.silence() }) : null;
   const bars = [...document.querySelectorAll('.bars i')];
   let n = 0;

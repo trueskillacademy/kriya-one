@@ -13,10 +13,12 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ## 0.5.10 (2026-12-28)
 
-> In the OS view, Send and Mute finish what you are saying, the row of workers is back, a page Kriya shows comes to the front, and the phone's screen stays on. Kriya Host updates say the real reason when they stop.
+> Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is back, and Kriya installs as a real app on your phone. Kriya Host updates say the real reason when they stop.
 
 ### Voice
 
+- **Hands-free sends sooner**: Kriya waits 0.6 seconds after your last word instead of 1.2. Change it in Settings → Voice → Silence before sending, from 0.5 to 3 seconds. A value you saved stays.
+- **Hands-free opens in the gear (in the OS view)**: see how far Kriya is with measuring the room's noise, and set the silence right there.
 - **Send and Mute finish what you are saying (in the OS view)**: press Send while Kriya records and it goes at once, together with what you typed. Mute sends what you said, then turns the microphone off.
 - **Throw a recording away (in the OS view)** with the small ✕ beside "Recording", or Esc.
 - **The phone's screen stays on while you use the OS view**: change it in Settings → Voice → Keep screen awake.
@@ -28,6 +30,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Browser & devices
 
+- **Install Kriya from the OS view**: on a phone it now opens as an app, without the browser's bar, in the view you used last. If you have an icon that shows the bar, remove it and install again.
 - **A page Kriya shows comes to the front (in the OS view)**: the Whiteboard opens with it. It waits while you type or talk. Background jobs only show a note.
 - **Two quick taps go home (in the OS view)**: on a phone, tap twice on a bar or an empty place to go to the home screen. Your apps stay open.
 - **Settings opens faster** when Antigravity is installed but slow to answer.

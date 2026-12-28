@@ -5,6 +5,7 @@
 //   - An app runs in a sandboxed frame of its own (frame.html) and reaches nothing but its `host`.
 //   - Listening, talking and typing to Kriya are her window's; this page has no microphone.
 import { hydrateIcons, icon } from '../icons.js';
+import { initAppInstall } from '../appinstall.js';
 import { panelFetch, panelQuery, tokenKnown } from '../panelauth.js';
 import { SANDBOX } from '../canvasframe.js';
 import { makeDesk } from './desk.js';
@@ -27,6 +28,7 @@ const shell = window.kriyaUniverse ?? null; // the desktop app around it; none i
 const PAGE = crypto.randomUUID();
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 hydrateIcons();
+initAppInstall({ call: panelFetch }); // “Install as app” in the desktop's menu; an installed one reports in
 
 // This page's own memory, for when a restart of Kriya makes it load again. Gone with the window.
 const WAS = 'kriya-universe';

@@ -82,7 +82,7 @@ describe('The OS view on a phone', () => {
   test('the menu at the top has what the wide top line has; the tab is kept after a reload', async () => {
     await p.click('.strip [data-more]');
     const items = (await p.getByRole('menuitem').allTextContents()).map((t) => t.trim());
-    assert.deepEqual(items, ['Add New App', 'Add widget', 'Change wallpaper', 'Focus: hide the widgets', 'Dark look', 'Settings', 'Switch to Classic']);
+    assert.deepEqual(items, ['Add New App', 'Add widget', 'Change wallpaper', 'Focus: hide the widgets', 'Install as app', 'Dark look', 'Settings', 'Switch to Classic']);
     await p.keyboard.press('Escape');
     await p.click('[data-tab-to="kriya"]');
     await p.reload();
