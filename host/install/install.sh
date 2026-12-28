@@ -26,7 +26,12 @@
 # the computer) always ends finished or rolled back, and Kriya One hears which. From the swap until the verdict
 # <folder>/update.json says what is under way: this script goes back by itself on any failure, and when it is killed the
 # Kriya Host it installed takes over (host/updateguard.go). A report that can't be sent waits for the network, then for
-# the next connect. All of it is one { } block: a script that arrives only in part runs nothing.
+# the next connect.
+# HOST-UPD2 (0.5.10): an update started by Kriya One (its task job hwupd…) acts on the Kriya Host that runs that job, its
+# folder and its service, not on one guessed from config files; when that folder's settings name another Kriya, it stops
+# before any change and says so. An update never makes a new folder, and every early end of it is told to Kriya One. A join
+# over a Kriya Host joined to another address is refused unless KRIYA_HOST_HOME_EXPLICIT=1.
+# All of it is one { } block: a script that arrives only in part runs nothing.
 {
 set -eu
 url="__KRIYA_URL__"
@@ -64,7 +69,8 @@ done
 url=${url%/}
 portal=${portal%/}
 matches() { printf '%s' "$1" | grep -Eq "$2"; }
-die() {
+die() { # a checked update (--check-token) tells Kriya One too
+  [ -z "$token" ] || fail_update "$1"
   echo "kriya-host install: $1" >&2
   exit 1
 }
@@ -119,12 +125,12 @@ fi
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
-  *) echo "kriya-host: $(uname -s) is not supported by this script (Windows: use the PowerShell command)" >&2; exit 1 ;;
+  *) die "$(uname -s) is not supported by this script (Windows: use the PowerShell command)" ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
-  *) echo "kriya-host: no build for $(uname -m)" >&2; exit 1 ;;
+  *) die "no build for $(uname -m)" ;;
 esac
 [ "$clicker" = --clicker-only ] || command -v tmux >/dev/null 2>&1 || echo "Note: tmux is not installed; jobs need it (sudo apt install tmux / brew install tmux)." >&2
 # KRIYA_HOST_HOME: a second Kriya Host beside this machine's own (another Kriya One on it: its join command sets it).
@@ -147,7 +153,23 @@ url_slug() {
   s=$(printf '%s' "$h-$port" | sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-*//; s/-*$//' | cut -c1-40)
   printf '%s' "${s:-other}"
 }
-if [ -z "${KRIYA_HOST_HOME:-}" ] && [ -z "${KRIYA_HOST_UNIT:-}" ]; then
+# cfg_shown: the address as shown to people (no sign-in in it).
+cfg_shown() { cfg_url "$1" | sed 's#//[^/@]*@#//#' | cut -c1-80; }
+# HOST-UPD2: Kriya One's own update job (HW_STATE=<folder>/jobs/hwupd…, every Kriya Host since 0.5.0): that folder, and
+# the service its config.json names, whatever the command or the other folders say. Only those jobs: a host worker that
+# tries this script out in a job of its own must not reach the Kriya Host it runs on.
+upd_home=""
+if [ -z "$join" ]; then
+  case "${HW_STATE:-}" in /*/jobs/hwupd*) upd_home=${HW_STATE%/jobs/hwupd*} ;; esac
+fi
+if [ -n "$upd_home" ]; then
+  unset KRIYA_HOST_HOME KRIYA_HOST_UNIT KRIYA_HOST_LAUNCHPAD_HEAL
+  if [ "$upd_home" != "$HOME/.kriya-host" ]; then
+    KRIYA_HOST_HOME=$upd_home
+    KRIYA_HOST_LAUNCHPAD_HEAL=off # as below: only the machine's own Kriya Host heals the launchpad
+    export KRIYA_HOST_HOME KRIYA_HOST_LAUNCHPAD_HEAL
+  fi
+elif [ -z "${KRIYA_HOST_HOME:-}" ] && [ -z "${KRIYA_HOST_UNIT:-}" ]; then
   own=""
   for c in "$HOME/.kriya-host/config.json" "$HOME"/.kriya-host-*/config.json; do
     if cfg_live "$c" && [ "$(cfg_url "$c")" = "$url" ]; then
@@ -161,6 +183,8 @@ if [ -z "${KRIYA_HOST_HOME:-}" ] && [ -z "${KRIYA_HOST_UNIT:-}" ]; then
     echo "Using the Kriya Host already joined to $url: $own (~/.kriya-host belongs to another Kriya and is left alone)."
     [ -n "$root" ] || root=$(cfg_str root "$own/config.json")
     KRIYA_HOST_HOME=$own
+  elif [ -z "$join" ]; then
+    die "this computer is not joined to $url yet (its Kriya Host belongs to $(cfg_shown "$HOME/.kriya-host/config.json")): run this again with --join <code> (Kriya → Settings → Machines → Add machine)"
   else
     slug=$(url_slug "$url")
     own="$HOME/.kriya-host-$slug"
@@ -197,9 +221,25 @@ if [ -n "$join" ] && [ -n "$job_home" ] && [ "${KRIYA_HOST_HOME_EXPLICIT:-}" != 
     die "this runs inside a job of the Kriya Host in $job_home: joining here would replace that Kriya Host's key, config and service. For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); to re-join this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
   fi
 fi
+cfg="$khome/config.json"
+if [ -n "$join" ]; then
+  # HOST-UPD2: nor over a Kriya Host joined to another Kriya, in a job or not (a test with an inherited KRIYA_HOST_HOME).
+  if [ "${KRIYA_HOST_HOME_EXPLICIT:-}" != 1 ] && cfg_live "$cfg" && [ "$(cfg_url "$cfg")" != "$url" ]; then
+    die "the Kriya Host in $khome is joined to $(cfg_shown "$cfg"): joining $url here would replace its key and settings. For another Kriya set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); if your Kriya's address changed, or to replace that join on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
+  fi
+else
+  # Before any change: a restart with another Kriya's settings, or with none, would lose this computer.
+  again="Nothing was changed. This computer must be joined again: in Kriya, Settings, Devices, Machines, Add machine"
+  if [ -n "$upd_home$token" ] && [ -n "$(cfg_url "$cfg")" ] && [ "$(cfg_url "$cfg")" != "$url" ]; then
+    echo "The settings file is $cfg. To join in the same folder, put KRIYA_HOST_HOME=$khome KRIYA_HOST_HOME_EXPLICIT=1 before sh in the join command." >&2
+    fail_update "this computer's Kriya Host settings name another address ($(cfg_shown "$cfg")), not $url. $again"
+  fi
+  [ -z "$upd_home" ] || cfg_live "$cfg" || fail_update "this computer's Kriya Host settings are missing, incomplete or of a removed machine. $again"
+  [ -f "$cfg" ] || die "not joined yet: run this again with --join <code> (Kriya → Settings → Machines → Add machine)"
+fi
 dir="$khome/bin"
-mkdir -p "$dir"
-chmod 700 "$khome"
+mkdir -p "$dir" || die "$dir can't be made"
+chmod 700 "$khome" || die "$khome can't be changed"
 if [ -z "$join" ]; then
   journal="$khome/update.json"
   # One update at a time (an update.json older than two hours is a leftover, whatever its pid is now).
@@ -304,11 +344,6 @@ if [ -n "$join" ]; then
   [ -n "$claude" ] && set -- "$@" --claude "$claude"
   [ -n "$clicker" ] && set -- "$@" "$clicker"
   "$bin" "$@"
-elif [ ! -f "$khome/config.json" ]; then
-  echo "kriya-host: not joined yet: run this again with --join <code> (Kriya → Settings → Machines → Add machine)" >&2
-  swapped=""
-  [ -z "$journal" ] || rm -f "$journal"
-  exit 1
 fi
 if [ -n "$journal" ]; then
   start_service || roll_back "the service did not start with kriya-host ${version:-(new)}"

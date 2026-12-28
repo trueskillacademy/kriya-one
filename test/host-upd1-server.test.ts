@@ -75,6 +75,34 @@ test('back with the old version: its job still runs → goes on; an unclear answ
   assert.match(view('laptop').reason!, /the service did not start with kriya-host 0\.5\.9; rolled back/);
 });
 
+test('HOST-UPD2: an update that ended without its usual line: the installer’s real last line, no secrets; killed: cut off', async () => {
+  const cases: [any, RegExp][] = [
+    [{ exit: { code: 1 }, output: 'Downloading\nkriya-host: not joined yet: run this again with --join <code>\n\n' }, /^the update stopped on My laptop: kriya-host: not joined yet: run this again with --join.*; Kriya Host 0\.5\.8 still runs there$/],
+    [{ exit: { code: 0 }, output: 'curl: (22) The requested URL returned error: 404\n' }, /stopped on My laptop: curl: \(22\)/],
+    [{ exit: { code: 1 }, output: '\x1b[31;1mException: x.ps1:203\x1b[0m\r\n\x1b[31;1m     | \x1b[0mthe logon task was not installed\r\n' }, /: the logon task was not installed;/],
+    [{ exit: { code: 1 }, output: 'access is denied\r\nAt line:1 char:3\r\n+ throw x\r\n+ ~~~~~\r\n    + CategoryInfo : y\r\n    + FullyQualifiedErrorId : z\r\n' }, /: access is denied;/],
+    [{ exit: { code: -1 }, output: 'Waiting up to 180 s\n' }, /was cut off on My laptop.*its last line: Waiting up to 180 s/],
+    [{ exit: { code: 1, timedOut: true }, output: '' }, /was cut off on My laptop.*took too long/],
+    [{ exists: false }, /was cut off on My laptop/],
+  ];
+  const secrets = ['kh_abcDEF123456', 'c'.repeat(32), 'ABCD-EFGH-JKLM', 'me:pw@'];
+  cases.push([{ exit: { code: 1 }, output: `no: ${secrets[0]} /host/update-check/${secrets[1]} --join ${secrets[2]} https://${secrets[3]}k.example/x failed` }, /stopped on My laptop: no: .*https:\/\/k\.example\/x failed/]);
+  for (const [st, want] of cases) {
+    job = { exists: true, running: true };
+    await hu.updateNow('cli', 'laptop');
+    job = { exists: true, running: false, ...st };
+    await minutes(1);
+    assert.equal(view('laptop').state, 'failed');
+    assert.match(view('laptop').reason!, want);
+    for (const x of secrets) assert.ok(!view('laptop').reason!.includes(x), x);
+  }
+  // What the installer sends by itself goes through the same check; a checksum (64 hex) stays readable.
+  job = { exists: true, running: true };
+  await hu.updateNow('cli', 'laptop');
+  await hu.checkRoute(token(started.length - 1), 'POST', { failed: `checksum mismatch: got ${'ab12'.repeat(16)} key kh_abcDEF123456` });
+  assert.match(view('laptop').reason!, /got (ab12){16} key …$/);
+});
+
 test('this server gave up on it, and it comes back late with the new version: finished', async () => {
   job = { exists: true, running: true };
   await hu.updateNow('cli', 'laptop');

@@ -13,6 +13,9 @@
 # downloads kriya-host <v> from the Kriya portal, refuses it unless its SHA-256 is <hex> and it says it is <v>, swaps it
 # in (the running one kept as kriya-host.exe.old), restarts the logon task, then waits until Kriya One sees the machine
 # rejoin with <v>; else the previous one goes back. A failure is told to Kriya One (POST {failed}).
+# HOST-UPD2 (as install.sh): Kriya One's own update job (hwupd...) acts on the folder and the logon task of the Kriya Host
+# that runs it; settings that name another Kriya stop it before any change; an update never makes a new folder; any other
+# error of it is told to Kriya One; a join over a Kriya Host joined elsewhere needs KRIYA_HOST_HOME_EXPLICIT=1.
 param(
   [string]$Join = "",
   [string]$Portal = "",
@@ -35,6 +38,20 @@ $DlPortal = "__KRIYA_PORTAL__"
 $DlVersion = "__KRIYA_HOST_VERSION__"
 $VersionRe = '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$'
 $UrlRe = '^https?://[^\s''"`;|&$<>]+$'
+if ($CheckToken -and $CheckToken -notmatch '^[0-9a-f]{32}$') { throw "-CheckToken is 32 hex characters" }
+function Fail-Update([string]$why) {
+  Write-Host "kriya-host update: $why"
+  if ($CheckToken) {
+    $body = @{ failed = $why.Substring(0, [Math]::Min(300, $why.Length)) } | ConvertTo-Json -Compress
+    try { Invoke-WebRequest -UseBasicParsing -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 20 -Uri "$Url/host/update-check/$CheckToken" | Out-Null } catch { }
+  }
+  throw "kriya-host update: $why"
+}
+# HOST-UPD2: any other error of a checked update is told too, in its own words.
+trap {
+  if ($CheckToken -and "$($_.Exception.Message)" -notlike 'kriya-host update:*') { Fail-Update "$($_.Exception.Message)" }
+  break
+}
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
 $khome = Join-Path $env:USERPROFILE '.kriya-host'
 # NAT-HOST3 (as install.sh): without KRIYA_HOST_HOME, the folder already joined to this Kriya; else
@@ -56,7 +73,14 @@ function Get-UrlSlug([string]$u) {
   if (-not $s) { $s = 'other' }
   return $s
 }
-if (-not $env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_UNIT) {
+function Get-ShownUrl($cfg) { $u = "$($cfg.url)" -replace '//[^/@]*@', '//'; return $u.Substring(0, [Math]::Min(80, $u.Length)) }
+# HOST-UPD2: the Kriya Host running Kriya One's own update job (HW_STATE=<folder>\jobs\hwupd...); no other job counts.
+$updHome = ''
+if (-not $Join -and $env:HW_STATE -and ($env:HW_STATE -match '^(.*)[\\/]jobs[\\/]hwupd[^\\/]*[\\/]?$')) { $updHome = $Matches[1] }
+if ($updHome) {
+  $env:KRIYA_HOST_HOME = $null; $env:KRIYA_HOST_UNIT = $null; $env:KRIYA_HOST_LAUNCHPAD_HEAL = $null
+  if ($updHome -ne $khome) { $env:KRIYA_HOST_HOME = $updHome; $env:KRIYA_HOST_LAUNCHPAD_HEAL = 'off' }
+} elseif (-not $env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_UNIT) {
   $own = $null
   $cands = @($khome) + @(Get-ChildItem -Directory -Force -ErrorAction SilentlyContinue -Path $env:USERPROFILE -Filter '.kriya-host-*' | ForEach-Object { $_.FullName })
   foreach ($c in $cands) {
@@ -70,6 +94,8 @@ if (-not $env:KRIYA_HOST_HOME -and -not $env:KRIYA_HOST_UNIT) {
     Write-Host "Using the Kriya Host already joined to ${Url}: $own (.kriya-host belongs to another Kriya and is left alone)."
     if (-not $Root) { $Root = (Read-HostCfg $own).root }
     $env:KRIYA_HOST_HOME = $own
+  } elseif (-not $Join) {
+    throw "this computer is not joined to $Url yet (its Kriya Host belongs to $(Get-ShownUrl $mine)): run this again with -Join <code> (Kriya -> Settings -> Machines -> Add machine)"
   } else {
     $slug = Get-UrlSlug $Url
     $own = Join-Path $env:USERPROFILE ".kriya-host-$slug"
@@ -97,20 +123,24 @@ if ($Join -and $jobHome -and $env:KRIYA_HOST_HOME_EXPLICIT -ne '1') {
     throw "this runs inside a job of the Kriya Host in ${jobHome}: joining here would replace that Kriya Host's key, config and logon task. For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); to re-join this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
   }
 }
+$cfgNow = Read-HostCfg $khome
+$elsewhere = $cfgNow -and $cfgNow.url -and "$($cfgNow.url)".TrimEnd('/') -ne $Url
+if ($Join) {
+  if ($elsewhere -and (Test-Live $cfgNow) -and $env:KRIYA_HOST_HOME_EXPLICIT -ne '1') {
+    throw "the Kriya Host in $khome is joined to $(Get-ShownUrl $cfgNow): joining $Url here would replace its key and settings. For another Kriya set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); if your Kriya's address changed, or to replace that join on purpose, set KRIYA_HOST_HOME_EXPLICIT=1"
+  }
+} else {
+  # Before any change: a restart with another Kriya's settings, or with none, would lose this computer.
+  $again = 'Nothing was changed. This computer must be joined again: in Kriya, Settings, Devices, Machines, Add machine'
+  if ($elsewhere -and ($updHome -or $CheckToken)) { Fail-Update "this computer's Kriya Host settings name another address ($(Get-ShownUrl $cfgNow)), not $Url. $again" }
+  if ($updHome -and -not (Test-Live $cfgNow)) { Fail-Update "this computer's Kriya Host settings are missing, incomplete or of a removed machine. $again" }
+  if (-not (Test-Path (Join-Path $khome 'config.json'))) { throw "not joined yet: run this again with -Join <code> (Kriya -> Settings -> Machines -> Add machine)" }
+}
 $dir = Join-Path $khome 'bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'kriya-host.exe'
 # The download's own name ends in .exe: PowerShell runs only PATHEXT files (kriya-host.exe.new is a "document").
 $new = Join-Path $dir 'kriya-host.new.exe'
-if ($CheckToken -and $CheckToken -notmatch '^[0-9a-f]{32}$') { throw "-CheckToken is 32 hex characters" }
-function Fail-Update([string]$why) {
-  Write-Host "kriya-host update: $why"
-  if ($CheckToken) {
-    $body = @{ failed = $why.Substring(0, [Math]::Min(300, $why.Length)) } | ConvertTo-Json -Compress
-    try { Invoke-WebRequest -UseBasicParsing -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 20 -Uri "$Url/host/update-check/$CheckToken" | Out-Null } catch { }
-  }
-  throw "kriya-host update: $why"
-}
 $fetched = $false
 if (-not $Portal) {
   Write-Host "Downloading kriya-host for windows/$arch from $Url"
@@ -199,8 +229,6 @@ if ($Join) {
     & $exe @a
     if ($LASTEXITCODE -ne 0) { throw "joining failed" }
   }
-} elseif (-not (Test-Path (Join-Path $khome 'config.json'))) {
-  throw "not joined yet: run this again with -Join <code> (Kriya -> Settings -> Machines -> Add machine)"
 }
 if ($Replace) { & $exe install-service --replace } else { & $exe install-service }
 if ($LASTEXITCODE -ne 0) {

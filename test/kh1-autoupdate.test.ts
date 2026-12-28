@@ -122,7 +122,7 @@ test('busy machines wait for idle; one machine at a time; the first is the canar
   assert.equal(c.op, 'task');
   assert.equal(c.args.folder, '/home/a/kriya-jobs/.kriya-host-update');
   const sha = crypto.createHash('sha256').update('fake kriya-host 0.4.14').digest('hex');
-  assert.match(c.args.script, new RegExp(`^curl -fsSL https://kriya\\.example\\.ts\\.net:18814/host/install\\.sh \\| sh -s -- --portal http://127\\.0\\.0\\.1:\\d+ --version 0\\.4\\.14 --sha256 ${sha} --check-token [0-9a-f]{32} --wait \\d+$`));
+  assert.match(c.args.script, new RegExp(`^curl -fsSL https://kriya\\.example\\.ts\\.net:18814/host/install\\.sh \\| sh -s -- --url https://kriya\\.example\\.ts\\.net:18814 --portal http://127\\.0\\.0\\.1:\\d+ --version 0\\.4\\.14 --sha256 ${sha} --check-token [0-9a-f]{32} --wait \\d+$`));
   assert.ok(portalHits.includes('/host/0.4.14/SHA256SUMS'));
   const b = view('beta');
   assert.equal(b.state, 'updating');
@@ -263,7 +263,7 @@ test('Windows: not automatic, but Update now runs the checked install.ps1 there 
   await hu.updateNow('cli', 'winbox');
   const c = calls.at(-1)!;
   assert.equal(c.id, 'winbox');
-  assert.match(c.args.script, /install\.ps1\)\)\) -Portal http:\/\/127\.0\.0\.1:\d+ -Version 0\.4\.14 -Sha256 d{64} -CheckToken [0-9a-f]{32} -Wait 180$/);
+  assert.match(c.args.script, /install\.ps1\)\)\) -Url https:\/\/kriya\.example\.ts\.net:18814 -Portal http:\/\/127\.0\.0\.1:\d+ -Version 0\.4\.14 -Sha256 d{64} -CheckToken [0-9a-f]{32} -Wait 180$/);
   assert.equal(c.args.folder, '/home/a/kriya-jobs\\.kriya-host-update');
   // A Kriya Host without task jobs: Update now says what to run instead.
   await assert.rejects(hu.updateNow('cli', 'oldbox'), /too old to update itself from here\. Run this on oldbox: curl -fsSL/);
