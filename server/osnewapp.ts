@@ -324,7 +324,7 @@ async function check(r: Rec) {
       if (await sentBack(r, `/tools/${r.slug}/app/`, still)) return;
     } else if (r.kind === 'web') {
       if (!fs.existsSync(path.join(folderOf(r), 'index.html'))) throw new NewAppError(422, 'check', 'The app has no first page (index.html).');
-      const shown = (await canvas.showPageChecked({ title: r.name, folder: folderOf(r), focus: false, lifecycle: 'permanent' })) as { item_id: string; app?: { ok: boolean; error?: string } };
+      const shown = (await canvas.showPageChecked({ title: r.name, folder: folderOf(r), focus: false, lifecycle: 'permanent', quiet: true })) as { item_id: string; app?: { ok: boolean; error?: string } };
       if (shown.app && !shown.app.ok) {
         canvas.closeItem(shown.item_id);
         throw new NewAppError(422, 'check', `The app did not start: ${shown.app.error ?? 'no reason given'}`);

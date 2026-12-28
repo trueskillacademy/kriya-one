@@ -128,6 +128,9 @@
 .k-below[data-kind="done"] { background: none; padding: 0 2px; } .k-below:empty { display: none; }
 .k-next li { display: flex; align-items: center; gap: 6px; } .k-next span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .k-next .k-ib { width: 26px; height: 26px; }
 
+/* ---- the worker strip: Classic's (strip.js) ---- */
+.kw-ws { flex: none; margin-bottom: 8px; }
+
 /* ---- the message box ---- */
 .k-ask { flex: none; display: flex; flex-direction: column; margin: 0 10px 10px; padding: 3px; border-radius: 12px; border: 1px solid var(--ts-border-strong); background: var(--ts-surface); }
 .k-ask:focus-within { outline: 2px solid var(--ts-focus); }

@@ -220,6 +220,14 @@
   };
   for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, active, { capture: true, passive: true });
 
+  // Somebody types in this page: what the OS view would bring to the front waits for them (web/universe/canvasfront.js).
+  let typedAt = 0;
+  addEventListener('input', () => {
+    if (!embedded || Date.now() - typedAt < 500) return;
+    typedAt = Date.now();
+    window.parent.postMessage({ upa: 'typing' }, '*');
+  }, { capture: true, passive: true });
+
   // ---- the clicker: with the focus in this page, the panel's clicker keys go to the panel (web/canvaskeys.js) ----
   // Only the keys the panel said it takes ({upa:'clicker-keys'} from the window this page is shown in): until it has,
   // or opened on its own, every key stays this page's. Real presses only, without Ctrl / Alt / Meta, no auto-repeats.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { marked } from 'marked';
-import { bus } from './bus.ts';
+import { bus, type CanvasShown } from './bus.ts';
 import { config, paths } from './config.ts';
 import { PORT_BLOCK, PORT_BLOCKS, PORT_FIRST } from './sessionports.ts';
 import { enqueue, turnOrigin } from './inbox.ts';
@@ -67,10 +67,13 @@ export function canvasView() {
   return { items: store.state.canvas.items.filter((i) => !i.closed).map(itemView), focus: store.state.canvas.focus, review: reviewModeView() };
 }
 
-/** opened: the assistant just brought this item to the front (the OS view shows a tool in its own window then). */
-export function publishCanvas(opened?: string) {
+/**
+ * opened: the assistant just brought this item to the front (the OS view shows a tool in its own window then). shown: it just
+ * showed or updated this page (the OS view brings its Whiteboard to the front with it).
+ */
+export function publishCanvas(opened?: string, shown?: CanvasShown) {
   const v = canvasView();
-  bus.publish({ type: 'canvas', items: v.items, focus: v.focus, review: v.review, ...(opened ? { opened } : {}) });
+  bus.publish({ type: 'canvas', items: v.items, focus: v.focus, review: v.review, ...(opened ? { opened } : {}), ...(shown ? { shown } : {}) });
 }
 
 export function getItem(id: string): CanvasItem {
@@ -116,6 +119,8 @@ export interface ShowArgs {
   focus?: boolean;
   outside_origins?: string[];
   lifecycle?: CanvasLifecycle;
+  /** The server's own step, not something to look at: nobody is told. */
+  quiet?: boolean;
 }
 
 /** Show a page on the canvas: a new item, or a new version of `item_id`. */
@@ -244,7 +249,7 @@ export function showPage(a: ShowArgs) {
     return item;
   });
   afterNewVersion(item); // the oldest versions beyond "Canvas versions to keep" go (canvasprune.ts)
-  publishCanvas();
+  publishCanvas(undefined, a.quiet ? undefined : { id: item.id, n, front: a.focus !== false });
   if (v.url) void noteFrameBlock(item, v);
   // In review mode a focused item is what the user now reviews full screen.
   const reviewing = store.state.canvas.review?.on && store.state.canvas.focus === item.id;

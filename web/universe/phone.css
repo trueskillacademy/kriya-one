@@ -6,6 +6,9 @@
 [data-phone] :is(button, .wg, .d-ico) { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
 [data-phone] .icon-btn:where(:not(.wbx *)) { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
 
+/* two quick taps on a bar go home (phone.js): the browser neither zooms nor selects a word there */
+[data-phone] :is(.strip, .win-top, .k-bar, #tabs) { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+
 /* the top line: name, open apps, the menu. An app has its own */
 [data-phone] .strip { grid-row: 1; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 14px; font-size: 15px; }
 [data-phone] .strip :is(.s-front, #undo, #focus, #back, time) { display: none; }

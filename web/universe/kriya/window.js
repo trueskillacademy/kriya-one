@@ -14,6 +14,7 @@ import { micTrouble } from '/ui/companion/companionlib.js';
 import { borrowStyles } from './borrow.js';
 import { createComposer } from './composer.js';
 import { below, crew, endHint, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WIDE } from './rules.js';
+import { hasStrip, stripFor } from './strip.js';
 import { talkFor } from './talk.js';
 import { createTools } from './tools.js';
 
@@ -121,7 +122,7 @@ function parts(desk, talk) {
       return el;
     }
     if (r.who === 'ask') {
-      const box = h('div', { class: 'k-kri k-q' }, h('b', {}, r.text), r.to.length ? h('p', {}, `To ${r.to.join(', ')}`) : null, r.detail ? h('p', {}, r.detail) : null, r.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)));
+      const box = h('div', { class: 'k-kri k-q', 'data-approval': r.approval }, h('b', {}, r.text), r.to.length ? h('p', {}, `To ${r.to.join(', ')}`) : null, r.detail ? h('p', {}, r.detail) : null, r.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)));
       box.changed = performance.now();
       box.append(h('div', { class: 'k-acts' }, button('a-yes', 'Yes', 'go', () => talk.approve(r.approval, true), box), button('a-no', 'Not now', '', () => talk.approve(r.approval, false), box)));
       return box;
@@ -281,6 +282,7 @@ export function mountKriya(el, desk) {
 
   const T = P.stateLine();
   const tools = createTools(desk, talk);
+  const strip = stripFor(desk);
   const orb = P.orb();
   const C = createComposer(talk, el, { tools: [tools.gear, tools.compact, tools.clear], orb });
   const forms = h('div', { class: 'k-forms', role: 'group', 'aria-label': 'Kriya’s window' }, FORMS.map(([f, label]) => h('button', { type: 'button', 'data-form': f, 'aria-label': label, title: label, onclick: () => (setForm(f), focusForm()) }, drawing(FORM_ICON[f]))));
@@ -434,6 +436,7 @@ export function mountKriya(el, desk) {
     const inBub = st.form === 'mini';
     if (inBub && P.logBox.parentElement !== bubLog) bubLog.append(P.logBox), bubBelow.append(P.box), bubLook.before(tools.chip), bub.append(C.el);
     else if (!inBub && P.logBox.parentElement !== el) el.insertBefore(P.logBox, below), below.append(P.box), top.children[0].after(tools.chip), below.after(C.el);
+    if (!desk.phone) strip(talk.feed, hasStrip(st.form) ? C.el : null);
     P.drawOrb(miniOrb, v.state, false);
     redraw(badge, v.state, () => P.orbInside(v.state));
     bub.hidden = !(inBub && st.open);
@@ -476,6 +479,7 @@ export function mountConversation(el, desk) {
   const T = P.stateLine();
   const tools = createTools(desk, talk);
   const C = createComposer(talk, el);
+  const strip = stripFor(desk);
   el.classList.add('kw');
   el.dataset.form = 'phone';
   el.setAttribute('role', 'region');
@@ -488,6 +492,7 @@ export function mountConversation(el, desk) {
     P.drawLook(() => (desk.showTab ? desk.showTab('desktop') : desk.front() && desk.openApp(desk.front().id)));
     tools.draw();
     C.draw();
+    if (desk.phone) strip(talk.feed, C.el);
     P.drawLog(false);
     P.drawBelow();
   }

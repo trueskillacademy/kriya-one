@@ -139,6 +139,9 @@ if (host.readonly) {
   addEventListener('keyup', (e) => e.code === 'Space' && spaceUp(), true);
   addEventListener('blur', spaceUp);
 }
+// Somebody types in this app: what would come to the front waits for them (canvasfront.js).
+let typedAt = 0;
+addEventListener('input', () => Date.now() - typedAt > 500 && ((typedAt = Date.now()), port.postMessage({ t: 'typing' })), true);
 addEventListener('pointerdown', () => ((wanted = false), port.postMessage({ t: 'pressed' })), true);
 setInterval(() => void fetch('frame.css', { method: 'HEAD' }).catch(() => {}), 10 * 60_000); // keeps this page's token
 

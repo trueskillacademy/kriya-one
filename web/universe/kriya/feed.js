@@ -9,7 +9,7 @@ export function createFeed(desk) {
   const listeners = new Set();
   const tell = (what, x) => listeners.forEach((f) => f(what, x));
   const feed = {
-    chat: [], workers: [], approvals: new Map(), master: null, config: null, busy: false, lost: false, loaded: false,
+    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, busy: false, lost: false, loaded: false,
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
     pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
     close() {
@@ -31,6 +31,7 @@ export function createFeed(desk) {
       if (closed || n !== asked) return;
       feed.chat = s.chat.slice(-KEEP);
       feed.workers = alive(s.workers);
+      feed.hostWorkers = s.hostWorkers ?? feed.hostWorkers;
       feed.approvals = new Map((s.approvals ?? []).map((a) => [a.id, a]));
       feed.master = s.master ?? null;
       feed.busy = s.master?.status === 'working';
@@ -51,9 +52,13 @@ export function createFeed(desk) {
     else if (e.type === 'say.early') tell('early', e);
     else if (e.type === 'master') (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
     else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
+    else if (e.type === 'host-workers') (feed.hostWorkers = { workers: e.workers ?? [], approvals: e.approvals ?? [] }), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
     else if (e.type === 'clicker') tell('clicker', e);
-    else if (e.type === 'canvas' && e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
+    else if (e.type === 'canvas') {
+      if (e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
+      desk.canvasNews?.(e);
+    }
   }
   // The same stream and the same name for this tab as Classic's panel: a clicker's presses find the page in front.
   es = new EventSource(`/api/events?tab=${ORIGIN}`);
