@@ -26,6 +26,7 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, MASK],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, MASK],
   [/\bAKIA[0-9A-Z]{16}\b/g, MASK],
+  [/\bksk_[A-Za-z0-9_-]{8,}/g, MASK], // an app's key for Kriya (sdkkeys.ts)
   [/\bAIza[0-9A-Za-z_-]{30,}/g, MASK],
   [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${MASK}`],
   [/(["']?[A-Za-z0-9_-]*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|private[_-]?key|credential|cookie)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"'&,;}]{4,})/gi, `$1${MASK}`],

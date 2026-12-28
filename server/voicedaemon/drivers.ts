@@ -179,7 +179,8 @@ function makeMockTts(id: string, runtime: VoiceRuntimeManager): TtsDriver {
 
 // ---------------------------------------------------------------- Supertonic-3 Node-native helper (uses onnxruntime-node)
 
-const SUPERTONIC_LANGS = new Set([
+/** The languages Supertonic 3 speaks. */
+export const SUPERTONIC_LANGS = new Set([
   'en', 'ko', 'ja', 'ar', 'bg', 'cs', 'da', 'de', 'el', 'es', 'et', 'fi', 'fr', 'hi', 'hr', 'hu',
   'id', 'it', 'lt', 'lv', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sv', 'tr', 'uk', 'vi', 'na',
 ]);

@@ -32,6 +32,8 @@ import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as sdk from './sdk.ts';
+import * as sdkWorker from './sdkworker.ts';
 import * as os from './os.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
@@ -435,9 +437,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Only the panel's own code runs in the panel page (panelauth.ts): not a canvas page's file injected into it.
   if (!entered && !panelAuth.scriptGate(req, p)) throw new HttpError(403, 'not a script for the panel');
 
+  // Kriya One, apps of the Kriya SDK (sdk.ts): their own key, never the cookie; everything under /api/sdk ends there.
+  if (side === 'panel' && !entered && one.isOne() && (await sdk.route(req, res, url, clientIp(req), json, readBody))) return;
+
   // Agents and tool servers: bearer token, no cookie.
   if (p === '/mcp' || p.startsWith('/api/agent/')) {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+    // The worker of an SDK app: its app's own tools here, and nothing anywhere else (sdkworker.ts).
+    const appWorker = p === '/mcp' && method === 'POST' ? sdkWorker.forToken(token) : null;
+    if (appWorker) return sdkWorker.handleMcp(req, res, await readJson(req), appWorker);
     const caller = callerForToken(token);
     if (!caller) return json(res, 401, { error: 'unknown session token' });
     if (p === '/mcp') {
@@ -1195,6 +1203,7 @@ export function attachUpgrades(server: http.Server) {
       if (one.isOne() && coach.upgrade(req, socket, head, canvasOrigin.cookieAllowed(req) && authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       if (one.isOne() && companion.upgrade(req, socket, head, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')) })) return;
       if (one.isOne() && universe.upgrade(req, socket, head, { owner: canvasOrigin.cookieAllowed(req) && authed(req), panel: panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')) })) return;
+      if (one.isOne() && sdk.upgrade(req, socket, head, clientIp(req))) return; // an app of the Kriya SDK: its key, in its first message
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: the developer terminal (devterm.ts), the owner's own panel only (cookie, panel token, its Origin).
       if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;

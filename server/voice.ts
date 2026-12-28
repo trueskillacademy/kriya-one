@@ -316,24 +316,25 @@ export const NO_ASR = `No speech-to-text service is set up. Add one in ${SETTING
 /** A language code, as the speech servers take it in `language` (anything else is a model name). */
 export { ASR_LANGUAGE };
 
-async function granite(audio: Buffer, mime: string, ext: string, timeoutMs = 180_000): Promise<Response> {
+async function granite(audio: Buffer, mime: string, ext: string, timeoutMs = 180_000, opts: TranscribeOptions = {}): Promise<Response> {
   await refreshVocab();
   const form = new FormData();
   form.set('punctuation', 'true');
-  form.set('keywords', JSON.stringify(keywords()));
+  form.set('keywords', JSON.stringify(opts.app ? [] : keywords()));
   form.set('file', new Blob([new Uint8Array(audio)], { type: mime }), `speech.${ext}`);
   const asr = service('asr');
   if (!asr) throw new VoiceError(NO_ASR, 503);
   // The language/model chosen in Settings (Kriya One's registry: services.json `language` and `model`): explicit
   // `language` wins; a language code in `model` ("en", "hi", "en-IN") is also forwarded when `language` is unset.
-  if (asr.language) form.set('language', asr.language);
-  if (asr.model) {
+  if (opts.language || asr.language) form.set('language', (opts.language || asr.language)!);
+  if (asr.model && !(opts.language && ASR_LANGUAGE.test(asr.model))) {
     form.set('model', asr.model);
     if (!form.has('language') && ASR_LANGUAGE.test(asr.model)) form.set('language', asr.model);
   }
   try {
     // Kriya's POST /v1/transcribe, or an OpenAI-compatible server's /v1/audio/transcriptions (asrclient.ts maps it).
-    return await postTranscribe(asr, form, { signal: AbortSignal.timeout(Math.max(timeoutMs, asr.timeout_ms ?? 0)) });
+    const limit = AbortSignal.timeout(Math.max(timeoutMs, asr.timeout_ms ?? 0));
+    return await postTranscribe(asr, form, { signal: opts.signal ? AbortSignal.any([opts.signal, limit]) : limit });
   } catch (e) {
     if ((e as Error).name === 'TimeoutError') throw new VoiceError(`The speech server at ${asr.url} took too long.`, 504);
     console.error(`voice: ${asr.label} at ${asr.url}: ${(e as Error).message}`);
@@ -350,7 +351,27 @@ async function graniteText(r: Response): Promise<string> {
 export interface TranscribeOptions {
   /** Long takes in pieces: called as each piece is done (the voice session tells the phone it's still working). */
   onProgress?: (done: number, total: number) => void;
+  /** The language spoken in it ("hi"); without: the one of Kriya's settings. */
+  language?: string;
+  /** For an app of the SDK (sdkspeech.ts): the owner's words, workers and pages are not told to the engine, and a failed take is not kept. */
+  app?: boolean;
+  signal?: AbortSignal;
 }
+
+// The owner's own talking: apps of the SDK (sdkspeech.ts) wait while Kriya listens or speaks for them.
+const owner = { active: 0, waiting: [] as (() => void)[] };
+async function asOwner<T>(run: () => Promise<T>): Promise<T> {
+  owner.active++;
+  try {
+    return await run();
+  } finally {
+    if (--owner.active === 0) for (const f of owner.waiting.splice(0)) f();
+  }
+}
+/** Resolves once nothing of the owner's is being heard or spoken. */
+export const ownerQuiet = async () => {
+  while (owner.active) await new Promise<void>((ok) => owner.waiting.push(ok));
+};
 
 /** A long WAV in pieces cut at pauses, a few at a time, the text joined in order. */
 async function transcribePieces(w: { rate: number; pcm: Buffer }, opts: TranscribeOptions): Promise<string> {
@@ -364,7 +385,7 @@ async function transcribePieces(w: { rate: number; pcm: Buffer }, opts: Transcri
     let err: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        texts[i] = await graniteText(await granite(wav, 'audio/wav', 'wav'));
+        texts[i] = await graniteText(await granite(wav, 'audio/wav', 'wav', undefined, opts));
         return;
       } catch (e) {
         err = e;
@@ -383,7 +404,9 @@ async function transcribePieces(w: { rate: number; pcm: Buffer }, opts: Transcri
   return texts.filter(Boolean).join(' ');
 }
 
-export async function transcribe(audio: Buffer, type: string, opts: TranscribeOptions = {}): Promise<{ text: string; ms: number; pieces?: number }> {
+export const transcribe = (audio: Buffer, type: string, opts: TranscribeOptions = {}) => (opts.app ? transcribeIt(audio, type, opts) : asOwner(() => transcribeIt(audio, type, opts)));
+
+async function transcribeIt(audio: Buffer, type: string, opts: TranscribeOptions): Promise<{ text: string; ms: number; pieces?: number }> {
   const ext = audioExt(type);
   if (!ext) throw new VoiceError(`Unsupported audio type ${baseType(type)}: send audio/wav, audio/webm, audio/ogg or audio/mp4`, 415);
   if (!audio.length) throw new VoiceError(`Send the recording as ${baseType(type)}`, 400);
@@ -393,7 +416,7 @@ export async function transcribe(audio: Buffer, type: string, opts: TranscribeOp
     return { ...r, text: fixTranscript(r.text) };
   } catch (e) {
     // A long take is too much to lose to a failed recogniser: keep the audio, and say where.
-    if (!(e instanceof VoiceError) || audio.length < LONG_S * 3000) throw e;
+    if (opts.app || !(e instanceof VoiceError) || audio.length < LONG_S * 3000) throw e;
     const file = path.join(paths.uploads, `voice-take-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`);
     try {
       fs.mkdirSync(paths.uploads, { recursive: true });
@@ -416,8 +439,9 @@ async function recognise(audio: Buffer, type: string, ext: string, opts: Transcr
         mime: baseType(type),
         ext,
         model: nativeUse('asr', config.nativeVoice).model,
-        language: config.nativeVoice.language,
-        keywords: keywords(),
+        language: opts.language || config.nativeVoice.language,
+        keywords: opts.app ? [] : keywords(),
+        signal: opts.signal,
       });
       return { text: r.text, ms: r.ms || Date.now() - t0, ...(r.pieces && r.pieces > 1 ? { pieces: r.pieces } : {}) };
     } catch (e) {
@@ -441,7 +465,7 @@ async function recognise(audio: Buffer, type: string, ext: string, opts: Transcr
   if (long && ext === 'wav' && (max === null || secs > max)) return pieces(max === null ? 'no /v1/info' : `over max_audio_s ${max}`);
   let r: Response;
   try {
-    r = await granite(audio, baseType(type), ext, Math.round(180_000 + secs * 500));
+    r = await granite(audio, baseType(type), ext, Math.round(180_000 + secs * 500), opts);
   } catch (e) {
     if (long && (e as VoiceError).status === 504) return pieces('one request timed out');
     throw e;
@@ -449,7 +473,7 @@ async function recognise(audio: Buffer, type: string, ext: string, opts: Transcr
   // Granite decodes WebM, Ogg and MP4 itself; if it ever can't, convert to WAV here and try once more.
   if (!r.ok && ext !== 'wav' && r.status < 500) {
     const wav = await toWav(audio, ext).catch(() => null);
-    if (wav) r = await granite(wav, 'audio/wav', 'wav', Math.round(180_000 + secs * 500));
+    if (wav) r = await granite(wav, 'audio/wav', 'wav', Math.round(180_000 + secs * 500), opts);
   }
   if (!r.ok && long) {
     console.error(`voice: one request for a long take failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
@@ -749,7 +773,10 @@ export type TtsResult = { audio: Buffer; type: string; part: number; parts: numb
  * Speak `text`: all of it (part undefined), or one part of ttsParts(text). format 'opus' asks for WebM/Opus,
  * anything else gets Magpie's MP3. `signal` cancels it, waiting or at Magpie (it throws TtsCancelled).
  */
-export async function tts(text: string, voice?: string, opts: { part?: number; format?: string; language?: string; signal?: AbortSignal; loopback?: boolean } = {}): Promise<TtsResult> {
+export const tts = (text: string, voice?: string, opts: TtsOptions = {}): Promise<TtsResult> => (opts.app ? ttsIt(text, voice, opts) : asOwner(() => ttsIt(text, voice, opts)));
+
+type TtsOptions = { part?: number; format?: string; language?: string; signal?: AbortSignal; loopback?: boolean; /** For an app of the SDK (sdkspeech.ts): it waits for the owner. */ app?: boolean };
+async function ttsIt(text: string, voice: string | undefined, opts: TtsOptions): Promise<TtsResult> {
   const parts = ttsParts(text);
   if (!parts.length) throw new VoiceError('nothing to say', 400);
   const part = opts.part ?? -1;
@@ -766,7 +793,8 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
       const r = await voiceHost.tts({
         text: say,
         ...nativeSpeaker(voice),
-        language: config.nativeVoice.language || 'en',
+        // Kriya's own pages name no language: they speak the one of the settings, as ever.
+        language: opts.language || config.nativeVoice.language || 'en',
         signal: opts.signal,
       });
       wav = r.audio;
