@@ -339,9 +339,13 @@ function renderCaptions() {
     if (!state.entries.some((e) => e.seq === seq)) child.remove();
   }
 
+  let latestSpoken = null;
   let latestDone = null;
   for (const entry of state.entries) {
-    if (entry.status === 'done' && entry.totalMs != null) latestDone = entry;
+    if (entry.status === 'done' && entry.totalMs != null) {
+      latestDone = entry;
+      if ((entry.listenMs ?? 0) > 0) latestSpoken = entry;
+    }
     let card = stream.querySelector(`.caption-card[data-seq="${entry.seq}"]`);
     if (!card) {
       card = document.createElement('article');
@@ -405,13 +409,19 @@ function renderCaptions() {
     .filter(Boolean);
   for (const node of ordered) stream.append(node);
 
-  if (latestDone) {
-    el.timingSummary.textContent = `EN ${latestDone.listenMs ?? 0} ms · HI ${latestDone.totalMs} ms (translate ${latestDone.translateMs ?? 0} ms)`;
+  const shownDelay = latestSpoken || latestDone;
+  if (shownDelay) {
+    el.timingSummary.textContent = `EN ${shownDelay.listenMs ?? 0} ms · HI ${shownDelay.totalMs} ms (translate ${shownDelay.translateMs ?? 0} ms)`;
   } else if (state.entries.length === 0) {
     el.timingSummary.textContent = 'Waiting for speech…';
   }
 
-  if (nearBottom) stream.scrollTop = stream.scrollHeight;
+  if (nearBottom) {
+    stream.scrollTop = stream.scrollHeight;
+    requestAnimationFrame(() => {
+      stream.scrollTop = stream.scrollHeight;
+    });
+  }
   syncUpaState();
 }
 
