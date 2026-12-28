@@ -8,7 +8,7 @@
 //     save(choice): Promise<void>,      // kept for the next opening; choice = { engine, model, effort, auto }
 //     start(choice): Promise<void>,     // connected when it resolves; an Error's message is shown
 //   }
-// Attributes: app-name, seconds (3), start-label ("Start"). Events: kriya-started { choice }, kriya-cancelled (the countdown
+// Attributes: app-name, seconds (3), start-label ("Start"), soon-line ("Starting in": what happens by itself; the number follows). Events: kriya-started { choice }, kriya-cancelled (the countdown
 // was ended), kriya-changed { choice } (something else was picked). Methods: open({ wait }) shows it again (wait: without a
 // countdown), hold() ends the countdown, pick(engine) chooses an engine. Property: choice.
 // last.auto: true counts down; false waits; missing: chosen already, never started from here, so it waits.
@@ -416,7 +416,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const pickable = ready && mode !== 'none';
     u.root.querySelector('.box').setAttribute('aria-label', app ? `Start ${app}` : 'Start');
     const line = this.#step === 'loading' ? 'Looking for the AI models…' : this.#step === 'starting' ? 'Starting…' : this.#step === 'failed' ? `${app || 'It'} can’t start` : !ready ? ''
-      : mode === 'none' ? 'No AI model is ready.' : mode === 'soon' ? `Starting in ${this.#left}` : mode === 'gone' ? 'Choose another one to go on.' : mode === 'first' && app ? `Choose the AI for ${app}.` : 'Ready when you are.';
+      : mode === 'none' ? 'No AI model is ready.' : mode === 'soon' ? `${this.getAttribute('soon-line') || 'Starting in'} ${this.#left}` : mode === 'gone' ? 'Choose another one to go on.' : mode === 'first' && app ? `Choose the AI for ${app}.` : 'Ready when you are.';
     put(u.line, line);
     const why = this.#step === 'failed' ? this.#why : ready ? this.#at.why : '';
     put(u.why, why);
@@ -444,7 +444,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     }
     // A screen reader: one line per change, the countdown once.
     const chosen = [this.#label('engine'), this.#label('model'), this.#at.effort && `effort ${cap(this.#at.effort)}`].filter(Boolean).join(', ');
-    const said = [why, mode === 'soon' && ready ? `Starting by itself in ${this.#left} seconds. ${chosen}. Any key stops it.` : line].filter(Boolean).join(' ');
+    const said = [why, mode === 'soon' && ready ? `${this.getAttribute('soon-line') || 'Starting by itself in'} ${this.#left} seconds. ${chosen}. Any key stops it.` : line].filter(Boolean).join(' ');
     const k = mode === 'soon' && ready ? 'soon' : said;
     if (k !== this.#said) (this.#said = k), put(u.say, said);
   }

@@ -534,7 +534,7 @@ test('options: Kriya’s own lists, the engines that are signed in; the last cho
   assert.deepEqual([o.last, o.session, o.desktop.ready], [null, null, true]);
   await begin();
   o = await options();
-  assert.deepEqual(o.last, { model: 'claude/sonnet', label: 'Sonnet', effort: 'medium', available: true });
+  assert.deepEqual(o.last, { model: 'claude/sonnet', label: 'Sonnet', effort: 'medium', auto: true, available: true });
   engines[0].models = [model('', 'Opus (default)')];
   o = await options();
   assert.equal(o.last.available, false);
@@ -554,9 +554,10 @@ test('options: Kriya’s own lists, the engines that are signed in; the last cho
 });
 
 test('only engines whose commands Kriya checks first: Codex and Antigravity are refused though the page asks, and a saved one waits', async () => {
+  const WHY: Record<string, string> = { 'codex/': 'Codex can’t be used for Companion yet: its protection still has to be tested.', 'agy/': 'Kriya does not know yet which Antigravity version is here. Try again in a moment.' };
   for (const m of ['codex/', 'agy/']) {
     const r = await call('start', { model: m, effort: 'low' });
-    assert.deepEqual([r.status, r.code, r.error], [409, 'model_gone', 'This model is no longer offered. Choose another one.'], m);
+    assert.deepEqual([r.status, r.code, r.error], [409, 'model_gone', WHY[m]], m);
   }
   assert.equal(rec(), undefined);
   // Saved while such an engine was still offered: nothing runs on it, and nothing starts by itself.
@@ -567,7 +568,9 @@ test('only engines whose commands Kriya checks first: Codex and Antigravity are 
   store.update(() => (rec().harness = 'codex'));
   companion._test.saved().choice = { model: 'codex/', label: 'Codex', effort: 'low' };
   const o = await options();
-  assert.deepEqual([o.last.available, o.last.why], [false, 'This model is no longer offered. Choose another one.']);
+  assert.deepEqual([o.last.available, o.last.why], [false, WHY['codex/']]);
+  // The start screen names them, with the reason; only the others can be chosen.
+  assert.deepEqual(o.engines.map((e: any) => [e.id, e.ready, e.why]), [['claude', true, undefined], ['codex', false, WHY['codex/']], ['agy', false, WHY['agy/']], ['local', true, undefined]]);
   assert.equal(companion.state().phase, 'notready');
   assert.deepEqual([(await say('go')).code, (await call('carry-on')).code, turns.length], ['model_gone', 'model_gone', 1]);
   await begin();
@@ -836,4 +839,26 @@ test('only verbs that change nothing are offered as read-only (Claude Code runs 
   const { VERBS } = await import('../server/verbs.ts');
   assert.deepEqual(Object.entries(VERBS).filter(([, v]) => (v as any).readOnly).map(([n]) => n).sort(), ['app_look', 'my_inbox', 'playbook_find', 'playbook_get', 'skill_list', 'task_get', 'task_list']);
   assert.doesNotMatch(fs.readFileSync(path.resolve(import.meta.dirname, '../tools/desktop/mcp.mjs'), 'utf8'), /readOnlyHint/, 'steps on the screen stay one by one');
+});
+
+test('“Start by itself next time”: kept with the choice, changed with or without a start; a choice from before counts as yes', async () => {
+  assert.equal((await call('auto', { auto: 'yes' })).status, 400);
+  await begin();
+  assert.equal((await options()).last.auto, true);
+  await call('auto', { auto: false });
+  assert.equal((await options()).last.auto, false);
+  await begin();
+  assert.equal((await options()).last.auto, false, 'a start that says nothing about it leaves it');
+  await call('start', { model: 'claude/sonnet', effort: 'medium', auto: true });
+  assert.equal((await options()).last.auto, true);
+});
+
+test('Antigravity on a version whose protection was tried: offered; its next line is not', { skip: process.platform !== 'linux' }, async () => {
+  const agy = (version: string) => ({ ...engine('agy', [model('g', 'G')]), version });
+  engines = [engines[0]!, agy('1.6.4')] as any;
+  assert.deepEqual([(await options()).engines[1].ready, (await call('start', { model: 'agy/g', effort: 'medium' })).status, rec().harness], [true, 200, 'agy']);
+  engines = [engines[0]!, agy('1.7.0')] as any;
+  const o = await options();
+  assert.deepEqual([o.engines[1].ready, o.last.available, o.last.why], [false, false, 'Kriya has not tested Antigravity 1.7.0 yet.']);
+  assert.equal((await say('go')).code, 'model_gone', 'a session from before does not go on either');
 });

@@ -306,15 +306,15 @@ test('hidden names: in no prompt, question, saved layout, file, file name, pack,
 test('REST: engines from the live list; choosing one changes nothing else; layouts and prefs; who may', async () => {
   const before = JSON.stringify([config.masterHarness, config.masterModel, config.masterHarnessModel, config.masterEffort]);
   const e = (await api('GET', '/api/coach/engines')).body;
-  assert.deepEqual(e.engines.map((x: any) => [x.harness, x.ready, x.files]), [['claude', true, true], ['codex', true, false]], 'Antigravity is no choice for meetings');
-  assert.match(e.note, /^Antigravity can’t run meetings yet: some of its own tools can’t be switched off\.$/);
+  assert.deepEqual(e.engines.map((x: any) => [x.harness, x.ready, x.files]), [['claude', true, true], ['codex', true, false], ['agy', false, false]], 'Antigravity is named, and can not be chosen');
+  assert.match(e.engines[2].why, /not signed in/);
   assert.deepEqual(e.default, { harness: 'claude', model: '', effort: config.masterEffort || 'medium' }, 'an entry of the list');
   // The real list has '' for the default model; its alias, and the listed ids, work as well.
   for (const model of ['', 'opus', 'claude-sonnet-x']) assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'claude', model, effort: 'medium' } })).status, 200, model);
   assert.match(e.engines[1].filesWhy, /Files and folders/);
   const no = await api('PUT', '/api/coach/prefs', { engine: { harness: 'agy', model: 'gem', effort: 'low' } });
-  assert.deepEqual([no.status, /Antigravity can’t run meetings yet/.test(no.body.error)], [409, true]);
-  assert.match((await api('PUT', '/api/coach/prefs', { engine: { harness: 'opencode', model: 'm', effort: 'low' } })).body.error, /can’t run meetings/);
+  assert.deepEqual([no.status, /Choose another engine for meetings/.test(no.body.error)], [409, true]);
+  assert.match((await api('PUT', '/api/coach/prefs', { engine: { harness: 'opencode', model: 'm', effort: 'low' } })).body.error, /can’t be used for meetings/);
   assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'claude', model: 'nope', effort: 'low' } })).status, 409);
   assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'claude', model: 'sonnet', effort: 'low' }, orientation: 'portrait' })).status, 200);
   assert.deepEqual((await api('GET', '/api/coach/prefs')).body, { layoutId: 'default', engine: { harness: 'claude', model: 'sonnet', effort: 'low' }, orientation: 'portrait' });
@@ -349,39 +349,59 @@ test('just after a start the engines are still being checked: said so, not "not 
   assert.equal((await api('GET', '/api/coach/engines')).body.checking, undefined);
 });
 
-test('Antigravity can not run a meeting in 0.5.9: refused even when signed in; a choice saved before goes back to Same as Kriya; Kriya itself on Antigravity says so', async () => {
+test('Antigravity on a version that was not tried can not run a meeting: refused even when signed in; a saved choice stays and waits; Kriya itself on Antigravity says so', async () => {
   const at = ENGINES.findIndex((x) => x.id === 'agy');
   const was = ENGINES[at]!;
   ENGINES[at] = { ...was, signedIn: true };
   const harness = config.masterHarness;
   try {
-    assert.ok(!(await api('GET', '/api/coach/engines')).body.engines.some((x: any) => x.harness === 'agy'));
+    const row = (await api('GET', '/api/coach/engines')).body.engines.find((x: any) => x.harness === 'agy');
+    assert.deepEqual([row.ready, /which Antigravity version|has not tested/.test(row.why)], [false, true]);
     const c = client({ 'x-test-panel': '1' });
     await c.open;
     const count = engines.length;
     c.send({ type: 'session.start', sessionId: 'agy-1', engine: { harness: 'agy', model: 'gem', effort: 'low' } });
     const e = await c.next('error');
-    assert.deepEqual([e.code, /Antigravity can’t run meetings yet/.test(e.message), engines.length], ['engine', true, count]);
+    assert.deepEqual([e.code, /Choose another engine for meetings/.test(e.message), engines.length], ['engine', true, count]);
     c.close();
     // Kriya's own engine: "Same as Kriya" can't run either, and nothing else is started in its place.
     (config as any).masterHarness = 'agy';
     const v = (await api('GET', '/api/coach/engines')).body;
-    assert.match(v.default.why, /Antigravity can’t run meetings yet.*Choose another/);
+    assert.match(v.default.why, /Antigravity.*Choose another/);
     const d = client({ 'x-test-panel': '1' });
     await d.open;
     d.send({ type: 'session.start', sessionId: 'agy-2' });
-    assert.match((await d.next('error')).message, /Antigravity can’t run meetings yet.*Choose another/);
+    assert.match((await d.next('error')).message, /Antigravity.*Choose another/);
     assert.equal(engines.length, count);
     d.close();
   } finally {
     ENGINES[at] = was;
     (config as any).masterHarness = harness;
   }
-  // The saved choice of a build that still offered it.
+  // Saved while its version was one that was tried: it stays, so the window can say why it waits. One that never can goes.
   const saved = { v: 1, layouts: [], prefs: { layoutId: 'default', engine: { harness: 'agy', model: 'gem', effort: 'low' }, orientation: 'portrait' } };
   const { init, prefs } = await import(`../server/coachlayouts.ts?${Date.now()}`);
   init({ read: () => saved, write: () => {} });
-  assert.deepEqual(prefs(), { layoutId: 'default', engine: null, orientation: 'portrait' });
+  assert.deepEqual(prefs(), { layoutId: 'default', engine: saved.prefs.engine, orientation: 'portrait' });
+  saved.prefs.engine.harness = 'opencode';
+  init({ read: () => saved, write: () => {} });
+  assert.equal(prefs().engine, null);
+});
+
+test('Antigravity on a version whose protection was tried runs a meeting with no tools', { skip: process.platform !== 'linux' }, async () => {
+  const at = ENGINES.findIndex((x) => x.id === 'agy');
+  const was = ENGINES[at]!;
+  ENGINES[at] = { ...was, signedIn: true, version: '1.6.4' };
+  try {
+    assert.equal((await api('PUT', '/api/coach/prefs', { engine: { harness: 'agy', model: 'gem', effort: 'low' }, auto: true })).body.auto, true);
+    const m = await meeting();
+    assert.deepEqual([m.e().spec.harness, m.e().spec.noTools], ['agy', true]);
+    m.c.close();
+    assert.equal((await api('PUT', '/api/coach/prefs', { auto: 'x' })).status, 400);
+  } finally {
+    ENGINES[at] = was;
+    await api('PUT', '/api/coach/prefs', { engine: null, auto: false });
+  }
 });
 
 test('an engine not signed in: said plainly with code "engine", never switched; Same as Kriya starts it', async () => {

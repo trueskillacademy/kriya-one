@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { NAMED, safeEngine, safeFor } from './enginesafety.ts';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
@@ -279,9 +280,12 @@ class ChosenEngineError extends CoachError {
 }
 /** Files and folders only where every tool of the engine can be switched off (`--tools ""`): text planted in a file then has nothing to act with. */
 const takesFiles = (h: string) => h === 'claude' || h === 'local';
-const { RUNS_MEETINGS } = layouts;
-const NOT_FOR_MEETINGS = (label: string) => `${label} can’t run meetings yet: some of its own tools can’t be switched off.`;
-const NO_FILES = (label: string) => `Files and folders can’t be used with ${label}: its own tools can’t be switched off, so text hidden in a file could make it act. They work with Claude Code and the local model.`;
+/** Why a meeting can't run on it (enginesafety.ts), or null. */
+const notForMeetings = (h: string, e?: engineRegistry.EngineRecord): string | null => {
+  const s = e ? safeEngine(e, 'meeting') : safeFor(h, 'meeting');
+  return s.ok ? null : s.why!;
+};
+const NO_FILES = (label: string) => label === harnessInfo('agy').label ? 'Files and folders work with Claude Code and the local model only for now.' : `Files and folders can’t be used with ${label}: its own tools can’t be switched off, so text hidden in a file could make it act. They work with Claude Code and the local model.`;
 
 /** What the assistant runs on now (config.ts read it at start). */
 export function kriyaEngine() {
@@ -299,15 +303,14 @@ const notReady = (e: engineRegistry.EngineRecord): string | null =>
 export async function enginesView() {
   const list = await deps.engines(3000);
   const d = kriyaEngine();
+  const noDefault = notForMeetings(d.harness, list.find((e) => e.id === d.harness));
   return {
     // As the lists have it (and Settings, one.ts): Kriya's default Claude model is the entry with the id ''.
-    default: { ...d, model: d.harness === 'claude' && d.model === defaultClaudeModel() ? '' : d.model, ...(RUNS_MEETINGS.includes(d.harness) ? {} : { why: `${NOT_FOR_MEETINGS(harnessInfo(d.harness).label)} Choose another engine for meetings.` }) },
-    // Someone who looks for Antigravity in the list reads why it isn't there.
-    ...(list.some((e) => e.id === 'agy') && !RUNS_MEETINGS.includes('agy') ? { note: NOT_FOR_MEETINGS(harnessInfo('agy').label) } : {}),
+    default: { ...d, model: d.harness === 'claude' && d.model === defaultClaudeModel() ? '' : d.model, ...(noDefault ? { why: `${noDefault} Choose another engine for meetings.` } : {}) },
     // Kriya has just started and is still looking: the window asks again in a moment.
     ...(list.length ? {} : { checking: true }),
-    engines: list.filter((e) => RUNS_MEETINGS.includes(e.id)).map((e) => {
-      const why = notReady(e);
+    engines: list.filter((e) => NAMED.includes(e.id)).map((e) => {
+      const why = notReady(e) ?? notForMeetings(e.id, e);
       return { harness: e.id, label: e.label, ready: !why, ...(why ? { why } : {}), models: e.models.map((m) => ({ id: m.id, label: m.label })), efforts: e.efforts, files: takesFiles(e.id), ...(takesFiles(e.id) ? {} : { filesWhy: NO_FILES(e.label) }) };
     }),
   };
@@ -323,7 +326,8 @@ async function meetingEngine(choice: layouts.EngineChoice | null): Promise<Engin
   const known = same && c.harness === 'claude' ? [] : await deps.engines(20_000);
   const e = known.find((x) => x.id === c.harness);
   const label = e?.label ?? harnessInfo(c.harness).label;
-  if (!RUNS_MEETINGS.includes(c.harness)) throw new EngineError(`${NOT_FOR_MEETINGS(label)} Choose another engine for meetings.`);
+  const no = notForMeetings(c.harness, e);
+  if (no && (known.length || !NAMED.includes(c.harness) || same)) throw new EngineError(`${no} Choose another engine for meetings.`);
   if (!same && !known.length) throw new EngineError('Kriya has just started and is still checking which engines are here: try again in a moment.');
   if (!same && !e) throw new EngineError(`${c.harness} is not an engine Kriya can run here.`);
   // Known to be signed out: say so now. Not known: it is tried, and says so itself.

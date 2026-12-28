@@ -204,13 +204,15 @@ export interface AgyMcp {
    */
   token: string;
   bridge?: { command: string; args: string[] };
+  /** A session that gets none of Kriya's own verbs. */
+  noUpa?: boolean;
   // Other MCP servers (tools.ts mcpServersFor): stdio {command, args, env} or http {url, headers}.
   tools?: Record<string, Record<string, unknown>>;
 }
 
 /** ~/.gemini/config/mcp_config.json of the session's HOME: agy's own format (`url` + `headers`, or `command`/`args`/`env`). */
 export function mcpConfig(c: AgyMcp): string {
-  const servers: Record<string, Record<string, unknown>> = { upa: c.bridge ? { command: c.bridge.command, args: c.bridge.args } : { url: c.upaUrl, headers: { Authorization: `Bearer ${c.token}` } } };
+  const servers: Record<string, Record<string, unknown>> = c.noUpa ? {} : { upa: c.bridge ? { command: c.bridge.command, args: c.bridge.args } : { url: c.upaUrl, headers: { Authorization: `Bearer ${c.token}` } } };
   for (const [name, s] of Object.entries(c.tools ?? {})) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
     if (s.type === 'http' || s.url) servers[name] = { url: String(s.url), ...(s.headers && typeof s.headers === 'object' ? { headers: s.headers } : {}) };
@@ -285,6 +287,8 @@ export interface AgyTurn {
   install: boolean;
   /** Host workers: agy's terminal sandbox, with these folders added to the workspace. */
   sandbox?: boolean;
+  /** A locked session (agylock.ts): this agent file, agy's own permission checks on, and none of the user's agy settings. */
+  agent?: string;
   addDirs?: string[];
 }
 
@@ -304,7 +308,7 @@ export function turnScript(o: AgyTurn): string {
   const link = (from: string, to: string, skip: string) =>
     `for f in ${from}/.[!.]* ${from}/..?* ${from}/*; do { [ -e "$f" ] || [ -L "$f" ]; } || continue; n="\${f##*/}"; case "$n" in ${skip}) continue;; esac; { [ -e ${to}/"$n" ] || [ -L ${to}/"$n" ]; } || ln -s "$f" ${to}/"$n"; done`;
   const args = [
-    '--output-format stream-json --input-format stream-json --dangerously-skip-permissions',
+    `--output-format stream-json --input-format stream-json ${o.agent ? `--agent ${sh(o.agent)}` : '--dangerously-skip-permissions'}`,
     o.model ? `--model ${sh(o.model)}` : '',
     agyEffortArg(o.model, o.effort) ? `--effort ${agyEffortArg(o.model, o.effort)}` : '',
     o.sandbox ? '--sandbox' : '',
@@ -317,7 +321,7 @@ export function turnScript(o: AgyTurn): string {
     `cd ${sh(o.cwd)} || { echo "can't open the folder" > ${d}/turn.err; ${done('2')}; exit; }`,
     `mkdir -p ${H}/.gemini/config ${R}/.gemini/antigravity-cli`,
     link(R, H, '.gemini'),
-    link(`${R}/.gemini`, `${H}/.gemini`, 'config|GEMINI.md|AGENTS.md'),
+    o.agent ? '' : link(`${R}/.gemini`, `${H}/.gemini`, 'config|GEMINI.md|AGENTS.md'),
     o.bin.includes('/')
       ? `agy_b=${bin}; [ -x "$agy_b" ] || { echo "Antigravity CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }`
       : `agy_b=$(command -v ${bin} 2>/dev/null) || agy_b=${R}/.local/bin/${bin}`,
@@ -425,8 +429,15 @@ export class AgyParser {
   finishedReason: string | null = null;
   completed = false;
   failed = false;
+  /** A locked session: what was seen that may not happen there. */
+  breach: string | null = null;
+  private allowed: ((tool: string) => boolean) | undefined;
   private deltas = new Map<number, string>();
   private toolsSeen = new Set<string>();
+
+  constructor(allowed?: (tool: string) => boolean) {
+    this.allowed = allowed;
+  }
 
   feed(line: string): CodexEvent[] {
     let e: any;
@@ -439,6 +450,7 @@ export class AgyParser {
     const body = e?.event ? e[e.event] : null;
     if (typeof e?.conversation_id === 'string' && e.conversation_id) this.threadId = e.conversation_id;
     if (typeof body?.conversation_id === 'string' && body.conversation_id && !this.threadId) this.threadId = body.conversation_id;
+    if (this.allowed && e?.event === 'init' && body?.permission_mode !== 'request-review') this.breach ??= `permission mode ${String(body?.permission_mode)}`;
     switch (e?.event) {
       case 'step_update': {
         const s = body ?? {};
@@ -462,6 +474,7 @@ export class AgyParser {
             this.toolsSeen.add(id);
             out.push({ kind: 'tool', id, name, summary });
           }
+          if (this.allowed && s.state === 'DONE' && !info.error && !this.allowed(name)) this.breach ??= `tool ${name}`;
           if (s.state === 'DONE' || s.state === 'ERROR') out.push({ kind: 'tool_result', id, name, ok: s.state === 'DONE' && !info.error, summary });
         }
         break;

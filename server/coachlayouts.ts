@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { PackError } from './coachpacks.ts';
 import { now } from './store.ts';
+import { NAMED } from './enginesafety.ts';
 
 // Meeting app (0.5.9): the cards. A layout is 3 or 4 cards, left to right (portrait: top to bottom); each has a title,
 // an icon, what the user wants on it in their own words, how often it is refreshed and what it draws on. Kept in
@@ -34,6 +35,8 @@ export interface Prefs {
   /** null: the same as Kriya. */
   engine: EngineChoice | null;
   orientation: 'landscape' | 'portrait' | null;
+  /** Set by Start in the window: true: the next opening may start by itself; false: it waits. Missing: never started there. */
+  auto?: boolean;
 }
 export interface SavedLayout {
   id: string;
@@ -123,13 +126,6 @@ export function init(o: Io) {
   file = null;
 }
 
-/**
- * The engines a meeting may run on. Not Antigravity (0.5.9, decided by the user): it has no switch that turns all its own
- * tools off, so hostile words in a meeting or a pack could reach them; what is missing: docs/kriya-one/MEETING-COACH.md.
- * Not the open-source harnesses either: they keep their shell and file tools whatever Kriya says.
- */
-export const RUNS_MEETINGS = ['claude', 'codex', 'local'];
-
 const cleanEngine = (e: any): EngineChoice | null => {
   if (e === null || e === undefined) return null;
   const word = (v: unknown, re: RegExp) => typeof v === 'string' && re.test(v);
@@ -155,11 +151,12 @@ function load(): File {
   let engine: EngineChoice | null = null;
   try {
     engine = cleanEngine(raw?.prefs?.engine);
-    if (engine && !RUNS_MEETINGS.includes(engine.harness)) engine = null; // chosen in a build that offered it: the same as Kriya
+    // One that can never run a meeting: the same as Kriya. One that can't just now stays, and the window says why.
+    if (engine && !NAMED.includes(engine.harness)) engine = null;
   } catch {}
   const o = raw?.prefs?.orientation;
   const id = raw?.prefs?.layoutId;
-  file = { v: 1, layouts, prefs: { layoutId: layouts.some((l) => l.id === id) ? id : 'default', engine, orientation: o === 'landscape' || o === 'portrait' ? o : null } };
+  file = { v: 1, layouts, prefs: { layoutId: layouts.some((l) => l.id === id) ? id : 'default', engine, orientation: o === 'landscape' || o === 'portrait' ? o : null, ...(typeof raw?.prefs?.auto === 'boolean' ? { auto: raw.prefs.auto } : {}) } };
   return file;
 }
 const save = () => io!.write(NAME, load());
@@ -211,7 +208,7 @@ export function remove(id: string) {
 }
 
 /** Only the fields given change. `engine` was checked against the live lists by the caller (coach.ts). */
-export function setPrefs(b: { layoutId?: unknown; engine?: unknown; orientation?: unknown }): Prefs {
+export function setPrefs(b: { layoutId?: unknown; engine?: unknown; orientation?: unknown; auto?: unknown }): Prefs {
   const f = load();
   const next = { ...f.prefs };
   if (b.layoutId !== undefined) next.layoutId = get(String(b.layoutId)).id;
@@ -219,6 +216,10 @@ export function setPrefs(b: { layoutId?: unknown; engine?: unknown; orientation?
   if (b.orientation !== undefined) {
     if (b.orientation !== 'landscape' && b.orientation !== 'portrait') throw new PackError('orientation is landscape or portrait');
     next.orientation = b.orientation;
+  }
+  if (b.auto !== undefined) {
+    if (typeof b.auto !== 'boolean') throw new PackError('auto is true or false');
+    next.auto = b.auto;
   }
   f.prefs = next;
   save();

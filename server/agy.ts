@@ -8,6 +8,7 @@ import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { AGENT, agyProven, agyVersionOf, prepareLocked, seenOk, type AgyLock } from './agylock.ts';
 import { lockAgyHome } from './engineconf.ts';
 import { resolveBin } from './engineinstall.ts';
 import { userSecrets } from './safeenv.ts';
@@ -228,6 +229,15 @@ export class AgySession {
     return consoleScreen(this.dir, { harness: 'agy', model: m && m !== 'Antigravity default' ? m : null, live: this.busy, lines });
   }
 
+  /**
+   * Companion's own session, and a session without tools of its own (the Meeting Coach, an app's worker: noTools; the
+   * servers in its spec are all it may call): agylock.ts. Every other session runs as before.
+   */
+  private lock(spec: SessionSpec): AgyLock | null {
+    const servers = Object.keys(spec.mcpServers).filter((n) => /^[A-Za-z0-9_-]+$/.test(n) && n !== 'upa');
+    return spec.companion ? { use: 'companion', servers: ['upa', ...servers] } : spec.noTools ? { use: 'none', servers } : null;
+  }
+
   private writeConfig(spec: SessionSpec) {
     const g = path.join(this.home, '.gemini');
     // JAIL2: the session HOME, its .gemini and .gemini/config the server's and sticky (agy, as agent, adds its own
@@ -235,7 +245,7 @@ export class AgySession {
     if (lockAgyHome(this.dir)) console.log(`agy ${this.name}: its session home from before 0.4.14 was moved aside (JAIL2)`);
     // No token in it (JAIL2): upa is the stdio bridge, which takes UPA_TOKEN from agy's environment. 0640 all the same
     // (a tool's http headers may carry a secret).
-    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: engineToolServers('agy', spec.mcpServers) }), 0o640);
+    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: engineToolServers('agy', spec.mcpServers), ...(spec.noTools && !spec.companion ? { noUpa: true } : {}) }), 0o640);
     // The instructions: GEMINI.md, and rules/ files when they are longer than agy reads from one file.
     fs.rmSync(path.join(g, 'config', 'rules'), { recursive: true, force: true });
     for (const r of ruleFiles(spec.appendSystemPrompt ?? '')) atomicWrite(path.join(g, r.file), r.content);
@@ -261,6 +271,13 @@ export class AgySession {
         atomicWrite(file('prompt.jsonl'), promptLine(prompt), 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
         const agyBin = !config.agyBin.includes('/') && !config.agyBin.includes('\\') ? (resolveBin('agy') ?? config.agyBin) : config.agyBin;
+        // A locked session only on an agy its protection was tried on: asked of the program that is about to run.
+        const lock = this.lock(spec);
+        if (lock) {
+          const p = agyProven(agyVersionOf(agyBin));
+          if (!p.ok) return { ok: false, sent, text: '', reason: 'error', error: p.why! };
+          prepareLocked(lock, this.home, config.agyHome);
+        }
         const sessionEnv: Record<string, string> = {
           // NAT-AGY2: agy's sign-in in its file store (the guard has no Keychain), as the Settings probe reads it.
           ...AGY_AUTH_ENV,
@@ -284,13 +301,12 @@ export class AgySession {
         sent = true;
         const host = getSessionHost();
         if (host.kind === 'direct') {
-          prepareAgyHome(config.agyHome, this.home);
+          if (!lock) prepareAgyHome(config.agyHome, this.home);
           const eff = agyEffortArg(spec.model || undefined, spec.effort);
           const args = [
             '--output-format', 'stream-json',
             '--input-format', 'stream-json',
-            '--dangerously-skip-permissions',
-            ...(spec.noTools ? ['--sandbox'] : []), // the meeting app's coach: agy has no switch that turns its tools off
+            ...(lock ? ['--agent', AGENT[lock.use]] : ['--dangerously-skip-permissions']),
             ...(spec.model ? ['--model', spec.model] : []),
             ...(eff ? ['--effort', eff] : []),
             ...(rec.threadId ? ['--conversation', rec.threadId] : []),
@@ -312,7 +328,7 @@ export class AgySession {
             onExit: () => void syncAgyHomeBack(config.agyHome, this.home),
           });
         } else {
-          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/'), ...(spec.noTools ? { sandbox: true } : {}) });
+          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/'), ...(lock ? { agent: AGENT[lock.use] } : {}) });
           await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
@@ -321,17 +337,26 @@ export class AgySession {
       const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
       // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
       record.line(consoleMetaLine({ engine: 'agy', model: spec.model || '', effort: agyRunEffort(spec.model, spec.effort) }));
+      const locked = this.lock(spec);
+      const parser = new AgyParser(locked ? (tool) => seenOk(locked, tool) : undefined);
       const f = await followTurn({
         dir: this.dir,
         record,
         alive: () => hasSession(this.tmuxName),
-        cancelled: () => this.cancelled,
+        cancelled: () => this.cancelled || !!parser.breach,
         deadline: sentAt + (opts.timeoutMs ?? 60 * 60_000),
         kill: () => killSession(this.tmuxName),
         onEvent: (e) => opts.onEvent?.(e as TranscriptEvent),
-        parser: new AgyParser(),
+        parser,
       });
       const p = f.parser;
+      if (p.breach) {
+        // Something this session may not do was seen: the turn is over, and the next one starts a new conversation.
+        await killSession(this.tmuxName);
+        console.error(`agy ${this.name}: stopped: ${p.breach}`);
+        store.update(() => (rec.threadId = null));
+        return { ok: false, sent, text: '', reason: 'error', error: 'Stopped: Antigravity did something Kriya does not allow here.' };
+      }
       if (p.threadId && p.threadId !== rec.threadId) store.update(() => (rec.threadId = p.threadId));
       this.writeStatus(spec, p);
       const o = turnOutcome(f);
