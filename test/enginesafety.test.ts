@@ -11,7 +11,8 @@ import { tmpDir } from './harness.ts';
 // bin/kriya-agy-hook.mjs): the rules, without the real program. The tries on the real one: agy-live-test.
 const tmp = tmpDir('safety-');
 process.env.UPA_HOME = path.join(tmp, 'kriya');
-const { CODEX_PROVEN, EXCEPTION, safeFor, safeEngine } = await import('../server/enginesafety.ts');
+const { CODEX_PROVEN } = await import('../server/codexlock.ts');
+const { EXCEPTION, safeFor, safeEngine } = await import('../server/enginesafety.ts');
 const { lockSettings, agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
 const { AgyParser, mcpConfig, turnScript } = await import('../server/agyproto.ts');
 const USES = ['companion', 'meeting', 'sdk-app'] as const;
@@ -28,7 +29,7 @@ test('Claude Code and the local model everywhere; what is unknown, nowhere', () 
 });
 
 test('Codex: off for Companion and apps; meetings are the one known exception, and say what is weaker', () => {
-  assert.deepEqual(CODEX_PROVEN, { companion: false, meeting: false, 'sdk-app': false }, 'only codex-live-test on the real program changes this');
+  assert.deepEqual(CODEX_PROVEN, { companion: null, meeting: null, 'sdk-app': null }, 'only codex-live-test on the real program changes this');
   assert.deepEqual([EXCEPTION.harness, EXCEPTION.use], ['codex', 'meeting']);
   assert.deepEqual(USES.map((u) => [safeFor('codex', u).ok, !!safeFor('codex', u).weaker]), [[false, false], [true, true], [false, false]]);
   // Nobody else is let in by an exception.

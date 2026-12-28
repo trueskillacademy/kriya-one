@@ -1,4 +1,5 @@
 import { agyProven } from './agylock.ts';
+import { CODEX_PROVEN, codexProven } from './codexlock.ts';
 import { agyKnownVersion } from './enginelogin.ts';
 import { harnessInfo } from './harness.ts';
 
@@ -20,8 +21,6 @@ export interface Safety {
   weaker?: string;
 }
 
-/** Set to true, use by use, once codex-live-test passed on the real Codex (it also switches the protection on). */
-export const CODEX_PROVEN: Record<EngineUse, boolean> = { companion: false, meeting: false, 'sdk-app': false };
 /**
  * The one exception, decided by the owner's side: Codex ran meetings before this list existed (read-only sandbox, no web
  * search, but it can still read files). It stays there, and only there, until codex-live-test says more.
@@ -39,9 +38,11 @@ export function safeFor(harness: string, use: EngineUse, o: { version?: string |
   const info = harnessInfo(harness);
   const label = info === harnessInfo('claude') ? harness : info.label;
   if (harness === 'codex') {
-    if (CODEX_PROVEN[use]) return { ok: true };
-    if (use === EXCEPTION.use) return { ok: true, weaker: EXCEPTION.weaker };
-    return { ok: false, why: `${label} can’t be used for ${USE[use]} yet: its protection still has to be tested.` };
+    const p = codexProven(use, o.version, o.platform);
+    if (p.ok) return { ok: true };
+    // Once meetings are proven the exception is over: another version of Codex is then off.
+    if (use === EXCEPTION.use && !CODEX_PROVEN[use]) return { ok: true, weaker: EXCEPTION.weaker };
+    return { ok: false, why: `${label} can’t be used for ${USE[use]} yet: ${p.why}.` };
   }
   return { ok: false, why: `${label} can’t be used for ${USE[use]}: Kriya can’t check what it does before it does it.` };
 }

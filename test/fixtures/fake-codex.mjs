@@ -65,6 +65,10 @@ if (argv[0] === 'sandbox') {
   }
   process.exit(argv.at(-1) === 'true' ? 0 : 2);
 }
+if (argv[0] === 'app-server') {
+  await (await import('./fake-codex-server.mjs')).serve(codexHome);
+  process.exit(0);
+}
 if (argv[0] !== 'exec' || !argv.includes('--json')) {
   console.error(`fake codex: unsupported ${argv.join(' ')}`);
   process.exit(2);
