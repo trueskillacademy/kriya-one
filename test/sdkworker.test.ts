@@ -310,6 +310,16 @@ test('the account’s email does not reach the app, unless it had it', { timeout
   c.ws.close();
 });
 
+test('a thinking model: its thoughts reach neither the app nor its tools, and thoughts alone are no answer', { timeout: 60_000 }, async () => {
+  const { c } = await ready('Thinks');
+  c.tools.add_note = ({ text }) => text;
+  assert.equal(await c.ask('say <think>Hmm, which word?</think>\n\nनमस्ते'), 'नमस्ते');
+  assert.equal(await c.ask('say which word?</think>नमस्ते'), 'नमस्ते');
+  assert.equal(JSON.parse(await c.ask('call add_note {"text":"<think>so</think>milk"}')).text, 'milk');
+  assert.match(await c.ask('say <think>and on and on'), /^FAILED .*gave no answer/);
+  c.ws.close();
+});
+
 test('a removed key: cut off at once, the worker ended, nothing of it left', { timeout: 60_000 }, async () => {
   const { c, id, key } = await ready('Removed');
   await c.ask('say hello');

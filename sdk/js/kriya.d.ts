@@ -195,3 +195,9 @@ export class Kriya {
 export { Kriya as KriyaClient };
 export function createClient(opts: KriyaOptions): Kriya;
 export default Kriya;
+
+/** Takes a thinking model's `<think>…</think>` out of text that comes in pieces. The client does this already. */
+export class ThinkingFilter {
+  push(piece: string): string;
+  end(): string;
+}

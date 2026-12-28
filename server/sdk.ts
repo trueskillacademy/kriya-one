@@ -243,6 +243,7 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer,
         lines.set(app.id, c);
         if (old) old.send(JSON.stringify({ type: 'error', code: 'busy', message: 'The app connected again from somewhere else.' })), old.close(4409, 'replaced');
         send({ type: 'welcome', app: { id: app.id, name: app.name }, permissions: app.permissions, sdk: 1 });
+        if (app.permissions.includes('listen')) speech.warm();
         if (app.permissions.includes('worker')) (w = appWorker.workerOf(app)).attach(send);
         return;
       }

@@ -316,6 +316,23 @@ describe('Kriya SDK JS client against fake Kriya', () => {
   });
 });
 
+describe('a thinking model that streams', () => {
+  it('its thoughts are in no piece, no event and no answer', async () => {
+    const fake = await createFakeKriya({ streamDeltas: true, answer: async () => '<think>Which word is right here?</think>\n\nनमस्ते दोस्तों' });
+    const client = new Kriya({ url: fake.url, key: fake.addKey({ name: 'T', permissions: ['worker'] }) });
+    await client.worker.start({ engine: 'local', model: 'gemma-local', effort: 'low' });
+    const pieces = [];
+    const heard = [];
+    client.on('worker.text', (m) => heard.push(m.delta));
+    const r = await client.worker.send('Hello', { onDelta: (d) => pieces.push(d) });
+    assert.equal(r.text, 'नमस्ते दोस्तों');
+    assert.equal(pieces.join('').trim(), 'नमस्ते दोस्तों');
+    assert.deepEqual(heard, pieces);
+    client.close();
+    await fake.close();
+  });
+});
+
 // The fake against the same list the real server passes (test/sdkclient.test.ts).
 describe('the fake Kriya is like the real one', { concurrency: 12 }, () => {
   let fake;

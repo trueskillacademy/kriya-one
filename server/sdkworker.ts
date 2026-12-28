@@ -14,6 +14,7 @@ import * as keys from './sdkkeys.ts';
 import { SdkError, type App } from './sdkkeys.ts';
 import type { SessionSpec, TurnResult } from './session.ts';
 import { store } from './store.ts';
+import { withoutThinking, withoutThinkingIn } from './thinktext.ts';
 import { paneInfo } from './tmux.ts';
 
 // The one AI worker of an app of the Kriya SDK (docs/sdk/README.md; its connection is in sdk.ts).
@@ -26,6 +27,7 @@ import { paneInfo } from './tmux.ts';
 //   - Claude Code tells its model the email of the signed-in account, and has no switch for that (2.1.358). It is taken
 //     out of all the app gets (hide), unless the app had it already. A model talked into spelling it out differently
 //     still could: the Settings page says so.
+//   - A thinking model's thoughts (<think>…</think>) are taken out of its answers and tool calls (thinktext.ts).
 //   - One conversation per app. It sleeps a while after the app is gone and goes on where it was; Stop ends it for good.
 //   - A removed key ends it at once and deletes its folders and its conversation.
 
@@ -384,7 +386,11 @@ export class AppWorker {
     this.current = null;
     this.endCalls('The message this belonged to is over.');
     const limit = saved[this.id]?.engine !== 'local' && limits.limitHit(r.text || r.error || '', Date.now(), process.env.TZ || 'UTC');
-    if (r.ok && !limit) return this.tell({ type: 'worker.done', id: m.id, text: this.hide(r.text) });
+    if (r.ok && !limit) {
+      const text = withoutThinking(r.text);
+      if (!text && r.text.trim()) return this.tell({ type: 'worker.failed', id: m.id, message: 'The model only thought about it and gave no answer. Send it again, or choose another model.' });
+      return this.tell({ type: 'worker.done', id: m.id, text: this.hide(text) });
+    }
     this.tell({ type: 'worker.failed', id: m.id, message: limit ? 'The AI plan’s limit is reached. Try again when it is free, or choose another model.' : failure(r) });
   }
 
@@ -452,7 +458,7 @@ export class AppWorker {
       const end = (r: { ok: boolean; text: string }) => (clearTimeout(timer), this.calls.delete(callId), ok(r));
       const timer = setTimeout(() => end({ ok: false, text: `The app did not answer within ${Math.round(deps.toolMs / 1000)} seconds. It may or may not have done it${t.confirm ? '; its user may not have answered' : ''}.` }), deps.toolMs);
       this.calls.set(callId, { end });
-      this.send!({ type: 'tool.call', callId, name, args: JSON.parse(this.hide(JSON.stringify(a))) });
+      this.send!({ type: 'tool.call', callId, name, args: JSON.parse(this.hide(JSON.stringify(withoutThinkingIn(a)))) });
     });
   }
   result(b: any) {

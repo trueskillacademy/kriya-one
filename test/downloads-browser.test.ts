@@ -175,6 +175,16 @@ async function signedInPage(): Promise<{ page: Page; errs: string[]; close: () =
 }
 
 describe('NAT-PROG1 browser', { skip }, () => {
+  test('PHONEWIDE1: a card with a long step line stays inside a narrow phone', async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+    const css = fs.readFileSync(path.join(REPO, 'web', 'downloads.css'), 'utf8');
+    const long = 'Parakeet TDT 0.6b v3 multilingual int8, the listening model with a very long name';
+    // As web/downloads.js draws it.
+    await page.setContent(`<style>${css}</style><body style="margin:8px"><div class="dl-slot"><div class="dl-card" data-state="failed"><div class="dl-head"><div class="dl-title-wrap"><span class="dl-name">${long}</span></div><span class="dl-state">Failed</span></div><div class="dl-meta"><span class="dl-stats">12.1 / 640.0 MB</span><span class="dl-step">Getting ${long}</span></div></div></div>`);
+    const r = await page.evaluate(() => ({ card: document.querySelector('.dl-card')!.getBoundingClientRect().right, state: document.querySelector('.dl-state')!.getBoundingClientRect().right }));
+    assert.ok(r.state < r.card && r.card <= 320, JSON.stringify(r));
+    await page.close();
+  });
   test('Settings → VS Code + top-bar status chip show live MB/total, %, speed, ETA during download, and clear failure + Try again on error', async () => {
     const { page, errs, close } = await signedInPage();
     try {

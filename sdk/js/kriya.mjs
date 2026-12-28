@@ -19,6 +19,48 @@ export class KriyaError extends Error {
   }
 }
 
+const THINK_OPEN = /<think(?:ing)?\s*>/i;
+const THINK_CLOSE = /<\/think(?:ing)?\s*>/i;
+/** The start of such a tag at the end of a piece: the rest may be in the next one. */
+const THINK_PART = /<(?:\/?(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?|\/?think(?:ing)?\s+)$/i;
+
+/** Takes a thinking model's <think>…</think> out of text that comes in pieces, wherever they are cut. */
+export class ThinkingFilter {
+  #rest = '';
+  #inside = false;
+  push(piece) {
+    this.#rest += piece;
+    let out = '';
+    for (;;) {
+      const tag = this.#inside ? THINK_CLOSE : new RegExp(`${THINK_OPEN.source}|${THINK_CLOSE.source}`, 'i');
+      const m = tag.exec(this.#rest);
+      if (m) {
+        if (!this.#inside) out += this.#rest.slice(0, m.index);
+        this.#rest = this.#rest.slice(m.index + m[0].length);
+        this.#inside = !this.#inside && THINK_OPEN.test(m[0]);
+        continue;
+      }
+      const keep = THINK_PART.exec(this.#rest)?.index ?? this.#rest.length;
+      if (!this.#inside) out += this.#rest.slice(0, keep);
+      this.#rest = this.#rest.slice(keep);
+      return out;
+    }
+  }
+  /** What was held back, when nothing more comes. */
+  end() {
+    const s = this.#inside ? '' : this.#rest;
+    this.#rest = '';
+    return s;
+  }
+}
+/** The same for a whole answer (Kriya has done it already; an older one has not). */
+function withoutThinking(text) {
+  const from = THINK_OPEN.test(text) ? text : text.replace(new RegExp(`^[^]*${THINK_CLOSE.source}`, 'i'), '');
+  const f = new ThinkingFilter();
+  const s = f.push(from) + f.end();
+  return s === text ? text : s.trim();
+}
+
 function makeId(prefix = 'm') {
   if (globalThis.crypto?.randomUUID) return `${prefix}_${globalThis.crypto.randomUUID().slice(0, 12)}`;
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -103,6 +145,7 @@ export class Kriya {
   #workerState = 'off';
   #listeners = new Map();
   #tools = new Map();
+  #thinking = new Map(); // per message: the filter of its pieces
   #pendingSends = new Map(); // id -> { resolve, reject, onDelta }
   #stateWaiters = [];
 
@@ -441,7 +484,10 @@ export class Kriya {
 
         if (msg.type === 'worker.text') {
           const id = String(msg.id ?? '');
-          const delta = String(msg.delta ?? '');
+          let filter = this.#thinking.get(id);
+          if (!filter) this.#thinking.set(id, (filter = new ThinkingFilter()));
+          const delta = filter.push(String(msg.delta ?? ''));
+          if (!delta) return;
           this.#emit('worker.text', { id, delta });
           this.#pendingSends.get(id)?.onDelta?.(delta);
           return;
@@ -449,7 +495,8 @@ export class Kriya {
 
         if (msg.type === 'worker.done') {
           const id = String(msg.id ?? '');
-          const text = String(msg.text ?? '');
+          const text = withoutThinking(String(msg.text ?? ''));
+          this.#thinking.delete(id);
           this.#emit('worker.done', { id, text });
           const p = this.#pendingSends.get(id);
           if (p) {
@@ -462,6 +509,7 @@ export class Kriya {
         if (msg.type === 'worker.failed') {
           const id = String(msg.id ?? '');
           const message = String(msg.message || 'Worker failed.');
+          this.#thinking.delete(id);
           this.#emit('worker.failed', { id, message });
           const p = this.#pendingSends.get(id);
           if (p) {

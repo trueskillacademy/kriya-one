@@ -193,3 +193,68 @@ test('a speech server gets the language of the request', async () => {
     srv.close();
   }
 });
+
+// ---------------------------------------------------------------- ready for the first phrase
+
+test('an app that may listen connects: the speech model is loaded for it, once, and never in the way', async () => {
+  hold = true;
+  speech.warm();
+  speech.warm();
+  await tick();
+  assert.deepEqual(calls.map((c) => c.kind), ['asr'], 'one, however many apps connect');
+  const first = hear('a', { lang: 'en' }); // said while it loads: waits for it, and is answered
+  await tick();
+  assert.equal(calls.length, 1);
+  calls[0]!.end();
+  await tick();
+  assert.equal(calls.length, 2);
+  calls[1]!.end();
+  assert.equal((await first).text, 'hello');
+  hold = false;
+  speech.warm();
+  await tick();
+  assert.equal(calls.length, 2, 'just used: it is loaded');
+});
+
+test('nothing to load, or it fails: nobody notices', async () => {
+  config.nativeVoice = null;
+  speech.warm();
+  await tick();
+  assert.equal(calls.length, 0, 'only Kriya’s own engine: a speech server is not sent anything');
+  config.nativeVoice = native();
+  const was = (voiceHost as any).transcribe;
+  (voiceHost as any).transcribe = async () => (calls.push({} as any), Promise.reject(new Error('no model')));
+  speech.warm();
+  await tick();
+  assert.equal(calls.length, 1);
+  speech.warm();
+  await tick();
+  assert.equal(calls.length, 2, 'the next app tries again');
+  (voiceHost as any).transcribe = was;
+  assert.equal((await hear('a')).text, 'hello');
+});
+
+test('the connection does it: with “listen”, and only then', async () => {
+  const sdk = await import('../server/sdk.ts');
+  const keys = await import('../server/sdkkeys.ts');
+  const mem: Record<string, unknown> = {};
+  sdk.init({ read: (n: string) => (mem[n] ?? null) as any, write: (n: string, d: unknown) => void (mem[n] = d) }, { engines: async () => [] });
+  const srv = http.createServer().on('upgrade', (q, s, h) => void sdk.upgrade(q, s as any, h, '127.0.0.1'));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const connect = async (permissions: string[]) => {
+    const { key } = keys.create({ name: permissions.join(), permissions });
+    const w = new WebSocket(`ws://127.0.0.1:${(srv.address() as AddressInfo).port}/api/sdk/v1/connect`);
+    await new Promise((r) => (w.onopen = r));
+    const heard = new Promise((r) => (w.onmessage = r));
+    w.send(JSON.stringify({ type: 'hello', key, version: 1 }));
+    await heard;
+    await tick();
+    w.close();
+  };
+  await connect(['worker', 'speak']);
+  assert.equal(calls.length, 0);
+  await connect(['listen']);
+  assert.deepEqual(calls.map((c) => c.kind), ['asr']);
+  srv.closeAllConnections();
+  srv.close();
+});

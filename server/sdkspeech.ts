@@ -48,6 +48,25 @@ async function serve() {
   }
 }
 
+// The first recording after a while waits for the speech model to load (seconds). An app that may listen is likely to speak
+// soon: when it connects, a moment of silence goes through Kriya's own engine, so that the model is there. It waits its turn
+// like an app's request; a phrase said meanwhile comes right after it. A speech server on the network is not sent anything.
+const LOADED_MS = 60_000; // the engine puts the model away after two minutes without work (voicedaemon/runtime.ts)
+const WARM: App = { id: '', name: 'Kriya' } as App;
+let warming = false;
+let heardAt = 0;
+export function warm() {
+  if (!config.nativeVoice || warming || Date.now() - heardAt < LOADED_MS) return;
+  warming = true;
+  void (async () => {
+    if (!(await available()).listen) return;
+    await turn(WARM, new AbortController().signal, (signal) => voice.transcribe(encodeWav(new Float32Array(8000), 16_000), 'audio/wav', { app: true, signal }));
+    heardAt = Date.now();
+  })()
+    .catch(() => {}) // the app's own request says what is wrong
+    .finally(() => (warming = false));
+}
+
 /** Runs `f` when it is this app's turn. The signal takes it out of the line, or ends it. */
 function turn<T>(app: App, signal: AbortSignal, f: (s: AbortSignal) => Promise<T>): Promise<T> {
   const n = counts.get(app.id) ?? 0;
@@ -156,6 +175,7 @@ export async function listen(app: App, a: { body: Buffer; type: string; lang?: u
       const lang = asked || langOf(config.nativeVoice?.language) || (config.nativeVoice ? 'en' : '');
       if (config.nativeVoice && lang) knows('asr', lang);
       const r = await voice.transcribe(encodeWav(pcm, 16_000), 'audio/wav', { language: asked || undefined, app: true, signal: s });
+      heardAt = Date.now();
       return { text: r.text, lang, ms: Date.now() - t0 };
     });
   } catch (e) {
@@ -183,4 +203,4 @@ export async function speak(app: App, b: { text?: unknown; lang?: unknown; voice
 }
 
 /** Tests only. */
-export const _test = { reset: () => (lines.clear(), counts.clear()) };
+export const _test = { reset: () => (lines.clear(), counts.clear(), (heardAt = 0)) };

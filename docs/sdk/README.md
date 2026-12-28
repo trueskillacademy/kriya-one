@@ -68,6 +68,8 @@ Then open the WebSocket `/api/sdk/v1/connect`. Every message is JSON with a `typ
 | `worker.done {id, text}` / `worker.failed {id, message}` | the answer to your message |
 | `error {code, message}` | something you sent was refused |
 
+What a thinking model thinks (`<think>…</think>`) is taken out of answers and tool calls.
+
 A worker on Claude is told the email of the Claude account by Claude Code itself. Kriya takes it out of what the worker
 sends to the app, but an app that tries hard could still get the worker to spell it out. Connect only apps you trust.
 

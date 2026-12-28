@@ -5,6 +5,7 @@
 
 .dl-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long line is cut, it does not widen the card */
   gap: 6px;
   padding: 10px 12px;
   border-radius: var(--ts-radius-md, 10px);
