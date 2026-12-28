@@ -158,8 +158,8 @@ export const JOURNEYS = [
     steps: [
       { do: 'waitFor', sel: '[data-act="native-enter-chat"]' },
       { do: 'click', sel: '[data-act="native-enter-chat"]' },
-      { do: 'waitUrl', path: '/welcome', timeout: 20000 },
-      { do: 'click', sel: '[data-pick="classic"]' },
+      { do: 'waitUrl', path: '/universe', timeout: 20000 },
+      { do: 'click', sel: '#back' },
       { do: 'waitUrl', path: '/', timeout: 20000 },
       { do: 'unroute', url: '**/api/one/voice/native/status' },
       { do: 'waitFor', sel: '#input' },

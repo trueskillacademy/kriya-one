@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### OS view
+
+- **Kriya opens in the OS view** (OSONE1), for new and existing users, in the desktop app, in browsers and on phones. It is no
+  longer an experiment. Prefer Classic? Settings → **Look** → **OS view or Classic**, or **Switch to Classic** at the top. Kriya
+  remembers it for all your devices, also after a restart or an update.
+- **One window in the desktop app**: the OS view fills the screen in Kriya's own window. **Switch to Classic** brings Classic back
+  in that window, at the size and place it had. Before, there were two windows. Open apps, running work and words you have not sent
+  yet stay as they are.
+- **In a browser** the words and files in the message box, and the open apps, are there again after a switch.
+- The tick **OS view (Experimental)** in Settings → Devices → Machines and the question at the end of setup are gone.
+
 ## 0.5.10 (2026-12-28)
 
 Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is

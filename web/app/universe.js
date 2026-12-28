@@ -5,6 +5,7 @@
 import { icon } from '/ui/icons.js';
 import { quietFor } from '/ui/app/companion.js';
 import { S } from '/ui/app/state.js';
+import { hasToken } from '/ui/panelauth.js';
 import { toOsView } from '/ui/app/viewchoice.js';
 
 const desk = window.kriyaDesktop?.universe ?? null;
@@ -15,7 +16,8 @@ function covered(on) {
   quietFor('universe', on);
 }
 /** After every load of the panel's state. */
-export async function universeSetting(want = S.config?.universe?.name ?? '') {
+export async function universeSetting() {
+  const want = (hasToken() && S.config?.universe?.name) || ''; // without its key (web/viewgate.js) the OS view can do nothing
   if (want !== name) {
     name = want;
     const b = document.getElementById('btn-universe');

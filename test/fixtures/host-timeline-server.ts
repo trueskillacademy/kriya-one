@@ -1,3 +1,4 @@
+import { chooseClassic } from '../welcome.ts';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -117,6 +118,7 @@ export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean; e
 
   o.extra?.before?.(HOME, lp);
   let out = '';
+  chooseClassic(HOME); // these tests look at Classic
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && !k.startsWith('HOSTS_') && k !== 'KRIYA_DATA'));
   Object.assign(env, { KRIYA_MODE: 'one', KRIYA_ONE_VERSION: '0.4.15', KRIYA_PORTAL_URL: 'http://127.0.0.1:1', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_HOST_DIST: path.join(ROOT, 'dist') });
   const server: ChildProcess = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

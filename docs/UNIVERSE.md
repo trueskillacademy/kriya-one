@@ -1,6 +1,6 @@
 # OS view: the contract between the desk and an app
 
-The OS view (Experimental, off by default) is a desktop of web apps that Kriya works in. The desk: `web/universe/`, `server/universe*.ts`, `desktop/universewin.mjs`. This page says what an app is, what it may do, and how Kriya uses it.
+The OS view is a desktop of web apps that Kriya works in, and what Kriya opens in unless Classic was chosen (`server/osdesk.ts` keeps the choice, `web/viewgate.js` goes there from `/`). In the desktop app it lies over Classic in the one window. The desk: `web/universe/`, `server/universe*.ts`, `desktop/universewin.mjs`. This page says what an app is, what it may do, and how Kriya uses it.
 
 ## 1. An app is a folder
 
@@ -129,7 +129,7 @@ They become `POST /api/universe/files/<read|write|create|first>?app=<id>&path=â€
 
 ## 7. The agents' side
 
-The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`; `app_window` tells and sets the size of an app's window. The calls are listed only while the OS view is on. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
+The main Kriya works in the apps itself, with `app_open` (the guide comes with the first one in a conversation), `app_look`, `app_do` and `app_show`; `app_window` tells and sets the size of an app's window. The calls are always listed. For a longer job, `spawn_worker` takes `app`: that worker gets `app_open`, `app_look` and `app_do` for that one app until it ends. Refusals carry a `code`: `conflict`, `bad_command`, `not_open`, `stopped`, `timeout`, `too_big`, `desk_closed`, `needs_yes`. Text from a file is marked as content, never as an instruction.
 
 ## 8. Trying an app without the desk
 

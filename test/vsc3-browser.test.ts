@@ -1,3 +1,4 @@
+import { chooseClassic } from './welcome.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -52,6 +53,8 @@ Object.assign(env, {
   UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, KRIYA_HOST_DIST: path.join(ROOT, 'dist'),
   KRIYA_CODE_SERVER_DIR: CS, KRIYA_VSCODE_DATA: path.join(ROOT, 'vscode-data'), HOME: path.join(ROOT, 'home'), KRIYA_ONE_HEALTH_MS: '0',
 });
+
+chooseClassic(HOME);
 
 async function start() {
   out = '';

@@ -785,14 +785,11 @@ async function v059() {
     }
     looks.push({ p, phone, save: async (name) => (await p.waitForTimeout(700), webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, `os-view-${name}-${size}-${theme}.webp`))) });
   }
-  // The question is asked once: all four pictures of it come before the answer.
   for (const { p, save } of looks) {
-    await p.goto(`${BASE}/welcome`);
-    await p.waitForSelector('[data-pick="os"]');
+    await p.goto(`${BASE}/setup#settings/look`);
+    await p.waitForSelector('[data-card="view"] [aria-pressed="true"]');
     await save('choice');
   }
-  await looks[0].p.click('[data-pick="os"]');
-  await looks[0].p.waitForSelector('.d-ico[data-id="files"]');
   for (const { p, phone, save } of looks) {
     await p.bringToFront();
     await p.goto(`${BASE}/universe`);

@@ -476,11 +476,10 @@ export async function runNativeE2E(opts = {}) {
     }
     // NAT-UX4: ready shows the "Ready to experience the future →" button instead of jumping to Chat mid-read.
     await page.locator('[data-act="native-enter-chat"]').click({ timeout: 20_000 });
-    // A new installation asks Classic or OS view once; this journey goes on in Classic.
-    await page.waitForURL((u) => u.pathname === '/welcome', { timeout: 20_000 });
-    await page.waitForSelector('[data-pick="classic"]');
-    await auditPage('welcome');
-    await page.click('[data-pick="classic"]');
+    // Kriya opens in the OS view; this journey goes on in Classic.
+    await page.waitForURL((u) => u.pathname === '/universe', { timeout: 20_000 });
+    await page.waitForSelector('.dock [data-id="settings"]');
+    await page.click('#back');
     await page.waitForURL((u) => u.pathname === '/', { timeout: 20_000 });
     await page.unroute('**/api/one/voice/native/status', voiceRoute);
     await page.waitForSelector('#input');

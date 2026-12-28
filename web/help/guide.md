@@ -883,13 +883,16 @@ helpers can.
   can't use those yet. It works on the computer Kriya runs on, not yet on a Mac or Windows computer you joined under
   Machines.
 
-### OS view (Experimental)
+### OS view and Classic
 
-Kriya as a desktop of apps, and as a home screen on the phone. Your work and your conversation are the same as in Classic.
+Kriya opens in the OS view: a desktop of apps, and a home screen on the phone. Classic is the chat on the left with the results
+on the right. Your work and your conversation are the same in both.
 
-- **Turn it on:** a new installation asks at the end of setup. Otherwise: Settings → Devices → Machines → **OS view (Experimental)**.
-  Then **Switch to OS view** is in Kriya's top bar and the ⋯ menu (**OS view** in the tray). **Switch to Classic** at the top takes you
-  back. Kriya remembers the view you used last.
+- **Choose one:** Settings → **Look** → **OS view or Classic**, in both views. Quicker: **Switch to Classic** at the top of the OS
+  view, **Switch to OS view** in Classic's top bar and ⋯ menu, or the same words in the tray or menu bar icon's menu. Kriya
+  remembers it, for all your devices, also after a restart or an update.
+- **In the desktop app** the two share one window. The OS view fills the screen; Classic comes back at the size and place it had.
+  In a browser the OS view fills the tab.
 - **The desktop:** drag icons and widgets where you want them. Right-click it, or press and hold on a phone, to add a
   widget, change the wallpaper or **Clean up**. **Focus** hides the widgets.
 - **Windows:** move a window by its title bar. Pull any edge or corner to change its size; the round arrow gives it back its own
@@ -915,7 +918,7 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
   Kriya writes down what you said before. The same setting is in Settings → Voice.
 - **As an app on your phone:** in Chrome, open the OS view, then the menu (⋮) → **Install app**. It opens without the
-  browser's bar, in the view you used last. If an older Kriya icon shows the browser's bar, remove that icon first.
+  browser's bar, in the view you chose. If an older Kriya icon shows the browser's bar, remove that icon first.
   On the desktop, right-click it → **Install as app**.
 - **While it records:** **Send** ends the recording and sends it at once, together with what you typed. **Mute** sends what you
   said, then turns the microphone off. The small **✕** beside "Recording", or Esc, throws it away.

@@ -461,7 +461,7 @@ exit 1
     page.on('console', (m) => {
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
-    page.on('requestfailed', (r) => failedReqs.push(`${r.method()} ${r.url()}: ${r.failure()?.errorText}`));
+    page.on('requestfailed', (r) => /\/api\/events/.test(r.url()) && r.failure()?.errorText === 'net::ERR_ABORTED' /* a page that is left ends its stream */ || failedReqs.push(`${r.method()} ${r.url()}: ${r.failure()?.errorText}`));
 
     await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-native-setup="password"]');
