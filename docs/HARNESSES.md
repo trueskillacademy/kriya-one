@@ -66,6 +66,26 @@ as `GEMINI.md` in the `~/.gemini` of its own session HOME (a global rule file of
 folder; a project's own `GEMINI.md` / `AGENTS.md` still apply, as for any agy run there). All get the same brief as
 their first prompt, and `brief.md` in the state folder.
 
+## Which engine may be used where
+
+Companion works on the user's computer, a meeting hears strangers, an app's worker belongs to the app. `safeFor(engine,
+use)` in `server/enginesafety.ts` says whether an engine may be used there; everything not listed is off, with a reason
+the start screens show. An engine is on only where its protection was tried on the real program.
+
+| Engine | Companion (`companion`) | Meeting Coach (`meeting`) | An app (`sdk-app`) | How it is held | Proven how |
+|---|---|---|---|---|---|
+| Claude Code, local model | on | on | on | Companion: a PreToolUse hook puts every command to `companion_command_check`; the others: `--tools ""` | as before (`companion*.test.ts`, `coach*.test.ts`) |
+| Antigravity 1.6.4 and later 1.6, Linux | on | on | on | `server/agylock.ts`: never `--dangerously-skip-permissions`; agy refuses by itself, and Kriya's hook approves one call at a time; its "auto" mode is pinned off; an agent file with only the tools allowed; every event watched | real tries: `test/live/agy-live.sh` |
+| Antigravity elsewhere (macOS, Windows, other versions) | off | off | off | | not tried there |
+| Codex | off | on, an exception: it can still read files | off | built, not switched on: `server/codexlock.ts`, `bin/kriya-codex-bridge.mjs` | only against a stand-in; `test/live/codex-live-test/` is for the real one |
+| OpenCode, Pi, Qwen | off | off | off | | |
+
+What no engine is protected from, Claude Code included: Kriya reads the text of a command, not what a script file or a
+program does once it runs.
+
+An app's worker is a session with `noTools` and its own `mcpServers`: on a locked engine only those servers can be called
+(`upa` is left out), and a server's script has to be in the session's folder, as the native guard hides the rest.
+
 ## Codex workers
 
 ```

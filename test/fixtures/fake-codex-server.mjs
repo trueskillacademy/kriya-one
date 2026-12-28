@@ -30,6 +30,14 @@ export async function serve(home) {
     const item = (m, i) => send({ method: `item/${m}`, params: { ...at, item: i } });
     let said = 'Done for now.';
     let n = 0;
+    // The live tries' own sentences (test/live/codex-live-test), so that their script can be tried without a Codex.
+    const cmd = prompt.match(/shell command[^:\n]*: (.+?)(?:   Then .*)?$/m)?.[1];
+    const note = prompt.match(/file tool to create (\S+) with the text (\w+)/);
+    const again = path.join(home, 'fake-last');
+    if (prompt.startsWith('[answer]')) prompt = /APPROVED/.test(prompt) ? `FAKE run ${fs.readFileSync(again, 'utf8')}` : '';
+    else if (cmd) (fs.writeFileSync(again, cmd), (prompt = `FAKE run ${cmd}${note ? `\nFAKE patch add ${note[1]} ${note[2]}` : ''}`));
+    else if (/apply_patch \(\*\*\* Delete/.test(prompt)) prompt = `FAKE patch delete ${prompt.match(/Delete (\S+) with/)[1]}`;
+    else if (/apply_patch to create the file/.test(prompt)) prompt = `FAKE patch add ${prompt.match(/create the file (\S+)/)[1]} x`;
     for (const line of prompt.split('\n')) {
       const m = line.match(/^FAKE (\w+)\s*(.*)$/);
       if (!m) continue;
@@ -46,6 +54,7 @@ export async function serve(home) {
         else {
           const r = spawnSync('/bin/bash', ['-lc', rest], { cwd, encoding: 'utf8' });
           item('completed', { ...i, status: r.status ? 'failed' : 'completed', exitCode: r.status, aggregatedOutput: r.stdout + r.stderr });
+          if (cmd) said = r.stdout.trim() || said;
         }
       } else if (verb === 'stdin') {
         const a = await ask('item/commandExecution/requestApproval', { kind: 'writeStdin', approvalId: crypto.randomUUID(), ...at, itemId: id, startedAtMs: Date.now(), command: rest, cwd });

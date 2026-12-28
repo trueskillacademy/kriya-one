@@ -7,5 +7,5 @@ for s in $ALL; do
   while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.5; done
 done
 wait
-for s in $ALL; do grep -A1 -E '^(PASS|FAIL|KNOWN)' "$D/$s.log" | grep -v '^--$' || { echo "FAIL [$s] no answer"; tail -5 "$D/$s.log"; }; done
+for s in $ALL; do grep -A1 -E '^(PASS|FAIL|KNOWN)' "$D/$s.log" | grep -v '^--$' || { echo "FAIL [$s] no answer" | tee -a "$D/$s.log"; tail -6 "$D/$s.log"; }; done
 ! grep -q '^FAIL' "$D"/*.log

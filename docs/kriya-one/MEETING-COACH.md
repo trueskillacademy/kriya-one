@@ -90,14 +90,20 @@ panel's token, else 403; errors are `{"error":"plain words"}`):
 | `GET /api/coach/layouts` | `{current, layouts:[{id,name,layout,updatedAt?}], fourth, icons}` |
 | `PUT /api/coach/layouts/<id or new>` | `{name, layout}` → the saved one, with `warnings:[{card,path,why}]` for a file that isn't there now; a path Kriya may not read is refused (403) |
 | `DELETE /api/coach/layouts/<id>` | `{ok, current}` |
-| `GET`, `PUT /api/coach/prefs` | `{layoutId, engine:{harness,model,effort} or null, orientation:"landscape"/"portrait"/null}`; only the fields sent change |
+| `GET`, `PUT /api/coach/prefs` | `{layoutId, engine:{harness,model,effort} or null, auto:true/false (missing: never started from the start screen), orientation:"landscape"/"portrait"/null}`; only the fields sent change |
 | `GET /api/coach/browse?path=` | `{path, parent, folders, files, roots}`: the shared folders, then what a source can read there (≤ 500 each) |
 
 **The engine.** `engine: null` is "Same as Kriya": what the assistant runs on now. A choice is the meeting's only: the
-assistant's and the workers' engine never change. Claude Code, Codex and the local model can run a meeting. **Antigravity can't yet**: some of its own
-tools can't be switched off, so hostile words in a meeting could reach them. It is not offered, the window and Settings
-say so (`note` in `GET /api/coach/engines`), and a choice saved for it before goes back to "Same as Kriya". When Kriya
-itself runs on Antigravity, a meeting starts only after you choose another engine for meetings.
+assistant's and the workers' engine never change. Which engines may run a meeting, and why not, is `safeFor(engine, 'meeting')` in
+`server/enginesafety.ts` (the table is in `docs/HARNESSES.md`): Claude Code, the local model, Antigravity (on Linux, from
+1.6.4, in a session with every tool of its own refused) and, as an exception, Codex. One that can't is named in
+`GET /api/coach/engines` with `ready: false` and `why`, and the window shows it greyed with the reason.
+
+**The start screen** is `<kriya-start>` (`web/shared/kriya-start.js`), at the top of the form. It may start by itself
+after 3 seconds, saying that the microphone turns on and the meeting starts, only when the last meeting was started from
+this screen with "Start by itself next time" ticked, the microphone is already allowed, only the microphone is used, and
+no meeting ran in the last two minutes. Any key or click stops it.
+
 An engine that is not signed in, or that stops, is said plainly (`error` with `"code":"engine"`); Kriya never switches by
 itself. The session, its transcript and its cards stay; `session.start` with the same `sessionId` and another `engine`
 (or `null`) hands the meeting to that engine: it gets the brief, the transcript so far, the cards, and the lines the old
@@ -131,7 +137,7 @@ On **Codex** a card's files and folders are not used and the card says why: its 
 an order hidden in a file could make it act. It runs with its read-only sandbox. What stays possible: hostile words said in the meeting, or in a pack, could make Codex read a file
 of this account and put its text in a card; the file's text then also goes to OpenAI. It can't change files or reach the
 network from its commands. Claude Code runs with no tools at all, so it is the safest choice for meetings with people you
-don't know. Which engines may run a meeting is one list: `RUNS_MEETINGS` in `server/coachlayouts.ts`. The open-source harnesses (OpenCode, Pi, Qwen) can't run a meeting.
+don't know. Files and folders are not used on Antigravity either. The open-source harnesses (OpenCode, Pi, Qwen) can't run a meeting.
 
 **Names to hide**: `hide: [{"name","tag":"[Person A]"}]` (≤ 40, a name ≤ 60 characters) on `session.start` and
 `layout.update`. The names become their tags in everything Kriya adds: files, file names, the pack, a saved layout,

@@ -74,7 +74,7 @@ export function hooksJson(l: AgyLock, own: string, state: string[], hook = _test
   return JSON.stringify({ kriya: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${q(process.execPath)} ${q(hook)} ${rules}`, timeout: 15 }] }] } }, null, 2) + '\n';
 }
 
-/** The agent file: the tools, and the session's instructions (agy reads GEMINI.md as well). */
+/** The agent file: the tools. The instructions are in GEMINI.md, which agy reads by itself; named here, the model went looking for it. */
 export const agentFile = (l: AgyLock) => `---
 name: ${AGENT[l.use]}
 description: Kriya
@@ -83,7 +83,7 @@ subagent: false
 inheritMcp: ${l.servers.length > 0}
 tools: [${TOOLS[l.use].join(', ')}]
 ---
-Follow the rules in GEMINI.md. ${l.use === 'none' ? 'Answer in text.' : 'A command that is refused says why: never try to reach the same result another way.'}
+Follow the instructions you have been given; they are complete, so don't look for a file with them. ${l.use === 'none' ? 'Answer in text.' : 'A command that is refused says why: never try to reach the same result another way.'}
 `;
 
 /** Before every turn: the session's own agy folder with the sign-in alone, the hook and the agent. */

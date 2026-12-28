@@ -364,6 +364,8 @@ export class AgySession {
       const o = turnOutcome(f);
       // A usage limit is a turn that ended (the worker waits for the reset); its text carries what limits.ts reads.
       const reason: TurnResult['reason'] = o.ok ? 'done' : o.kind === 'signed-out' || o.kind === 'cancelled' || o.kind === 'exited' || o.kind === 'timeout' ? o.kind : 'error';
+      // agy ends a turn without a word when it was refused a file or a command at the end.
+      if (o.ok && !o.text && locked?.use === 'companion') o.text = 'Antigravity stopped without an answer: something it tried is not allowed here. Ask again, or say it another way.';
       return { ok: o.ok, sent: sent && o.reached, text: o.text, reason, ...(o.error ? { error: o.error } : {}) };
     } catch (e) {
       return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };
