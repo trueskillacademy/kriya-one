@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Captions — English to Hindi</title>
+  <link rel="stylesheet" href="./fonts/fonts.css">
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1 class="app-title" id="app-title">Live Captions</h1>
+      <span class="lang-tag" aria-label="Translation direction">EN → हिंदी</span>
+      <span class="status-pill" id="status-pill" data-state="off" role="status" aria-live="polite">Not connected</span>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn small" id="btn-pin" hidden aria-pressed="true" title="Keep window on top">Pinned</button>
+      <button type="button" class="btn small" id="btn-timing" aria-pressed="true" title="Show speech-to-caption timing">Speed: On</button>
+      <button type="button" class="btn small" id="btn-theme" title="Switch light or dark theme">Theme</button>
+      <button type="button" class="btn small" id="btn-setup" title="Connection and engine settings">Setup</button>
+    </div>
+  </header>
+
+  <main class="main" id="main">
+    <!-- Step 1: First-run connection setup (address + app key) -->
+    <section class="panel-wrap" id="view-setup" hidden aria-labelledby="setup-heading">
+      <div class="card setup-card">
+        <h2 id="setup-heading">Connect to Kriya</h2>
+        <p class="muted">
+          Create an app key in Kriya → Settings → App keys, then paste it here.
+          Your key is stored privately by this app and is never kept in the page.
+        </p>
+        <div class="banner error" id="setup-error" role="alert" hidden></div>
+        <form id="setup-form" autocomplete="off">
+          <div class="field">
+            <label for="input-url">Kriya address</label>
+            <input id="input-url" name="url" type="url" required placeholder="http://127.0.0.1:8810" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="input-key">App key</label>
+            <input id="input-key" name="key" type="password" required placeholder="ksk_…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="btn-connect">Save and connect</button>
+            <button type="button" class="btn" id="btn-setup-cancel" hidden>Back</button>
+            <button type="button" class="btn danger" id="btn-forget" hidden>Forget key</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Step 2: Start screen (<kriya-start> stand-in) -->
+    <section class="panel-wrap" id="view-start" hidden aria-label="Choose AI engine">
+      <kriya-start id="start-el" app-name="Live Captions" seconds="3"></kriya-start>
+      <div class="start-footer">
+        <span class="muted small-text" id="start-server-label"></span>
+        <button type="button" class="btn link-btn" id="btn-change-server">Change server or key</button>
+      </div>
+    </section>
+
+    <!-- Step 3: Live captions stream -->
+    <section class="captions-shell" id="view-captions" hidden aria-label="Live Hindi captions">
+      <div class="timing-bar" id="timing-bar">
+        <span class="timing-label">Latest delay</span>
+        <span class="timing-value" id="timing-summary">Waiting for speech…</span>
+      </div>
+
+      <div class="banner notice" id="app-toast" role="status" aria-live="polite" hidden></div>
+      <div class="banner error" id="app-error" role="alert" hidden></div>
+
+      <div class="caption-stream" id="caption-stream" role="log" aria-live="polite" aria-relevant="additions text">
+        <div class="empty-state" id="empty-state">
+          <p class="empty-hi" lang="hi">बोलने के लिए माइक शुरू करें</p>
+          <p class="muted">Press Start mic and speak English. Pause between phrases to see Hindi captions, or say “save as notes”.</p>
+        </div>
+      </div>
+
+      <footer class="controls" aria-label="Microphone and commands">
+        <div class="mic-row">
+          <button type="button" class="btn primary mic-btn" id="btn-mic" aria-pressed="false">Start mic</button>
+          <div class="meter-wrap" aria-hidden="true">
+            <div class="meter-fill" id="mic-meter"></div>
+          </div>
+          <button type="button" class="btn small" id="btn-save-notes" title="Ask worker to save transcript as notes">Save notes</button>
+          <button type="button" class="btn small" id="btn-clear" title="Ask worker to clear captions">Clear</button>
+        </div>
+        <form class="cmd-row" id="cmd-form" autocomplete="off">
+          <label class="sr-only" for="cmd-input">Type English or a command such as save as notes</label>
+          <input id="cmd-input" type="text" placeholder="Type English or “save as notes”…" autocomplete="off">
+          <button type="submit" class="btn" id="btn-send">Send</button>
+        </form>
+      </footer>
+    </section>
+  </main>
+
+  <script type="module" src="./kriya-start.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

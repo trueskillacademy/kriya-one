@@ -1,0 +1,11 @@
+{
+  "name": "kriya-live-captions-desktop",
+  "productName": "Live Captions",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Always-on-top, resizable Electron desktop window for Kriya Live Captions (English -> Hindi).",
+  "main": "main.mjs",
+  "electronVersion": "45.7.0"
+}

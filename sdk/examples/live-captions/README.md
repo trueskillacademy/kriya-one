@@ -1,0 +1,38 @@
+# Live Captions (Kriya SDK v1 Example App)
+
+Speak English and read live Hindi (Devanagari) captions powered by a running Kriya instance via the Kriya SDK (`sdk/js/kriya.mjs`).
+
+## Features
+- **Phrase-by-phrase speech capture**: cuts microphone audio at pauses, encodes 16 kHz mono WAV in the browser (no ffmpeg required), and sends each phrase to `POST /api/sdk/v1/listen?lang=en`.
+- **Ordered Hindi translation**: sends phrases in strict sequence order to a standing Kriya SDK worker (`/api/sdk/v1/connect`) so captions stay in order even when transcription or translation replies are slow.
+- **Prompt-injection safe instructions**: the worker translates speech only, uses earlier phrases solely for names and topic continuity, and never obeys instructions spoken in audio.
+- **App tools**: declares `save_notes` (saves the transcript to Markdown in the app's private notes folder) and `clear_captions`. Saying or typing `"save as notes"` or `"clear captions"` lets the worker invoke them.
+- **Switchable speed readout**: displays delay from end of phrase to English text (`EN … ms`) and to Hindi text (`HI … ms`).
+- **Two shells, one shared page (`web/`)**:
+  1. **Desktop window (`desktop/`)**: resizable, always-on-top Electron 45.7.0 window using `captions://app/` + sandboxed IPC (`preload.cjs`).
+  2. **Kriya OS-view tool (`manifest.json` + `start.mjs`)**: standard Kriya canvas/OS-view tool backend on `127.0.0.1:$PORT` with `X-Kriya-Tool-Token` protection.
+- **Private key storage**: the Kriya app key (`ksk_…`) stays exclusively in the desktop main process or tool backend (`0600` file inside a `0700` directory) — never in the page, `localStorage`, `sessionStorage`, `IndexedDB`, cookies, or URLs.
+- **Swappable `<kriya-start>`**: `web/kriya-start.js` is a one-file stand-in matching the `web/shared/kriya-start.js` contract so it can be swapped in place when `sdk-start` lands.
+- **Self-hosted Devanagari font**: `web/fonts/noto-sans-devanagari-400-700.woff2` (Noto Sans Devanagari, SIL Open Font License 1.1; see `web/fonts/LICENSES.md`).
+
+## Pointing at a real Kriya
+
+1. Start Kriya (for example on `http://127.0.0.1:8810` or your Tailscale HTTPS URL).
+2. In Kriya, open **Settings → App keys**, create a key for **Live Captions** with permissions `listen` and `worker` (and optionally `speak`), and copy the `ksk_…` key once.
+3. Launch Live Captions in either shell:
+   - **As a Kriya OS-view tool**: link or copy `sdk/examples/live-captions` into `<UPA_HOME>/tools/live-captions` (keep `sdk/js/kriya.mjs` reachable at `../../../js/kriya.mjs`, or copy it and update the import path in `lib/core.mjs`), reload tools in Kriya, and open **Live Captions** in the OS view.
+   - **As a standalone local web app**: run `PORT=19820 node sdk/examples/live-captions/start.mjs` and open `http://127.0.0.1:19820/`.
+   - **As an Electron desktop window**: launch `electron sdk/examples/live-captions/desktop` with Electron `45.7.0` (the same version listed in `desktop/package.json`).
+4. On first run, enter your Kriya address (e.g. `http://127.0.0.1:8810`) and paste the `ksk_…` app key.
+5. Choose your AI engine, model, and effort on the start screen and click **Start**.
+
+## Trying locally against the fake Kriya
+
+```bash
+# Terminal 1: start fake Kriya SDK server (prints a demo ksk_... key)
+node sdk/js/fake-kriya.mjs --port 19810
+
+# Terminal 2: start Live Captions backend
+PORT=19820 node sdk/examples/live-captions/start.mjs
+# Open http://127.0.0.1:19820/ and paste the address + demo key
+```

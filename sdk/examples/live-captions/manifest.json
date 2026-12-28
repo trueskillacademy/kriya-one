@@ -1,0 +1,11 @@
+{
+  "slug": "live-captions",
+  "name": "Live Captions",
+  "version": "1.0.0",
+  "description": "Speak English and read live Hindi captions powered by the Kriya SDK (speech + translation worker + save_notes and clear_captions tools).",
+  "summary": "Live English-to-Hindi captions using the Kriya SDK.",
+  "app": { "start": "start.mjs" },
+  "window": { "width": 540, "height": 640 },
+  "secrets": [],
+  "workers": false
+}
