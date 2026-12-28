@@ -59,11 +59,21 @@ async function run(prompt: string, o: { toml?: string; env?: object; thread?: st
 const inWork = (n: string) => path.join(WORK, n);
 const has = (n: string) => fs.existsSync(inWork(n));
 
-test('nothing of it is on: no use of Codex is proven, and Companion can’t start on it', () => {
-  assert.deepEqual(CODEX_PROVEN, { companion: null, meeting: null, 'sdk-app': null }, 'only codex-live-test on the real program changes this');
+test('what is on: meetings and apps on the version that was tried; Companion can’t start on it', () => {
+  assert.equal(CODEX_PROVEN.companion, null, 'only codex-live-test on the real program changes this');
   assert.equal(lockReady(LOCK, BIN).ok, false);
-  assert.equal(codexLock({ noTools: true, mcpServers: {} }), null, 'meetings run as they did');
+  const none = codexLock({ noTools: true, mcpServers: { files: {}, upa: {} } })!;
+  assert.deepEqual(none, { use: 'none', servers: ['files'] }, 'a meeting has none of Kriya’s tools');
+  assert.deepEqual(codexLock({ noTools: true, app: 'digest', mcpServers: { files: {}, upa: {} } }), { use: 'none', servers: ['upa'] }, 'http.ts answers an app’s token with the app’s list');
+  assert.deepEqual(codexLock({ app: 'digest', mcpServers: {} }), { use: 'none', servers: ['upa'] }, 'an app is locked, also when noTools was forgotten');
+  assert.equal(codexLock({ mcpServers: { files: {} } }), null, 'an ordinary session is not locked');
   assert.deepEqual(codexLock({ companion: true, mcpServers: { files: {}, upa: {} } }), { use: 'companion', servers: ['upa', 'files'] });
+  // Asked of the program that is about to run, not of a list.
+  assert.equal(lockReady(none, BIN).ok, process.platform === 'linux');
+  const other = path.join(tmp, 'codex-other');
+  fs.writeFileSync(other, '#!/bin/sh\necho codex-cli 0.167.0\n', { mode: 0o755 });
+  if (process.platform === 'linux') assert.match(lockReady(none, other).why!, /tested with version 0\.166\.0, and here is 0\.167\.0/);
+  assert.equal(lockReady(none, '/nonexistent/codex').ok, false);
   Object.assign(CODEX_PROVEN, { companion: { versions: ['0.166.0'], platforms: ['linux'] } });
   try {
     assert.equal(codexProven('companion', '0.166.0', 'linux').ok, true);
@@ -71,6 +81,16 @@ test('nothing of it is on: no use of Codex is proven, and Companion can’t star
   } finally {
     Object.assign(CODEX_PROVEN, { companion: null });
   }
+});
+
+test('a sub-agent: the turn is ended when one is asked for, and a command of one that was not seen is refused', async () => {
+  answer = () => [200, { ok: true }];
+  const r = await run('FAKE agent\nFAKE run touch after.txt');
+  assert.deepEqual([r.code, has('by-agent.txt'), has('after.txt')], [1, false, false]);
+  assert.match(r.p.error!, /does not allow/);
+  const u = await run('FAKE agent unseen');
+  assert.deepEqual([u.code, u.log.find((l) => l.agent)?.decision, has('by-agent.txt')], [0, 'decline', false]);
+  assert.deepEqual(asked, []);
 });
 
 test('an approved command runs, with exactly its own text checked; the answer and the usage arrive', async () => {
@@ -176,7 +196,7 @@ test('config.toml: Companion’s asks for everything, a session without tools ha
 
 test('a session without tools is watched; a file in Codex’s folder that could allow something is gone', () => {
   const l = { use: 'none' as const, servers: ['app'] };
-  for (const [i, ok] of [[{ type: 'agent_message' }, true], [{ type: 'mcp_tool_call', server: 'app' }, true], [{ type: 'mcp_tool_call', server: 'upa' }, false], [{ type: 'command_execution', status: 'in_progress' }, false], [{ type: 'command_execution', status: 'declined' }, true], [{ type: 'file_change', status: 'failed' }, true], [{ type: 'file_change', status: 'completed' }, false], [{ type: 'web_search' }, false], [{ type: 'new_thing' }, false]] as const) assert.equal(itemOk(l, i), ok, JSON.stringify(i));
+  for (const [i, ok] of [[{ type: 'agent_message' }, true], [{ type: 'mcp_tool_call', server: 'app' }, true], [{ type: 'mcp_tool_call', server: 'upa' }, false], [{ type: 'command_execution', status: 'in_progress' }, false], [{ type: 'command_execution', status: 'declined' }, true], [{ type: 'file_change', status: 'failed' }, true], [{ type: 'file_change', status: 'completed' }, false], [{ type: 'web_search' }, false], [{ type: 'collab_tool_call', status: 'in_progress' }, false], [{ type: 'new_thing' }, false]] as const) assert.equal(itemOk(l, i), ok, JSON.stringify(i));
   const p = new CodexParser((i) => itemOk(l, i));
   p.feed(JSON.stringify({ type: 'item.started', item: { id: '1', type: 'web_search', query: 'x' } }));
   assert.equal(p.breach, 'web_search');

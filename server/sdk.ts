@@ -43,7 +43,8 @@ keys.onRemoved((id) => {
 export function whyNot(e: EngineRecord): string | null {
   if (!e.available) return e.why || `${e.label} is not installed here.`;
   const safe = safeEngine(e, 'sdk-app');
-  if (!safe.ok) return safe.why ?? 'Not available for apps.';
+  // Which version is here shows only once it is signed in: say that first.
+  if (!safe.ok && !(safe.unknown && e.signedIn !== true)) return safe.why ?? 'Not available for apps.';
   if (e.signedIn !== true) return e.id === 'local' ? 'No local model is set up. Add one in Kriya’s Settings.' : `${e.label} is not signed in. Sign in in Kriya’s Settings.`;
   return e.models.length ? null : `${e.label} has no model to choose.`;
 }

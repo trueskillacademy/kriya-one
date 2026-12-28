@@ -44,10 +44,15 @@ export interface CodexConfig {
   provider?: { name: string; baseUrl: string; envKey: string; context?: number };
   /** A locked session (codexlock.ts): 'companion' asks before everything, in `folders`; 'none' has no tools but `tools`. */
   locked?: 'companion' | 'none';
+  /** With 'none': the worker of an app. Its tools come from Kriya's MCP address, by its token. */
+  app?: boolean;
   folders?: string[];
 }
 
-/** Codex's own extras that are off in every locked session. */
+/**
+ * Codex's own extras that are off in every locked session. Some models of 0.166.0 are offered sub-agents all the same: the
+ * bridge and codexlock.ts itemOk end the turn as soon as one is asked for.
+ */
 const OFF = ['multi_agent', 'apps', 'plugins', 'remote_plugin', 'tool_suggest', 'image_generation', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'goals', 'hooks', 'memories', 'skill_mcp_dependency_install', 'unified_exec_tty'];
 const OFF_NONE = ['shell_tool', 'unified_exec', 'view_image', 'sleep_tool'];
 
@@ -79,7 +84,7 @@ export function configToml(c: CodexConfig): string {
   }
   // Its tools run without asking: under workspace-write Codex (0.154 and later) otherwise refuses every MCP call with
   // "MCP tool call requires approval, but approval policy is never" (found on a real host worker, N10).
-  if (c.locked !== 'none') out.push('', '[mcp_servers.upa]', `url = ${q(c.upaUrl)}`, `bearer_token_env_var = ${q(c.tokenEnv)}`, 'default_tools_approval_mode = "approve"', 'tool_timeout_sec = 600');
+  if (c.locked !== 'none' || c.app) out.push('', '[mcp_servers.upa]', `url = ${q(c.upaUrl)}`, `bearer_token_env_var = ${q(c.tokenEnv)}`, 'default_tools_approval_mode = "approve"', 'tool_timeout_sec = 600');
   for (const [name, s] of Object.entries(c.tools ?? {})) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
     out.push('', `[mcp_servers.${name}]`);

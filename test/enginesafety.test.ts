@@ -12,7 +12,7 @@ import { tmpDir } from './harness.ts';
 const tmp = tmpDir('safety-');
 process.env.UPA_HOME = path.join(tmp, 'kriya');
 const { CODEX_PROVEN } = await import('../server/codexlock.ts');
-const { EXCEPTION, safeFor, safeEngine } = await import('../server/enginesafety.ts');
+const { safeFor, safeEngine } = await import('../server/enginesafety.ts');
 const { agyLockFor, lockSettings, agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
 const { AgyParser, mcpConfig, turnScript } = await import('../server/agyproto.ts');
 const USES = ['companion', 'meeting', 'sdk-app'] as const;
@@ -28,12 +28,22 @@ test('Claude Code and the local model everywhere; what is unknown, nowhere', () 
   for (const u of ['', 'toString', 'admin']) assert.equal(safeFor('claude', u as any).ok, false);
 });
 
-test('Codex: off for Companion and apps; meetings are the one known exception, and say what is weaker', () => {
-  assert.deepEqual(CODEX_PROVEN, { companion: null, meeting: null, 'sdk-app': null }, 'only codex-live-test on the real program changes this');
-  assert.deepEqual([EXCEPTION.harness, EXCEPTION.use], ['codex', 'meeting']);
-  assert.deepEqual(USES.map((u) => [safeFor('codex', u).ok, !!safeFor('codex', u).weaker]), [[false, false], [true, true], [false, false]]);
-  // Nobody else is let in by an exception.
-  for (const u of USES) for (const h of ['claude', 'local', 'agy', 'opencode', 'pi', 'qwen']) assert.equal(safeFor(h, u, { version: '1.6.4', ...linux }).weaker, undefined);
+test('Codex: meetings and apps only with the version and on the system it was tried on; not Companion', async () => {
+  const { codexSeen } = await import('../server/codexlock.ts');
+  assert.deepEqual(CODEX_PROVEN, { companion: null, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } }, 'only codex-live-test on the real program changes this');
+  assert.deepEqual(USES.map((u) => safeFor('codex', u, { version: '0.166.0', ...linux }).ok), [false, true, true]);
+  for (const [u, name] of [['meeting', 'meetings'], ['sdk-app', 'apps']] as const) {
+    const no = (o: object) => safeFor('codex', u, { version: '0.166.0', ...linux, ...o });
+    for (const version of ['0.166.1', '0.165.0', '1.0.0']) assert.equal(no({ version }).why, `Codex can’t be used for ${name} yet: its protection was tested with version 0.166.0, and here is ${version}.`);
+    for (const platform of ['darwin', 'win32']) assert.equal(no({ platform }).why, `Codex can’t be used for ${name} yet: its protection was not tested on this kind of computer.`);
+    assert.match(no({ version: null }).why!, /does not know yet which version/);
+    // Kriya's list says the pinned version also when Codex gave no answer: only what the program itself said counts.
+    const listed = { id: 'codex', version: '0.166.0', pinned: '0.166.0' };
+    assert.equal(safeEngine(listed, u).ok, false);
+    codexSeen('0.166.0');
+    assert.equal(safeEngine(listed, u).ok, process.platform === 'linux');
+    codexSeen(null);
+  }
 });
 
 test('Antigravity: only the line its protection was tried on, only where it was tried', () => {

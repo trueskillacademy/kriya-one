@@ -28,10 +28,10 @@ import { isAgyTokenFile } from './agyproto.ts';
 /** The agy the tries ran on. A later 1.6 counts too; another line is off until the tries passed on it. */
 export const AGY_PROVEN = { min: '1.6.4', line: '1.6', platforms: ['linux'] as NodeJS.Platform[] };
 
-export function agyProven(version: string | null | undefined, platform: NodeJS.Platform = process.platform): { ok: boolean; why?: string } {
+export function agyProven(version: string | null | undefined, platform: NodeJS.Platform = process.platform): { ok: boolean; why?: string; unknown?: boolean } {
   if (!AGY_PROVEN.platforms.includes(platform)) return { ok: false, why: 'Kriya has not tested Antigravity’s protection on this kind of computer yet.' };
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version ?? ''));
-  if (!m) return { ok: false, why: 'Kriya does not know yet which Antigravity version is here. Try again in a moment.' };
+  if (!m) return { ok: false, unknown: true, why: 'Kriya does not know yet which Antigravity version is here. Try again in a moment.' };
   const min = AGY_PROVEN.min.split('.').map(Number);
   const line = `${m[1]}.${m[2]}`;
   if (line === AGY_PROVEN.line && Number(m[3]) >= min[2]!) return { ok: true };

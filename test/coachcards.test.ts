@@ -37,6 +37,8 @@ const { config } = await import('../server/config.ts');
 const coach = await import('../server/coach.ts');
 const packs = await import('../server/coachpacks.ts');
 const lay = await import('../server/coachlayouts.ts');
+// Codex runs meetings only where that was tried (codexlock.ts); these tests are about what comes after.
+(await import('../server/codexlock.ts')).CODEX_PROVEN.meeting!.platforms = [process.platform];
 const { COACH_VERBS: coachVerbs } = await import('../server/coachverbs.ts');
 const { verbsFor } = await import('../server/verbs.ts');
 const { gateVerb } = await import('../server/guard.ts');
@@ -65,7 +67,7 @@ coach.setEngineFactory((spec: any) => {
 const rec = (id: string, label: string, over = {}) => ({ id, label, cli: null, version: '1', path: null, available: true, why: null, signedIn: true, account: null, note: null, supported: true, models: [], efforts: ['low', 'medium', 'high'], features: {}, checkedAt: '', ...over });
 const ENGINES = [
   rec('claude', 'Claude Code', { models: [{ id: '', label: 'Opus (default)' }, { id: 'claude-sonnet-x', label: 'Sonnet' }] }),
-  rec('codex', 'Codex', { models: [{ id: 'gpt-x', label: 'GPT X' }] }),
+  rec('codex', 'Codex', { version: '0.166.0', models: [{ id: 'gpt-x', label: 'GPT X' }] }),
   rec('agy', 'Antigravity', { signedIn: false, models: [{ id: 'gem', label: 'Gem' }] }),
   rec('opencode', 'OpenCode', { models: [{ id: 'm', label: 'M' }] }),
 ];

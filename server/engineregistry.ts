@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
 import * as autoCompact from './autocompact.ts';
+import { codexSeen } from './codexlock.ts';
 import { config, paths } from './config.ts';
 import { claudeModels } from './claudemodels.ts';
 import * as engines from './enginelogin.ts';
@@ -463,6 +464,7 @@ async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
     // NAT-CDX2: `codex login status` asked as a session runs Codex (its guard, CODEX_HOME, the file store): signed in
     // means a session can use it, and its "Logged in using …" is the account (no model turn).
     const [st, v] = await Promise.all([engines.codexStatus(fresh), version(config.codexBin)]);
+    codexSeen(v);
     const cache = codexCache(config.codexAuthDir);
     const list = [...models, ...cache.models.filter((m) => !models.some((x) => x.id === m)).map((m) => ({ id: m, label: m }))];
     return { ...base, version: v ?? (engines.VERSION.codex || null), pinned: engines.VERSION.codex || null, ...(st.note ? { note: st.note } : {}), signedIn: st.signedIn, account: st.account, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };

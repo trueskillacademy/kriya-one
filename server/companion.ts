@@ -493,7 +493,7 @@ async function run(x: Item) {
     }
   } else {
     if (r.sent) f.notes = [];
-    failed(x, limit ? 'The plan’s limit is reached. Say carry on when it is free again.' : plainError(r));
+    failed(x, limit ? (limits.busyOnly(r.text || r.error || '') ? 'The AI is busy right now. Say carry on in a few minutes.' : 'The plan’s limit is reached. Say carry on when it is free again.') : plainError(r));
   }
   steps = steps.map((t) => (t.state === 'running' ? { ...t, state: r.ok ? 'done' : 'failed' } : t));
   if (!f.waiting.some((i) => !i.held)) setStatus('idle');

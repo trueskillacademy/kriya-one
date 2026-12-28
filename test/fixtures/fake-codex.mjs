@@ -65,6 +65,7 @@ if (argv[0] === 'sandbox') {
   }
   process.exit(argv.at(-1) === 'true' ? 0 : 2);
 }
+if (argv[0] === '--version') console.log(`codex-cli ${process.env.FAKE_CODEX_VERSION || '0.166.0'}`), process.exit(0);
 if (argv[0] === 'app-server') {
   await (await import('./fake-codex-server.mjs')).serve(codexHome);
   process.exit(0);
@@ -111,7 +112,9 @@ out({ type: 'thread.started', thread_id: thread });
 out({ type: 'turn.started' });
 let n = 0;
 let said = 'Done for now.';
-for (const line of prompt.split('\n')) {
+// The text of an app (sdkworker.ts) comes as one JSON string.
+const app = /Message from the app: ("(?:[^"\\]|\\.)*")$/.exec(prompt)?.[1];
+for (const line of (app ? JSON.parse(app) : prompt).split('\n')) {
   const m = line.match(/^FAKE (\w+)\s*(.*)$/);
   if (!m) continue;
   const [, verb, rest] = m;
@@ -121,6 +124,16 @@ for (const line of prompt.split('\n')) {
     out({ type: 'error', message: "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again in 1 minute." });
     out({ type: 'turn.failed', error: { message: "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again in 1 minute." } });
     process.exit(1);
+  } else if (verb === 'busy') {
+    out({ type: 'turn.failed', error: { message: 'exceeded retry limit, last status: 429 Too Many Requests' } });
+    process.exit(1);
+  } else if (verb === 'item') {
+    // Something Codex did by itself: FAKE item <type> <status> [server]
+    const [type, status, server] = rest.split(' ');
+    out({ type: 'item.completed', item: { id: `item_${n++}`, type, status, ...(server ? { server, tool: 'x' } : {}) } });
+    await sleep(3000);
+  } else if (verb === 'config') {
+    said = toml;
   } else if (verb === 'auth') {
     console.error('ERROR: unexpected status 401 Unauthorized: Your authentication token has expired. Please try signing in again.');
     out({ type: 'turn.failed', error: { message: 'unexpected status 401 Unauthorized' } });

@@ -3,9 +3,8 @@ import path from 'node:path';
 import { agyVersionOf } from './agylock.ts';
 import { APP_ROOT, paths } from './config.ts';
 
-// Codex in a locked session (enginesafety.ts says for which uses; docs/HARNESSES.md). Built against the source of the
-// pinned Codex and a stand-in for its protocol; NOT tried on the real program yet: CODEX_PROVEN is empty until
-// codex-live-test/ passed there, and until then none of this runs outside the tests.
+// Codex in a locked session (enginesafety.ts says for which uses; docs/HARNESSES.md). CODEX_PROVEN says what
+// test/live/codex-live-test showed on the real program; what is not in there runs nowhere outside the tests.
 //
 //   companion  `codex app-server` behind bin/kriya-codex-bridge.mjs. Codex calls a folder "untrusted" when every command
 //              and every file change there must be approved; the bridge answers, after Kriya's own check. No answer means
@@ -25,13 +24,19 @@ export interface CodexTried {
   platforms: NodeJS.Platform[];
 }
 /** Filled in, use by use, from codex-live-test's result. It also switches the protection on. */
-export const CODEX_PROVEN: Record<'companion' | 'meeting' | 'sdk-app', CodexTried | null> = { companion: null, meeting: null, 'sdk-app': null };
+export const CODEX_PROVEN: Record<'companion' | 'meeting' | 'sdk-app', CodexTried | null> = { companion: null, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } };
 
-export function codexProven(use: keyof typeof CODEX_PROVEN, version: string | null | undefined, platform: NodeJS.Platform = process.platform): { ok: boolean; why?: string } {
+let seen: string | null = null;
+/** The version the installed program itself named (engineregistry.ts asks it); null: not asked yet, or no answer. */
+export const codexSeen = (v: string | null) => void (seen = v);
+export const codexKnownVersion = () => seen;
+
+export function codexProven(use: keyof typeof CODEX_PROVEN, version: string | null | undefined, platform: NodeJS.Platform = process.platform): { ok: boolean; why?: string; unknown?: boolean } {
   const p = CODEX_PROVEN[use];
   if (!p) return { ok: false, why: 'its protection still has to be tested' };
   if (!p.platforms.includes(platform)) return { ok: false, why: 'its protection was not tested on this kind of computer' };
-  if (!version || !p.versions.includes(version)) return { ok: false, why: `its protection was tested with version ${p.versions.at(-1)}, not with ${version || 'the one here'}` };
+  if (!version) return { ok: false, unknown: true, why: 'Kriya does not know yet which version is here. Try again in a moment' };
+  if (!p.versions.includes(version)) return { ok: false, why: `its protection was tested with version ${p.versions.at(-1)}, and here is ${version}` };
   return { ok: true };
 }
 
@@ -40,9 +45,11 @@ export const _test: { force: boolean; bridge: string } = { force: false, bridge:
 
 /**
  * The lock of a session, or null (it runs as every other Codex). Companion never gets null: without the proof its turn is
- * refused. A session without tools is locked once its use was proven; today's meetings run as they always did.
+ * refused. A session without tools is locked once its use was proven. An app's worker (spec.app) has only `upa`, whatever
+ * else its spec names: at Kriya's MCP address its token gets the app's own tools and nothing else (http.ts, sdkworker.ts).
  */
-export function codexLock(spec: { companion?: boolean; noTools?: boolean; mcpServers: Record<string, unknown> }): CodexLock | null {
+export function codexLock(spec: { companion?: boolean; noTools?: boolean; app?: string; mcpServers: Record<string, unknown> }): CodexLock | null {
+  if (spec.app !== undefined) return { use: 'none', servers: ['upa'] };
   const servers = Object.keys(spec.mcpServers).filter((n) => /^[A-Za-z0-9_-]+$/.test(n) && n !== 'upa');
   if (spec.companion) return { use: 'companion', servers: ['upa', ...servers] };
   if (spec.noTools && (_test.force || CODEX_PROVEN.meeting || CODEX_PROVEN['sdk-app'])) return { use: 'none', servers };

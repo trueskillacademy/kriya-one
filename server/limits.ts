@@ -45,6 +45,9 @@ export function limitHit(text: string, now = Date.now(), tz = DEFAULT_TZ): { res
   return { resetsAt: Math.floor((now - (now % 60_000) + (target - wallNow)) / 1000) };
 }
 
+/** A short "too many requests" and not a used-up plan (Codex: "exceeded retry limit, last status: 429 Too Many Requests"). */
+export const busyOnly = (text: string) => /\b429\b|too many requests/i.test(text) && !/hit your|reached your|quota|try again in|\|\d{10}\b/i.test(text);
+
 /** Until when (epoch s) new worker turns wait, from the plan limits; null when they may start. */
 export function holdUntil(rl: RateLimits | null, now = Date.now(), pct = HOLD_PCT): number | null {
   const nowS = Math.floor(now / 1000);

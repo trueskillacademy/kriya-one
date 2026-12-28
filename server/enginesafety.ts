@@ -1,5 +1,5 @@
 import { agyProven } from './agylock.ts';
-import { CODEX_PROVEN, codexProven } from './codexlock.ts';
+import { codexKnownVersion, codexProven } from './codexlock.ts';
 import { agyKnownVersion } from './enginelogin.ts';
 import { harnessInfo } from './harness.ts';
 
@@ -17,15 +17,9 @@ export interface Safety {
   ok: boolean;
   /** Not ok: why, for the user. */
   why?: string;
-  /** Ok, but by a known exception and not by proof: what is weaker. */
-  weaker?: string;
+  /** Not ok only because the installed version is not known (yet). */
+  unknown?: boolean;
 }
-
-/**
- * The one exception, decided by the owner's side: Codex ran meetings before this list existed (read-only sandbox, no web
- * search, but it can still read files). It stays there, and only there, until codex-live-test says more.
- */
-export const EXCEPTION = { harness: 'codex', use: 'meeting' as EngineUse, weaker: 'Codex can still read files during a meeting.' };
 
 const USE: Record<EngineUse, string> = { companion: 'Companion', meeting: 'meetings', 'sdk-app': 'apps' };
 
@@ -38,11 +32,9 @@ export function safeFor(harness: string, use: EngineUse, o: { version?: string |
   const info = harnessInfo(harness);
   const label = info === harnessInfo('claude') ? harness : info.label;
   if (harness === 'codex') {
-    const p = codexProven(use, o.version, o.platform);
+    const p = codexProven(use, o.version === undefined ? codexKnownVersion() : o.version, o.platform);
     if (p.ok) return { ok: true };
-    // Once meetings are proven the exception is over: another version of Codex is then off.
-    if (use === EXCEPTION.use && !CODEX_PROVEN[use]) return { ok: true, weaker: EXCEPTION.weaker };
-    return { ok: false, why: `${label} can’t be used for ${USE[use]} yet: ${p.why}.` };
+    return { ok: false, ...(p.unknown ? { unknown: true } : {}), why: `${label} can’t be used for ${USE[use]} yet: ${p.why}.` };
   }
   return { ok: false, why: `${label} can’t be used for ${USE[use]}: Kriya can’t check what it does before it does it.` };
 }

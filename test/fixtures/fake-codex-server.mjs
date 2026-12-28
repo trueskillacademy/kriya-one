@@ -75,6 +75,13 @@ export async function serve(home) {
         const [server, tool] = rest.split(' ');
         item('started', { id, type: 'mcpToolCall', server, tool, arguments: {}, status: 'inProgress' });
         item('completed', { id, type: 'mcpToolCall', server, tool, arguments: {}, status: 'completed', result: { content: [] } });
+      } else if (verb === 'agent') {
+        // A sub-agent: its own thread, which asks for a command of its own.
+        if (rest !== 'unseen') item('started', { id, type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'inProgress', senderThreadId: thread, receiverThreadIds: [] });
+        const command = '/bin/bash -lc \'touch by-agent.txt\'';
+        const a = await ask('item/commandExecution/requestApproval', { kind: 'command', threadId: crypto.randomUUID(), turnId: crypto.randomUUID(), itemId: `${id}-a`, startedAtMs: Date.now(), command, cwd });
+        log({ decision: a.decision, agent: true });
+        if (a.decision === 'accept') spawnSync('/bin/bash', ['-lc', 'touch by-agent.txt'], { cwd });
       } else if (verb === 'odd') {
         const a = await ask(rest, { ...at, itemId: id });
         log({ odd: rest, answer: a });

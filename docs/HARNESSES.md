@@ -77,7 +77,8 @@ the start screens show. An engine is on only where its protection was tried on t
 | Claude Code, local model | on | on | on | Companion: a PreToolUse hook puts every command to `companion_command_check`; the others: `--tools ""` | as before (`companion*.test.ts`, `coach*.test.ts`) |
 | Antigravity 1.6.4 and later 1.6, Linux | on | on | on | `server/agylock.ts`: never `--dangerously-skip-permissions`; agy refuses by itself, and Kriya's hook approves one call at a time; its "auto" mode is pinned off; an agent file with only the tools allowed; every event watched | real tries: `test/live/agy-live.sh`; an app's worker also on a stand-in: `test/sdkagy.test.ts` |
 | Antigravity elsewhere (macOS, Windows, other versions) | off | off | off | | not tried there |
-| Codex | off | on, an exception: it can still read files | off | built, not switched on: `server/codexlock.ts`, `bin/kriya-codex-bridge.mjs` | only against a stand-in; `test/live/codex-live-test/` is for the real one |
+| Codex 0.166.0, Linux | off | on | on | `server/codexlock.ts`: `codex exec` with its shell, pictures, web search and extras switched off, a read-only sandbox, only the servers named; every event watched, anything else ends the turn (also a sub-agent, which some models are offered although `multi_agent` is off). An app's worker has Kriya's MCP address alone, where its token gets the app's tools | real tries: `test/live/codex-live-test/`; an app's worker through the whole server only on a stand-in: `test/sdkcodex.test.ts` |
+| Codex elsewhere (macOS, Windows, other versions) | off | off | off | | not tried there |
 | OpenCode, Pi, Qwen | off | off | off | | |
 
 What no engine is protected from, Claude Code included: Kriya reads the text of a command, not what a script file or a

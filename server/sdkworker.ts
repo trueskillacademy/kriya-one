@@ -391,7 +391,7 @@ export class AppWorker {
       if (!text && r.text.trim()) return this.tell({ type: 'worker.failed', id: m.id, message: 'The model only thought about it and gave no answer. Send it again, or choose another model.' });
       return this.tell({ type: 'worker.done', id: m.id, text: this.hide(text) });
     }
-    this.tell({ type: 'worker.failed', id: m.id, message: limit ? 'The AI plan’s limit is reached. Try again when it is free, or choose another model.' : failure(r) });
+    this.tell({ type: 'worker.failed', id: m.id, message: limit ? (limits.busyOnly(r.text || r.error || '') ? 'The AI is busy right now. Try again in a few minutes, or choose another model.' : 'The AI plan’s limit is reached. Try again when it is free, or choose another model.') : failure(r) });
   }
 
   /** Stop: at once, and this conversation is over. */
