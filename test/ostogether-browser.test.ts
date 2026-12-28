@@ -22,6 +22,7 @@ for (const small of [false, true]) {
     const setting = (on: boolean) => p.evaluate((v) => localStorage.setItem('upa.sendSendsRec', v), on ? '1' : '0');
     /** It records and does not end by itself: the room got louder. */
     const record = async () => {
+      if ((await mic()).voice === 'rec') await quiet(), await p.keyboard.press('Escape');
       await x.until(async () => (await mic()).phase === 'listening' && (await mic()).voice === 'idle', 'listening', 12_000);
       await p.evaluate(() => { const w = window as any; w.__noise(0.012 * 2.6); return w.__say([[0, 0.4], [0.8, 0]]); });
       await x.until(async () => (await mic()).voice === 'rec', 'it records');
@@ -96,7 +97,8 @@ for (const small of [false, true]) {
         assert.ok(drop && strip && box && line, `${what}: all there`);
         const over = (a: typeof box, b: typeof box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
         assert.ok(!over(drop, strip) && !over(line, strip) && !over(strip, box) && !over(line, box), `${what}: ${JSON.stringify({ drop, strip, box, line })}`);
-        assert.ok(await $('.k-word').evaluate((w) => w.scrollWidth <= w.clientWidth), `${what}: how it ends is read whole`);
+        const wide = await $('.k-word').evaluate((w) => [w.scrollWidth, w.clientWidth, w.textContent]);
+        assert.ok(wide[0]! <= wide[1]!, `${what}: how it ends is read whole: ${wide}`);
         for (const id of ['hw-asks']) assert.ok(await p.locator(`.ws-item[data-worker-id="${id}"]`).evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), `${what}: a worker can be pressed`);
         await x.narrow(p);
       };

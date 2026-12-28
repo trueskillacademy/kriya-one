@@ -11,6 +11,32 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.10 (2026-12-28)
+
+> In the OS view, Send and Mute finish what you are saying, the row of workers is back, a page Kriya shows comes to the front, and the phone's screen stays on. Kriya Host updates say the real reason when they stop.
+
+### Voice
+
+- **Send and Mute finish what you are saying (in the OS view)**: press Send while Kriya records and it goes at once, together with what you typed. Mute sends what you said, then turns the microphone off.
+- **Throw a recording away (in the OS view)** with the small ✕ beside "Recording", or Esc.
+- **The phone's screen stays on while you use the OS view**: change it in Settings → Voice → Keep screen awake.
+- **Files go along with what you say (in the OS view)**: on a computer, files in the message box are now sent with your spoken message too.
+
+### Workers & engines
+
+- **The row of workers is back (in the OS view)**: above the message box on a phone, and when Kriya's window is at a side. Press one to open it; on a phone, hold it for details.
+
+### Browser & devices
+
+- **A page Kriya shows comes to the front (in the OS view)**: the Whiteboard opens with it. It waits while you type or talk. Background jobs only show a note.
+- **Two quick taps go home (in the OS view)**: on a phone, tap twice on a bar or an empty place to go to the home screen. Your apps stay open.
+- **Settings opens faster** when Antigravity is installed but slow to answer.
+
+### Install
+
+- **Kriya Host updates pick the right one**: an update always updates the Kriya Host that is connected, also when a computer has several. If it stops, Settings → Devices → Machines shows the real reason.
+- **Joining can't replace another Kriya's connection by mistake**: Kriya Host stops and tells you how to do it on purpose.
+
 ## 0.5.9 (2026-12-27)
 
 > Try the OS view, Kriya as a desktop (Experimental). The Meeting Coach shows cards you decide, Kriya designs 3D parts, a tiny voice is built in, Update now works on Linux, and Companion is here as a Beta. On Linux with 0.5.8, run the installer command once more to get this version.

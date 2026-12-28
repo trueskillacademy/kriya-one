@@ -59,6 +59,14 @@ function redraw(el, key, make) {
   return true;
 }
 
+/** What was pressed goes away with the press: a second quick tap there is not one on what comes in its place (also an app's page). */
+function cover(e) {
+  if (!e.detail) return; // the keyboard
+  const el = h('div', { 'aria-hidden': 'true', style: `position: fixed; left: ${e.clientX - 24}px; top: ${e.clientY - 24}px; width: 48px; height: 48px; z-index: 2147483647; touch-action: manipulation;` });
+  document.body.append(el);
+  setTimeout(() => el.remove(), 450);
+}
+
 // ================= the parts both views have =================
 
 /** desk, talk: as talkFor(desk). phone: the tab. Returns { el, draw }. */
@@ -220,7 +228,7 @@ function parts(desk, talk, phone = false) {
     text(crewEl.lastChild, String(talk.feed.workers.filter((w) => ['working', 'starting', 'waiting'].includes(w.status)).length));
   }
   /** The small ✕ beside the state while it records: the recording is thrown away. */
-  const dropButton = () => h('button', { type: 'button', class: 'k-ib k-drop', hidden: true, 'aria-label': 'Discard the recording', title: DISCARD.esc ? 'Discard the recording (Esc)' : 'Discard the recording', onclick: (e) => trusted(e) && talk.cancel() }, icon('x'));
+  const dropButton = () => h('button', { type: 'button', class: 'k-ib k-drop', hidden: true, 'aria-label': 'Discard the recording', title: DISCARD.esc ? 'Discard the recording (Esc)' : 'Discard the recording', onclick: (e) => trusted(e) && (cover(e), talk.cancel()) }, icon('x'));
   // ---- one thin line: the state in words, and what Kriya looks at
   function stateLine() {
     const title = h('b');

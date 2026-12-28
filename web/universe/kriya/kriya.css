@@ -88,7 +88,7 @@
 /* The ✕ while it records: small in the thin line; what a finger hits is 44 px. */
 .kw :is(.k-talk, .k-bub-state) .k-drop { position: relative; width: 24px; height: 24px; border-radius: 8px; color: var(--ts-text); background: var(--k-well); } .kw :is(.k-talk, .k-bub-state) .k-drop:hover { background: var(--k-well2); } .kw .k-drop svg { width: 14px; height: 14px; } .kw-strip .k-drop svg { width: 18px; height: 18px; }
 /* While it records, the line is for how it ends. */
-.kw[data-voice="recording"] .k-talk :is(.k-look, .k-recal span) { display: none; } .kw[data-voice="recording"] .k-talk .k-word { flex: 1; }
+.kw[data-voice="recording"] .k-talk :is(.k-look, .k-crew, .k-recal span) { display: none; } .kw[data-voice="recording"] .k-talk .k-word { flex: 1; }
 .kw[data-form="phone"] .k-talk .k-drop { width: 44px; height: 24px; } .kw[data-form="phone"] .k-talk .k-drop::after { content: ''; position: absolute; inset: 0 0 -20px; }
 .k-bub-state { display: flex; align-items: center; gap: 8px; }
 .k-ib { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none; } .k-ib:hover { background: var(--k-well2); }

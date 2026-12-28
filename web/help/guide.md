@@ -121,7 +121,7 @@ the reply is spoken (even with the speaker button off) and the last exchange sho
 
 On a phone the screen doesn't sleep while you are talking to the assistant: while a take is recorded or sent, while
 the assistant works on what you said, while a reply is spoken, and for a minute after you last touched the panel (5
-minutes in voice-only mode). In the background, or with the screen turned off yourself, it sleeps as usual.
+minutes in voice-only mode). The OS view does the same, also while you use an app in it. In the background, or with the screen turned off yourself, it sleeps as usual.
 Settings menu (sliders) → **Voice settings…** → **Keep screen awake**: **Off**, **In use** (the default) or **Always**
 (as long as the panel is open and in front). It needs a browser with the Screen Wake Lock (Chrome, Edge and Samsung
 Internet on Android, Safari 16.4 and later on iPhone, Firefox 126 and later) and HTTPS; elsewhere it does nothing and
@@ -798,6 +798,10 @@ older one. It is safe to leave on:
 - A machine that goes offline during its update (asleep, no network, switched off) shows **Waiting for** and its name.
   Once it is back, the row says whether the update finished or the previous version was kept. The other machines wait
   for it; **Update the others now** lets them go on.
+- If an update stops, the machine shows the reason. "Settings name another address" means that this computer's Kriya Host now
+  belongs to another Kriya: nothing was changed, and you join the computer again with **Add machine**.
+- Joining a computer never replaces its connection to another Kriya by itself: it stops and says how to do it on purpose
+  (`KRIYA_HOST_HOME_EXPLICIT=1`).
 - **Update by hand**: a Windows computer, and a Kriya Host too old to update itself, show the command to run there
   (Windows: **Update now** also runs it). Turned off, nothing updates by itself; **Update now** still works.
 
@@ -892,6 +896,7 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   size. The four corners fill the desktop, the line puts the window away, and its icon in the dock brings it back. **Show
   desktop** in the dock puts all windows away; press it again to bring them back. Press the app's icon in the title bar for
   a menu you can also use with the keyboard. On a phone, an app always has the whole screen.
+- **Home on a phone:** tap twice, quickly, on a bar or an empty place to go to the home screen. Your apps stay open.
 - **Open apps follow Kriya:** ask Kriya to add, change or show something in an app: you see it at once, without opening the app
   again. While you are typing in it, it waits until you are done. This works in every window and on every device you are
   signed in on.
@@ -905,6 +910,9 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   When hands-free starts, Kriya measures the noise for 1–2 seconds: stay quiet while it says "Calibrating background
   noise…". If the room gets louder or quieter, press **Re-calibrate**. A recording that cannot be sent stays in the chat
   with **Resend**.
+- **While it records:** **Send** ends the recording and sends it at once, together with what you typed. **Mute** sends what you
+  said, then turns the microphone off. The small **✕** beside "Recording", or Esc, throws it away.
+- **Kriya keeps recording after you stop?** The room got louder. Press **Send**, then **Re-calibrate**.
 - **Kriya's window** stands left or right, floats, or is a small icon. It knows the app in front and what you selected there.
   **Undo** takes back the whole last request. When Kriya changed something in another app, **Show me** takes you there.
 - **Questions:** you can say yes to sending something. Deleting and paying need a click.
@@ -920,7 +928,11 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   of important files.
 - **Whiteboard:** what Kriya made, one tab each, as in Classic, with the older versions. **Point** (Point & say) lets you click on a page
   and say what to change; **Review** collects several such notes. Apps that have a window of their own are not shown here.
+- **When Kriya shows you a page**, the Whiteboard comes to the front with it. While you type or talk it waits until you have
+  finished. Automations and background jobs only show a note: press **Open** to see the page.
 - **AI Workforce:** every worker on the left. Click one to see its task and its last steps. **Stop** asks first.
+- **The row of workers** stands above the message box on a phone, and when Kriya's window is at the left or right. Press a worker
+  to open it; point at it, or hold it on a phone, for its details. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it

@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 0.5.10 (2026-12-28)
+
+In the OS view, Send and Mute finish what you are saying, the row of workers is back, a page Kriya shows comes to the front,
+and the phone's screen stays on. Kriya Host updates always update the right Kriya Host and say the real reason when they stop.
+
+### OS view (Experimental)
+
+- **Send and Mute finish what you are saying** (OSVOICE1): press **Send** while hands-free records, and it goes at once,
+  together with what you typed and the files in the box, as one message. **Mute** sends what you said, then turns the
+  microphone off. With nothing said, nothing is sent.
+- **Throw a recording away** with the small **✕** beside "Recording", or Esc.
+- **The row of workers is back** (OSSTRIP1): above the message box on a phone, and when Kriya's window is at the left or right.
+  Press a worker to open it. On a phone, hold it for its details.
+- **A page Kriya shows comes to the front** (OSCANVAS1), with the Whiteboard. While you type or talk it waits until you have
+  finished. Automations and background jobs only show a note to press.
+- **Two quick taps go to the home screen** (OSHOME1) on a phone: on a bar or an empty place. Your apps stay open.
+- **The phone's screen stays on while you use the OS view** (OSWAKE1), with the setting Classic has: Settings → Voice →
+  **Keep screen awake**. It needs https.
+- Fixed: on a computer, files in the message box go along with what you say, and **Resend** shows in Kriya's window.
+- Fixed: a very short, quiet word could leave a recording open (in Classic and Companion too).
+
+### Kriya Host
+
+- **An update always updates the Kriya Host that is connected** (HOST-UPD2), also when a computer has several.
+- **The real reason:** when an update stops, Settings → Devices → Machines shows what the installer said, not "cut off".
+- If a computer's Kriya Host settings name another Kriya, the update stops, changes nothing and asks you to join the computer
+  again.
+- **Joining can't replace another Kriya's connection by mistake.** To do it on purpose, add `KRIYA_HOST_HOME_EXPLICIT=1`. You
+  also need it to join a Kriya whose address changed, when its join command names a folder (`KRIYA_HOST_HOME`).
+
+### Settings
+
+- Settings no longer waits for a slow Antigravity: when it is installed but not signed in, the first look after a start could
+  take ten seconds. Now it waits 2.5 at most; until Antigravity answers, Sign-ins says **Not checked yet**.
+
 ## 0.5.9 (2026-12-27)
 
 The Meeting Coach shows cards you decide, Kriya designs physical parts in 3D on the canvas, a tiny built-in voice works
