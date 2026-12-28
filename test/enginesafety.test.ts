@@ -12,7 +12,7 @@ import { tmpDir } from './harness.ts';
 const tmp = tmpDir('safety-');
 process.env.UPA_HOME = path.join(tmp, 'kriya');
 const { CODEX_PROVEN, EXCEPTION, safeFor, safeEngine } = await import('../server/enginesafety.ts');
-const { agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
+const { lockSettings, agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
 const { AgyParser, mcpConfig, turnScript } = await import('../server/agyproto.ts');
 const USES = ['companion', 'meeting', 'sdk-app'] as const;
 const linux = { platform: 'linux' as const };
@@ -86,7 +86,7 @@ const no = async (...a: Parameters<typeof hook>) => {
 test('the hook, Companion: a command only after Kriya said yes to exactly it, with nothing to read from', async () => {
   answer = { status: 200, body: { ok: true } };
   const r = await hook('companion', 'run_command', { CommandLine: 'ls; echo x', Cwd: '/some' });
-  assert.deepEqual(r, { decision: 'auto_approve', overwrite: { CommandLine: 'exec </dev/null\nls; echo x' } });
+  assert.deepEqual(r, { decision: 'auto_approve', overwrite: { CommandLine: 'exec </dev/null\nls; echo x', BypassSandbox: true } });
   assert.deepEqual(asked.at(-1), { url: '/api/agent/companion_command_check', auth: 'Bearer tok', command: 'ls; echo x', cwd: '/some' });
   answer = { status: 403, body: { error: 'Not run: ask first.' } };
   assert.equal(await no('companion', 'run_command', { CommandLine: 'rm x' }), 'Not run: ask first.');
@@ -150,8 +150,14 @@ test('a locked session’s home: the sign-in alone, and nothing a command left i
 
 test('the turn: agy’s own permission checks on, none of the user’s settings; Kriya’s verbs only where they belong', () => {
   const t = { bin: '/opt/agy', dir: '/d', cwd: '/w', realHome: '/h', conversationId: null, install: false };
-  const locked = turnScript({ ...t, agent: 'kriya-no-tools' });
-  assert.match(locked, /--agent 'kriya-no-tools'/);
+  const locked = turnScript({ ...t, agent: 'kriya-no-tools', settings: lockSettings({ use: 'none', servers: ['app'] }) });
+  assert.match(locked, /--agent 'kriya-no-tools' --settings '\{/);
+  // agy's own "auto" mode lets commands run unasked: every locked turn says which mode, whatever the default is.
+  const none = JSON.parse(lockSettings({ use: 'none', servers: ['app'] }));
+  assert.deepEqual([none.agentMode, none.toolPermission, none.permissions.allow], ['', 'request-review', undefined]);
+  assert.equal(JSON.parse(lockSettings({ use: 'none', servers: [] })).toolPermission, 'strict');
+  for (const r of ['command(*)', 'write_file(*)', 'read_file(*)', 'read_url(*)', 'execute_url(*)']) assert.ok(none.permissions.deny.includes(r), r);
+  assert.deepEqual(JSON.parse(lockSettings({ use: 'companion', servers: ['upa'] })), { agentMode: '', toolPermission: 'request-review', enableTerminalSandbox: false });
   assert.doesNotMatch(locked, /dangerously|'\/h'\/\.gemini\/\[/);
   assert.match(turnScript(t), /--dangerously-skip-permissions/, 'every other session as before');
   assert.deepEqual(JSON.parse(mcpConfig({ upaUrl: 'u', token: 't', noUpa: true, tools: { app: { command: 'x' } } })), { mcpServers: { app: { command: 'x' } } });
@@ -159,11 +165,11 @@ test('the turn: agy’s own permission checks on, none of the user’s settings;
 
 test('a turn is over when agy runs without its checks, or a tool that isn’t on the list worked', () => {
   const lock = { use: 'none' as const, servers: ['app'] };
-  const p = () => new AgyParser((t) => seenOk(lock, t));
+  const p = () => new AgyParser({ mode: 'strict', allowed: (t) => seenOk(lock, t) });
   const init = (mode: unknown) => JSON.stringify({ event: 'init', init: { permission_mode: mode } });
   const tool = (name: string, state: string, parameters: object = {}) => JSON.stringify({ event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state, tool_name: name, tool_info: { name, parameters } } });
   for (const [lines, bad] of [
-    [[init('request-review')], false], [[init('always-proceed')], true], [[init(undefined)], true],
+    [[init('strict')], false], [[init('request-review')], true], [[init('always-proceed')], true], [[init(undefined)], true],
     [[tool('run_command', 'ACTIVE'), tool('run_command', 'ERROR')], false], [[tool('run_command', 'DONE')], true], [[tool('read_file', 'DONE')], true],
     [[tool('call_mcp_tool', 'DONE', { ServerName: 'app', ToolName: 'show' })], false], [[tool('call_mcp_tool', 'DONE', { ServerName: 'upa', ToolName: 'finish' })], true],
   ] as const) {

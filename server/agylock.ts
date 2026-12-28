@@ -17,6 +17,12 @@ import { isAgyTokenFile } from './agyproto.ts';
 //     empty input.
 //   - settings that allow everything (the user's settings.json) would win over a dead hook: a locked session has its own
 //     antigravity-cli folder with nothing in it but the sign-in.
+//   - agy's own command sandbox has no network and knows only the working folder. The hook lifts it for the one command it
+//     approved, which then runs in Kriya's guard, as with Claude Code.
+//   - agy starts in its "auto" mode wherever its sandbox works, and it does inside Kriya's guard: its own model then lets
+//     "safe" commands run unasked, also with a dead hook. Its init event doesn't say so. Every locked turn therefore sets the
+//     mode itself (lockSettings): each command needs an approval; without tools of its own, deny rules; without any
+//     tool, "strict" (which would refuse an app's tools too).
 //   - each turn is watched: another permission mode, or a tool that isn't on the list, ends it.
 
 /** The agy the tries ran on. A later 1.6 counts too; another line is off until the tries passed on it. */
@@ -45,13 +51,27 @@ const TOOLS: Record<AgyUse, string[]> = { companion: ['read_file', 'write_file',
 export const seenOk = (l: AgyLock, tool: string) =>
   TOOLS[l.use].includes(tool) || ['manage_task', 'list_resources', 'read_resource'].includes(tool) || (l.servers.length > 0 && (tool === 'call_mcp_tool' || l.servers.some((s) => tool.startsWith(`mcp__${s}__`))));
 
+/** What agy's init event must say. */
+export const lockMode = (l: AgyLock) => (l.use === 'none' && !l.servers.length ? 'strict' : 'request-review');
+/** --settings of a locked turn: over whatever agy's defaults are. */
+export const lockSettings = (l: AgyLock): string =>
+  JSON.stringify({
+    agentMode: '',
+    toolPermission: lockMode(l),
+    // Off: every command then needs the approval, none is let through because it is "only" in agy's sandbox.
+    enableTerminalSandbox: false,
+    ...(l.use === 'none' ? { permissions: { deny: ['command(*)', 'write_file(*)', 'read_file(*)', 'read_url(*)', 'execute_url(*)'] } } : {}),
+  });
+
 export const HOOK = path.join(APP_ROOT, 'bin', 'kriya-agy-hook.mjs');
+/** The live tries take the hook away, to see what agy does then. */
+export const _test = { hook: HOOK };
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** hooks.json: one hook, before every tool. */
-export function hooksJson(l: AgyLock, own: string, state: string[]): string {
+export function hooksJson(l: AgyLock, own: string, state: string[], hook = _test.hook): string {
   const rules = Buffer.from(JSON.stringify({ use: l.use, servers: l.servers, own, state })).toString('base64url');
-  return JSON.stringify({ kriya: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${q(process.execPath)} ${q(HOOK)} ${rules}`, timeout: 15 }] }] } }, null, 2) + '\n';
+  return JSON.stringify({ kriya: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${q(process.execPath)} ${q(hook)} ${rules}`, timeout: 15 }] }] } }, null, 2) + '\n';
 }
 
 /** The agent file: the tools, and the session's instructions (agy reads GEMINI.md as well). */

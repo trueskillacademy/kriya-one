@@ -8,7 +8,7 @@ import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
-import { AGENT, agyProven, agyVersionOf, prepareLocked, seenOk, type AgyLock } from './agylock.ts';
+import { AGENT, agyProven, agyVersionOf, lockMode, lockSettings, prepareLocked, seenOk, type AgyLock } from './agylock.ts';
 import { lockAgyHome } from './engineconf.ts';
 import { resolveBin } from './engineinstall.ts';
 import { userSecrets } from './safeenv.ts';
@@ -278,6 +278,7 @@ export class AgySession {
           if (!p.ok) return { ok: false, sent, text: '', reason: 'error', error: p.why! };
           prepareLocked(lock, this.home, config.agyHome);
         }
+        const lockedDirs = lock?.use === 'companion' ? spec.addDirs.filter((d) => fs.existsSync(d)) : [];
         const sessionEnv: Record<string, string> = {
           // NAT-AGY2: agy's sign-in in its file store (the guard has no Keychain), as the Settings probe reads it.
           ...AGY_AUTH_ENV,
@@ -306,7 +307,8 @@ export class AgySession {
           const args = [
             '--output-format', 'stream-json',
             '--input-format', 'stream-json',
-            ...(lock ? ['--agent', AGENT[lock.use]] : ['--dangerously-skip-permissions']),
+            // The user's folders, for agy's own file tools.
+            ...(lock ? ['--agent', AGENT[lock.use], '--settings', lockSettings(lock), ...lockedDirs.flatMap((d) => ['--add-dir', d])] : ['--dangerously-skip-permissions']),
             ...(spec.model ? ['--model', spec.model] : []),
             ...(eff ? ['--effort', eff] : []),
             ...(rec.threadId ? ['--conversation', rec.threadId] : []),
@@ -328,7 +330,7 @@ export class AgySession {
             onExit: () => void syncAgyHomeBack(config.agyHome, this.home),
           });
         } else {
-          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/'), ...(lock ? { agent: AGENT[lock.use] } : {}) });
+          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/'), ...(lock ? { agent: AGENT[lock.use], settings: lockSettings(lock), addDirs: lockedDirs } : {}) });
           await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
@@ -338,7 +340,7 @@ export class AgySession {
       // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
       record.line(consoleMetaLine({ engine: 'agy', model: spec.model || '', effort: agyRunEffort(spec.model, spec.effort) }));
       const locked = this.lock(spec);
-      const parser = new AgyParser(locked ? (tool) => seenOk(locked, tool) : undefined);
+      const parser = new AgyParser(locked ? { mode: lockMode(locked), allowed: (tool) => seenOk(locked, tool) } : undefined);
       const f = await followTurn({
         dir: this.dir,
         record,

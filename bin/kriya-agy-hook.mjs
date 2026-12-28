@@ -69,8 +69,8 @@ try {
         signal: AbortSignal.timeout(5000),
       });
       const j = await r.json().catch(() => null);
-      // Its input is empty, so nothing can be typed into it later.
-      if (r.status === 200 && j?.ok === true) say({ decision: 'auto_approve', overwrite: { CommandLine: `exec </dev/null\n${command}` } });
+      // Its input is empty, so nothing can be typed into it later. Out of agy's sandbox (no network), in Kriya's guard.
+      if (r.status === 200 && j?.ok === true) say({ decision: 'auto_approve', overwrite: { CommandLine: `exec </dev/null\n${command}`, BypassSandbox: true } });
       else deny(String(j?.error || UNCHECKED));
     }
   } else deny(OFF);

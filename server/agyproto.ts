@@ -289,6 +289,8 @@ export interface AgyTurn {
   sandbox?: boolean;
   /** A locked session (agylock.ts): this agent file, agy's own permission checks on, and none of the user's agy settings. */
   agent?: string;
+  /** With `agent`: agy's settings for this turn (JSON). */
+  settings?: string;
   addDirs?: string[];
 }
 
@@ -308,7 +310,7 @@ export function turnScript(o: AgyTurn): string {
   const link = (from: string, to: string, skip: string) =>
     `for f in ${from}/.[!.]* ${from}/..?* ${from}/*; do { [ -e "$f" ] || [ -L "$f" ]; } || continue; n="\${f##*/}"; case "$n" in ${skip}) continue;; esac; { [ -e ${to}/"$n" ] || [ -L ${to}/"$n" ]; } || ln -s "$f" ${to}/"$n"; done`;
   const args = [
-    `--output-format stream-json --input-format stream-json ${o.agent ? `--agent ${sh(o.agent)}` : '--dangerously-skip-permissions'}`,
+    `--output-format stream-json --input-format stream-json ${o.agent ? `--agent ${sh(o.agent)} --settings ${sh(o.settings ?? '{}')}` : '--dangerously-skip-permissions'}`,
     o.model ? `--model ${sh(o.model)}` : '',
     agyEffortArg(o.model, o.effort) ? `--effort ${agyEffortArg(o.model, o.effort)}` : '',
     o.sandbox ? '--sandbox' : '',
@@ -431,12 +433,12 @@ export class AgyParser {
   failed = false;
   /** A locked session: what was seen that may not happen there. */
   breach: string | null = null;
-  private allowed: ((tool: string) => boolean) | undefined;
+  private lock: { mode: string; allowed: (tool: string) => boolean } | undefined;
   private deltas = new Map<number, string>();
   private toolsSeen = new Set<string>();
 
-  constructor(allowed?: (tool: string) => boolean) {
-    this.allowed = allowed;
+  constructor(lock?: { mode: string; allowed: (tool: string) => boolean }) {
+    this.lock = lock;
   }
 
   feed(line: string): CodexEvent[] {
@@ -450,7 +452,7 @@ export class AgyParser {
     const body = e?.event ? e[e.event] : null;
     if (typeof e?.conversation_id === 'string' && e.conversation_id) this.threadId = e.conversation_id;
     if (typeof body?.conversation_id === 'string' && body.conversation_id && !this.threadId) this.threadId = body.conversation_id;
-    if (this.allowed && e?.event === 'init' && body?.permission_mode !== 'request-review') this.breach ??= `permission mode ${String(body?.permission_mode)}`;
+    if (this.lock && e?.event === 'init' && body?.permission_mode !== this.lock.mode) this.breach ??= `permission mode ${String(body?.permission_mode)}`;
     switch (e?.event) {
       case 'step_update': {
         const s = body ?? {};
@@ -474,7 +476,7 @@ export class AgyParser {
             this.toolsSeen.add(id);
             out.push({ kind: 'tool', id, name, summary });
           }
-          if (this.allowed && s.state === 'DONE' && !info.error && !this.allowed(name)) this.breach ??= `tool ${name}`;
+          if (this.lock && s.state === 'DONE' && !info.error && !this.lock.allowed(name)) this.breach ??= `tool ${name}`;
           if (s.state === 'DONE' || s.state === 'ERROR') out.push({ kind: 'tool_result', id, name, ok: s.state === 'DONE' && !info.error, summary });
         }
         break;
