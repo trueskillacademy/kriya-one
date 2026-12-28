@@ -265,6 +265,10 @@ body.os-embedded .app-title {
   color: var(--ts-text-on-brand);
 }
 
+.btn.mic-active:hover:not(:disabled) {
+  background: var(--ts-danger); /* its text is light: the pale hover of the other buttons would hide it */
+}
+
 .btn.link-btn {
   border-color: transparent;
   background: transparent;

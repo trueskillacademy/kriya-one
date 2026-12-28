@@ -79,6 +79,16 @@ test('the key is pasted: a wrong one is refused in plain words, the right one op
 
 test('phrases from the microphone: in order, each with its Hindi', { skip, timeout: 60_000 }, async () => {
   await p.click('#btn-mic');
+  await p.waitForFunction(() => document.querySelector('#btn-mic')!.textContent === 'Stop mic');
+  await p.waitForTimeout(400);
+  // The pointer is still on it: its text must stay readable (it was white on almost white).
+  const contrast = await p.evaluate(() => {
+    const c = getComputedStyle(document.querySelector('#btn-mic')!);
+    const lum = (x: string) => x.match(/[\d.]+/g)!.slice(0, 3).map((v) => +v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const [a, b] = [lum(c.color), lum(c.backgroundColor)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+  assert.ok(contrast >= 4.5, `Stop mic: contrast ${contrast.toFixed(1)}`);
   await p.waitForFunction(() => document.querySelectorAll('.caption-card[data-status=done]').length >= 3, null, { timeout: 40_000 });
   await p.click('#btn-mic');
   await p.waitForFunction(() => [...document.querySelectorAll('.caption-card')].every((c) => (c as HTMLElement).dataset.status === 'done'));

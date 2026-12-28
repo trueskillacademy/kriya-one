@@ -84,3 +84,11 @@ test('removing the key takes its session, with its conversation, away', async ()
   assert.ok(!fs.existsSync(dir));
   a.c.close();
 });
+
+test('an engine that is not installed is said to be not installed, before anything about its protection', async () => {
+  const sdk = await import('../server/sdk.ts');
+  const e = (o: object) => ({ id: 'agy', label: 'Antigravity', available: true, signedIn: true, version: null, pinned: null, models: [{ id: 'm', label: 'M' }], efforts: [], ...o }) as any;
+  assert.match(sdk.whyNot(e({ available: false, why: 'Antigravity is not installed here.' }))!, /not installed/);
+  assert.match(sdk.whyNot(e({ version: '1.7.0' }))!, /not tested/);
+  assert.match(sdk.whyNot(e({ id: 'codex', label: 'Codex' }))!, /can’t be used for apps/);
+});
