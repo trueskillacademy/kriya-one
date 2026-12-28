@@ -31,6 +31,8 @@ const fake = (kind: string) => (req: any) => new Promise<any>((ok, no) => {
 (voiceHost as any).tts = fake('tts');
 (voiceHost as any).transcribe = fake('asr');
 (voiceHost as any).nativeBlock = () => null;
+let installed = true; // the engine, on whatever computer this runs
+(voiceHost as any).getBackend('onnx').isInstalled = () => installed;
 beforeEach(() => {
   calls.length = 0;
   hold = false;
@@ -222,6 +224,11 @@ test('nothing to load, or it fails: nobody notices', async () => {
   await tick();
   assert.equal(calls.length, 0, 'only Kriya’s own engine: a speech server is not sent anything');
   config.nativeVoice = native();
+  installed = false;
+  speech.warm();
+  await tick();
+  assert.equal(calls.length, 0, 'the engine is not installed yet: connecting does not get it');
+  installed = true;
   const was = (voiceHost as any).transcribe;
   (voiceHost as any).transcribe = async () => (calls.push({} as any), Promise.reject(new Error('no model')));
   speech.warm();
