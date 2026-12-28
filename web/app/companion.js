@@ -3,6 +3,7 @@
 // what a panel hidden by the launchpad already is (web/onscreen.js): no hands-free, no take, no talk key, nothing read
 // aloud, the microphone let go of. So only one window of Kriya ever listens.
 import { setShown } from '/ui/onscreen.js';
+import { onAppMic } from '/ui/app/appmic.js';
 import { S } from '/ui/app/state.js';
 
 const desk = window.kriyaDesktop?.companion ?? null;
@@ -27,6 +28,7 @@ export function quietFor(who, open) {
   if (!now) for (const f of wakers) f();
 }
 const opened = (on) => quietFor('companion', on);
+onAppMic((name) => quietFor('app', !!name)); // an installed app has the microphone (appmic.js)
 
 /** After every load of the panel's state, and when the setting changes: the shell shows or hides its tray entry. */
 export async function companionSetting(want = S.config?.companion === true) {

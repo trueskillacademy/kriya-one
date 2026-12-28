@@ -2,6 +2,7 @@
 // Owns the Kriya SDK client and private app key; never exposes the key to the UI page.
 
 import { Kriya } from './kriya.mjs'; // a copy of sdk/js/kriya.mjs: a tool of Kriya sees only its own folder
+import { readCaptions, writeCaptions } from './captions.mjs';
 import { clearConfig, publicConfig, readConfig, writeConfig } from './config.mjs';
 import { TOOL_SPECS, WORKER_INSTRUCTIONS } from './instructions.mjs';
 import { listSavedNotes, saveTranscriptNotes } from './notes.mjs';
@@ -23,6 +24,7 @@ const RUN = Math.random().toString(36).slice(2, 8); // the ids of this run: a la
 export function createCaptionsCore({
   configFile,
   notesDir,
+  captionsFile = null, // what was said and shown, kept over a restart
   suggestedUrl = '',
   fetch: customFetch,
   WebSocket: customWs,
@@ -35,16 +37,26 @@ export function createCaptionsCore({
   let appInfo = null;
   let permissions = [];
   let lastError = '';
-  let nextSeq = 0;
+  const kept = readCaptions(captionsFile);
+  let nextSeq = kept.at(-1)?.seq ?? 0;
   let draining = false;
   let current = null; // the entry the worker is on
   let listening = 0;
   const listenLine = [];
-  const entries = []; // what is shown and saved
+  const entries = kept.map((e) => ({ ...e, id: `p_${RUN}_k${e.seq}`, error: e.error ?? null })); // what is shown and saved
   const queue = []; // not translated yet, commands too
   const listeners = new Set();
 
+  let saving = null;
+  function save() {
+    clearTimeout(saving);
+    saving = null;
+    writeCaptions(captionsFile, entries.map(snapshotEntry));
+  }
+  const KEPT = new Set(['entry.upsert', 'entry.removed', 'captions.cleared']);
+
   function emit(event) {
+    if (captionsFile && KEPT.has(event.type)) saving ??= setTimeout(save, 250);
     for (const fn of [...listeners]) {
       try {
         fn(event);
@@ -211,6 +223,8 @@ export function createCaptionsCore({
   function resetConfig() {
     clearConfig(configFile);
     config = null;
+    entries.length = 0; // Forget: what was said goes too
+    if (captionsFile) save();
     attachClient(null);
     broadcastState();
     return { ok: true, config: publicConfig(null) };
@@ -386,6 +400,7 @@ export function createCaptionsCore({
   }
 
   function dispose() {
+    if (saving) save();
     if (client) {
       client.close();
       client = null;

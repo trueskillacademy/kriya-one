@@ -55,6 +55,15 @@ function rmsOf(samples) {
   return Math.sqrt(sum / Math.max(1, samples.length));
 }
 
+/** What the person can do, when the microphone does not start. Kriya's own refusals say it already. */
+export function micMessage(err) {
+  if (err?.kriya) return err.message;
+  if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'The microphone is blocked. Allow it for this page in your browser, or for this app in your computer’s privacy settings. Then press Start mic again.';
+  if (err?.name === 'NotFoundError') return 'No microphone was found. Connect one, then press Start mic again.';
+  if (err?.name === 'NotReadableError') return 'The microphone did not start. Another program may be using it. Close that program, then press Start mic again.';
+  return err?.message || 'The microphone did not start. Press Start mic to try again.';
+}
+
 export function createPhraseRecorder({
   threshold = 0.015,
   pauseMs = 600,
@@ -64,6 +73,7 @@ export function createPhraseRecorder({
   onPhrase = () => {},
   onLevel = () => {},
   onError = () => {},
+  onEnded = () => {}, // the microphone went off by itself: its words for the person, or ''
 } = {}) {
   let stream = null;
   let ctx = null;
@@ -99,15 +109,20 @@ export function createPhraseRecorder({
   async function start() {
     if (running) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('Microphone access is not available in this browser.');
+      throw new Error('This page can’t use a microphone. Open it over https, or in Kriya.');
     }
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-    } catch {
+    } catch (err) {
+      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(err?.name)) throw err; // asked once is enough
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
+
+    stream.getAudioTracks()[0]?.addEventListener('ended', (ev) => {
+      if (running) void stop().then(() => onEnded(ev.message ?? 'The microphone went off. Check that it is connected, then press Start mic again.'));
+    });
 
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     ctx = new AC();

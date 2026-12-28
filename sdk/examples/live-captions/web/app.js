@@ -5,7 +5,7 @@
 // Security invariant: the app key is NEVER stored in JS variables after submission, NEVER written to
 // localStorage / sessionStorage / IndexedDB / cookies / URLs, and NEVER returned by the backend.
 
-import { createPhraseRecorder } from './audio.js';
+import { createPhraseRecorder, micMessage } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -196,15 +196,16 @@ function applyTiming(on) {
   syncUpaState();
 }
 
+// Only what is new is told: Kriya sends every change back to all pages of the app, and an answer to that would never end.
+let told = '';
+let hearing = false;
 function syncUpaState() {
-  if (globalThis.UPA?.setState) {
-    globalThis.UPA.setState({
-      view: state.view,
-      showTiming: state.showTiming,
-      theme: state.theme,
-      captionCount: state.entries.length,
-    }).catch?.(() => {});
-  }
+  if (!globalThis.UPA?.setState || hearing) return;
+  const now = { view: state.view, showTiming: state.showTiming, theme: state.theme, captionCount: state.entries.length };
+  const text = JSON.stringify(now);
+  if (text === told) return;
+  told = text;
+  Promise.resolve(globalThis.UPA.setState(now)).catch(() => {});
 }
 
 // ---- Status & notifications ----
@@ -459,7 +460,12 @@ const recorder = createPhraseRecorder({
   onError(err) {
     state.micOn = false;
     updateMicButton();
-    showAppError(err?.message || 'Microphone could not start.');
+    showAppError(micMessage(err));
+  },
+  onEnded(words) {
+    state.micOn = false;
+    updateMicButton();
+    showAppError(words);
   },
 });
 
@@ -486,7 +492,7 @@ async function toggleMic() {
   } catch (err) {
     state.micOn = false;
     updateMicButton();
-    showAppError(err?.message || 'Microphone permission was denied.');
+    showAppError(micMessage(err));
   }
 }
 
@@ -664,8 +670,10 @@ if (globalThis.UPA) {
   });
   globalThis.UPA.onState?.((s) => {
     if (!s || typeof s !== 'object') return;
+    hearing = true;
     if (typeof s.showTiming === 'boolean') applyTiming(s.showTiming);
     if (typeof s.theme === 'string') applyTheme(s.theme);
+    hearing = false;
   });
 }
 
@@ -690,6 +698,8 @@ async function boot() {
     } else {
       showView('start');
     }
+    // In Kriya’s desktop app the first yes to the microphone loads this page once more: it goes on listening by itself.
+    globalThis.UPA?.onMic?.(() => state.view === 'captions' && !state.micOn && void toggleMic());
   } catch (err) {
     showView('setup');
     el.setupError.textContent = err?.message || 'Could not reach the Live Captions backend.';

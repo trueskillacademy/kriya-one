@@ -1159,6 +1159,10 @@ checks it and `sudo sh …/kriya-native.sh sandbox-disable` undoes it. More: the
   *No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts*: sign in there (Advanced: AI engines &
   models → **Signed-in engines**). On Linux, chats wait while the safety sandbox
   can't start: see [Linux: allow the safety sandbox](#linux-allow-the-safety-sandbox).
+- **An app you installed wants the microphone** (Kriya's desktop app): Kriya asks once for each app. Press **Allow**, and the app
+  loads once more and starts to listen. A sign at the top says which app is listening; **Stop** ends it. It also ends for a
+  meeting, dictation or Companion, when the screen locks, and when the app is no longer on the screen. Then start it again in the
+  app. To take it back: Settings → **Sign-ins** → **Connected apps** → **Microphone** → **Take back**. In a browser, the browser asks.
 - **The microphone doesn't work**: the browser needs HTTPS or this computer itself, and microphone permission. Check
   Settings → **Voice** and press **Try it** (Advanced: Voice → **Test**).
 - **A voice message was not sent**: Settings menu (sliders) → **Failed recordings…** to resend it.

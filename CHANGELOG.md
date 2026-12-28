@@ -13,6 +13,16 @@
 - **In a browser** the words and files in the message box, and the open apps, are there again after a switch.
 - The tick **OS view (Experimental)** in Settings → Devices → Machines and the question at the end of setup are gone.
 
+### Apps
+
+- **An app you installed can use the microphone in the desktop app** (MIC-APP1), for example Live Captions. Kriya asks you once
+  for each app: **Allow** or **Not now**. While it listens, a sign at the top names the app and has **Stop**. Only sound: never the
+  camera, the screen or your location. Take it back in Settings → **Sign-ins** → **Connected apps** → **Microphone**.
+- **Kriya and an app never listen at the same time.** The app's microphone also goes off for a meeting, dictation or Companion, when
+  the screen locks, when the computer sleeps, and when the app is no longer on the screen.
+- **Live Captions** says what to do when the microphone does not start, and keeps its captions after a restart. On Kriya's canvas it
+  no longer sends the same news over and over.
+
 ## 0.5.10 (2026-12-28)
 
 Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is

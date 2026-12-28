@@ -48,7 +48,7 @@ app.whenReady().then(() => {
   const notesDir = path.join(dataDir, 'notes');
   const boundsFile = path.join(dataDir, 'window.json');
 
-  core = createCaptionsCore({ configFile, notesDir });
+  core = createCaptionsCore({ configFile, notesDir, captionsFile: path.join(dataDir, 'captions.json') });
 
   // Serve the shared web/ page over captions://app/ with zero open network ports and strict CSP.
   protocol.handle('captions', (request) => {

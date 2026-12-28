@@ -13,6 +13,8 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
   2. **Kriya OS-view tool (`manifest.json` + `start.mjs`)**: standard Kriya canvas/OS-view tool backend on `127.0.0.1:$PORT` with `X-Kriya-Tool-Token` protection.
 - **Private key storage**: the Kriya app key (`ksk_…`) stays exclusively in the desktop main process or tool backend (`0600` file inside a `0700` directory) — never in the page, `localStorage`, `sessionStorage`, `IndexedDB`, cookies, or URLs.
 - **The start screen of every Kriya app**: `web/kriya-start.js` is a copy of `web/shared/kriya-start.js`, which Companion and the Meeting Coach use too (a test keeps the two files the same). Your own app can copy it as well.
+- **The microphone inside Kriya**: in Kriya's desktop app, Kriya asks once whether Live Captions may listen. After **Allow** the page loads once more and starts by itself (`UPA.onMic`). When the microphone goes off, the page says why and what to do.
+- **Captions stay**: the newest 500 finished captions are kept in the app's private folder (`captions.json`, `0600`) and are there after a restart. **Clear** and **Forget** remove them.
 - **Self-hosted Devanagari font**: `web/fonts/noto-sans-devanagari-400-700.woff2` (Noto Sans Devanagari, SIL Open Font License 1.1; see `web/fonts/LICENSES.md`).
 
 ## Pointing at a real Kriya

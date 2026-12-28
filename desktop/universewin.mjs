@@ -12,6 +12,8 @@
 //     goes down, never when it is let go, so there is no holding here. The OS view's own page has the key itself (hold works
 //     there), so the shortcut is given back while that page has the keyboard;
 //   - sleep and lock: the page is told at once;
+//   - an installed app that may use the microphone (web/app/appmic.js) gets it from the page it is open in: both pages are
+//     told when no app in them may listen, and why (appHeld);
 //   - only /universe is shown there: a page that goes elsewhere (signed out, an error, a link into Classic) is the first page's;
 //   - another Kriya chosen: the page may save and say goodbye (LIMITS.leaveMs), then it goes.
 // Which view Kriya opens in is kept by the server (server/osdesk.ts); the pages set it. The visible name comes from the
@@ -45,7 +47,7 @@ const pathOf = (url) => {
 /**
  * The controller. d: { main() → the window or null, make() → WebContentsView, platform, shortcuts (globalShortcut),
  * power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onCover(on): the first page is covered, or not;
- * changed(): for the menu, later(f, ms), log }.
+ * onAppHeld(page, why): 'first' | 'os', and why no app in it may listen now, or null; changed(): for the menu, later(f, ms), log }.
  */
 export function createUniverse(d) {
   const log = d.log ?? (() => {});
@@ -78,11 +80,28 @@ export function createUniverse(d) {
 
   // ---------------------------------------------------------------- who listens
 
+  /** Why no installed app in that page may have the microphone now, or null. */
+  function appHeld(os) {
+    if (away.size) return [...away][0];
+    if (holder()) return holder();
+    if (lent) return 'companion';
+    if (!os && talking) return 'talk';
+    return up === os && onScreen() ? null : 'hidden';
+  }
+  const appWas = { first: undefined, os: undefined };
+  function tellApps() {
+    for (const p of ['first', 'os']) {
+      const why = appHeld(p === 'os');
+      if (why !== appWas[p]) d.onAppHeld?.(p, (appWas[p] = why));
+    }
+  }
+
   function setQuiet(on) {
     if (on !== quiet) d.onCover?.((quiet = on));
   }
   /** Whoever stops listening is told first. */
   function sync() {
+    tellApps();
     const now = up && !lent && onScreen();
     if (up) setQuiet(true);
     if (now !== shown) {
@@ -105,6 +124,7 @@ export function createUniverse(d) {
     if (!shown) {
       setQuiet(true); // the first page lets go of the microphone first
       talking = true;
+      tellApps();
     }
     tell({ type: 'talk', hidden: !shown });
   }
@@ -117,7 +137,18 @@ export function createUniverse(d) {
     if (on === away.has(why)) return;
     if (on) away.add(why);
     else away.delete(why);
+    tellApps();
     tell({ type: 'away', why: [...away][0] ?? null });
+  }
+  // From the first window on, for as long as there is one: an app can listen in either page.
+  let watched = false;
+  function watchAway(on) {
+    if (on === watched) return;
+    watched = on;
+    for (const [e, f] of Object.entries(power)) d.power[on ? 'on' : 'off'](e, f);
+    if (d.platform !== 'linux') return;
+    if (on) stopLock = d.watchLock?.((x) => setAway('locked', x)) ?? null;
+    else stopLock?.(), (stopLock = null);
   }
   const power = { 'lock-screen': () => setAway('locked', true), 'unlock-screen': () => setAway('locked', false), suspend: () => setAway('sleep', true), resume: () => setAway('sleep', false) };
 
@@ -182,12 +213,13 @@ export function createUniverse(d) {
   }
   /** The page that is seen has the keyboard, also when the window gets it back. */
   const front = () => (up ? live() : there())?.webContents.focus();
-  const onWin = { focus: () => (sync(), front()), blur: sync, show: cameBack, restore: cameBack, hide: wentAway, minimize: wentAway, 'enter-full-screen': fullChanged, 'leave-full-screen': fullChanged, closed: () => drop() };
+  const onWin = { focus: () => (sync(), front()), blur: sync, show: cameBack, restore: cameBack, hide: wentAway, minimize: wentAway, 'enter-full-screen': fullChanged, 'leave-full-screen': fullChanged, closed: () => (drop(), watchAway(false)) };
   function attach(w) {
     if (win === w) return;
     win = w;
     for (const [e, f] of Object.entries(onWin)) w.on(e, f);
     w.contentView.on('bounds-changed', fit);
+    watchAway(true);
     w.webContents.on('focus', () => up && live()?.webContents.focus()); // the covered page never has the keyboard
     // The first page has gone somewhere: an address that is not Kriya's plain one is not the OS view, so not full screen.
     // The plain one says itself which it is (the switch below, or `settled`).
@@ -247,8 +279,6 @@ export function createUniverse(d) {
       if (pathOf(to) === '/universe') back();
       else elsewhere(to);
     });
-    for (const [e, f] of Object.entries(power)) d.power.on(e, f);
-    if (d.platform === 'linux') stopLock = d.watchLock?.((on) => setAway('locked', on)) ?? null;
     c.loadURL(url).catch(() => {}); // did-fail-load has said it
     log(`universe: ${url}`);
   }
@@ -275,11 +305,7 @@ export function createUniverse(d) {
     if (ending === w) ending = null;
     if (page === w) {
       page = null;
-      away.clear();
       micFree.splice(0).forEach((f) => f());
-      for (const [e, f] of Object.entries(power)) d.power.off(e, f);
-      stopLock?.();
-      stopLock = null;
       talking = false;
       cover(false);
       sync();
@@ -332,6 +358,8 @@ export function createUniverse(d) {
     get shown() {
       return shown;
     },
+    /** What onAppHeld said last to the page of this webContents. */
+    appHeld: (sender) => appHeld(!!live() && sender === page.webContents),
     tell,
     /** The window came to the front by the person's wish. */
     front: () => (stay(), applyFull(), front()),
@@ -349,6 +377,7 @@ export function createUniverse(d) {
       const before = holder();
       if (on) holds.add(who);
       else holds.delete(who);
+      tellApps();
       if (!live() || before === holder()) return Promise.resolve();
       tell({ type: 'hold', who: holder() });
       if (before || !holder()) return Promise.resolve();
@@ -396,6 +425,7 @@ export function installUniverse(e, o) {
     changed: o.menuChanged,
     log: o.log,
     onCover: (on) => first('kriya:universe-open', on),
+    onAppHeld: (page, why) => (page === 'first' ? first('kriya:app-mic', why) : ctl.page?.webContents.send('kriya:app-mic', why)),
   });
   const { info } = ctl.calls;
   Object.assign(ctl.calls, {
@@ -420,6 +450,7 @@ export function installUniverse(e, o) {
     return { open: ctl.up };
   });
   e.ipcMain.handle('kriya:universe-call', (ev, what) => (ev.senderFrame === ev.sender.mainFrame ? ctl.call(ev.sender, ev.senderFrame?.url, String(what)) : undefined));
+  e.ipcMain.handle('kriya:app-mic', (ev) => (o.allowed(ev) && (mine(ev) || ev.sender === ctl.page?.webContents) ? ctl.appHeld(ev.sender) : 'hidden'));
   e.ipcMain.on('kriya:universe-role', (ev) => (ev.returnValue = !!ctl.page && ev.sender === ctl.page.webContents));
   /** The menu's "Switch to …": at once; the page that was there keeps the choice. */
   const swap = () => {

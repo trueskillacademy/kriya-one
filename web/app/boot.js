@@ -21,6 +21,7 @@ import { isSpeaking, stopSpeaking, voice } from '/ui/voice.js';
 import { voiceWarnChip } from '/ui/voicechip.js';
 import { onUnheard } from '/ui/voicefocus.js';
 import { api, ORIGIN } from '/ui/app/api.js';
+import { appMicChanged } from '/ui/app/appmic.js';
 import { pendingMap } from '/ui/app/approvals.js';
 import { takeCanvas } from '/ui/app/canvasnews.js';
 import { dataChanged, focusItem, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
@@ -154,6 +155,9 @@ function connect() {
         applyApproval(S.approvals, e.approval);
         invalidate('canvas', 'master');
         void refreshPublishApps();
+        break;
+      case 'settings':
+        void appMicChanged();
         break;
       case 'app.data':
         dataChanged(e);

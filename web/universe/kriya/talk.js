@@ -7,6 +7,7 @@ import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
+import { onAppMic } from '/ui/app/appmic.js';
 import { gist } from '/ui/app/dom.js';
 import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, setLastSpoken, speak, stopSpeaking, voice } from '/ui/voice.js';
 import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
@@ -51,7 +52,7 @@ function createTalk(desk) {
   // microphone already (as Classic's hands-free does), see the end of this function.
   const L = {
     step: 'session', way: ['hands', 'hold', 'press'].find((w) => w === (desk.osPrefs?.get().talk ?? saved.way)) ?? 'hold', muted: false,
-    mic: 'off', micLabel: '', hold: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
+    mic: 'off', micLabel: '', hold: null, app: null, other: false, otherSays: 'Kriya listens in another window.', away: null, closing: false, take: false,
     heard: '', live: '', draft: '', gotIt: false, // draft: the words of the sentence so far, until it is a message
     note: '', measured: false, sending: 0, // measured: the room was, just now
     speaking: false, aloud: saved.aloud !== false, phone: !!desk.phone,
@@ -362,6 +363,13 @@ function createTalk(desk) {
     void shell.call('talk-done');
   }
   painters.add(() => outside && !L.take && !L.gotIt && setTimeout(() => outside && !L.take && !L.gotIt && outsideDone(), 0));
+  // An installed app has the microphone (web/app/appmic.js): this doesn't listen, or both would take the same words.
+  onAppMic((name) => {
+    L.app = name;
+    if (name) ways.cancel();
+    ear.set('app', !!name);
+    paint();
+  });
   shell?.onEvent((m) => {
     if (m.type === 'talk') m.hidden ? talkOutside() : toggle();
     if (m.type === 'hold') {

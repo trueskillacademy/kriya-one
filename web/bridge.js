@@ -6,6 +6,7 @@
 //                                                  have (a lost connection is back): load it again and draw it in place
 //   UPA.send('Make the logo bigger', { data, image })   a message to the assistant from this page
 //   UPA.decide('approve' | 'changes', comment)     ask the user to decide the item's pending approval (the panel confirms)
+//   UPA.onMic(() => start())                       in Kriya's desktop app: the microphone was just allowed, begin by yourself
 //   UPA.fileUrl('/abs/path.png')                   a URL the browser can load for a local file
 //   UPA.url('/files?path=…')                       a root-relative URL of this server, as this page may load it
 //   UPA.panelUrl('/dl/…')                          an absolute URL on the control panel's own origin (stable file links)
@@ -209,6 +210,58 @@
     try {
       Object.defineProperty(window, 'sessionStorage', { value: storage(() => ({})), configurable: true });
     } catch {}
+  }
+
+  // ---- the microphone, for an app in Kriya's desktop app (web/app/appmic.js names such a frame) ----
+  // There only Kriya's own page has it: this page asks Kriya, Kriya asks the person, and the sound comes over a channel that
+  // no other page has. The app calls navigator.mediaDevices.getUserMedia({ audio }) as everywhere. The first yes loads the
+  // page once more; UPA.onMic(f) is how it goes on by itself then. A refusal, and the track's "ended" event, carry words for
+  // the person in `message`.
+  const micListeners = [];
+  let micNow = false;
+  const viaKriya = embedded && window.name === 'kriya-mic';
+  if (viaKriya) {
+    if (!navigator.mediaDevices) Object.defineProperty(navigator, 'mediaDevices', { value: new EventTarget(), configurable: true });
+    const md = navigator.mediaDevices;
+    const native = md.getUserMedia?.bind(md);
+    const refused = (text) => Object.assign(new DOMException(text, 'NotAllowedError'), { kriya: true });
+    const sound = async (m, line) => {
+      const ctx = new AudioContext({ sampleRate: m.rate, latencyHint: 'interactive' });
+      await ctx.audioWorklet.addModule(withToken('/ui/app/micplay.js'));
+      const node = new AudioWorkletNode(ctx, 'kriya-mic-play', { numberOfInputs: 0, outputChannelCount: [1] });
+      node.port.postMessage({ from: m.sound }, [m.sound]);
+      const out = new MediaStreamAudioDestinationNode(ctx, { channelCount: 1 });
+      node.connect(out);
+      const track = out.stream.getAudioTracks()[0];
+      const halt = track.stop.bind(track);
+      const over = () => (halt(), ctx.state !== 'closed' && void ctx.close().catch(() => {}));
+      track.stop = () => (over(), line.postMessage({ stop: true }));
+      line.onmessage = (e) => {
+        if (typeof e.data?.end !== 'string' || track.readyState === 'ended') return;
+        over();
+        track.dispatchEvent(Object.assign(new Event('ended'), { message: e.data.end }));
+      };
+      await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+      return out.stream;
+    };
+    md.getUserMedia = (want) => {
+      if (!want?.audio || want.video) return native ? native(want) : Promise.reject(new TypeError('audio is all there is'));
+      return new Promise((ok, no) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = (e) => {
+          if (!e.data?.ok) return no(refused(String(e.data?.no ?? 'The microphone is off.')));
+          sound(e.data, port1).then(ok, (err) => (port1.postMessage({ stop: true }), no(err)));
+        };
+        const a = want.audio === true ? {} : want.audio;
+        const flags = Object.fromEntries(['echoCancellation', 'noiseSuppression', 'autoGainControl'].filter((k) => typeof a[k] === 'boolean').map((k) => [k, a[k]]));
+        window.parent.postMessage({ upa: 'mic', token, audio: flags }, '*', [port2]);
+      });
+    };
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || e.data?.upa !== 'mic-start') return;
+      micNow = true;
+      for (const f of micListeners.splice(0)) f(), (micNow = false);
+    });
   }
 
   // Input in the page counts as activity for the panel (it takes the focus back after a while without any).
@@ -717,6 +770,11 @@
     },
     onData(f) {
       dataListeners.push(f);
+    },
+    /** f() once the person has just allowed the microphone and this page was loaded again for it: start what they asked for. */
+    onMic(f) {
+      if (micNow) (micNow = false), f();
+      else micListeners.push(f);
     },
     /** For canvas_check (server/livecheck.ts): what this page listens to, what it says it shows, and a change to try it with. */
     get live() {

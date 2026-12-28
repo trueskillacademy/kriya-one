@@ -13,6 +13,7 @@ import { api } from '/ui/app/api.js';
 import { tapDecide } from '/ui/app/approvals.js';
 import { place } from '/ui/app/canvasplace.js';
 import { h, toast } from '/ui/app/dom.js';
+import { micFrame } from '/ui/app/appmic.js';
 import { FRAME_ALLOW, viewable } from '/ui/app/framed.js';
 import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, reviewOn, S, workersTitle } from '/ui/app/state.js';
@@ -213,6 +214,9 @@ function emptyCanvas() {
   );
 }
 
+/** An installed app's page may ask for the microphone (appmic.js); a canvas page never. */
+const micOf = (el, item, url) => item?.kind === 'tool' && micFrame(el, { slug: item.tool, name: () => S.tools?.find((t) => t.slug === item.tool)?.name ?? item.title, url: () => url });
+
 function renderItem(item) {
   const review = reviewOn();
   // Review mode shows the newest version, so a new one the assistant publishes swaps in by itself.
@@ -232,6 +236,7 @@ function renderItem(item) {
     frame = place.frames.get(item.id); // it stayed loaded behind the others
   } else if (!frame || frame.itemId !== item.id || frame.url !== key || !$body.contains(frame.el)) {
     const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW, ...(item.kind === 'tool' && item.tool === 'vscode' ? { 'data-kriya-keys': 'capture' } : {}) });
+    micOf(el, item, url);
     loadFrame(el, url);
     el.addEventListener('load', () => greet(el));
     place.watchFrame(el);
@@ -396,6 +401,7 @@ window.addEventListener('message', (e) => {
   const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW });
   f.next = el;
   Object.assign(el.style, { position: 'absolute', visibility: 'hidden', left: `${f.el.offsetLeft}px`, top: `${f.el.offsetTop}px`, width: `${f.el.offsetWidth}px`, height: `${f.el.offsetHeight}px` });
+  micOf(el, S.canvas.items.find((i) => i.id === f.itemId), f.url);
   loadFrame(el, f.url);
   void putBack(el, e.data.keep).then(() => {
     f.next = null;

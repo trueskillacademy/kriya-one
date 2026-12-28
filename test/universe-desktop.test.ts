@@ -49,7 +49,7 @@ function rig({ platform = 'linux' } = {}) {
     },
     main: () => win, platform, power, closeCompanion: () => s.log.push('companion closed'),
     shortcuts: { register: (k: string, f: () => void) => ((s.keys[k] = f), true), unregister: (k: string) => delete s.keys[k] },
-    onCover: (on: boolean) => s.log.push(`quiet:${on}`), later: (f: () => void) => s.timers.push(f), watchLock: (f: any) => ((s.lock = f), () => (s.lock = null)),
+    onAppHeld: (p: string, why: string | null) => ((s.held ??= {})[p] = why), onCover: (on: boolean) => s.log.push(`quiet:${on}`), later: (f: () => void) => s.timers.push(f), watchLock: (f: any) => ((s.lock = f), () => (s.lock = null)),
   });
   const call = (name: string, from = 'http://127.0.0.1:19700/universe', sender = s.made.at(-1).webContents) => ctl.call(sender, from, name);
   return { s, ctl, win, power, call, size: () => bounds };
@@ -155,7 +155,7 @@ describe('The OS view in Kriya’s one window', () => {
     assert.deepEqual([s.children.length, ctl.up, win.full, s.log.includes('quiet:false')], [0, false, false, true]);
   });
   test('another Kriya: the page may save first, not seen any more; it goes in the end anyway', () => {
-    const { s, ctl, call, power } = rig();
+    const { s, ctl, call, power, win } = rig();
     ctl.open(LOCAL);
     ctl.close();
     assert.equal(s.told.some((m: any) => m?.type === 'leave'), true);
@@ -166,8 +166,34 @@ describe('The OS view in Kriya’s one window', () => {
     ctl.close();
     s.timers.splice(0).forEach((f: () => void) => f());
     assert.equal(s.made[1].webContents.dead, true);
+    assert.equal(power.listenerCount('suspend'), 1, 'lock and sleep are heard for as long as there is the window: an app can listen in Classic too');
+    win.emit('closed');
     assert.equal(power.listenerCount('suspend'), 0);
     assert.equal(s.lock, null);
+  });
+  test('an installed app may listen only in the view that is seen, and not in a meeting, while dictating, locked, asleep or beside Companion', () => {
+    const { s, ctl, win, power } = rig();
+    ctl.attach(win);
+    ctl.open(LOCAL);
+    assert.deepEqual(s.held, { first: 'hidden', os: null });
+    ctl.back();
+    assert.deepEqual(s.held, { first: null, os: 'hidden' }, 'Classic: the OS view’s apps stop');
+    for (const [on, off, why] of [
+      [() => void ctl.hold('meeting', true), () => void ctl.hold('meeting', false), 'meeting'],
+      [() => void ctl.hold('dictation', true), () => void ctl.hold('dictation', false), 'dictation'],
+      [() => s.lock(true), () => s.lock(false), 'locked'],
+      [() => power.emit('suspend'), () => power.emit('resume'), 'sleep'],
+      [() => ctl.lend(true), () => ctl.lend(false), 'companion'],
+      [() => s.keys['Control+Alt+K'](), () => ctl.calls['talk-done'](), 'talk'],
+    ] as const) {
+      on();
+      assert.equal(s.held.first, why);
+      off();
+      assert.equal(s.held.first, null, `after ${why}`);
+    }
+    assert.equal(ctl.appHeld(s.made[0].webContents), 'hidden');
+    win.hide();
+    assert.deepEqual(s.held, { first: 'hidden', os: 'hidden' }, 'in the tray');
   });
   test('a meeting waits until the OS view has let go of the microphone; lock and sleep are told; Companion: it doesn’t listen', async () => {
     const { s, ctl, call, power } = rig();

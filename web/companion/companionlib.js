@@ -141,6 +141,7 @@ export function earView(l) {
   if (l.away) return { ear: 'wait', icon: 'mic-off', title: 'Microphone off', heard: l.away === 'sleep' ? 'The computer was asleep.' : 'The screen is locked.', mute: false };
   if (l.muted) return { ear: 'off', icon: 'mic-off', title: 'Muted', heard: l.working ? 'Kriya can’t hear you. The work goes on.' : 'Kriya can’t hear you.', mute: true };
   if (l.hold) return { ear: 'wait', icon: l.hold === 'meeting' ? 'users' : 'keyboard', title: 'Not listening', heard: l.hold === 'meeting' ? 'Meeting Coach is using the microphone. I listen again when the meeting ends.' : 'You are dictating. I listen again after that.', mute: true };
+  if (l.app) return { ear: 'wait', icon: 'mic-off', title: 'Not listening', heard: `${l.app} is using the microphone. I listen again when it stops.`, mute: true };
   if (l.other) return { ear: 'wait', icon: 'mic-off', title: 'Not listening', heard: l.otherSays ?? 'Companion is open in another window and listens there.', mute: true };
   if (l.mic === 'refused') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'This computer does not let Kriya use the microphone.', mute: false };
   if (l.mic === 'missing') return { ear: 'bad', icon: 'mic-off', title: 'No microphone', heard: 'I can’t find a microphone. Plug one in, then try again.', mute: false };
@@ -159,7 +160,7 @@ export const isWorking = (s) => !!s && (s.phase === 'working' || s.phase === 'as
 
 /** The microphone's trouble comes first in the lower box: { title, acts } or null. */
 export function micTrouble(l) {
-  if (l.muted || l.hold || l.other || l.away || l.closing) return null;
+  if (l.muted || l.hold || l.app || l.other || l.away || l.closing) return null;
   if (['refused', 'missing', 'failed'].includes(l.mic)) return { acts: [...(l.soundSettings ? [['sound', 'Open sound settings', 'go']] : []), ['retry', 'Try again', l.soundSettings ? '' : 'go']] };
   if (l.mic === 'silent') return { title: l.micLabel ? `Using: ${l.micLabel}` : '', acts: [['retry', 'Calibrate again', 'go'], ...(l.soundSettings ? [['sound', 'Open sound settings', '']] : [])] };
   return null;

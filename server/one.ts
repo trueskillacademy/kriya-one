@@ -36,6 +36,7 @@ import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
 import * as sdk from './sdk.ts';
+import * as appMic from './appmic.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
 import * as universeFiles from './universefiles.ts';
@@ -485,6 +486,7 @@ export function init() {
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
   sdk.init({ read: readOwn, write: writeOwn }); // Settings → Sign-ins → Connected apps: .one/sdk.json (no key in it)
+  appMic.init({ read: readOwn, write: writeOwn }); // the installed apps that may use the microphone: .one/appmic.json
   universe.init({ read: readOwn, write: writeOwn }); // The OS view: .one/universe.json
   osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the view Kriya opens in: .one/osdesk.json
   Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
@@ -2838,7 +2840,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       }
     }
     // Connected apps (sdk.ts): their keys are made and removed by the signed-in user in Settings only.
-    if (p.startsWith('/api/one/sdk/')) {
+    // So are the installed apps that may use the microphone (appmic.ts).
+    if (p.startsWith('/api/one/sdk/') || /^\/api\/one\/mic-apps(\/|$)/.test(p)) {
       const ad = await import('./agentdesktop.ts');
       const user = () => {
         try {
@@ -2848,6 +2851,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         }
       };
       if (await sdk.ownerRoute(req, res, p, user, ctx.json, ctx.readJson)) return true;
+      if (await appMic.route(req, res, p, user, ctx.json, ctx.readJson)) return true;
     }
     if (p === '/api/one/desktop-beta/check' && method === 'POST') {
       const ad = await import('./agentdesktop.ts');

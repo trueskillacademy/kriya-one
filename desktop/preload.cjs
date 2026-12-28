@@ -45,6 +45,11 @@ const universe = Object.freeze({
   onOpen: (f) => void ipcRenderer.on('kriya:universe-open', (_e, open) => f(open === true)),
   onKeep: (f) => void ipcRenderer.on('kriya:universe-keep', (_e, view) => f(String(view))),
 });
+// An installed app's microphone (web/app/appmic.js): why no app in this page may listen now ('meeting', 'hidden', …), or null.
+const appMic = Object.freeze({
+  info: () => ipcRenderer.invoke('kriya:app-mic'),
+  onHold: (f) => void ipcRenderer.on('kriya:app-mic', (_e, why) => f(typeof why === 'string' ? why : null)),
+});
 const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
 // The coach window's "Hide from screen sharing": true / false sets it, nothing asks.
 const coachHide = (on) => ipcRenderer.invoke('kriya:coach-hide', typeof on === 'boolean' ? on : null);
@@ -91,6 +96,7 @@ if (isCompanion) {
       coachHide,
       companion,
       universe,
+      appMic,
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
@@ -118,6 +124,7 @@ if (isCompanion) {
       coachHide,
       companion,
       universe,
+      appMic,
       dictation,
     }),
   );

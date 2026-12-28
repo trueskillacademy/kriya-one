@@ -196,6 +196,31 @@ describe('Live Captions core, security, ordering, and shells', () => {
     core.dispose();
   });
 
+  it('the captions, the key and the numbering are there again after a restart; Forget takes them away', async () => {
+    const at = path.join(tmpDir, 'kept');
+    const run = () => createLiveCaptionsServer({ port: 0, stateDir: at, toolToken: '', reconnect: false });
+    let srv = await run();
+    await srv.core.saveConfig({ url: fake.url, key: appKey });
+    await srv.core.startWorker({ engine: 'local', model: 'qwen-local', effort: 'low' });
+    await srv.core.submitText('Good morning.').promise;
+    await srv.core.submitText('Thank you.').promise;
+    const was = srv.core.getPublicState().entries.map((e) => [e.seq, e.english, e.hindi]);
+    await srv.close();
+    assert.equal(fs.statSync(path.join(at, 'captions.json')).mode & 0o777, 0o600);
+    srv = await run();
+    assert.deepEqual(srv.core.getPublicState().entries.map((e) => [e.seq, e.english, e.hindi]), was);
+    assert.equal(was.length, 2);
+    assert.equal(srv.core.getPublicState().config.configured, true);
+    await srv.core.startWorker({ engine: 'local', model: 'qwen-local', effort: 'low' });
+    await srv.core.submitText('Once more.').promise;
+    assert.deepEqual(srv.core.getPublicState().entries.map((e) => e.seq), [1, 2, 3]);
+    srv.core.resetConfig();
+    await srv.close();
+    srv = await run();
+    assert.deepEqual([srv.core.getPublicState().entries, srv.core.getPublicState().config.configured], [[], false]);
+    await srv.close();
+  });
+
   it('a key that can not listen and use a worker is refused when it is pasted', async () => {
     const core = createCaptionsCore({ configFile: path.join(tmpDir, 'half', 'config.json'), notesDir: tmpDir });
     await assert.rejects(core.saveConfig({ url: fake.url, key: fake.addKey({ permissions: ['listen'] }) }), /AI worker/);

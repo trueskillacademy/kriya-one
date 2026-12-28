@@ -4,6 +4,7 @@
 // on Kriya's canvas too, it is the same item (?item=), so both share its state, as two tabs of Kriya do. Opened before
 // there was one, it takes the item as soon as Kriya makes it or sets something in it (adopt), without being loaded again.
 import { api } from '../../app/api.js';
+import { appMicChanged, appMicReady, micFrame } from '../../app/appmic.js';
 import { FRAME_ALLOW } from '../../app/framed.js';
 import { greet, loadFrame, onCanvasOrigin, putBack, refocus, rescope, setCanvasConfig, tellData } from '../../canvasframe.js';
 import { watch } from './live.js';
@@ -28,6 +29,7 @@ export function mount(el, desk, opts = {}) {
   const none = (t) => root.replaceChildren(make('p', { className: 'pv-none tool-none', textContent: t }));
 
   let own = false;
+  const mic = (el) => micFrame(el, { slug, name: () => title, url: urlOf });
   const urlOf = () => {
     const q = new URLSearchParams({ ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}) }).toString();
     return `/tools/${encodeURIComponent(slug)}/app/${q && `?${q}`}`;
@@ -38,6 +40,7 @@ export function mount(el, desk, opts = {}) {
     void rescope(frame, urlOf(), id).catch((e) => console.warn('the app did not take its item', e));
   }
   function news(what, e) {
+    if (what === 'settings') void appMicChanged();
     if (!frame) return;
     const mine = (id) => live?.state.canvas.items.find((i) => i.id === id && i.kind === 'tool' && i.tool === slug)?.id;
     if (what === 'again') tellData(frame, { why: 'again' });
@@ -55,6 +58,7 @@ export function mount(el, desk, opts = {}) {
     if (e.data?.upa !== 'reload' || !e.data.keep || !frame || next || e.source !== frame.contentWindow) return;
     const was = frame;
     const el = (next = make('iframe', { className: 'tool-frame', title: was.title, allow: FRAME_ALLOW, style: 'visibility: hidden' }));
+    mic(el);
     loadFrame(el, urlOf());
     void putBack(el, e.data.keep).then(() => {
       next = null;
@@ -83,6 +87,8 @@ export function mount(el, desk, opts = {}) {
     own = t.source === 'builtin';
     // os=1: Kriya's own tools leave their name out, the window has it. A tool the person made is loaded as it is.
     frame = make('iframe', { className: 'tool-frame', title: t.name, allow: FRAME_ALLOW });
+    await appMicReady;
+    mic(frame);
     loadFrame(frame, urlOf());
     frame.addEventListener('load', () => greet(frame));
     root.replaceChildren(frame);

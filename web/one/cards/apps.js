@@ -14,7 +14,36 @@ const LABEL = Object.fromEntries(MAY.map(([id, label]) => [id, label]));
 const WORKER = { starting: ', its AI worker is starting', ready: ', its AI worker is ready', busy: ', its AI worker is working' };
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+/** The installed apps that may use the microphone in the desktop app (server/appmic.ts, web/app/appmic.js). */
+function micApps() {
+  const $m = msg();
+  const $box = h('div', { 'data-mic-list': '' });
+  const draw = (apps) => $box.replaceChildren(apps.length ? h('ul', { class: 'list' }, apps.map((a) => h('li', { 'data-mic-app': a.slug },
+    h('span', { class: 'apps-main' }, h('b', {}, a.name), h('span', { class: 'muted small' }, `Allowed since ${when(a.since)}`)),
+    h('button', { type: 'button', class: 'small-btn', 'aria-label': `Take the microphone back from ${a.name}`, onclick: (e) => busy(e.currentTarget, async () => {
+      try {
+        await api(`/api/one/mic-apps/${encodeURIComponent(a.slug)}`, undefined, 'DELETE');
+        await refresh();
+        say($m, `${a.name} can’t use the microphone any more. It asks you again when it needs it.`, 'ok');
+      } catch (err) {
+        say($m, err.message, 'err');
+      }
+    }) }, 'Take back')))) : h('p', { class: 'muted small' }, 'No app may use it.'));
+  let shown = '';
+  const refresh = async () => {
+    const { apps } = await api('/api/one/mic-apps');
+    const key = JSON.stringify(apps);
+    if (key !== shown) (shown = key), draw(apps);
+  };
+  const $el = h('section', { id: 'apps-mic', 'aria-label': 'Microphone' },
+    h('h3', {}, 'Microphone'),
+    h('p', { class: 'muted small' }, 'Apps you installed that may listen in Kriya’s desktop app. Each one asks you the first time. In a browser, the browser asks.'),
+    $box, $m);
+  return { $el, refresh };
+}
+
 export function appsCard() {
+  const mic = micApps();
   const $m = msg();
   const $list = h('div', { 'data-apps-list': '' }, h('p', { class: 'muted small' }, 'Loading…'));
   const $new = h('div', { 'data-apps-new': '' });
@@ -101,9 +130,12 @@ export function appsCard() {
         MAY.map(([, label, about], i) => h('label', {}, boxes[i], h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, about))))),
       h('div', { class: 'row' }, $make)),
     $new,
-    $m);
+    $m,
+    mic.$el);
 
   refresh(true).catch((err) => $list.replaceChildren(h('p', { class: 'msg err' }, err.message)));
-  every($card, 10_000, () => refresh());
-  return live($card, () => refresh());
+  mic.refresh().catch(() => mic.$el.remove());
+  const both = () => Promise.all([refresh(), mic.refresh()]);
+  every($card, 10_000, both);
+  return live($card, both);
 }

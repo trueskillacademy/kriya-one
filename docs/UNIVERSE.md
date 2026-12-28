@@ -167,3 +167,19 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
   anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
+
+## The microphone for an installed app (desktop app)
+
+`web/app/appmic.js` (both views), `web/bridge.js` (in the app's page), `server/appmic.ts` (who has a yes, `.one/appmic.json`).
+
+- **The shell's rule stays**: only Kriya's own page gets the microphone. Apps and canvas pages share one address, so the shell
+  could not tell which of them asks.
+- **An app calls `navigator.mediaDevices.getUserMedia({ audio: true })`** as everywhere. In the desktop app the bridge passes it on
+  to Kriya's page, which asks the person, opens the microphone and sends the sound to that one frame over a channel of its own.
+- **An app with a yes loads in a closed frame** (no `allow-same-origin`): no other page can read it, lead it elsewhere or take its
+  sound. It has no `localStorage` of the browser; the bridge keeps that on the server. The first yes loads the page once more.
+  `UPA.onMic(f)` is called after that load: start listening there.
+- **A page that comes into the frame later** does not know the frame's token and gets nothing.
+- **When it ends**, the track fires `ended` with words for the person in `message`; a refusal has them in `error.message`
+  (`error.kriya` is true). `desktop/universewin.mjs` `appHeld` says when no app may listen.
+- **In a browser** nothing of this runs: the browser asks.

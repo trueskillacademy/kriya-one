@@ -77,6 +77,23 @@ export const isolated = (url) => typeof url === 'string' && /^\/(canvas\/|tools\
 const tokenized = (url) => /^\/(canvas\/|tools\/[\w-]+\/app)/.test(url);
 
 const tokens = new WeakMap(); // frame element → its token
+const given = new WeakMap(); // frame element → every token its page may know: the one in its address, and later ones
+
+// A closed frame (web/app/appmic.js: an app that may use the microphone): on the canvas origin's address, but in an origin of
+// its own (no allow-same-origin), so no other app and no canvas page can read it or lead it elsewhere. A page that comes into
+// it later, from anywhere, is not told its token.
+const closed = new WeakMap(); // frame element → how many pages have loaded in it since loadFrame
+const count = (e) => closed.set(e.currentTarget, closed.get(e.currentTarget) + 1);
+/** From its next loadFrame on. What Kriya gives a closed frame it gives itself, so its page asks the browser for no device. */
+export function closeFrame(el) {
+  if (closed.has(el)) return;
+  closed.set(el, 0);
+  el.addEventListener('load', count, true); // before every other listener: greet, added earlier, must know already
+  el.allow = el.allow.split(';').map((x) => x.trim()).filter((x) => !/^(microphone|camera|display-capture|geolocation)\b/.test(x)).join('; ');
+}
+export const isClosed = (el) => closed.has(el);
+/** Is this the page that was put into the frame (or another of the same app)? */
+export const frameHas = (el, token) => !!given.get(el)?.has(token);
 
 // VS Code can't start on this panel's own port (an opaque origin): the server answers a page that says why
 // (server/vscode.ts needsCanvasOrigin). Which check failed is known only here, so it goes in the frame's URL (VSC3):
@@ -109,6 +126,8 @@ export function loadFrame(el, url) {
   if (!origin) reprobe();
   const t = newToken();
   tokens.set(el, t);
+  given.set(el, new Set([t]));
+  if (closed.has(el)) closed.set(el, 0);
   panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) })
     .then((r) => r.ok || Promise.reject(Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })))
     .catch((e) => {
@@ -120,14 +139,14 @@ export function loadFrame(el, url) {
       el.setAttribute('sandbox', SANDBOX);
       el.src = withWhy(url, notHereWhy(e.status));
     });
-  el.setAttribute('sandbox', origin ? SANDBOX_CANVAS : SANDBOX);
+  el.setAttribute('sandbox', origin && !closed.has(el) ? SANDBOX_CANVAS : SANDBOX);
   return (el.src = `${origin}/_c/${t}${origin ? url : withWhy(url, notHereWhy(0))}`);
 }
 
 /** The frame's page loaded: hand its bridge the token (it uses the newest for its calls). */
 export function greet(el) {
   const t = tokens.get(el);
-  if (t) el.contentWindow?.postMessage({ upa: 'canvas-token', token: t }, '*');
+  if (t && !(closed.get(el) > 1)) el.contentWindow?.postMessage({ upa: 'canvas-token', token: t }, '*');
 }
 
 /**
@@ -139,6 +158,7 @@ export async function rescope(el, url, itemId) {
   const r = await panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   tokens.set(el, t);
+  given.get(el)?.add(t);
   greet(el);
   el.contentWindow?.postMessage({ upa: 'adopt', itemId }, '*');
 }

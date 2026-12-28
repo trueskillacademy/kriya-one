@@ -421,3 +421,13 @@ dialog.k-dialog[data-size="lg"][open] { display: flex; flex-direction: column; }
   &[data-new]::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ts-accent, var(--ts-primary)); flex: none; margin-inline-start: 2px; }
 }
 @media (pointer: coarse) { .k-follow-pill { min-height: 44px; padding-inline: 16px; font-size: 13px; } }
+
+/* An installed app is listening (web/app/appmic.js): its name and Stop, in the OS view's top line or Classic's. */
+.app-mic:empty { display: none; }
+.app-mic { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 3px 0 9px; border: 1px solid var(--ts-danger); border-radius: var(--ts-radius-full, 999px); background: var(--ts-surface); color: var(--ts-text); font: 600 13px/1 var(--ts-font-sans); -webkit-app-region: no-drag; app-region: no-drag; }
+.app-mic .icon { flex: none; width: 15px; height: 15px; color: var(--ts-danger); }
+.app-mic span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.app-mic button { flex: none; min-height: 20px; padding: 0 9px; border: 0; border-radius: var(--ts-radius-full, 999px); background: var(--ts-surface-sunken); color: var(--ts-text); font: 600 12px/20px var(--ts-font-sans); cursor: pointer; }
+.app-mic button:hover { background: color-mix(in srgb, var(--ts-text) 16%, var(--ts-surface)); }
+.app-mic button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.app-mic.loose { position: fixed; z-index: 1100; top: 8px; left: 50%; max-width: calc(100vw - 24px); transform: translateX(-50%); }

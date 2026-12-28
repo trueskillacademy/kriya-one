@@ -59,7 +59,7 @@ export function voiceView(l, s, busy = false) {
   if (l.speaking) return v('speaking', 'Speaking', l.way === 'hands' ? 'I listen again after this' : '');
   if (l.muted) return v('muted', 'Muted', l.note || 'I cannot hear you');
   // The microphone's own troubles, and who else has it, in Companion's words.
-  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);
+  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.app || l.other || l.away) return v('muted', l.ear.title, l.ear.heard);
   // Classic's words (web/app/voice-ui.js). Before “Working”: it is short, and nothing is heard until it is over.
   if (l.way === 'hands' && l.mic === 'calibrating') return v('calibrating', 'Calibrating background noise…', 'Stay quiet for a moment');
   if (working(s) || l.sending) return v('thinking', s?.job?.parts?.length ? 'Working' : 'Thinking', l.note || (s?.job && s.job.title !== 'Thinking' ? stepLine(s) : ''));
@@ -77,7 +77,7 @@ export function voiceView(l, s, busy = false) {
  */
 export function measureView(l) {
   if (l.muted) return { state: 'off', title: 'Microphone off', sub: 'I measure the room’s noise when you turn it on' };
-  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.other || l.away) return { state: 'failed', title: 'I could not measure the room’s noise', sub: l.ear.heard };
+  if (['refused', 'missing', 'failed', 'silent'].includes(l.mic) || l.hold || l.app || l.other || l.away) return { state: 'failed', title: 'I could not measure the room’s noise', sub: l.ear.heard };
   if (['opening', 'calibrating'].includes(l.mic)) return { state: 'measuring', title: 'Measuring the room’s noise…', sub: l.speaking ? 'I go on when I have finished speaking' : 'Stay quiet for a moment' };
   if (l.mic !== 'listening') return { state: 'off', title: 'Microphone off', sub: '' };
   return { state: 'ready', title: 'Ready', sub: 'The room’s noise is measured. Just talk' };
