@@ -32,7 +32,10 @@ const shown = (view: string) => p.waitForSelector(`#view-${view}:not([hidden])`)
 before(async () => {
   if (!CHROME) return;
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
-  kriya = await startKriya('sdkcaptions', { KRIYA_VOICE_MOCK_ASR_MS: '150' });
+  kriya = await startKriya('sdkcaptions', { KRIYA_VOICE_MOCK_ASR_MS: '150' }, (home) => {
+    fs.cpSync(path.join(REPO, 'sdk/examples/live-captions'), path.join(home, 'tools/live-captions'), { recursive: true }); // as its README says
+    fs.cpSync(path.join(REPO, 'sdk/js/kriya.mjs'), path.join(home, 'js/kriya.mjs'));
+  });
   await kriya.models();
   ({ key, id } = await kriya.makeKey('Live Captions', ['listen', 'worker']));
   state = path.join(kriya.root, 'captions');
@@ -125,6 +128,21 @@ test('opened again: it counts down on the last choice and starts by itself', { s
   await shown('captions');
   await type('Thank you.');
   await p.waitForSelector('.caption-card[data-status=done]');
+});
+
+test('as a tool of Kriya: Kriya starts it, and it works through Kriya’s own address', { skip, timeout: 40_000 }, async () => {
+  const at = '/tools/live-captions/app/';
+  assert.match(await (await fetch(kriya.url + at, { headers: { cookie: kriya.cookie() } })).text(), /<kriya-start/);
+  const own = await kriya.makeKey('Live Captions in Kriya', ['listen', 'worker']);
+  assert.equal((await kriya.owner(`${at}api/config`, { url: kriya.url, key: own.key })).ok, true);
+  const { engines } = await kriya.owner(`${at}api/engines`);
+  const e = engines.find((x: any) => x.ready);
+  assert.equal((await kriya.owner(`${at}api/worker/start`, { engine: e.id, model: e.models[0].id, effort: 'low' })).workerState, 'ready');
+  await kriya.owner(`${at}api/text`, { text: 'Good morning.' });
+  let st: any;
+  for (let i = 0; i < 100 && st?.entries[0]?.status !== 'done'; i++, await new Promise((r) => setTimeout(r, 100))) st = await kriya.owner(`${at}api/state`);
+  assert.equal(st.entries[0].hindi, 'हिंदी: Good morning.');
+  assert.ok(!JSON.stringify(st).includes('ksk_'));
 });
 
 test('the key is removed while the microphone is on: it stops at once and says why', { skip, timeout: 30_000 }, async () => {

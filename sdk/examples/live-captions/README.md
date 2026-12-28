@@ -20,7 +20,7 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
 1. Start Kriya (for example on `http://127.0.0.1:8810` or your Tailscale HTTPS URL).
 2. In Kriya, open **Settings → Sign-ins → Connected apps**, create a key for **Live Captions** with **Listen** and **AI worker** ticked, and copy the `ksk_…` key (it is shown once).
 3. Launch Live Captions in either shell:
-   - **As a Kriya OS-view tool**: link or copy `sdk/examples/live-captions` into `<UPA_HOME>/tools/live-captions` (keep `sdk/js/kriya.mjs` reachable at `../../../js/kriya.mjs`, or copy it and update the import path in `lib/core.mjs`), reload tools in Kriya, and open **Live Captions** in the OS view.
+   - **As a Kriya OS-view tool**: copy the folder `sdk/examples/live-captions` to `<UPA_HOME>/tools/live-captions` and `sdk/js/kriya.mjs` to `<UPA_HOME>/js/kriya.mjs`, reload the tools in Kriya, and open **Live Captions** in the OS view.
    - **As a standalone local web app**: run `PORT=19820 node sdk/examples/live-captions/start.mjs` and open `http://127.0.0.1:19820/`.
    - **As an Electron desktop window**: launch `electron sdk/examples/live-captions/desktop` with Electron `45.7.0` (the same version listed in `desktop/package.json`).
 4. On first run, enter your Kriya address (e.g. `http://127.0.0.1:8810`) and paste the `ksk_…` app key.

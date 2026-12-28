@@ -10,7 +10,7 @@ import { freePort, tmpDir } from './harness.ts';
 
 export const REPO = path.join(import.meta.dirname, '..');
 
-export async function startKriya(name: string, more: NodeJS.ProcessEnv = {}) {
+export async function startKriya(name: string, more: NodeJS.ProcessEnv = {}, prepare?: (home: string) => void) {
   const root = tmpDir(`kriya-${name}-`);
   const port = await freePort(2);
   const url = `http://127.0.0.1:${port}`;
@@ -21,6 +21,7 @@ export async function startKriya(name: string, more: NodeJS.ProcessEnv = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: path.join(root, 'home'), KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: 'unguarded', KRIYA_VOICE_MOCK: '1', KRIYA_VOICE_AUTOSETUP: '0', KRIYA_DIR: path.join(root, 'Kriya'), KRIYA_HOST_HOME: path.join(root, 'host'), KRIYA_LAUNCH_AGENTS_DIR: path.join(root, 'launch'), TMUX_TMPDIR: root, UPA_HOME: path.join(root, 'agent'), UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-sdk.mjs'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), UPA_TMUX_SOCKET: socket };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[k];
   Object.assign(env, more);
+  prepare?.(env.UPA_HOME!);
   let server: ChildProcess;
   let out = '';
   let cookie = '';
