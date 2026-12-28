@@ -6,6 +6,20 @@ import { clearConfig, publicConfig, readConfig, writeConfig } from './config.mjs
 import { TOOL_SPECS, WORKER_INSTRUCTIONS } from './instructions.mjs';
 import { listSavedNotes, saveTranscriptNotes } from './notes.mjs';
 
+/** What is said or typed as a command, and nothing else around it: "Save as notes.", "please clear the captions". */
+const COMMANDS = [
+  ['save_notes', /^(please )?save (this |these |it |all )?(as |the |my |to )*notes?( please)?$/],
+  ['clear_captions', /^(please )?clear (all |the |my )*(captions?|screen)( please)?$/],
+];
+export function commandOf(text) {
+  const t = String(text ?? '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/ +/g, ' ').trim();
+  return COMMANDS.find(([, re]) => re.test(t))?.[0] ?? null;
+}
+
+/** Kriya takes four recordings of an app at a time; one place is left for a second try. */
+const LISTENING_AT_ONCE = 3;
+const RUN = Math.random().toString(36).slice(2, 8); // the ids of this run: a late answer to an earlier one is not taken for ours
+
 export function createCaptionsCore({
   configFile,
   notesDir,
@@ -15,15 +29,18 @@ export function createCaptionsCore({
 } = {}) {
   let config = readConfig(configFile);
   let client = null;
-  let connection = 'disconnected'; // disconnected | connecting | connected | reconnecting | error
+  let connection = 'disconnected'; // disconnected | connecting | connected | reconnecting | ended
   let workerState = 'off';
   let appInfo = null;
   let permissions = [];
   let lastError = '';
   let nextSeq = 0;
-  let nextTranslateSeq = 1;
   let draining = false;
-  const entries = [];
+  let current = null; // the entry the worker is on
+  let listening = 0;
+  const listenLine = [];
+  const entries = []; // what is shown and saved
+  const queue = []; // not translated yet, commands too
   const listeners = new Set();
 
   function emit(event) {
@@ -68,6 +85,29 @@ export function createCaptionsCore({
     emit({ type: 'state', state: getPublicState() });
   }
 
+  /** Carries out a command on the captions said before it. */
+  function run(name, seq, args) {
+    if (name === 'clear_captions') {
+      for (let i = entries.length - 1; i >= 0; i--) if (entries[i].seq <= seq) entries.splice(i, 1);
+      emit({ type: 'captions.cleared', upTo: Number.isFinite(seq) ? seq : nextSeq });
+      return { cleared: true };
+    }
+    const title = typeof args?.title === 'string' && args.title.trim() ? args.title.trim() : 'Live Captions';
+    const saved = saveTranscriptNotes({ notesDir, title, entries: entries.filter((e) => e.seq < seq).map(snapshotEntry) });
+    emit({ type: 'notes.saved', note: saved, savedNotes: listSavedNotes(notesDir) });
+    return { saved: true, filename: saved.filename, count: saved.count };
+  }
+
+  function show(entry) {
+    if (entries.includes(entry)) emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
+  }
+  function hide(entry) {
+    const i = entries.indexOf(entry);
+    if (i < 0) return;
+    entries.splice(i, 1);
+    emit({ type: 'entry.removed', seq: entry.seq, id: entry.id });
+  }
+
   function makeClient(cfg) {
     const c = new Kriya({
       url: cfg.url,
@@ -77,22 +117,14 @@ export function createCaptionsCore({
       WebSocket: customWs,
     });
 
-    c.registerTool(TOOL_SPECS[0], async (args) => {
-      const title = typeof args?.title === 'string' && args.title.trim() ? args.title.trim() : 'Live Captions';
-      const saved = saveTranscriptNotes({
-        notesDir,
-        title,
-        entries: entries.map(snapshotEntry),
+    // The worker found a command in what was said: that phrase is no caption.
+    for (const spec of TOOL_SPECS) {
+      c.registerTool(spec, async (args) => {
+        const by = current;
+        if (by) (by.ran = true), hide(by);
+        return run(spec.name, by?.seq ?? Infinity, args);
       });
-      emit({ type: 'notes.saved', note: saved, savedNotes: listSavedNotes(notesDir) });
-      return { saved: true, filename: saved.filename, count: saved.count };
-    });
-
-    c.registerTool(TOOL_SPECS[1], async () => {
-      entries.length = 0;
-      emit({ type: 'captions.cleared' });
-      return { cleared: true };
-    });
+    }
 
     c.on('welcome', (w) => {
       connection = 'connected';
@@ -115,9 +147,10 @@ export function createCaptionsCore({
       emit({ type: 'connection', connection, app: appInfo, permissions });
     });
 
-    c.on('close', ({ willReconnect }) => {
-      connection = willReconnect ? 'reconnecting' : 'disconnected';
-      emit({ type: 'connection', connection });
+    c.on('close', ({ willReconnect, error }) => {
+      connection = willReconnect ? 'reconnecting' : error ? 'ended' : 'disconnected';
+      if (!willReconnect) workerState = 'off';
+      emit({ type: 'connection', connection, workerState, ...(error ? { message: error.message } : {}) });
     });
 
     c.on('worker.state', (st) => {
@@ -163,6 +196,8 @@ export function createCaptionsCore({
     } finally {
       temp.close();
     }
+    const missing = [['listen', 'Listen'], ['worker', 'AI worker']].filter(([p]) => !status.permissions?.includes(p)).map(([, label]) => `“${label}”`);
+    if (missing.length) throw Object.assign(new Error(`This key does not allow ${missing.join(' and ')}. Make a new key with it in Kriya’s Settings, under Connected apps.`), { code: 'not_allowed', status: 400 });
     config = writeConfig(configFile, { url, key });
     attachClient(config);
     appInfo = status.app ?? null;
@@ -200,9 +235,16 @@ export function createCaptionsCore({
 
   async function startWorker(choice) {
     const c = requireClient();
-    connection = 'connecting';
-    emit({ type: 'connection', connection });
-    await c.connect();
+    if (!c.connected) {
+      connection = 'connecting';
+      emit({ type: 'connection', connection });
+      try {
+        await c.connect();
+      } catch (err) {
+        if (connection === 'connecting') emit({ type: 'connection', connection: (connection = 'disconnected') });
+        throw err;
+      }
+    }
     await c.worker.start({
       engine: choice.engine,
       model: choice.model,
@@ -220,136 +262,120 @@ export function createCaptionsCore({
     return { ok: true, workerState };
   }
 
+  /** Recordings go to Kriya a few at a time, first come first served. */
+  async function listen(c, wavBytes, lang) {
+    if (listening >= LISTENING_AT_ONCE) await new Promise((go) => listenLine.push(go));
+    else listening += 1;
+    try {
+      for (let again = 0; ; again++) {
+        try {
+          return await c.listen(wavBytes, { lang });
+        } catch (err) {
+          if (err?.code !== 'busy' || again === 3) throw err;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+    } finally {
+      const next = listenLine.shift();
+      if (next) next();
+      else listening -= 1;
+    }
+  }
+
+  /** One phrase after the other, in the order they were said. */
   async function drainTranslations() {
     if (draining) return;
     draining = true;
     try {
-      while (true) {
-        const entry = entries.find((e) => e.seq === nextTranslateSeq);
-        if (!entry) {
-          // If an earlier entry was cleared (e.g. via clear_captions), advance to the oldest pending entry.
-          const pending = entries.find((e) => e.seq > nextTranslateSeq && !e._translated);
-          if (!pending) break;
-          nextTranslateSeq = pending.seq;
-          continue;
-        }
-        if (!entry._readyForTranslate) break;
-        nextTranslateSeq += 1;
-        entry._translated = true;
-
-        if (entry.status === 'error' || !entry.english) continue;
-
-        const c = requireClient();
-        const translateStartAt = Date.now();
-        entry.status = 'translating';
-        emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-
-        try {
-          const reply = await c.worker.send(entry.english, {
-            id: entry.id,
-            onDelta: (delta) => {
-              if (!entries.includes(entry)) return;
-              entry.hindi += delta;
-              emit({ type: 'entry.delta', seq: entry.seq, id: entry.id, delta, hindi: entry.hindi });
-            },
-          });
-          const now = Date.now();
-          entry.hindi = reply.text;
-          entry.translateMs = Math.max(1, now - translateStartAt);
-          entry.totalMs = Math.max(1, now - entry.phraseEndedAt);
-          entry.status = 'done';
-          if (entries.includes(entry)) {
-            emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-          }
-        } catch (err) {
-          entry.status = 'error';
-          entry.error = err?.message || 'Translation failed.';
-          if (entries.includes(entry)) {
-            emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-          }
-        }
+      while (queue[0]?.heard) {
+        const entry = queue.shift();
+        if (entry.english && entry.status !== 'error') await translate(entry);
+        entry.finish(snapshotEntry(entry));
       }
     } finally {
       draining = false;
     }
   }
 
-  function submitAudio(wavBytes, { lang = 'en', phraseEndedAt = Date.now() } = {}) {
-    const c = requireClient();
+  async function translate(entry) {
+    const startedAt = Date.now();
+    current = entry;
+    try {
+      const reply = await requireClient().worker.send(entry.english, {
+        id: entry.id,
+        onDelta: (delta) => {
+          entry.hindi += delta;
+          if (entries.includes(entry)) emit({ type: 'entry.delta', seq: entry.seq, id: entry.id, delta, hindi: entry.hindi });
+        },
+      });
+      entry.hindi = reply.text;
+      entry.translateMs = Math.max(1, Date.now() - startedAt);
+      entry.totalMs = Math.max(1, Date.now() - entry.phraseEndedAt);
+      entry.status = 'done';
+    } catch (err) {
+      entry.status = 'error';
+      entry.error = err?.message || 'Translation failed.';
+    } finally {
+      current = null;
+    }
+    // A plain command is carried out in any case, also when the worker did not call the tool or did not answer.
+    if (entry.command && !entry.ran) run(entry.command, entry.seq);
+    show(entry);
+  }
+
+  function add(phraseEndedAt, english, status) {
     const seq = ++nextSeq;
     const entry = {
       seq,
-      id: `p_${seq}`,
+      id: `p_${RUN}_${seq}`,
       createdAt: Date.now(),
-      phraseEndedAt: Number(phraseEndedAt) || Date.now(),
-      english: '',
+      phraseEndedAt,
+      english,
       hindi: '',
-      status: 'listening',
-      listenMs: null,
+      status,
+      listenMs: english ? 0 : null,
       translateMs: null,
       totalMs: null,
       error: null,
-      _readyForTranslate: false,
-      _translated: false,
+      command: commandOf(english),
+      ran: false,
+      heard: Boolean(english),
     };
-    entries.push(entry);
-    emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
+    const promise = new Promise((r) => (entry.finish = r));
+    queue.push(entry);
+    if (!entry.command) entries.push(entry), show(entry);
+    return { entry, promise };
+  }
 
-    const donePromise = (async () => {
+  function submitAudio(wavBytes, { lang = 'en', phraseEndedAt = Date.now() } = {}) {
+    const c = requireClient();
+    const { entry, promise } = add(Number(phraseEndedAt) || Date.now(), '', 'listening');
+    void (async () => {
       try {
-        const heard = await c.listen(wavBytes, { lang });
-        const english = String(heard?.text ?? '').trim();
+        const text = String((await listen(c, wavBytes, lang))?.text ?? '').trim();
         entry.listenMs = Math.max(1, Date.now() - entry.phraseEndedAt);
-        entry.english = english;
-        if (!english) {
-          entry.status = 'done';
-          entry.hindi = '';
-          const idx = entries.indexOf(entry);
-          if (idx >= 0) entries.splice(idx, 1);
-          emit({ type: 'entry.removed', seq: entry.seq, id: entry.id });
-        } else {
-          entry.status = 'translating';
-          if (entries.includes(entry)) emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-        }
+        entry.english = text;
+        entry.status = text ? 'translating' : 'done';
+        entry.command = commandOf(text);
+        if (!text || entry.command) hide(entry);
       } catch (err) {
         entry.status = 'error';
         entry.error = err?.message || 'Speech recognition failed.';
-        if (entries.includes(entry)) emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-      } finally {
-        entry._readyForTranslate = true;
-        await drainTranslations();
       }
-      return snapshotEntry(entry);
+      show(entry);
+      entry.heard = true;
+      await drainTranslations();
     })();
-
-    return { seq, id: entry.id, promise: donePromise };
+    return { seq: entry.seq, id: entry.id, promise };
   }
 
   function submitText(text) {
     requireClient();
     const clean = String(text ?? '').trim();
     if (!clean) throw Object.assign(new Error('Enter text or a command.'), { code: 'bad_request', status: 400 });
-    const seq = ++nextSeq;
-    const now = Date.now();
-    const entry = {
-      seq,
-      id: `p_${seq}`,
-      createdAt: now,
-      phraseEndedAt: now,
-      english: clean,
-      hindi: '',
-      status: 'translating',
-      listenMs: 0,
-      translateMs: null,
-      totalMs: null,
-      error: null,
-      _readyForTranslate: true,
-      _translated: false,
-    };
-    entries.push(entry);
-    emit({ type: 'entry.upsert', entry: snapshotEntry(entry) });
-    const promise = drainTranslations().then(() => snapshotEntry(entry));
-    return { seq, id: entry.id, promise };
+    const { entry, promise } = add(Date.now(), clean, 'translating');
+    void drainTranslations();
+    return { seq: entry.seq, id: entry.id, promise };
   }
 
   function subscribe(fn) {

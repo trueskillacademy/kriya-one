@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for `claude` as the worker of an SDK app (test/sdkworker.test.ts): an input box like the TUI, the
 // transcript and the Stop hook as Claude Code has them, and the server's real MCP address. The app's text says what the
-// "model" does: say X · call TOOL JSON · tools · before · argv · env · raw · slow MS · full · probe. No model, no login.
+// "model" does: say X · call TOOL JSON · tools · before · argv · env · raw · slow MS · full · probe; for Live Captions it "translates". No model, no login.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +40,11 @@ function tui() {
     const m = /Message from the app: ("(?:[^"\\]|\\.)*")$/.exec(prompt);
     if (!m) return `not understood: ${prompt}`;
     const text = JSON.parse(m[1]);
+    if (JSON.stringify(args).includes('English-to-Hindi caption translator')) { // sdk/examples/live-captions
+      const tool = /\bsave\b.*\bnotes?\b/i.test(text) ? 'save_notes' : /\bclear\b.*\bcaptions?\b/i.test(text) ? 'clear_captions' : null;
+      if (tool) return (await ask('tools/call', { name: tool, arguments: {} })).isError ? 'नहीं हुआ।' : 'हो गया।';
+      return `हिंदी: ${text}`;
+    }
     const [cmd, rest] = [text.split(' ')[0], text.slice(text.indexOf(' ') + 1)];
     if (cmd === 'say') return rest;
     if (cmd === 'raw') return prompt;

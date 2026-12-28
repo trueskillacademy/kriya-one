@@ -215,6 +215,9 @@ function paintStatus() {
   if (!state.config.configured) {
     label = 'Setup needed';
     st = 'off';
+  } else if (state.connection === 'ended') {
+    label = 'Not connected';
+    st = 'error';
   } else if (state.connection === 'reconnecting') {
     label = 'Reconnecting…';
     st = 'reconnecting';
@@ -360,7 +363,6 @@ function renderCaptions() {
 
       const seqSpan = document.createElement('span');
       seqSpan.className = 'caption-seq';
-      seqSpan.textContent = `#${entry.seq}`;
 
       const enSpan = document.createElement('span');
       enSpan.className = 'caption-en';
@@ -381,6 +383,8 @@ function renderCaptions() {
     }
 
     card.dataset.status = entry.status;
+    // Its place among the captions: a command or a silent phrase leaves no gap.
+    card.querySelector('.caption-seq').textContent = `#${state.entries.indexOf(entry) + 1}`;
     const enSpan = card.querySelector('.caption-en');
     const timingSpan = card.querySelector('.caption-timing');
     const hiP = card.querySelector('.caption-hi');
@@ -585,6 +589,8 @@ function handleBackendEvent(ev) {
   if (ev.type === 'connection') {
     state.connection = ev.connection;
     if (ev.app) state.app = ev.app;
+    if (ev.workerState) state.workerState = ev.workerState;
+    if (ev.connection === 'ended') void showEnded(ev.message);
     paintStatus();
     return;
   }
@@ -607,7 +613,7 @@ function handleBackendEvent(ev) {
     return;
   }
   if (ev.type === 'captions.cleared') {
-    state.entries = [];
+    state.entries = state.entries.filter((e) => e.seq > ev.upTo);
     renderCaptions();
     showToast('Captions cleared.');
     return;
@@ -619,6 +625,14 @@ function handleBackendEvent(ev) {
   if (ev.type === 'error' && ev.message) {
     showAppError(ev.message);
   }
+}
+
+/** Kriya ended the connection for good: the key was removed, or the app is open somewhere else. */
+async function showEnded(message) {
+  if (state.micOn) await toggleMic();
+  showView('setup');
+  el.setupError.textContent = message || 'Kriya ended the connection.';
+  el.setupError.hidden = false;
 }
 
 function applySnapshot(snap) {

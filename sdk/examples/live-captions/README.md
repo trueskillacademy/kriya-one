@@ -6,7 +6,7 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
 - **Phrase-by-phrase speech capture**: cuts microphone audio at pauses, encodes 16 kHz mono WAV in the browser (no ffmpeg required), and sends each phrase to `POST /api/sdk/v1/listen?lang=en`.
 - **Ordered Hindi translation**: sends phrases in strict sequence order to a standing Kriya SDK worker (`/api/sdk/v1/connect`) so captions stay in order even when transcription or translation replies are slow.
 - **Prompt-injection safe instructions**: the worker translates speech only, uses earlier phrases solely for names and topic continuity, and never obeys instructions spoken in audio.
-- **App tools**: declares `save_notes` (saves the transcript to Markdown in the app's private notes folder) and `clear_captions`. Saying or typing `"save as notes"` or `"clear captions"` lets the worker invoke them.
+- **App tools**: declares `save_notes` (saves the transcript to Markdown in the app's private notes folder) and `clear_captions`. Say or type `"save as notes"` or `"clear captions"`: the worker calls the tool and you see a green notice; a command never becomes a caption or a line in the notes. (Other words for it work too: then the phrase disappears once the worker has understood it.)
 - **Switchable speed readout**: displays delay from end of phrase to English text (`EN … ms`) and to Hindi text (`HI … ms`).
 - **Two shells, one shared page (`web/`)**:
   1. **Desktop window (`desktop/`)**: resizable, always-on-top Electron 45.7.0 window using `captions://app/` + sandboxed IPC (`preload.cjs`).
@@ -18,7 +18,7 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
 ## Pointing at a real Kriya
 
 1. Start Kriya (for example on `http://127.0.0.1:8810` or your Tailscale HTTPS URL).
-2. In Kriya, open **Settings → App keys**, create a key for **Live Captions** with permissions `listen` and `worker` (and optionally `speak`), and copy the `ksk_…` key once.
+2. In Kriya, open **Settings → Sign-ins → Connected apps**, create a key for **Live Captions** with **Listen** and **AI worker** ticked, and copy the `ksk_…` key (it is shown once).
 3. Launch Live Captions in either shell:
    - **As a Kriya OS-view tool**: link or copy `sdk/examples/live-captions` into `<UPA_HOME>/tools/live-captions` (keep `sdk/js/kriya.mjs` reachable at `../../../js/kriya.mjs`, or copy it and update the import path in `lib/core.mjs`), reload tools in Kriya, and open **Live Captions** in the OS view.
    - **As a standalone local web app**: run `PORT=19820 node sdk/examples/live-captions/start.mjs` and open `http://127.0.0.1:19820/`.
@@ -35,4 +35,12 @@ node sdk/js/fake-kriya.mjs --port 19810
 # Terminal 2: start Live Captions backend
 PORT=19820 node sdk/examples/live-captions/start.mjs
 # Open http://127.0.0.1:19820/ and paste the address + demo key
+```
+
+## Tests
+
+```bash
+node --test sdk/js/kriya.test.mjs sdk/examples/live-captions/test/captions.test.mjs   # against the fake
+node --test test/sdkclient.test.ts            # the same checks against a real Kriya server in a temporary folder
+node --test test/sdkcaptions-browser.test.ts  # this app's page against that server, in Chromium
 ```

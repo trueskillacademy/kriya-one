@@ -32,13 +32,13 @@ export function formatTranscriptMarkdown({ title = 'Live Captions', entries = []
     lines.push('_No captions recorded yet._', '');
     return lines.join('\n');
   }
-  for (const e of valid) {
+  for (const [i, e] of valid.entries()) {
     const t = new Date(e.createdAt || now.getTime()).toISOString().slice(11, 19);
     const timing =
       e.listenMs != null || e.translateMs != null
         ? ` _(EN ${e.listenMs ?? '-'} ms, HI ${e.translateMs ?? '-'} ms)_`
         : '';
-    lines.push(`## #${e.seq} · ${t}${timing}`);
+    lines.push(`## #${i + 1} · ${t}${timing}`);
     if (e.english) lines.push(`- **English:** ${e.english}`);
     if (e.hindi) lines.push(`- **Hindi:** ${e.hindi}`);
     lines.push('');
