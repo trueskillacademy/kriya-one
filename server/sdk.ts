@@ -1,12 +1,15 @@
 import type http from 'node:http';
+import type { Duplex } from 'node:stream';
 import { knownEngines } from './coach.ts';
 import { defaultClaudeModel } from './config.ts';
 import type { EngineRecord } from './engineregistry.ts';
 import { safeFor } from './enginesafety.ts';
+import * as ws from './linkws.ts';
 import * as oneServices from './oneservices.ts';
 import * as keys from './sdkkeys.ts';
 import { SdkError, type App, type Choice } from './sdkkeys.ts';
 import * as speech from './sdkspeech.ts';
+import * as appWorker from './sdkworker.ts';
 
 // The Kriya SDK's addresses, /api/sdk/v1/* (docs/sdk/README.md): what an app the user built may ask of this Kriya.
 //
@@ -20,9 +23,11 @@ type ReadBody = (req: http.IncomingMessage, limit?: number) => Promise<Buffer>;
 
 const PREFIX = '/api/sdk/v1/';
 let engines: (waitMs: number) => Promise<EngineRecord[]> = knownEngines;
-export function init(o: Parameters<typeof keys.init>[0], d: { engines?: typeof engines } = {}) {
-  engines = d.engines ?? knownEngines;
+export function init(o: Parameters<typeof keys.init>[0], d: { engines?: typeof engines } & Partial<appWorker.Deps> = {}) {
+  const { engines: e, ...rest } = d;
+  engines = e ?? knownEngines;
   keys.init(o);
+  appWorker.init(o, { pick, ...rest });
 }
 
 /** What runs for each app: ended when its key is removed. */
@@ -160,6 +165,107 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   }
 }
 
+// ---------------------------------------------------------------- the connection: /api/sdk/v1/connect
+
+const HELLO_MS = 5000;
+const PING_MS = 20_000;
+const MAX_MESSAGE = 512 * 1024;
+const MAX_STRANGERS = 30; // connections that have not said their key yet
+const MAX_BAD = 20;
+/** One connection per app: a newer one takes over. */
+const lines = new Map<string, ws.WsConn>();
+let strangers = 0;
+keys.onRemoved((id) => {
+  const c = lines.get(id);
+  lines.delete(id);
+  if (c) c.send(JSON.stringify({ type: 'error', code: 'bad_key', message: 'This key was removed in Kriya.' })), c.close(4401, 'key removed');
+});
+
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, ip: string): boolean {
+  const p = (req.url ?? '').split('?')[0]!;
+  if (p !== '/api/sdk' && !p.startsWith('/api/sdk/')) return false;
+  if (p !== `${PREFIX}connect`) return ws.refuse(socket, 404, 'no WebSocket here'), true;
+  if (strangers >= MAX_STRANGERS) return ws.refuse(socket, 429, 'Too many connections. Try again in a moment.'), true;
+  const c = ws.accept(req, socket, head, { maxText: MAX_MESSAGE, maxBinary: 0 });
+  if (!c) return true;
+  let app: App | null = null;
+  let w: appWorker.AppWorker | null = null;
+  let wrong = 0;
+  let alive = true;
+  let waits = true;
+  strangers++;
+  const known = () => void (waits && ((waits = false), strangers--, clearTimeout(late)));
+  const send: appWorker.Send = (m) => {
+    if (c.buffered > 8 * 1024 * 1024) return c.close(4408, 'too slow');
+    c.send(JSON.stringify(m));
+  };
+  const no = (e: unknown) => {
+    const { code, message } = plain(e);
+    send({ type: 'error', code, message });
+  };
+  const late = setTimeout(() => (no(new SdkError('no_key', 'Say hello with your key within 5 seconds.')), c.close(4401, 'no hello')), HELLO_MS);
+  const ping = setInterval(() => {
+    if (!alive) return c.close(4408, 'no answer');
+    alive = false;
+    c.ping();
+  }, PING_MS);
+  ping.unref();
+  c.on('pong', () => (alive = true));
+  c.on('close', () => {
+    known();
+    clearInterval(ping);
+    if (app && lines.get(app.id) === c) lines.delete(app.id);
+    w?.detach(send);
+  });
+  c.on('text', (text: string) => {
+    if (c.closed) return;
+    alive = true;
+    void (async () => {
+      let m: any = null;
+      try {
+        m = JSON.parse(text);
+      } catch {
+        /* said below */
+      }
+      if (!app) {
+        try {
+          if (m?.type !== 'hello') throw new SdkError('no_key', 'The first message is hello, with your key.');
+          const a = keys.check(m.key, ip);
+          if (m.version !== undefined && Number(m.version) !== 1) throw new SdkError('bad_request', 'This Kriya knows version 1 of the SDK.');
+          app = a;
+        } catch (e) {
+          no(e);
+          return c.close(4401, 'no');
+        }
+        known();
+        const old = lines.get(app.id);
+        lines.set(app.id, c);
+        if (old) old.send(JSON.stringify({ type: 'error', code: 'busy', message: 'The app connected again from somewhere else.' })), old.close(4409, 'replaced');
+        send({ type: 'welcome', app: { id: app.id, name: app.name }, permissions: app.permissions, sdk: 1 });
+        if (app.permissions.includes('worker')) (w = appWorker.workerOf(app)).attach(send);
+        return;
+      }
+      try {
+        if (typeof m?.type !== 'string') throw new SdkError('bad_request', 'Send a JSON object with a type.');
+        if (!CALLS[m.type]) throw new SdkError('bad_request', m.type === 'hello' ? 'You are already connected.' : 'Kriya does not know this type of message.');
+        keys.need(app, 'worker');
+        await CALLS[m.type]!(w!, m);
+      } catch (e) {
+        no(e);
+        if (e instanceof SdkError && e.code === 'bad_request' && ++wrong >= MAX_BAD) c.close(4400, 'too many wrong messages');
+      }
+    })();
+  });
+  return true;
+}
+const CALLS: Record<string, ((w: appWorker.AppWorker, m: any) => unknown) | undefined> = Object.assign(Object.create(null), {
+  'tools.declare': (w: appWorker.AppWorker, m: any) => w.declare(m.tools),
+  'worker.start': (w: appWorker.AppWorker, m: any) => w.start(m),
+  'worker.send': (w: appWorker.AppWorker, m: any) => w.ask(m),
+  'worker.stop': (w: appWorker.AppWorker) => w.stop(),
+  'tool.result': (w: appWorker.AppWorker, m: any) => w.result(m),
+});
+
 // ---------------------------------------------------------------- the owner's page (one.ts: signed in, from the panel)
 
 /** /api/one/sdk/apps: list, make, remove. `user`: throws unless the signed-in user asks from Kriya's own page. */
@@ -169,7 +275,7 @@ export async function ownerRoute(req: http.IncomingMessage, res: http.ServerResp
   user();
   const id = p.slice('/api/one/sdk/apps/'.length);
   try {
-    if (p === '/api/one/sdk/apps' && req.method === 'GET') return json(res, 200, { apps: keys.list() }), true;
+    if (p === '/api/one/sdk/apps' && req.method === 'GET') return json(res, 200, { apps: keys.list().map((a) => ({ ...a, connected: lines.has(a.id), worker: appWorker.stateOf(a.id) })) }), true;
     if (p === '/api/one/sdk/apps' && req.method === 'POST') return json(res, 200, keys.create(await readJson(req, 4096))), true;
     if (id && req.method === 'DELETE') return json(res, keys.remove(id) ? 200 : 404, { apps: keys.list() }), true;
     return json(res, 404, { error: 'not found' }), true;

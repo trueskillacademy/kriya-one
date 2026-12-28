@@ -11,6 +11,7 @@ const MAY = [
   ['worker', 'AI worker', 'Run one AI worker that can only use the app’s own actions. It uses your AI plan.'],
 ];
 const LABEL = Object.fromEntries(MAY.map(([id, label]) => [id, label]));
+const WORKER = { starting: ', its AI worker is starting', ready: ', its AI worker is ready', busy: ', its AI worker is working' };
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export function appsCard() {
@@ -46,7 +47,7 @@ export function appsCard() {
       h('span', { class: 'apps-main' },
         h('b', {}, a.name),
         h('span', { class: 'muted small' }, a.permissions.map((p) => LABEL[p] ?? p).join(', ')),
-        h('span', { class: 'muted small' }, a.lastUsed ? `Last used ${when(a.lastUsed)}` : 'Not used yet')),
+        h('span', { class: 'muted small' }, a.connected ? `Connected now${WORKER[a.worker] ?? ''}` : a.lastUsed ? `Last used ${when(a.lastUsed)}` : 'Not used yet')),
       h('button', { type: 'button', class: 'small-btn', 'data-act': 'remove', 'aria-label': `Remove ${a.name}`, onclick: remove }, 'Remove'));
   };
   const draw = (apps) => {

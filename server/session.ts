@@ -60,6 +60,9 @@ export interface SessionSpec {
   companion?: boolean;
   // The OS view (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
   quick?: boolean;
+  // The worker of an app of the Kriya SDK (sdkworker.ts), with noTools: which tools the app has (a digest: another list
+  // starts the program again). None of the user's own Claude Code settings, CLAUDE.md files, skills or saved secrets.
+  app?: string;
 }
 
 export interface StatusFile {
@@ -332,7 +335,7 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
     '--strict-mcp-config',
     // SEC1 / NAT-CLAUDE1: on untrusted workers, a work folder's own .claude/settings*.json (a cloned repo's hooks) is
     // not loaded; Kriya's settings come from --settings. Never set on master so master/CLAUDE.md always loads.
-    ...(restrictSources ? ['--setting-sources', 'user'] : []),
+    ...(spec.app ? ['--setting-sources', ''] : restrictSources ? ['--setting-sources', 'user'] : []),
     '--name', spec.label,
     ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
     // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
@@ -343,7 +346,7 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
 }
 
 /** NAT-SHELL1: the environment a Claude Code session adds for its toolset (the slim env when not full). */
-export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (slim(spec.toolset) ? { ...CLAUDE_SLIM_ENV } : {});
+export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (slim(spec.toolset) || spec.app ? { ...CLAUDE_SLIM_ENV } : {});
 
 /** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
 export function claudeAllow(spec: SessionSpec): string[] {
@@ -482,7 +485,7 @@ export class Session {
       .update(settingsJson)
       // The token is in the session's environment, not the file: a new one (the upgrade's) restarts the session.
       .update(crypto.createHash('sha256').update(this.token).digest('hex'))
-      .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir(), spec.toolset ?? null]))
+      .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir(), spec.toolset ?? null, ...(spec.app ? [spec.app] : [])]))
       .digest('hex')
       .slice(0, 16);
   }
@@ -542,7 +545,7 @@ export class Session {
     }
     const sessionEnv: Record<string, string> = {
       // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
-      ...userSecrets(readSecretsFile()),
+      ...(spec.app ? {} : userSecrets(readSecretsFile())),
       UPA_STATE: this.dir,
       UPA_SESSION: this.name,
       ...portEnv(this.name), // JAIL4: its own localhost ports (sessionports.ts)

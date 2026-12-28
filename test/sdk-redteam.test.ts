@@ -188,6 +188,26 @@ test('an app key on every other route of the server: the answer nobody gets', { 
   assert.equal((await fetch(`${BASE}/healthz`)).status, 200, 'the server is still there');
 });
 
+test('an app key on Kriya’s other WebSockets: refused', async () => {
+  const src = ['server', 'server/hosts'].flatMap((d) => fs.readdirSync(path.join(REPO, d)).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(path.join(REPO, d, f), 'utf8'))).join('\n');
+  const named = [...src.matchAll(/'(\/[\w/-]*(?:\/ws|\/connect|\/session|\/link|\/terminal|\/socket))'/g)].map((m) => m[1]!);
+  const list = [...new Set([...named, '/api/voice/session', '/host/connect', '/api/coach/ws', '/api/companion/ws', '/api/tool-mcp/web-browser', '/api/sdk/v1/other', '/api/sdk'])].filter((p) => p !== '/api/sdk/v1/connect');
+  const knock = (p: string, headers: Record<string, string>) => new Promise<number>((ok) => {
+    const r = http.request(BASE + p, { headers: { connection: 'Upgrade', upgrade: p.includes('tool-mcp') ? 'kriya-mcp-stdio' : 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers } });
+    r.on('upgrade', (_q, s) => (s.destroy(), ok(101))).on('response', (q) => (q.resume(), ok(q.statusCode!))).on('error', () => ok(0)).setTimeout(4000, () => (r.destroy(), ok(0)));
+    r.end();
+  });
+  assert.equal(await knock('/api/sdk/v1/connect', {}), 101, 'the probe itself works');
+  for (const p of list) for (const [h, q] of [[{ authorization: `Bearer ${key}` }, ''], [{ cookie: `${cookie.split('=')[0]}=${key}`, 'x-upa-panel': key }, `?panel=${key}&token=${key}`]] as const) if (p !== '/api/coach/ws' || h.authorization) assert.notEqual(await knock(p + q, h as any), 101, p);
+  // The coach's socket opens for anyone and waits for a sign-in message, as ours does: the app key is none.
+  const c = new WebSocket(`${BASE.replace('http', 'ws')}/api/coach/ws`);
+  const got: any[] = [];
+  c.onmessage = (e) => got.push(JSON.parse(String(e.data)));
+  c.onopen = () => c.send(JSON.stringify({ type: 'auth', token: key }));
+  assert.equal(await new Promise((ok) => (c.onclose = (e) => ok(e.code))), 4401);
+  assert.deepEqual(got.map((m) => m.type), ['error']);
+});
+
 test('a removed key is dead at once', async () => {
   const { key: k, app } = await make(['listen']);
   assert.equal((await sdk('status', k)).status, 200);
