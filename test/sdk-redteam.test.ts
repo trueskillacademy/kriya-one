@@ -54,7 +54,7 @@ before(async () => {
   SOCKET = `upa-test-sdkred-${PORT}`;
   const FAKE = path.join(ROOT, 'fake-claude.mjs');
   fs.mkdirSync(path.join(ROOT, 'claude'), { recursive: true });
-  fs.writeFileSync(FAKE, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nif (process.argv.includes('-p')) process.exit(0); // asked for its models\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
   // A home of its own: Kriya links parts of the user's into its folder (agy.ts), and this test reads that folder.
   fs.mkdirSync(path.join(ROOT, 'home'));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: path.join(ROOT, 'home'), KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_VOICE_MOCK: '1', KRIYA_VOICE_AUTOSETUP: '0', KRIYA_DIR: path.join(ROOT, 'Kriya'), UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude'), UPA_TMUX_SOCKET: SOCKET };
