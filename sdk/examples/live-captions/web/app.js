@@ -487,6 +487,7 @@ async function toggleMic() {
   }
   try {
     await recorder.start();
+    if (state.view === 'setup') return void (await recorder.stop()); // the key was removed, or forgotten, while it started
     state.micOn = true;
     updateMicButton();
   } catch (err) {

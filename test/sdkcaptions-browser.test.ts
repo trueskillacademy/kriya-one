@@ -179,8 +179,10 @@ test('its folder needs nothing beside it: Kriya’s guard hides the rest from a 
 });
 
 test('the key is removed while the microphone is on: it stops at once and says why', { skip, timeout: 30_000 }, async () => {
+  const had = await p.locator('.caption-card').count(); // captions stay after a restart
   await p.click('#btn-mic');
-  await p.waitForFunction(() => document.querySelectorAll('.caption-card').length >= 2, null, { timeout: 20_000 });
+  await p.waitForFunction((n) => document.querySelectorAll('.caption-card').length > n, had, { timeout: 20_000 });
+  assert.equal(await p.textContent('#btn-mic'), 'Stop mic');
   const t0 = Date.now();
   await kriya.removeKey(id);
   await p.waitForFunction(() => /key was removed/.test(document.querySelector('#view-setup:not([hidden]) #setup-error:not([hidden])')?.textContent ?? ''));
