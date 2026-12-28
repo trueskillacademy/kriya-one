@@ -120,7 +120,7 @@ describe('The desktop with the rest of Kriya', () => {
     k.ctx.on('request', note);
     const p = await open();
     k.ctx.off('request', note);
-    assert.ok(!asked.some((u) => u.includes('/companion/companion.js') || u.includes('/companion/startstep.js')), 'Companion’s own window is not loaded beside it');
+    assert.ok(!asked.some((u) => u.includes('/companion/companion.js') || u.includes('/shared/kriya-start.js')), 'Companion’s own window is not loaded beside it');
     assert.equal(await p.evaluate(() => (window as any).__kriya.el.parentElement === document.body), true);
     await p.waitForFunction(() => (window as any).__kriya.states > 0);
     await p.click('.dock [data-id="test"]');

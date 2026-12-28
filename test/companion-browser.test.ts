@@ -87,6 +87,28 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     }
   });
 
+  test('pictures: the start screen, counting and choosing', { skip: process.env.SCREENSHOT_DIR ? false : 'SCREENSHOT_DIR' }, async () => {
+    await go('idle');
+    await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) }); // a last choice: it counts
+    // The stand-in server fills no template: Kriya's colours are put in here.
+    const colours = `<style>${fs.readFileSync(path.resolve(import.meta.dirname, '..', 'brands/neutral/tokens.css'), 'utf8')}</style>`;
+    for (const scheme of ['light', 'dark'] as const) for (const [name, width] of [['desktop', 382], ['phone', 320]] as const) {
+      const p = await open('notready');
+      await p.evaluate((c) => {
+        document.head.insertAdjacentHTML('beforeend', c);
+        for (const n of [...document.body.childNodes]) if (n.nodeType === 3 && /{{/.test(n.nodeValue!)) n.remove();
+        (document.querySelector('.mark') as HTMLElement).style.visibility = 'hidden';
+      }, colours);
+      await p.setViewportSize({ width, height: 600 });
+      await p.emulateMedia({ colorScheme: scheme });
+      await say(p, 's-line', /Starting in/);
+      await p.screenshot({ path: `${process.env.SCREENSHOT_DIR}/companion-${name}-${scheme}-counting.png` });
+      await p.click('#b-engine');
+      await p.screenshot({ path: `${process.env.SCREENSHOT_DIR}/companion-${name}-${scheme}-choosing.png` });
+      await p.context().close();
+    }
+  });
+
   test('one listener in a browser: a second Companion waits for the first, and Kriya’s panel is quiet meanwhile', async () => {
     await go('idle');
     // Started before, so that it starts by itself (the test above ends without a last choice).

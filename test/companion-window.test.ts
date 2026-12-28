@@ -3,53 +3,12 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-// COMPANION1, the window's rules (web/companion/companionlib.js), without a page: the start step and its countdown, what
-// a spoken sentence means (Stop, carry on, the strict yes for sending, a click for the rest), the microphone (only open
+// COMPANION1, the window's rules (web/companion/companionlib.js), without a page (the start screen's
+// are in kriyastart.test.ts): what a spoken sentence means (Stop, carry on, the strict yes for sending, a click for the rest), the microphone (only open
 // with no reason against it, shut at once, one open at a time), and what is shown for each state of the server.
 
 const cl = await import(pathToFileURL(path.resolve(import.meta.dirname, '..', 'web', 'companion', 'companionlib.js')).href);
 const tick = () => new Promise((r) => setImmediate(r));
-
-const MODELS = [
-  { id: 'claude/opus', label: 'Opus', engine: 'claude', engineLabel: 'Claude Code', efforts: ['low', 'medium', 'high'] },
-  { id: 'local/x', label: 'X', engine: 'local', engineLabel: 'Local', efforts: [] },
-];
-const last = (o: object = {}) => ({ model: 'claude/opus', label: 'Opus', effort: 'high', available: true, ...o });
-
-describe('COMPANION1 the start step', () => {
-  test('the first time waits; the last choice counts down; a model that is gone asks', () => {
-    assert.deepEqual(cl.startFrom({ models: MODELS, last: null }), { mode: 'first', model: 'claude/opus', effort: 'medium', why: '' });
-    assert.deepEqual(cl.startFrom({ models: MODELS, last: last() }), { mode: 'soon', model: 'claude/opus', effort: 'high', why: '' });
-    const gone = cl.startFrom({ models: MODELS, last: last({ model: 'claude/old', label: 'Old', available: false, why: 'Old is no longer offered.' }) });
-    assert.equal(gone.mode, 'gone');
-    assert.equal(gone.why, 'Old is no longer offered.');
-    assert.equal(gone.model, 'claude/opus');
-    assert.equal(cl.startFrom({ models: MODELS, last: last({ model: 'claude/old' }) }).mode, 'gone', 'said to be there, but not in the list: no auto start');
-    assert.equal(cl.startFrom({ models: [], last: last() }).mode, 'none');
-    assert.equal(cl.effortFor(MODELS[1], 'high'), '');
-    assert.equal(cl.effortFor(MODELS[0], 'max'), 'medium');
-  });
-
-  test('the countdown: 3, 2, 1, start; stopped once, it never starts by itself', () => {
-    const run = () => {
-      const s = { said: [] as number[], went: 0, beat: () => {} };
-      const c = cl.countdown({ tick: (n: number) => s.said.push(n), go: () => s.went++, every: (f: () => void) => ((s.beat = f), 1), clear: () => {} });
-      return { s, c };
-    };
-    const a = run();
-    a.s.beat(), a.s.beat();
-    assert.deepEqual(a.s.said, [3, 2, 1]);
-    assert.equal(a.s.went, 0);
-    a.s.beat(), a.s.beat();
-    assert.equal(a.s.went, 1);
-    const b = run();
-    b.s.beat();
-    b.c.stop();
-    for (let i = 0; i < 5; i++) b.s.beat();
-    assert.equal(b.s.went, 0);
-    assert.equal(b.c.running(), false);
-  });
-});
 
 describe('COMPANION1 what a sentence means', () => {
   const send = { id: 'a1', voiceAllowed: true };
@@ -203,15 +162,12 @@ describe('COMPANION1 what is shown', () => {
   const acts = (v: any) => v.work.acts.map((a: string[]) => a[0]);
   const run = (id: string, text: string, state = 'running') => ({ id, text, state });
 
-  test('the start step: microphone off and said so; Start now and Don’t start yet only while it counts', () => {
-    const v = cl.view(S({ phase: 'notready' }), L({ step: 'start', left: 3, start: { mode: 'soon', why: '' } }));
+  test('the start step: microphone off and said so; the start screen does the rest', () => {
+    const v = cl.view(S({ phase: 'notready' }), L({ step: 'start' }));
     assert.equal(v.title, 'Microphone off');
+    assert.equal(v.heard, 'It turns on when you start.');
     assert.equal(v.mute, false);
-    assert.equal(v.start.line, 'Starting in 3');
-    assert.deepEqual(acts(v), ['start', 'wait']);
-    const gone = cl.view(null, L({ step: 'start', start: { mode: 'gone', why: 'Old is no longer offered.' } }));
-    assert.equal(gone.work.title, 'Old is no longer offered.');
-    assert.deepEqual(acts(gone), ['start']);
+    assert.deepEqual(acts(v), []);
   });
 
   test('one step, several at once, and one Stop', () => {

@@ -606,6 +606,19 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await ctx.close();
   });
 
+  test('pictures: the start screen, waiting for the microphone and choosing', { timeout: 60_000, skip: SHOTS ? false : 'SCREENSHOT_DIR' }, async () => {
+    await Promise.all((['light', 'dark'] as const).flatMap((scheme) => ([['desktop', PORTRAIT], ['wide', { width: 1280, height: 720 }], ['phone', { width: 360, height: 740 }]] as const).map(async ([name, viewport]) => {
+      const { ctx, p, f, errors } = await open({ viewport, scheme, orientation: name === 'wide' ? 'landscape' : 'portrait', prepare: (x) => Object.assign(x.prefs, { engine: { harness: 'claude', model: 'haiku', effort: 'low' }, auto: true }) });
+      await shot(p, `coach-${name}-${scheme}-counting`);
+      await p.click('#b-engine');
+      await shot(p, `coach-${name}-${scheme}-choosing`);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'nothing spills to the side');
+      assert.equal(f.last('session.start'), undefined);
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    })));
+  });
+
   test('pictures: every state, both shapes, light and dark', { timeout: 120_000, skip: SHOTS ? false : 'SCREENSHOT_DIR' }, async () => {
     const LONG = 'The renewal price stays at the current level only when the contract is signed before the end of March, otherwise the April price list applies.';
     // Ten windows at once in the one browser: each has its own context and fake.

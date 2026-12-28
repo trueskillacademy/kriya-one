@@ -1,54 +1,7 @@
-// COMPANION1 · Companion's rules, without a page (test/companion.test.ts runs them in node): the start step and its
-// countdown, what a spoken sentence means, when the microphone may be open, and what the window shows for each state.
+// COMPANION1 · Companion's rules, without a page (test/companion.test.ts runs them in node): what a
+// spoken sentence means, when the microphone may be open, and what the window shows for each state.
 // The window itself is companion.js; the server's side is server/companion.ts.
 import { setupBox } from './setup.js';
-
-// ---------------------------------------------------------------- the start step
-
-export const COUNT_S = 3;
-
-/**
- * What the start step begins with, from GET /api/companion/options: { mode, model, effort, why }.
- *   soon   the last choice is there: it starts by itself after COUNT_S
- *   first  never started before: waits for Start
- *   gone   the last model can't be used any more: another is chosen, and it waits
- *   none   no model at all
- */
-export function startFrom(o) {
-  const models = o?.models ?? [];
-  if (!models.length) return { mode: 'none', model: '', effort: '', why: '' };
-  const last = o.last;
-  const there = last && models.find((m) => m.id === last.model);
-  if (last?.available === true && there) return { mode: 'soon', model: there.id, effort: effortFor(there, last.effort), why: '' };
-  const m = models[0];
-  if (last) return { mode: 'gone', model: m.id, effort: effortFor(m, last.effort), why: last.why || `${last.label || 'The model you used last'} can’t be used any more.` };
-  return { mode: 'first', model: m.id, effort: effortFor(m, 'medium'), why: '' };
-}
-
-/** The wanted effort if this model has it, else medium, else its first; '' for a model without efforts. */
-export function effortFor(model, want) {
-  const list = model?.efforts ?? [];
-  return list.includes(want) ? want : list.includes('medium') ? 'medium' : list[0] ?? '';
-}
-
-/** The countdown: tick(left) once a second, go() at 0. stop() before that and it never starts by itself. */
-export function countdown({ seconds = COUNT_S, tick, go, every = (f) => setInterval(f, 1000), clear = clearInterval }) {
-  let left = seconds;
-  let on = true;
-  const stop = () => {
-    if (on) clear(t);
-    on = false;
-  };
-  const t = every(() => {
-    if (!on) return;
-    left -= 1;
-    if (left > 0) return tick(left);
-    stop();
-    go();
-  });
-  tick(left);
-  return { stop, running: () => on };
-}
 
 // ---------------------------------------------------------------- what a sentence means
 
@@ -179,8 +132,6 @@ export function silenceWatch({ ms = 10_000, floor = 1e-5 } = {}) {
 
 const HINT = 'Just say what you want done.';
 const short = (s, n = 90) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-export const effortLabel = (e) => cap(String(e));
 
 /** The microphone's row: { ear, icon, title, heard, mute: whether the button is there }. */
 export function earView(l) {
@@ -256,20 +207,12 @@ function workView(s, l) {
   return null;
 }
 
-const START_LINE = { first: () => 'Ready when you are.', soon: (n) => `Starting in ${n}`, hold: () => 'Waiting for you.', gone: () => 'Choose a model to go on.', none: () => 'No model is ready.' };
-
 /** Everything the window shows. s: the server's state (or null); l: what the window knows (see companion.js). */
 export function view(s, l) {
   const ear = earView({ ...l, working: isWorking(s) });
   if (l.step === 'loading') return { ...ear, work: { icon: 'spin', title: l.why || 'One moment…', acts: [] } };
   if (l.step === 'failed') return { ...ear, work: { icon: 'triangle-alert', title: 'Companion can’t start', sub: l.why, alert: true, acts: [['reload', 'Try again', 'go']] } };
-  if (l.step === 'start' && !l.start) return { ...ear, work: { acts: [] } }; // Companion's own window: <kriya-start>
-  if (l.step === 'start') {
-    const st = l.start;
-    const soon = st.mode === 'soon';
-    const acts = st.mode === 'none' ? [['reload', 'Look again', 'go']] : [['start', soon ? 'Start now' : 'Start', 'go'], ...(soon ? [['wait', 'Don’t start yet', '']] : [])];
-    return { ...ear, start: { ...st, line: START_LINE[st.mode](l.left) }, work: { icon: st.why ? 'triangle-alert' : '', title: st.why, sub: st.mode === 'none' ? 'Sign in to an engine in Kriya’s settings first.' : '', acts, alert: st.mode === 'gone' } };
-  }
+  if (l.step === 'start') return { ...ear, work: { acts: [] } }; // <kriya-start> says the rest
   const trouble = micTrouble(l);
   let work = s ? workView(s, l) : null;
   if (trouble && !work) work = trouble;
