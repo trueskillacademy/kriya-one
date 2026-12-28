@@ -4,7 +4,7 @@
 //
 //   <kriya-start app-name="Live Captions" seconds="3"></kriya-start>
 //   el.source = {
-//     engines(): Promise<{ engines: [{ id, label, ready, why?, models: [{ id, label }], efforts: [] }], last: { engine, model, effort, auto } | null }>,
+//     engines(): Promise<{ engines: [{ id, label, ready, why?, models: [{ id, label }], efforts: [] }], last: { engine, model, effort, auto } | null }>, // an empty list: asked again by itself for a while
 //     save(choice, { starting }): Promise<void>, // kept for the next opening; choice = { engine, model, effort, auto }; starting: start(choice) follows
 //     start(choice): Promise<void>,     // connected when it resolves; an Error's message is shown
 //   }
@@ -15,6 +15,9 @@
 // last.auto: true counts down; false waits; missing: chosen already, never started from here, so it waits.
 
 export const COUNT_S = 3;
+// Kriya that has only just started names no engine yet: asked again this often, for this long, before "none" is said.
+const ASK_MS = 1000;
+const ASK_FOR_MS = 20_000;
 
 /** The wanted effort if there is one like it, else medium, else the first; '' where there are none. */
 export function effortFor(model, want) {
@@ -187,16 +190,21 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     this.hidden = false;
     this.#paint();
     let d;
-    try {
-      d = await this.#src.engines();
-    } catch (e) {
+    for (const end = Date.now() + ASK_FOR_MS; ; ) {
+      try {
+        d = await this.#src.engines();
+      } catch (e) {
+        if (turn !== this.#turn) return;
+        this.#endCount();
+        this.#step = 'failed';
+        this.#why = e?.message || 'Kriya didn’t answer.';
+        return this.#paint();
+      }
       if (turn !== this.#turn) return;
-      this.#endCount();
-      this.#step = 'failed';
-      this.#why = e?.message || 'Kriya didn’t answer.';
-      return this.#paint();
+      if (d?.engines?.length || Date.now() >= end) break;
+      await new Promise((r) => setTimeout(r, ASK_MS));
+      if (turn !== this.#turn) return;
     }
-    if (turn !== this.#turn) return;
     this.#data = { engines: Array.isArray(d?.engines) ? d.engines : [], last: d?.last ?? null };
     this.#at = beginWith(want ? { engines: this.#data.engines, last: { ...want, auto: undefined } } : this.#data);
     if (want && this.#at.mode !== 'none') Object.assign(this.#at, { mode: 'hold', auto: want.auto, why });

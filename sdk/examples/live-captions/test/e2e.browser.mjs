@@ -292,17 +292,22 @@ try {
     const sr = ks && ks.shadowRoot;
     if (!sr) return null;
     const text = sr.textContent || '';
-    const disabled = sr.querySelector('.engine-opt.disabled');
-    const startBtn = sr.querySelector('button.primary');
+    const startBtn = sr.querySelector('[data-do=start]');
     if (!startBtn) return null;
-    return { text, hasDisabled: Boolean(disabled), disabledText: disabled?.textContent || '', startDisabled: startBtn.disabled };
+    sr.getElementById('b-engine').click();
+    const disabled = sr.querySelector('li[aria-disabled=true]');
+    return { text, hasDisabled: Boolean(disabled), disabledText: disabled?.textContent || '' };
   })()`));
 
   check(startInfo.hasDisabled && startInfo.disabledText.includes('Not enabled for SDK apps yet.'), '<kriya-start> shows non-ready engine greyed with reason');
   await cdp.screenshot(path.join(OUT_DIR, '02-start-light-desktop.png'));
 
   // Click Start on <kriya-start>
-  await cdp.eval(`document.getElementById('start-el').shadowRoot.querySelector('button.primary').click()`);
+  // (a real mouse press: it takes no click made by a script, nor one in its first 0.4 s)
+  await cdp.eval(`document.getElementById('start-el').shadowRoot.getElementById('b-engine').click()`);
+  await new Promise((r) => setTimeout(r, 500));
+  const at = await cdp.eval(`(() => { const r = document.getElementById('start-el').shadowRoot.querySelector('[data-do=start]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
   await until(() => cdp.eval(`!document.getElementById('view-captions').hidden`));
   check(true, 'worker started via <kriya-start> and entered Live Captions view');
 

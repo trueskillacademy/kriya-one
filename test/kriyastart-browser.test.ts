@@ -39,12 +39,13 @@ describe('kriya-start alone on a page', { concurrency: 4 }, () => {
     server?.close();
   });
 
-  async function open(o: { data?: any; seconds?: string; viewport?: { width: number; height: number }; scheme?: 'light' | 'dark'; fail?: string[] } = {}) {
+  async function open(o: { data?: any; seconds?: string; viewport?: { width: number; height: number }; scheme?: 'light' | 'dark'; fail?: string[]; wait?: boolean; clock?: boolean } = {}) {
     const ctx = await browser.newContext({ viewport: o.viewport ?? { width: 480, height: 640 }, colorScheme: o.scheme ?? 'light' });
     const p = await ctx.newPage();
     p.setDefaultTimeout(8000);
     const errors: string[] = [];
     p.on('pageerror', (e) => errors.push(e.message));
+    if (o.clock) await p.clock.install();
     await p.goto(base);
     await p.evaluate(({ data, seconds, fail }) => {
       const w = window as any;
@@ -55,7 +56,7 @@ describe('kriya-start alone on a page', { concurrency: 4 }, () => {
       if (seconds) el.setAttribute('seconds', seconds);
       for (const n of ['kriya-started', 'kriya-cancelled']) el.addEventListener(n, (e: any) => w.log.push([n, e.detail?.choice ?? null]));
       el.source = {
-        engines: async () => structuredClone(w.data),
+        engines: async () => ((w.asked = (w.asked ?? 0) + 1), structuredClone(w.asked <= (w.data.empty ?? 0) ? { engines: [], last: w.data.last } : w.data)),
         save: async (c: any) => void w.log.push(['save', c]),
         start: async (c: any) => {
           w.log.push(['start', c]);
@@ -64,7 +65,7 @@ describe('kriya-start alone on a page', { concurrency: 4 }, () => {
         },
       };
     }, { data: o.data ?? DATA, seconds: o.seconds ?? '', fail: o.fail ?? [] });
-    await p.waitForSelector('[data-do]');
+    if (o.wait !== false) await p.waitForSelector('[data-do]');
     const log = () => p.evaluate(() => (window as any).log as [string, any][]);
     const line = async () => (await p.textContent('#s-line'))!;
     return { ctx, p, log, line, errors, done: async () => (assert.deepEqual(errors, []), await ctx.close()) };
@@ -80,6 +81,38 @@ describe('kriya-start alone on a page', { concurrency: 4 }, () => {
     const c = DATA.last;
     assert.deepEqual(await x.log(), [['save', c], ['start', c], ['kriya-started', c]]);
     assert.equal(await x.p.isVisible('kriya-start'), false, 'out of the way');
+    await x.done();
+  });
+
+  test('Kriya has just started and names no engine yet: it asks again by itself, then counts down', async () => {
+    const x = await open({ data: { ...DATA, empty: 2 } });
+    assert.match(await x.line(), /Starting in 3/);
+    assert.equal(await x.p.evaluate(() => (window as any).asked), 3);
+    await x.done();
+  });
+
+  test('a key while it still asks: no countdown afterwards', async () => {
+    const x = await open({ data: { ...DATA, empty: 2 }, wait: false });
+    assert.match(await x.line(), /Looking for/);
+    await x.p.keyboard.press('a');
+    await x.p.waitForSelector('[data-do=start]');
+    assert.match(await x.line(), /Ready when you are/);
+    await x.done();
+  });
+
+  test('no engine for good: it says so after a while, and Look again asks anew; taken off the page it stops asking', async () => {
+    const x = await open({ data: { ...DATA, empty: 99 }, wait: false, clock: true });
+    await x.p.clock.runFor(30_000);
+    await x.p.waitForSelector('[data-do=reload]');
+    assert.match(await x.line(), /No AI model is ready/);
+    const n = await x.p.evaluate(() => (window as any).asked);
+    assert.ok(n > 5 && n < 40, String(n));
+    await x.p.click('[data-do=reload]');
+    await x.p.waitForFunction((was) => (window as any).asked > was, n);
+    await x.p.evaluate(() => document.querySelector('kriya-start')!.remove());
+    const m = await x.p.evaluate(() => (window as any).asked);
+    await x.p.clock.runFor(10_000);
+    assert.ok((await x.p.evaluate(() => (window as any).asked)) <= m + 1);
     await x.done();
   });
 

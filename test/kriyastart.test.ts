@@ -40,6 +40,10 @@ describe('kriya-start: what it begins with', () => {
   test('ready has to be said: anything else is not ready', () => {
     for (const ready of [undefined, 'yes', 1, null]) assert.equal(from(last(), [{ ...ENGINES[0], ready }]).mode, 'none');
   });
+  test('Live Captions, which is copied out of the repo as a folder, has the very same file', () => {
+    const at = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', f), 'utf8');
+    assert.ok(at('sdk/examples/live-captions/web/kriya-start.js') === at('web/shared/kriya-start.js'), 'copy web/shared/kriya-start.js to sdk/examples/live-captions/web/ again');
+  });
   test('it needs nothing: no import, no address of its own', () => {
     const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'shared', 'kriya-start.js'), 'utf8');
     assert.doesNotMatch(src, /^\s*import\b|\bimport\(|fetch\(|https?:\/\/(?!www\.w3\.org)|innerHTML/m);

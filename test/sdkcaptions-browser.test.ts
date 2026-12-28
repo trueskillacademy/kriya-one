@@ -67,10 +67,13 @@ test('the key is pasted: a wrong one is refused in plain words, the right one op
   await paste(key);
   await shown('start');
   const start = p.locator('kriya-start');
-  await start.locator('.engine-opt', { hasText: 'Claude' }).locator('input').check();
-  assert.match(await start.locator('.engine-opt.disabled', { hasText: 'Codex' }).innerText(), /Not available for apps yet/);
+  await start.locator('#b-engine').click();
+  assert.match(await start.locator('li[aria-disabled=true]', { hasText: 'Codex' }).innerText(), /can’t be used for apps yet/);
+  await shot('02-start-choosing');
+  await start.locator('li', { hasText: 'Claude' }).click();
   await shot('02-start');
-  await start.locator('button.primary').click();
+  await p.waitForTimeout(450); // a button that has only just come takes no click
+  await start.locator('[data-do=start]').click();
   await shown('captions');
 });
 
@@ -123,8 +126,22 @@ test('opened again: it counts down on the last choice and starts by itself', { s
   app = await createLiveCaptionsServer({ port: 0, stateDir: state, toolToken: '' });
   await p.goto(`${app.url}/?pauseMs=450`);
   await shown('start');
-  await p.locator('kriya-start', { hasText: /Starting in \d s with Claude/ }).waitFor();
+  const counting = p.locator('kriya-start', { hasText: /Starting in \d/ });
+  await counting.waitFor();
   await shot('07-countdown');
+  // As in Companion and the Coach: any key stops it, and it stays where it is; shown again it waits.
+  await p.keyboard.press('a');
+  await p.waitForTimeout(3600);
+  assert.ok(await p.isVisible('#view-start'));
+  assert.match((await p.locator('kriya-start').locator('#s-line').textContent())!, /Ready when you are/);
+  await p.click('#btn-change-server');
+  await shown('setup');
+  await p.click('#btn-setup-cancel');
+  await shown('start');
+  await p.waitForTimeout(3600);
+  assert.ok(await p.isVisible('#view-start'), 'no countdown the second time');
+  await p.reload();
+  await counting.waitFor();
   await shown('captions');
   await type('Thank you.');
   await p.waitForSelector('.caption-card[data-status=done]');

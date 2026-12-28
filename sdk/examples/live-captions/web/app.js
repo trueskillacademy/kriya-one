@@ -285,11 +285,17 @@ function showView(next) {
 
   if (next === 'start') {
     el.startServerLabel.textContent = state.config.url ? `Kriya: ${state.config.url}` : '';
-    el.startEl.source = {
-      engines: () => transport.engines(),
-      save: (choice) => transport.saveLastEngine(choice),
-      start: (choice) => transport.startWorker(choice),
-    };
+    // The first time it may count down and start by itself; shown again it waits for the user.
+    if (el.startEl.source) void el.startEl.open({ wait: true });
+    else {
+      el.startEl.source = {
+        engines: () => transport.engines(),
+        save: (choice) => transport.saveLastEngine(choice),
+        start: (choice) => transport.startWorker(choice),
+      };
+    }
+  } else {
+    el.startEl.hold(); // nothing starts from a screen that is not shown
   }
 
   paintStatus();
@@ -544,10 +550,6 @@ el.startEl.addEventListener('kriya-started', () => {
   showAppError('');
   showView('captions');
   paintStatus();
-});
-
-el.startEl.addEventListener('kriya-cancelled', () => {
-  showView('setup');
 });
 
 el.btnMic.addEventListener('click', () => void toggleMic());

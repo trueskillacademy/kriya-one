@@ -12,7 +12,7 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
   1. **Desktop window (`desktop/`)**: resizable, always-on-top Electron 45.7.0 window using `captions://app/` + sandboxed IPC (`preload.cjs`).
   2. **Kriya OS-view tool (`manifest.json` + `start.mjs`)**: standard Kriya canvas/OS-view tool backend on `127.0.0.1:$PORT` with `X-Kriya-Tool-Token` protection.
 - **Private key storage**: the Kriya app key (`ksk_…`) stays exclusively in the desktop main process or tool backend (`0600` file inside a `0700` directory) — never in the page, `localStorage`, `sessionStorage`, `IndexedDB`, cookies, or URLs.
-- **Swappable `<kriya-start>`**: `web/kriya-start.js` is a one-file stand-in matching the `web/shared/kriya-start.js` contract so it can be swapped in place when `sdk-start` lands.
+- **The start screen of every Kriya app**: `web/kriya-start.js` is a copy of `web/shared/kriya-start.js`, which Companion and the Meeting Coach use too (a test keeps the two files the same). Your own app can copy it as well.
 - **Self-hosted Devanagari font**: `web/fonts/noto-sans-devanagari-400-700.woff2` (Noto Sans Devanagari, SIL Open Font License 1.1; see `web/fonts/LICENSES.md`).
 
 ## Pointing at a real Kriya
