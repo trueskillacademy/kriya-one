@@ -288,3 +288,27 @@ describe('COMPANION1: a word just long enough to start a take (“Stop.”)', ()
   test('Kriya’s own hands-free, unchanged: that take waits for more speech', () => assert.equal(ends({}), 0));
   test('Companion’s: it ends after the pause like any other', () => assert.equal(ends({ minSpeechMs: 200 }), 1));
 });
+
+describe('OSVOICE1: a take’s own detector knows that a voice started it', () => {
+  // The listener and the take cut the sound into frames at different places: a short word only just over the threshold may
+  // start the one and not the other, which then never saw a beginning, and so no end.
+  const missed = (tell: boolean) => {
+    let n = 0;
+    const det = new HandsFreeDetector({ skipCalibration: true, initialThresholdDb: -45, minSpeechMs: 200, onEnd: () => void n++ }) as any;
+    feedMs(det, 600, (i) => (i >= 10 && i < 16 ? speechFrame(0.25, i) : noiseFrame(0.001, i))); // one frame too few
+    assert.equal(det.speaking, false);
+    if (tell) det.begun();
+    feedMs(det, 4000, (i) => noiseFrame(0.001, i));
+    return n;
+  };
+  test('not told: such a take never ends', () => assert.equal(missed(false), 0));
+  test('told (begun): it ends after the pause', () => assert.equal(missed(true), 1));
+  test('begun changes nothing about a take whose start was seen', () => {
+    let n = 0;
+    const det = new HandsFreeDetector({ skipCalibration: true, initialThresholdDb: -45, onEnd: () => void n++ }) as any;
+    feedMs(det, 1000, (i) => speechFrame(0.25, i));
+    const { speech, below } = det.gate;
+    det.begun();
+    assert.deepEqual([det.gate.speech, det.gate.below], [speech, below]);
+  });
+});

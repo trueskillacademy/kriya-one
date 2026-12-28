@@ -25,12 +25,14 @@ export function createComposer(talk, win, { tools = [], orb = null } = {}) {
   function draw() {
     chips.replaceChildren(...S.attachments.map(A.chipFor));
     const busy = S.attachments.filter((a) => a.status === 'uploading' || a.status === 'waiting').length;
-    const n = S.queued ? { kind: 'queued', text: 'It goes by itself when the files are there.', undo: true } : S.note ?? (busy ? { kind: 'busy', text: `Uploading ${busy === 1 ? 'a file' : `${busy} files`}…` } : null);
+    const n = along && (input.value.trim() || S.attachments.length) ? { kind: 'busy', text: 'It goes with what you said, in a moment.' } : S.queued ? { kind: 'queued', text: 'It goes by itself when the files are there.', undo: true } : S.note ?? (busy ? { kind: 'busy', text: `Uploading ${busy === 1 ? 'a file' : `${busy} files`}…` } : null);
     line.hidden = !n;
     line.className = `compose-note ${n?.kind ?? ''}`;
     line.replaceChildren(...(n ? [h('span', {}, n.text), n.undo ? h('button', { type: 'button', class: 'linkish', onclick: () => ((S.queued = false), draw()) }, 'Don’t send yet') : null].filter(Boolean) : []));
-    send.disabled = S.queued;
+    send.disabled = S.queued || along;
   }
+  // Send ended a recording: what is in the box waits for its words, and goes in the same message (talk.js spoken).
+  let along = false;
   async function go() {
     S.queued = false;
     const [said, files] = [input.value.trim(), S.attachments];
@@ -48,11 +50,20 @@ export function createComposer(talk, win, { tools = [], orb = null } = {}) {
   }
   el.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!trusted(e) || S.queued) return;
+    if (!trusted(e) || S.queued || along) return;
+    if (talk.finish((nothing) => {
+      const was = along; // still here: no message has taken it
+      along = false;
+      draw();
+      if (was && nothing) sendBox();
+    })) return (along = true), draw();
+    sendBox();
+  });
+  function sendBox() {
     if (S.attachments.some((a) => a.status === 'error')) return A.note('A file did not get there: try it again or remove it, then send.', 'warn');
     if (S.attachments.some((a) => a.status !== 'done')) return (S.queued = true), draw();
     void go();
-  });
+  }
   file.addEventListener('change', () => {
     const files = [...file.files];
     file.value = ''; // the same file can be picked again after it was removed
@@ -74,7 +85,26 @@ export function createComposer(talk, win, { tools = [], orb = null } = {}) {
     A.addFiles([...e.dataTransfer.files]);
   });
   // What is said takes the files along too, as in Classic.
-  talk.staged({ take: A.takeAttachments, back: (files) => files.length && ((S.attachments = [...files, ...S.attachments]), draw()) });
+  talk.staged({
+    async take() {
+      const files = await A.takeAttachments();
+      const text = along ? input.value.trim() : '';
+      along = false;
+      if (text) (input.value = ''), fit();
+      draw();
+      return { files, text };
+    },
+    back({ files, text }) {
+      if (text) input.value = [text, input.value].filter(Boolean).join('\n');
+      S.attachments = [...files, ...S.attachments];
+      draw();
+      fit();
+    },
+  });
 
-  return { el, input, focus: () => input.focus(), draw: () => void (stop.hidden = !talk.busy()) };
+  return { el, input, focus: () => input.focus(), draw() {
+    stop.hidden = !talk.busy();
+    const says = talk.recording() ? 'Send the recording' : 'Send';
+    if (send.title !== says) (send.title = says), send.setAttribute('aria-label', says);
+  } };
 }

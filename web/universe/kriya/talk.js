@@ -5,13 +5,14 @@ import { clickerFromHost, initClicker } from '/ui/clicker.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
+import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { gist } from '/ui/app/dom.js';
-import { isSpeaking, onHandsFree, onSpeaking, repeatSpoken, setLastSpoken, speak, stopSpeaking } from '/ui/voice.js';
+import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, setLastSpoken, speak, stopSpeaking, voice } from '/ui/voice.js';
 import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
-import { isBusy, readsAloud, voiceView } from './rules.js';
+import { DISCARD, isBusy, readsAloud, voiceView } from './rules.js';
 
 const KEY = 'kriya-os-talk';
 const shell = window.kriyaUniverse ?? null; // the desktop app around the page; none in a browser
@@ -153,8 +154,9 @@ function createTalk(desk) {
   /** What was said. Stop, and the answer to a question on the screen, never go to a model. */
   const wasSaid = new Set(); // recordings that got as far as a message: sent again, they are that message
   async function sentence(said, take) {
+    heard = true;
     if (take && wasSaid.has(take)) return spoken(said, take);
-    if (ways.shut()) return '';
+    if (ways.shut() && !L.muted) return ''; // muted: it was said before that
     const m = meaning(said, { ask: S?.ask, askAt, began: began(), phase: S?.phase });
     if (m.do === 'note') return note(m.text || UNCLEAR), '';
     note('');
@@ -167,15 +169,21 @@ function createTalk(desk) {
     }
     return '';
   }
-  /** To Kriya, with the files that wait in the box. Not taken: the recording is kept, with Resend (web/voicefailed.js). */
+  /**
+   * To Kriya, with the files that wait in the box, and with the text in it when Send ended the recording: one message.
+   * Not taken: the recording is kept, with Resend (web/voicefailed.js), and the rest is back in the box.
+   */
   async function spoken(said, take) {
     if (take) wasSaid.add(take);
-    const files = (await staged?.take()) ?? [];
-    if (await say(said, 'voice', { files, take })) return '';
-    staged?.back(files);
+    const took = await Promise.all(boxes.map((b) => b.take()));
+    const files = took.flatMap((t) => t.files);
+    if (await say([...took.map((t) => t.text), said].filter(Boolean).join('\n\n'), 'voice', { files, take })) return '';
+    boxes.forEach((b, i) => b.back(took[i]));
     throw new Error(L.note || 'That did not reach Kriya.');
   }
-  let staged = null; // the message box (composer.js): { take() → its files, back(files) }
+  // The message boxes (composer.js): { take() → { files, text }, back({ files, text }) }. A page has the window's and the
+  // phone's, one of them on the screen; what waits in either goes along.
+  const boxes = [];
   async function stop() {
     stopSpeaking();
     gaveUp++;
@@ -237,19 +245,37 @@ function createTalk(desk) {
   function end() {
     if (!ways.end()) note(L.phone ? 'Hold the button while you talk.' : 'Hold it while you talk.');
   }
-  function cancel() {
-    if (!L.take) return false;
-    ways.cancel();
+  const cancel = () => ways.discard();
+  /**
+   * Send, while a recording runs: it ends at once and goes to Kriya. over(nothing): when that is done; nothing: there was
+   * nothing said in it. False: nothing is being recorded (or Settings → Voice says that Send does not send recordings).
+   */
+  let ended = null;
+  let heard = false; // the recording came to something: words, or a recording that is kept, or it was called off
+  const recording = () => voice.state === 'rec' && voice.target?.kind === 'universe' && sendSendsRecording();
+  function finish(over) {
+    if (!recording()) return false;
+    heard = false;
+    if (!ways.finish()) return false;
+    ended = over;
     return true;
   }
+  onTake((what) => (what === 'failed' || what === 'cancelled') && (heard = true));
+  onVoice((v) => {
+    if (v.state !== 'idle' || !ended) return;
+    const f = ended;
+    ended = null;
+    f(!heard);
+  });
+  /** On: what is being said is sent first. */
   function mute(on) {
-    ways.cancel();
     if (on) stopSpeaking();
+    else ways.cancel();
     L.muted = on;
     if (L.way === 'hands') keep({ open: !on });
     if (on) L.live = '';
     note('');
-    ear.set('muted', on);
+    ways.mute(on);
     paint();
   }
   function setWay(w) {
@@ -262,6 +288,7 @@ function createTalk(desk) {
   }
 
   // ---- keys: Space while nothing takes text, and Ctrl+Alt+K everywhere in the page
+  const menuOpen = () => !!document.querySelector('dialog[open], [role="menu"]:not([hidden]), .kw-pop');
   let space = false;
   let walks = false; // the focus was last moved with the keyboard, not by a click
   addEventListener('pointerdown', () => (walks = false), true);
@@ -288,7 +315,7 @@ function createTalk(desk) {
       if (!e.repeat && !space) (space = true), down();
       return;
     }
-    if (e.key === 'Escape' && cancel()) e.stopPropagation();
+    if (e.key === 'Escape' && DISCARD.esc && !menuOpen() && cancel()) e.stopPropagation();
   }, true);
   addEventListener('keyup', (e) => {
     if (combo && (e.code === 'KeyK' || e.key === 'Control' || e.key === 'Alt')) key(e, false);
@@ -306,9 +333,12 @@ function createTalk(desk) {
   });
 
   // ---- the clicker, with the buttons that mean something here
+  // While it records, its talk button (and F8) sends what was said, as in Classic. Enter in the message box is Send, and Esc is
+  // the listener above: a menu that is open has it first.
   initClicker({
     tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), cancel: () => cancel() || void stop(),
     repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), changes: () => {}, dictating: () => false,
+    keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });
 
   // ---- the desktop app around it
@@ -369,12 +399,14 @@ function createTalk(desk) {
   })();
 
   return {
-    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, mute, recalibrate, setWay, key, note, paint,
+    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
     get S() {
       return S;
     },
     busy: () => isBusy(S, L, master()),
-    staged: (o) => void (staged = o),
+    /** Kriya works on something that was said here: the screen stays awake for the answer. */
+    answering: () => one !== null && (!!L.sending || (S?.phase === 'working' && !!S.job?.here && S.job.via === 'voice')),
+    staged: (o) => void boxes.push(o),
     setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
     view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, master()?.status === 'working' && !['working', 'asking'].includes(S?.phase)),
     on: (f) => (painters.add(f), () => painters.delete(f)),

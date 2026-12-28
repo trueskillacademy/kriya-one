@@ -80,6 +80,8 @@ export function stepLine(s) {
   const p = s?.job?.parts?.findLast?.((x) => x.s === 'working');
   return p?.t || s?.job?.title || 'One moment';
 }
+/** OSVOICE1: throwing a recording away while it runs: by the small ✕ beside its state, and by Esc. */
+export const DISCARD = { button: true, esc: true };
 /** What the round button does now, for the ones who can't see it. */
 export const orbLabel = (l) => (l.muted ? 'Unmute' : l.way === 'hands' ? 'Mute' : l.take ? 'End talking' : l.way === 'hold' ? 'Hold to talk' : 'Start talking');
 
