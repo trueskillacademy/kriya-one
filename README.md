@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.9](https://img.shields.io/badge/version-0.5.9-informational)](CHANGELOG.md)
+[![Version 0.5.10](https://img.shields.io/badge/version-0.5.10-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.9
+## What's new in 0.5.10
 
-- **Meeting Coach: cards you decide**: three or four cards show what to ask next, terms explained, what to be careful about, or anything you describe. A card can use your context pack, a file or a folder, or ask Kriya. Meetings can use their own AI model (Claude Code, Codex or a local model), and names you hide are hidden in your files too.
-- **Meeting Coach: hide from screen sharing**: in the desktop app Kriya asks the system to keep the coach window out of what you share. Windows leaves it out. On macOS 15 and later others may still see it when you share the whole screen: check with a test call, or share only one window or a browser tab. Not possible on Linux.
-- **A tiny voice, built in**: Paradee's Heart speaks English at once, offline, on any computer. Nine more small voices download when you choose them. Your default voice does not change.
-- **Changing the voice doesn't interrupt you**: a new voice model downloads first while the one before keeps working, and switching or restarting the voice engine no longer breaks what you are saying.
-- **3D Studio**: say "design me a cable clip for a 22 mm desk edge" and get a 3D model on the canvas with size sliders, physics, estimated loads, build steps, and STL, STEP and 3MF files to download.
-- **Kriya makes Office files**: ask for a presentation, a document or a spreadsheet and get a .pptx, .docx or .xlsx file. Kriya checks each file before it gives it to you. They have not been tried in Microsoft Office yet.
-- **Companion (Beta)**: a small window that listens while it is open and works on your computer. It is in the ⋯ menu and in the tray or menu bar. Say what you want, add to it while it works, or say stop; it answers in short text. To let it use your apps, press Set it up once. It asks before it sends, pays or deletes, and never types passwords. You can switch it off in Settings → Devices → Machines.
+- **Send and Mute finish what you are saying (in the OS view)**: press Send while Kriya records and it goes at once, together with what you typed. Mute sends what you said, then turns the microphone off.
+- **Throw a recording away (in the OS view)** with the small ✕ beside "Recording", or Esc.
+- **The phone's screen stays on while you use the OS view**: change it in Settings → Voice → Keep screen awake.
+- **Files go along with what you say (in the OS view)**: on a computer, files in the message box are now sent with your spoken message too.
+- **The row of workers is back (in the OS view)**: above the message box on a phone, and when Kriya's window is at a side. Press one to open it; on a phone, hold it for details.
+- **A page Kriya shows comes to the front (in the OS view)**: the Whiteboard opens with it. It waits while you type or talk. Background jobs only show a note.
+- **Two quick taps go home (in the OS view)**: on a phone, tap twice on a bar or an empty place to go to the home screen. Your apps stay open.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.9 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.9) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.10 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.10) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
