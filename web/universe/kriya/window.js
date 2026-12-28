@@ -135,7 +135,8 @@ function parts(desk, talk, phone = false) {
       box.append(h('div', { class: 'k-acts' }, button('a-yes', 'Yes', 'go', () => talk.approve(r.approval, true), box), button('a-no', 'Not now', '', () => talk.approve(r.approval, false), box)));
       return box;
     }
-    return h('div', { class: `k-line${r.bad ? ' bad' : ''}` }, r.worker ? h('button', { type: 'button', onclick: () => desk.openApp('workforce', { tab: r.worker }) }, r.text) : r.text);
+    return h('div', { class: `k-line${r.bad ? ' bad' : ''}` }, r.worker ? h('button', { type: 'button', onclick: () => desk.openApp('workforce', { tab: r.worker }) }, r.text) : r.text,
+      r.fix ? h('div', { class: 'k-acts' }, h('button', { type: 'button', class: 'k-btn go', 'data-fix': '', onclick: () => desk.openApp('settings', { tab: r.fix.tab }) }, r.fix.label)) : null);
   }
   /** One node for each message, patched: nothing the person reads jumps. Follows the end only when it was at the end. */
   function drawLog(short) {

@@ -121,3 +121,8 @@ test('the gear: how the measuring of the room goes, in plain words, and why it c
   assert.match(v({ hold: 'meeting', mic: 'off' }).sub, /Meeting Coach/);
   assert.equal(v({ muted: true, mic: 'off' }).state, 'off');
 });
+
+test('no AI signed in, or a plan without it: the line has the way to put it right', () => {
+  const line = (kind?: string) => R.row({ id: 'e', role: 'event', text: 'No AI engine is ready', meta: { kind, error: true } }, null) as any;
+  assert.deepEqual([line('no-engine').fix.tab, line('engine-plan').fix.tab, line().fix], ['signins/accounts', 'assistant/engines', undefined]);
+});

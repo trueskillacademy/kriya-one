@@ -1084,7 +1084,7 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 /* OS view or Classic (web/one/cards/view.js) */
 .vw-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin: 12px 0; }
 .vw-pick {
-  display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 14px; text-align: start;
+  display: flex; align-items: center; gap: 12px; height: auto; min-height: 64px; padding: 12px 14px; text-align: start;
   color: var(--ts-text); background: var(--ts-surface); border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-md);
   & > span { display: grid; gap: 2px; flex: 1; min-width: 0; white-space: normal; font-weight: 400; }
   & .icon { width: 20px; height: 20px; flex: none; }

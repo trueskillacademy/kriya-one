@@ -101,6 +101,8 @@ export const readsAloud = (m, s) => m?.role === 'assistant' && !m.meta?.progress
 
 // ---------------------------------------------------------------- the conversation
 
+/** Kriya can't answer until this is done: the button, and where it is in Settings (Classic's links, web/app/chat.js). */
+const FIX = { 'no-engine': { label: 'Sign in to an AI', tab: 'signins/accounts' }, 'engine-plan': { label: 'Choose another AI', tab: 'assistant/engines' } };
 /** A chat message as a row here: { id, who: 'you' | 'kriya' | 'line' | 'ask', … }, or null: not for this window. */
 export function row(m, state) {
   const meta = m.meta ?? {};
@@ -114,7 +116,7 @@ export function row(m, state) {
     return { id: m.id, who: 'line', text: `${{ approved: 'You said yes', cancelled: 'No longer needed' }[a.status] ?? 'You said no'}: ${a.title ?? m.text}` };
   }
   if (meta.kind === 'compact') return { id: m.id, who: 'line', text: 'Older messages are folded into a summary.' };
-  return m.text ? { id: m.id, who: 'line', text: m.text, bad: !!meta.error, worker: meta.workerId ?? null } : null;
+  return m.text ? { id: m.id, who: 'line', text: m.text, bad: !!meta.error, worker: meta.workerId ?? null, ...(FIX[meta.kind] ? { fix: FIX[meta.kind] } : {}) } : null;
 }
 export const rows = (chat, state) => chat.map((m) => row(m, state)).filter(Boolean);
 /** The small window: the last words of each side, and the steps between them. */
