@@ -12,6 +12,7 @@ import { makeDesktop } from './desktop.js';
 import { makePhone } from './phone.js';
 import { makePrefs } from './prefs.js';
 import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
+import { wake, wireWake } from '../app/wake.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor } from './kriya/talk.js';
 import { clockText, dayText } from './widgets.js';
@@ -283,6 +284,7 @@ async function frame(w) {
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'files') return void appFiles(w, port, m);
       if (m.t === 'pressed') {
+        wake.poke(); // a swipe too, which is no press for the browser
         raise(w.app.id);
         // Where the app keeps the press to itself (its toolbar), its page would not get the keyboard.
         setTimeout(() => front === w.app.id && document.activeElement !== el && !w.el.inert && el.focus());
@@ -900,6 +902,7 @@ async function setUpDesktop() {
   setTools(st);
   $('kriya').hidden = $('conv').hidden = false;
   kWin = mountKriya($('kriya'), desk);
+  wireWake({ thinking: talkFor(desk).answering }); // keep the screen awake while it is used
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
   if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();

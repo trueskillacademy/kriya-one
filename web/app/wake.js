@@ -22,17 +22,24 @@ window.kriyaWake = wake;
 
 const held = (reason, on) => (on ? wake.hold(reason) : wake.drop(reason));
 
-/** Boot (app.js): follow the recorder, the speech, the assistant's turn and the user's taps and keys. */
-export function wireWake() {
+/**
+ * Boot (app.js; the OS view: web/universe/universe.js): follow the recorder, the speech, the assistant's turn and the
+ * user's taps and keys. thinking(): is the assistant busy with something said here?
+ */
+export function wireWake({ thinking = () => S.voiceTurn && S.master?.status === 'working' } = {}) {
   onVoice((v) => {
     held('rec', v.state === 'rec');
     held('sending', v.state === 'busy');
   });
   onSpeaking((on) => held('speaking', on));
   // Thinking about what was said here (a voice turn): until the turn ends and its reply is read.
-  setInterval(() => held('thinking', S.voiceTurn && S.master?.status === 'working'), 1000);
+  setInterval(() => held('thinking', thinking()), 1000);
   const poke = () => wake.poke(S.voiceOnly ? VOICE_ONLY_LINGER_MS : undefined);
   addEventListener('pointerdown', poke, { capture: true, passive: true });
   addEventListener('keydown', poke, { capture: true, passive: true });
+  // A tap or a key inside a frame (an app of the OS view, a canvas page, VS Code) is never heard here, but the browser counts
+  // it as the user's activity on this page too, for a few seconds (OSWAKE1).
+  setInterval(() => document.activeElement?.tagName === 'IFRAME' && navigator.userActivation?.isActive && poke(), 1000);
   onVoicePrefs((k) => k === 'keepAwake' && wake.sync());
+  wake.sync(); // 'always': from the start
 }
