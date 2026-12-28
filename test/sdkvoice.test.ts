@@ -80,6 +80,11 @@ test('a model that does not know the language says so, and nothing is spoken wro
   await assert.rejects(say('a', { lang: 'x'.repeat(40) }), code('bad_request'));
 });
 
+test('the languages Supertonic speaks are the engine’s own list', async () => {
+  const { SUPERTONIC_LANGS } = await import('../server/voicedaemon/drivers.ts');
+  assert.deepEqual([...speech.SPEAKS_MANY].sort(), [...SUPERTONIC_LANGS].filter((l) => l !== 'na').sort());
+});
+
 test('voice that runs only in Kriya’s own window is not there for apps', async () => {
   config.nativeVoice = null;
   config.browserVoice = {} as any;

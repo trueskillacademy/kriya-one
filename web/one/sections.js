@@ -22,6 +22,7 @@ import { jailCard, jailState, passwordChange, secretsCard } from './cards/securi
 import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
+import { appsCard } from './cards/apps.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
 import { progToolsCard } from './cards/progtools.js';
 import { otpCard, vaultCard } from './cards/vault.js';
@@ -65,6 +66,7 @@ export const MAKERS = {
   network: networkCard,
   signins: signinsCard,
   telegram: telegramCard,
+  apps: appsCard,
   connectors: connectorsCard,
   phone: phoneCard,
   desktop: desktopCard,

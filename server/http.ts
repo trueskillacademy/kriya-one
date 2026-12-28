@@ -32,6 +32,7 @@ import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as sdk from './sdk.ts';
 import * as os from './os.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
@@ -434,6 +435,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   }
   // Only the panel's own code runs in the panel page (panelauth.ts): not a canvas page's file injected into it.
   if (!entered && !panelAuth.scriptGate(req, p)) throw new HttpError(403, 'not a script for the panel');
+
+  // Kriya One, apps of the Kriya SDK (sdk.ts): their own key, never the cookie; everything under /api/sdk ends there.
+  if (side === 'panel' && !entered && one.isOne() && (await sdk.route(req, res, url, clientIp(req), json, readBody))) return;
 
   // Agents and tool servers: bearer token, no cookie.
   if (p === '/mcp' || p.startsWith('/api/agent/')) {

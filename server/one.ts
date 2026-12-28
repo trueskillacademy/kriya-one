@@ -35,6 +35,7 @@ import * as oneShares from './oneshares.ts';
 import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as companion from './companion.ts';
+import * as sdk from './sdk.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
 import { NAME as UNIVERSE_NAME } from './universeapps.ts';
@@ -485,6 +486,7 @@ export function init() {
   coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
+  sdk.init({ read: readOwn, write: writeOwn }); // Settings → Sign-ins → Connected apps: .one/sdk.json (no key in it)
   universe.init({ read: readOwn, write: writeOwn }); // The OS view: .one/universe.json
   osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the question at the end of setup: .one/osdesk.json
   Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
@@ -2837,6 +2839,18 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         if (e instanceof companion.CompanionError) throw new OneError(e.message, e.status);
         throw e;
       }
+    }
+    // Connected apps (sdk.ts): their keys are made and removed by the signed-in user in Settings only.
+    if (p.startsWith('/api/one/sdk/')) {
+      const ad = await import('./agentdesktop.ts');
+      const user = () => {
+        try {
+          ad.assertSettingsUser(req);
+        } catch {
+          throw new OneError('Connected apps can only be changed by the signed-in user in Settings.', 403);
+        }
+      };
+      if (await sdk.ownerRoute(req, res, p, user, ctx.json, ctx.readJson)) return true;
     }
     // The OS view: the same switch.
     if (p === '/api/one/universe' && method === 'GET') return ctx.json(res, 200, { on: universe.isOn(), name: UNIVERSE_NAME }), true;

@@ -62,7 +62,13 @@ function turn<T>(app: App, signal: AbortSignal, f: (s: AbortSignal) => Promise<T
       else counts.delete(app.id);
     };
     const job: Job = {
-      run: () => f(AbortSignal.any([signal, AbortSignal.timeout(RUN_MS)])).then(ok, no).finally(over),
+      run: async () => {
+        const s = AbortSignal.any([signal, AbortSignal.timeout(RUN_MS)]);
+        const end = new Promise<never>((_, bad) => s.addEventListener('abort', () => bad(s.reason), { once: true }));
+        end.catch(() => {});
+        await Promise.race([f(s), end]).then(ok, no); // an engine that ignores the signal doesn't hold up the others
+        over();
+      },
       drop: () => (over(), no(new SdkError('busy', 'Cancelled.'))),
     };
     const gone = () => {
@@ -96,14 +102,15 @@ function langOf(v: unknown): string {
   return v.split('-')[0]!.toLowerCase();
 }
 
-const SPEAKS_MANY = new Set(['en', 'ko', 'ja', 'ar', 'bg', 'cs', 'da', 'de', 'el', 'es', 'et', 'fi', 'fr', 'hi', 'hr', 'hu', 'id', 'it', 'lt', 'lv', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sv', 'tr', 'uk', 'vi']);
+/** Supertonic 3's (voicedaemon/drivers.ts SUPERTONIC_LANGS; test/sdkvoice.test.ts: they agree). */
+export const SPEAKS_MANY = new Set(['en', 'ko', 'ja', 'ar', 'bg', 'cs', 'da', 'de', 'el', 'es', 'et', 'fi', 'fr', 'hi', 'hr', 'hu', 'id', 'it', 'lt', 'lv', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sv', 'tr', 'uk', 'vi']);
 /** The built-in engine: does the model in use know the language? Only what is known for sure counts. */
 function knows(kind: 'asr' | 'tts', lang: string, v?: string) {
   const nv = config.nativeVoice!;
   if (lang === 'en') return;
   const id = nativeUse(kind, nv, v || nv.ttsVoice || '').model;
   const onnx = voiceHost.onnxModel(kind, id, nv.backend) !== null;
-  const ok = kind === 'asr' ? (onnx ? (ASR_MODELS as Record<string, { languages?: unknown }>)[id]?.languages === 'many' : false) : onnx && id === 'supertonic-3' && SPEAKS_MANY.has(lang);
+  const ok = kind === 'asr' ? (onnx ? (ASR_MODELS as Record<string, { languages?: unknown }>)[id]?.languages === 'many' && nameOf(lang) !== lang : false) : onnx && id === 'supertonic-3' && SPEAKS_MANY.has(lang);
   if (ok) return;
   const label = ((kind === 'asr' ? ASR_MODELS : TTS_MODELS) as Record<string, { label?: string }>)[id]?.label ?? 'The model in use';
   throw new SdkError('not_ready', `${label} does not ${kind === 'asr' ? 'understand' : 'speak'} ${nameOf(lang)}. Choose a ${kind === 'asr' ? 'listening' : 'speaking'} model that does in Kriya’s Settings, under Voice.`);
@@ -117,7 +124,8 @@ const OFF = { asr: 'Speech to text is not set up for apps. Choose a voice engine
 export async function available(): Promise<{ listen: boolean; speak: boolean }> {
   if (!config.nativeVoice && config.browserVoice) return { listen: false, speak: false };
   const s = await voice.voiceStatus().catch(() => null);
-  return { listen: s?.asr === true, speak: s?.tts === true };
+  const down = (s as { fallback?: { down?: { asr?: boolean; tts?: boolean } } } | null)?.fallback?.down;
+  return { listen: s?.asr === true && !down?.asr, speak: s?.tts === true && !down?.tts };
 }
 
 function told(e: unknown, signal: AbortSignal): SdkError {
