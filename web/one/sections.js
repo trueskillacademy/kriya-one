@@ -30,6 +30,7 @@ import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { dictationCard } from './cards/dictation.js';
 import { automationsCard, boardCard } from './cards/work.js';
+import { viewCard } from './cards/view.js';
 import { workersCard } from './cards/workers.js';
 import { glanceCard } from './cards/glance.js';
 import { brainCard, connectorsCard, signinsCard } from './cards/signins.js';
@@ -51,6 +52,7 @@ export const MAKERS = {
   engines: enginesCard,
   workers: workersCard,
   'gortex-savings': codeGraphSavingsCard,
+  view: viewCard,
   theme: appearanceCard,
   services: servicesCard,
   'local-models': localModelsCard,

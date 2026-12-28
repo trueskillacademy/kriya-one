@@ -32,6 +32,6 @@ export function makePrefs(desk, o) {
     /** Only what is on this computer or on its way; null: could not be asked. */
     parts: () => desk.api('/api/os/newapp/list').then((r) => r.parts.filter((p) => p.state === 'have' || p.state === 'loading').map(partOf), () => null),
     removePart: (id) => desk.api('/api/os/newapp/parts/remove', { body: { id } }),
-    switchTo: (view) => view === 'classic' && o.classic(),
+    switchTo: async (view) => view === 'classic' && o.classic(),
   };
 }

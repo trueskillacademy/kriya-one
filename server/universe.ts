@@ -105,8 +105,6 @@ export interface Main {
   /** Hand it to the running turn, between two steps. False: it can't take it. */
   steer: (text: string) => Promise<boolean>;
   interrupt: () => Promise<void>;
-  /** The list of calls changed: an idle session is started again (its conversation goes on), a busy one before its next turn. */
-  callsChanged: () => Promise<void>;
 }
 export interface Deps {
   main: Main;
@@ -132,13 +130,6 @@ const realMain: Main = {
   },
   async interrupt() {
     await (await import('./master.ts')).interruptMaster();
-  },
-  async callsChanged() {
-    const r = rec();
-    // Claude Code reads the list once, when it starts; the others start a program for every turn.
-    if (!r || (config.masterHarness !== 'claude' && config.masterHarness !== 'local')) return;
-    if (r.turn || store.state.inbox.length) return void store.update(() => (r.configHash = null));
-    await (await import('./master.ts')).restartMaster();
   },
 };
 
@@ -177,7 +168,7 @@ function noView() {
   return { front: null, open: [] as string[], files: {}, redo: [] as string[], inst: {} };
 }
 function blank(): Saved {
-  return { on: false, seen: [], told: { conv: '', first: false, how: false, guides: [] }, open: [], given: {} };
+  return { on: io !== null, seen: [], told: { conv: '', first: false, how: false, guides: [] }, open: [], given: {} };
 }
 const save = () => io?.write(FILE, f);
 const appOf = (id: string) => apps.find((a) => a.id === id) ?? null;
@@ -226,8 +217,8 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   io = o;
   deps = { ...deps, ...d };
   const was = io.read<Saved>(FILE);
-  // A file without `told` is from a test build before the OS view: its switch counts for nothing, Kriya stays in Classic.
-  f = { ...blank(), ...(was ? { on: was.on === true && !!was.told, seen: was.seen ?? [], told: { ...blank().told, ...was.told }, open: was.open ?? [], given: was.given ?? {} } : {}) };
+  // Up to 0.5.10 it could be off, and the file said so (`on`): not read any more.
+  f = { ...blank(), ...(was ? { seen: was.seen ?? [], told: { ...blank().told, ...was.told }, open: was.open ?? [], given: was.given ?? {} } : {}) };
   apps = shown(deps.apps());
   canvas.universeHook.decided = decided;
   if (listening) return;
@@ -890,22 +881,8 @@ async function leave() {
   return {};
 }
 
+/** Always in Kriya One; never in a Kriya without it (init was not called). */
 export const isOn = () => f.on;
-export async function setOn(on: unknown) {
-  if (typeof on !== 'boolean') throw new UniverseError(400, 'bad_request', 'on: true or false');
-  if (on !== f.on) {
-    if (!on) {
-      if (working().length || waiting.length) await halt('Stopped');
-      f.given = {};
-      for (const c of [...conns]) c.close(4403, `${NAME} is off`);
-    }
-    f.on = on;
-    changed();
-    bus.publish({ type: 'universe', on, name: NAME });
-    await deps.main.callsChanged().catch((e) => console.error(`${NAME}: ${(e as Error).message}`));
-  }
-  return { on: f.on };
-}
 
 /**
  * After store.load(), before the main session goes on: which request is where. Also: the workers the Beta had for this
@@ -942,7 +919,7 @@ const conns = new Set<ws.WsConn>();
 const refused = (who: Who): UniverseError | null =>
   !who.owner ? new UniverseError(401, 'signed_out', 'Sign in to Kriya first.')
     : !who.panel ? new UniverseError(403, 'refused', `Only Kriya’s own window may use ${NAME}.`)
-      : !f.on ? new UniverseError(404, 'off', `${NAME} (Experimental) is off. Turn it on in Settings.`)
+      : !f.on ? new UniverseError(404, 'off', `This Kriya has no ${NAME}.`)
         : null;
 const CALLS: Record<string, (b: any) => unknown> = { start: () => ({}), say, answer, stop, undo, redo, 'go-on': goOn, cut, remove, leave };
 

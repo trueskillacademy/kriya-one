@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, Menu, Notification, Tray, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
+import { BrowserWindow, Menu, Notification, Tray, WebContentsView, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
 import { createCoachWindows, displayMediaHandler, readCoachState } from './coachwin.mjs';
 import { installCompanion } from './companionwin.mjs';
 import { installUniverse } from './universewin.mjs';
@@ -82,16 +82,19 @@ const coach = createCoachWindows({ make: (b) => new BrowserWindow({ ...b, ...win
 
 /** COMPANION1: Companion's small see-through window (desktop/companionwin.mjs), once the app is ready. @type {ReturnType<typeof installCompanion> | null} */
 let companion = null;
-/** The OS view's full-screen window (desktop/universewin.mjs), once the app is ready. @type {ReturnType<typeof installUniverse> | null} */
+/** The OS view, a second page in the main window (desktop/universewin.mjs), once the app is ready. @type {ReturnType<typeof installUniverse> | null} */
 let universe = null;
 
+const SETTINGS = '/setup#settings';
+/** The window comes to the front, in the view that is in use. */
 function showMain(hash = '') {
   if (!mainWindow) return;
   companion?.mainShown(); // one or the other: Companion closes, its work goes on
-  universe?.hide(); // and the OS view's full screen makes way, its work goes on
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  universe?.front(); // the view that is in use, full screen again when it is the OS view
+  if (hash === SETTINGS && universe?.up) return universe.settings();
   if (hash && activeMode === 'local') mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
 }
 
@@ -102,8 +105,7 @@ app.on('second-instance', (_ev, _argv, _cwd, data) => {
 });
 // macOS: clicking the Dock icon (or opening the app again in Finder) brings the window back, or, if the app was
 // replaced meanwhile, the new version.
-// While the OS view is on the screen, that window is the one to bring forward.
-app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || (universe?.shown ? universe.open() : showMain())));
+app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || showMain()));
 
 // ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
 const replaceWatch = lib.replaceWatcher({ root: app.isPackaged || process.env.KRIYA_DESKTOP_WATCH_INSTALL === '1' ? lib.installRoot({ appRoot: paths.appRoot }) : '' });
@@ -128,6 +130,7 @@ async function checkReplaced(why, { show = false } = {}) {
   slog(`NAT-UPG3: this app was replaced (${r.reason}) [${why}]: relaunching from ${r.stamp.root}`);
   if (visible && mainWindow) {
     showMain();
+    universe?.rest();
     await mainWindow.loadFile(SPLASH_FILE, { query: { status } }).catch(() => {});
   }
   if (activeMode === 'local') {
@@ -554,6 +557,7 @@ async function restartBackend({ why = '' } = {}) {
   busy = true;
   try {
     showMain();
+    universe?.rest(); // Kriya's page opens it again
     await mainWindow?.loadFile(SPLASH_FILE, { query: { status: why || 'Restarting Kriya…' } });
     const seq = bootSeq;
     const ok = await ensureBackend(seq, { action: 'restart' });
@@ -610,13 +614,13 @@ function updateTrayMenu() {
         mode: activeMode,
         serverName: activeServer?.name || '',
         companion: !!companion?.on,
-        universe: universe?.name ?? '',
+        universe: universe?.item ?? '',
         handlers: {
           open: () => showMain(),
           coach: () => coach.open(activeTarget),
           companion: () => companion?.open(),
-          universe: () => universe?.open(),
-          settings: () => showMain('/setup#settings'),
+          universe: () => universe?.swap(),
+          settings: () => showMain(SETTINGS),
           restart: () => restartBackend(),
           switchMode: () => openModePicker({ switching: true }),
           quitLocal: () => quitCompletely(lib.quitPlan('local')),
@@ -682,7 +686,7 @@ function createWindow() {
     saveState();
     if (!isQuitting && tray && activeMode !== 'picker') {
       ev.preventDefault();
-      mainWindow?.hide();
+      universe ? universe.leaveScreen('hide') : mainWindow?.hide();
     }
   });
   let t;
@@ -690,11 +694,13 @@ function createWindow() {
   mainWindow.on('resize', later);
   mainWindow.on('move', later);
   mainWindow.on('restore', () => companion?.mainShown()); // from the taskbar or the Dock
+  universe?.attach(mainWindow);
 }
 
 function saveState() {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
-  lib.saveWindowState(stateFile, { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() });
+  const was = universe?.classicLook; // full screen or the OS view: Classic's own place and size stay as they were
+  lib.saveWindowState(stateFile, was ? { ...was.bounds, maximized: was.maximized } : { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() });
 }
 
 function openExternal(url) {
@@ -836,11 +842,11 @@ app.whenReady().then(() => {
   }
   companion = installCompanion(
     { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
-    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog, onOpen: (open) => (open && universe?.hide(), universe?.lend(open)), alsoHold: (who, on) => universe?.hold(who, on) },
+    { file: path.join(inst.instDir, 'companion-window.json'), windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), coachWindow: () => coach.window, target: () => activeTarget, allowed: fromActivePanel, ozone: app.commandLine.getSwitchValue('ozone-platform'), quitting: () => isQuitting, menuChanged: updateTrayMenu, save: lib.saveWindowState, log: slog, onOpen: (open) => universe?.lend(open), stepAside: () => universe?.leaveScreen('minimize'), alsoHold: (who, on) => universe?.hold(who, on) },
   );
   universe = installUniverse(
-    { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell },
-    { windowOptions, title: TITLE, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), target: () => activeTarget, allowed: fromActivePanel, quitting: () => isQuitting, menuChanged: updateTrayMenu, log: slog },
+    { WebContentsView, globalShortcut, ipcMain, powerMonitor, shell },
+    { windowOptions, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), target: () => activeTarget, allowed: fromActivePanel, menuChanged: updateTrayMenu, log: slog },
   );
   createTray();
   createWindow();

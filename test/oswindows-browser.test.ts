@@ -15,7 +15,7 @@ const CALC = '#win-tool-calculator';
 describe('Several windows in the OS view', { skip: needsChromium }, () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, prepare: (home) => fs.cpSync(FIX, path.join(home, 'tools', 'calculator'), { recursive: true }) });
+    k = await kriyaOne({ engine: true, prepare: (home) => fs.cpSync(FIX, path.join(home, 'tools', 'calculator'), { recursive: true }) });
   });
   after(async () => void (await k?.close()));
   afterEach(async () => {

@@ -10,7 +10,7 @@ import { kriyaOne } from './universe-one.ts';
 describe('An app’s name is there once', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false, tools: 'web-browser,music-player' });
+    k = await kriyaOne({ testApps: false, tools: 'web-browser,music-player' });
     // Only its page is looked at: its live view would start a real browser.
     await k.ctx.route('**/tools/web-browser/app/api/**', (r) => r.abort());
   });

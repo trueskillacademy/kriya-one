@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { webManifest } from '../server/brand.ts';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 // Kriya One's line (0.4.11, the README's since b9fb015): the headline "Your AI team, run from one desk." and, where a
 // longer line fits, the sub-line, in the app: the installable app's description (manifest), the first-run page, Help
@@ -37,6 +38,7 @@ test('the manifest\'s description is the headline and the sub-line', () => {
 before(async () => {
   if (skip) return;
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
+  chooseClassic(HOME);
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && k !== 'KRIYA_DATA'));
   Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude-never'), KRIYA_ONE_HEALTH_MS: '0' });
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

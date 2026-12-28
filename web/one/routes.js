@@ -21,6 +21,7 @@ export const CARDS = {
   engines: { title: 'Engines', words: 'engine engines default main model effort claude code codex openai chatgpt antigravity agy gemini google local model ollama sign in sign out usage quota left restart registry signed in account workers default delegate hand off nano banana machines stay free harness compact' },
   workers: { title: 'Helpers & what they learned', words: 'workers helpers learnings notes earlier workers brief inject tips gotchas same model harness memory' },
   'gortex-savings': { title: 'Code graph savings', words: 'gortex code graph savings tokens saved dollars cost repo repos machines engines' },
+  view: { title: 'OS view or Classic', words: 'os view classic switch desktop old view new view open in default start full screen layout' },
   theme: { title: 'Look', words: 'theme appearance look colours colors light dark mode night high contrast accessibility readable system follow os extra clear' },
   services: { title: 'Add-on services', words: 'services asr tts speech-to-text text-to-speech embeddings image generation vision address host port health token add test default' },
   'local-models': { title: 'Your own models', words: 'local models llm ollama llama.cpp vllm litellm anthropic base url workers main agent local harness fetch models context open source own' },
@@ -129,8 +130,8 @@ export const SECTIONS = [
       { key: 'github', title: 'Developer accounts', cards: ['github'], only: 'advanced', near: 'signins/accounts' },
       { key: 'firebase', title: 'Google Cloud', cards: ['firebase'], only: 'advanced', near: 'files/firebase' },
     ] },
-  { id: 'look', icon: 'palette', name: 'Look', summary: 'How Kriya looks: match your computer, light, dark or extra clear.',
-    subs: [{ key: 'theme', title: 'Look', cards: ['theme'] }] },
+  { id: 'look', icon: 'palette', name: 'Look', summary: 'OS view or Classic, and light, dark or extra clear.',
+    subs: [{ key: 'theme', title: 'Look', cards: ['view', 'theme'] }] },
   { id: 'voice', icon: 'mic', name: 'Voice', summary: 'Talk to your assistant and hear it answer.', advSummary: 'Voice, where it runs on this computer, its models, and the words it should get right.',
     subs: [
       { key: 'basics', title: 'Voice', cards: ['voicesimple'], only: 'express', near: 'voice/voice' },

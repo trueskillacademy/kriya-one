@@ -15,7 +15,7 @@ describe('Connected apps', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   let p: Page;
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false });
+    k = await kriyaOne({ testApps: false });
     await k.ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
     p = await k.page(`/setup${AT}`);
     await p.waitForSelector('#apps [data-apps-list] p');

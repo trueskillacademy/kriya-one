@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { renderIndex, renderLogin, renderOne, renderUniverse, renderWelcome, webManifest } from '../server/brand.ts';
+import { renderIndex, renderLogin, renderOne, renderUniverse, webManifest } from '../server/brand.ts';
 import { config } from '../server/config.ts';
 
 // Kriya One as an installable web app: its pages link the manifest and register the service worker, the manifest
@@ -145,8 +145,9 @@ test('the settings page title names Kriya One once', () => {
   assert.doesNotMatch(title, /Kriya One · Kriya$/);
 });
 
-test('the OS view and the question after setup link the same manifest and worker, from the one place Classic uses', () => {
-  for (const page of [() => renderUniverse('OS view', ''), () => renderWelcome('OS view')]) {
+test('the OS view links the same manifest and worker, from the one place Classic uses', () => {
+  {
+    const page = () => renderUniverse('OS view', '');
     const one = asMode('one', page);
     assert.equal((one.match(/<link rel="manifest" href="\/manifest\.webmanifest">/g) ?? []).length, 1);
     assert.equal((one.match(/<script src="\/ui\/pwa\.js" defer><\/script>/g) ?? []).length, 1);

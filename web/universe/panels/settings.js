@@ -51,6 +51,7 @@ async function load(el) {
     back: () => (place.hash = '#settings'),
     titled: (_title, name) => said(name),
     toTop: () => scroll.scrollTo(0, 0),
+    toClassic: () => desk.osPrefs?.switchTo('classic'),
   }));
   root.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[href^="#"]');

@@ -37,7 +37,7 @@ describe('Live data in open apps', () => {
   const has = (kind: Kind, text: string, x = p) => async () => (await app(kind, x).locator('li', { hasText: text }).count()) === 1;
 
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false, prepare: (home: string) => {
+    k = await kriyaOne({ engine: true, testApps: false, prepare: (home: string) => {
       toolsDir = path.join(home, 'tools');
       for (const [kind, name] of Object.entries(KINDS)) {
         const dir = path.join(toolsDir, `tasks-${kind}`);

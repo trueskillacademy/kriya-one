@@ -269,7 +269,7 @@ export function createCompanion(d) {
       shortcutOk = false;
     }
     const m = d.main();
-    if (m && !m.isDestroyed() && m.isVisible() && !m.isMinimized()) m.minimize();
+    if (m && !m.isDestroyed() && m.isVisible() && !m.isMinimized()) (d.stepAside ?? (() => m.minimize()))();
     win.loadURL(url).catch((e) => log(`companion: ${url} did not load: ${e?.message || e}`));
     win.showInactive();
     log(`companion: ${url} (${d.kind.floating ? 'see-through, on top' : 'a normal window: this desktop allows no more'}; shortcut ${shortcutOk ? 'on' : 'refused'})`);
@@ -373,7 +373,7 @@ export function createCompanion(d) {
 /**
  * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, globalShortcut, ipcMain, powerMonitor,
  * screen, shell }. o: { file, windowOptions(), title, main(), showMain(), coachWindow(), target() → the active Kriya,
- * allowed(ev) → the IPC came from its panel, onOpen(open), alsoHold(who, on) (The OS view's window), ozone, quitting(), menuChanged(), save(file, state), log }.
+ * allowed(ev) → the IPC came from its panel, onOpen(open), alsoHold(who, on) (the OS view), stepAside(): the main window minimises, ozone, quitting(), menuChanged(), save(file, state), log }.
  */
 export function installCompanion(e, o) {
   const platform = process.platform;
@@ -397,10 +397,11 @@ export function installCompanion(e, o) {
     save: (p) => o.save(o.file, p),
     log: o.log,
     quitting: o.quitting,
+    stepAside: o.stepAside, // the OS view leaves full screen first (desktop/universewin.mjs)
     onOpen: (open) => {
       const m = o.main();
       if (m && !m.isDestroyed()) m.webContents.send('kriya:companion-open', open);
-      o.onOpen?.(open); // after that: the OS view makes way, and the main window must not listen in between
+      o.onOpen?.(open); // after that: the OS view stops listening, and Classic must not listen in between
     },
   });
   const { info, 'open-kriya': back } = ctl.calls;

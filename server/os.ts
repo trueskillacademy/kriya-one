@@ -8,8 +8,7 @@ import { NAME } from './universeapps.ts';
 import { UniverseError } from './universebridge.ts';
 
 // The OS view's own calls: /api/os/<part>/... goes to the file of that part, after the same checks as /api/universe/*
-// (signed in, the panel's own token, switched on). /api/os/choice is the one call that works while it is off: the question
-// at the end of setup (osdesk.ts), which turns it on.
+// (signed in, the panel's own token).
 
 type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
 type ReadJson = (req: http.IncomingMessage, limit?: number) => Promise<any>;
@@ -59,8 +58,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   try {
     const no = signedIn(who);
     if (no) throw no;
-    if (m[1] === 'choice' && url.pathname === '/api/os/choice' && req.method === 'POST') return json(res, 200, await desk.choose((await readJson(req, 4096))?.view)), true;
-    if (!universe.isOn()) throw new UniverseError(404, 'off', `${NAME} is off. Turn it on in Settings.`);
+    if (!universe.isOn()) throw new UniverseError(404, 'off', `This Kriya has no ${NAME}.`);
     const r = await part(m[1]!);
     if (r && (await r.route(req, res, url, who, json, readJson))) return true;
     throw new UniverseError(404, 'not_found', 'not found');

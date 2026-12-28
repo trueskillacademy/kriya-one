@@ -14,7 +14,7 @@ describe('Settings in the OS view is Classic’s page', () => {
   const bye: (() => void)[] = [];
   const W = '#win-settings';
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false });
+    k = await kriyaOne({ testApps: false });
     p = await k.ctx.newPage();
     classic = await k.ctx.newPage();
     for (const x of [p, classic]) x.on('pageerror', (e) => k.errors.push(e.message));

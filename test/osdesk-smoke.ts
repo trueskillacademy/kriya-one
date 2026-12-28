@@ -3,7 +3,7 @@
 import { kriyaOne } from './universe-one.ts';
 
 const [shot, width = '1440', height = '900', look] = process.argv.slice(2);
-const k = await kriyaOne({ on: true, testApps: false });
+const k = await kriyaOne({ testApps: false });
 let code = 1;
 try {
   const p = await k.ctx.newPage();

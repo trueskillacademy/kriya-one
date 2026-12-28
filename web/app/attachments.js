@@ -132,5 +132,10 @@ export function attachments({ S, h, render, chips, send }) {
     const el = chips.querySelector(`[data-att="${a.id}"]`);
     if (el) el.replaceWith(chipFor(a));
   }
-  return { note, addFiles, removeAttachment, takeAttachments, chipFor };
+  /** Files that were uploaded before this page was loaded (web/app/keepdraft.js). */
+  function restoreFiles(files) {
+    for (const f of files) S.attachments.push({ ...f, id: ++attSeq, status: 'done', loaded: f.size });
+    render();
+  }
+  return { note, addFiles, removeAttachment, takeAttachments, chipFor, restoreFiles };
 }

@@ -21,5 +21,7 @@ export const place = {
   /** The page's title, and the name of what shows. */
   titled: (title, _name) => (document.title = title),
   toTop: () => scrollTo(0, 0),
+  /** In the OS view: the way to Classic. null here, which is Classic. */
+  toClassic: null,
 };
 export const byId = (id) => place.root.querySelector(`#${id}`);

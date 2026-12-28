@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 const CHROME = process.env.CHROMIUM_PATH ?? '';
 const skip = !CHROME || !fs.existsSync(CHROME) ? 'no Chromium (CHROMIUM_PATH)' : false;
@@ -55,6 +56,7 @@ before(async () => {
   const fakeAgy = path.join(ROOT, 'fake-agy.sh');
   fs.writeFileSync(fakeAgy, '#!/bin/sh\necho "not signed in"\nexit 1\n', { mode: 0o755 });
   // Agents on, and no engine signed in (a fresh home): Claude Code, the assistant's engine, quits at once.
+  chooseClassic(AGENT);
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: HOMEDIR, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_VOICE_AUTO_SETUP: '0', UPA_HOME: AGENT, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), KRIYA_ONE_PORT: String(PORT),
     UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0', KRIYA_ONE_CLI: '0', CLAUDE_CONFIG_DIR: path.join(HOMEDIR, '.claude'),

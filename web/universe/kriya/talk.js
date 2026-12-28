@@ -343,7 +343,7 @@ function createTalk(desk) {
 
   // ---- the desktop app around it
   // The shortcut that works in every program, while this page is hidden: one sentence, press to start and press to end, in
-  // every way of talking. The main window is quiet meanwhile (desktop/universewin.mjs), so only one listens.
+  // every way of talking. Classic is quiet meanwhile (desktop/universewin.mjs), so only one listens.
   let outside = false;
   function talkOutside() {
     if (outside) return end();
@@ -373,7 +373,7 @@ function createTalk(desk) {
     if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), paint();
     if (m.type === 'shown') {
       if (outside) (outside = false), L.muted && ear.set('muted', true), ways.set(L.way);
-      // Hidden: Classic's window listens now, never both.
+      // Not seen: Classic listens now, or nobody. Never both.
       if (!m.on) ways.cancel();
       ear.set('closing', !m.on);
       L.closing = !m.on;
@@ -387,6 +387,7 @@ function createTalk(desk) {
       L.soundSettings = !!info.soundSettings;
       L.hold = info.hold ?? null;
       L.away = info.away ?? null;
+      if (info.shown === false) (L.closing = true), ear.set('closing', true); // started in the tray: not seen yet
       ear.set('hold', !!L.hold);
       ear.set('away', !!L.away);
     }

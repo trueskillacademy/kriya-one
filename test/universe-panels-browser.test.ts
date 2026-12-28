@@ -8,7 +8,7 @@ import { kriyaOne } from './universe-one.ts';
 
 describe('The OS view: Whiteboard and Kriya’s own canvas', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
-  before(async () => void (k = await kriyaOne({ on: true })));
+  before(async () => void (k = await kriyaOne()));
   after(async () => void (await k?.close()));
   const desk = async () => {
     const p = await k.page('/universe');

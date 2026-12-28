@@ -44,7 +44,7 @@ export function chatCases(phone: boolean) {
       await p.evaluate(() => (document.documentElement.dataset.theme = 'light'));
     };
     before(async () => {
-      k = await kriyaOne({ on: true, testApps: false, engine: true });
+      k = await kriyaOne({ testApps: false, engine: true });
       p = await k.ctx.newPage();
       p.on('pageerror', (e) => k.errors.push(e.message));
       await p.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });

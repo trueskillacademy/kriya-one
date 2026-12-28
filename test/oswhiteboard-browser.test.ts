@@ -37,7 +37,7 @@ describe('Whiteboard is Classic’s canvas', () => {
   const shot = async (x: Page, name: string) => void (process.env.UNIVERSE_SHOTS && (await x.screenshot({ path: `${process.env.UNIVERSE_SHOTS}/${name}.png` })));
 
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false, prepare: (home: string) => fs.cpSync(path.join(root, 'test/fixtures/calculator'), path.join(home, 'tools', 'calculator'), { recursive: true }) });
+    k = await kriyaOne({ engine: true, testApps: false, prepare: (home: string) => fs.cpSync(path.join(root, 'test/fixtures/calculator'), path.join(home, 'tools', 'calculator'), { recursive: true }) });
     lamp = await show('Lamp plan', { lifecycle: 'permanent' });
     await show('Mood', { lifecycle: 'temporary' });
     await show('Budget');

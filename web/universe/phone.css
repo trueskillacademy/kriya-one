@@ -14,7 +14,6 @@
 [data-phone] .strip :is(.s-front, #undo, #focus, #back, time) { display: none; }
 [data-phone] .strip .mark { width: 24px; height: 24px; }
 [data-phone] .strip .s-name { display: block; font-size: 15px; }
-[data-phone] .strip .exp { display: inline; }
 [data-phone] .strip .ph-only:not([hidden]) { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
 [data-phone] .strip .icon { width: 24px; height: 24px; }
 [data-phone] .desk:has(.area.apps) .strip { display: none; }

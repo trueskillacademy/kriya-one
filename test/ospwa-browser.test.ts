@@ -23,7 +23,7 @@ describe('The OS view as an installed app', () => {
   let p: Page;
   const inScope: string[] = [];
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false });
+    k = await kriyaOne({ testApps: false });
     p = await k.ctx.newPage();
     p.on('pageerror', (e) => k.errors.push(e.message));
     p.on('console', (m) => /content security policy|manifest/i.test(m.text()) && k.errors.push(m.text()));

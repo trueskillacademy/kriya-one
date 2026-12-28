@@ -6,7 +6,7 @@ import type { Page } from 'playwright-core';
 import { kriyaOne } from './universe-one.ts';
 
 const to = process.argv[2]!;
-const k = await kriyaOne({ on: true, testApps: false });
+const k = await kriyaOne({ testApps: false });
 const at = (h: number, m: number) => new Date(new Date().setHours(h, m, 0, 0) + 86_400_000).toISOString();
 const TOOLS = ['hum-remix:Hum Remix', 'home-audio:Home Audio', 'web-browser:Web Browser', 'music-player:Music', 'studio-3d:3D Studio', 'lesson-studio:Lesson Studio', 'narration-to-video:Narration to Video', 'spark-temperatures:Spark Temperatures', 'instagram:Instagram'].map((t) => ({ slug: t.split(':')[0], name: t.split(':')[1], about: '' }));
 const WIDGETS = {

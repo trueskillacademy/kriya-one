@@ -1,3 +1,4 @@
+import { chooseClassic } from './welcome.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -184,6 +185,7 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     PORT = await freePort(2);
     BASE = `http://127.0.0.1:${PORT}`;
     SOCKET = `upa-test-pub1perapp-${PORT}`;
+    chooseClassic(HOME);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       KRIYA_MODE: 'one',

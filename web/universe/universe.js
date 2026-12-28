@@ -1,4 +1,4 @@
-// The OS view's page (/universe, opened full screen by desktop/universewin.mjs, or as a page of the browser): the desktop
+// The OS view's page (/universe, in the desktop app's window by desktop/universewin.mjs, or as a page of the browser): the desktop
 // (desktop.js), its apps, each in a window, and Kriya's window (kriya/window.js), which is the main Kriya itself.
 // The server (server/universe.ts) has the requests; it calls the apps through this page: every call has an id, goes to the
 // app's frame and its answer back over the socket. Where the screen goes: universelib.js. On a phone: phone.js.
@@ -107,7 +107,6 @@ function connect() {
   };
   sock.onclose = (e) => {
     if (leaving || e.code === 4409) return;
-    if (e.code === 4403) return void (shell ? shell.call('close') : (location.href = '/')); // switched off in Settings
     void renew();
     setTimeout(connect, Math.min(10_000, 500 * 2 ** tries++));
   };
@@ -120,7 +119,7 @@ async function renew() {
   location.reload();
 }
 /** The open windows, the back one first, with where they stand. */
-const windowsNow = () => [...open().filter((id) => !recent.includes(id)), ...recent.filter((id) => wins.get(id)?.on).reverse()].map((id) => ({ id, min: wins.get(id).min, at: wins.get(id).at }));
+const windowsNow = () => [...open().filter((id) => !recent.includes(id)), ...recent.filter((id) => wins.get(id)?.on).reverse()].map((id) => ({ id, min: wins.get(id).min, at: wins.get(id).at, path: wins.get(id).path }));
 /** Another window has the desk now. */
 function moved() {
   leaving = true;
@@ -320,10 +319,15 @@ async function appFiles(w, port, { id, op, args }) {
       throw Object.assign(new Error(j.error || `Kriya answered ${r.status}`), { code: j.code });
     }
     const meta = JSON.parse(decodeURIComponent(r.headers.get('x-universe-meta') ?? '%7B%7D'));
+    if (op === 'read') w.path = args.path; // what is open in it, for when this page is loaded again
     if (op === 'read' || op === 'first') {
       const bytes = await r.arrayBuffer();
       port.postMessage({ t: 'file', id, ok: true, result: { ...meta, bytes } }, [bytes]);
-    } else port.postMessage({ t: 'file', id, ok: true, result: { ...(await r.json().catch(() => ({}))), ...meta } });
+    } else {
+      const result = { ...(await r.json().catch(() => ({}))), ...meta };
+      if (op === 'create') w.path = result.path;
+      port.postMessage({ t: 'file', id, ok: true, result });
+    }
   } catch (e) {
     port.postMessage({ t: 'file', id, ok: false, error: { message: e.message, code: e.code } });
   }
@@ -956,11 +960,13 @@ async function load() {
   await setUpDesktop().catch((e) => (console.error(e), desk.toast('The desktop did not load all of its parts. Open this page again.')));
   $('set').hidden = !apps.has('settings');
   for (const a of was.again ?? []) {
-    const { id, min, at } = typeof a === 'string' ? { id: a } : a; // a string: remembered by an older version
+    const { id, min, at, path } = typeof a === 'string' ? { id: a } : a; // a string: remembered by an older version
     if (!apps.has(id)) continue;
     if (min && !desk.phone) go(id, false);
     else show(id, { focus: false });
-    wins.get(id).at = at ?? wins.get(id).at;
+    const w = wins.get(id);
+    w.at = at ?? w.at;
+    if (path) void w.ready.then(() => w.call?.(crypto.randomUUID(), 'open', { path, name: path.split(/[\\/]/).at(-1) })).then(() => tellView(true)).catch((e) => desk.toast(e.message));
   }
   tellRoom();
   remember({ again: null });
@@ -1034,21 +1040,22 @@ addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- back to Classic
 
-/** From a browser's page its apps go too, so running work is asked about. In the desktop app the window only hides. */
-const toClassic = () => desk.api('/api/os/desk/view', { body: { view: 'classic' }, keepalive: true }).catch(() => {}); // Kriya opens in Classic from now on
+/** From a browser's page its apps go too, so running work is asked about. In the desktop app this page stays as it is. */
+const keep = (view) => desk.api('/api/os/desk/view', { body: { view }, keepalive: true }).catch(() => {}); // Kriya opens there from now on
 async function back() {
-  if (shell) return await toClassic(), void shell.call('back');
+  if (shell) return await keep('classic'), void shell.call('back');
   if (S?.phase === 'working' || S?.phase === 'asking') return $('leaving').showModal();
   await leave();
 }
 async function leave() {
   leaving = true;
   kWin?.close(); // no microphone from here on
+  const openNow = windowsNow();
   const save = open().map((id) => wins.get(id)).filter((w) => w.call).map((w) => w.ready.then(() => w.call(crypto.randomUUID(), 'close', {})));
   await Promise.race([Promise.allSettled([api('leave', {}), ...save]), new Promise((r) => setTimeout(r, 3000))]);
-  remember({ again: null });
-  if (shell) return void (await shell.call('left')); // the shell shuts this window; the view stays as it was
-  await toClassic(); // before the chat opens, which would come straight back here
+  if (shell) return void (await shell.call('left')); // the shell shuts this page; the view stays as it was
+  remember({ again: openNow }); // the same apps when they come back in this tab
+  await keep('classic'); // before the chat opens, which would come straight back here
   location.href = '/';
 }
 $('back').onclick = () => void back();
@@ -1056,6 +1063,11 @@ $('leave-stay').onclick = () => $('leaving').close();
 $('leave-go').onclick = () => void leave();
 addEventListener('beforeunload', (e) => !leaving && !shell && (S?.phase === 'working' || S?.phase === 'asking') && e.preventDefault());
 
-if (shell) shell.onEvent((m) => void (m.type === 'leave' && leave())); // the microphone's news, and `talk`, are for her window
+// The microphone's news, and `talk`, are for her window.
+shell?.onEvent((m) => {
+  if (m.type === 'leave') void leave();
+  else if (m.type === 'keep') void keep(m.view); // the app's menu switched already
+  else if (m.type === 'settings') void openAt('settings');
+});
 connect();
 void load();

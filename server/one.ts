@@ -38,8 +38,6 @@ import * as companion from './companion.ts';
 import * as sdk from './sdk.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
-import { NAME as UNIVERSE_NAME } from './universeapps.ts';
-import { UniverseError } from './universebridge.ts';
 import * as universeFiles from './universefiles.ts';
 import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
@@ -488,7 +486,7 @@ export function init() {
   companion.init({ read: readOwn, write: writeOwn }); // Companion (Beta): .one/companion.json
   sdk.init({ read: readOwn, write: writeOwn }); // Settings → Sign-ins → Connected apps: .one/sdk.json (no key in it)
   universe.init({ read: readOwn, write: writeOwn }); // The OS view: .one/universe.json
-  osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the question at the end of setup: .one/osdesk.json
+  osDesk.init({ read: readOwn, write: writeOwn }); // its desktop, and the view Kriya opens in: .one/osdesk.json
   Object.assign(universe.fileHooks, { route: universeFiles.route, resolve: universeFiles.resolve }); // the files its apps open
   telegram.init({ read: readOwn, write: writeOwn });
   // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
@@ -2659,7 +2657,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         s.setupDone = true;
         // SET2: a new install's Settings start simple (Express); Advanced is one switch away.
         if (!s.prefs?.settingsMode) s.prefs = { ...(s.prefs ?? {}), settingsMode: 'express' };
-        osDesk.newInstallation(); // Classic or OS view: asked at its "Open chat" (/welcome)
         save();
         // Bug 3: In Kriya Native, apply the chosen engine directly to runtime config BEFORE readyHooks launch the
         // master, so the master starts immediately on Antigravity / Codex / Local / Claude with zero restart delay.
@@ -2851,22 +2848,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         }
       };
       if (await sdk.ownerRoute(req, res, p, user, ctx.json, ctx.readJson)) return true;
-    }
-    // The OS view: the same switch.
-    if (p === '/api/one/universe' && method === 'GET') return ctx.json(res, 200, { on: universe.isOn(), name: UNIVERSE_NAME }), true;
-    if (p === '/api/one/universe' && method === 'POST') {
-      const ad = await import('./agentdesktop.ts');
-      try {
-        ad.assertSettingsUser(req);
-      } catch {
-        throw new OneError(`${UNIVERSE_NAME} (Experimental) can only be changed by the signed-in user in Settings.`, 403);
-      }
-      try {
-        return ctx.json(res, 200, await universe.setOn((await ctx.readJson(req)).on)), true;
-      } catch (e) {
-        if (e instanceof UniverseError) throw new OneError(e.message, e.status);
-        throw e;
-      }
     }
     if (p === '/api/one/desktop-beta/check' && method === 'POST') {
       const ad = await import('./agentdesktop.ts');

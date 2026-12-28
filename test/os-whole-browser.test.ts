@@ -348,7 +348,7 @@ describe('The OS view, all parts together', () => {
 describe('The OS view in a whole Kriya One', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   const bad: string[] = [];
-  before(async () => void (k = await kriyaOne({ on: false, testApps: false, prepare: (home) => {
+  before(async () => void (k = await kriyaOne({ testApps: false, prepare: (home) => {
     const f = path.join(home, 'state', 'state.json');
     const s = JSON.parse(fs.readFileSync(f, 'utf8'));
     s.sessions.master = { ...s.sessions['w-wtax1'] }; // Kriya's own session, to see what is listed to it
@@ -369,28 +369,19 @@ describe('The OS view in a whole Kriya One', () => {
     return (await call('tools/list', 2)).text();
   };
 
-  test('off: no address answers, no call is listed to the AI, Classic loads nothing of it', async () => {
+  test('Classic, by choice: it loads nothing of the OS view but the way in, whose calls Kriya still has', async () => {
     const asked: string[] = [];
     const note = (r: any) => asked.push(new URL(r.url()).pathname);
     k.ctx.on('request', note);
     const p = await page('/');
-    await p.waitForSelector('#btn-universe', { state: 'attached' });
+    await p.waitForSelector('#btn-universe:not([hidden])');
     await p.waitForTimeout(800);
     k.ctx.off('request', note);
     assert.deepEqual(asked.filter((x) => x.includes('universe') && x !== '/ui/app/universe.js'), []);
-    const n = bad.length;
-    for (const at of ['/api/os/desk/state', '/api/os/files/places', '/api/os/newapp/list', '/api/universe/options']) assert.equal(await status(p, at), 404, at);
-    assert.equal((await k.ctx.request.get(`${k.base}/universe`)).status(), 404);
-    bad.splice(n); // those were asked for on purpose
-    assert.doesNotMatch(await listed(), /app_open|app_look|app_do|app_show/);
     await p.close();
   });
 
-  test('turned on in Settings; what is chosen there is there again after a restart; Classic and back with the same conversation', { timeout: 90_000 }, async () => {
-    const s = await page('/setup#settings/devices/machines');
-    await s.locator('input[name="universe-beta"]').click({ timeout: 25_000 });
-    await s.waitForSelector('[data-universe-beta="on"]');
-    await s.close();
+  test('what is chosen in its Settings is there again after a restart; Classic and back with the same conversation', { timeout: 90_000 }, async () => {
     assert.match(await listed(), /app_open/);
     let p = await page('/universe');
     await p.click('#set');

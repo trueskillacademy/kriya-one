@@ -13,7 +13,7 @@ describe('The OS view on a phone', () => {
   let p: Page;
   const bad: string[] = [];
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false });
+    k = await kriyaOne({ testApps: false });
     ctx = k.ctx;
     p = await ctx.newPage();
     p.on('pageerror', (e) => bad.push(String(e)));

@@ -33,7 +33,7 @@ describe('The desktop with the rest of Kriya', () => {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ slug, name, description: 'For a test', app: 'app/index.html' }));
   };
   before(async () => {
-    k = await kriyaOne({ on: true, prepare: (home) => {
+    k = await kriyaOne({ prepare: (home) => {
       tool(home, 'hum-remix', 'Hum Remix');
       const f = path.join(home, 'state', 'state.json');
       const s = JSON.parse(fs.readFileSync(f, 'utf8'));

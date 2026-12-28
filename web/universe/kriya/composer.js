@@ -2,12 +2,13 @@
 // (web/app/composer.js) and is made of the same parts; a page has one, wherever it stands.
 import { attachments } from '/ui/app/attachments.js';
 import { h } from '/ui/app/dom.js';
+import { keepDraft } from '/ui/app/keepdraft.js';
 import { enterSends, growBox } from '/ui/app/growbox.js';
 import { icon } from '/ui/icons.js';
 import { trusted } from '/ui/panelauth.js';
 
-/** win: files dropped anywhere on this element are attached. tools: what stands in the row below the field. */
-export function createComposer(talk, win, { tools = [], orb = null } = {}) {
+/** win: files dropped anywhere on this element are attached. tools: what stands in the row below the field. here: this screen shows it. */
+export function createComposer(talk, win, { tools = [], orb = null, here = true } = {}) {
   const S = { attachments: [], queued: false, note: null };
   const input = h('textarea', { rows: '1', 'aria-label': 'Tell Kriya what to do', placeholder: 'Type to Kriya', autocomplete: 'off', enterkeyhint: 'send' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
@@ -98,6 +99,16 @@ export function createComposer(talk, win, { tools = [], orb = null } = {}) {
       if (text) input.value = [text, input.value].filter(Boolean).join('\n');
       S.attachments = [...files, ...S.attachments];
       draw();
+      fit();
+    },
+  });
+
+  keepDraft({
+    input, here,
+    files: () => S.attachments,
+    put({ text, files }) {
+      if (!input.value) input.value = text;
+      A.restoreFiles(files);
       fit();
     },
   });

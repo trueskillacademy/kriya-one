@@ -20,7 +20,7 @@ describe('The OS view’s desktop', () => {
     return q;
   };
   before(async () => {
-    k = await kriyaOne({ on: true, testApps: false });
+    k = await kriyaOne({ testApps: false });
     p = await open();
   });
   after(async () => void (await k?.close()));

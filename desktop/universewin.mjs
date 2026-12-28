@@ -1,24 +1,30 @@
-// The OS view's window in the desktop shell: a full-screen window of its own, on the screen Kriya's window is on. It is a
-// page of the Kriya the shell shows (<base>/universe, web/universe/), in the main window's session, so it is signed in.
-// What this file looks after:
-//   - one of the two is in front: Back (or "Open Kriya") hides the desk and brings the main window; the desk's page and
-//     its work stay, and opening it again shows it as it was;
-//   - one listener in the whole app: the main window is quiet while the desk is on the screen, the desk while it is not;
-//     Companion closes when the desk opens; the desk lets go of the microphone for a meeting (Meeting Coach) or dictation;
-//   - Ctrl+Alt+K from every other program: press to talk to Kriya, press again to send. A system-wide shortcut says when it goes
-//     down, never when it is let go, so there is no holding here. In the desk's own window the page has the key itself (hold
-//     works there), so the shortcut is given back while that window has the focus;
+// The OS view in the desktop shell: a second page inside the main window, over the first. The first page (the splash, the
+// mode picker, sign-in, setup, Classic) is the window's own; the OS view (<base>/universe, web/universe/) is laid over it
+// in the same session, so it is signed in. There is one window, and one of the two is on it. What this file looks after:
+//   - a switch loses nothing: both pages stay as they are, the one that is covered is only not seen;
+//   - full screen goes with the view: the OS view has it, Classic has the size and place it had. The other view is put in
+//     place first and the window changes after that, so what was there before never shows again. On a Mac going in and out
+//     of full screen takes about a second, and a full-screen window has a Space of its own: a switch in that time waits for
+//     its end, and the window leaves full screen before it hides. Somebody who leaves full screen by hand is left alone;
+//   - one listener in the whole app: the first page is quiet while the OS view covers it, the OS view while it is not seen
+//     (covered, minimised, in the tray, or Companion is open); it lets go of the microphone for a meeting or dictation;
+//   - Ctrl+Alt+K from every other program: press to talk to Kriya, press again to send. A system-wide shortcut says when it
+//     goes down, never when it is let go, so there is no holding here. The OS view's own page has the key itself (hold works
+//     there), so the shortcut is given back while that page has the keyboard;
 //   - sleep and lock: the page is told at once;
-//   - switched off, or another Kriya chosen: the page may save and say goodbye (LIMITS.leaveMs), then the window goes.
-// The visible name comes from the panel (server/universe.ts), so it is written in one place only. No `electron` import:
-// main.mjs hands its modules in, and test/universe-desktop.test.ts drives it with fakes.
+//   - only /universe is shown there: a page that goes elsewhere (signed out, an error, a link into Classic) is the first page's;
+//   - another Kriya chosen: the page may save and say goodbye (LIMITS.leaveMs), then it goes.
+// Which view Kriya opens in is kept by the server (server/osdesk.ts); the pages set it. The visible name comes from the
+// panel, so it is written in one place only. No `electron` import: main.mjs hands its modules in, and
+// test/universe-desktop.test.ts drives it with fakes.
 
 import { LIMITS as MIC, watchLinuxLock } from './companionwin.mjs';
 
 export const TALK = 'Control+Alt+K';
-export const LIMITS = { leaveMs: 3500, micMs: MIC.micMs };
+/** fullMs: how long the system may take to go in or out of full screen; backMs: what it does to a window that comes back. */
+export const LIMITS = { leaveMs: 3500, micMs: MIC.micMs, fullMs: 3000, backMs: 300 };
 
-/** The desk's page of the active Kriya (local or remote), or null in the mode picker. */
+/** The OS view's page of the active Kriya (local or remote), or null in the mode picker. */
 export function universeUrl(target) {
   if (!target || target.mode === 'picker' || !target.base) return null;
   try {
@@ -27,42 +33,66 @@ export function universeUrl(target) {
     return null;
   }
 }
+const pathOf = (url) => {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.pathname : '';
+  } catch {
+    return '';
+  }
+};
 
 /**
- * The controller. d: { make(options) → BrowserWindow, screen, main() → the main window or null, showMain(), platform,
- * shortcuts (globalShortcut), power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onOpen(on the screen), quitting(), later(f, ms), log }.
+ * The controller. d: { main() → the window or null, make() → WebContentsView, platform, shortcuts (globalShortcut),
+ * power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onCover(on): the first page is covered, or not;
+ * changed(): for the menu, later(f, ms), log }.
  */
 export function createUniverse(d) {
   const log = d.log ?? (() => {});
   const later = d.later ?? ((f, ms) => setTimeout(f, ms));
-  let win = null;
+  let win = null; // the window the listeners below are on
+  let page = null; // the OS view
   let url = '';
-  let shown = false;
-  let quiet = false; // the main window doesn't listen
-  let ending = false;
+  let up = false; // the OS view is what the window has
+  let shown = false; // and it is seen: this is when it may listen
+  let quiet = false; // the first page doesn't listen
+  let ending = null; // the page that is saving, on its way out
+  let full = false; // full screen, as it should be
+  let moving = 0; // the system is on its way in or out of it
+  let goneBack = false; // the window was away: what the system does to it now is nobody's wish
+  let small = null; // { bounds, maximized }: the window as Classic had it
+  let leaveFor = null; // 'hide' | 'minimize', once full screen has been left
   let stopLock = null;
   let micFree = [];
   let lent = false; // Companion is open: the same shortcut is Companion's
   let talkKey = false; // the shortcut is ours now
-  let talking = false; // a sentence is said while the desk is hidden
+  let talking = false; // a sentence is said while the OS view is not seen
   const holds = new Set(); // 'meeting' | 'dictation': who uses the microphone instead
   const away = new Set(); // 'locked' | 'sleep'
 
-  const live = () => (win && !win.isDestroyed() ? win : null);
+  const live = () => (page && !page.webContents.isDestroyed() ? page : null);
+  const there = () => (win && !win.isDestroyed() ? win : null);
+  const onScreen = () => !!there() && win.isVisible() && !win.isMinimized();
   const tell = (m) => live()?.webContents.send('kriya:universe-event', m);
   const holder = () => (holds.has('meeting') ? 'meeting' : holds.has('dictation') ? 'dictation' : null);
 
+  // ---------------------------------------------------------------- who listens
+
   function setQuiet(on) {
-    if (on !== quiet) d.onOpen?.((quiet = on));
+    if (on !== quiet) d.onCover?.((quiet = on));
   }
-  function setShown(on) {
-    if (on === shown) return;
-    shown = on;
-    // Whoever stops listening is told first.
-    if (on) (talking = false), setQuiet(true), tell({ type: 'shown', on });
-    else tell({ type: 'shown', on }), setQuiet(false);
+  /** Whoever stops listening is told first. */
+  function sync() {
+    const now = up && !lent && onScreen();
+    if (up) setQuiet(true);
+    if (now !== shown) {
+      shown = now;
+      if (now) talking = false;
+      tell({ type: 'shown', on: now });
+    }
+    if (!up && !talking) setQuiet(false);
+    setKey(!!live() && !(up && there()?.isFocused()));
   }
-  /** Held while the desk's page is there and another program (or Kriya's main window) has the keyboard. */
   function setKey(on) {
     if (lent) on = false;
     if (!d.shortcuts || on === talkKey) return;
@@ -71,9 +101,9 @@ export function createUniverse(d) {
     if (!talkKey) log(`universe: ${TALK} belongs to another program`);
   }
   function talk() {
-    if (!live() || ending) return;
+    if (!live()) return;
     if (!shown) {
-      setQuiet(true); // the main window lets go of the microphone first
+      setQuiet(true); // the first page lets go of the microphone first
       talking = true;
     }
     tell({ type: 'talk', hidden: !shown });
@@ -81,7 +111,7 @@ export function createUniverse(d) {
   function talkDone() {
     if (!talking) return;
     talking = false;
-    if (!shown) setQuiet(false);
+    sync();
   }
   function setAway(why, on) {
     if (on === away.has(why)) return;
@@ -91,133 +121,230 @@ export function createUniverse(d) {
   }
   const power = { 'lock-screen': () => setAway('locked', true), 'unlock-screen': () => setAway('locked', false), suspend: () => setAway('sleep', true), resume: () => setAway('sleep', false) };
 
-  function gone() {
-    setKey(false);
-    talkDone();
-    win = null;
-    ending = false;
-    away.clear();
-    micFree.splice(0).forEach((f) => f());
-    for (const [e, f] of Object.entries(power)) d.power.off(e, f);
-    stopLock?.();
-    stopLock = null;
-    setShown(false);
-    log('universe: closed');
+  // ---------------------------------------------------------------- the window
+
+  const look = () => ({ bounds: win.getNormalBounds(), maximized: win.isMaximized() });
+  function setFull(on) {
+    if (on && !small) small = look();
+    full = on;
+    applyFull();
+  }
+  function applyFull() {
+    if (moving || !onScreen()) return; // the end of the change, or the window's coming back, brings it here again
+    if (win.isFullScreen() !== full) {
+      const mine = (moving = Date.now() + Math.random());
+      later(() => moving === mine && ((moving = 0), applyFull()), LIMITS.fullMs); // a system that never says it is done
+      win.setFullScreen(full);
+    } else if (!full && !up && small) {
+      const { bounds, maximized } = small;
+      small = null;
+      if (maximized) return void (win.isMaximized() || win.maximize());
+      const now = win.getBounds();
+      if (win.isMaximized()) win.unmaximize();
+      if (['x', 'y', 'width', 'height'].some((k) => now[k] !== bounds[k])) win.setBounds(bounds);
+    }
+  }
+  function fullChanged() {
+    const ours = !!moving;
+    moving = 0;
+    if (leaveFor) {
+      if (win.isFullScreen()) return win.setFullScreen(false); // it had only just come in
+      const how = leaveFor;
+      leaveFor = null;
+      return win[how]();
+    }
+    if (!ours && !goneBack && onScreen()) full = win.isFullScreen(); // by hand
+    applyFull();
+  }
+  /** Off the screen, by 'hide' or 'minimize'. macOS: a full-screen window's own Space stays behind, black, unless it leaves that first. */
+  function leaveScreen(how) {
+    if (!there()) return;
+    if (d.platform !== 'darwin' || !(win.isFullScreen() || moving)) return win[how]();
+    leaveFor = how;
+    if (win.isFullScreen()) win.setFullScreen(false);
+  }
+  /** The window is wanted on the screen: whatever was taking it away stops. */
+  function stay() {
+    leaveFor = null;
+  }
+  function fit() {
+    if (!live() || !there()) return;
+    const { width, height } = win.contentView.getBounds();
+    page.setBounds({ x: 0, y: 0, width, height });
+  }
+  const wentAway = () => ((goneBack = true), sync());
+  function cameBack() {
+    sync();
+    later(() => {
+      goneBack = false;
+      if (there()) applyFull();
+    }, LIMITS.backMs);
+  }
+  /** The page that is seen has the keyboard, also when the window gets it back. */
+  const front = () => (up ? live() : there())?.webContents.focus();
+  const onWin = { focus: () => (sync(), front()), blur: sync, show: cameBack, restore: cameBack, hide: wentAway, minimize: wentAway, 'enter-full-screen': fullChanged, 'leave-full-screen': fullChanged, closed: () => drop() };
+  function attach(w) {
+    if (win === w) return;
+    win = w;
+    for (const [e, f] of Object.entries(onWin)) w.on(e, f);
+    w.contentView.on('bounds-changed', fit);
+    w.webContents.on('focus', () => up && live()?.webContents.focus()); // the covered page never has the keyboard
+    // The first page has gone somewhere: an address that is not Kriya's plain one is not the OS view, so not full screen.
+    // The plain one says itself which it is (the switch below, or `settled`).
+    w.webContents.on('did-navigate', (_e, to) => {
+      const at = pathOf(to);
+      if (at === '/universe') return void w.webContents.loadURL(new URL('/', to).toString()).catch(() => {}); // the first page never shows it
+      if (at && at !== '/' && !up) setFull(false);
+    });
   }
 
-  function front() {
-    if (win.isMinimized()) win.restore();
-    win.show();
-    if (!win.isFullScreen()) win.setFullScreen(true);
-    win.focus();
-    setShown(true);
-  }
+  // ---------------------------------------------------------------- the two views
 
+  function cover(on) {
+    if (up === on) return;
+    up = on;
+    if (on) sync(); // the first page is quiet before the other is seen
+    live()?.setVisible(on);
+    if (on) fit();
+    sync();
+    if (there()?.isFocused()) front();
+    d.changed?.();
+  }
+  /** The OS view, in the window as it is: one that is in the tray stays there. */
   function open(target) {
     const next = universeUrl(target);
-    if (!next || ending) return null;
-    setQuiet(true); // before Companion goes, or the main window would listen in between
-    d.closeCompanion?.();
-    if (live()) {
-      front();
-      return win;
-    }
+    const w = d.main();
+    if (!next || !w || w.isDestroyed()) return null;
+    attach(w);
+    setQuiet(true); // before Companion goes, or the first page would listen in between
+    if (onScreen()) d.closeCompanion?.();
+    if (!live()) make(next);
+    cover(true);
+    setFull(true);
+    return page;
+  }
+  function make(next) {
     url = next;
-    const m = d.main();
-    const area = (m && !m.isDestroyed() ? d.screen.getDisplayMatching(m.getNormalBounds()) : d.screen.getPrimaryDisplay()).workArea;
-    win = d.make({ x: area.x, y: area.y, width: area.width, height: area.height, minWidth: 480, minHeight: 360, show: false });
-    // The system's own way to close it (Alt+F4, the title bar): the same as Back.
-    win.on('close', (ev) => {
-      if (d.quitting?.() || ending) return;
+    page = d.make();
+    const mine = page;
+    const c = page.webContents;
+    page.setVisible(false);
+    win.contentView.addChildView(page);
+    fit();
+    c.on('render-process-gone', (_e, x) => page === mine && (log(`universe: the page stopped (${x?.reason})`), drop(), back()));
+    c.on('did-fail-load', (_e, code, text, at, mainFrame) => mainFrame && code !== -3 && page === mine && (log(`universe: ${at} did not load: ${text}`), drop(), back()));
+    // A link into Classic, before it is followed: this page stays as it is.
+    c.on('will-navigate', (ev, to) => {
+      if (page !== mine || pathOf(to) === '/universe' || !own(to)) return;
       ev.preventDefault();
-      back();
+      elsewhere(to);
     });
-    win.on('closed', gone);
-    win.on('focus', () => setKey(false));
-    win.on('blur', () => setKey(live() !== null));
-    win.on('hide', () => setKey(live() !== null));
-    win.on('minimize', () => setShown(false));
-    win.on('restore', () => setShown(true));
-    win.webContents.on('render-process-gone', (_e, x) => {
-      log(`universe: the page stopped (${x?.reason})`);
-      end();
-      d.showMain();
+    // Sent somewhere by the server (signed out), or told no.
+    c.on('did-navigate', (_e, to, status) => {
+      if (page !== mine || (pathOf(to) === '/universe' && !(status >= 400))) return;
+      log(`universe: the page went to ${pathOf(to)} (${status})`);
+      drop();
+      if (pathOf(to) === '/universe') back();
+      else elsewhere(to);
     });
     for (const [e, f] of Object.entries(power)) d.power.on(e, f);
     if (d.platform === 'linux') stopLock = d.watchLock?.((on) => setAway('locked', on)) ?? null;
-    win.loadURL(url).catch((e) => log(`universe: ${url} did not load: ${e?.message || e}`));
-    front();
+    c.loadURL(url).catch(() => {}); // did-fail-load has said it
     log(`universe: ${url}`);
-    return win;
   }
-
-  /** Off the screen; the page and its work stay. macOS: a full-screen window has a space of its own, which stays behind
-   * black when the window hides in it, so it leaves full screen first. */
-  function hide() {
-    if (!live() || !shown) return;
-    setShown(false);
-    if (d.platform === 'darwin' && win.isFullScreen()) {
-      const w = win;
-      w.once('leave-full-screen', () => !w.isDestroyed() && !shown && w.hide());
-      w.setFullScreen(false);
-    } else win.hide();
-  }
+  const own = (to) => {
+    try {
+      return new URL(to).origin === new URL(url).origin;
+    } catch {
+      return false;
+    }
+  };
+  /** Classic, or whatever else the first page has. */
   function back() {
-    hide();
-    d.showMain();
+    cover(false);
+    setFull(false);
   }
-  /** The window goes, without asking the page. */
-  function end() {
-    if (!live()) return;
-    ending = true;
-    win.destroy();
+  /** An address of the first page. The view Kriya opens in stays as it was chosen. */
+  function elsewhere(to) {
+    there()?.webContents.loadURL(to).catch(() => {});
+    back();
   }
-  /** The page may save and tell the server first. */
+  /** The page goes, without being asked. */
+  function drop(w = page) {
+    if (!w) return;
+    if (ending === w) ending = null;
+    if (page === w) {
+      page = null;
+      away.clear();
+      micFree.splice(0).forEach((f) => f());
+      for (const [e, f] of Object.entries(power)) d.power.off(e, f);
+      stopLock?.();
+      stopLock = null;
+      talking = false;
+      cover(false);
+      sync();
+    }
+    if (there()) win.contentView.removeChildView(w);
+    if (!w.webContents.isDestroyed()) w.webContents.close();
+    log('universe: closed');
+  }
+  /** Another Kriya, or none: the page may save and tell the server first; it is not seen any more. */
   function close() {
-    if (!live() || ending) return;
-    ending = true;
-    const w = win;
-    tell({ type: 'leave' });
-    hide();
-    later(() => !w.isDestroyed() && w.destroy(), LIMITS.leaveMs);
+    const w = live();
+    if (w && ending !== w) {
+      ending = w;
+      tell({ type: 'leave' });
+      later(() => ending === w && drop(w), LIMITS.leaveMs);
+    }
+    back();
   }
 
   const calls = {
-    info: () => ({ platform: d.platform, hold: holder(), away: [...away][0] ?? null }),
+    info: () => ({ platform: d.platform, hold: holder(), away: [...away][0] ?? null, shown }),
     back,
     left: () => {
-      const seen = shown;
-      end();
-      if (seen) d.showMain();
+      const seen = up;
+      drop();
+      if (seen) back();
     },
-    /** Switched off in Settings. */
     close: () => calls.left(),
     'talk-done': talkDone,
     'mic-closed': () => micFree.splice(0).forEach((f) => f()),
   };
 
   return {
-    open,
+    open: (target) => (ending ? drop(ending) : undefined, open(target)),
+    back,
     calls,
-    /** Only the desk's own page, on the Kriya it was opened from, is listened to. */
+    attach,
+    /** Only the OS view's own page, on the Kriya it was opened from, is listened to. */
     call(sender, from, name) {
-      if (!live() || sender !== win.webContents || !Object.hasOwn(calls, name)) return undefined;
-      try {
-        if (new URL(from).origin !== new URL(url).origin) return undefined;
-      } catch {
-        return undefined;
-      }
+      if (!live() || sender !== page.webContents || !Object.hasOwn(calls, name) || !own(from)) return undefined;
       return calls[name]();
     },
-    get window() {
+    get page() {
       return live();
+    },
+    /** The OS view is what the window has. */
+    get up() {
+      return up;
     },
     get shown() {
       return shown;
     },
-    /** The main window or Companion comes to the front. */
-    hide,
-    /** Someone else uses the microphone, or no longer. Resolves once the desk has let go of it (LIMITS.micMs at most). */
+    tell,
+    /** The window came to the front by the person's wish. */
+    front: () => (stay(), applyFull(), front()),
+    leaveScreen,
+    /** The first page shows Kriya starting again: over the OS view, without leaving full screen. The page then opens it again. */
+    rest: () => cover(false),
+    /** The first page is Classic, and stays. */
+    settled: () => up || setFull(false),
+    /** The window's place and size to keep, when they are not what it has now. */
+    get classicLook() {
+      return small ?? (there()?.isFullScreen() ? look() : null);
+    },
+    /** Someone else uses the microphone, or no longer. Resolves once the OS view has let go of it (LIMITS.micMs at most). */
     hold(who, on) {
       const before = holder();
       if (on) holds.add(who);
@@ -230,69 +357,82 @@ export function createUniverse(d) {
         later(r, LIMITS.micMs);
       });
     },
-    /** Companion opens (true) or has closed: it has the same shortcut, and it comes first. */
+    /** Companion opens (true) or has closed: it listens, and it has the same shortcut. */
     lend(on) {
       lent = on;
-      setKey(!on && !!live() && !win.isFocused());
+      sync();
     },
     close,
   };
 }
 
 /**
- * Electron wiring (main.mjs calls it once the app is ready). e: { BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell }.
- * o: { windowOptions(), title, main(), showMain(), closeCompanion(), target() → the active Kriya, allowed(ev) → the IPC
- * came from its panel, quitting(), menuChanged(), log }.
+ * Electron wiring (main.mjs calls it once the app is ready). e: { WebContentsView, globalShortcut, ipcMain, powerMonitor, shell }.
+ * o: { windowOptions(), main(), showMain(), closeCompanion(), target() → the active Kriya, allowed(ev) → the IPC came
+ * from its panel, menuChanged(), log }.
  */
 export function installUniverse(e, o) {
   const platform = process.platform;
   const SOUND = { darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone', win32: 'ms-settings:privacy-microphone' }[platform];
-  let name = ''; // its visible name while it is switched on, as the panel in the main window says; '' while off
+  let name = ''; // its visible name, as the panel in the first page says; '' until then
+  const first = (channel, m) => {
+    const w = o.main();
+    if (w && !w.isDestroyed()) w.webContents.send(channel, m);
+  };
   const ctl = createUniverse({
-    make: (b) => {
-      const w = o.windowOptions();
-      // The desk's page runs the steps: a hidden window must not slow it down.
-      const win = new e.BrowserWindow({ ...w, title: `${name} · ${o.title}`, ...b, webPreferences: { ...w.webPreferences, backgroundThrottling: false } });
-      win.on('page-title-updated', (ev) => ev.preventDefault());
-      return win;
+    make: () => {
+      const { webPreferences, backgroundColor } = o.windowOptions();
+      // The OS view's page runs the steps: one that is not seen must not be slowed down.
+      const v = new e.WebContentsView({ webPreferences: { ...webPreferences, backgroundThrottling: false } });
+      v.setBackgroundColor(backgroundColor);
+      return v;
     },
-    screen: e.screen,
     main: o.main,
-    showMain: o.showMain,
     closeCompanion: o.closeCompanion,
     platform,
     shortcuts: e.globalShortcut,
     power: e.powerMonitor,
     watchLock: (f) => watchLinuxLock(f),
-    quitting: o.quitting,
+    changed: o.menuChanged,
     log: o.log,
-    onOpen: (open) => {
-      const m = o.main();
-      if (m && !m.isDestroyed()) m.webContents.send('kriya:universe-open', open);
-    },
+    onCover: (on) => first('kriya:universe-open', on),
   });
   const { info } = ctl.calls;
   Object.assign(ctl.calls, {
     info: () => ({ ...info(), soundSettings: !!SOUND }),
     'sound-settings': () => void (SOUND && e.shell.openExternal(SOUND).catch(() => {})),
   });
-  const open = () => (name ? ctl.open(o.target()) : null);
+  const mine = (ev) => o.allowed(ev) && ev.sender === o.main()?.webContents;
   const off = () => {
     name = '';
     ctl.close();
   };
-  e.ipcMain.handle('kriya:universe-open', (ev) => ({ ok: o.allowed(ev) && !!open() }));
+  e.ipcMain.handle('kriya:universe-open', (ev) => ({ ok: mine(ev) && !!ctl.open(o.target()) }));
   e.ipcMain.handle('kriya:universe-on', (ev, want, called) => {
-    if (!o.allowed(ev) || ev.sender !== o.main()?.webContents) return { open: false };
+    if (!mine(ev)) return { open: false };
     const next = want === true ? String(called || '').slice(0, 60) : '';
     if (next !== name) {
       if (next) name = next;
       else off();
       o.menuChanged();
     }
-    return { open: ctl.shown };
+    ctl.settled();
+    return { open: ctl.up };
   });
   e.ipcMain.handle('kriya:universe-call', (ev, what) => (ev.senderFrame === ev.sender.mainFrame ? ctl.call(ev.sender, ev.senderFrame?.url, String(what)) : undefined));
-  e.ipcMain.on('kriya:universe-role', (ev) => (ev.returnValue = !!ctl.window && ev.sender === ctl.window.webContents));
-  return { open, off, hold: ctl.hold, hide: ctl.hide, lend: ctl.lend, get name() { return name; }, get shown() { return ctl.shown; }, get window() { return ctl.window; } };
+  e.ipcMain.on('kriya:universe-role', (ev) => (ev.returnValue = !!ctl.page && ev.sender === ctl.page.webContents));
+  /** The menu's "Switch to …": at once; the page that was there keeps the choice. */
+  const swap = () => {
+    if (!name) return;
+    o.showMain();
+    if (ctl.up) ctl.tell({ type: 'keep', view: 'classic' }), ctl.back();
+    else first('kriya:universe-keep', 'os'), ctl.open(o.target());
+  };
+  return {
+    off, swap, attach: ctl.attach, hold: ctl.hold, lend: ctl.lend, front: ctl.front, rest: ctl.rest, leaveScreen: ctl.leaveScreen,
+    settings: () => ctl.tell({ type: 'settings' }),
+    /** The menu's item: '' while there is none. */
+    get item() { return name && `Switch to ${ctl.up ? 'Classic' : name}`; },
+    get up() { return ctl.up; }, get page() { return ctl.page; }, get classicLook() { return ctl.classicLook; },
+  };
 }

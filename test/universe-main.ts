@@ -23,7 +23,7 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
   const { callVerb } = await import('../server/verbs.ts');
   const verb: Verb = (n, a = {}) => callVerb(n, a, { session: 'master', role: 'master', workerId: null }, 'mcp') as Promise<any>;
   const m = {
-    turns: [] as MainTurn[], script: o.script ?? null, steers: o.steers !== false, conv: 'c1', interrupts: 0, callsChanged: 0, auto: true, now: null as MainTurn | null, verb,
+    turns: [] as MainTurn[], script: o.script ?? null, steers: o.steers !== false, conv: 'c1', interrupts: 0, auto: true, now: null as MainTurn | null, verb,
     /** Takes what is in the inbox, as master.ts does between turns. */
     pump() {
       if (m.now || !m.auto || !store.state.inbox.length) return;
@@ -60,13 +60,12 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
         m.interrupts++;
         m.now?.end('', { ok: false, reason: 'cancelled' });
       },
-      callsChanged: async () => void m.callsChanged++,
     },
     reset() {
       const t = m.now;
       m.now = null;
       if (t) t.over = true;
-      Object.assign(m, { turns: [], script: null, steers: true, conv: `c${Math.random()}`, interrupts: 0, callsChanged: 0, auto: true });
+      Object.assign(m, { turns: [], script: null, steers: true, conv: `c${Math.random()}`, interrupts: 0, auto: true });
     },
   };
   // At once, inside enqueue, as master.ts does when it is idle.

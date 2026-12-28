@@ -125,7 +125,7 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // NAT-UPG3: the lock carries the build, and a second launch / the Dock icon first check for a replaced app.
     assert.match(main, /if \(!app\.requestSingleInstanceLock\([^\n]*\)\) \{\s*app\.quit\(\);\s*process\.exit\(0\);/);
     assert.match(main, /app\.on\('second-instance', \([^)]*\) => \{[\s\S]*?lib\.osSpy\('secondInstance', \{\}\);[\s\S]*?relaunching \|\| showMain\(\)\)/);
-    assert.match(main, /app\.on\('activate', \(\) => checkReplaced\('activate', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| \(universe\?\.shown \? universe\.open\(\) : showMain\(\)\)\)\)/);
+    assert.match(main, /app\.on\('activate', \(\) => checkReplaced\('activate', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| showMain\(\)\)\)/);
     const show = main.slice(main.indexOf('function showMain'), main.indexOf("app.on('second-instance'"));
     assert.ok(show.includes('restore()') && show.includes('show()') && show.includes('focus()'));
   });
@@ -150,12 +150,12 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
   test('tray menu, close-to-tray, remote unreachable dialog and full quit (NAT-TRAY1 & NAT-REMOTE1)', () => {
     const main = read('desktop', 'main.mjs');
     assert.match(main, /lib\.buildTrayTemplate\(/);
-    assert.match(main, /showMain\('\/setup#settings'\)/);
+    assert.match(main, /SETTINGS = '\/setup#settings'[\s\S]*showMain\(SETTINGS\)/);
     assert.match(main, /tray\.setToolTip\(/);
     assert.match(main, /setTemplateImage\(true\)/, 'macOS menu bar icon is a template image');
     // close hides (in active local/remote modes) unless quitting
     const close = main.slice(main.indexOf("mainWindow.on('close'"), main.indexOf("mainWindow.on('close'") + 300);
-    assert.match(close, /if \(!isQuitting && tray && activeMode !== 'picker'\) \{\s*ev\.preventDefault\(\);\s*mainWindow\?\.hide\(\);/);
+    assert.match(close, /if \(!isQuitting && tray && activeMode !== 'picker'\) \{\s*ev\.preventDefault\(\);\s*universe \? universe\.leaveScreen\('hide'\) : mainWindow\?\.hide\(\);/);
     // full quit: isQuitting, stop the backend only when stopBackend is true, exit
     const quit = main.slice(main.indexOf('async function quitCompletely'), main.indexOf('// ----', main.indexOf('async function quitCompletely')));
     assert.ok(quit.indexOf('isQuitting = true') < quit.indexOf("run('stop'") && quit.indexOf("run('stop'") < quit.indexOf('app.exit(0)'));

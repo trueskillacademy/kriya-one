@@ -55,7 +55,7 @@ export function takeCases(phone: boolean) {
       sent.length = takes.length = 0;
     };
     before(async () => {
-      k = await kriyaOne({ on: true, testApps: false });
+      k = await kriyaOne({ testApps: false });
       await k.ctx.addInitScript(MIC);
       await k.ctx.route('**/api/voice/status**', (r) => r.fulfill({ json: { engine, asr: true, tts: true } }));
       await k.ctx.route('**/api/voice/tts**', (r) => r.fulfill({ status: 500, body: '' }));

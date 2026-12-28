@@ -16,11 +16,11 @@ import { UniverseError } from './universebridge.ts';
 import type { RateLimits } from './usage.ts';
 import { workersView } from './workers.ts';
 
-// The OS view's desktop (web/universe/desk.js, widgets.js): what stands where, the view this Kriya opens in, the question
-// at the end of setup, and what the widgets show. Kept in .one/osdesk.json.
+// The OS view's desktop (web/universe/desk.js, widgets.js): what stands where, the view this Kriya opens in, and what the
+// widgets show. Kept in .one/osdesk.json.
 //
-//   - The question (Classic or OS view) is asked once, and only of a new installation: finishing setup asks for it, an
-//     installation that is set up already never gets it.
+//   - Kriya opens in the OS view, for everybody, until somebody chooses Classic ("Switch to Classic", or Settings → Look).
+//     Up to 0.5.10 Classic was the default and `view` said where Kriya was last: that was no choice, so it is not read.
 //   - A widget shows only what Kriya has. No source: it isn't in the answer, and the page doesn't offer it.
 //   - Approvals are decided by the panel's own call (POST /api/approvals/<id>), never here.
 
@@ -53,15 +53,14 @@ export interface Layout {
 const FORMS = ['left', 'right', 'float', 'mini'];
 const TALKS = ['hands', 'hold', 'press'];
 interface Saved {
-  view: View;
-  /** ask: a new installation that wasn't asked yet. */
-  choice: 'ask' | 'done' | null;
+  /** null: nobody chose, so it is the OS view. */
+  chosen: View | null;
   layout: Layout;
 }
 type Io = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 
 const FILE = 'osdesk.json';
-const blank = (): Saved => ({ view: 'classic', choice: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {}, wins: {} } });
+const blank = (): Saved => ({ chosen: null, layout: { scene: 'valley', quiet: false, icons: {}, widgets: null, form: null, talk: null, fill: {}, wins: {} } });
 let io: Io | null = null;
 let f = blank();
 const save = () => io?.write(FILE, f);
@@ -69,35 +68,17 @@ const save = () => io?.write(FILE, f);
 export function init(o: Io) {
   io = o;
   const was = io.read<Partial<Saved>>(FILE) ?? {};
-  f = { ...blank(), ...was, layout: cleanLayout(was.layout ?? {}, blank().layout) };
+  f = { chosen: isView(was.chosen) ? was.chosen : null, layout: cleanLayout(was.layout ?? {}, blank().layout) };
 }
 
-// ---------------------------------------------------------------- the view and the question
+// ---------------------------------------------------------------- the view
 
-/** The view Kriya opens in: the OS view only while it is on. */
-export const view = (): View => (universe.isOn() ? f.view : 'classic');
-export const asks = () => f.choice === 'ask';
-/** Setup was finished for the first time (one.ts). */
-export function newInstallation() {
-  if (f.choice) return;
-  f.choice = 'ask';
-  save();
-}
+/** The view Kriya opens in. */
+export const view = (): View => f.chosen ?? 'os';
 const isView = (v: unknown): v is View => v === 'classic' || v === 'os';
-
-/** The answer. Both turn it on, so that Classic has the way over too; Kriya opens in what was chosen. */
-export async function choose(v: unknown) {
-  if (!isView(v)) throw new UniverseError(400, 'bad_request', 'view: classic or os');
-  if (f.choice !== 'ask') throw new UniverseError(409, 'asked', 'This was answered already. Switch in Kriya’s top bar or in Settings.');
-  await universe.setOn(true);
-  f.choice = 'done';
-  f.view = v;
-  save();
-  return { view: v };
-}
 export function setView(v: unknown) {
   if (!isView(v)) throw new UniverseError(400, 'bad_request', 'view: classic or os');
-  f.view = v;
+  f.chosen = v;
   save();
   return { view: v };
 }

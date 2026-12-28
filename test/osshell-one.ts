@@ -27,7 +27,7 @@ export async function shell({ workers = true } = {}) {
   await new Promise<void>((r) => hostApi.listen(0, '127.0.0.1', r));
   process.env.UPA_TEST_HOST_API = `http://127.0.0.1:${(hostApi.address() as AddressInfo).port}`;
   if (workers) hosts = [host('hw-asks', 'package-check', { awaitingAnswer: true, question: 'May I run the check?' }), host('hw-far', 'gpu-test', { harness: 'codex', status: 'stalled' })];
-  const k = await kriyaOne({ on: true, testApps: false, prepare: (home: string) => {
+  const k = await kriyaOne({ testApps: false, prepare: (home: string) => {
     const f = path.join(home, 'state', 'state.json');
     const s = JSON.parse(fs.readFileSync(f, 'utf8'));
     if (!workers) s.workers = [];

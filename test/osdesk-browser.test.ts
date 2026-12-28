@@ -10,7 +10,7 @@ describe('The OS view: its calls and the desk object', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   let p: Page;
   before(async () => {
-    k = await kriyaOne({ on: false });
+    k = await kriyaOne();
     p = await k.page('/');
   });
   after(async () => {
@@ -22,14 +22,11 @@ describe('The OS view: its calls and the desk object', () => {
     return { status: r.status, body: await r.json().catch(() => null) };
   }, [path, body] as const);
 
-  test('off: nothing answers but the question at the end of setup; answered once, it is on and remembered', async () => {
-    assert.deepEqual([(await api('/api/os/desk/state')).status, (await api('/api/os/desk/state')).body.code], [404, 'off']);
+  test('the view chosen is kept; the panel’s token is needed; the old question after setup is gone', async () => {
     assert.equal((await k.ctx.request.get(`${k.base}/api/os/desk/state`)).status(), 403, 'without the panel’s token');
-    const yes = await api('/api/os/choice', { view: 'os' });
-    assert.deepEqual([yes.status, yes.body], [200, { view: 'os' }]);
-    assert.equal((await api('/api/os/choice', { view: 'classic' })).status, 409);
-    const s = (await api('/api/os/desk/state')).body;
-    assert.equal(s.view, 'os');
+    assert.equal((await api('/api/os/choice', { view: 'os' })).status, 404);
+    assert.deepEqual((await api('/api/os/desk/view', { view: 'os' })).body, { view: 'os' });
+    assert.equal((await api('/api/os/desk/state')).body.view, 'os');
     assert.deepEqual((await api('/api/os/desk/view', { view: 'classic' })).body, { view: 'classic' });
     assert.equal((await api('/api/os/files/list')).status, 404, 'a part that is not there');
   });

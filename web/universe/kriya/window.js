@@ -297,7 +297,7 @@ export function mountKriya(el, desk) {
   const tools = createTools(desk, talk);
   const strip = stripFor(desk);
   const orb = P.orb();
-  const C = createComposer(talk, el, { tools: [tools.gear, tools.compact, tools.clear], orb });
+  const C = createComposer(talk, el, { tools: [tools.gear, tools.compact, tools.clear], orb, here: !desk.phone });
   const forms = h('div', { class: 'k-forms', role: 'group', 'aria-label': 'Kriya’s window' }, FORMS.map(([f, label]) => h('button', { type: 'button', 'data-form': f, 'aria-label': label, title: label, onclick: () => (setForm(f), focusForm()) }, drawing(FORM_ICON[f]))));
   const top = h('div', { class: 'k-top' }, mark(), tools.chip, h('span', { class: 'k-sp' }), forms);
   const miniOrb = P.orb();
@@ -493,7 +493,7 @@ export function mountConversation(el, desk) {
   const P = parts(desk, talk, true);
   const T = P.stateLine();
   const tools = createTools(desk, talk);
-  const C = createComposer(talk, el);
+  const C = createComposer(talk, el, { here: !!desk.phone });
   const strip = stripFor(desk);
   el.classList.add('kw');
   el.dataset.form = 'phone';

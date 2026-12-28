@@ -30,7 +30,6 @@ export async function fakeDesk(script: Script, port = 0) {
   osDesk.init({ read: (n: string) => (fs.existsSync(path.join(OWN, n)) ? JSON.parse(fs.readFileSync(path.join(OWN, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(OWN, n), JSON.stringify(d)) });
   const uf = await import('../server/universefiles.ts');
   Object.assign(universe.fileHooks, { route: uf.route, resolve: uf.resolve });
-  await universe.setOn(true);
 
   const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm' };
   const json = (r: http.ServerResponse, s: number, b: unknown) => void r.writeHead(s, { 'content-type': 'application/json' }).end(JSON.stringify(b));
@@ -116,7 +115,6 @@ export async function fakeDesk(script: Script, port = 0) {
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, universe, store, extra, kriya,
     play: (s: Script) => void (kriya.script = s),
     async close() {
-      await universe.setOn(false);
       server.closeAllConnections();
       server.close();
       await new Promise((r) => setTimeout(r, 200));

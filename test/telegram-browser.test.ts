@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { fakeTelegram, TOKEN } from './fake-telegram.ts';
 import { freePort, panelLive, tmpDir, watchPanel } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 // Settings → Devices → Telegram (web/one/cards/telegram.js) on the real server (KRIYA_MODE=one, the stub master) with
 // a fake Bot API (KRIYA_TELEGRAM_API): the token pasted and never shown again, the pairing link, "Paired" by itself
@@ -64,6 +65,7 @@ const toOwner = () => fake.sent.filter((s) => s.chat_id === OWNER.id && s.method
 before(async () => {
   if (skip) return;
   fake = await fakeTelegram({ username: 'asha_kriya_bot' });
+  chooseClassic(HOME);
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, KRIYA_TELEGRAM_API: fake.url, KRIYA_TELEGRAM_POLL_S: '1', KRIYA_ONE_CLI: '0' };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'UPA_SHARED_DIR']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

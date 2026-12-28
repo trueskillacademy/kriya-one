@@ -211,13 +211,6 @@ function connect() {
         if (S.config) S.config.companion = e.on;
         window.dispatchEvent(new CustomEvent('kriya:companion', { detail: { on: e.on } }));
         break;
-      case 'universe': {
-        // The OS view: the same.
-        const u = e.on ? { name: e.name } : null;
-        if (S.config) S.config.universe = u;
-        window.dispatchEvent(new CustomEvent('kriya:universe', { detail: u }));
-        break;
-      }
       case 'downloads':
         applyDownloads(e.items ?? []);
         break;

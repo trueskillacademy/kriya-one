@@ -161,14 +161,13 @@ beforeEach(async () => {
   store.update((s) => ((s.workers = []), (s.approvals = []), (s.inbox = [])));
   fs.rmSync(path.join(OWN, 'universe.json'), { force: true });
   init();
-  await universe.setOn(true);
   universe.fileHooks.resolve = null;
   universe.fileHooks.route = null;
 });
 
 // ---------------------------------------------------------------- who may, and what is there
 
-test('signed out, or not the panel’s own page: refused everywhere, the socket too; off: not there', async () => {
+test('signed out, or not the panel’s own page: refused everywhere, the socket too', async () => {
   const sock = () => new Promise<string>((r) => http.get(`${BASE}/api/universe/ws?page=aaaaaaaaaa`, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'x' } }, (q) => (q.resume(), r(String(q.statusCode)))).on('upgrade', (_q, s) => (s.destroy(), r('open'))));
   for (const [w, status] of [[{ owner: false, panel: true }, 401], [{ owner: true, panel: false }, 403]] as const) {
     who = w;
@@ -177,22 +176,18 @@ test('signed out, or not the panel’s own page: refused everywhere, the socket 
   }
   who = { owner: true, panel: true };
   assert.equal(await sock(), 'open');
-  await universe.setOn(false);
-  assert.deepEqual([(await say('x')).code, await sock()], ['off', '404']);
 });
 
-test('off: Kriya has none of the calls, no new field, and they are refused; on: five; the session hears of the change', async () => {
-  assert.deepEqual(names(master).filter((x) => x.startsWith('app_') && x !== 'app_wizard').sort(), [...APP].sort());
-  assert.ok('app' in inputOf(VERBS.spawn_worker!));
-  const n0 = K.callsChanged;
-  await universe.setOn(false);
-  assert.equal(K.callsChanged, n0 + 1);
-  assert.ok(APP.every((x) => !names(master).includes(x)));
-  assert.ok(!('app' in inputOf(VERBS.spawn_worker!)));
-  assert.equal((await add('x')).code, 'off');
-  await assert.rejects(K.verb('app_show', { app: 'cards' }), /is off/);
+test('Kriya has the calls whatever an earlier version kept about a switch; a message from Classic is as ever', async () => {
+  for (const was of [null, { on: false }, { on: true, choice: { engine: 'claude' }, seen: ['a'] }]) {
+    if (was) fs.writeFileSync(path.join(OWN, 'universe.json'), JSON.stringify(was));
+    init();
+    assert.equal(universe.isOn(), true);
+    assert.deepEqual(names(master).filter((x) => x.startsWith('app_') && x !== 'app_wizard').sort(), [...APP].sort());
+    assert.ok('app' in inputOf(VERBS.spawn_worker!));
+  }
   enqueue('you', 'hello from Classic');
-  assert.doesNotMatch((await turnAt()).prompt, /on the screen/, 'a Classic message is as ever');
+  assert.doesNotMatch((await turnAt()).prompt, /on the screen/);
 });
 
 test('an ordinary worker has none of the calls; the old ones are gone', async () => {
@@ -800,26 +795,3 @@ test('the Beta’s own workers are gone after the update; ordinary ones stay', (
   assert.deepEqual(store.state.workers.map((w) => w.id), ['wreal']);
 });
 
-test('a saved "Kriya Universe on" of a test build switches nothing on: Classic, no calls; turned on here it stays on', async () => {
-  const mem: Record<string, unknown> = { 'universe.json': { on: true, choice: { engine: 'claude', model: 'opus', effort: 'low' }, seen: ['a'], running: { id: 'j1', said: 'add a total' } } };
-  const own = { read: <T>(n: string) => (mem[n] as T) ?? null, write: (n: string, d: unknown) => void (mem[n] = structuredClone(d)) };
-  const load = () => universe.init(own, { main: K.main, apps: () => APPS });
-  const osDesk = await import('../server/osdesk.ts');
-  try {
-    load();
-    osDesk.init(own);
-    assert.equal(universe.isOn(), false);
-    assert.equal(osDesk.view(), 'classic');
-    assert.equal(osDesk.asks(), false, 'and nothing is asked');
-    universe.restore();
-    load(); // the next start: the same
-    assert.equal(universe.isOn(), false);
-    await universe.setOn(true);
-    load();
-    assert.equal(universe.isOn(), true, 'the person turned the OS view on: kept');
-    assert.equal(osDesk.view(), 'classic', 'Kriya still opens in Classic until they switch');
-  } finally {
-    init();
-    osDesk.init(io);
-  }
-});

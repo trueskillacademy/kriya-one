@@ -17,7 +17,7 @@ describe('The OS view: Sheet in the desk', () => {
   const outside: string[] = [];
   const wrote: string[] = [];
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false });
+    k = await kriyaOne({ engine: true, testApps: false });
     files = path.join(k.home, 'universe', 'files');
     fs.mkdirSync(files, { recursive: true });
     fs.writeFileSync(path.join(files, 'sales-q4.csv'), CSV);

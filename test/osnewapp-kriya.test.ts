@@ -13,7 +13,7 @@ test('a Kriya desktop app, made by a real Kriya One with a stand-in engine', { s
   const own = tmpDir('t2-os-newapp');
   Object.assign(process.env, { HOME: own, TMUX_TMPDIR: own, KRIYA_HOST_HOME: path.join(own, 'host'), KRIYA_NATIVE_GUARD: process.env.NEWAPP_GUARD ?? 'unguarded', NODE_OPTIONS: `--import=${path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'preload.mjs')}` });
   const { kriyaOne } = await import('./universe-one.ts');
-  const k = await kriyaOne({ on: true });
+  const k = await kriyaOne();
   try {
     const p = await k.page('/universe');
     const api = (call: string) => p.evaluate(async (c) => {

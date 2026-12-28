@@ -10,7 +10,7 @@ describe('The OS view with a whole Kriya One and a stand-in engine', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   let p: Page;
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true });
+    k = await kriyaOne({ engine: true });
     p = await k.page('/universe');
   });
   after(async () => void (await k?.close()));

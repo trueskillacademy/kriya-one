@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 // "Make this an audio file" end to end, in Kriya One (voice in the browser, the default) and headless Chromium,
 // which has no WebGPU: the real speech model on WASM (Kitten TTS nano, the fallback), the weights through the
@@ -89,6 +90,7 @@ const probe = (f: string) => JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-s
 
 before(async () => {
   if (skip) return;
+  chooseClassic(HOME);
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude-never'), UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0', UPA_AUDIO_CLAIM_MS: String(CLAIM_MS), UPA_AUDIO_WAIT_MS: '5000', UPA_AUDIO_SWEEP_MS: '500' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

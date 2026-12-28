@@ -25,7 +25,7 @@ describe('canvas_check: is an app live both ways', () => {
     return k.master('canvas_check', { item_id: item.item_id, screenshot: false });
   };
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false, prepare: (home: string) => {
+    k = await kriyaOne({ engine: true, testApps: false, prepare: (home: string) => {
       for (const [slug, a] of Object.entries(APPS)) {
         const dir = path.join(home, 'tools', slug);
         fs.mkdirSync(path.join(dir, 'state'), { recursive: true });

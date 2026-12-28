@@ -52,7 +52,7 @@ describe('Keep the screen awake in the OS view', () => {
     assert.fail(`never ${n}: ${what}; ${JSON.stringify(await p.evaluate(() => (window as any).kriyaWake?.state() ?? 'no wake lock here'))}`);
   };
   before(async () => {
-    k = await kriyaOne({ on: true });
+    k = await kriyaOne();
     await k.ctx.addInitScript(MIC);
     await k.ctx.route('**/api/voice/status**', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
     await k.ctx.route('**/api/voice/transcribe**', (r) => r.fulfill({ json: { text: '' } }));

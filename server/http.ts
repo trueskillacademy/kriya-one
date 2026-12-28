@@ -7,7 +7,7 @@ import * as livedata from './livedata.ts';
 import * as memlog from './memlog.ts';
 import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
-import { brandRoute, renderCoach, renderCompanion, renderUniverse, renderWelcome, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
+import { brandRoute, renderCoach, renderCompanion, renderUniverse, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
 import * as help from './help.ts';
 import * as one from './one.ts';
@@ -608,7 +608,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (side === 'panel' && !entered && (await voiceRuntime.route(req, res, p))) return;
 
   // UI
-  if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }));
+  // Kriya's plain address opens in the OS view, unless Classic was chosen (osdesk.ts): web/viewgate.js goes there before
+  // anything of Classic is drawn. In the page, not a redirect: only the page knows its own #….
+  if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }) + (one.isOne() && side === 'panel' && !entered && who.role !== 'shared' && osDesk.view() === 'os' ? '\n<script src="/ui/viewgate.js"></script>' : ''));
   // The kit's gallery (web/kit/README.md): signed in only, like the panel.
   // NAT-MEETPACK1: the Meeting Coach's window (the tray's "Meeting Coach", Settings → Meeting Coach → Open): a panel page
   // (its panel token opens the coach WebSocket as "This computer", coach.ts), the owner's own panel only.
@@ -623,15 +625,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const page = panelAuth.panelPage(req, html);
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }
-  // The question at the end of setup, Classic or OS view (web/universe/welcome.js): once, and only a new installation.
-  if (p === '/welcome' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
-    if (!osDesk.asks()) return void res.writeHead(303, { location: '/', 'cache-control': 'no-store' }).end();
-    const page = panelAuth.panelPage(req, renderWelcome(UNIVERSE_NAME));
-    return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
-  }
-  // the OS view (web/universe/, universe.ts): the same, off until it is turned on.
+  // Up to 0.5.10 setup ended with a question here: a setup page that was open over the update still comes.
+  if (p === '/welcome' && one.isOne() && side === 'panel' && !entered && method === 'GET') return void res.writeHead(303, { location: '/', 'cache-control': 'no-store' }).end();
+  // the OS view (web/universe/, universe.ts): the same.
   if (p === '/universe' && one.isOne() && side === 'panel' && !entered && method === 'GET') {
-    if (!universe.isOn()) throw new HttpError(404, `${UNIVERSE_NAME} is off. Turn it on in Settings.`);
     const page = panelAuth.panelPage(req, renderUniverse(UNIVERSE_NAME, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null })));
     return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', ...page.headers }).end(page.html);
   }

@@ -37,7 +37,7 @@ describe('Live data in Kriya’s own apps', () => {
   const inside = (app: string) => p.locator(`#win-${app} iframe`).contentFrame();
 
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false, tools: 'music-player,file-downloader' });
+    k = await kriyaOne({ engine: true, testApps: false, tools: 'music-player,file-downloader' });
     files = path.join(k.home, 'universe', 'files');
     fs.mkdirSync(files, { recursive: true });
     put('notes.txt', 'first words');

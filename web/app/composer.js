@@ -9,6 +9,7 @@ import { enterSends, growBox } from '/ui/app/growbox.js';
 import { attachments } from '/ui/app/attachments.js';
 import { sent } from '/ui/app/cues.js';
 import { $input, h, toast } from '/ui/app/dom.js';
+import { keepDraft } from '/ui/app/keepdraft.js';
 import { reveal } from '/ui/app/layout.js';
 import { S } from '/ui/app/state.js';
 import { viaOf } from '/ui/app/via.js';
@@ -61,7 +62,7 @@ async function sendMessage() {
 }
 
 // The files that go with the next message (web/app/attachments.js, shared with the OS view).
-const { note, addFiles, removeAttachment, chipFor, takeAttachments } = attachments({ S, h, render: () => renderAttachments(), chips: $atts, send: () => sendMessage() });
+const { note, addFiles, removeAttachment, chipFor, takeAttachments, restoreFiles } = attachments({ S, h, render: () => renderAttachments(), chips: $atts, send: () => sendMessage() });
 export { takeAttachments };
 
 // UPA Desk: its Electron shell (window.UPADesk) hands the panel on screen what the glasses took, as
@@ -133,6 +134,16 @@ $form.addEventListener('drop', (e) => {
   e.preventDefault();
   $form.classList.remove('drop');
   addFiles([...e.dataTransfer.files]);
+});
+
+keepDraft({
+  input: $input,
+  files: () => S.attachments,
+  put({ text, files }) {
+    if (!$input.value) $input.value = text;
+    restoreFiles(files);
+    fitInput();
+  },
 });
 
 /** A help "Try" prompt: into the message box, ready to send (Enter), on the chat tab on a phone. */

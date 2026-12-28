@@ -42,7 +42,7 @@ describe('OS view panels', () => {
   before(async () => {
     process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --import ${path.join(FIX, 'os-files-shim.mjs')}`.trim();
     Object.assign(process.env, { HOME, UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, OS_TEST_TOOLS: path.join(FIX, 'os-tools') });
-    k = await kriyaOne({ on: true });
+    k = await kriyaOne();
   });
   after(async () => {
     await k?.close();

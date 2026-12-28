@@ -25,7 +25,7 @@ describe('The cursor when an older app is loaded anew', () => {
   const outside = () => fs.writeFileSync(file, JSON.stringify([{ text: `Outside ${++n}.` }, { text: 'Made up.' }]));
 
   before(async () => {
-    k = await kriyaOne({ on: true, engine: true, testApps: false, prepare: (home: string) => {
+    k = await kriyaOne({ engine: true, testApps: false, prepare: (home: string) => {
       const dir = path.join(home, 'tools', SLUG);
       fs.cpSync(path.join(root, 'test/fixtures/taskbook'), dir, { recursive: true });
       const page = path.join(dir, 'index.html');

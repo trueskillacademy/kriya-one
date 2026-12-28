@@ -13,24 +13,23 @@ const start = (was: unknown) => {
   return kept;
 };
 
-test('the question is only for a new installation, and only once', () => {
-  start(null);
-  assert.equal(osDesk.asks(), false, 'an installation that is set up already is never asked');
-  const kept = start(null);
-  osDesk.newInstallation();
-  assert.equal(osDesk.asks(), true);
-  assert.equal(kept.now.choice, 'ask');
-  start({ choice: 'done', view: 'os' });
-  osDesk.newInstallation(); // setup gone through again
-  assert.equal(osDesk.asks(), false);
+test('Kriya opens in the OS view: new, existing, and with whatever an earlier version kept', () => {
+  for (const was of [null, {}, { view: 'classic' }, { view: 'classic', choice: 'done' }, { view: 'classic', choice: 'ask' }, { view: 'os', choice: 'done' }, { chosen: 'desktop' }, { chosen: null }]) {
+    start(was);
+    assert.equal(osDesk.view(), 'os', JSON.stringify(was));
+  }
 });
 
-test('an answer nobody asked for is refused, and the view stays Classic while the OS view is off', async () => {
-  start(null);
-  await assert.rejects(osDesk.choose('os'), { code: 'asked' });
-  await assert.rejects(osDesk.choose('desktop'), { code: 'bad_request' });
-  start({ choice: 'done', view: 'os' });
+test('Classic, once chosen, stays over a restart, and so does the OS view after it', () => {
+  let kept = start({ view: 'os', choice: 'done', layout: { scene: 'paper' } });
+  osDesk.setView('classic');
+  kept = start(kept.now);
   assert.equal(osDesk.view(), 'classic');
+  assert.equal(kept.now.layout.scene, 'paper', 'the desktop is as it was');
+  osDesk.setView('os');
+  kept = start(kept.now);
+  assert.equal(osDesk.view(), 'os');
+  assert.throws(() => osDesk.setView('desktop'), { code: 'bad_request' });
 });
 
 test('a layout: what a page may keep, and nothing else', () => {

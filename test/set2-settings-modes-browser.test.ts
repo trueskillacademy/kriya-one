@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 // @ts-expect-error: a plain browser module without types (web/one/routes.js has no DOM and no imports)
 import * as R from '../web/one/routes.js';
+import { chooseClassic } from './welcome.ts';
 
 // SET2 in a real Chromium against the real server in Kriya Native mode (KRIYA_RUNTIME=native, no agents): Settings in
 // two modes (Express | Advanced) and two levels (a section → one subsection, full width, its pills on top).
@@ -74,6 +75,7 @@ before(async () => {
   fs.mkdirSync(path.join(HOMEDIR, '.claude'), { recursive: true });
   const fakeAgy = path.join(ROOT, 'fake-agy.sh');
   fs.writeFileSync(fakeAgy, '#!/bin/sh\necho "not signed in"\nexit 1\n', { mode: 0o755 });
+  chooseClassic(AGENT);
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: HOMEDIR, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_VOICE_AUTO_SETUP: '0', UPA_HOME: AGENT, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), KRIYA_ONE_PORT: String(PORT),
     UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0', KRIYA_ONE_CLI: '0', CLAUDE_CONFIG_DIR: path.join(HOMEDIR, '.claude'),

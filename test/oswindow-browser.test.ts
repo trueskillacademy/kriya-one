@@ -16,7 +16,7 @@ const TITLE = 44;
 describe('The size of an app’s window', { skip: needsChromium }, () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   before(async () => {
-    k = await kriyaOne({ on: true, prepare: (home) => {
+    k = await kriyaOne({ prepare: (home) => {
       const add = (slug: string, window: unknown) => {
         const dir = path.join(home, 'tools', slug);
         fs.cpSync(FIX, dir, { recursive: true });

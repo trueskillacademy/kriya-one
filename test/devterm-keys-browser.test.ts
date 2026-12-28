@@ -9,6 +9,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, Frame, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 const CHROME = process.env.CHROMIUM_PATH ?? '';
 const XTERM = [process.env.KRIYA_XTERM_DIR, '/opt/code-server/lib/vscode/node_modules/@xterm/xterm'].find((d) => d && fs.existsSync(path.join(d, 'lib', 'xterm.mjs')));
@@ -79,6 +80,7 @@ before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   fs.mkdirSync(path.join(ROOT, 'home'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }));
+  chooseClassic(HOME);
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && k !== 'KRIYA_DATA'));
   Object.assign(env, {
     KRIYA_MODE: 'one',
