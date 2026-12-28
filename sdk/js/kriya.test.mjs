@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { clientChecks, conformance } from './conformance.mjs';
 import { createFakeKriya } from './fake-kriya.mjs';
 import { Kriya, KriyaError } from './kriya.mjs';
 
@@ -39,9 +40,10 @@ describe('Kriya SDK JS client against fake Kriya', () => {
   before(async () => {
     fake = await createFakeKriya({
       port: 0,
+      streamDeltas: true,
       listenTranscripts: ['Hello everyone, my name is Asha.', 'Welcome to the session.'],
     });
-    validKey = fake.addKey({ id: 'app1', name: 'Test App', permissions: ['listen', 'speak', 'worker'] });
+    validKey = fake.addKey({ id: 'testapp001', name: 'Test App', permissions: ['listen', 'speak', 'worker'] });
   });
 
   after(async () => {
@@ -52,7 +54,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     const client = new Kriya({ url: fake.url, key: validKey, reconnect: false });
     const st = await client.status();
     assert.equal(st.sdk, 1);
-    assert.deepEqual(st.app, { id: 'app1', name: 'Test App' });
+    assert.deepEqual(st.app, { id: 'testapp001', name: 'Test App' });
     assert.deepEqual(st.permissions, ['listen', 'speak', 'worker']);
     assert.deepEqual(st.speech, { listen: true, speak: true });
 
@@ -78,7 +80,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
       (err) => err instanceof KriyaError && err.code === 'no_key',
     );
 
-    const badSecret = 'ksk_bad1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const badSecret = 'ksk_bad1000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
     const bad = new Kriya({ url: fake.url, key: badSecret, reconnect: false });
     await assert.rejects(
       () => bad.status(),
@@ -114,7 +116,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
 
     const welcome = await client.connect();
     assert.equal(welcome.sdk, 1);
-    assert.equal(welcome.app.id, 'app1');
+    assert.equal(welcome.app.id, 'testapp001');
 
     await client.worker.start({
       engine: 'local',
@@ -207,9 +209,9 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     assert.ok(clearRes.text.length > 0);
 
     // Direct tool call test for confirm refusal
-    const refused = await fake.triggerToolCall('app1', 'delete_all', {});
+    const refused = await fake.triggerToolCall('testapp001', 'delete_all', {});
     assert.equal(refused.ok, false);
-    assert.match(refused.error, /confirm|declined/i);
+    assert.match(refused.text, /confirm|declined/i);
 
     client.close();
   });
@@ -238,12 +240,12 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     });
 
     const reconnected = new Promise((resolve) => client.once('reconnected', resolve));
-    fake.dropSockets('app1');
+    fake.dropSockets('testapp001');
     // Fake marks worker sleeping on disconnect
     await reconnected;
 
     // Tools were re-declared automatically on reconnect
-    assert.ok(fake.getDeclaredTools('app1').some((t) => t.name === 'save_notes'));
+    assert.ok(fake.getDeclaredTools('testapp001').some((t) => t.name === 'save_notes'));
     // Worker wakes and still responds
     const reply = await client.worker.send('Thank you.');
     assert.ok(reply.text.length > 0);
@@ -252,7 +254,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
   });
 
   it('stops reconnecting when a key is revoked', async () => {
-    const tempKey = fake.addKey({ id: 'temp1', name: 'Temp App', permissions: ['listen', 'worker'] });
+    const tempKey = fake.addKey({ id: 'tempapp001', name: 'Temp App', permissions: ['listen', 'worker'] });
     const client = new Kriya({
       url: fake.url,
       key: tempKey,
@@ -266,7 +268,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     client.on('close', (c) => closes.push(c));
 
     await client.connect();
-    fake.revokeKey('temp1');
+    fake.revokeKey('tempapp001');
 
     await new Promise((r) => setTimeout(r, 180));
     assert.ok(errors.some((e) => e.code === 'bad_key'));
@@ -275,7 +277,7 @@ describe('Kriya SDK JS client against fake Kriya', () => {
   });
 
   it('enforces permissions on listen/speak/worker', async () => {
-    const listenOnlyKey = fake.addKey({ id: 'lo1', name: 'Listen Only', permissions: ['listen'] });
+    const listenOnlyKey = fake.addKey({ id: 'listenonly', name: 'Listen Only', permissions: ['listen'] });
     const client = new Kriya({ url: fake.url, key: listenOnlyKey, reconnect: false });
 
     const st = await client.status();
@@ -288,18 +290,13 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     );
   });
 
-  it('rejects invalid WAV, rejects keys in URLs, enforces max 32 tools, and exposes startSource', async () => {
+  it('rejects invalid WAV, enforces max 32 tools, and exposes startSource', async () => {
     const client = new Kriya({ url: fake.url, key: validKey, reconnect: false });
 
     await assert.rejects(
       () => client.listen(new Uint8Array([1, 2, 3, 4]), { lang: 'en' }),
       (e) => e instanceof KriyaError && e.code === 'bad_request',
     );
-
-    const urlLeakRes = await fetch(`${fake.url}/api/sdk/v1/status?key=${validKey}`, {
-      headers: { Authorization: `Bearer ${validKey}` },
-    });
-    assert.equal(urlLeakRes.status, 400);
 
     const tooMany = Array.from({ length: 33 }, (_, i) => ({
       name: `tool_${i}`,
@@ -317,4 +314,38 @@ describe('Kriya SDK JS client against fake Kriya', () => {
     assert.equal(client.worker.state, 'ready');
     client.close();
   });
+});
+
+// The fake against the same list the real server passes (test/sdkclient.test.ts).
+describe('the fake Kriya is like the real one', { concurrency: 12 }, () => {
+  let fake;
+  const apps = { graceMs: 1200, toolMs: 1200 };
+  before(async () => {
+    fake = await createFakeKriya({
+      ...apps,
+      toolTimeoutMs: apps.toolMs,
+      listenDelayMs: () => 200,
+      answer: async (text, { call }) => {
+        const [cmd, rest] = [text.split(' ')[0], text.slice(text.indexOf(' ') + 1)];
+        if (cmd === 'slow') return await new Promise((r) => setTimeout(r, Number(rest))), 'slow is done';
+        if (cmd !== 'call') return rest;
+        const name = rest.split(' ')[0];
+        const r = await call(name, JSON.parse(rest.slice(name.length)));
+        return JSON.stringify({ error: !r.ok, text: r.text });
+      },
+    });
+  });
+  after(() => fake.close());
+  const k = () => ({
+    ...apps,
+    url: fake.url,
+    choice: { engine: 'local', model: 'gemma-local', effort: 'low' },
+    other: { engine: 'local', model: 'qwen-local', effort: 'low' },
+    makeKey: async (name, permissions) => {
+      const key = fake.addKey({ name, permissions });
+      return { key, id: key.split('_')[1] };
+    },
+    removeKey: async (id) => fake.revokeKey(id),
+  });
+  for (const [name, f] of Object.entries({ ...conformance(k), ...clientChecks(k) })) it(name, { timeout: 20_000 }, f);
 });

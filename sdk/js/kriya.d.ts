@@ -142,7 +142,8 @@ export interface KriyaEvents {
   welcome: WelcomeInfo;
   reconnected: WelcomeInfo;
   reconnecting: { attempt: number; delayMs: number };
-  close: { code: number; reason: string; willReconnect: boolean };
+  /** `error`: Kriya ended it for good (key removed, connected somewhere else); only connect() or start() tries again. */
+  close: { code: number; reason: string; willReconnect: boolean; error?: KriyaError };
   error: KriyaError;
   'worker.state': { state: WorkerState; message?: string };
   'worker.text': { id: string; delta: string };

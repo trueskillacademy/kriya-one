@@ -1,19 +1,23 @@
 #!/usr/bin/env node
-// Contract-faithful fake Kriya SDK v1 server for development and tests.
-// Implements CONTRACT.md:
-//   - App keys ksk_<id>_<secret> (hashed, constant-time compare, never in URLs/logs/errors, rate-limited)
-//   - HTTP /api/sdk/v1/{status,listen,speak,engines,engines/last}
-//   - WebSocket /api/sdk/v1/connect (pure Node RFC 6455, zero dependencies)
-//   - App worker lifecycle (off|starting|ready|busy|sleeping|error), queued turns, streaming deltas, app tools (30s timeout)
+// A fake Kriya for trying and testing SDK apps without one: the same addresses, messages, refusals and close codes as
+// the real server (server/sdk.ts, sdkkeys.ts, sdkspeech.ts, sdkworker.ts). conformance.mjs runs one list of checks
+// against both; change the two together. Only what a model or a speech engine would say is made up. No dependencies.
 
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const PREFIX = '/api/sdk/v1/';
+const KEY_RE = /^ksk_([a-z0-9]{10})_([A-Za-z0-9_-]{43})$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
-const MAX_TOOLS = 32;
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const SEND_ID_RE = /^[\w.:-]{1,64}$/;
+const STATUS = { no_key: 401, bad_key: 401, not_allowed: 403, busy: 429, not_ready: 503, bad_request: 400, too_large: 413 };
+const PERMISSIONS = ['listen', 'speak', 'worker'];
+const MAX_AUDIO = 12 * 1024 * 1024;
+const MAX_SECONDS = 60;
+const LISTEN_LINE = 4; // speech requests of one app at a time, the running one included
+const MAX_WAITING = 20;
 const DEFAULT_ENGINES = [
   {
     id: 'local',
@@ -71,13 +75,15 @@ function fakeTranslate(english, memory) {
   return hi;
 }
 
-function hashSecret(secret) {
-  return crypto.createHash('sha256').update(String(secret)).digest();
+class Refusal extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
 }
-
-function constantTimeHashEq(a, b) {
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const bad = (message) => new Refusal('bad_request', message);
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function makeSilentWav(seconds = 0.15, rate = 16000) {
   const n = Math.max(1, Math.floor(seconds * rate));
@@ -99,12 +105,28 @@ function makeSilentWav(seconds = 0.15, rate = 16000) {
   return buf;
 }
 
-function isValidWav(buf) {
-  return (
-    buf.length >= 44 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WAVE'
-  );
+/** How long a WAV plays, in seconds; null when it is none. */
+function wavSeconds(b) {
+  if (b.length < 44 || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WAVE') return null;
+  return (b.length - 44) / (b.readUInt32LE(28) || 32000);
+}
+
+function checkTools(list) {
+  if (!Array.isArray(list)) throw bad('tools is a list.');
+  if (list.length > 32) throw new Refusal('too_large', 'An app has at most 32 tools.');
+  const out = [];
+  for (const t of list) {
+    if (typeof t?.name !== 'string' || !TOOL_NAME_RE.test(t.name)) throw bad('A tool’s name is small letters, digits and _, starts with a letter and has at most 41 characters.');
+    if (out.some((x) => x.name === t.name)) throw bad(`There are two tools named ${t.name}.`);
+    if (typeof t.description !== 'string' || !t.description.trim()) throw bad(`${t.name} needs a description.`);
+    if (t.description.length > 1000) throw new Refusal('too_large', `The description of ${t.name} has more than 1000 characters.`);
+    const s = t.inputSchema ?? { type: 'object', properties: {} };
+    if (typeof s !== 'object' || Array.isArray(s) || s.type !== 'object') throw bad(`The inputSchema of ${t.name} is a JSON Schema with "type": "object".`);
+    if (JSON.stringify(s).length > 8192) throw new Refusal('too_large', `The inputSchema of ${t.name} is too big.`);
+    if (t.confirm !== undefined && typeof t.confirm !== 'boolean') throw bad(`confirm of ${t.name} is true or false.`);
+    out.push({ name: t.name, description: t.description, inputSchema: s, confirm: t.confirm === true });
+  }
+  return out;
 }
 
 /** Minimal RFC 6455 WebSocket wrapper over a raw Node net.Socket. */
@@ -230,498 +252,360 @@ class RawWsConnection {
   }
 }
 
+/** The one worker of an app: server/sdkworker.ts without a program behind it. */
+class FakeWorker {
+  state = 'off';
+  tools = [];
+  config = null;
+  over = true;
+  memory = { names: [] };
+  queue = [];
+  current = null;
+  calls = new Map();
+  late = [];
+  line = null;
+  epoch = 0;
+  pumping = false;
+
+  constructor(kriya) {
+    this.kriya = kriya;
+  }
+  tell(m) {
+    if (this.line) this.line.sendJson(m);
+    else if (m.type === 'worker.done' || m.type === 'worker.failed') this.late.push(m);
+  }
+  set(state) {
+    if (this.state === state) return;
+    this.state = state;
+    this.tell({ type: 'worker.state', state });
+  }
+  attach(line) {
+    clearTimeout(this.timer);
+    this.line = line;
+    line.sendJson({ type: 'worker.state', state: this.state });
+    for (const m of this.late.splice(0)) line.sendJson(m);
+  }
+  detach(line) {
+    if (this.line !== line) return;
+    this.line = null;
+    this.endCalls('The app is not connected.');
+    if (this.state === 'off' || this.state === 'sleeping') return;
+    this.timer = setTimeout(() => {
+      this.cut('The app was gone, so its worker went to sleep.');
+      this.set('sleeping');
+    }, this.kriya.graceMs);
+    this.timer.unref();
+  }
+  endCalls(why) {
+    for (const end of [...this.calls.values()]) end({ ok: false, text: why });
+  }
+  cut(why) {
+    this.epoch++;
+    this.ended?.();
+    const l = [...(this.current ? [this.current] : []), ...this.queue];
+    this.current = null;
+    this.queue = [];
+    this.endCalls(why);
+    for (const m of l) this.tell({ type: 'worker.failed', id: m.id, message: why });
+  }
+  async start(b) {
+    const instructions = b.instructions ?? '';
+    if (typeof instructions !== 'string') throw bad('instructions is text.');
+    if (instructions.length > 8000) throw new Refusal('too_large', 'instructions has more than 8000 characters.');
+    const { engine, model, effort } = this.kriya.pick(b);
+    const was = this.config;
+    const same = was && !this.over && was.engine === engine && was.model === model && was.effort === effort && was.instructions === instructions;
+    if (same && ['ready', 'busy', 'starting'].includes(this.state)) return this.tell({ type: 'worker.state', state: this.state });
+    if (this.current || this.queue.length || this.state === 'starting') throw new Refusal('busy', 'The worker is busy. Wait for it, or stop it first.');
+    if (this.over || was?.engine !== engine) this.memory = { names: [] }; // a new conversation
+    this.set('starting');
+    this.config = { engine, model, effort, instructions };
+    this.over = false;
+    const e = this.epoch;
+    await sleep(15);
+    if (e !== this.epoch) return;
+    this.set('ready');
+    this.pump();
+  }
+  ask(b) {
+    if (typeof b.id !== 'string' || !SEND_ID_RE.test(b.id)) throw bad('worker.send needs an id: at most 64 letters, digits or - _ . :');
+    const fail = (message) => this.tell({ type: 'worker.failed', id: b.id, message });
+    if (typeof b.text !== 'string' || !b.text.trim()) return fail('There is no text.');
+    if (b.text.length > 16_000) return fail('The text has more than 16000 characters.');
+    if (this.current?.id === b.id || this.queue.some((m) => m.id === b.id)) return;
+    if (this.state === 'off') return fail('The worker is not running. Start it first.');
+    if (this.queue.length >= MAX_WAITING) return fail('Too many messages are waiting. Send it again a little later.');
+    this.queue.push({ id: b.id, text: b.text });
+    if (this.state !== 'starting') this.pump();
+  }
+  pump() {
+    if (this.pumping || !this.queue.length || this.state === 'off') return;
+    this.pumping = true;
+    const e = this.epoch;
+    void (async () => {
+      while (this.queue.length && e === this.epoch) {
+        const m = (this.current = this.queue.shift());
+        this.set('busy');
+        const ended = new Promise((r) => (this.ended = r));
+        const text = await Promise.race([ended, this.kriya.answer(this, m).catch((err) => `broke: ${err.message}`)]);
+        if (e !== this.epoch) break;
+        if (this.kriya.streamDeltas) for (const delta of text.match(/[^]{1,12}/gu) ?? []) this.tell({ type: 'worker.text', id: m.id, delta });
+        this.current = null;
+        this.endCalls('The message this belonged to is over.');
+        this.tell({ type: 'worker.done', id: m.id, text });
+      }
+      this.pumping = false;
+      if (e === this.epoch) this.set('ready');
+      else this.pump();
+    })();
+  }
+  stop() {
+    this.cut('The worker was stopped.');
+    this.over = true;
+    this.set('off');
+  }
+  call(name, args = {}) {
+    const no = (text) => Promise.resolve({ ok: false, text });
+    if (!this.tools.some((t) => t.name === name)) return no('This app has no such tool.');
+    if (!this.line) return no('The app is not connected.');
+    const callId = `c_${crypto.randomBytes(9).toString('base64url')}`;
+    return new Promise((ok) => {
+      const end = (r) => (clearTimeout(timer), this.calls.delete(callId), ok(r));
+      const timer = setTimeout(() => end({ ok: false, text: `The app did not answer within ${Math.round(this.kriya.toolMs / 1000)} seconds. It may or may not have done it.` }), this.kriya.toolMs);
+      this.calls.set(callId, end);
+      this.line.sendJson({ type: 'tool.call', callId, name, args });
+    });
+  }
+  result(b) {
+    const v = b.ok === true ? b.result ?? { ok: true } : b.error ?? 'It did not work.';
+    this.calls.get(b.callId)?.({ ok: b.ok === true, text: typeof v === 'string' ? v : JSON.stringify(v) });
+  }
+}
+
+/** What the made-up model says: Hindi for English, and the two tools of Live Captions when asked for. */
+async function translate(text, { call, memory, has }) {
+  const name = /\bmy name is ([A-Z][a-z]+)\b/i.exec(text);
+  if (name) memory.names.push(name[1]);
+  if (has('save_notes') && /\bsave\b.*\bnotes?\b/i.test(text)) return (await call('save_notes', {})).ok ? 'नोट्स सहेजे गए।' : 'नोट्स सहेजे नहीं जा सके।';
+  if (has('clear_captions') && /\bclear\b.*\b(captions?|screen)\b/i.test(text)) return (await call('clear_captions', {})).ok ? 'कैप्शन साफ़ कर दिए गए।' : 'कैप्शन साफ़ नहीं हुए।';
+  return fakeTranslate(text, memory);
+}
+
+/**
+ * opts: port, engines, listenTranscripts, listenDelayMs(n, wav), workerDelayMs(text), streamDeltas (Kriya itself streams
+ * nothing yet), answer(text, {call, memory, has}) = the made-up model, toolTimeoutMs, graceMs, helloTimeoutMs.
+ */
 export async function createFakeKriya(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
-  const port = opts.port ?? 0;
   const engines = structuredClone(opts.engines ?? DEFAULT_ENGINES);
-  const helloTimeoutMs = opts.helloTimeoutMs ?? 5000;
-  const toolTimeoutMs = opts.toolTimeoutMs ?? 30_000;
-  const streamDeltas = opts.streamDeltas !== false;
-  const listenTranscripts = [...(opts.listenTranscripts ?? [
-    'Hello everyone, my name is Asha.',
-    'Today we are testing live captions.',
-    'The delay from speech to Hindi matters most.',
-  ])];
+  let transcripts = [...(opts.listenTranscripts ?? ['Hello everyone, my name is Asha.', 'Today we are testing live captions.', 'The delay from speech to Hindi matters most.'])];
   let listenIndex = 0;
-  let listenDelayFn = opts.listenDelayMs ?? (() => 15);
-  let workerDelayFn = opts.workerDelayMs ?? (() => 20);
-  let onListen = opts.onListen ?? null;
-
-  const keys = new Map(); // id -> { id, name, permissions, secretHash, created, lastUsed, lastEngine }
-  const appWorkers = new Map(); // appId -> { state, config, tools, queue, busy, memory, sockets, pendingTools }
-  const failedTries = new Map(); // ip -> { count, resetAt }
+  let listenDelay = opts.listenDelayMs ?? (() => 15);
+  let workerDelay = opts.workerDelayMs ?? (() => 20);
+  const apps = new Map(); // id -> { id, name, permissions, hash, last, line, worker }
+  const fails = new Map(); // ip -> { first, n }
+  const waiting = new Map(); // app id -> its speech requests
+  let speech = Promise.resolve();
   const seenUrls = [];
   let lastSpeakRequest = null;
 
-  function ensureWorker(appId) {
-    if (!appWorkers.has(appId)) {
-      appWorkers.set(appId, {
-        state: 'off',
-        config: null,
-        tools: [],
-        queue: [],
-        busy: false,
-        memory: { names: [], phrases: [] },
-        sockets: new Set(),
-        pendingTools: new Map(),
-      });
-    }
-    return appWorkers.get(appId);
-  }
+  const kriya = {
+    graceMs: opts.graceMs ?? 60_000,
+    toolMs: opts.toolTimeoutMs ?? 30_000,
+    streamDeltas: opts.streamDeltas === true,
+    pick(b) {
+      const e = engines.find((x) => x.id === b.engine);
+      if (!e) throw bad('Kriya does not have this AI provider.');
+      if (!e.ready) throw new Refusal('not_ready', e.why);
+      if (!e.models.some((m) => m.id === b.model)) throw bad('This model is not offered any more. Choose another one.');
+      const effort = b.effort ?? '';
+      if (e.efforts.length ? !e.efforts.includes(effort) : effort !== '') throw bad(e.efforts.length ? `effort is one of ${e.efforts.join(', ')}.` : 'This provider has no effort to choose.');
+      return { engine: e.id, model: b.model, effort, auto: b.auto === true };
+    },
+    async answer(w, m) {
+      await sleep(await workerDelay(m.text, m.id));
+      return (opts.answer ?? translate)(m.text, { call: (name, args) => w.call(name, args), memory: w.memory, has: (n) => w.tools.some((t) => t.name === n) });
+    },
+  };
 
-  function broadcast(w, msg) {
-    for (const s of w.sockets) s.sendJson(msg);
+  function addKey({ id, name = 'Demo App', permissions = PERMISSIONS } = {}) {
+    const keyId = id ?? crypto.randomBytes(5).toString('hex');
+    const secret = crypto.randomBytes(32).toString('base64url');
+    const key = `ksk_${keyId}_${secret}`;
+    if (!KEY_RE.test(key)) throw new Error('An app’s id is ten small letters or digits, as in Kriya.');
+    apps.set(keyId, { id: keyId, name, permissions: PERMISSIONS.filter((p) => permissions.includes(p)), hash: sha(secret), last: null, line: null, worker: new FakeWorker(kriya) });
+    return key;
   }
-
-  function setWorkerState(w, state, message) {
-    w.state = state;
-    broadcast(w, message ? { type: 'worker.state', state, message } : { type: 'worker.state', state });
+  function check(key, ip) {
+    if (typeof key !== 'string' || !key) throw new Refusal('no_key', 'This needs an app key. Make one in Kriya’s Settings, under Connected apps.');
+    const m = KEY_RE.exec(key);
+    const app = m && apps.get(m[1]);
+    if (app && crypto.timingSafeEqual(app.hash, sha(m[2]))) return app;
+    let f = fails.get(ip);
+    if (!f || Date.now() - f.first > 600_000) fails.set(ip, (f = { first: Date.now(), n: 0 }));
+    if (++f.n > 20) throw new Refusal('busy', 'Too many wrong keys from here. Try again in a few minutes.');
+    throw new Refusal('bad_key', 'Kriya does not know this key. Make a new one in Kriya’s Settings, under Connected apps.');
   }
-
-  function addKey({ id, name = 'Demo App', permissions = ['listen', 'speak', 'worker'], secret } = {}) {
-    const keyId = id || crypto.randomBytes(4).toString('hex');
-    const sec = secret || crypto.randomBytes(32).toString('base64url');
-    keys.set(keyId, {
-      id: keyId,
-      name,
-      permissions: [...permissions],
-      secretHash: hashSecret(sec),
-      created: Date.now(),
-      lastUsed: null,
-      lastEngine: null,
-    });
-    return `ksk_${keyId}_${sec}`;
-  }
-
-  function verifyKey(rawKey, remoteIp = '127.0.0.1') {
-    if (!rawKey) return { ok: false, code: 'no_key', status: 401, message: 'An app key is required.' };
-    const now = Date.now();
-    const tries = failedTries.get(remoteIp);
-    if (tries && tries.resetAt > now && tries.count >= 60) {
-      return { ok: false, code: 'busy', status: 429, message: 'Too many failed key tries. Wait a moment.' };
-    }
-    const m = /^ksk_([A-Za-z0-9-]+)_([A-Za-z0-9_-]{8,})$/.exec(String(rawKey));
-    if (!m) {
-      recordFailure(remoteIp, now);
-      return { ok: false, code: 'bad_key', status: 401, message: 'That app key is not recognised.' };
-    }
-    const rec = keys.get(m[1]);
-    if (!rec || !constantTimeHashEq(rec.secretHash, hashSecret(m[2]))) {
-      recordFailure(remoteIp, now);
-      return { ok: false, code: 'bad_key', status: 401, message: 'That app key is not recognised.' };
-    }
-    rec.lastUsed = now;
-    return { ok: true, rec };
-  }
-
-  function recordFailure(ip, now) {
-    const cur = failedTries.get(ip);
-    if (!cur || cur.resetAt <= now) failedTries.set(ip, { count: 1, resetAt: now + 60_000 });
-    else cur.count += 1;
-  }
-
+  const need = (app, p) => {
+    if (!app.permissions.includes(p)) throw new Refusal('not_allowed', `“${app.name}” may not ${{ listen: 'turn speech into text', speak: 'speak', worker: 'use an AI worker' }[p]}. Make a new key that allows it in Kriya’s Settings, under Connected apps.`);
+  };
   function revokeKey(id) {
-    keys.delete(id);
-    const w = appWorkers.get(id);
-    if (w) {
-      w.queue.length = 0;
-      for (const s of [...w.sockets]) {
-        s.sendJson({ type: 'error', code: 'bad_key', message: 'This app key was removed.' });
-        s.close(4001, 'key revoked');
-      }
-      w.sockets.clear();
-      w.state = 'off';
+    const app = apps.get(id);
+    if (!app) return;
+    apps.delete(id);
+    app.line?.sendJson({ type: 'error', code: 'bad_key', message: 'This key was removed in Kriya.' });
+    app.line?.close(4401, 'key removed');
+    app.worker.line = null;
+    app.worker.stop();
+  }
+
+  async function read(req, limit, tooLarge) {
+    const chunks = [];
+    let n = 0;
+    for await (const c of req) if ((n += c.length) <= limit) chunks.push(c);
+    if (n > limit) throw new Refusal('too_large', tooLarge);
+    return Buffer.concat(chunks);
+  }
+  async function readJson(req) {
+    try {
+      const j = JSON.parse((await read(req, 65_536, 'Send less at a time.')).toString('utf8'));
+      if (j && typeof j === 'object' && !Array.isArray(j)) return j;
+    } catch (e) {
+      if (e instanceof Refusal) throw e;
     }
+    throw bad('Send a JSON object.');
   }
-
-  function sendJson(res, status, body) {
-    res.writeHead(status, {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    });
-    res.end(JSON.stringify(body));
+  /** One speech request after the other, and four of an app at most. */
+  async function speechTurn(app, f) {
+    const n = waiting.get(app.id) ?? 0;
+    if (n >= LISTEN_LINE) throw new Refusal('busy', `“${app.name}” sent too much at once. Wait for an answer, then send the next.`);
+    waiting.set(app.id, n + 1);
+    const p = speech.then(f);
+    speech = p.catch(() => {});
+    return p.finally(() => waiting.set(app.id, waiting.get(app.id) - 1));
   }
+  const langOf = (v) => {
+    if (v && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(v)) throw bad('lang is a language code, like “en” or “hi”.');
+    return v ? v.split('-')[0].toLowerCase() : 'en';
+  };
 
-  function sendError(res, status, code, message) {
-    sendJson(res, status, { error: { code, message } });
-  }
-
-  function readBuffer(req, maxBytes = MAX_AUDIO_BYTES) {
-    return new Promise((resolve, reject) => {
-      const chunks = [];
-      let total = 0;
-      req.on('data', (c) => {
-        total += c.length;
-        if (total > maxBytes) {
-          reject(Object.assign(new Error('Request body is too large.'), { code: 'too_large', status: 413 }));
-          req.destroy();
-          return;
-        }
-        chunks.push(c);
+  async function handle(req, url) {
+    const app = check(/^Bearer +(\S.*)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', req.socket.remoteAddress);
+    const call = `${req.method} ${url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : '?'}`;
+    if (call === 'GET status') return { sdk: 1, app: { id: app.id, name: app.name }, permissions: app.permissions, speech: { listen: app.permissions.includes('listen'), speak: app.permissions.includes('speak') } };
+    if (call === 'POST listen') {
+      need(app, 'listen');
+      const body = await read(req, MAX_AUDIO, `Send at most ${MAX_SECONDS} seconds at a time.`);
+      const lang = langOf(url.searchParams.get('lang'));
+      if (!body.length) throw bad('The recording is empty.');
+      const t0 = Date.now();
+      return speechTurn(app, async () => {
+        const seconds = wavSeconds(body);
+        if (seconds === null) throw bad('This is not a WAV recording Kriya can read.');
+        if (seconds > MAX_SECONDS * 1.01) throw new Refusal('too_large', `Send at most ${MAX_SECONDS} seconds at a time.`);
+        const n = listenIndex++;
+        await sleep(await listenDelay(n, body));
+        return { text: transcripts[n % transcripts.length], lang, ms: Date.now() - t0 };
       });
-      req.on('end', () => resolve(Buffer.concat(chunks)));
-      req.on('error', reject);
-    });
-  }
-
-  async function callAppTool(w, name, args) {
-    const callId = `tc_${crypto.randomBytes(6).toString('hex')}`;
-    const socket = [...w.sockets][0];
-    if (!socket) throw new Error('App is not connected.');
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        w.pendingTools.delete(callId);
-        reject(new Error('Tool call timed out after 30 s.'));
-      }, toolTimeoutMs);
-      w.pendingTools.set(callId, {
-        resolve: (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
-      socket.sendJson({ type: 'tool.call', callId, name, args });
-    });
-  }
-
-  async function drainQueue(appId) {
-    const w = appWorkers.get(appId);
-    if (!w || w.busy) return;
-    if (w.state === 'off' || w.state === 'error') return;
-    if (w.queue.length === 0) return;
-
-    w.busy = true;
-    setWorkerState(w, 'busy');
-    while (w.queue.length > 0 && w.state !== 'off') {
-      const item = w.queue.shift();
-      try {
-        const delay = typeof workerDelayFn === 'function' ? await workerDelayFn(item.text, item.id) : Number(workerDelayFn || 0);
-        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-
-        const text = String(item.text ?? '').trim();
-        // Track proper names for cross-phrase context
-        const nameMatch = /\bmy name is ([A-Z][a-z]+)\b/i.exec(text);
-        if (nameMatch) w.memory.names.push(nameMatch[1]);
-        w.memory.phrases.push(text);
-
-        let reply;
-        const hasSaveTool = w.tools.some((t) => t.name === 'save_notes');
-        const hasClearTool = w.tools.some((t) => t.name === 'clear_captions');
-
-        // Explicit app commands trigger declared app tools; speech prompt injections are translated only.
-        if (hasSaveTool && /^(?:please\s+)?save\s+(?:as\s+)?notes\b/i.test(text)) {
-          const toolRes = await callAppTool(w, 'save_notes', { title: 'Live Captions Notes' });
-          reply = toolRes.ok
-            ? `नोट्स सहेजे गए (${toolRes.result?.filename ?? 'notes.md'})।`
-            : `नोट्स सहेजे नहीं जा सके: ${toolRes.error ?? 'त्रुटि'}`;
-        } else if (hasClearTool && /^(?:please\s+)?clear\s+captions\b/i.test(text)) {
-          const toolRes = await callAppTool(w, 'clear_captions', {});
-          reply = toolRes.ok ? 'कैप्शन साफ़ कर दिए गए।' : `कैप्शन साफ़ नहीं हुए: ${toolRes.error ?? 'त्रुटि'}`;
-        } else {
-          reply = fakeTranslate(text, w.memory);
-        }
-
-        if (streamDeltas && reply.length > 4) {
-          const mid = Math.ceil(reply.length / 2);
-          broadcast(w, { type: 'worker.text', id: item.id, delta: reply.slice(0, mid) });
-          await new Promise((r) => setTimeout(r, 8));
-          broadcast(w, { type: 'worker.text', id: item.id, delta: reply.slice(mid) });
-        }
-        broadcast(w, { type: 'worker.done', id: item.id, text: reply });
-      } catch (err) {
-        broadcast(w, { type: 'worker.failed', id: item.id, message: err?.message || 'Worker failed.' });
-      }
     }
-    w.busy = false;
-    if (w.state !== 'off') {
-      setWorkerState(w, w.sockets.size > 0 ? 'ready' : 'sleeping');
+    if (call === 'POST speak') {
+      need(app, 'speak');
+      const b = await readJson(req);
+      if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Send the text to speak.');
+      if (b.text.trim().length > 1200) throw new Refusal('too_large', 'Send at most 1200 characters at a time.');
+      lastSpeakRequest = { text: b.text, lang: langOf(b.lang), voice: b.voice ?? null };
+      return speechTurn(app, async () => makeSilentWav());
     }
+    if (call === 'GET engines') return need(app, 'worker'), { engines, last: app.last };
+    if (call === 'PUT engines/last') return need(app, 'worker'), (app.last = kriya.pick(await readJson(req))), { ok: true };
+    throw bad(call === 'GET connect' ? 'This address takes a WebSocket.' : 'There is no such address in version 1 of the Kriya SDK.');
   }
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, `http://${host}`);
     seenUrls.push(req.url);
-
-    if (url.pathname === '/healthz') {
-      return sendJson(res, 200, { ok: true, fake: true });
-    }
-    if (!url.pathname.startsWith('/api/sdk/v1/')) {
-      return sendError(res, 404, 'bad_request', 'Not an SDK v1 endpoint.');
-    }
-    // Contract: key must never be sent in a URL.
-    if (url.searchParams.has('key') || url.searchParams.has('token')) {
-      return sendError(res, 400, 'bad_request', 'Send the app key in the Authorization header, never in a URL.');
-    }
-
-    const auth = String(req.headers.authorization ?? '');
-    const bearer = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim() ?? '';
-    const check = verifyKey(bearer, req.socket.remoteAddress || '127.0.0.1');
-    if (!check.ok) return sendError(res, check.status, check.code, check.message);
-    const rec = check.rec;
-
+    const url = new URL(req.url, 'http://fake');
+    let status = 200;
+    let out;
     try {
-      if (req.method === 'GET' && url.pathname === '/api/sdk/v1/status') {
-        return sendJson(res, 200, {
-          sdk: 1,
-          app: { id: rec.id, name: rec.name },
-          permissions: rec.permissions,
-          speech: {
-            listen: rec.permissions.includes('listen'),
-            speak: rec.permissions.includes('speak'),
-          },
-        });
-      }
-
-      if (req.method === 'POST' && url.pathname === '/api/sdk/v1/listen') {
-        if (!rec.permissions.includes('listen')) {
-          return sendError(res, 403, 'not_allowed', 'This app key does not allow listen.');
-        }
-        const body = await readBuffer(req);
-        if (!isValidWav(body)) {
-          return sendError(res, 400, 'bad_request', 'Expected a valid WAV recording.');
-        }
-        const lang = url.searchParams.get('lang') || 'en';
-        const t0 = Date.now();
-        const callNum = listenIndex++;
-        const delay = typeof listenDelayFn === 'function' ? await listenDelayFn(callNum, body) : Number(listenDelayFn || 0);
-        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-        let text;
-        if (typeof onListen === 'function') {
-          text = await onListen(body, { lang, index: callNum });
-        } else {
-          text = listenTranscripts[callNum % listenTranscripts.length];
-        }
-        return sendJson(res, 200, { text, lang, ms: Math.max(1, Date.now() - t0) });
-      }
-
-      if (req.method === 'POST' && url.pathname === '/api/sdk/v1/speak') {
-        if (!rec.permissions.includes('speak')) {
-          return sendError(res, 403, 'not_allowed', 'This app key does not allow speak.');
-        }
-        const raw = await readBuffer(req, 64 * 1024);
-        const json = JSON.parse(raw.toString('utf8'));
-        if (!json || typeof json.text !== 'string' || !json.text.trim()) {
-          return sendError(res, 400, 'bad_request', 'text is required.');
-        }
-        lastSpeakRequest = { text: json.text, lang: json.lang ?? 'en', voice: json.voice ?? null };
-        const wav = makeSilentWav(0.15);
-        res.writeHead(200, {
-          'content-type': 'audio/wav',
-          'x-kriya-lang': lastSpeakRequest.lang,
-          'cache-control': 'no-store',
-        });
-        return res.end(wav);
-      }
-
-      if (req.method === 'GET' && url.pathname === '/api/sdk/v1/engines') {
-        return sendJson(res, 200, { engines, last: rec.lastEngine });
-      }
-
-      if (req.method === 'PUT' && url.pathname === '/api/sdk/v1/engines/last') {
-        const raw = await readBuffer(req, 16 * 1024);
-        const json = JSON.parse(raw.toString('utf8'));
-        if (!json || typeof json.engine !== 'string' || typeof json.model !== 'string') {
-          return sendError(res, 400, 'bad_request', 'engine and model are required.');
-        }
-        rec.lastEngine = {
-          engine: json.engine,
-          model: json.model,
-          effort: typeof json.effort === 'string' ? json.effort : '',
-          auto: json.auto !== false,
-        };
-        return sendJson(res, 200, { ok: true, last: rec.lastEngine });
-      }
-
-      return sendError(res, 404, 'bad_request', 'Unknown SDK endpoint.');
-    } catch (err) {
-      return sendError(res, err.status || 400, err.code || 'bad_request', err.message || 'Bad request.');
+      if (!url.pathname.startsWith('/api/sdk/')) return void res.writeHead(404).end();
+      out = await handle(req, url);
+    } catch (e) {
+      const code = e instanceof Refusal ? e.code : 'not_ready';
+      status = STATUS[code];
+      out = { error: { code, message: e instanceof Refusal ? e.message : 'Something went wrong in Kriya. Try again.' } };
+      req.resume();
     }
+    const wav = Buffer.isBuffer(out);
+    res.writeHead(status, { 'content-type': wav ? 'audio/wav' : 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(wav ? out : JSON.stringify(out));
   });
 
   server.on('upgrade', (req, socket) => {
-    const url = new URL(req.url, `http://${host}`);
     seenUrls.push(req.url);
-    if (url.pathname !== '/api/sdk/v1/connect') {
-      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-      socket.destroy();
-      return;
-    }
     const wsKey = req.headers['sec-websocket-key'];
-    if (!wsKey) {
-      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    if (new URL(req.url, 'http://fake').pathname !== `${PREFIX}connect` || !wsKey) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
     const accept = crypto.createHash('sha1').update(`${wsKey}${WS_GUID}`).digest('base64');
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-    );
-
-    let authedRec = null;
-    let worker = null;
-    const helloTimer = setTimeout(() => {
-      if (!authedRec) {
-        conn.sendJson({ type: 'error', code: 'no_key', message: 'Send hello with your key within 5 seconds.' });
-        conn.close(4000, 'hello timeout');
-      }
-    }, helloTimeoutMs);
-
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    let app = null;
+    let wrong = 0;
+    const no = (e) => conn.sendJson({ type: 'error', code: e.code ?? 'not_ready', message: e.message });
+    const late = setTimeout(() => (no(new Refusal('no_key', 'Say hello with your key within 5 seconds.')), conn.close(4401, 'no hello')), opts.helloTimeoutMs ?? 5000);
     const conn = new RawWsConnection(
       socket,
-      (rawText) => {
-        let msg;
+      async (text) => {
+        if (conn.closed) return;
+        let m = null;
         try {
-          msg = JSON.parse(rawText);
-        } catch {
-          conn.sendJson({ type: 'error', code: 'bad_request', message: 'Invalid JSON.' });
+          m = JSON.parse(text);
+        } catch {}
+        if (!app) {
+          try {
+            if (m?.type !== 'hello') throw new Refusal('no_key', 'The first message is hello, with your key.');
+            const a = check(m.key, socket.remoteAddress);
+            if (m.version !== undefined && Number(m.version) !== 1) throw bad('This Kriya knows version 1 of the SDK.');
+            app = a;
+          } catch (e) {
+            no(e);
+            return conn.close(4401, 'no');
+          }
+          clearTimeout(late);
+          const old = app.line;
+          app.line = conn;
+          old?.sendJson({ type: 'error', code: 'busy', message: 'The app connected again from somewhere else.' });
+          old?.close(4409, 'replaced');
+          conn.sendJson({ type: 'welcome', app: { id: app.id, name: app.name }, permissions: app.permissions, sdk: 1 });
+          if (app.permissions.includes('worker')) app.worker.attach(conn);
           return;
         }
-        if (!msg || typeof msg.type !== 'string') {
-          conn.sendJson({ type: 'error', code: 'bad_request', message: 'Every message needs a type.' });
-          return;
+        try {
+          const w = app.worker;
+          const calls = { 'tools.declare': () => (w.tools = checkTools(m.tools)), 'worker.start': () => w.start(m), 'worker.send': () => w.ask(m), 'worker.stop': () => w.stop(), 'tool.result': () => w.result(m) };
+          if (typeof m?.type !== 'string') throw bad('Send a JSON object with a type.');
+          if (!Object.hasOwn(calls, m.type)) throw bad(m.type === 'hello' ? 'You are already connected.' : 'Kriya does not know this type of message.');
+          need(app, 'worker');
+          await calls[m.type]();
+        } catch (e) {
+          no(e);
+          if (e.code === 'bad_request' && ++wrong >= 20) conn.close(4400, 'too many wrong messages');
         }
-
-        if (!authedRec) {
-          if (msg.type !== 'hello') {
-            conn.sendJson({ type: 'error', code: 'no_key', message: 'First message must be hello.' });
-            conn.close(4001, 'hello required');
-            return;
-          }
-          clearTimeout(helloTimer);
-          const check = verifyKey(msg.key, socket.remoteAddress || '127.0.0.1');
-          if (!check.ok) {
-            conn.sendJson({ type: 'error', code: check.code, message: check.message });
-            conn.close(4001, check.code);
-            return;
-          }
-          if (msg.version != null && msg.version !== 1) {
-            conn.sendJson({ type: 'error', code: 'bad_request', message: 'Unsupported SDK version.' });
-            conn.close(4002, 'bad version');
-            return;
-          }
-          authedRec = check.rec;
-          worker = ensureWorker(authedRec.id);
-          worker.sockets.add(conn);
-          conn.sendJson({
-            type: 'welcome',
-            app: { id: authedRec.id, name: authedRec.name },
-            permissions: authedRec.permissions,
-            sdk: 1,
-          });
-          if (worker.state === 'sleeping') {
-            setWorkerState(worker, 'ready');
-          } else {
-            conn.sendJson({ type: 'worker.state', state: worker.state });
-          }
-          return;
-        }
-
-        if (msg.type === 'tools.declare') {
-          if (!Array.isArray(msg.tools) || msg.tools.length > MAX_TOOLS) {
-            conn.sendJson({ type: 'error', code: 'bad_request', message: `At most ${MAX_TOOLS} tools may be declared.` });
-            return;
-          }
-          const cleaned = [];
-          for (const t of msg.tools) {
-            if (!t || typeof t.name !== 'string' || !TOOL_NAME_RE.test(t.name)) {
-              conn.sendJson({ type: 'error', code: 'bad_request', message: `Invalid tool name: ${String(t?.name ?? '')}` });
-              return;
-            }
-            cleaned.push({
-              name: t.name,
-              description: String(t.description ?? '').slice(0, 500),
-              inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object' },
-              confirm: Boolean(t.confirm),
-            });
-          }
-          worker.tools = cleaned;
-          return;
-        }
-
-        if (msg.type === 'worker.start') {
-          if (!authedRec.permissions.includes('worker')) {
-            conn.sendJson({ type: 'error', code: 'not_allowed', message: 'This app key does not allow worker.' });
-            return;
-          }
-          const eng = engines.find((e) => e.id === msg.engine);
-          if (!eng || !eng.ready) {
-            setWorkerState(worker, 'error', eng?.why || 'Selected engine is not ready.');
-            conn.sendJson({ type: 'error', code: 'not_ready', message: eng?.why || 'Selected engine is not ready.' });
-            return;
-          }
-          worker.config = {
-            engine: msg.engine,
-            model: msg.model || eng.models[0]?.id || '',
-            effort: msg.effort || '',
-            instructions: String(msg.instructions ?? ''),
-          };
-          setWorkerState(worker, 'starting');
-          setTimeout(() => {
-            if (worker.state === 'starting') setWorkerState(worker, 'ready');
-          }, 15);
-          return;
-        }
-
-        if (msg.type === 'worker.send') {
-          if (!authedRec.permissions.includes('worker')) {
-            conn.sendJson({ type: 'error', code: 'not_allowed', message: 'This app key does not allow worker.' });
-            return;
-          }
-          if (worker.state === 'off' || worker.state === 'error') {
-            conn.sendJson({ type: 'worker.failed', id: msg.id, message: 'Worker is not running.' });
-            return;
-          }
-          if (worker.state === 'sleeping') setWorkerState(worker, 'ready');
-          worker.queue.push({ id: String(msg.id ?? ''), text: String(msg.text ?? '') });
-          void drainQueue(authedRec.id);
-          return;
-        }
-
-        if (msg.type === 'worker.stop') {
-          worker.queue.length = 0;
-          setWorkerState(worker, 'off');
-          return;
-        }
-
-        if (msg.type === 'tool.result') {
-          const pending = worker.pendingTools.get(msg.callId);
-          if (pending) {
-            worker.pendingTools.delete(msg.callId);
-            pending.resolve({ ok: Boolean(msg.ok), result: msg.result, error: msg.error });
-          }
-          return;
-        }
-
-        conn.sendJson({ type: 'error', code: 'bad_request', message: `Unknown message type: ${msg.type}` });
       },
       () => {
-        clearTimeout(helloTimer);
-        if (worker) {
-          worker.sockets.delete(conn);
-          if (worker.sockets.size === 0 && (worker.state === 'ready' || worker.state === 'busy')) {
-            worker.state = 'sleeping';
-          }
-        }
+        clearTimeout(late);
+        if (app?.line === conn) app.line = null;
+        app?.worker.detach(conn);
       },
     );
   });
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve());
+    server.listen(opts.port ?? 0, host, resolve);
   });
-  const addr = server.address();
-  const baseUrl = `http://${host}:${addr.port}`;
+  const { port } = server.address();
 
   return {
-    url: baseUrl,
-    port: addr.port,
+    url: `http://${host}:${port}`,
+    port,
     engines,
     seenUrls,
     get lastSpeakRequest() {
@@ -729,53 +613,26 @@ export async function createFakeKriya(opts = {}) {
     },
     addKey,
     revokeKey,
-    setListenDelay(fn) {
-      listenDelayFn = fn;
-    },
-    setWorkerDelay(fn) {
-      workerDelayFn = fn;
-    },
-    setListenTranscripts(list) {
-      listenTranscripts.length = 0;
-      listenTranscripts.push(...list);
-      listenIndex = 0;
-    },
-    setOnListen(fn) {
-      onListen = fn;
-    },
-    dropSockets(appId) {
-      const w = appWorkers.get(appId);
-      if (!w) return;
-      for (const s of [...w.sockets]) s.destroy();
-    },
-    getDeclaredTools(appId) {
-      return [...(appWorkers.get(appId)?.tools ?? [])];
-    },
-    getWorkerState(appId) {
-      return appWorkers.get(appId)?.state ?? 'off';
-    },
-    async triggerToolCall(appId, name, args) {
-      const w = appWorkers.get(appId);
-      if (!w) throw new Error('No worker for app');
-      return callAppTool(w, name, args);
-    },
+    setListenDelay: (fn) => void (listenDelay = fn),
+    setWorkerDelay: (fn) => void (workerDelay = fn),
+    setListenTranscripts: (list) => void ((transcripts = [...list]), (listenIndex = 0)),
+    /** The network breaks: no close frame. */
+    dropSockets: (id) => apps.get(id)?.line?.destroy(),
+    getDeclaredTools: (id) => [...(apps.get(id)?.worker.tools ?? [])],
+    getWorkerState: (id) => apps.get(id)?.worker.state ?? 'off',
+    triggerToolCall: (id, name, args) => apps.get(id).worker.call(name, args),
     async close() {
-      for (const w of appWorkers.values()) {
-        for (const s of [...w.sockets]) s.destroy();
-        w.sockets.clear();
-      }
-      server.closeAllConnections?.();
-      await new Promise((resolve) => server.close(() => resolve()));
+      for (const a of apps.values()) clearTimeout(a.worker.timer), a.line?.destroy();
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
     },
   };
 }
 
-// Standalone CLI mode: node sdk/js/fake-kriya.mjs [--port 19810]
+// On its own: node sdk/js/fake-kriya.mjs [--port 19810]
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const portIdx = process.argv.indexOf('--port');
-  const port = portIdx >= 0 ? Number(process.argv[portIdx + 1]) : 19810;
-  const fake = await createFakeKriya({ port });
-  const key = fake.addKey({ id: 'livecap', name: 'Live Captions', permissions: ['listen', 'speak', 'worker'] });
+  const at = process.argv.indexOf('--port');
+  const fake = await createFakeKriya({ port: at >= 0 ? Number(process.argv[at + 1]) : 19810 });
   console.log(`Fake Kriya SDK v1 listening on ${fake.url}`);
-  console.log(`Demo key: ${key}`);
+  console.log(`Demo key: ${fake.addKey({ id: 'livecap000', name: 'Live Captions' })}`);
 }

@@ -3,7 +3,11 @@
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,40}$/;
 const MAX_TOOLS = 32;
-const FATAL_AUTH_CODES = new Set(['no_key', 'bad_key', 'not_allowed']);
+const SEND_ID_RE = /^[\w.:-]{1,64}$/;
+/** Close codes after which Kriya would only refuse again: too many wrong messages, the key, opened somewhere else. */
+const FINAL = { 4400: ['bad_request', 'Kriya closed the connection: too many wrong messages.'], 4401: ['bad_key', 'Kriya does not accept this app key.'], 4409: ['replaced', 'The app is connected from somewhere else.'] };
+const START_MS = 120_000; // the AI provider's program may take a while the first time
+const OFFLINE_MS = 120_000; // after that no answer is waited for any more
 
 /** Error returned by Kriya SDK HTTP or WebSocket endpoints. Never includes the app key. */
 export class KriyaError extends Error {
@@ -31,7 +35,7 @@ function normalizeBaseUrl(rawUrl) {
 }
 
 function toWsUrl(baseUrl) {
-  const u = new URL('/api/sdk/v1/connect', `${baseUrl}/`);
+  const u = new URL(`${baseUrl}/api/sdk/v1/connect`);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   return u.toString();
 }
@@ -87,7 +91,11 @@ export class Kriya {
   #connected = false;
   #hasConnectedOnce = false;
   #closed = false;
-  #authFailed = false;
+  /** Why the connection is over for good (a KriyaError); null while it may come back. */
+  #ended = null;
+  #line = 0; // counts connections
+  #firstState = null;
+  #offlineSince = 0;
   #attempt = 0;
   #reconnectTimer = null;
   #connectPromise = null;
@@ -306,7 +314,11 @@ export class Kriya {
     this.#sendRaw({ type: 'tools.declare', tools });
   }
 
-  async #handleToolCall(msg) {
+  async #handleToolCall(msg, ws) {
+    // Kriya has given up on a call whose connection is gone.
+    const answer = (m) => {
+      if (this.#ws === ws && ws.readyState === 1) this.#sendRaw({ type: 'tool.result', callId, ...m });
+    };
     const callId = String(msg.callId ?? '');
     const name = String(msg.name ?? '');
     const args = msg.args ?? {};
@@ -314,19 +326,19 @@ export class Kriya {
 
     const tool = this.#tools.get(name);
     if (!tool) {
-      this.#sendRaw({ type: 'tool.result', callId, ok: false, error: `Unknown tool "${name}".` });
+      answer({ ok: false, error: `Unknown tool "${name}".` });
       return;
     }
 
     try {
       if (tool.confirm) {
         if (!this.#onConfirm) {
-          this.#sendRaw({ type: 'tool.result', callId, ok: false, error: 'Action needs confirmation, which is not configured.' });
+          answer({ ok: false, error: 'Action needs confirmation, which is not configured.' });
           return;
         }
         const ok = await this.#onConfirm({ callId, name, description: tool.description, args });
         if (!ok) {
-          this.#sendRaw({ type: 'tool.result', callId, ok: false, error: 'Action was declined by the user.' });
+          answer({ ok: false, error: 'Action was declined by the user.' });
           return;
         }
       }
@@ -337,9 +349,9 @@ export class Kriya {
           toolTimer = setTimeout(() => reject(new Error('Tool handler timed out.')), this.#toolTimeoutMs);
         }),
       ]).finally(() => clearTimeout(toolTimer));
-      this.#sendRaw({ type: 'tool.result', callId, ok: true, result: result ?? null });
+      answer({ ok: true, result: result ?? null });
     } catch (err) {
-      this.#sendRaw({ type: 'tool.result', callId, ok: false, error: err?.message || 'Tool failed.' });
+      answer({ ok: false, error: err?.message || 'Tool failed.' });
     }
   }
 
@@ -353,12 +365,15 @@ export class Kriya {
     }
 
     this.#closed = false;
-    this.#authFailed = false;
+    this.#ended = null;
     clearTimeout(this.#reconnectTimer);
     this.#reconnectTimer = null;
 
     this.#connectPromise = new Promise((resolve, reject) => {
       let settled = false;
+      let told = null; // Kriya's last error on this connection
+      let gotState = () => {};
+      this.#firstState = new Promise((r) => (gotState = r));
       const done = (fn, val) => {
         if (settled) return;
         settled = true;
@@ -392,6 +407,8 @@ export class Kriya {
         if (msg.type === 'welcome') {
           this.#connected = true;
           this.#attempt = 0;
+          this.#offlineSince = 0;
+          this.#line += 1;
           this.#welcome = { app: msg.app, permissions: msg.permissions ?? [], sdk: msg.sdk ?? 1 };
           if (this.#tools.size > 0) this.#sendToolsDeclare();
           const wasReconnect = this.#hasConnectedOnce;
@@ -405,7 +422,7 @@ export class Kriya {
 
         if (msg.type === 'error') {
           const err = new KriyaError(msg.code, msg.message);
-          if (FATAL_AUTH_CODES.has(err.code)) this.#authFailed = true;
+          told = err;
           this.#emit('error', err);
           if (!settled) done(reject, err);
           this.#rejectStateWaiters(err);
@@ -417,6 +434,8 @@ export class Kriya {
           const payload = msg.message ? { state: this.#workerState, message: msg.message } : { state: this.#workerState };
           this.#emit('worker.state', payload);
           this.#notifyStateWaiters(payload);
+          gotState();
+          if (!['busy', 'starting'].includes(this.#workerState)) this.#dropLost();
           return;
         }
 
@@ -453,7 +472,7 @@ export class Kriya {
         }
 
         if (msg.type === 'tool.call') {
-          void this.#handleToolCall(msg);
+          void this.#handleToolCall(msg, ws);
         }
       });
 
@@ -465,29 +484,42 @@ export class Kriya {
 
       ws.addEventListener('close', (ev) => {
         const wasCurrent = this.#ws === ws;
+        const final = FINAL[ev.code];
+        const err = final ? new KriyaError(final[0], (ev.code !== 4409 && told?.message) || final[1]) : new KriyaError('disconnected', 'Connection to Kriya closed.');
         if (wasCurrent) {
           this.#ws = null;
           this.#connected = false;
+          if (final) (this.#ended = err), (this.#workerState = 'off');
         }
-        const err = new KriyaError(
-          this.#authFailed ? 'bad_key' : 'disconnected',
-          this.#authFailed ? 'Connection closed because the app key is not valid.' : 'Connection to Kriya closed.',
-        );
         if (!settled) done(reject, err);
-
-        for (const [id, p] of this.#pendingSends) {
-          this.#pendingSends.delete(id);
-          p.reject(err);
-        }
+        gotState();
         this.#rejectStateWaiters(err);
 
-        const willReconnect = wasCurrent && this.#reconnect && !this.#closed && !this.#authFailed;
-        this.#emit('close', { code: ev.code ?? 1006, reason: ev.reason ?? '', willReconnect });
+        // A first connection that fails is the caller's to try again; one that worked before comes back by itself.
+        const willReconnect = wasCurrent && this.#reconnect && this.#hasConnectedOnce && !this.#closed && !final;
+        if (willReconnect) {
+          // Kriya keeps the answers for a while: they come with the next connection.
+          this.#offlineSince ||= Date.now();
+          if (Date.now() - this.#offlineSince > OFFLINE_MS) this.#failPending(err);
+        } else this.#failPending(err);
+        this.#emit('close', { code: ev.code ?? 1006, reason: ev.reason ?? '', willReconnect, ...(final ? { error: err } : {}) });
         if (willReconnect) this.#scheduleReconnect();
       });
     });
 
     return this.#connectPromise;
+  }
+
+  #failPending(err, f = () => true) {
+    for (const [id, p] of this.#pendingSends) if (f(p)) this.#pendingSends.delete(id), p.reject(err);
+  }
+
+  /** The worker rests: what was sent on an earlier connection and is not answered now was lost with it. */
+  #dropLost() {
+    const line = this.#line;
+    const old = (p) => p.line < line;
+    if (![...this.#pendingSends.values()].some(old)) return;
+    setTimeout(() => this.#failPending(new KriyaError('disconnected', 'The answer was lost when the connection broke. Send it again.'), old), 1000); // kept answers follow the state
   }
 
   #scheduleReconnect() {
@@ -496,12 +528,7 @@ export class Kriya {
     this.#attempt += 1;
     this.#emit('reconnecting', { attempt: this.#attempt, delayMs });
     this.#reconnectTimer = setTimeout(() => {
-      if (this.#closed || this.#authFailed) return;
-      this.connect().catch(() => {
-        if (!this.#closed && !this.#authFailed && !this.#connected) {
-          this.#scheduleReconnect();
-        }
-      });
+      if (!this.#closed && !this.#ended) this.connect().catch(() => {}); // its close plans the next try
     }, delayMs);
   }
 
@@ -530,7 +557,7 @@ export class Kriya {
 
   // ---- Worker ----
 
-  #waitForState(predicate, timeoutMs = 15_000) {
+  #waitForState(predicate, timeoutMs) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#stateWaiters = this.#stateWaiters.filter((w) => w !== waiter);
@@ -572,8 +599,10 @@ export class Kriya {
   }
 
   async #workerStart({ engine, model, effort = '', instructions = '' }) {
-    await this.connect();
-    const waitReady = this.#waitForState((s) => s === 'ready' || s === 'busy');
+    await this.#withWorker();
+    // How the worker was before (told right after the welcome) is not the answer to this start.
+    await Promise.race([this.#firstState, new Promise((r) => setTimeout(r, 1000))]);
+    const waitReady = this.#waitForState((s) => s === 'ready' || s === 'busy', START_MS);
     this.#sendRaw({
       type: 'worker.start',
       engine: String(engine ?? ''),
@@ -584,9 +613,17 @@ export class Kriya {
     return waitReady;
   }
 
-  async #workerSend(text, { id, onDelta, signal } = {}) {
+  /** Connected, with a key that may use a worker. */
+  async #withWorker() {
     await this.connect();
+    if (!this.#welcome.permissions.includes('worker')) throw new KriyaError('not_allowed', 'This app key may not use an AI worker. Make a new key that allows it in Kriya’s Settings, under Connected apps.');
+  }
+
+  async #workerSend(text, { id, onDelta, signal } = {}) {
+    if (this.#ended) throw this.#ended; // only start() or connect() tries again
     const msgId = id ? String(id) : makeId('w');
+    if (!SEND_ID_RE.test(msgId)) throw new KriyaError('bad_request', 'id: at most 64 letters, digits or - _ . :');
+    await this.#withWorker();
     if (signal?.aborted) throw new KriyaError('aborted', 'Request was aborted.');
 
     return new Promise((resolve, reject) => {
@@ -597,6 +634,7 @@ export class Kriya {
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
       this.#pendingSends.set(msgId, {
+        line: this.#line,
         onDelta,
         resolve: (val) => {
           signal?.removeEventListener('abort', onAbort);
