@@ -214,7 +214,7 @@ describe('KH1 · Settings → Devices → Machines: Kriya Host updates', { skip 
     m.canary = await fakeMachine('deb-server', { version: '0.4.12', guard: BWRAP });
     // The rejoin triggers a check: it is the first machine (the canary).
     const job = await until('the canary update', async () => m.canary.updates()[0], 30_000);
-    assert.match(job.args.script, new RegExp(`^curl -fsSL ${BASE.replace(/[.:/]/g, '\\$&')}/host/install\\.sh \\| sh -s -- --portal ${PORTAL.replace(/[.:/]/g, '\\$&')} --version 0\\.4\\.14 --sha256 ${sumOf('kriya-host-linux-arm64')} --check-token [0-9a-f]{32} --wait 180$`));
+    assert.match(job.args.script, new RegExp(`^curl -fsSL ${BASE.replace(/[.:/]/g, '\\$&')}/host/install\\.sh \\| sh -s -- --url ${BASE.replace(/[.:/]/g, '\\$&')} --portal ${PORTAL.replace(/[.:/]/g, '\\$&')} --version 0\\.4\\.14 --sha256 ${sumOf('kriya-host-linux-arm64')} --check-token [0-9a-f]{32} --wait 180$`));
     const c = await machine(m.canary.id);
     assert.equal(c.update.state, 'updating');
     assert.equal(c.update.canary, true);
