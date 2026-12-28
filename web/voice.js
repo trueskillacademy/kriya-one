@@ -785,7 +785,7 @@ const RING_KEEP_S = RING_S + CALIBRATE_MS_DEFAULT / 1000 + 0.5;
 const NEXT_MAX_S = 60;
 const dropNext = () => Object.assign(listen, { next: null, keepFrom: null });
 // After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs:
-// with the default 0.6 s of silence it keeps 0.25 s after the last loud frame (a soft word ending under the VAD's
+// with the default 1.0 s of silence it keeps 0.25 s after the last loud frame (a soft word ending under the VAD's
 // threshold), and the take is sent 0.25 s later than a WAV one. The Opus upload is no longer than before: the same
 // length, PREROLL_S earlier (the pre-roll in, most of the trailing pause out).
 const TAIL_MARGIN_S = 0.25;

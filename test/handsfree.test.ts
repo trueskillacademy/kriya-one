@@ -178,15 +178,15 @@ describe('NAT-HANDSFREE1: HandsFreeDetector with synthetic audio streams', () =>
 });
 
 describe('NAT-HANDSFREE1: settings migration and pause-length clamping', () => {
-  test('clampPauseSec: 0.5 to 3.0 s in steps of 0.1, 0.6 s for who saved none; a saved value stays', () => {
+  test('clampPauseSec: 0.5 to 3.0 s in steps of 0.1, 1.0 s for who saved none; a saved value stays', () => {
     assert.equal(PAUSE_SEC_MIN, 0.5);
     assert.equal(PAUSE_SEC_MAX, 3.0);
-    assert.equal(PAUSE_SEC_DEFAULT, 0.6);
+    assert.equal(PAUSE_SEC_DEFAULT, 1.0);
     assert.equal(CALIBRATE_MS_DEFAULT, 1500);
-    assert.equal(clampPauseSec(undefined), 0.6);
-    assert.equal(clampPauseSec(null), 0.6);
-    assert.equal(clampPauseSec(''), 0.6);
-    assert.equal(clampPauseSec('bad'), 0.6);
+    assert.equal(clampPauseSec(undefined), 1.0);
+    assert.equal(clampPauseSec(null), 1.0);
+    assert.equal(clampPauseSec(''), 1.0);
+    assert.equal(clampPauseSec('bad'), 1.0);
     assert.equal(clampPauseSec(0.2), 0.5);
     for (const v of ['0.8', '1.2', '0.5', '3']) assert.equal(clampPauseSec(v), Number(v), 'as it was saved');
     assert.equal(clampPauseSec(5.5), 3.0);

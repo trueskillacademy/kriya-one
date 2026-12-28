@@ -9,7 +9,7 @@ back, a page Kriya shows comes to the front, the phone's screen stays on, and Kr
 
 ### Voice
 
-- **Hands-free sends sooner**: it waits 0.6 seconds after your last word (it was 1.2). **Silence before sending** goes from 0.5
+- **Hands-free sends sooner**: it waits 1 second after your last word (it was 1.2). **Silence before sending** goes from 0.5
   to 3 seconds in steps of 0.1. A value you saved stays. It counts for Companion and for dictation too.
 - **Silence before sending is easy to find**: in Settings → Voice (Express and Advanced), also in the OS view, and in the gear of
   Kriya's window. A change works at once.

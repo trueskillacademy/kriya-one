@@ -438,7 +438,7 @@ export function openSettings(o, tab = 'clicker') {
       onchange: () => saved(st),
     });
     return h('div', { class: 'set-row', 'data-set': 'hands-free-pause' },
-      h('div', {}, h('b', {}, 'Silence before sending'), h('div', { class: 'small muted' }, 'How long to wait after you stop talking before sending automatically (0.5–3.0 seconds, usually 0.6).')),
+      h('div', {}, h('b', {}, 'Silence before sending'), h('div', { class: 'small muted' }, 'How long to wait after you stop talking before sending automatically (0.5–3.0 seconds, usually 1.0).')),
       withStatus(st, h('span', { class: 'hf-pause-ctl' }, slider, out)));
   };
   const sendRecRow = () => h('div', { class: 'set-row', 'data-set': 'send-rec' },

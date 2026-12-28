@@ -89,7 +89,7 @@ them for the break reminders.
   Voice): talk any time and a pause sends it, whichever way voice runs (this browser, the built-in voice or a speech
   server). It first measures the room's background noise for a second or two (**Calibrating background noise…**, then
   **Listening**); **Re-calibrate** measures again after the room changes. **Silence before sending** (0.5–3
-  seconds, usually 0.6) sets how long Kriya waits after your last word. It doesn't listen while Kriya is speaking.
+  seconds, usually 1.0) sets how long Kriya waits after your last word. It doesn't listen while Kriya is speaking.
 - On a presentation clicker the main button (**Tab**) talks too (twice: about the item on screen). Once this browser
   has seen the clicker's own keys (▲ or ▼), or a Kriya Host sends the clicker's presses, a press runs once: the
   keyboard's Tab and the clicker's are never both run. See [Clicker](#clicker).
@@ -911,7 +911,7 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   seconds, stay quiet), then that it is ready, or why it could not measure. If the room gets louder or quieter, press
   **Re-calibrate**. A recording that cannot be sent stays in the chat
   with **Resend**.
-- **Silence before sending**, in the same row, is how long Kriya waits after your last word: 0.6 seconds, or what you choose
+- **Silence before sending**, in the same row, is how long Kriya waits after your last word: 1 second, or what you choose
   from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
   Kriya writes down what you said before. The same setting is in Settings → Voice.
 - **As an app on your phone:** in Chrome, open the OS view, then the menu (⋮) → **Install app**. It opens without the

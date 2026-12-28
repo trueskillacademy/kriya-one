@@ -6,7 +6,7 @@ import { calibrateMicDb, dbfs, MIC_DB_MAX, MIC_DB_MIN, resample, VadGate } from 
 
 export const PAUSE_SEC_MIN = 0.5;
 export const PAUSE_SEC_MAX = 3.0;
-export const PAUSE_SEC_DEFAULT = 0.6;
+export const PAUSE_SEC_DEFAULT = 1.0;
 export const CALIBRATE_MS_DEFAULT = 1500;
 export const TTS_GUARD_MS = 250;
 export const DEFAULT_THRESHOLD_DB = -45;

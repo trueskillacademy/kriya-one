@@ -5,7 +5,7 @@ import { PAUSE_SEC_DEFAULT, PAUSE_SEC_MAX, PAUSE_SEC_MIN } from './handsfree.js'
 import { handsFreePauseSec, onVoicePrefs, setHandsFreePauseSec } from './voiceprefs.js';
 
 export const SILENCE_LABEL = 'Silence before sending';
-export const SILENCE_HINT = `How long I wait after your last word (usually ${PAUSE_SEC_DEFAULT} seconds)`;
+export const SILENCE_HINT = `How long I wait after your last word (usually ${PAUSE_SEC_DEFAULT.toFixed(1)} seconds)`;
 
 /** { el, close }: close() when it leaves the page. */
 export function silenceStep() {

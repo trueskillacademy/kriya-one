@@ -138,6 +138,7 @@ export function handsFreeCases(phone: boolean) {
     after(async () => void (await k?.close()));
 
     test('choosing hands-free measures the room first, in Classic’s words; noise alone then starts nothing', async () => {
+      await $('.kw-ws').waitFor(); // the row of workers comes a moment later, and takes its place from the conversation
       const high = (await $('.k-log').boundingBox())!.height;
       assert.equal(await $('.k-recal').isVisible(), false, 'only in hands-free');
       await p.evaluate(() => {
@@ -157,7 +158,7 @@ export function handsFreeCases(phone: boolean) {
       const seen: number[] = [];
       // The wait is changed meanwhile, and the measuring goes on.
       await part.locator('[data-step="1"]').click();
-      assert.equal(await part.locator('output').textContent(), '0.7 s');
+      assert.equal(await part.locator('output').textContent(), '1.1 s');
       assert.equal((await mic()).phase, 'calibrating');
       await shot('19-measuring');
       while ((await mic()).phase === 'calibrating') seen.push(Number(await bar.getAttribute('aria-valuenow').catch(() => 100)));
@@ -287,20 +288,19 @@ export function handsFreeCases(phone: boolean) {
       await p.keyboard.press('Escape');
     });
 
-    test('“Silence before sending”: 0.6 s, by click and by key, kept, used at once, and the same in Settings', async () => {
+    test('“Silence before sending”: 1.0 s, by click and by key, kept, used at once, and the same in Settings', async () => {
       const kept = () => p.evaluate(() => localStorage.getItem('upa.handsFreePauseSec'));
       const waits = () => p.evaluate(async () => (await import('/ui/voiceprefs.js' as any)).handsFreePauseSec());
       await p.evaluate(() => localStorage.removeItem('upa.handsFreePauseSec'));
-      assert.equal(await waits(), 0.6);
+      assert.equal(await waits(), 1);
       await $('.k-gear').click();
       const ctl = p.locator('.kw-pop .silence-step');
       assert.equal(await ctl.getAttribute('aria-label'), 'Silence before sending');
-      assert.equal(await ctl.locator('output').textContent(), '0.6 s');
+      assert.equal(await ctl.locator('output').textContent(), '1.0 s');
       const [less, more] = [ctl.locator('[data-step="-1"]'), ctl.locator('[data-step="1"]')];
       if (phone) for (const b of [less, more]) { const r = (await b.boundingBox())!; assert.ok(r.width >= 44 && r.height >= 44, JSON.stringify(r)); }
       await less.focus();
-      await p.keyboard.press('Enter');
-      await p.keyboard.press('Enter'); // 0.5 is the least
+      for (let i = 0; i < 6; i++) await p.keyboard.press('Enter'); // 0.5 is the least
       assert.equal(await kept(), '0.5');
       assert.equal(await less.getAttribute('aria-disabled'), 'true');
       assert.ok(await less.evaluate((b) => b === document.activeElement), 'the keyboard stays on it');
