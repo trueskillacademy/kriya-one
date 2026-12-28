@@ -13,7 +13,7 @@ const tmp = tmpDir('safety-');
 process.env.UPA_HOME = path.join(tmp, 'kriya');
 const { CODEX_PROVEN } = await import('../server/codexlock.ts');
 const { EXCEPTION, safeFor, safeEngine } = await import('../server/enginesafety.ts');
-const { lockSettings, agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
+const { agyLockFor, lockSettings, agentFile, agyProven, hooksJson, prepareLocked, seenOk } = await import('../server/agylock.ts');
 const { AgyParser, mcpConfig, turnScript } = await import('../server/agyproto.ts');
 const USES = ['companion', 'meeting', 'sdk-app'] as const;
 const linux = { platform: 'linux' as const };
@@ -122,6 +122,15 @@ test('the hook, no tools of its own: only the given servers’ tools', async () 
 });
 
 // ---------------------------------------------------------------- the session
+
+test('which servers a session on Antigravity may call: an app’s worker, only the address that gives it the app’s tools', () => {
+  const spec = { mcpServers: { x: {}, upa: {}, 'bad name': {} } };
+  assert.equal(agyLockFor(spec), null, 'an ordinary session is not locked');
+  assert.deepEqual(agyLockFor({ ...spec, companion: true }), { use: 'companion', servers: ['upa', 'x'] });
+  assert.deepEqual(agyLockFor({ ...spec, noTools: true }), { use: 'none', servers: ['x'] }, 'a meeting has none of Kriya’s');
+  assert.deepEqual(agyLockFor({ ...spec, noTools: true, app: 'digest' }), { use: 'none', servers: ['upa'] }, 'http.ts answers an app’s token with the app’s list');
+  assert.deepEqual(agyLockFor({ ...spec, app: 'digest' }), { use: 'none', servers: ['upa'] }, 'an app is locked, also when noTools was forgotten');
+});
 
 test('a locked session’s home: the sign-in alone, and nothing a command left in agy’s settings', () => {
   const realHome = path.join(tmp, 'real');

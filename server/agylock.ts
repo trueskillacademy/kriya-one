@@ -45,6 +45,16 @@ export interface AgyLock {
   /** The MCP servers whose tools may be called. */
   servers: string[];
 }
+/**
+ * How a session is locked, from its spec; null: an ordinary one. `upa` is Kriya's MCP address, which goes by the session's
+ * token: Companion gets its verbs there, and an app's worker (spec.app) the app's own tools and nothing else (http.ts,
+ * sdkworker.ts). An app has only that one, whatever else its spec names; a meeting has no `upa` at all.
+ */
+export function agyLockFor(spec: { companion?: boolean; noTools?: boolean; app?: string; mcpServers: Record<string, unknown> }): AgyLock | null {
+  if (spec.app !== undefined) return { use: 'none', servers: ['upa'] };
+  const servers = Object.keys(spec.mcpServers).filter((n) => /^[A-Za-z0-9_-]+$/.test(n) && n !== 'upa');
+  return spec.companion ? { use: 'companion', servers: ['upa', ...servers] } : spec.noTools ? { use: 'none', servers } : null;
+}
 export const AGENT: Record<AgyUse, string> = { companion: 'kriya-companion', none: 'kriya-no-tools' };
 const TOOLS: Record<AgyUse, string[]> = { companion: ['read_file', 'write_file', 'edit_file', 'run_command', 'search_web'], none: [] };
 /** What may be seen working in a turn: the list, and what agy adds by itself. */

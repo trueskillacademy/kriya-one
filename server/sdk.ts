@@ -4,7 +4,7 @@ import { knownEngines } from './coach.ts';
 import { defaultClaudeModel } from './config.ts';
 import * as engineRegistry from './engineregistry.ts';
 import type { EngineRecord } from './engineregistry.ts';
-import { safeFor } from './enginesafety.ts';
+import { safeEngine } from './enginesafety.ts';
 import * as ws from './linkws.ts';
 import * as oneServices from './oneservices.ts';
 import * as keys from './sdkkeys.ts';
@@ -41,7 +41,7 @@ keys.onRemoved((id) => {
 // ---------------------------------------------------------------- the engines an app's worker may run on
 
 function whyNot(e: EngineRecord): string | null {
-  const safe = safeFor(e.id, 'sdk-app');
+  const safe = safeEngine(e, 'sdk-app');
   if (!safe.ok) return safe.why ?? 'Not available for apps.';
   if (!e.available) return e.why || `${e.label} is not installed here.`;
   if (e.signedIn !== true) return e.id === 'local' ? 'No local model is set up. Add one in Kriya’s Settings.' : `${e.label} is not signed in. Sign in in Kriya’s Settings.`;

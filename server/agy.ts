@@ -8,7 +8,7 @@ import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
-import { AGENT, agyProven, agyVersionOf, lockMode, lockSettings, prepareLocked, seenOk, type AgyLock } from './agylock.ts';
+import { AGENT, agyLockFor, agyProven, agyVersionOf, lockMode, lockSettings, prepareLocked, seenOk } from './agylock.ts';
 import { lockAgyHome } from './engineconf.ts';
 import { resolveBin } from './engineinstall.ts';
 import { userSecrets } from './safeenv.ts';
@@ -229,23 +229,16 @@ export class AgySession {
     return consoleScreen(this.dir, { harness: 'agy', model: m && m !== 'Antigravity default' ? m : null, live: this.busy, lines });
   }
 
-  /**
-   * Companion's own session, and a session without tools of its own (the Meeting Coach, an app's worker: noTools; the
-   * servers in its spec are all it may call): agylock.ts. Every other session runs as before.
-   */
-  private lock(spec: SessionSpec): AgyLock | null {
-    const servers = Object.keys(spec.mcpServers).filter((n) => /^[A-Za-z0-9_-]+$/.test(n) && n !== 'upa');
-    return spec.companion ? { use: 'companion', servers: ['upa', ...servers] } : spec.noTools ? { use: 'none', servers } : null;
-  }
-
   private writeConfig(spec: SessionSpec) {
     const g = path.join(this.home, '.gemini');
     // JAIL2: the session HOME, its .gemini and .gemini/config the server's and sticky (agy, as agent, adds its own
     // files and links there but can't replace mcp_config.json: `agy mcp add` would), made again after an upgrade.
     if (lockAgyHome(this.dir)) console.log(`agy ${this.name}: its session home from before 0.4.14 was moved aside (JAIL2)`);
     // No token in it (JAIL2): upa is the stdio bridge, which takes UPA_TOKEN from agy's environment. 0640 all the same
-    // (a tool's http headers may carry a secret).
-    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: engineToolServers('agy', spec.mcpServers), ...(spec.noTools && !spec.companion ? { noUpa: true } : {}) }), 0o640);
+    // (a tool's http headers may carry a secret). A locked session (agylock.ts): only the servers it may call.
+    const lock = agyLockFor(spec);
+    const tools = Object.fromEntries(Object.entries(engineToolServers('agy', spec.mcpServers)).filter(([n]) => !lock || lock.servers.includes(n)));
+    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools, ...(lock && !lock.servers.includes('upa') ? { noUpa: true } : {}) }), 0o640);
     // The instructions: GEMINI.md, and rules/ files when they are longer than agy reads from one file.
     fs.rmSync(path.join(g, 'config', 'rules'), { recursive: true, force: true });
     for (const r of ruleFiles(spec.appendSystemPrompt ?? '')) atomicWrite(path.join(g, r.file), r.content);
@@ -272,7 +265,7 @@ export class AgySession {
         fs.mkdirSync(spec.cwd, { recursive: true });
         const agyBin = !config.agyBin.includes('/') && !config.agyBin.includes('\\') ? (resolveBin('agy') ?? config.agyBin) : config.agyBin;
         // A locked session only on an agy its protection was tried on: asked of the program that is about to run.
-        const lock = this.lock(spec);
+        const lock = agyLockFor(spec);
         if (lock) {
           const p = agyProven(agyVersionOf(agyBin));
           if (!p.ok) return { ok: false, sent, text: '', reason: 'error', error: p.why! };
@@ -339,7 +332,7 @@ export class AgySession {
       const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
       // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
       record.line(consoleMetaLine({ engine: 'agy', model: spec.model || '', effort: agyRunEffort(spec.model, spec.effort) }));
-      const locked = this.lock(spec);
+      const locked = agyLockFor(spec);
       const parser = new AgyParser(locked ? { mode: lockMode(locked), allowed: (tool) => seenOk(locked, tool) } : undefined);
       const f = await followTurn({
         dir: this.dir,
