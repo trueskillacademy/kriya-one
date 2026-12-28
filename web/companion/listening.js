@@ -24,16 +24,17 @@ export const TAIL_MS = 300;
 export function wireListening(L, { paint, note, sentence, label, kind, meter, keepFailed = false, asClassic = false }) {
   let began = 0; // when the sentence being heard began
   let ending = null; // it was ended; the last bit of it is still being recorded (TAIL_MS)
+  let sending = false; // the microphone goes off, and what was said until then still goes out (ways.mute)
   const mic = {
     async open({ calibrate }) {
       await setHandsFree(true, startTake, asClassic ? { calibrate: true, shortWords: true } : { calibrate, keepHeard: true });
       return handsFree() ? '' : micError() || (navigator.mediaDevices ? 'Error' : 'NotFoundError');
     },
-    /** At once, at the source: a sentence being recorded or written down is dropped with it. */
+    /** At once, at the source: a sentence being recorded or written down is dropped with it (not by ways.mute). */
     shut() {
       clearTimeout(ending);
       ending = null;
-      if (voice.state !== 'idle') void stopListening(false);
+      if (voice.state === 'rec' || (voice.state === 'busy' && !sending)) void stopListening(false);
       releaseMic();
     },
   };
@@ -47,7 +48,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       else {
         silence.reset();
         L.live = '';
-        L.gotIt = false;
+        L.gotIt = sending && voice.state === 'busy';
       }
       paint();
     },
@@ -85,10 +86,11 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
     paint();
   });
 
+  const nothing = () => L.muted || note(UNCLEAR); // muted over nothing but the room's noise: nothing is wrong
   function startTake() {
     if (!ear.listening || heardOthers.size) return;
     began = performance.now();
-    void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR) });
+    void startListening({ label, kind, deliver: sentence, nothing });
   }
   onVoice((v) => {
     if (v.target && v.target.kind !== kind) return;
@@ -161,6 +163,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   let way = 'hands';
   /** Why it may not listen now, apart from the way: null, or the reason (createEar). */
   const shut = () => ['start', 'muted', 'away', 'hold', 'other', 'closing'].find((w) => ear.has(w)) ?? null;
+  const recording = () => voice.state === 'rec' && voice.target?.kind === kind;
   /** The take ended, however: the microphone goes off at its source, once nothing of the sentence is recorded any more. */
   function letGo() {
     if (!L.take) return;
@@ -200,7 +203,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       L.take = true;
       L.mic = 'opening'; // it can take a second: what is said before it listens is not heard, so it says so
       L.note = '';
-      void startListening({ label, kind, deliver: sentence, nothing: () => note(UNCLEAR), untilEnd: true }).then(async () => {
+      void startListening({ label, kind, deliver: sentence, nothing, untilEnd: true }).then(async () => {
         if (voice.state !== 'rec') {
           // Let go while the microphone was still opening: it opened after that, for nobody. It goes off now.
           if (!L.take && way !== 'hands') releaseMic();
@@ -236,6 +239,34 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       if (!L.take) return;
       if (voice.state === 'rec') void stopListening(false);
       letGo();
+    },
+    /**
+     * Ends what is being recorded and sends it, in every way of talking; hands-free too, which otherwise ends it at the pause.
+     * now: without waiting for the last bit of a word (the microphone is about to go off). False: nothing was recorded.
+     */
+    finish({ now = false } = {}) {
+      if (!recording()) return false;
+      if (L.take && (!now || L.mic === 'opening')) return L.mic !== 'opening' && ways.end() ? true : (ways.cancel(), false);
+      clearTimeout(ending);
+      ending = null;
+      void stopListening(true);
+      if (L.take) letGo();
+      else if (way !== 'hands') queueMicrotask(releaseMic);
+      return true;
+    },
+    /** Throws away what is being recorded, in every way of talking. False: nothing was. */
+    discard() {
+      if (L.take) return ways.cancel(), true;
+      if (way !== 'hands' || !recording()) return false;
+      void stopListening(false);
+      return true;
+    },
+    /** Muted: the microphone goes off at once, and what was said until then, or is still being written down, is sent. */
+    mute(on) {
+      if (on) ways.finish({ now: true });
+      sending = on;
+      ear.set('muted', on);
+      sending = false;
     },
   };
   /**

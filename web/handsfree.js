@@ -162,6 +162,16 @@ export class HandsFreeDetector {
     this.gate.reset();
   }
 
+  /**
+   * OSVOICE1: another detector heard the start of what is fed here (the listener's, which opened this take). This one cuts
+   * the sound into frames at other places, and a short word only just over the threshold may be a frame too short for it:
+   * without a start it would never tell the end. The threshold and the pause stay as they are.
+   */
+  begun() {
+    if (this.gate.speaking) return;
+    Object.assign(this.gate, { speaking: true, speech: this.gate.needFrames, above: 0, below: 0 });
+  }
+
   close() {
     this.closed = true;
     this.gate.reset();

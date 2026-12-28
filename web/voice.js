@@ -33,7 +33,7 @@ const take = (what, info) => takeListeners.forEach((f) => f(what, info));
 
 // samples: how much PCM was captured (rec.chunks keeps only the last minute of it while a MediaRecorder runs).
 // keepId: the take being kept on the device as it is recorded (web/voicekeep.js); pcm: its PCM not yet written.
-const rec = { stream: null, ctx: null, src: null, node: null, an: null, chunks: [], samples: 0, kept: 0, rate: 48000, id: 0, pTimer: null, clock: null, raf: 0, release: null, hideT: null, mr: null, parts: [], stopped: null, xhrs: new Set(), keepId: null, pcm: [], pcmN: 0, vad: null, fromVad: null, tap: null, pre: null };
+const rec = { stream: null, ctx: null, src: null, node: null, an: null, chunks: [], samples: 0, kept: 0, rate: 48000, id: 0, pTimer: null, clock: null, raf: 0, release: null, hideT: null, mr: null, parts: [], stopped: null, xhrs: new Set(), keepId: null, pcm: [], pcmN: 0, vad: null, fromVad: null, tap: null, pre: null, tail: null };
 
 // ---- the take limit ----
 
@@ -571,6 +571,7 @@ async function stopRecorder(keep, why) {
   const parts = rec.parts;
   try {
     if (keep && pre && mr.state === 'recording') {
+      rec.tail = pre; // OSVOICE1: muted meanwhile, the line still gives out the last second that was said (stopHandsFree)
       const tail = Math.max(0, PREROLL_S - (why === 'pause' ? handsFreePauseSec() : 0)) + TAIL_MARGIN_S;
       await new Promise((r) => setTimeout(r, tail * 1000));
     }
@@ -580,6 +581,7 @@ async function stopRecorder(keep, why) {
     /* what it recorded so far is still good (the PCM may be only its last minute) */
   }
   rec.parts = [];
+  if (rec.tail === pre) rec.tail = null;
   // Hands-free was turned off during the take: its delay line was left running for this recorder until now.
   if (pre && pre !== listen.pre) closePre(pre);
   if (!keep || !parts.length) return null;
@@ -637,7 +639,8 @@ export async function stopListening(accept, why) {
   }
   if (voice.state !== 'rec') return;
   const target = voice.target;
-  const secs = (performance.now() - voice.startedAt) / 1000;
+  // What was recorded: a hands-free take has the second before it began too, so a short word ended by hand is long enough.
+  const secs = Math.max((performance.now() - voice.startedAt) / 1000, rec.samples / rec.rate);
   const id = takeId;
   teardown();
   const keep = accept && secs >= 0.4;
@@ -900,8 +903,10 @@ export async function setHandsFree(on, start, { calibrate = true, keepHeard = fa
       // A hands-free take records from here: first the pre-roll (the ring, this chunk included), then each chunk.
       const tap = rec.tap;
       if (tap && voice.state === 'rec') {
-        if (tap.pending) for (const x of prerollChunks(tap.pending.at)) capture(x);
-        else capture(c);
+        if (tap.pending) {
+          for (const x of prerollChunks(tap.pending.at)) capture(x);
+          rec.vad?.begun();
+        } else capture(c);
         tap.pending = null;
       }
       if (voice.state !== 'idle' || speaking || hushed) {
@@ -943,7 +948,7 @@ function stopHandsFree() {
   }
   rec.tap = null; // a hands-free take still recording goes on with its own node's chunks
   // A hands-free take still recording from the delay line keeps it until it stops (stopRecorder closes it then).
-  if (listen.pre && listen.pre !== rec.pre) closePre(listen.pre);
+  if (listen.pre && listen.pre !== rec.pre && listen.pre !== rec.tail) closePre(listen.pre);
   Object.assign(listen, { src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null });
   if (was) emitHf();
 }

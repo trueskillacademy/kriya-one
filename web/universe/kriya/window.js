@@ -13,7 +13,7 @@ import { failedNodes } from '/ui/voicefailed.js';
 import { micTrouble } from '/ui/companion/companionlib.js';
 import { borrowStyles } from './borrow.js';
 import { createComposer } from './composer.js';
-import { below, crew, endHint, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WIDE } from './rules.js';
+import { below, crew, DISCARD, endHint, FLOAT, FORMS, lastTwo, looking, MINI, nearHome, orbLabel, placeAt, pointing, rows, WIDE } from './rules.js';
 import { talkFor } from './talk.js';
 import { createTools } from './tools.js';
 
@@ -61,7 +61,7 @@ function redraw(el, key, make) {
 // ================= the parts both views have =================
 
 /** desk, talk: as talkFor(desk). phone: the tab. Returns { el, draw }. */
-function parts(desk, talk) {
+function parts(desk, talk, phone = false) {
   const { L } = talk;
   /** A real press on something that has stood there for a moment: a question that has only just come up is not answered by it. */
   const meant = (e, box) => trusted(e) && !(e.detail > 0 && performance.now() - (box.changed ?? 0) < 400);
@@ -157,7 +157,8 @@ function parts(desk, talk) {
       at = d.el;
     }
     // After the messages: what was not sent, and what is being said now.
-    const end = [...failedNodes(), ...(talk.L.draft ? [draft] : [])];
+    // Those are one set of nodes for the page: they stand in the conversation that is on the screen.
+    const end = [...(!!desk.phone === phone ? failedNodes() : []), ...(talk.L.draft ? [draft] : [])];
     text(draft, talk.L.draft);
     const own = new Set([...end, ...[...drawn.values()].map((d) => d.el)]);
     for (const el of [...log.children]) if (!own.has(el)) el.remove();
@@ -217,13 +218,16 @@ function parts(desk, talk) {
     crewEl.setAttribute('aria-label', `${c}. Open AI Workforce`);
     text(crewEl.lastChild, String(talk.feed.workers.filter((w) => ['working', 'starting', 'waiting'].includes(w.status)).length));
   }
+  /** The small ✕ beside the state while it records: the recording is thrown away. */
+  const dropButton = () => h('button', { type: 'button', class: 'k-ib k-drop', hidden: true, 'aria-label': 'Discard the recording', title: DISCARD.esc ? 'Discard the recording (Esc)' : 'Discard the recording', onclick: (e) => trusted(e) && talk.cancel() }, icon('x'));
   // ---- one thin line: the state in words, and what Kriya looks at
   function stateLine() {
     const title = h('b');
     const sub = h('span');
     const fix = h('div', { class: 'k-acts k-fix' });
     const again = h('button', { type: 'button', class: 'k-recal', 'data-recalibrate': '', title: 'Measure the room noise again', onclick: (e) => trusted(e) && talk.recalibrate() }, icon('refresh-cw'), h('span', {}, 'Re-calibrate'));
-    const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), again, crewEl, look, fix);
+    const drop = dropButton();
+    const el = h('div', { class: 'k-talk' }, h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('div', { class: 'k-word', role: 'status' }, title, sub), drop, again, crewEl, look, fix);
     return {
       el,
       draw(v) {
@@ -234,6 +238,7 @@ function parts(desk, talk) {
         text(sub, more);
         sub.title = more;
         const t = micTrouble({ ...L, muted: L.muted || L.way !== 'hands' });
+        drop.hidden = !DISCARD.button || v.state !== 'recording';
         // Hands-free: the room can be measured again at any time, also while a sentence (or only the noise) is being heard.
         again.hidden = L.way !== 'hands' || L.muted || !['calibrating', 'listening'].includes(L.mic);
         again.toggleAttribute('data-busy', v.state === 'calibrating');
@@ -254,7 +259,7 @@ function parts(desk, talk) {
     o.setAttribute('aria-label', label);
     o.title = label;
   }
-  return { log, logBox, follow, look, box, orb, stateLine, drawLog, drawBelow, belowOf, drawLook, drawOrb, orbInside, showMe, DO, button };
+  return { log, logBox, follow, look, box, orb, stateLine, drawLog, drawBelow, belowOf, drawLook, drawOrb, orbInside, showMe, DO, button, dropButton };
 }
 
 // ================= on a computer =================
@@ -292,9 +297,10 @@ export function mountKriya(el, desk) {
   const bub = h('div', { class: 'k-bub', hidden: true });
   const bubLook = h('p', { class: 'k-bub-look' });
   const bubWord = h('b', { class: 'k-bub-word', role: 'status' });
+  const bubDrop = P.dropButton();
   const bubLog = h('div', { class: 'k-bub-log' });
   const bubBelow = h('div');
-  bub.append(bubLook, bubWord, bubLog, bubBelow, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')));
+  bub.append(bubLook, h('div', { class: 'k-bub-state' }, bubWord, bubDrop), bubLog, bubBelow, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')));
   const mini = h('div', { class: 'k-mini' }, miniOrb, badge, grow, bub);
   const below = h('div', { class: 'k-slot' }, P.box);
   el.classList.add('kw');
@@ -437,6 +443,7 @@ export function mountKriya(el, desk) {
     P.drawOrb(miniOrb, v.state, false);
     redraw(badge, v.state, () => P.orbInside(v.state));
     bub.hidden = !(inBub && st.open);
+    bubDrop.hidden = !DISCARD.button || v.state !== 'recording';
     text(bubLook, `Looking at: ${looking(desk.front())}`);
     text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.state === 'recording' ? endHint(L) : v.sub].filter(Boolean).join(': ')); // the words themselves are in the conversation: told once, not at every word
     place();
@@ -472,7 +479,7 @@ export function mountKriya(el, desk) {
 export function mountConversation(el, desk) {
   style();
   const talk = talkFor(desk);
-  const P = parts(desk, talk);
+  const P = parts(desk, talk, true);
   const T = P.stateLine();
   const tools = createTools(desk, talk);
   const C = createComposer(talk, el);
@@ -535,7 +542,7 @@ export function mountTalk(buttonEl, stripEl, desk) {
     const key = b ? `${b.kind}|${b.title}|${s?.job?.id ?? ''}|${s?.phase}` : '';
     const acts = () => (b?.acts.length ? h('div', { class: 'k-acts' }, b.acts.map(([id, label, look]) => P.button(id, label, look, P.DO[id], stripEl))) : null);
     let what = null;
-    if (v.state === 'recording') what = [['t'], () => [h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('b', {}, v.title), h('p', { 'aria-hidden': 'true' })]];
+    if (v.state === 'recording') what = [['t'], () => [h('i', { class: 'k-dot', 'aria-hidden': 'true' }), h('b', {}, v.title), h('p', { 'aria-hidden': 'true' }), DISCARD.button ? Object.assign(P.dropButton(), { hidden: false }) : null]];
     else if (L.take || L.gotIt) what = [['t', v.title, v.sub], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (b?.kind === 'ask' || b?.kind === 'cut') what = [['q', b], () => [h('div', { class: 'k-say' }, h('b', {}, b.title), b.sub ? h('p', {}, b.sub) : null, b.warnings.map((w) => h('p', { class: 'warn' }, w)), acts())]];
     else if (b?.kind === 'work' || (talk.busy() && !L.note)) what = [['w', v.title, v.sub, b?.acts], () => [h('div', { class: 'k-say' }, h('b', {}, v.title), h('p', {}, v.sub), b?.kind === 'work' && b.acts.length ? acts() : null), h('button', { type: 'button', class: 'k-btn stop', onclick: (e) => trusted(e) && talk.stop() }, 'Stop')]];

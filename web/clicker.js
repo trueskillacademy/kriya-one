@@ -173,12 +173,15 @@ function released(id) {
   handlers.point?.released(id);
 }
 
+/** A key of this page's own keyboard that the page wants itself while a take is on (OSVOICE1, the OS view: Enter in its message box, Esc). */
+const kept = (e) => !e.fromBridge && !e.fromCanvas && voice.state !== 'idle' && !!handlers?.keeps?.(e);
+
 /**
  * Esc (no Ctrl / Alt / Meta) while a take is recorded or finishing: stop it and drop it, nothing sent (N1). Whatever
  * started it (F8, the composer's mic, the clicker) and whatever has the focus. True when it did.
  */
 function escCancel(e) {
-  if (e.type !== 'keydown' || e.key !== 'Escape' || e.altKey || e.ctrlKey || e.metaKey || voice.state === 'idle' || capture || !panelShown() || keyCaptured(e.target)) return false;
+  if (e.type !== 'keydown' || e.key !== 'Escape' || e.altKey || e.ctrlKey || e.metaKey || voice.state === 'idle' || capture || !panelShown() || keyCaptured(e.target) || kept(e)) return false;
   e.preventDefault();
   e.stopPropagation();
   if (!e.repeat) void stopListening(false);
@@ -218,6 +221,7 @@ function onKey(e) {
   // Key-capturing surfaces (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]) own every key: never blur
   // xterm's empty helper textarea, intercept Tab / Enter / PageUp / PageDown / F8, or mark a clicker seen from them.
   if (!e.fromBridge && !e.fromCanvas && keyCaptured(e.target)) return;
+  if (kept(e)) return;
   const k = e.key;
   if (escCancel(e)) return;
   const m = matchKey(active(), e);
@@ -300,7 +304,7 @@ function onMouse(e) {
  * Wire the clicker. h = { talkToAssistant, talkToItem, step, repeat, cancel, toast, point?, reviewMode?, reviewing?,
  * scroll?, approve?, changes?, playUpdates?, volume?, dictate?, dictating?, dictateAction? } (while reviewing() is true, ▲ ▼ call scroll(-1 | 1) instead of
  * step; approve / changes decide the approval on screen, changes with a spoken comment; volume(1 | -1) moves the music
- * player's volume).
+ * player's volume; keeps(e): a key the page handles itself while a take is on).
  */
 export function initClicker(h) {
   handlers = h;
