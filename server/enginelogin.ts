@@ -521,6 +521,11 @@ async function agySignedIn(fresh = false): Promise<boolean | null> {
 }
 /** The last answer only (the state view must not wait for agy). */
 export const agyKnown = () => agyLast?.signedIn ?? null;
+/** For a page's view: asked when it is not known yet, but a slow agy doesn't hold the page up (null: not known yet). */
+export async function agySoon(ms = 2500): Promise<boolean | null> {
+  if (agyKnown() === null) await Promise.race([agySignedIn().catch(() => null), new Promise<void>((ok) => setTimeout(ok, ms))]);
+  return agyKnown();
+}
 /** The models of the last `agy models` (empty: not asked yet, or not signed in). */
 export const agyKnownModels = (): AgyModel[] => agyLast?.models ?? [];
 

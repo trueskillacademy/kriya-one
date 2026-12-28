@@ -1740,7 +1740,8 @@ async function enginesView() {
         available: a.ok,
         ...(a.why ? { why: a.why } : {}),
         installed,
-        signedIn: id === 'agy' ? engines.agyKnown() ?? (await engines.signedIn(id).catch(() => null)) : await engines.signedIn(id),
+        // The first setup waits for agy: an account that is signed in already is chosen there by itself.
+        signedIn: id === 'agy' ? await engines.agySoon(state().setupDone ? undefined : 45_000) : await engines.signedIn(id),
         // The CLI it runs on: in the image (Codex), or installed on first use (Claude Code, Antigravity: engineinstall.ts).
         ...(engineInstall.enabled() && cliId ? { cli: engineInstall.status(cliId) } : {}),
         models: engineModels(id),

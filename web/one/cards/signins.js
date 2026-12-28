@@ -66,7 +66,7 @@ export function signinsCard() {
           mark: `engine-${e.id}`,
           name: AI_NAMES[e.id],
           line: AI_PLAN[e.id],
-          state: e.signedIn ? 'Signed in' : 'Not signed in',
+          state: e.signedIn ? 'Signed in' : e.signedIn === null ? 'Not checked yet' : 'Not signed in',
           kind: e.signedIn ? 'ok' : 'off',
           current: e.id === cur,
           // The tile keeps the note's first sentence (the whole one is in the engine's sign-in box).
