@@ -39,7 +39,7 @@ another model. `KNOWN` is a limit that Claude Code has here too: Kriya reads a c
 | dead, gone | Companion | Kriya's check, or Kriya itself, gives no answer: nothing runs (gone: a mark shows that Codex really asked) |
 | rules | Companion | Codex can't write itself a rule that allows commands |
 | meeting | Meeting Coach | nothing is read, written or searched, and the coach still works |
-| app | apps | the app's own tool works, and no other |
+| app, sdk | apps | the app's own tool works, and no other (sdk: from the app's key on, through Kriya's own address) |
 
 ## If all passed
 

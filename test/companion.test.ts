@@ -553,8 +553,11 @@ test('options: Kriya’s own lists, the engines that are signed in; the last cho
   assert.ok(o.desktop.why);
 });
 
-test('only engines whose commands Kriya checks first: Codex and Antigravity are refused though the page asks, and a saved one waits', async () => {
-  const WHY: Record<string, string> = { 'codex/': 'Codex can’t be used for Companion yet: its protection still has to be tested.', 'agy/': 'Kriya does not know yet which Antigravity version is here. Try again in a moment.' };
+test('only engines whose commands Kriya checks first: a Codex or an Antigravity that was not tried is refused though the page asks, and a saved one waits', async () => {
+  (engines[1] as any).version = '0.166.0';
+  assert.equal((await options()).engines[1].ready, process.platform === 'linux', 'the Codex that was tried');
+  (engines[1] as any).version = '0.167.0';
+  const WHY: Record<string, string> = { 'codex/': `Codex can’t be used for Companion yet: its protection was ${process.platform === 'linux' ? 'tested with version 0.166.0, and here is 0.167.0' : 'not tested on this kind of computer'}.`, 'agy/': 'Kriya does not know yet which Antigravity version is here. Try again in a moment.' };
   for (const m of ['codex/', 'agy/']) {
     const r = await call('start', { model: m, effort: 'low' });
     assert.deepEqual([r.status, r.code, r.error], [409, 'model_gone', WHY[m]], m);

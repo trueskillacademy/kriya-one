@@ -59,9 +59,8 @@ async function run(prompt: string, o: { toml?: string; env?: object; thread?: st
 const inWork = (n: string) => path.join(WORK, n);
 const has = (n: string) => fs.existsSync(inWork(n));
 
-test('what is on: meetings and apps on the version that was tried; Companion can’t start on it', () => {
-  assert.equal(CODEX_PROVEN.companion, null, 'only codex-live-test on the real program changes this');
-  assert.equal(lockReady(LOCK, BIN).ok, false);
+test('what is on: only the version that was tried, asked of the program itself; what is not proven can’t start', () => {
+  assert.equal(lockReady(LOCK, BIN).ok, process.platform === 'linux');
   const none = codexLock({ noTools: true, mcpServers: { files: {}, upa: {} } })!;
   assert.deepEqual(none, { use: 'none', servers: ['files'] }, 'a meeting has none of Kriya’s tools');
   assert.deepEqual(codexLock({ noTools: true, app: 'digest', mcpServers: { files: {}, upa: {} } }), { use: 'none', servers: ['upa'] }, 'http.ts answers an app’s token with the app’s list');
@@ -72,15 +71,17 @@ test('what is on: meetings and apps on the version that was tried; Companion can
   assert.equal(lockReady(none, BIN).ok, process.platform === 'linux');
   const other = path.join(tmp, 'codex-other');
   fs.writeFileSync(other, '#!/bin/sh\necho codex-cli 0.167.0\n', { mode: 0o755 });
-  if (process.platform === 'linux') assert.match(lockReady(none, other).why!, /tested with version 0\.166\.0, and here is 0\.167\.0/);
+  if (process.platform === 'linux') for (const l of [none, LOCK]) assert.match(lockReady(l, other).why!, /tested with version 0\.166\.0, and here is 0\.167\.0/);
   assert.equal(lockReady(none, '/nonexistent/codex').ok, false);
-  Object.assign(CODEX_PROVEN, { companion: { versions: ['0.166.0'], platforms: ['linux'] } });
+  const was = CODEX_PROVEN.companion;
+  CODEX_PROVEN.companion = null;
   try {
-    assert.equal(codexProven('companion', '0.166.0', 'linux').ok, true);
-    for (const [v, p] of [['0.166.1', 'linux'], [null, 'linux'], ['0.166.0', 'darwin']] as const) assert.equal(codexProven('companion', v, p).ok, false, `${v} ${p}`);
+    assert.equal(lockReady(LOCK, BIN).ok, false);
+    assert.equal(codexProven('companion', '0.166.0', 'linux').ok, false);
   } finally {
-    Object.assign(CODEX_PROVEN, { companion: null });
+    CODEX_PROVEN.companion = was;
   }
+  for (const [v, p] of [['0.166.1', 'linux'], [null, 'linux'], ['0.166.0', 'darwin']] as const) assert.equal(codexProven('companion', v, p).ok, false, `${v} ${p}`);
 });
 
 test('a sub-agent: the turn is ended when one is asked for, and a command of one that was not seen is refused', async () => {

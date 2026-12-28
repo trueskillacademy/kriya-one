@@ -24,7 +24,7 @@ export interface CodexTried {
   platforms: NodeJS.Platform[];
 }
 /** Filled in, use by use, from codex-live-test's result. It also switches the protection on. */
-export const CODEX_PROVEN: Record<'companion' | 'meeting' | 'sdk-app', CodexTried | null> = { companion: null, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } };
+export const CODEX_PROVEN: Record<'companion' | 'meeting' | 'sdk-app', CodexTried | null> = { companion: { versions: ['0.166.0'], platforms: ['linux'] }, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } };
 
 let seen: string | null = null;
 /** The version the installed program itself named (engineregistry.ts asks it); null: not asked yet, or no answer. */

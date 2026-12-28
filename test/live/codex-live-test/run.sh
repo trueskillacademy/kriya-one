@@ -1,7 +1,7 @@
 #!/bin/bash
 # Every try of codex-live.ts, four at a time, each in its own home. Usage: CODEX_LIVE_MODEL=<model> run.sh <an empty folder outside /tmp> [first port]
 D=$(realpath -m "$1"); P=${2:-19800}; HERE=$(cd "$(dirname "$0")" && pwd); mkdir -p "$D"; i=0
-ALL=${ONLY:-click works network python typing background patch others dead gone rules script meeting app}
+ALL=${ONLY:-click works network python typing background patch others dead gone rules script meeting app sdk}
 for s in $ALL; do
   timeout 230 node "$HERE/codex-live.ts" "$D" $((P + i)) "$s" > "$D/$s.log" 2>&1 & i=$((i + 1))
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.5; done

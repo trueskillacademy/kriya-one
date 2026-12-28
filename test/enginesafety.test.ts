@@ -28,11 +28,11 @@ test('Claude Code and the local model everywhere; what is unknown, nowhere', () 
   for (const u of ['', 'toString', 'admin']) assert.equal(safeFor('claude', u as any).ok, false);
 });
 
-test('Codex: meetings and apps only with the version and on the system it was tried on; not Companion', async () => {
+test('Codex: only with the version and on the system it was tried on', async () => {
   const { codexSeen } = await import('../server/codexlock.ts');
-  assert.deepEqual(CODEX_PROVEN, { companion: null, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } }, 'only codex-live-test on the real program changes this');
-  assert.deepEqual(USES.map((u) => safeFor('codex', u, { version: '0.166.0', ...linux }).ok), [false, true, true]);
-  for (const [u, name] of [['meeting', 'meetings'], ['sdk-app', 'apps']] as const) {
+  assert.deepEqual(CODEX_PROVEN, { companion: { versions: ['0.166.0'], platforms: ['linux'] }, meeting: { versions: ['0.166.0'], platforms: ['linux'] }, 'sdk-app': { versions: ['0.166.0'], platforms: ['linux'] } }, 'only codex-live-test on the real program changes this');
+  assert.deepEqual(USES.map((u) => safeFor('codex', u, { version: '0.166.0', ...linux }).ok), [true, true, true]);
+  for (const [u, name] of [['companion', 'Companion'], ['meeting', 'meetings'], ['sdk-app', 'apps']] as const) {
     const no = (o: object) => safeFor('codex', u, { version: '0.166.0', ...linux, ...o });
     for (const version of ['0.166.1', '0.165.0', '1.0.0']) assert.equal(no({ version }).why, `Codex can’t be used for ${name} yet: its protection was tested with version 0.166.0, and here is ${version}.`);
     for (const platform of ['darwin', 'win32']) assert.equal(no({ platform }).why, `Codex can’t be used for ${name} yet: its protection was not tested on this kind of computer.`);
