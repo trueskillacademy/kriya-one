@@ -47,7 +47,7 @@ export function appsCard() {
         h('b', {}, a.name),
         h('span', { class: 'muted small' }, a.permissions.map((p) => LABEL[p] ?? p).join(', ')),
         h('span', { class: 'muted small' }, a.lastUsed ? `Last used ${when(a.lastUsed)}` : 'Not used yet')),
-      h('button', { type: 'button', 'data-act': 'remove', 'aria-label': `Remove ${a.name}`, onclick: remove }, 'Remove'));
+      h('button', { type: 'button', class: 'small-btn', 'data-act': 'remove', 'aria-label': `Remove ${a.name}`, onclick: remove }, 'Remove'));
   };
   const draw = (apps) => {
     const at = $list.contains(document.activeElement) ? document.activeElement.closest('[data-app]')?.dataset.app : null;
@@ -62,7 +62,7 @@ export function appsCard() {
 
   const showKey = ({ key, app }) => {
     const $key = h('code', { class: 'apps-key', tabindex: '0', 'aria-label': `Key for ${app.name}` }, key);
-    const $done = h('button', { type: 'button', 'data-act': 'done', onclick: () => ($new.replaceChildren(), $name.focus()) }, 'Done');
+    const $done = h('button', { type: 'button', class: 'small-btn', 'data-act': 'done', onclick: () => ($new.replaceChildren(), $name.focus()) }, 'Done');
     $new.replaceChildren(h('section', { class: 'apps-new', 'aria-label': `The key for ${app.name}` },
       h('b', {}, `The key for ${app.name}`),
       h('p', { class: 'small' }, 'Copy it now and paste it into the app. Kriya shows it only this once.'),
@@ -80,7 +80,7 @@ export function appsCard() {
         $name.value = '';
         for (const b of boxes) b.checked = false;
         await refresh(true);
-        say($m, `${r.app.name} has a key.`, 'ok');
+        say($m, '');
         showKey(r);
       } catch (err) {
         say($m, err.message, 'err');
@@ -88,7 +88,7 @@ export function appsCard() {
     });
   };
 
-  const $card = h('div', { class: 'card', id: 'apps', 'data-apps': '' },
+  const $card = h('div', { class: 'card', id: 'apps' },
     h('h2', {}, 'Connected apps'),
     h('p', { class: 'muted small' }, 'Let an app you made or trust use this Kriya for speech, or for an AI worker of its own. Each app gets its own key. It can’t see your chats, files or settings.'),
     $list,
