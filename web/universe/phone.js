@@ -4,9 +4,15 @@
 import { glyph, iconHtml } from './icons.js';
 
 const LONG_MS = 480;
+/**
+ * Two quick taps go to the home screen. `on`: the bars and empty places where they count; `but`: what a finger presses there
+ * for itself; `also`: the one button where they count too. Inside an app they are the app's own (zoom, select a word): to
+ * count there as well, add '.win-body' to `on` (a frame's page keeps its taps to itself all the same).
+ */
+const HOME_TAP = { on: '.strip, .home, .win-top, .k-bar, #tabs', but: 'button, a, input, select, textarea, .wg, .d-ico', also: '[data-tab-to="desk"]', ms: 320, px: 30 };
 const $ = (id) => document.getElementById(id);
 
-/** page: { tab, keep(tab), changed(), items() for the menu, longPress(target, x, y), show(id), openApps() } */
+/** page: { tab, keep(tab), changed(), items() for the menu, longPress(target, x, y), show(id), openApps(), home() } */
 export function makePhone(desk, page) {
   const root = document.documentElement;
   let tab = page.tab === 'kriya' ? 'kriya' : 'desk';
@@ -88,6 +94,33 @@ export function makePhone(desk, page) {
   });
   addEventListener('pointermove', (e) => press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10 && letGo());
   for (const n of ['pointerup', 'pointercancel']) addEventListener(n, letGo);
+
+  // ---- two quick taps: the home screen. One tap does what it does at once: nothing waits for a second one
+  let tap = null; // the finger that is down: { x, y, at }
+  let one = null; // the tap before
+  const counts = (t) => !!t.closest?.(HOME_TAP.also) || (!!t.closest?.(HOME_TAP.on) && !t.closest(HOME_TAP.but));
+  addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return void (tap = one = null); // two fingers
+    tap = desk.phone && !e.button && counts(e.target) ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+    if (!tap) one = null;
+  }, true);
+  addEventListener('pointercancel', () => (tap = one = null), true); // it scrolls
+  addEventListener('pointerup', (e) => {
+    const t = tap;
+    tap = null;
+    if (!t || e.timeStamp - t.at > HOME_TAP.ms || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return void (one = null);
+    const second = one && t.at - one.at < HOME_TAP.ms && Math.hypot(t.x - one.x, t.y - one.y) < HOME_TAP.px;
+    one = second ? null : { x: t.x, y: t.y, at: e.timeStamp };
+    if (!second) return;
+    // Its click is not one on what lies there now.
+    const eat = (c) => (c.stopPropagation(), c.preventDefault());
+    const done = () => (removeEventListener('click', eat, true), removeEventListener('pointerdown', done, true));
+    addEventListener('click', eat, true);
+    addEventListener('pointerdown', done, true);
+    setTimeout(done, 400);
+    page.home();
+    $('home').scrollTo({ top: 0 });
+  }, true);
 
   document.addEventListener('click', (e) => {
     const to = e.target.closest('[data-tab-to]');

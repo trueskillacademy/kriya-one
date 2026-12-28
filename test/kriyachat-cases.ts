@@ -67,7 +67,7 @@ export function chatCases(phone: boolean) {
       assert.ok(top <= 78, `the conversation begins ${top} px down`);
       assert.ok((await $('.k-talk').boundingBox())!.height <= 30);
       assert.match((await $('.k-word').textContent())!, /^Ready/);
-      if (phone) assert.ok((await $('.k-log').boundingBox())!.height >= 620, 'it was 490');
+      if (phone) assert.ok((await $('.k-log').boundingBox())!.height + ((await $('.kw-ws').boundingBox())?.height ?? 0) >= 620, 'it was 490; the strip of workers may take its row of it');
       assert.equal(await p.locator('.k-try').count(), 0);
       assert.doesNotMatch(await p.locator(at).innerText(), /For example|Open a new table|What did you do today/);
       await shot('06-one-line');

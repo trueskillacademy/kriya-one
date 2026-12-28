@@ -11,7 +11,7 @@ export type UpaEvent =
   | { type: 'chat.reset'; messages: ChatMessage[] }
   | { type: 'master'; status: SessionView }
   | { type: 'activity'; who: string; text: string; tool?: string }
-  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown; opened?: string }
+  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown; opened?: string; shown?: CanvasShown }
   | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui' }
   // An app's data changed (livedata.ts); page: the page whose own request did it.
   | { type: 'app.data'; tool?: string; itemId?: string; page?: string }
@@ -46,6 +46,13 @@ export type UpaEvent =
   | { type: 'universe'; on: boolean; name: string }
   // NAT-PROG1: live download progress for engines, CLI tools, voice models/runtime, and VS Code (server/downloads.ts).
   | { type: 'downloads'; items: unknown[] };
+
+/** Kriya showed or updated this page just now (canvas_show). n: its version; front: false for background work, which only gives a notice. */
+export interface CanvasShown {
+  id: string;
+  n: number;
+  front: boolean;
+}
 
 export interface ChatMessage {
   id: string;

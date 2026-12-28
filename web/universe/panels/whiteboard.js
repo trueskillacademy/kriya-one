@@ -143,14 +143,24 @@ export function mount(el, on, opts = {}) {
   let last = null;
   let name = '';
   let wanted = opts.tab ?? null;
+  let wantedAt = Date.now();
+  let later = 0;
   const off = [];
   const holder = make('div', { className: 'wb-holder', attrs: { 'data-titles': 'own' } });
   if (!page) holder.append(make('p', { className: 'wb-none', textContent: 'Loading…' }));
   el.replaceChildren(holder);
 
   function take() {
+    clearTimeout(later);
     if (!live || !page?.canvas) return;
-    const part = ownPart(live.state.canvas, desk.apps(), last);
+    let shared = live.state.canvas;
+    // Another page came to the front while the person types here or talks: theirs stays until they have finished.
+    const mine = S.loaded ? S.canvas.focus : null;
+    if (mine && mine !== shared.focus && shared.items.some((i) => i.id === mine) && desk.occupied?.()) {
+      shared = { ...shared, focus: mine };
+      later = setTimeout(take, 300);
+    }
+    const part = ownPart(shared, desk.apps(), last);
     S.viewer = live.state.viewer;
     S.approvals = live.state.approvals;
     S.hostWorkers = { ...S.hostWorkers, ...live.state.hostWorkers };
@@ -167,6 +177,8 @@ export function mount(el, on, opts = {}) {
     if (!tab) return;
     if (!page?.canvas || !live) return void (wanted = tab);
     const id = meant(S.canvas.items.map((i) => ({ id: i.id, name: i.title })), tab);
+    if (!id) (wanted = tab), (wantedAt = Date.now()); // Kriya made it a moment ago: this window hears of it next
+    else wanted = null;
     if (id) page.canvas.focusItem(id), (last = id), take();
   }
 
@@ -178,7 +190,7 @@ export function mount(el, on, opts = {}) {
       if (!live) return;
       if (what === 'canvas.state') return page.canvas.postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
       if (what === 'app.data' || what === 'again') return page.canvas.dataChanged(what === 'again' ? { why: 'again' } : e);
-      if (what === 'all' || what === 'canvas') take();
+      if (what === 'all' || what === 'canvas') take(), wanted && S.loaded && (Date.now() - wantedAt < 3000 ? go({ tab: wanted }) : (wanted = null));
       else if (what === 'approval') page.render.invalidate('canvas');
       if (['all', 'approval', 'publish', 'tools'].includes(what)) void page.publish.refreshPublishApps();
     });
@@ -212,6 +224,7 @@ export function mount(el, on, opts = {}) {
         page.canvas.renderCanvas(); // its pages go, as the window does
         page.frames.clear();
       }
+      clearTimeout(later);
       off.forEach((f) => f?.());
       live?.stop();
     },

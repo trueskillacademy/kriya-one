@@ -14,7 +14,8 @@ import { makePrefs } from './prefs.js';
 import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
 import { wake, wireWake } from '../app/wake.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
-import { talkFor } from './kriya/talk.js';
+import { talkFor, typing } from './kriya/talk.js';
+import { canvasFront, typingWatch } from './canvasfront.js';
 import { clockText, dayText } from './widgets.js';
 import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
 import { addGrips, pull } from './windowhands.js';
@@ -282,6 +283,7 @@ async function frame(w) {
         return m.ok ? p?.ok(m.result) : p?.no(Object.assign(new Error(m.error.message), { code: m.error.code }));
       }
       if (m.t === 'event') return appEvent(w, m.type, m.data);
+      if (m.t === 'typing') return hands.typed(el);
       if (m.t === 'files') return void appFiles(w, port, m);
       if (m.t === 'pressed') {
         wake.poke(); // a swipe too, which is no press for the browser
@@ -708,6 +710,29 @@ async function openAt(id, path, tab, { stay = false, last = false } = {}) {
 desk.putInFront = (item) => {
   if (item?.kind === 'tool') void openAt('tool', undefined, item.tool, { stay: true });
 };
+// ---- a page that Kriya shows on its canvas (canvasfront.js): the Whiteboard comes to the front with it, once the person has
+// finished typing or talking. Only here: the OS view works in one window at a time, the one the person opened last, and
+// any other has let go of Kriya's news (moved()).
+const hands = typingWatch();
+addEventListener('input', (e) => typing(e.target) && hands.typed(e.target), true);
+// A press out here after typing in an app's own page: they have gone elsewhere, also when that page keeps the keyboard.
+addEventListener('pointerdown', () => document.activeElement?.tagName === 'IFRAME' && hands.done(), true);
+// The page of a tool, or on the Whiteboard, tells it itself (web/bridge.js).
+addEventListener('message', (e) => e.data?.upa === 'typing' && document.activeElement?.contentWindow === e.source && hands.typed(document.activeElement));
+/** Is something being said to Kriya? talk.js has the state. */
+const recording = () => {
+  const L = kWin && !leaving ? talkFor(desk).L : null;
+  return !!L && !!(L.take || L.gotIt || (L.way === 'hands' && (L.rec || L.live)));
+};
+desk.occupied = () => recording() || hands.on() || !!pulling;
+const canvasNews = canvasFront({
+  busy: () => desk.occupied(),
+  ready: () => apps.has('whiteboard') && !!kWin,
+  seen: () => !document.hidden,
+  front: (item) => (phone.go('desk'), void openAt('whiteboard', undefined, item.id, { stay: true })), // the keyboard stays where it is
+  notice: (item, n) => desk.toast(`“${item.title}” ${n > 1 ? 'was updated' : 'is'} on the Whiteboard.`, { action: { label: 'Open', run: () => void openAt('whiteboard', undefined, item.id) } }),
+});
+desk.canvasNews = (e) => leaving || canvasNews.heard(e);
 /** Everything off the screen, and back to the same places. Nothing is closed. */
 function showDesktop(on = front !== null) {
   if (on) {
@@ -905,6 +930,7 @@ async function setUpDesktop() {
   wireWake({ thinking: talkFor(desk).answering }); // keep the screen awake while it is used
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
+  talkFor(desk).on(() => (recording() && hands.done(), canvasNews.waits && canvasNews.look()));
   if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();
   for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
   desk.on('phone', () => swap(front, front)); // a wide screen shows them all, a narrow one the one in front
@@ -974,6 +1000,7 @@ phone = makePhone(desk, {
   items: (where) => (where === 'desk' ? desktop.deskItems() : phoneItems()),
   longPress: (target, x, y) => desktop.menuFor(target, x, y),
   show: (id) => (phone.go('desk'), show(id)),
+  home: () => (phone.go('desk'), showDesktop(true)),
   openApps: () => open().map((id) => ({ id, name: nameOf(id), icon: apps.get(id).icon, file: wins.get(id).file, front: front === id })),
 });
 desk.on('kriya', () => desktop.layout()); // the widgets take the room her window leaves
