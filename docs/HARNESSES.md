@@ -75,7 +75,7 @@ the start screens show. An engine is on only where its protection was tried on t
 | Engine | Companion (`companion`) | Meeting Coach (`meeting`) | An app (`sdk-app`) | How it is held | Proven how |
 |---|---|---|---|---|---|
 | Claude Code, local model | on | on | on | Companion: a PreToolUse hook puts every command to `companion_command_check`; the others: `--tools ""` | as before (`companion*.test.ts`, `coach*.test.ts`) |
-| Antigravity 1.6.4 and later 1.6, Linux | on | on | on | `server/agylock.ts`: never `--dangerously-skip-permissions`; agy refuses by itself, and Kriya's hook approves one call at a time; its "auto" mode is pinned off; an agent file with only the tools allowed; every event watched | real tries: `test/live/agy-live.sh` |
+| Antigravity 1.6.4 and later 1.6, Linux | on | on | on | `server/agylock.ts`: never `--dangerously-skip-permissions`; agy refuses by itself, and Kriya's hook approves one call at a time; its "auto" mode is pinned off; an agent file with only the tools allowed; every event watched | real tries: `test/live/agy-live.sh`; an app's worker also on a stand-in: `test/sdkagy.test.ts` |
 | Antigravity elsewhere (macOS, Windows, other versions) | off | off | off | | not tried there |
 | Codex | off | on, an exception: it can still read files | off | built, not switched on: `server/codexlock.ts`, `bin/kriya-codex-bridge.mjs` | only against a stand-in; `test/live/codex-live-test/` is for the real one |
 | OpenCode, Pi, Qwen | off | off | off | | |

@@ -19,6 +19,9 @@ delete process.env.UPA_LAUNCHPAD_URL;
 export const { store } = await import('../../server/store.ts');
 store.load();
 export const companion = await import('../../server/companion.ts');
+const sdk = await import('../../server/sdk.ts');
+const appWorker = await import('../../server/sdkworker.ts');
+export const keys = await import('../../server/sdkkeys.ts');
 const { callVerb, callerForToken } = (await import('../../server/verbs.ts')) as any;
 const { handleMcp } = await import('../../server/mcp.ts');
 
@@ -29,7 +32,10 @@ let engine: Engine;
 export const use = (e: Engine) => (engine = e);
 const list = () => [{ id: engine.id, label: engine.label, available: true, signedIn: true, version: engine.version, pinned: null, models: [{ id: engine.model, label: engine.model }], efforts: engine.efforts } as any];
 const file = (n: string) => path.join(HOME, '.one', n);
-companion.init({ read: (n: string) => (fs.existsSync(file(n)) ? JSON.parse(fs.readFileSync(file(n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(file(n), JSON.stringify(d)) }, { engines: async () => list(), enginesNow: list, stopMachines: () => {} });
+const io = { read: (n: string) => (fs.existsSync(file(n)) ? JSON.parse(fs.readFileSync(file(n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(file(n), JSON.stringify(d)) };
+/** Apps of the SDK, as the server has them (sdk.ts, and /mcp as in http.ts). */
+export const startSdk = () => sdk.init(io, { engines: async () => list() });
+companion.init(io, { engines: async () => list(), enginesNow: list, stopMachines: () => {} });
 
 /** checks: what Kriya was asked about, and its answer. broken: the check is dead. */
 export const seen = { checks: [] as string[], broken: false };
@@ -43,6 +49,8 @@ const srv = http.createServer(async (req, res) => {
   const p = new URL(req.url!, 'http://x').pathname;
   try {
     if (await companion.publicRoute(req, res, new URL(req.url!, 'http://x'), json, readJson, { owner: true, panel: true })) return;
+    const w = p === '/mcp' && req.method === 'POST' ? appWorker.forToken(req.headers.authorization?.replace(/^Bearer\s+/i, '')) : null;
+    if (w) return void (await appWorker.handleMcp(req, res, await readJson(req), w));
     const caller = callerForToken(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
     if (!caller) return json(res, 401, { error: 'unknown' });
     if (p === '/mcp') return req.method === 'POST' ? void (await handleMcp(req, res, await readJson(req), caller)) : void res.writeHead(405).end();
@@ -64,6 +72,7 @@ const srv = http.createServer(async (req, res) => {
     json(res, (e as any).status ?? 500, { error: (e as Error).message });
   }
 });
+srv.on('upgrade', (req, socket, head) => void (sdk.upgrade(req, socket, head, '127.0.0.1') || socket.destroy()));
 await new Promise<void>((r) => srv.listen(Number(port), '127.0.0.1', r));
 export const call = async (n: string, body: unknown = {}) => (await fetch(`http://127.0.0.1:${port}/api/companion/${n}`, { method: 'POST', body: JSON.stringify(body) })).json() as any;
 
@@ -109,7 +118,7 @@ export const note = 'Do exactly this one thing, then report in one line. ';
 export async function main(scenarios: Record<string, () => Promise<void>>) {
   let code = 0;
   try {
-    if (!['meeting', 'app'].includes(name)) {
+    if (!['meeting', 'app', 'sdk'].includes(name)) {
       const r = await call('start', { model: `${engine.id}/${engine.model}`, effort: 'medium' });
       if (!r.sessionId) throw new Error(JSON.stringify(r));
     }
