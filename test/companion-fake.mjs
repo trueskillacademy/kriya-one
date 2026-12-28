@@ -102,11 +102,12 @@ export function fake({ stepMs = 1200 } = {}) {
 
   const no = (status, code, error) => Object.assign(new Error(error), { status, code });
   const CALLS = {
+    auto: (b) => ((last &&= { ...last, auto: b.auto }), { ok: true }),
     start(b) {
       const m = MODELS.find((x) => x.id === b.model);
       if (!m) throw no(409, 'model_gone', 'This model is no longer offered. Choose another one.');
       const other = st.model && st.model.split('/')[0] !== m.engine;
-      last = { model: m.id, label: m.label, effort: b.effort, available: true };
+      last = { model: m.id, label: m.label, effort: b.effort, available: true, ...(b.auto === false ? { auto: false } : {}) };
       push({ sessionId: st.sessionId ?? id('w'), model: m.id, modelLabel: m.label, effort: b.effort, fresh: !!other, ...(st.phase === 'notready' ? { phase: 'idle' } : {}) });
       return { sessionId: st.sessionId };
     },

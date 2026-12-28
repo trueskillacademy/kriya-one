@@ -6,7 +6,7 @@
 // pack (made in the chat with the assistant). The coach may ask the master for what the pack doesn't say: those
 // questions and answers show here too. Protocol: docs/kriya-one/MEETING-COACH.md.
 // MEET-CARDS1 (0.5.9): three or four cards the coach fills (cards.js: the cards and a card's details page), chosen in
-// the editor (editor.js), side by side or stacked; an AI model of their own for meetings (engine.js). What arrives from
+// the editor (editor.js), side by side or stacked; the start screen with the AI model for meetings (startscreen.js). What arrives from
 // the meeting only ever changes the cards: never the details page being read, the editor, a field or the focus.
 import { button, chip, copyButton, disclosure, field, segmented, toast, toggle } from '../kit/kit.js';
 import { h } from '../kit/dom.js';
@@ -16,7 +16,7 @@ import { createDeck, createDetail } from './cards.js';
 import { applyCards, changedCards, cleanLayout, defaultLayout, eachText, popupSize } from './cardslib.js';
 import { addMasterAnswer, addMasterAsked, DEFAULT_INTERVAL, INTERVALS, isSilent, Lines, mmss, names, People, PIECE_MS } from './coachlib.js';
 import { createEditor } from './editor.js';
-import { enginePicker } from './engine.js';
+import { startScreen } from './startscreen.js';
 import { shareSection } from './sharecheck.js';
 
 const $root = document.getElementById('coach');
@@ -177,7 +177,6 @@ function fail(text, engine = false) {
 async function useKriyaEngine() {
   fail('');
   S.engine = null;
-  $engine.set(null);
   if (S.sessionId && running()) send({ ...startMsg(), engine: null });
   $live.querySelector('[data-act=now]')?.focus();
   try {
@@ -333,7 +332,7 @@ function useLayout(layout, id, tell = true) {
   }
   for (const c of Object.keys(S.cards)) if (!layout.cards.some((x) => x.id === c)) delete S.cards[c];
   S.layout = layout;
-  $engine.refresh();
+  $start.refresh();
   if (tell) sendLayout();
   if (id && !tell) S.layoutId = id;
   else if (id) {
@@ -343,7 +342,8 @@ function useLayout(layout, id, tell = true) {
   paintLive();
 }
 
-async function start() {
+async function start(engine) {
+  S.engine = engine;
   S.error = '';
   S.errorEngine = false;
   S.layoutDue = false;
@@ -365,12 +365,17 @@ async function start() {
   try {
     await startAudio();
   } catch (e) {
-    backToSetup();
-    return fail(`The microphone could not start: ${e.message}. Allow Kriya to use the microphone and try again.`);
+    endSession();
+    S.phase = 'setup';
+    S.sessionId = '';
+    const why = `The microphone could not start: ${e.message}. Allow Kriya to use the microphone and try again.`;
+    fail(why);
+    paintAll();
+    throw new Error(why);
   }
   if (!send(startMsg())) fail('Not connected to Kriya yet: the session starts as soon as it is.');
   pushTimer = setInterval(() => push(false), S.interval * 1000);
-  clockTimer = setInterval(paintClock, 1000);
+  clockTimer = setInterval(() => (paintClock(), met()), 1000);
 }
 
 function push(now) {
@@ -411,6 +416,7 @@ function backToSetup() {
 }
 
 function endSession() {
+  met();
   stopAudio();
   clearInterval(pushTimer);
   clearInterval(clockTimer);
@@ -443,14 +449,13 @@ async function speakTop(top, seq) {
 
 /** The layouts, the model for meetings and the shape saved in this Kriya (an older one has none: the defaults stay). */
 async function loadChoices() {
-  const [layouts, prefs] = await Promise.all([api('/api/coach/layouts').catch(() => null), $engine.load().catch(() => null)]);
+  const [layouts, prefs] = await Promise.all([api('/api/coach/layouts').catch(() => null), api('/api/coach/prefs').catch(() => null)]);
   if (layouts?.layouts?.length) {
     S.layouts = layouts.layouts;
     const id = prefs?.layoutId ?? layouts.current;
     const l = S.layouts.find((x) => x.id === id) ?? S.layouts.find((x) => x.id === 'default') ?? S.layouts[0];
     if (S.phase === 'setup' && S.view === 'home') (S.layoutId = l.id), (S.layout = cleanLayout(l.layout));
   }
-  S.engine = prefs?.engine ?? null;
   if (!saved.orientation && prefs?.orientation === 'landscape') shape('landscape', false);
   paintSetup();
 }
@@ -476,11 +481,21 @@ const $setup = h('section', { class: 'coach-form coach-wide', 'data-coach-setup'
 const $level = h('div', { class: 'coach-level coach-wide', 'aria-hidden': 'true' }, h('span'));
 const $clock = h('span', { class: 'coach-clock', 'data-coach-clock': '' }, '00:00');
 const $heard = h('ul', { class: 'coach-lines', 'data-coach-heard': '' });
-const $engine = enginePicker({ api, onChange: (e) => (S.engine = e), usesFiles: () => S.layout.cards.some((c) => c.sources.some((s) => s.path)) });
+const MET = 'kriya.coach.met'; // when a meeting last ran, in any window of this browser
+const met = () => {
+  try {
+    localStorage.setItem(MET, String(Date.now()));
+  } catch {}
+};
+/** The start screen may count down: the first time it is shown in this window, never right after a meeting. The computer's sound needs a click. */
+const mayCount = () => S.phase === 'setup' && !S.sessionId && S.source === 'mic' && Date.now() - (Number(localStorage.getItem(MET)) || 0) > 120_000;
+const $form = h('div', { class: 'coach-form-fields' });
+const $start = startScreen({ api, start, mayCount, usesFiles: () => S.layout.cards.some((c) => c.sources.some((s) => s.path)) });
+$setup.append($start, $form); // first: a countdown to the microphone must be in sight
 const $share = shareSection(desk); // "Hide from screen sharing": in the form, and in the meeting
 const $deck = createDeck({ onOpen: (id) => show('detail', id) });
 const $detail = createDetail({ onBack: () => show('home') });
-const $editor = createEditor({ api, filesWhy: () => $engine.filesWhy(), onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
+const $editor = createEditor({ api, filesWhy: () => $start.filesWhy(), onUse: useLayout, onClose: () => show('home'), onLayouts: (l) => ((S.layouts = l), l.some((x) => x.id === S.layoutId) || (S.layoutId = 'default')) });
 for (const el of [$deck, $detail, $editor]) el.classList.add('coach-wide');
 
 // The top: the name, the connection, the shape, the cards, the pin.
@@ -575,11 +590,20 @@ addEventListener('keydown', (e) => {
 });
 
 let setupKey = '';
+let ready = false; // the packs, cards and choices are read: a meeting may start
+let shownFor = ''; // the phase the start screen was opened for
 function paintSetup() {
   $setup.hidden = S.view !== 'home' || (S.phase !== 'setup' && S.phase !== 'ended');
+  if (S.phase !== 'setup' && S.phase !== 'ended') shownFor = '';
   if ($setup.hidden) return;
+  if (shownFor !== S.phase && ready) {
+    // Back at the form: another meeting, or a start that failed.
+    $start.label(S.phase === 'ended' ? 'Start another session' : 'Start the coach');
+    $start.show();
+  }
+  if (ready) shownFor = S.phase;
   // Drawn again only when what it lists changed: something that arrives late never takes a field's focus.
-  const key = JSON.stringify([S.phase, $share.parentElement === $setup, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
+  const key = JSON.stringify([S.phase, $share.parentElement === $form, S.packs, S.layouts.map((l) => [l.id, l.name]), S.layoutId, S.layout]);
   if (key === setupKey) return;
   setupKey = key;
   const at = $setup.contains(document.activeElement) ? document.activeElement.name || document.activeElement.dataset.act : null;
@@ -596,19 +620,17 @@ function paintSetup() {
   } },
     own ? h('option', { value: '', selected: true }, 'Not saved: this time only') : null,
     S.layouts.map((l) => h('option', { value: l.id, selected: !own && l.id === S.layoutId }, l.id === 'default' ? 'Default' : l.name)));
-  $setup.replaceChildren(...[
+  $form.replaceChildren(...[
     S.phase === 'ended' ? null : h('p', { class: 'coach-hint coach-wide' }, 'Listens to your meeting and keeps a few cards up to date: what to ask, terms explained, what to be careful about.'),
     field({ label: 'Context pack', hint: 'Make one in the chat: “I’m meeting a client tomorrow… make a context pack”.', control: h('div', { class: 'coach-pack-row' }, sel, refresh) }),
     field({ label: 'Cards', hint: S.layout.cards.map((c) => c.title).join(' · '), control: h('div', { class: 'coach-pack-row' }, cards, button({ label: 'Edit', icon: 'pencil', attrs: { 'data-act': 'setup-edit-cards' }, onClick: () => show('editor') })) }),
     field({ label: 'Meeting', optional: true, control: title }),
     field({ label: 'Listen to', control: segmented({ label: 'Listen to', name: 'source', value: S.source, options: [{ value: 'mic', label: 'Microphone' }, { value: 'both', label: 'Mic + call sound' }], onChange: (v) => ((S.source = v), keep()) }), hint: 'Mic + call sound: for an online call, your microphone is “Me” and the computer’s sound is “Them”.' }),
     field({ label: 'Update every', control: segmented({ label: 'Update every', name: 'interval', value: S.interval, options: INTERVALS.map((s) => ({ value: s, label: `${s / 60} min` })), onChange: (v) => ((S.interval = v), keep()) }) }),
-    $engine,
     $share,
     disclosure({ summary: 'Privacy and voice' },
       field({ label: 'Names to hide', optional: true, hint: HIDE_HINT, control: who }),
       toggle({ label: 'Read the newest suggestion aloud (headphones)', checked: S.speak, name: 'speak', onChange: (v) => ((S.speak = v), keep()) })),
-    h('div', { class: 'coach-start coach-wide' }, button({ label: S.phase === 'ended' ? 'Start another session' : 'Start the coach', variant: 'primary', icon: 'mic', attrs: { 'data-act': 'start' }, onClick: start })),
   ].filter(Boolean));
   if (at) ($setup.querySelector(`[name="${at}"]`) ?? $setup.querySelector(`[data-act="${at}"]`))?.focus();
 }
@@ -692,7 +714,6 @@ function paintAll() {
 shape(S.orientation, false);
 paintAll();
 connect();
-loadPacks();
-loadChoices();
+void Promise.all([loadPacks(), loadChoices()]).then(() => ((ready = true), paintSetup()));
 setInterval(() => ($deck.tick(), S.view === 'detail' && $detail.tick()), 10_000);
 if (desk?.coachOnTop) desk.coachOnTop(S.onTop);

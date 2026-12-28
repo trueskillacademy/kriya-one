@@ -78,12 +78,11 @@ body.coach-page { margin: 0; min-height: 100dvh; background: var(--ts-bg); color
 .coach-md :is(td, th) { padding: 4px 10px; border: 1px solid var(--ts-border); text-align: start; }
 
 /* The form before a session. */
-.coach-form { display: grid; gap: 14px; }
+.coach-form, .coach-form-fields { display: grid; gap: 14px; }
 .coach-form .k-input { width: 100%; }
 .coach-pack-row { display: flex; gap: 6px; align-items: center; }
 .coach-pack-row select { flex: 1; min-width: 0; }
-.coach-start { position: sticky; bottom: 0; padding-block: 8px; background: var(--ts-bg); }
-.coach-start .k-btn { width: 100%; min-height: 44px; font-size: 16px; }
+.coach-start { display: grid; gap: 8px; }
 
 /* The card editor. */
 .coach-editor .k-input { width: 100%; }

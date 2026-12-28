@@ -263,6 +263,7 @@ export function view(s, l) {
   const ear = earView({ ...l, working: isWorking(s) });
   if (l.step === 'loading') return { ...ear, work: { icon: 'spin', title: l.why || 'One moment…', acts: [] } };
   if (l.step === 'failed') return { ...ear, work: { icon: 'triangle-alert', title: 'Companion can’t start', sub: l.why, alert: true, acts: [['reload', 'Try again', 'go']] } };
+  if (l.step === 'start' && !l.start) return { ...ear, work: { acts: [] } }; // Companion's own window: <kriya-start>
   if (l.step === 'start') {
     const st = l.start;
     const soon = st.mode === 'soon';

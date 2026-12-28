@@ -5,10 +5,11 @@
 //   <kriya-start app-name="Live Captions" seconds="3"></kriya-start>
 //   el.source = {
 //     engines(): Promise<{ engines: [{ id, label, ready, why?, models: [{ id, label }], efforts: [] }], last: { engine, model, effort, auto } | null }>,
-//     save(choice): Promise<void>,      // kept for the next opening; choice = { engine, model, effort, auto }
+//     save(choice, { starting }): Promise<void>, // kept for the next opening; choice = { engine, model, effort, auto }; starting: start(choice) follows
 //     start(choice): Promise<void>,     // connected when it resolves; an Error's message is shown
 //   }
-// Attributes: app-name, seconds (3), start-label ("Start"), soon-line ("Starting in": what happens by itself; the number follows). Events: kriya-started { choice }, kriya-cancelled (the countdown
+// Attributes: app-name, seconds (3), start-label ("Start"), soon-line ("Starting in": what happens by itself; the number
+// follows), wait (no countdown: the source may set it while engines() runs). Events: kriya-started { choice }, kriya-cancelled (the countdown
 // was ended), kriya-changed { choice } (something else was picked). Methods: open({ wait }) shows it again (wait: without a
 // countdown), hold() ends the countdown, pick(engine) chooses an engine. Property: choice.
 // last.auto: true counts down; false waits; missing: chosen already, never started from here, so it waits.
@@ -141,6 +142,8 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
   #open = null; // the list that is open: { name, at }
   #turn = 0; // grows with every open(): an answer to an older one is dropped
   #changedAt = 0;
+  #early = false; // a key or a click came while the engines were looked up
+  #was = false; // it was shown before, and taken out of the page
   #said = '';
   #ui = null;
   #stopper = (e) => this.#touched(e);
@@ -160,11 +163,13 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
 
   connectedCallback() {
     this.#build();
-    if (this.#src && (this.#step === 'idle' || this.#step === 'loading')) void this.open();
+    // Moved in the page: it never starts by itself again.
+    if (this.#src && (this.#step === 'idle' || this.#step === 'loading')) void this.open({ wait: this.#was });
   }
   disconnectedCallback() {
     this.#endCount();
     this.#turn++;
+    this.#was ||= this.#step === 'ready';
     if (this.#step !== 'done') this.#step = 'idle';
   }
 
@@ -175,6 +180,8 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const turn = ++this.#turn;
     const want = why ? this.choice : null; // a start that failed: the choice stays
     this.#step = 'loading';
+    this.#early = false;
+    if (!wait) for (const n of ['pointerdown', 'keydown']) window.addEventListener(n, this.#stopper, true);
     this.#why = '';
     this.#open = null;
     this.hidden = false;
@@ -184,6 +191,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
       d = await this.#src.engines();
     } catch (e) {
       if (turn !== this.#turn) return;
+      this.#endCount();
       this.#step = 'failed';
       this.#why = e?.message || 'Kriya didn’t answer.';
       return this.#paint();
@@ -192,7 +200,8 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     this.#data = { engines: Array.isArray(d?.engines) ? d.engines : [], last: d?.last ?? null };
     this.#at = beginWith(want ? { engines: this.#data.engines, last: { ...want, auto: undefined } } : this.#data);
     if (want && this.#at.mode !== 'none') Object.assign(this.#at, { mode: 'hold', auto: want.auto, why });
-    if (wait && this.#at.mode === 'soon') this.#at.mode = 'hold';
+    this.#endCount();
+    if ((wait || this.#early || this.hasAttribute('wait')) && this.#at.mode === 'soon') this.#at.mode = 'hold';
     this.#step = 'ready';
     if (this.#at.mode === 'soon') this.#startCount();
     this.#paint();
@@ -257,6 +266,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
   }
   /** Any key or click ends it, but for the one that presses Start now. */
   #touched(e) {
+    if (this.#step === 'loading') return void (this.#early = true); // already at work here: it doesn't start counting
     const on = e.composedPath().find((x) => x?.dataset?.do && x.getRootNode() === this.#ui?.root)?.dataset.do;
     const press = e.type === 'pointerdown' ? e.button === 0 : e.key === 'Enter' || e.key === ' ';
     if (!on || !press) return this.hold();
@@ -287,7 +297,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     this.#step = 'starting';
     this.#open = null;
     this.#paint();
-    await Promise.resolve(this.#src.save(choice)).catch((e) => console.warn('kriya-start: the choice was not saved:', e?.message));
+    await Promise.resolve(this.#src.save(choice, { starting: true })).catch((e) => console.warn('kriya-start: the choice was not saved:', e?.message));
     try {
       if (turn !== this.#turn) return;
       await this.#src.start(choice);
@@ -333,7 +343,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     this.hold();
     this.#at.auto = on;
     const l = this.#data?.last;
-    if (l && l.auto !== undefined && this.#ready(l.engine)) Promise.resolve(this.#src.save({ engine: l.engine, model: l.model, effort: l.effort, auto: on })).catch((e) => console.warn('kriya-start: not saved:', e?.message));
+    if (l && l.auto !== undefined && this.#ready(l.engine)) Promise.resolve(this.#src.save({ engine: l.engine, model: l.model, effort: l.effort, auto: on }, { starting: false })).catch((e) => console.warn('kriya-start: not saved:', e?.message));
     this.#paint();
   }
 

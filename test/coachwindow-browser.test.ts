@@ -31,14 +31,21 @@ const ENGINES = {
   engines: [
     { harness: 'claude', label: 'Claude Code', ready: true, models: [{ id: 'opus', label: 'Opus' }, { id: 'haiku', label: 'Haiku' }], efforts: ['low', 'medium', 'high'] },
     { harness: 'codex', label: 'Codex', ready: true, models: [{ id: 'gx', label: 'GX' }], efforts: [], files: false, filesWhy: 'Files and folders can’t be used with Codex.' },
+    { harness: 'agy', label: 'Antigravity', ready: false, why: 'Not for meetings: update it first.', models: [], efforts: [] },
     { harness: 'local', label: 'Local model', ready: false, why: 'none set up', models: [], efforts: [] },
   ],
-  note: 'Antigravity can’t run meetings yet: some of its own tools can’t be switched off.',
 };
 const now = (minAgo = 0) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const OK = (id: string, texts: (string | { text: string; note?: string })[], more: object = {}) => ({ id, state: 'ok', items: texts.map((t) => (typeof t === 'string' ? { text: t } : t)), updatedAt: now(), ...more });
 
 type Fake = { refuse?: boolean; slow?: boolean; sent: any[]; calls: { method: string; path: string; body: any }[]; layouts: any[]; prefs: any; say(m: object): void; cards(...c: object[]): void; last(type: string): any };
+
+/** The start screen takes no click on a button that has only just appeared (web/shared/kriya-start.js). */
+async function pressStart(p: any) {
+  await p.waitForSelector('[data-act=start]');
+  await p.waitForTimeout(450);
+  await p.click('[data-act=start]');
+}
 
 describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
   const ROOT = tmpDir('kriya-coachcards-');
@@ -162,14 +169,19 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     o.prepare?.(f);
     await p.goto(`${BASE}/coach`);
     await p.waitForSelector('[data-coach-conn=on]', { state: 'attached' }); // a phone shows it only when there is none
-    await p.waitForSelector('[data-coach-engine]:not([hidden])');
+    await p.waitForSelector('[data-act=start]');
     return { ctx, p, f, errors };
   }
   async function start(p: Page, f: Fake) {
-    await p.click('[data-act=start]');
+    await pressStart(p);
     await p.waitForSelector('[data-coach-card]');
     for (let i = 0; i < 100 && !f.last('session.start'); i++) await p.waitForTimeout(50);
     await p.waitForSelector('.coach-state:has-text("Listening")');
+  }
+  /** Picks in the start screen's own list (<kriya-start>). */
+  async function pick(p: Page, name: string, label: string) {
+    await p.click(`#b-${name}`);
+    await p.click(`#list [role=option]:has(span:text-is("${label}"))`);
   }
   const text = async (p: Page, sel: string) => ((await p.textContent(sel)) ?? '').replace(/\s+/g, ' ').trim();
   const card = (id: string) => `[data-coach-card="${id}"]`;
@@ -351,27 +363,28 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await p.click('[data-act=delete-layout]');
     await p.click('dialog button:has-text("Delete")');
     await p.waitForFunction(() => (document.querySelector('[name=coach-layout]') as HTMLSelectElement).value === 'default');
-    assert.deepEqual(f.calls.map((c) => [c.method, c.path]), [['DELETE', '/api/coach/layouts/l1']]);
+    // Start itself keeps the AI that was chosen (prefs); of the cards nothing was saved.
+    assert.deepEqual(f.calls.map((c) => [c.method, c.path]), [['PUT', '/api/coach/prefs'], ['DELETE', '/api/coach/layouts/l1']]);
     assert.deepEqual(errors, []);
     await ctx.close();
   });
 
   test('the model for meetings: chosen, sent, and back to Same as Kriya when it stops, with everything kept on screen', { timeout: 60_000 }, async () => {
     const { ctx, p, f, errors } = await open();
-    assert.deepEqual(await p.$$eval('[name=coach-engine] option', (o: any) => o.map((x: any) => [x.textContent, x.disabled])), [['Same as Kriya (Claude Code, Opus, high)', false], ['Claude Code', false], ['Codex', false], ['Local model: none set up', true]]);
-    assert.match(await text(p, '[data-coach-engine-left]'), /^Antigravity can’t run meetings yet/);
-    assert.equal(await p.isVisible('[name=coach-model]'), false);
-    await p.selectOption('[name=coach-engine]', 'codex');
+    await p.click('#b-engine');
+    assert.deepEqual(await p.$$eval('#list [role=option]', (o: any) => o.map((x: any) => [x.textContent, x.getAttribute('aria-disabled') === 'true'])), [['Same as Kriya (Claude Code, Opus, high)', false], ['Claude Code', false], ['Codex', false], ['Antigravity Not for meetings: update it first.', true], ['Local model none set up', true]]);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.isVisible('#b-model'), false);
+    await pick(p, 'engine', 'Codex');
     assert.equal(await p.isVisible('.coach-engine-note'), false, 'no card looks in a file: nothing to say');
     await p.click('[data-act=setup-edit-cards]');
     assert.match(await text(p, '[data-coach-files-why]'), /can’t be used with Codex/);
     await p.click('[data-act=editor-back]');
-    await p.selectOption('[name=coach-engine]', 'claude');
-    await p.selectOption('[name=coach-model]', 'haiku');
-    await p.selectOption('[name=coach-effort]', 'low');
-    await p.waitForFunction(() => true);
-    assert.deepEqual(f.calls.at(-1)!.body, { engine: { harness: 'claude', model: 'haiku', effort: 'low' } });
+    await pick(p, 'engine', 'Claude Code');
+    await pick(p, 'model', 'Haiku');
+    await pick(p, 'effort', 'Low');
     await start(p, f);
+    assert.deepEqual(f.calls.at(-1)!.body, { engine: { harness: 'claude', model: 'haiku', effort: 'low' }, auto: true });
     const first = f.last('session.start');
     assert.deepEqual(first.engine, { harness: 'claude', model: 'haiku', effort: 'low' });
     f.cards(OK('c1', ['Kept'], { detail: 'Long read' }));
@@ -392,11 +405,58 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await ctx.close();
   });
 
+  const LINE = '[data-coach-engine] #s-line';
+  test('it starts by itself only when that was chosen, may use the microphone, and nobody touches anything', { timeout: 90_000 }, async () => {
+    const chosen = { engine: { harness: 'claude', model: 'haiku', effort: 'low' }, auto: true };
+    // A first time, "no", and never started from this screen: chosen already, and it waits.
+    for (const prefs of [{ engine: chosen.engine }, { ...chosen, auto: false }]) {
+      const { ctx, p, f } = await open({ prepare: (x) => Object.assign(x.prefs, prefs) });
+      assert.equal(await text(p, LINE), 'Ready when you are.');
+      await p.waitForTimeout(3300);
+      assert.equal(f.last('session.start'), undefined);
+      await ctx.close();
+    }
+    const { ctx, p, f, errors } = await open({ prepare: (x) => Object.assign(x.prefs, chosen) });
+    const box = (await p.locator(LINE).boundingBox())!;
+    assert.match(await text(p, LINE), /^The microphone turns on and the meeting starts in \d$/);
+    assert.ok(box.y + box.height < PORTRAIT.height, 'in sight without scrolling');
+    // A key stops it, for good.
+    await p.keyboard.press('Shift');
+    assert.equal(await text(p, LINE), 'Ready when you are.');
+    await p.waitForTimeout(3300);
+    assert.equal(f.last('session.start'), undefined);
+    // “No” is kept at once.
+    await p.uncheck('#c-auto');
+    for (let i = 0; i < 40 && !f.calls.length; i++) await p.waitForTimeout(50);
+    assert.deepEqual(f.calls.at(-1)!.body, { auto: false });
+    Object.assign(f.prefs, chosen);
+    await p.reload();
+    await p.waitForSelector('.coach-state:has-text("Listening")', { timeout: 15_000 });
+    assert.deepEqual(f.last('session.start').engine, chosen.engine);
+    // Right after a meeting it waits: in the same window, and in one opened anew.
+    await p.click('[data-act=stop]');
+    await p.waitForSelector('[data-coach-note]:visible');
+    await p.waitForSelector('[data-act=start]:visible');
+    assert.equal(await text(p, LINE), 'Ready when you are.');
+    await p.reload();
+    await p.waitForSelector('[data-act=start]:visible');
+    assert.equal(await text(p, LINE), 'Ready when you are.');
+    // The browser would have to ask for the microphone first: no countdown.
+    await p.evaluate(() => localStorage.removeItem('kriya.coach.met'));
+    // (This browser is started with the microphone always allowed, so its answer is changed here.)
+    await p.addInitScript(() => void (navigator.permissions.query = async () => ({ state: 'prompt' }) as any));
+    await p.reload();
+    await p.waitForSelector('[data-act=start]:visible');
+    assert.equal(await text(p, LINE), 'Ready when you are.');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
   test('the chosen engine refuses to start: nothing is lost or sent into nowhere, Stop ends at once', { timeout: 60_000 }, async () => {
     const { ctx, p, f, errors } = await open();
     f.refuse = true;
-    await p.selectOption('[name=coach-engine]', 'codex');
-    await p.click('[data-act=start]');
+    await pick(p, 'engine', 'Codex');
+    await pressStart(p);
     await p.click('[role=alert] [data-act=engine-same]');
     await p.waitForSelector('.coach-state:has-text("Listening")');
     assert.deepEqual(f.sent.map((m) => [m.type, m.engine === null]), [['session.start', false], ['session.start', true]]);
@@ -409,7 +469,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await p.click('[data-act=stop]');
     await p.waitForSelector('[data-coach-note]:visible');
     f.refuse = true;
-    await p.click('[data-act=start]');
+    await pressStart(p);
     await p.waitForSelector('[role=alert] [data-act=engine-same]');
     await p.click('[data-act=stop]');
     await p.waitForSelector('.coach-state:has-text("Session ended")');
@@ -420,7 +480,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
   test('cards edited right after Start, while Kriya still starts the session: sent once it is ready', { timeout: 60_000 }, async () => {
     const { ctx, p, f, errors } = await open();
     f.slow = true;
-    await p.click('[data-act=start]');
+    await pressStart(p);
     await p.click('[data-act=edit-cards]');
     await p.fill('[name=title]', 'Prices');
     await p.click('[data-act=use-once]');
@@ -437,7 +497,7 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
     await p.click('[data-act=stop]');
     await p.waitForSelector('[data-coach-note]:visible');
     f.slow = true;
-    await p.click('[data-act=start]');
+    await pressStart(p);
     for (let i = 0; i < 40 && f.sent.filter((m) => m.type === 'session.start').length < 2; i++) await p.waitForTimeout(50);
     f.say({ type: 'error', message: 'The coach could not start: no engine.' });
     f.say({ type: 'error', message: 'no such session: send session.start first' });
@@ -474,9 +534,10 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
   test('the keyboard alone: start, open a card, come back, edit, save; every control shows its focus', { timeout: 90_000 }, async () => {
     const { ctx, p, f, errors } = await open();
     const at = () => p.evaluate(() => {
-      const a = document.activeElement as HTMLElement;
+      let a = document.activeElement as HTMLElement;
+      if (a.shadowRoot?.activeElement) a = a.shadowRoot.activeElement as HTMLElement; // the start screen
       const seen = (e: Element | null) => { const s = e && getComputedStyle(e); return !!s && ((s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== 'none'); };
-      return { key: a.dataset.act || a.getAttribute('name') || a.dataset.coachTab || a.dataset.value || a.tagName, seen: seen(a) || seen(a.closest('.coach-card')) || seen(a.closest('.k-seg')) };
+      return { key: { 'b-engine': 'coach-engine', 'c-auto': 'c-auto' }[a.id] || a.dataset.act || a.getAttribute('name') || a.dataset.coachTab || a.dataset.value || a.tagName, seen: seen(a) || seen(a.closest('.coach-card')) || seen(a.closest('.k-seg')) };
     });
     const walk = async (stop: string, max = 60) => {
       const keys: string[] = [];
@@ -490,8 +551,10 @@ describe('MEET-CARDS1 the Meeting Coach window’s cards', { skip }, () => {
       }
       throw new Error(`never reached ${stop}: ${keys.join(' ')}`);
     };
-    const form = await walk('start');
-    for (const k of ['portrait', 'edit-cards', 'pack', 'refresh-packs', 'layout', 'setup-edit-cards', 'title', 'mic', '120', 'coach-engine']) assert.ok(form.includes(k), `${k} in ${form.join(' ')}`);
+    const form = await walk('120');
+    for (const k of ['portrait', 'edit-cards', 'coach-engine', 'pack', 'refresh-packs', 'layout', 'setup-edit-cards', 'title', 'mic', '120']) assert.ok(form.includes(k), `${k} in ${form.join(' ')}`);
+    await p.evaluate(() => (document.activeElement as HTMLElement).blur());
+    assert.ok((await walk('start')).includes('c-auto'));
     await p.keyboard.press('Enter');
     await p.waitForSelector('.coach-state:has-text("Listening")');
     f.cards(OK('c1', ['One']));

@@ -42,7 +42,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     return p;
   }
   const mic = (p: Page) => p.evaluate(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState ?? 'off');
-  const say = (p: Page, id: string, re: RegExp) => p.waitForFunction(([i, s]) => new RegExp(s!).test(document.getElementById(i!)!.textContent!), [id, re.source] as const, { timeout: 8000 });
+  const say = (p: Page, id: string, re: RegExp) => p.waitForFunction(([i, s]) => new RegExp(s!).test((document.getElementById(i!) ?? document.getElementById('start')!.shadowRoot!.getElementById(i!))!.textContent!), [id, re.source] as const, { timeout: 8000 });
 
   // Asked from here: waitForFunction takes a promise as a yes, so an async check in the page would not wait at all.
   const until = async (f: () => Promise<boolean>, what: string, ms = 20_000) => {
@@ -70,7 +70,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await p.context().close();
   });
 
-  test('touching the choice or “Don’t start yet” ends the countdown; a gone model and a first time wait', async () => {
+  test('touching the choice or “Change” ends the countdown; a gone model and a first time wait', async () => {
     const p = await open('notready');
     await say(p, 's-line', /Starting/);
     await p.click('#b-model');

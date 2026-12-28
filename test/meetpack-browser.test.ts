@@ -22,6 +22,13 @@ const shot = async (p: Page, name: string) => {
   if (SHOTS) await p.screenshot({ path: path.join(SHOTS, name), fullPage: true });
 };
 
+/** The start screen takes no click on a button that has only just appeared (web/shared/kriya-start.js). */
+async function pressStart(p: any) {
+  await p.waitForSelector('[data-act=start]');
+  await p.waitForTimeout(450);
+  await p.click('[data-act=start]');
+}
+
 describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
   const ROOT = tmpDir('kriya-meetpack-ui-');
   const HOME = path.join(ROOT, 'agent');
@@ -133,7 +140,7 @@ describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
     assert.deepEqual(options, ['No context pack', 'Acme renewal']);
     await p.selectOption('[data-coach-pack]', { label: 'Acme renewal' });
     await shot(p, 'MEETPACK1-coach-setup-light.png');
-    await p.click('[data-act=start]');
+    await pressStart(p);
     // session.start with the pack, Kriya's default engine (none named): the server starts the coach worker.
     await p.waitForFunction(() => document.querySelector('[data-coach-live]') && !document.querySelector('[data-coach-live]')!.hasAttribute('hidden'));
     for (let i = 0; i < 100 && !wsSent.some((m) => m.type === 'session.start'); i++) await p.waitForTimeout(100);
@@ -178,7 +185,7 @@ describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
     await signIn(p);
     await p.goto(`${BASE}/coach`);
     await p.waitForSelector('[data-coach-conn=on]');
-    await p.click('[data-act=start]');
+    await pressStart(p);
     for (let i = 0; i < 100 && !sent.some((m) => m.type === 'session.start'); i++) await p.waitForTimeout(100);
     const file = path.join(HOME, '.one', 'coach', 'sessions', `${sent.find((m) => m.type === 'session.start').sessionId}.json`);
     for (let i = 0; i < 100 && !fs.existsSync(file); i++) await p.waitForTimeout(100);
@@ -231,7 +238,7 @@ describe('NAT-MEETPACK1 the Meeting Coach window', { skip }, () => {
       await p.click('summary:has-text("Privacy and voice")');
       await p.fill('input[placeholder^="e.g. Asha"]', 'Ravi, Acme');
       await p.fill('input[placeholder^="e.g. Acme renewal"]', 'Acme renewal call');
-      await p.click('[data-act=start]');
+      await pressStart(p);
       await p.waitForSelector('[data-coach-nudge][data-kind=technique]', { timeout: 10_000 }).catch(async (e) => {
         throw new Error(`${e.message}\nsent: ${JSON.stringify(sent)}\npage: ${await p.textContent('#coach')}`);
       });
