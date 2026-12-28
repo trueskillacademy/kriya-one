@@ -107,6 +107,9 @@ app.on('second-instance', (_ev, _argv, _cwd, data) => {
 // replaced meanwhile, the new version.
 app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || showMain()));
 
+// macOS: Cmd+Tab says only this, not 'activate'.
+app.on('did-become-active', () => universe?.activated());
+
 // ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
 const replaceWatch = lib.replaceWatcher({ root: app.isPackaged || process.env.KRIYA_DESKTOP_WATCH_INSTALL === '1' ? lib.installRoot({ appRoot: paths.appRoot }) : '' });
 let relaunching = false;
@@ -571,6 +574,7 @@ async function restartBackend({ why = '' } = {}) {
 }
 
 async function quitCompletely({ stopBackend = true, confirm = true } = {}) {
+  universe?.ending(); // its question alone must not bring the window back
   if (confirm && process.env.KRIYA_DESKTOP_NO_CONFIRM !== '1') {
     const { response } = await dialog.showMessageBox(mainWindow?.isVisible() ? mainWindow : undefined, {
       type: 'question',
@@ -661,9 +665,11 @@ function windowOptions() {
   };
 }
 
+const workAreas = () => screen.getAllDisplays().map((x) => x.workArea);
+
 function createWindow() {
   const saved = lib.loadWindowState(stateFile);
-  const visible = saved.x === undefined || screen.getAllDisplays().some(({ workArea: a }) => saved.x < a.x + a.width - 80 && saved.x + saved.width > a.x + 80 && saved.y >= a.y - 20 && saved.y < a.y + a.height - 80);
+  const visible = saved.x === undefined || lib.reachable(saved, workAreas());
   const dark = nativeTheme.shouldUseDarkColors;
   mainWindow = new BrowserWindow({
     ...windowOptions(),
@@ -846,7 +852,7 @@ app.whenReady().then(() => {
   );
   universe = installUniverse(
     { WebContentsView, globalShortcut, ipcMain, powerMonitor, shell },
-    { windowOptions, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), target: () => activeTarget, allowed: fromActivePanel, menuChanged: updateTrayMenu, log: slog },
+    { windowOptions, main: () => mainWindow, showMain: () => showMain(), closeCompanion: () => companion?.mainShown(), workArea: (b) => (lib.reachable(b, workAreas()) ? null : screen.getDisplayMatching(b).workArea), others: () => BrowserWindow.getAllWindows().some((w) => w !== mainWindow && w.isVisible()), target: () => activeTarget, allowed: fromActivePanel, menuChanged: updateTrayMenu, log: slog },
   );
   createTray();
   createWindow();

@@ -12,6 +12,9 @@
   yet stay as they are.
 - **In a browser** the words and files in the message box, and the open apps, are there again after a switch.
 - The tick **OS view (Experimental)** in Settings → Devices → Machines and the question at the end of setup are gone.
+- On a Mac: the OS view goes full screen only while Kriya is in front, never while you work in another app. **⌘W** closes the app
+  window in front, not Kriya. Meeting Coach shows over the full screen; its window can't be full screen itself there. After the red
+  button, ⌘Tab brings the window back.
 
 ### Apps
 

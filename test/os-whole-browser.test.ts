@@ -136,6 +136,34 @@ describe('The OS view, all parts together', () => {
   }
 
   // The apps wrote a change 1.2 s after it: a page closed sooner after Undo left the changed file, and the change was back.
+  test('in the desktop app, Cmd+W closes the app in front, as its Close button does; with none open, or a question on the screen, nothing', async () => {
+    const ctx = await browser.newContext({ viewport: WIDE });
+    await ctx.addInitScript(() => {
+      const w = window as any;
+      if (w.top === w) w.kriyaUniverse = { onEvent: (f: any) => (w.heard ??= []).push(f), call: async (n: string) => (n === 'info' ? { platform: 'darwin', hold: null, away: null } : undefined) };
+    });
+    const p = await ctx.newPage();
+    await p.goto(`${d.base}/universe`);
+    await p.waitForFunction(() => (window as any).heard && document.querySelector('#dock [data-id="sheet"]'));
+    const open = (id: string) => p.click(`#dock [data-id="${id}"]`);
+    const gone = (id: string) => p.locator(`#win-${id}`).waitFor({ state: 'hidden' });
+    const key = () => p.evaluate(() => (window as any).heard.forEach((f: any) => f({ type: 'close-app' })));
+    await open('files');
+    await open('sheet');
+    await p.locator('#win-sheet').waitFor();
+    await p.evaluate(() => (document.querySelector('#leaving') as HTMLDialogElement).showModal());
+    await key();
+    await p.evaluate(() => (document.querySelector('#leaving') as HTMLDialogElement).close());
+    assert.equal(await p.locator('#win-sheet').isVisible(), true, 'a question is open');
+    await key();
+    await gone('sheet');
+    await p.locator('#win-files').waitFor();
+    await key();
+    await gone('files');
+    await key();
+    assert.equal(await p.locator('#kriya').isVisible(), true);
+    await ctx.close();
+  });
   test('what is done is in the file: a change by Kriya, Undo, First copy and My version, with the page closed at once', { timeout: 90_000 }, async () => {
     const cases = [
       { file: 'sales.csv', app: 'sheet', commands: [{ op: 'set', at: 'A4', value: 'East' }], look: 'A1:C5', has: /East/ },

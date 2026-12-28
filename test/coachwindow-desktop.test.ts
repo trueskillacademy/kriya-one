@@ -14,15 +14,15 @@ const cw = await import(pathToFileURL(path.join(REPO, 'desktop', 'coachwin.mjs')
 const lib = await import(pathToFileURL(path.join(REPO, 'desktop', 'lib.mjs')).href);
 const inside = (b: any, a: any) => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height;
 
-function setup(area = { x: 0, y: 0, width: 1920, height: 1040 }, saved: any = null) {
+function setup(area = { x: 0, y: 0, width: 1920, height: 1040 }, saved: any = null, platform = 'linux') {
   const s = { area, saved, made: [] as any[] };
   const make = (b: any) => {
-    const w: any = { bounds: { x: b.x, y: b.y, width: b.width, height: b.height }, min: [b.minWidth, b.minHeight], onTop: null, big: false, on_: {} as Record<string, () => void>, gone: false };
+    const w: any = { bounds: { x: b.x, y: b.y, width: b.width, height: b.height }, min: [b.minWidth, b.minHeight], onTop: null, big: false, on_: {} as Record<string, () => void>, gone: false, own: b.fullscreenable, spaces: null };
     Object.assign(w, {
       webContents: { getURL: () => 'http://127.0.0.1:8810/coach' },
       isDestroyed: () => w.gone, isMinimized: () => false, restore() {}, show() {}, focus() {},
       isMaximized: () => w.big, unmaximize: () => (w.big = false), isFullScreen: () => false, setFullScreen() {},
-      setContentProtection() {},
+      setContentProtection() {}, setVisibleOnAllWorkspaces: (...a: unknown[]) => (w.spaces = a),
       setAlwaysOnTop: (on: boolean) => (w.onTop = on),
       setMinimumSize: (...m: number[]) => (w.min = m),
       getNormalBounds: () => w.bounds,
@@ -34,7 +34,7 @@ function setup(area = { x: 0, y: 0, width: 1920, height: 1040 }, saved: any = nu
     s.made.push(w);
     return w;
   };
-  const wins = cw.createCoachWindows({ make, workArea: () => s.area, load: () => s.saved, save: (x: any) => (s.saved = structuredClone(x)) });
+  const wins = cw.createCoachWindows({ make, workArea: () => s.area, load: () => s.saved, save: (x: any) => (s.saved = structuredClone(x)), platform });
   return { s, wins, open: () => wins.open({ mode: 'local', base: 'http://127.0.0.1:8810/' }) };
 }
 
@@ -46,6 +46,13 @@ describe('MEET-CARDS1 the coach window’s shapes', () => {
       assert.ok(b.width >= b.height * 2, JSON.stringify(b));
     }
     assert.deepEqual(cw.coachBounds({ x: 0, y: 0, width: 1440, height: 900 }), cw.coachBounds({ x: 0, y: 0, width: 1440, height: 900 }, 'portrait'));
+  });
+
+  test('macOS: it may lie over Kriya in full screen; elsewhere it is as it was', () => {
+    const mac = setup(undefined, null, 'darwin').open();
+    assert.deepEqual([mac.own, mac.spaces], [false, [true, { visibleOnFullScreen: true, skipTransformProcessType: true }]]);
+    const linux = setup().open();
+    assert.deepEqual([linux.own, linux.spaces], [undefined, null]);
   });
 
   test('switching resizes the window, keeps the pin, lets the strip be low, and goes back to where each was left', () => {

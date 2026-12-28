@@ -5,7 +5,11 @@
 //   - full screen goes with the view: the OS view has it, Classic has the size and place it had. The other view is put in
 //     place first and the window changes after that, so what was there before never shows again. On a Mac going in and out
 //     of full screen takes about a second, and a full-screen window has a Space of its own: a switch in that time waits for
-//     its end, and the window leaves full screen before it hides. Somebody who leaves full screen by hand is left alone;
+//     its end, and the window leaves full screen before it hides. Somebody who leaves full screen by hand is left alone.
+//     It only starts while Kriya is in front (on a Mac it would pull the person out of another app), else when Kriya is next
+//     in front; a system that refuses it is asked LIMITS.fullTries times;
+//   - macOS says 'hide' and 'show' also when the window is only covered or its Space is left, and isVisible() stays true then:
+//     that is not away. Both views go on listening there, as Classic always did behind another app;
 //   - one listener in the whole app: the first page is quiet while the OS view covers it, the OS view while it is not seen
 //     (covered, minimised, in the tray, or Companion is open); it lets go of the microphone for a meeting or dictation;
 //   - Ctrl+Alt+K from every other program: press to talk to Kriya, press again to send. A system-wide shortcut says when it
@@ -20,11 +24,12 @@
 // panel, so it is written in one place only. No `electron` import: main.mjs hands its modules in, and
 // test/universe-desktop.test.ts drives it with fakes.
 
+import { restored } from './coachwin.mjs';
 import { LIMITS as MIC, watchLinuxLock } from './companionwin.mjs';
 
 export const TALK = 'Control+Alt+K';
 /** fullMs: how long the system may take to go in or out of full screen; backMs: what it does to a window that comes back. */
-export const LIMITS = { leaveMs: 3500, micMs: MIC.micMs, fullMs: 3000, backMs: 300 };
+export const LIMITS = { leaveMs: 3500, micMs: MIC.micMs, fullMs: 3000, fullTries: 3, backMs: 300 };
 
 /** The OS view's page of the active Kriya (local or remote), or null in the mode picker. */
 export function universeUrl(target) {
@@ -47,7 +52,8 @@ const pathOf = (url) => {
 /**
  * The controller. d: { main() → the window or null, make() → WebContentsView, platform, shortcuts (globalShortcut),
  * power (powerMonitor), watchLock(cb) → stop (Linux), closeCompanion(), onCover(on): the first page is covered, or not;
- * onAppHeld(page, why): 'first' | 'os', and why no app in it may listen now, or null; changed(): for the menu, later(f, ms), log }.
+ * workArea(bounds) → of the screen those are on when they can't be reached any more, else null; showMain(); others() → another
+ * window of Kriya is on the screen; onAppHeld(page, why): 'first' | 'os', and why no app in it may listen now, or null; changed(): for the menu, later(f, ms), log }.
  */
 export function createUniverse(d) {
   const log = d.log ?? (() => {});
@@ -62,6 +68,11 @@ export function createUniverse(d) {
   let full = false; // full screen, as it should be
   let moving = 0; // the system is on its way in or out of it
   let goneBack = false; // the window was away: what the system does to it now is nobody's wish
+  let byHand = false; // the person left full screen: the OS view stays in a window until the view is switched
+  let waiting = false; // the change waits until Kriya is in front
+  let tries = 0;
+  let out = false; // the window is not on the screen: in the tray, minimised, hidden
+  let closed = false; // by its own button, so it is in the tray
   let small = null; // { bounds, maximized }: the window as Classic had it
   let leaveFor = null; // 'hide' | 'minimize', once full screen has been left
   let stopLock = null;
@@ -158,16 +169,30 @@ export function createUniverse(d) {
   function setFull(on) {
     if (on && !small) small = look();
     full = on;
+    tries = 0;
     applyFull();
   }
-  function applyFull() {
-    if (moving || !onScreen()) return; // the end of the change, or the window's coming back, brings it here again
+  function turn(on) {
+    const mine = (moving = Date.now() + Math.random());
+    later(() => moving === mine && ((moving = 0), leaveFor ? go() : applyFull()), LIMITS.fullMs); // a system that never says it is done
+    win.setFullScreen(on);
+  }
+  /** asked: the person has just called Kriya to the front, though the system may not have said so yet. */
+  function applyFull(asked = false) {
+    if (!there() || moving || leaveFor || !onScreen()) return; // the end of the change, or the window's coming back, brings it here again
     if (win.isFullScreen() !== full) {
-      const mine = (moving = Date.now() + Math.random());
-      later(() => moving === mine && ((moving = 0), applyFull()), LIMITS.fullMs); // a system that never says it is done
-      win.setFullScreen(full);
-    } else if (!full && !up && small) {
-      const { bounds, maximized } = small;
+      if (!asked && !win.isFocused()) return void (waiting = true);
+      waiting = false;
+      if (++tries <= LIMITS.fullTries) return turn(full);
+      log(`universe: the system refused full screen ${full ? 'on' : 'off'}`);
+      full = win.isFullScreen();
+    }
+    waiting = false;
+    tries = 0;
+    if (!full && !up && small) {
+      const { maximized } = small;
+      const area = d.workArea?.(small.bounds); // that screen is gone
+      const bounds = area ? restored(small.bounds, area) : small.bounds;
       small = null;
       if (maximized) return void (win.isMaximized() || win.maximize());
       const now = win.getBounds();
@@ -179,33 +204,43 @@ export function createUniverse(d) {
     const ours = !!moving;
     moving = 0;
     if (leaveFor) {
-      if (win.isFullScreen()) return win.setFullScreen(false); // it had only just come in
-      const how = leaveFor;
-      leaveFor = null;
-      return win[how]();
+      if (win.isFullScreen()) return turn(false); // it had only just come in
+      return go();
     }
-    if (!ours && !goneBack && onScreen()) full = win.isFullScreen(); // by hand
+    if (!ours && !goneBack && onScreen()) (full = win.isFullScreen()), (byHand = up && !full);
     applyFull();
+  }
+  function go() {
+    const how = leaveFor;
+    leaveFor = null;
+    closed = how === 'hide';
+    win[how]();
   }
   /** Off the screen, by 'hide' or 'minimize'. macOS: a full-screen window's own Space stays behind, black, unless it leaves that first. */
   function leaveScreen(how) {
     if (!there()) return;
-    if (d.platform !== 'darwin' || !(win.isFullScreen() || moving)) return win[how]();
     leaveFor = how;
-    if (win.isFullScreen()) win.setFullScreen(false);
+    if (d.platform !== 'darwin' || !(win.isFullScreen() || moving)) return go();
+    if (!moving) turn(false);
   }
   /** The window is wanted on the screen: whatever was taking it away stops. */
   function stay() {
     leaveFor = null;
+    closed = false;
   }
   function fit() {
     if (!live() || !there()) return;
     const { width, height } = win.contentView.getBounds();
     page.setBounds({ x: 0, y: 0, width, height });
   }
-  const wentAway = () => ((goneBack = true), sync());
+  function wentAway() {
+    if (d.platform !== 'darwin' || !onScreen()) out = goneBack = true; // else only covered
+    sync();
+  }
   function cameBack() {
     sync();
+    if (!out) return;
+    out = closed = false;
     later(() => {
       goneBack = false;
       if (there()) applyFull();
@@ -213,10 +248,11 @@ export function createUniverse(d) {
   }
   /** The page that is seen has the keyboard, also when the window gets it back. */
   const front = () => (up ? live() : there())?.webContents.focus();
-  const onWin = { focus: () => (sync(), front()), blur: sync, show: cameBack, restore: cameBack, hide: wentAway, minimize: wentAway, 'enter-full-screen': fullChanged, 'leave-full-screen': fullChanged, closed: () => (drop(), watchAway(false)) };
+  const onWin = { focus: () => (sync(), front(), waiting && applyFull()), blur: sync, show: cameBack, restore: cameBack, hide: wentAway, minimize: wentAway, 'enter-full-screen': fullChanged, 'leave-full-screen': fullChanged, closed: () => (drop(), watchAway(false)) };
   function attach(w) {
     if (win === w) return;
     win = w;
+    out = !onScreen();
     for (const [e, f] of Object.entries(onWin)) w.on(e, f);
     w.contentView.on('bounds-changed', fit);
     watchAway(true);
@@ -252,7 +288,7 @@ export function createUniverse(d) {
     if (onScreen()) d.closeCompanion?.();
     if (!live()) make(next);
     cover(true);
-    setFull(true);
+    if (!byHand) setFull(true);
     return page;
   }
   function make(next) {
@@ -263,6 +299,12 @@ export function createUniverse(d) {
     page.setVisible(false);
     win.contentView.addChildView(page);
     fit();
+    // Cmd+W closes the app window in front inside the OS view, never all of Kriya. Elsewhere Ctrl+W belongs to the terminal.
+    c.on('before-input-event', (ev, k) => {
+      if (d.platform !== 'darwin' || !k.meta || k.control || k.alt || k.shift || k.key?.toLowerCase() !== 'w') return;
+      ev.preventDefault();
+      if (k.type === 'keyDown' && !k.isAutoRepeat) tell({ type: 'close-app' });
+    });
     c.on('render-process-gone', (_e, x) => page === mine && (log(`universe: the page stopped (${x?.reason})`), drop(), back()));
     c.on('did-fail-load', (_e, code, text, at, mainFrame) => mainFrame && code !== -3 && page === mine && (log(`universe: ${at} did not load: ${text}`), drop(), back()));
     // A link into Classic, before it is followed: this page stays as it is.
@@ -291,6 +333,7 @@ export function createUniverse(d) {
   };
   /** Classic, or whatever else the first page has. */
   function back() {
+    byHand = false;
     cover(false);
     setFull(false);
   }
@@ -362,7 +405,11 @@ export function createUniverse(d) {
     appHeld: (sender) => appHeld(!!live() && sender === page.webContents),
     tell,
     /** The window came to the front by the person's wish. */
-    front: () => (stay(), applyFull(), front()),
+    front: () => (stay(), applyFull(true), front()),
+    /** macOS: Kriya is the app in front again (Cmd+Tab). Its window was closed into the tray and nothing else of it is seen: it comes back. */
+    activated: () => closed && !onScreen() && !d.others?.() && d.showMain?.(),
+    /** Kriya itself is ending: nothing brings the window back. */
+    ending: () => void (closed = false),
     leaveScreen,
     /** The first page shows Kriya starting again: over the OS view, without leaving full screen. The page then opens it again. */
     rest: () => cover(false),
@@ -397,7 +444,7 @@ export function createUniverse(d) {
 
 /**
  * Electron wiring (main.mjs calls it once the app is ready). e: { WebContentsView, globalShortcut, ipcMain, powerMonitor, shell }.
- * o: { windowOptions(), main(), showMain(), closeCompanion(), target() → the active Kriya, allowed(ev) → the IPC came
+ * o: { windowOptions(), main(), showMain(), workArea(bounds), others(), closeCompanion(), target() → the active Kriya, allowed(ev) → the IPC came
  * from its panel, menuChanged(), log }.
  */
 export function installUniverse(e, o) {
@@ -418,6 +465,9 @@ export function installUniverse(e, o) {
     },
     main: o.main,
     closeCompanion: o.closeCompanion,
+    workArea: o.workArea,
+    showMain: o.showMain,
+    others: o.others,
     platform,
     shortcuts: e.globalShortcut,
     power: e.powerMonitor,
@@ -460,7 +510,7 @@ export function installUniverse(e, o) {
     else first('kriya:universe-keep', 'os'), ctl.open(o.target());
   };
   return {
-    off, swap, attach: ctl.attach, hold: ctl.hold, lend: ctl.lend, front: ctl.front, rest: ctl.rest, leaveScreen: ctl.leaveScreen,
+    off, swap, attach: ctl.attach, hold: ctl.hold, lend: ctl.lend, front: ctl.front, activated: ctl.activated, ending: ctl.ending, rest: ctl.rest, leaveScreen: ctl.leaveScreen,
     settings: () => ctl.tell({ type: 'settings' }),
     /** The menu's item: '' while there is none. */
     get item() { return name && `Switch to ${ctl.up ? 'Classic' : name}`; },

@@ -579,6 +579,9 @@ export function loadWindowState(file) {
   }
 }
 
+/** Enough of a window at these bounds is on one of the screens (their work areas) to take hold of it. */
+export const reachable = (b, areas) => areas.some((a) => b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 20 && b.y < a.y + a.height - 80);
+
 export function saveWindowState(file, state) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });

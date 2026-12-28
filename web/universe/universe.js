@@ -1068,6 +1068,7 @@ shell?.onEvent((m) => {
   if (m.type === 'leave') void leave();
   else if (m.type === 'keep') void keep(m.view); // the app's menu switched already
   else if (m.type === 'settings') void openAt('settings');
+  else if (m.type === 'close-app' && !document.querySelector('dialog[open]') && wins.has(front)) void closeWin(front); // Cmd+W: as its Close button
 });
 connect();
 void load();

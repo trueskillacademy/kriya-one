@@ -47,7 +47,7 @@ function rig({ platform = 'linux' } = {}) {
       s.made.push(v);
       return v;
     },
-    main: () => win, platform, power, closeCompanion: () => s.log.push('companion closed'),
+    main: () => win, platform, power, workArea: () => s.area ?? null, others: () => !!s.others, showMain: () => (s.log.push('showMain'), (win.focused = true), win.show(), win.emit('focus'), ctl.front()), closeCompanion: () => s.log.push('companion closed'),
     shortcuts: { register: (k: string, f: () => void) => ((s.keys[k] = f), true), unregister: (k: string) => delete s.keys[k] },
     onAppHeld: (p: string, why: string | null) => ((s.held ??= {})[p] = why), onCover: (on: boolean) => s.log.push(`quiet:${on}`), later: (f: () => void) => s.timers.push(f), watchLock: (f: any) => ((s.lock = f), () => (s.lock = null)),
   });
@@ -133,7 +133,136 @@ describe('The OS view in Kriya’s one window', () => {
     assert.deepEqual([win.visible, ctl.shown, s.log.some((x: string) => /^(full|focus|companion)/.test(x))], [false, false, false]);
     win.show();
     s.timers.splice(0).forEach((f: () => void) => f());
+    assert.equal(s.log.includes('full:true'), false, 'shown behind another app: not yet');
+    win.focused = true;
+    win.emit('focus');
     assert.equal(s.log.includes('full:true'), true);
+  });
+  const run = (s: any) => s.timers.splice(0).forEach((f: () => void) => f());
+  const fulls = (s: any) => s.log.filter((x: string) => x.startsWith('full'));
+  test('macOS: only covered, or in another Space: it stays the listener as Classic does, and full screen left by hand stays left', () => {
+    const { s, ctl, win } = rig({ platform: 'darwin' });
+    ctl.open(LOCAL);
+    s.settle();
+    win.focused = false;
+    win.emit('blur');
+    win.emit('hide'); // isVisible() stays true
+    assert.deepEqual([ctl.shown, s.held.os], [true, null]);
+    win.focused = true;
+    win.emit('show');
+    win.emit('focus');
+    win.emit('hide'); // the Space is left on the way out of full screen
+    win.full = false;
+    win.emit('leave-full-screen');
+    win.emit('show');
+    run(s);
+    win.emit('focus');
+    s.settle();
+    assert.deepEqual([win.full, fulls(s)], [false, ['full:true']]);
+    ctl.rest(); // Kriya starts again: its page opens the OS view again
+    ctl.open(LOCAL);
+    assert.deepEqual(fulls(s), ['full:true'], 'still in a window');
+    ctl.back();
+    ctl.open(LOCAL);
+    s.settle();
+    assert.equal(win.full, true, 'chosen again: full screen again');
+  });
+  test('loaded while another app is in front: no full screen and no focus until Kriya is in front', () => {
+    const { s, ctl, win } = rig({ platform: 'darwin' });
+    win.focused = false;
+    ctl.open(LOCAL);
+    run(s);
+    assert.deepEqual([ctl.up, fulls(s), s.log.filter((x: string) => x.startsWith('focus'))], [true, [], []]);
+    win.focused = true;
+    win.emit('focus');
+    s.settle();
+    assert.equal(win.full, true);
+  });
+  test('macOS: red button, then the Dock while it still leaves full screen: it stays, and is full screen again', () => {
+    const { s, ctl, win } = rig({ platform: 'darwin' });
+    ctl.open(LOCAL);
+    s.settle();
+    ctl.leaveScreen('hide');
+    ctl.front();
+    s.settle();
+    assert.deepEqual([win.visible, win.full, s.log.includes('hide')], [true, true, false]);
+  });
+  test('macOS: on its way to the tray nothing makes it full screen or brings it back; it goes even if the system never says it is done', () => {
+    for (const says of [true, false]) {
+      const { s, ctl, win } = rig({ platform: 'darwin' });
+      ctl.open(LOCAL);
+      s.settle();
+      s.timers.length = 0;
+      ctl.leaveScreen('hide');
+      s.log.length = 0;
+      ctl.open(LOCAL);
+      win.emit('focus');
+      assert.deepEqual(fulls(s), []);
+      if (says) s.settle();
+      else run(s);
+      win.focused = false;
+      run(s);
+      assert.deepEqual([win.visible, fulls(s)], [false, []]);
+    }
+  });
+  test('macOS: Cmd+W closes the app in front inside the OS view, once for a key held down; elsewhere the key is the page’s', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const { s, ctl, win } = rig({ platform });
+      ctl.open(LOCAL);
+      s.settle();
+      let stopped = 0;
+      const key = (x: object) => s.made[0].webContents.emit('before-input-event', { preventDefault: () => stopped++ }, { type: 'keyDown', key: 'w', meta: true, control: false, alt: false, shift: false, isAutoRepeat: false, ...x });
+      key({});
+      key({ isAutoRepeat: true });
+      key({ type: 'keyUp' });
+      key({ key: 'e' });
+      key({ shift: true });
+      const mac = platform === 'darwin';
+      assert.deepEqual([stopped, s.told.filter((m: any) => m?.type === 'close-app').length, win.visible], [mac ? 3 : 0, mac ? 1 : 0, true]);
+    }
+  });
+  test('full screen refused by the system: a few tries, then it stays in a window', () => {
+    const { s, ctl, win } = rig({ platform: 'darwin' });
+    ctl.open(LOCAL);
+    for (let i = 0; i < 9; i++) run(s);
+    win.emit('focus');
+    ctl.front();
+    assert.deepEqual([fulls(s).length, win.full, ctl.up], [uw.LIMITS.fullTries, false, true]);
+  });
+  test('Classic’s old place is on a screen that is gone: it comes back on one that is there', () => {
+    const { s, ctl, win, size } = rig();
+    win.setBounds({ x: 3000, y: 200, width: 900, height: 600 });
+    ctl.open(LOCAL);
+    s.settle();
+    win.setBounds({ x: 0, y: 0, width: 1600, height: 1000 });
+    s.area = { x: 0, y: 25, width: 1440, height: 875 };
+    ctl.back();
+    s.settle();
+    assert.deepEqual(size(), { x: 540, y: 200, width: 900, height: 600 });
+    const one = [{ x: 0, y: 25, width: 1440, height: 875 }];
+    assert.deepEqual([lib.reachable({ x: 3000, y: 200, width: 900, height: 600 }, one), lib.reachable({ x: 1000, y: 200, width: 900, height: 600 }, one)], [false, true]);
+  });
+  test('macOS: closed by the red button, then Cmd+Tab: the window comes back; not over another window of Kriya, not when it started in the tray', () => {
+    const { s, ctl, win } = rig({ platform: 'darwin' });
+    ctl.open(LOCAL);
+    s.settle();
+    ctl.activated();
+    assert.equal(s.log.includes('showMain'), false, 'it is there already');
+    ctl.leaveScreen('hide');
+    s.settle();
+    s.others = true;
+    ctl.activated();
+    assert.equal(win.visible, false);
+    s.others = false;
+    ctl.activated();
+    run(s);
+    s.settle();
+    assert.deepEqual([win.visible, win.full], [true, true]);
+    const r = rig({ platform: 'darwin' });
+    r.win.visible = r.win.focused = false;
+    r.ctl.attach(r.win);
+    r.ctl.activated();
+    assert.equal(r.win.visible, false);
   });
   test('an address of Classic opened in the OS view goes to the first page, the OS view stays as it was; signed out: it goes', () => {
     const { s, ctl, win } = rig();

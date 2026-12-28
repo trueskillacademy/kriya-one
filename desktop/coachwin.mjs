@@ -55,7 +55,7 @@ export function readCoachState(file) {
 }
 
 /** Bounds the window had before, inside the work area (a smaller or another screen since). */
-function restored(b, a) {
+export function restored(b, a) {
   const width = Math.min(b.width, a.width);
   const height = Math.min(b.height, a.height);
   return { width, height, x: Math.max(a.x, Math.min(b.x, a.x + a.width - width)), y: Math.max(a.y, Math.min(b.y, a.y + a.height - height)) };
@@ -94,7 +94,10 @@ export function createCoachWindows({ make, workArea, load = () => null, save = (
       win.focus();
       return win;
     }
-    win = make({ ...boundsNow(), ...MIN[st.orientation], show: false });
+    // macOS: the OS view is full screen in a Space of its own; only a window that can't be full screen itself may lie over it.
+    const mac = platform === 'darwin';
+    win = make({ ...boundsNow(), ...MIN[st.orientation], show: false, ...(mac ? { fullscreenable: false } : {}) });
+    if (mac) win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     protect();
     win.on('show', protect);
     win.on('restore', protect);
