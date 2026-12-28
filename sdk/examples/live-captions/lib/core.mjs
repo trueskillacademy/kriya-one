@@ -1,7 +1,7 @@
 // Shared Live Captions backend controller (used by both the Electron main process and the OS-view tool backend).
 // Owns the Kriya SDK client and private app key; never exposes the key to the UI page.
 
-import { Kriya } from '../../../js/kriya.mjs';
+import { Kriya } from './kriya.mjs'; // a copy of sdk/js/kriya.mjs: a tool of Kriya sees only its own folder
 import { clearConfig, publicConfig, readConfig, writeConfig } from './config.mjs';
 import { TOOL_SPECS, WORKER_INSTRUCTIONS } from './instructions.mjs';
 import { listSavedNotes, saveTranscriptNotes } from './notes.mjs';

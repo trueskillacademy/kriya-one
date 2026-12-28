@@ -34,7 +34,6 @@ before(async () => {
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   kriya = await startKriya('sdkcaptions', { KRIYA_VOICE_MOCK_ASR_MS: '150' }, (home) => {
     fs.cpSync(path.join(REPO, 'sdk/examples/live-captions'), path.join(home, 'tools/live-captions'), { recursive: true }); // as its README says
-    fs.cpSync(path.join(REPO, 'sdk/js/kriya.mjs'), path.join(home, 'js/kriya.mjs'));
   });
   await kriya.models();
   ({ key, id } = await kriya.makeKey('Live Captions', ['listen', 'worker']));
@@ -162,6 +161,11 @@ test('as a tool of Kriya: Kriya starts it, and it works through Kriya’s own ad
   for (let i = 0; i < 100 && st?.entries[0]?.status !== 'done'; i++, await new Promise((r) => setTimeout(r, 100))) st = await kriya.owner(`${at}api/state`);
   assert.equal(st.entries[0].hindi, 'हिंदी: Good morning.');
   assert.ok(!JSON.stringify(st).includes('ksk_'));
+});
+
+test('its folder needs nothing beside it: Kriya’s guard hides the rest from a tool', () => {
+  const at = path.join(REPO, 'sdk/examples/live-captions');
+  for (const f of fs.readdirSync(at, { recursive: true, encoding: 'utf8' }).filter((x) => /\.(m?js|cjs)$/.test(x) && !x.startsWith('test'))) for (const [, to] of fs.readFileSync(path.join(at, f), 'utf8').matchAll(/(?:from|import)\s*\(?\s*'(\.[^']+)'/g)) assert.ok(!path.relative(at, path.resolve(at, path.dirname(f), to!)).startsWith('..'), `${f}: ${to}`);
 });
 
 test('the key is removed while the microphone is on: it stops at once and says why', { skip, timeout: 30_000 }, async () => {
