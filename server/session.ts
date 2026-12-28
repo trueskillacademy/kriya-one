@@ -345,8 +345,11 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
   ];
 }
 
+/** An SDK app's worker, besides: no @file in a message, and not where it runs (seen in Claude Code 2.1.358; test/sdk-realclaude.test.ts). */
+const APP_ENV = { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: '1' };
+
 /** NAT-SHELL1: the environment a Claude Code session adds for its toolset (the slim env when not full). */
-export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (slim(spec.toolset) || spec.app ? { ...CLAUDE_SLIM_ENV } : {});
+export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (spec.app ? { ...CLAUDE_SLIM_ENV, ...APP_ENV } : slim(spec.toolset) ? { ...CLAUDE_SLIM_ENV } : {});
 
 /** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
 export function claudeAllow(spec: SessionSpec): string[] {

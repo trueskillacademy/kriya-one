@@ -2,6 +2,7 @@ import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { knownEngines } from './coach.ts';
 import { defaultClaudeModel } from './config.ts';
+import * as engineRegistry from './engineregistry.ts';
 import type { EngineRecord } from './engineregistry.ts';
 import { safeFor } from './enginesafety.ts';
 import * as ws from './linkws.ts';
@@ -27,7 +28,7 @@ export function init(o: Parameters<typeof keys.init>[0], d: { engines?: typeof e
   const { engines: e, ...rest } = d;
   engines = e ?? knownEngines;
   keys.init(o);
-  appWorker.init(o, { pick, ...rest });
+  appWorker.init(o, { pick, account: (id) => /[^\s<>()"',;:]+@[^\s<>()"',;:]+\.[^\s<>()"',;:]+/.exec(engineRegistry.list().find((e) => e.id === id)?.account ?? '')?.[0] ?? null, ...rest });
 }
 
 /** What runs for each app: ended when its key is removed. */

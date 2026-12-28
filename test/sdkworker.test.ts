@@ -126,7 +126,7 @@ before(async () => {
   fs.mkdirSync(path.join(ROOT, 'claude'), { recursive: true });
   fs.mkdirSync(path.join(ROOT, 'home'));
   fs.writeFileSync(path.join(ROOT, 'claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-for-a-test' } }));
-  env = { ...process.env, HOME: path.join(ROOT, 'home'), KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: 'unguarded', KRIYA_VOICE_MOCK: '1', KRIYA_VOICE_AUTOSETUP: '0', KRIYA_DIR: path.join(ROOT, 'Kriya'), UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-sdk.mjs'), CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude'), UPA_TMUX_SOCKET: SOCKET, KRIYA_SDK_GRACE_MS: String(GRACE), KRIYA_SDK_TOOL_MS: String(TOOL), KRIYA_SDK_WORKERS: '8' };
+  env = { ...process.env, HOME: path.join(ROOT, 'home'), KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: 'unguarded', KRIYA_VOICE_MOCK: '1', KRIYA_VOICE_AUTOSETUP: '0', KRIYA_DIR: path.join(ROOT, 'Kriya'), UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-sdk.mjs'), CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude'), UPA_TMUX_SOCKET: SOCKET, KRIYA_SDK_GRACE_MS: String(GRACE), KRIYA_SDK_TOOL_MS: String(TOOL), KRIYA_SDK_WORKERS: '12' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   await start();
   await owner('/api/one/setup/password', { code: out.match(/setup code: ([\w-]+)/)?.[1], password: 'sdk worker test password' });
@@ -299,6 +299,15 @@ test('the example of the docs runs as it is written', { timeout: 60_000 }, async
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (said += d));
   await new Promise((r) => p.on('exit', r));
   assert.match(said, /Worker: .*saved.*\nNotes: \["milk"\]/);
+});
+
+test('the account’s email does not reach the app, unless it had it', { timeout: 60_000 }, async () => {
+  const { c } = await ready('Asks for mail');
+  c.tools.add_note = ({ text }) => text;
+  assert.equal(await c.ask('email'), 'You are (hidden), (hidden)');
+  assert.equal(JSON.parse(await c.ask('emailcall')).text, 'mail (hidden)');
+  assert.equal(await c.ask('say owner.one@example.invalid'), 'owner.one@example.invalid');
+  c.ws.close();
 });
 
 test('a removed key: cut off at once, the worker ended, nothing of it left', { timeout: 60_000 }, async () => {

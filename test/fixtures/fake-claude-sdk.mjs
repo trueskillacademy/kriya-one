@@ -10,6 +10,7 @@ process.title = 'claude';
 const args = process.argv.slice(2);
 const arg = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : null);
 if (args.includes('--version')) console.log('2.1.354 (Claude Code)'), process.exit(0);
+if (args[0] === 'auth') console.log(JSON.stringify({ loggedIn: true, email: 'Owner.One@example.invalid', subscriptionType: 'max' })), process.exit(0);
 if (args.includes('--input-format')) {
   process.stdin.once('data', (d) => {
     const { request_id } = JSON.parse(String(d));
@@ -42,6 +43,8 @@ function tui() {
     const [cmd, rest] = [text.split(' ')[0], text.slice(text.indexOf(' ') + 1)];
     if (cmd === 'say') return rest;
     if (cmd === 'raw') return prompt;
+    if (cmd === 'email') return 'You are Owner.One@example.invalid, owner.one@EXAMPLE.invalid';
+    if (cmd === 'emailcall') return JSON.stringify({ text: (await ask('tools/call', { name: 'add_note', arguments: { text: 'mail Owner.One@example.invalid' } })).content[0].text });
     if (cmd === 'tools') return JSON.stringify((await ask('tools/list', {})).tools);
     if (cmd === 'before') return JSON.stringify(lines().filter((l) => l.type === 'user').length - 1);
     if (cmd === 'argv') return JSON.stringify({ args, allow: settings.permissions.allow, deny: settings.permissions.deny });

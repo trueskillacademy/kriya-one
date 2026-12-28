@@ -8,7 +8,7 @@ import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 const MAY = [
   ['listen', 'Listen', 'Turn recordings the app sends into text.'],
   ['speak', 'Speak', 'Turn text into speech.'],
-  ['worker', 'AI worker', 'Run one AI worker that can only use the app’s own actions. It uses your AI plan.'],
+  ['worker', 'AI worker', 'Run one AI worker that can only use the app’s own actions. It uses your AI plan. On Claude, it knows the email of your account.'],
 ];
 const LABEL = Object.fromEntries(MAY.map(([id, label]) => [id, label]));
 const WORKER = { starting: ', its AI worker is starting', ready: ', its AI worker is ready', busy: ', its AI worker is working' };
