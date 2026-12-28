@@ -23,7 +23,7 @@ Speak English and read live Hindi (Devanagari) captions powered by a running Kri
    - **As a Kriya OS-view tool**: copy the folder `sdk/examples/live-captions` to `<UPA_HOME>/tools/live-captions` and `sdk/js/kriya.mjs` to `<UPA_HOME>/js/kriya.mjs`, reload the tools in Kriya, and open **Live Captions** in the OS view.
    - **As a standalone local web app**: run `PORT=19820 node sdk/examples/live-captions/start.mjs` and open `http://127.0.0.1:19820/`.
    - **As an Electron desktop window**: launch `electron sdk/examples/live-captions/desktop` with Electron `45.7.0` (the same version listed in `desktop/package.json`).
-4. On first run, enter your Kriya address (e.g. `http://127.0.0.1:8810`) and paste the `ksk_…` app key.
+4. On first run, enter your Kriya address (e.g. `http://127.0.0.1:8810`; as a tool of Kriya it is filled in) and paste the `ksk_…` app key.
 5. Choose your AI engine, model, and effort on the start screen and click **Start**.
 
 ## Trying locally against the fake Kriya

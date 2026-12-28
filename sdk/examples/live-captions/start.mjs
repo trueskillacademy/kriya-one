@@ -78,6 +78,7 @@ export async function createLiveCaptionsServer({
   host = '127.0.0.1',
   stateDir = process.env.APP_DATA || path.join(process.env.UPA_TOOL_DIR || HERE, 'state'),
   toolToken = process.env.KRIYA_TOOL_TOKEN || '',
+  kriyaUrl = process.env.UPA_API || '', // as a tool, Kriya says where it is: only the key is left to paste
   fetch: customFetch,
   WebSocket: customWs,
   reconnect = true,
@@ -89,6 +90,7 @@ export async function createLiveCaptionsServer({
   const core = createCaptionsCore({
     configFile,
     notesDir,
+    suggestedUrl: kriyaUrl,
     fetch: customFetch,
     WebSocket: customWs,
     reconnect,

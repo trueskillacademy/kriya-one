@@ -39,7 +39,7 @@ before(async () => {
   await kriya.models();
   ({ key, id } = await kriya.makeKey('Live Captions', ['listen', 'worker']));
   state = path.join(kriya.root, 'captions');
-  app = await createLiveCaptionsServer({ port: 0, stateDir: state, toolToken: '' });
+  app = await createLiveCaptionsServer({ port: 0, stateDir: state, toolToken: '', kriyaUrl: 'http://127.0.0.1:4321' });
   const { chromium } = await import('playwright-core');
   browser = await chromium.launch({ executablePath: CHROME, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${MIC}`, '--autoplay-policy=no-user-gesture-required'] });
   p = await browser.newPage({ viewport: { width: 900, height: 680 }, colorScheme: 'light', permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
@@ -54,6 +54,7 @@ after(async () => {
 test('the key is pasted: a wrong one is refused in plain words, the right one opens the start screen', { skip, timeout: 30_000 }, async () => {
   await p.goto(`${app.url}/?pauseMs=450`);
   await shown('setup');
+  assert.equal(await p.inputValue('#input-url'), 'http://127.0.0.1:4321');
   await shot('01-setup');
   const paste = async (k: string) => {
     await p.fill('#input-url', kriya.url);
@@ -150,6 +151,7 @@ test('opened again: it counts down on the last choice and starts by itself', { s
 test('as a tool of Kriya: Kriya starts it, and it works through Kriya’s own address', { skip, timeout: 40_000 }, async () => {
   const at = '/tools/live-captions/app/';
   assert.match(await (await fetch(kriya.url + at, { headers: { cookie: kriya.cookie() } })).text(), /<kriya-start/);
+  assert.equal((await kriya.owner(`${at}api/state`)).suggestedUrl, kriya.url, 'the address is filled in: only the key is pasted');
   const own = await kriya.makeKey('Live Captions in Kriya', ['listen', 'worker']);
   assert.equal((await kriya.owner(`${at}api/config`, { url: kriya.url, key: own.key })).ok, true);
   const { engines } = await kriya.owner(`${at}api/engines`);

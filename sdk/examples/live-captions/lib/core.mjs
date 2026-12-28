@@ -23,6 +23,7 @@ const RUN = Math.random().toString(36).slice(2, 8); // the ids of this run: a la
 export function createCaptionsCore({
   configFile,
   notesDir,
+  suggestedUrl = '',
   fetch: customFetch,
   WebSocket: customWs,
   reconnect = true,
@@ -71,6 +72,7 @@ export function createCaptionsCore({
   function getPublicState() {
     return {
       config: publicConfig(config),
+      suggestedUrl,
       connection,
       workerState,
       app: appInfo,

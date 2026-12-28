@@ -277,7 +277,7 @@ function showView(next) {
 
   if (next === 'setup') {
     el.setupError.hidden = true;
-    el.inputUrl.value = state.config.url || 'http://127.0.0.1:8810';
+    el.inputUrl.value = state.config.url || state.suggestedUrl || 'http://127.0.0.1:8810';
     el.inputKey.value = ''; // Never pre-fill or retain any key
     el.btnSetupCancel.hidden = !state.config.configured;
     el.btnForget.hidden = !state.config.configured;
@@ -646,6 +646,7 @@ async function showEnded(message) {
 
 function applySnapshot(snap) {
   state.config = snap.config || { configured: false, url: '' };
+  state.suggestedUrl = snap.suggestedUrl || '';
   state.connection = snap.connection || 'disconnected';
   state.workerState = snap.workerState || 'off';
   state.app = snap.app || null;
