@@ -37,9 +37,10 @@ function findChromium() {
     return { bin: process.env.CHROMIUM_PATH, isHeadlessShell: /headless[-_]shell/.test(process.env.CHROMIUM_PATH) };
   }
   const bases = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
     path.join(os.homedir(), '.cache', 'ms-playwright'),
-    '/home/abhishek/.cache/ms-playwright',
-  ];
+    (() => { try { return path.join(os.userInfo().homedir, '.cache', 'ms-playwright'); } catch { return null; } })(),
+  ].filter(Boolean);
   for (const base of bases) {
     if (!fs.existsSync(base)) continue;
     const shells = fs.readdirSync(base).filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort();
