@@ -332,9 +332,18 @@ function formatTiming(e) {
   return parts.join(' · ');
 }
 
+// The newest caption stays in view, also when the notice opens or the window changes its size, unless the user scrolled up.
+let atEnd = true;
+const toEnd = () => (el.captionStream.scrollTop = el.captionStream.scrollHeight);
+el.captionStream.addEventListener('scroll', () => {
+  const s = el.captionStream;
+  atEnd = s.scrollHeight - s.scrollTop - s.clientHeight < 64;
+});
+new ResizeObserver(() => atEnd && toEnd()).observe(el.captionStream);
+
 function renderCaptions() {
   const stream = el.captionStream;
-  const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 64;
+  const nearBottom = atEnd;
 
   el.emptyState.hidden = state.entries.length > 0;
   for (const child of [...stream.querySelectorAll('.caption-card')]) {
@@ -421,10 +430,8 @@ function renderCaptions() {
   }
 
   if (nearBottom) {
-    stream.scrollTop = stream.scrollHeight;
-    requestAnimationFrame(() => {
-      stream.scrollTop = stream.scrollHeight;
-    });
+    toEnd();
+    requestAnimationFrame(toEnd);
   }
   syncUpaState();
 }

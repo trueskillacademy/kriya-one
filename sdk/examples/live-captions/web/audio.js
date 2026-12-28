@@ -85,13 +85,13 @@ export function createPhraseRecorder({
     if (!speaking) return;
     const chunks = phraseChunks;
     const dur = speechMs;
+    const endedAt = Date.now() - Math.round(silenceMs); // when the talking stopped: the pause that ends a phrase counts as delay
     speaking = false;
     phraseChunks = [];
     speechMs = 0;
     silenceMs = 0;
     phraseMs = 0;
     if (dur < minSpeechMs || chunks.length === 0) return;
-    const endedAt = Date.now();
     const wav = encodeWav(chunks, sampleRate, 16000);
     onPhrase({ wav, durationMs: Math.round(dur), endedAt });
   }

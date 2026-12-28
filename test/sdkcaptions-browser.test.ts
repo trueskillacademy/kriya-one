@@ -92,6 +92,7 @@ test('save as notes: the green notice, the file, and no caption of it', { skip, 
     await toast(/Saved notes: .*\.md/);
   }
   await shot('03-saved-light');
+  const lastInView = () => p.evaluate(() => [...document.querySelectorAll('.caption-card')].at(-1)!.getBoundingClientRect().bottom <= document.querySelector('.controls')!.getBoundingClientRect().top + 1);
   await p.waitForFunction((n) => document.querySelectorAll('.caption-card').length === n, before.length);
   assert.deepEqual(await cards(), before);
   const files = fs.readdirSync(path.join(state, 'notes'));
@@ -106,6 +107,8 @@ test('save as notes: the green notice, the file, and no caption of it', { skip, 
     await p.setViewportSize({ width, height });
     await p.emulateMedia({ colorScheme });
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: nothing sticks out`);
+    await p.waitForTimeout(100);
+    assert.ok(await lastInView(), `${name}: the newest caption is in view`);
     await shot(name);
   }
   await p.setViewportSize({ width: 900, height: 680 });

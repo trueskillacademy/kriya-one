@@ -199,7 +199,7 @@ try {
     workerDelayMs: (text) => (/Asha/.test(text) ? 280 : 25),
   });
   const appKey = fake.addKey({
-    id: 'e2ecap',
+    id: 'e2ecaption',
     name: 'Live Captions E2E',
     permissions: ['listen', 'speak', 'worker'],
   });
@@ -444,7 +444,7 @@ try {
     return {
       hasFullKey: haystack.includes(${JSON.stringify(appKey)}),
       hasSecret: haystack.includes(${JSON.stringify(secretPart)}),
-      hasPrefix: haystack.includes('ksk_e2ecap'),
+      hasPrefix: haystack.includes('ksk_e2ecaption'),
       cookieLen: document.cookie.length,
       lsKeys: Object.keys(ls).length,
       ssKeys: Object.keys(ss).length,
