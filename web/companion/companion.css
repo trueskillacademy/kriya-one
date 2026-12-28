@@ -92,20 +92,5 @@ html:has(> .cmp-page) { background: transparent; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .fine { font-size: 13px; line-height: 1.4; }
 
-/* the start step. The countdown is plain text, nothing moves. A list of our own instead of <select>: a system list needs
-   the window to have the keyboard, and this window leaves it with the user's app. */
-.start { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 10px; }
-.start > :is(p, .pick-list) { grid-column: 1 / -1; }
-.start p { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pick { display: grid; gap: 4px; font-size: 13px; }
-.pick button { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface); font-size: 14px !important; text-align: left; }
-.pick button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick button[aria-expanded="true"] .icon { rotate: 180deg; }
-.pick-list { max-height: 232px; overflow-y: auto; padding: 4px !important; border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); background: var(--ts-surface-raised); font-size: 14px; }
-.pick-list li { padding: 5px 8px; border-radius: var(--ts-radius-xs); cursor: pointer; }
-.pick-list li.group { padding-top: 7px; font-size: 12px; font-weight: 600; cursor: default; }
-.pick-list li[aria-selected="true"] { font-weight: 600; }
-.pick-list li:is(.at, [role="option"]:hover) { background: var(--ts-primary); color: var(--ts-text-on-brand); }
-
 @media (forced-colors: active) { .cmp { background: Canvas; } .meter i, .stop-sq { background: CanvasText; } }
 @media (prefers-reduced-motion: reduce) { .work[data-asks] { animation: none; } .work-ico.spin { animation-duration: 4s; } .meter i { transition: none; } }

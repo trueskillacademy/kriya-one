@@ -14,6 +14,13 @@ import { freePort, tmpDir } from './harness.ts';
 
 const SHOTS = process.env.SCREENSHOT_DIR ?? '';
 
+/** The start screen takes no click on a button that has only just appeared (web/shared/kriya-start.js). */
+async function pressStart(p: any) {
+  await p.waitForSelector('[data-act=start]');
+  await p.waitForTimeout(450);
+  await p.click('[data-act=start]');
+}
+
 describe('the coach window’s “Hide from screen sharing”', { skip: needsChromium }, () => {
   const ROOT = tmpDir('kriya-coachhide-');
   const PASSWORD = 'coach hide password';
@@ -150,7 +157,7 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
       await p.click(sw);
       await p.waitForFunction(() => (window as any).asked.at(-1) === true);
       // In a meeting the switch is still there.
-      await p.click('[data-act=start]');
+      await pressStart(p);
       await p.waitForSelector(`[data-coach-live] ${sw}`);
       assert.equal(await p.locator(sw).count(), 1);
       await p.locator('[data-coach-share]').scrollIntoViewIfNeeded();
@@ -163,7 +170,7 @@ describe('the coach window’s “Hide from screen sharing”', { skip: needsChr
   test('a meeting that could not start: the form has the switch again', { timeout: 40_000 }, async () => {
     const { ctx, p, errors } = await open('darwin', { noStart: true });
     await p.waitForSelector(sw);
-    await p.click('[data-act=start]');
+    await pressStart(p);
     await p.waitForSelector('.coach-err:has-text("could not start")');
     await p.waitForSelector(`[data-coach-setup] ${sw}`);
     assert.equal(await p.locator(sw).count(), 1);

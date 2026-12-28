@@ -42,7 +42,14 @@ export interface CodexConfig {
    * refuses the whole request otherwise). The key is in the env var `envKey`, never in the file.
    */
   provider?: { name: string; baseUrl: string; envKey: string; context?: number };
+  /** A locked session (codexlock.ts): 'companion' asks before everything, in `folders`; 'none' has no tools but `tools`. */
+  locked?: 'companion' | 'none';
+  folders?: string[];
 }
+
+/** Codex's own extras that are off in every locked session. */
+const OFF = ['multi_agent', 'apps', 'plugins', 'remote_plugin', 'tool_suggest', 'image_generation', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'goals', 'hooks', 'memories', 'skill_mcp_dependency_install', 'unified_exec_tty'];
+const OFF_NONE = ['shell_tool', 'unified_exec', 'view_image', 'sleep_tool'];
 
 /** The provider id an open-source engine's endpoint gets in config.toml. */
 export const OWN_PROVIDER = 'kriya';
@@ -55,17 +62,24 @@ export function configToml(c: CodexConfig): string {
     out.push(`model_provider = ${q(OWN_PROVIDER)}`, 'web_search = "disabled"');
     if (c.provider.context && c.provider.context > 0) out.push(`model_context_window = ${Math.floor(c.provider.context)}`);
   }
-  out.push(`approval_policy = "never"`, `sandbox_mode = ${q(c.sandbox)}`, 'check_for_update_on_startup = false');
+  // Companion: no approval_policy. The untrusted folder below makes Codex ask before everything (config.toml refuses "untrusted").
+  if (c.locked === 'companion') out.push('approvals_reviewer = "user"');
+  else out.push('approval_policy = "never"');
+  out.push(`sandbox_mode = ${q(c.sandbox)}`, 'check_for_update_on_startup = false');
   // NAT-CDX2: the sign-in Kriya links in is a file; never the OS keyring the guarded session can't reach.
   if (!c.provider) out.push('cli_auth_credentials_store = "file"');
-  if (!c.provider && c.sandbox === 'read-only') out.push('web_search = "disabled"');
+  if (!c.provider && (c.sandbox === 'read-only' || c.locked === 'none')) out.push('web_search = "disabled"');
+  if (c.locked) {
+    out.push('', '[features]', ...OFF.concat(c.locked === 'none' ? OFF_NONE : []).map((f) => `${f} = false`));
+    if (c.locked === 'companion') for (const f of new Set(c.folders ?? [])) out.push('', `[projects.${q(f)}]`, 'trust_level = "untrusted"');
+  }
   if (c.provider) out.push('', `[model_providers.${OWN_PROVIDER}]`, `name = ${q(c.provider.name)}`, `base_url = ${q(c.provider.baseUrl)}`, 'wire_api = "responses"', `env_key = ${q(c.provider.envKey)}`);
   if (c.sandbox === 'workspace-write') {
     out.push('', '[sandbox_workspace_write]', `writable_roots = [${(c.writableRoots ?? []).map(q).join(', ')}]`, 'network_access = true');
   }
   // Its tools run without asking: under workspace-write Codex (0.154 and later) otherwise refuses every MCP call with
   // "MCP tool call requires approval, but approval policy is never" (found on a real host worker, N10).
-  out.push('', '[mcp_servers.upa]', `url = ${q(c.upaUrl)}`, `bearer_token_env_var = ${q(c.tokenEnv)}`, 'default_tools_approval_mode = "approve"', 'tool_timeout_sec = 600');
+  if (c.locked !== 'none') out.push('', '[mcp_servers.upa]', `url = ${q(c.upaUrl)}`, `bearer_token_env_var = ${q(c.tokenEnv)}`, 'default_tools_approval_mode = "approve"', 'tool_timeout_sec = 600');
   for (const [name, s] of Object.entries(c.tools ?? {})) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
     out.push('', `[mcp_servers.${name}]`);
@@ -78,6 +92,7 @@ export function configToml(c: CodexConfig): string {
       if (s.env && typeof s.env === 'object') out.push(`env = ${inline(s.env as Record<string, unknown>)}`);
       if (typeof s.cwd === 'string') out.push(`cwd = ${q(s.cwd)}`);
     }
+    if (c.locked) out.push('default_tools_approval_mode = "approve"');
     out.push('tool_timeout_sec = 600');
   }
   return out.join('\n') + '\n';
@@ -89,7 +104,7 @@ export function configToml(c: CodexConfig): string {
  * use, runs `codex exec --json` (or `exec resume <thread>`) on the prompt file, keeps a login Codex refreshed, and
  * writes the exit code last: turn.exit present = the turn is over.
  */
-export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: string; threadId: string | null; install: boolean; ownProvider?: boolean }): string {
+export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: string; threadId: string | null; install: boolean; ownProvider?: boolean; instead?: string[] }): string {
   const d = sh(o.dir);
   const auth = sh(`${o.authDir}/auth.json`);
   const done = (code: string) => `echo ${code} > ${d}/turn.exit.tmp && mv -f ${d}/turn.exit.tmp ${d}/turn.exit`;
@@ -101,7 +116,7 @@ export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: 
     o.install
       ? `command -v ${sh(o.bin)} >/dev/null 2>&1 || npm install -g --no-audit --no-fund ${CODEX_PACKAGE} > ${d}/install.log 2>&1 || { tail -5 ${d}/install.log > ${d}/turn.err; ${done(String(EXIT_NO_CODEX))}; exit; }`
       : `command -v ${sh(o.bin)} >/dev/null 2>&1 || { echo "Codex CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_CODEX))}; exit; }`,
-    `${sh(o.bin)} exec --json --skip-git-repo-check${resume} - < ${d}/prompt.txt > ${d}/turn.jsonl 2> ${d}/turn.err`,
+    `${o.instead ? o.instead.map(sh).join(' ') : `${sh(o.bin)} exec --json --skip-git-repo-check${resume} -`} < ${d}/prompt.txt > ${d}/turn.jsonl 2> ${d}/turn.err`,
     'rc=$?',
     // Codex replaced the link with a refreshed login: that is the login now.
     ...(o.ownProvider ? [] : [`if [ -f "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ]; then mv -f "$CODEX_HOME/auth.json" ${auth} && ln -sfn ${auth} "$CODEX_HOME/auth.json"; fi`]),
@@ -145,6 +160,13 @@ export class CodexParser {
   usage: { input_tokens: number; output_tokens: number } | null = null;
   completed = false;
   failed = false;
+  /** A locked session: something was used that isn't on its list. The turn ends (codex.ts). */
+  breach: string | null = null;
+  private allowed: ((item: any) => boolean) | undefined;
+
+  constructor(allowed?: (item: any) => boolean) {
+    this.allowed = allowed;
+  }
 
   feed(line: string): CodexEvent[] {
     let e: any;
@@ -172,6 +194,7 @@ export class CodexParser {
       case 'item.started':
       case 'item.completed': {
         const item = e.item ?? {};
+        if (this.allowed && !this.allowed(item)) this.breach ??= String(item.type);
         if (item.type === 'agent_message' && e.type === 'item.completed') {
           this.lastText = String(item.text ?? '');
           out.push({ kind: 'text', text: this.lastText });

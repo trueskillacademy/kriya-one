@@ -10,12 +10,13 @@ import { cueSettings } from '../cue.js';
 import { icon } from '../icons.js';
 import { panelFetch, panelQuery, tokenKnown, trusted } from '../panelauth.js';
 import { handsFree } from '../voice.js';
-import { countdown, effortFor, effortLabel, isWorking, meaning, startFrom, view } from './companionlib.js';
+import '../shared/kriya-start.js';
+import { isWorking, meaning, view } from './companionlib.js';
 import { UNCLEAR, wireListening } from './listening.js';
 import { createSetup } from './setup.js';
-import { wirePicks } from './startstep.js';
 
 const $ = (id) => document.getElementById(id);
+const $start = $('start');
 const shell = window.kriyaCompanion ?? null; // the desktop app around it; none in a browser tab
 cueSettings.on = false; // no beep at every sentence (this page only; the setting stays as it is)
 
@@ -23,8 +24,6 @@ const L = {
   step: 'loading', // loading | failed | start | session
   why: '',
   options: null,
-  start: null, // companionlib's startFrom, then what the user picks
-  left: 0,
   mic: 'off', // off | opening | calibrating | listening | refused | missing | failed | silent
   micLabel: '',
   muted: false,
@@ -42,7 +41,6 @@ const L = {
   soundSettings: false,
 };
 let S = null; // the server's state
-let count = null;
 let askAt = 0; // when the question on screen was drawn, and which
 let askShown = null;
 let changedAt = 0; // when the lower box last changed its buttons
@@ -118,7 +116,7 @@ function connect() {
 
 // ---------------------------------------------------------------- the start step
 
-async function load() {
+async function load({ wait = false } = {}) {
   L.step = 'loading';
   L.why = '';
   paint();
@@ -135,41 +133,52 @@ async function load() {
     L.why = e.message;
     return paint();
   }
-  L.start = startFrom(L.options);
   L.desktop = L.options.desktop ?? null;
   if (L.desktop?.state === 'downloading') void setup.follow();
+  known = true;
+  const { last } = L.options;
+  if (was.started && last?.available && !wait) {
+    // This page loaded again, in the middle of a session.
+    L.why = 'Starting…';
+    paint();
+    try {
+      return await begin({ model: last.model, effort: last.effort });
+    } catch (e) {
+      return showStart({ wait: true, why: e.message });
+    }
+  }
+  showStart({ wait });
+}
+
+// The start screen itself is <kriya-start> (web/shared/kriya-start.js). Here an engine's models have ids like "claude/opus".
+let known = false; // the options were read a moment ago
+const engineOf = (model) => String(model).split('/')[0];
+$start.source = {
+  async engines() {
+    if (!known) L.options = await api('options');
+    known = false;
+    const { models, engines, last } = L.options;
+    const ready = [...new Set(models.map((m) => m.engine))].map((id) => {
+      const mine = models.filter((m) => m.engine === id);
+      return { id, label: mine[0].engineLabel, ready: true, models: mine.map((m) => ({ id: m.id, label: m.label })), efforts: mine[0].efforts };
+    });
+    const off = (engines ?? []).filter((e) => !e.ready).map((e) => ({ ...e, models: [] }));
+    return { engines: [...ready, ...off], last: last && { engine: engineOf(last.model), model: last.model, effort: last.effort, label: last.label, auto: last.auto !== false, ...(last.available ? {} : { why: last.why }) } };
+  },
+  // Start keeps the choice; this is only “Start by itself next time”, changed without starting.
+  save: async ({ auto }, { starting }) => void (starting || (await api('auto', { auto }))),
+  start: begin,
+};
+function showStart(o) {
   L.step = 'start';
-  if (was.started && L.start.mode === 'soon') return begin(); // this page loaded again, in the middle of a session
-  if (L.start.mode === 'soon') count = countdown({ tick: (n) => ((L.left = n), paint()), go: begin });
   paint();
+  void $start.open(o);
 }
 /** The countdown ends for good: from now on it waits for Start. */
-function holdStart() {
-  if (!count?.running()) return;
-  count.stop();
-  L.start.mode = 'hold';
-  paint();
-}
-async function begin() {
-  count?.stop();
-  const { model, effort } = L.start;
-  L.step = 'loading';
-  L.why = 'Starting…';
-  paint();
-  try {
-    await api('start', { model, effort });
-  } catch (e) {
-    if (e.code !== 'model_gone' && e.code !== 'not_ready') {
-      L.step = 'failed';
-      L.why = e.message;
-      return paint();
-    }
-    L.options = await api('options').catch(() => L.options);
-    const kept = L.options.models.find((m) => m.id === model);
-    L.start = kept ? { mode: 'hold', model, effort: effortFor(kept, effort), why: e.message } : { ...startFrom({ ...L.options, last: { model, effort, available: false, why: e.message } }) };
-    L.step = 'start';
-    return paint();
-  }
+const holdStart = () => $start.hold();
+/** Throws what the start screen then says. */
+async function begin({ model, effort, auto }) {
+  await api('start', { model, effort, ...(auto === undefined ? {} : { auto }) });
   remember({ started: true, model, effort });
   L.step = 'session';
   L.heard = S?.lastRequest && isWorking(S) ? S.lastRequest.text : '';
@@ -180,14 +189,12 @@ async function begin() {
 async function again() {
   ear.set('start', true);
   remember({ started: false });
-  await load();
-  holdStart();
+  await load({ wait: true });
 }
 
 // ---------------------------------------------------------------- listening (listening.js)
 
 const { ear, silence, oneListener, recalibrate, began } = wireListening(L, { paint: () => paint(), note: (t) => note(t), sentence: (t) => sentence(t), label: 'Companion', kind: 'companion', meter: $('meter') });
-const { drawStart, modelLabel } = wirePicks(L, { holdStart, paint: () => paint() });
 
 let gotT = 0;
 /** One sentence, written down. */
@@ -257,6 +264,7 @@ async function onShell(m) {
 /** The keyboard came in: to the button that matters now. */
 function focusFirst() {
   if ($('cmp').contains(document.activeElement)) return;
+  if (L.step === 'start') return $start.focus();
   const first = [...$('acts').children, $('b-stop'), $('b-mute'), $('b-open')].find((b) => b.getClientRects().length);
   first?.focus();
 }
@@ -265,7 +273,7 @@ function focusFirst() {
 function askClose() {
   if (L.closing) return;
   ear.set('closing', true);
-  count?.stop();
+  holdStart();
   if (L.step !== 'session' || !isWorking(S)) return void leave('finish');
   L.closing = true;
   void shell?.call('closing');
@@ -298,9 +306,7 @@ const setup = createSetup({
   done: () => note('Ready. I can use your apps now.'),
 });
 const DO = {
-  start: begin,
-  wait: holdStart,
-  reload: load,
+  reload: () => load(),
   again,
   retry: () => (L.mic === 'silent' && recalibrate() ? paint() : void ear.retry()),
   sound: () => shell?.call('sound-settings'),
@@ -364,11 +370,10 @@ const text = ($el, t) => $el.textContent !== t && ($el.textContent = t);
 
 let spoken = '';
 let askedAloud = '';
-/** A screen reader: one short line per change; a question interrupts, a countdown is told once. */
+/** A screen reader: one short line per change; a question interrupts. The start screen speaks for itself. */
 function tell(v) {
   const w = v.work ?? {};
-  const st = v.start;
-  const line = [v.title, L.live || v.ear === 'rec' ? '' : v.heard, w.title, w.sub, w.many?.map((x) => x.text).join(', '), st && `${st.line.replace(/ \d$/, ' by itself in 3 seconds')}. ${modelLabel()}, effort ${effortLabel(st.effort)}`].filter(Boolean).join('. ');
+  const line = [v.title, L.live || v.ear === 'rec' ? '' : v.heard, w.title, w.sub, w.many?.map((x) => x.text).join(', ')].filter(Boolean).join('. ');
   const urgent = !!w.alert;
   if (line === (urgent ? askedAloud : spoken)) return;
   if (urgent) askedAloud = line;
@@ -379,6 +384,7 @@ function tell(v) {
 
 function paint() {
   const v = view(S, L);
+  const starting = L.step === 'start';
   const w = v.work;
   $('cmp').dataset.ear = v.ear;
   setIcon($('ear-ico'), v.icon);
@@ -394,7 +400,7 @@ function paint() {
   text($('mute-lbl'), L.muted ? 'Unmute mic' : 'Mute mic');
   earKey = drawActs($('ear-acts'), v.acts ?? [], earKey, '');
   $('work').hidden = !w;
-  $('start').hidden = !v.start;
+  $('start-box').hidden = !starting;
   $('work').toggleAttribute('data-asks', !!w?.asks);
   if (w) {
     setIcon($('work-ico'), w.icon);
@@ -418,7 +424,6 @@ function paint() {
     $('fine').hidden = !w.fine;
     text($('fine'), w.fine ?? '');
   } else actsKey = drawActs($('acts'), [], actsKey, '');
-  if (v.start) drawStart(v.start);
   if (shown) requestAnimationFrame(focusFirst);
   // When the question was on screen for the eye: only a yes that began after that counts.
   if ((S?.ask?.id ?? null) !== askShown) {

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import type { SessionView } from './bus.ts';
-import { configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
+import { CodexParser, configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, turnOutcome, turnScript } from './codexproto.ts';
+import { bridgeArgs, cleanHome, codexLock, itemOk, lockReady, type CodexLock } from './codexlock.ts';
 import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { userSecrets } from './safeenv.ts';
@@ -97,11 +98,11 @@ export class CodexSession {
     return consoleScreen(this.dir, { harness: 'codex', model: m && m !== 'Codex default' ? m : null, live: this.busy, lines });
   }
 
-  private writeConfig(spec: SessionSpec) {
+  private writeConfig(spec: SessionSpec, lock: CodexLock | null) {
     // JAIL2: sticky, so codex (agent) can't replace the server's config.toml (`codex mcp add` renames a new one over it).
     lockConfigDir(this.home);
     const r = this.engine ? runtime(this.engine) : null;
-    const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: spec.noTools ? 'read-only' : 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: engineToolServers('codex', spec.mcpServers), ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
+    const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: spec.noTools ? 'read-only' : 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: engineToolServers('codex', spec.mcpServers), ...(lock ? { locked: lock.use, folders: [spec.cwd, fs.existsSync(spec.cwd) ? fs.realpathSync(spec.cwd) : spec.cwd] } : {}), ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
     // 0640 like Claude's mcp.json: a tool's http headers may carry this session's token.
     atomicWrite(path.join(this.home, 'config.toml'), toml, 0o640);
     atomicWrite(path.join(this.home, 'AGENTS.md'), spec.appendSystemPrompt ?? '');
@@ -121,7 +122,17 @@ export class CodexSession {
         sent = true;
       } else {
         if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
-        this.writeConfig(spec);
+        const lock = this.engine && !spec.companion ? null : codexLock(spec);
+        if (lock) {
+          // An open-source engine on Codex's program was never tried: Companion refuses it before this too.
+          const p = this.engine ? { ok: false, why: 'This engine can’t be used here.' } : lockReady(lock, config.codexBin);
+          if (!p.ok) return { ok: false, sent, text: '', reason: 'error', error: p.why ?? 'Codex can’t be used here.' };
+          fs.mkdirSync(spec.cwd, { recursive: true });
+          fs.mkdirSync(this.home, { recursive: true });
+          cleanHome(this.home);
+        }
+        this.writeConfig(spec, lock);
+        const instead = lock?.use === 'companion' ? bridgeArgs(lock, { bin: config.codexBin, home: this.home, cwd: spec.cwd, threadId: rec.threadId ?? null }) : null;
         if (await hasSession(this.tmuxName)) await killSession(this.tmuxName);
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
@@ -167,8 +178,8 @@ export class CodexSession {
               placeSignInFile(authSrc, authDst);
               await host.startDirect(this.tmuxName, {
                 wrap: guard.wrapArgv,
-                file: config.codexBin,
-                args: ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
+                file: instead ? process.execPath : config.codexBin,
+                args: instead ?? ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
                 cwd: spec.cwd,
                 env: sessionEnv,
                 stdinFile: file('prompt.txt'),
@@ -201,7 +212,7 @@ export class CodexSession {
             });
           }
         } else {
-          const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine });
+          const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine, ...(instead ? { instead: [process.execPath, ...instead] } : {}) });
           await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
@@ -210,11 +221,14 @@ export class CodexSession {
       const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
       // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
       record.line(consoleMetaLine({ engine: 'codex', ...(this.engine ? { label: this.consoleLabel() } : {}), model: spec.model || '', effort: spec.effort || '' }));
+      const locked = this.engine ? null : codexLock(spec);
+      const parser = new CodexParser(locked?.use === 'none' ? (item) => itemOk(locked, item) : undefined);
       const f = await followTurn({
         dir: this.dir,
         record,
+        parser,
         alive: () => hasSession(this.tmuxName),
-        cancelled: () => this.cancelled,
+        cancelled: () => this.cancelled || !!parser.breach,
         deadline: sentAt + (opts.timeoutMs ?? 60 * 60_000),
         kill: () => killSession(this.tmuxName),
         onEvent: (e) => opts.onEvent?.(e as TranscriptEvent),
@@ -222,6 +236,11 @@ export class CodexSession {
       const p = f.parser;
       if (p.threadId && p.threadId !== rec.threadId) store.update(() => (rec.threadId = p.threadId));
       this.writeStatus(spec, p);
+      if (parser.breach) {
+        await killSession(this.tmuxName);
+        store.update(() => (rec.threadId = null)); // what it saw there is not carried on
+        return { ok: false, sent, text: '', reason: 'error', error: 'Stopped: Codex did something Kriya does not allow here.' };
+      }
       const o = turnOutcome(f);
       // A usage limit is a turn that ended (the worker waits for the reset); its text carries what limits.ts reads.
       const reason: TurnResult['reason'] = o.ok ? 'done' : o.kind === 'signed-out' || o.kind === 'cancelled' || o.kind === 'exited' || o.kind === 'timeout' ? o.kind : 'error';

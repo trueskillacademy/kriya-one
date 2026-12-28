@@ -42,7 +42,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     return p;
   }
   const mic = (p: Page) => p.evaluate(async () => (await import('/ui/voice.js' as any)).micTrack()?.readyState ?? 'off');
-  const say = (p: Page, id: string, re: RegExp) => p.waitForFunction(([i, s]) => new RegExp(s!).test(document.getElementById(i!)!.textContent!), [id, re.source] as const, { timeout: 8000 });
+  const say = (p: Page, id: string, re: RegExp) => p.waitForFunction(([i, s]) => new RegExp(s!).test((document.getElementById(i!) ?? document.getElementById('start')!.shadowRoot!.getElementById(i!))!.textContent!), [id, re.source] as const, { timeout: 8000 });
 
   // Asked from here: waitForFunction takes a promise as a yes, so an async check in the page would not wait at all.
   const until = async (f: () => Promise<boolean>, what: string, ms = 20_000) => {
@@ -70,7 +70,7 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await p.context().close();
   });
 
-  test('touching the choice or “Don’t start yet” ends the countdown; a gone model and a first time wait', async () => {
+  test('touching the choice or “Change” ends the countdown; a gone model and a first time wait', async () => {
     const p = await open('notready');
     await say(p, 's-line', /Starting/);
     await p.click('#b-model');
@@ -84,6 +84,28 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
       await q.waitForSelector('[data-do="start"]');
       assert.doesNotMatch((await q.textContent('#s-line'))!, /Starting/);
       await q.context().close();
+    }
+  });
+
+  test('pictures: the start screen, counting and choosing', { skip: process.env.SCREENSHOT_DIR ? false : 'SCREENSHOT_DIR' }, async () => {
+    await go('idle');
+    await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) }); // a last choice: it counts
+    // The stand-in server fills no template: Kriya's colours are put in here.
+    const colours = `<style>${fs.readFileSync(path.resolve(import.meta.dirname, '..', 'brands/neutral/tokens.css'), 'utf8')}</style>`;
+    for (const scheme of ['light', 'dark'] as const) for (const [name, width] of [['desktop', 382], ['phone', 320]] as const) {
+      const p = await open('notready');
+      await p.evaluate((c) => {
+        document.head.insertAdjacentHTML('beforeend', c);
+        for (const n of [...document.body.childNodes]) if (n.nodeType === 3 && /{{/.test(n.nodeValue!)) n.remove();
+        (document.querySelector('.mark') as HTMLElement).style.visibility = 'hidden';
+      }, colours);
+      await p.setViewportSize({ width, height: 600 });
+      await p.emulateMedia({ colorScheme: scheme });
+      await say(p, 's-line', /Starting in/);
+      await p.screenshot({ path: `${process.env.SCREENSHOT_DIR}/companion-${name}-${scheme}-counting.png` });
+      await p.click('#b-engine');
+      await p.screenshot({ path: `${process.env.SCREENSHOT_DIR}/companion-${name}-${scheme}-choosing.png` });
+      await p.context().close();
     }
   });
 

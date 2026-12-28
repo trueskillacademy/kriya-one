@@ -13,6 +13,7 @@ import { baseName, INSTRUCTIONS, isCarryOn, isSpokenYes, isStop, parseReply, pla
 import { config, defaultClaudeModel, paths } from './config.ts';
 import * as desktop from './desktopdriver.ts';
 import * as engineRegistry from './engineregistry.ts';
+import { NAMED, safeEngine, safeFor } from './enginesafety.ts';
 import * as guard from './guard.ts';
 import { newHarnessSession, type HarnessName, type HarnessSession } from './harness.ts';
 import { workerInstructions } from './instructions.ts';
@@ -78,7 +79,8 @@ interface Item {
 }
 interface Saved {
   on: boolean;
-  choice: { model: string; label: string; effort: string } | null;
+  /** auto false: the start screen waits for Start. */
+  choice: { model: string; label: string; effort: string; auto?: boolean } | null;
   workerId: string | null;
   /** The request that runs: found here after a restart, it was cut off. */
   current: Item | null;
@@ -113,13 +115,17 @@ export interface Deps {
 const FILE = 'companion.json';
 const TOOLS = ['desktop', 'web-browser', 'file-search'];
 /**
- * The engines Companion offers, the one list: only those where Kriya checks every shell command before it runs, so that
- * deleting needs the user's click (session.ts PreToolUse → checkCommand). Claude Code, and the local models, which run
- * through it. Codex and Antigravity have no such check yet: add one here once it has.
+ * The engines Companion offers (enginesafety.ts): only those where Kriya checks every shell command before it runs, so
+ * that deleting needs the user's click (checkCommand): Claude Code and the local models, which run through it
+ * (session.ts PreToolUse), and Antigravity in a locked session (agylock.ts), on a version that was tried.
  */
-const ENGINES = ['claude', 'local'];
 const NOT_OFFERED = 'This model is no longer offered. Choose another one.';
-export const offers = (harness: string) => ENGINES.includes(harness);
+export const offers = (harness: string) => safeFor(harness, 'companion').ok;
+/** Why Companion can't run on it, or null. */
+const unsafe = (e: engineRegistry.EngineRecord): string | null => {
+  const s = safeEngine(e, 'companion');
+  return s.ok ? null : NAMED.includes(e.id) ? s.why! : NOT_OFFERED;
+};
 const TEXT_MAX = 4000;
 const TURN_MS = 4 * 60 * 60_000;
 /** How long after the last window went without a word its engine is put to sleep. */
@@ -206,9 +212,9 @@ function spec(): SessionSpec {
 // ---------------------------------------------------------------- the models
 
 export const engineWhy = (e: engineRegistry.EngineRecord | undefined): string | null =>
-  e && !offers(e.id) ? NOT_OFFERED : !e ? 'This engine is not on this computer any more.'
+  !e ? 'This engine is not on this computer any more.'
     : !e.available ? e.why || `${e.label} is not installed here.`
-      : e.signedIn === true ? null
+      : e.signedIn === true || !NAMED.includes(e.id) ? unsafe(e)
         : e.id === 'local' ? 'No local model is set up (Settings → Models & services).'
           : `${e.label} is not signed in. Sign it in under Settings → AI engines.`;
 
@@ -233,7 +239,8 @@ export function chosen(b: any, l: engineRegistry.EngineRecord[]) {
   if (!m) {
     const e = l.find((x) => x.id === id.split('/')[0]);
     if (!l.length) throw new CompanionError(503, 'not_ready', 'Kriya has just started and is still checking which models are here. Try again in a moment.');
-    if (e && offers(e.id) && engineWhy(e)) throw new CompanionError(503, 'not_ready', engineWhy(e)!);
+    if (e && e.available && e.signedIn === true && unsafe(e)) throw new CompanionError(409, 'model_gone', unsafe(e)!);
+    if (e && NAMED.includes(e.id) && engineWhy(e)) throw new CompanionError(503, 'not_ready', engineWhy(e)!);
     throw new CompanionError(409, 'model_gone', NOT_OFFERED);
   }
   const effort = String(b?.effort ?? '');
@@ -250,7 +257,22 @@ export function choices(l: engineRegistry.EngineRecord[], c: Saved['choice']) {
   const models = offered(l);
   const there = c && models.find((m) => m.id === c.model);
   const why = !c || there ? null : !l.length ? 'Kriya is still checking which models are here.' : engineWhy(l.find((e) => e.id === c.model.split('/')[0])) ?? NOT_OFFERED;
-  return { models, checking: !l.length, last: c ? { ...c, ...(there ? { label: there.label } : {}), available: !!there, ...(why ? { why } : {}) } : null };
+  // The start screen names every engine; one that can't be used says why.
+  const engines = l.filter((e) => NAMED.includes(e.id)).map((e) => {
+    const no = engineWhy(e);
+    return { id: e.id as string, label: e.label, ready: !no, ...(no ? { why: no } : {}), models: no ? [] : models.filter((m) => m.engine === e.id).map((m) => ({ id: m.id, label: m.label })), efforts: e.efforts };
+  });
+  return { models, engines, checking: !l.length, last: c ? { ...c, auto: c.auto !== false, ...(there ? { label: there.label } : {}), available: !!there, ...(why ? { why } : {}) } : null };
+}
+
+/** “Start by itself next time”, changed without starting. */
+function auto(b: any) {
+  if (typeof b?.auto !== 'boolean') throw new CompanionError(400, 'bad_request', 'auto is true or false.');
+  if (f.choice) {
+    f.choice = { ...f.choice, auto: b.auto };
+    save();
+  }
+  return { ok: true };
 }
 
 async function start(b: any) {
@@ -284,7 +306,9 @@ async function start(b: any) {
     forgetSession(w!.id);
   }
   fs.mkdirSync(w!.folder, { recursive: true });
-  f.choice = { model: id, label, effort };
+  // Starts by itself next time, unless the user unticked that (a choice from before this existed: yes).
+  const byItself = typeof b.auto === 'boolean' ? b.auto : f.choice?.auto !== false;
+  f.choice = { model: id, label, effort, ...(byItself ? {} : { auto: false }) };
   closing = false;
   if (w!.status === 'stopped') setStatus('idle');
   publishWorkers();
@@ -352,7 +376,10 @@ const chat = (role: 'user' | 'event', text: string, meta: Record<string, unknown
 function need(): Worker {
   const w = worker();
   if (!w) throw new CompanionError(409, 'not_started', 'Choose a model and press Start first.');
-  if (!offers(w.harness ?? 'claude')) throw new CompanionError(409, 'model_gone', NOT_OFFERED); // saved before its engine was left out
+  // Saved before its engine was left out, or its version isn't one that was tried.
+  const e = deps.enginesNow().find((x) => x.id === (w.harness ?? 'claude'));
+  const no = e ? unsafe(e) : offers(w.harness ?? 'claude') ? null : NOT_OFFERED;
+  if (no) throw new CompanionError(409, 'model_gone', no);
   return w;
 }
 
@@ -783,7 +810,7 @@ const refusal = (who: Who): CompanionError | null =>
       : !f.on ? new CompanionError(404, 'off', 'Companion (Beta) is off. Turn it on in Settings.')
         : null;
 
-const CALLS: Record<string, (b: any) => unknown> = { start, say, answer, stop, 'carry-on': carryOn, remove, pause, close };
+const CALLS: Record<string, (b: any) => unknown> = { start, auto, say, answer, stop, 'carry-on': carryOn, remove, pause, close };
 
 export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: ReadJson, who: Who): Promise<boolean> {
   const p = url.pathname;
