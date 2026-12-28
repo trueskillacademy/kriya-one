@@ -79,6 +79,8 @@ replaces the first one's key or service.
 - **A plain `kriya-host join URL CODE`** on a machine whose `~/.kriya-host` is joined to another address picks
   `~/.kriya-host-<host>-<port>`, the service `kriya-host-<host>-<port>`, the jobs folder `~/kriya-jobs-<host>-<port>`
   (unless `--root`) and `KRIYA_HOST_LAUNCHPAD_HEAL=off`, and prints them. A re-join to the same address is as before.
+- **Kriya's address changed** and `KRIYA_HOST_HOME` (or `KRIYA_HOST_UNIT`) is set, as in the first point: the join is
+  refused, so that a test can't replace a working one by mistake (0.5.10). Add `KRIYA_HOST_HOME_EXPLICIT=1` to do it.
 - **Later commands** for that one need the same two variables: `KRIYA_HOST_HOME=~/.kriya-host-therapist
   KRIYA_HOST_UNIT=kriya-host-therapist npx -y https://getkriya.in/kriya-host.tgz status` (or `uninstall`).
   `KRIYA_HOST_HOME` alone finds it too (the name is saved in its `config.json`).

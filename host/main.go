@@ -263,6 +263,10 @@ func cmdJoin(args []string) {
 	if err := refuseOwnJobHost("joining"); err != nil {
 		fail("not joining: %v", err)
 	}
+	// HOST-UPD2: nor over a Kriya Host joined to another Kriya, in a job or not, before the join code is spent.
+	if err := refuseOtherJoin(u); err != nil {
+		fail("not joining: %v", err)
+	}
 	// The service this join starts must be free or this folder's own: checked before the join code is spent.
 	if !*noStart && !*replace {
 		if err := foreignService("start"); err != nil {

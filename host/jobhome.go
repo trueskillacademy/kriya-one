@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const jobHomeVar = "KRIYA_HOST_JOB_HOME"
@@ -71,4 +72,21 @@ func refuseOwnJobHost(what string) error {
 	return fmt.Errorf("this runs inside a job of the Kriya Host in %s: %s here would change that Kriya Host (its key, config and service). "+
 		"For a separate Kriya Host (a test one) set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); "+
 		"to %s this one on purpose, set KRIYA_HOST_HOME_EXPLICIT=1", jh, what, what)
+}
+
+// refuseOtherJoin (HOST-UPD2): an error when this folder's Kriya Host is joined to another address than u, still valid,
+// without KRIYA_HOST_HOME_EXPLICIT=1. NAT-SEC5 covers only a join inside a job of that Kriya Host; a test or script with
+// its KRIYA_HOST_HOME (or only a KRIYA_HOST_UNIT) set overwrote its settings while it ran. A join to the same address,
+// after a removal, or without those two (it gets a folder of its own, joinInstance) goes on as before.
+func refuseOtherJoin(u string) error {
+	if os.Getenv("KRIYA_HOST_HOME_EXPLICIT") == "1" {
+		return nil
+	}
+	old, err := loadConfig()
+	if err != nil || old.URL == "" || old.Key == "" || old.Revoked || strings.TrimRight(old.URL, "/") == u {
+		return nil
+	}
+	return fmt.Errorf("the Kriya Host in %s is joined to %s: joining %s here would replace its key and settings. "+
+		"For another Kriya set KRIYA_HOST_HOME to a folder of its own (and KRIYA_HOST_UNIT); "+
+		"if your Kriya's address changed, or to replace that join on purpose, set KRIYA_HOST_HOME_EXPLICIT=1", baseDir(), old.URL, u)
 }

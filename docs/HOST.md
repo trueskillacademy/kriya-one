@@ -70,7 +70,7 @@ owner resumes them. The check runs at start, when a machine joins, rejoins or re
 
 The update is a task job running the install command with:
 
-    … | sh -s -- --portal <portal> --version <v> --sha256 <hex> --check-token <t> --wait 180
+    … | sh -s -- --url <kriya> --portal <portal> --version <v> --sha256 <hex> --check-token <t> --wait 180
 
 `<portal>` is `KRIYA_PORTAL_URL` (default https://getkriya.in), never anything from a request; `<hex>` is the
 binary's line in `<portal>/host/<v>/SHA256SUMS`, read by the server. install.sh downloads
@@ -99,6 +99,21 @@ now retries it; a newer Kriya One starts a new rollout). Audit: `host.autoupdate
 - Kriya One shows **Waiting for <machine>** (`waiting-back`) for a machine that is offline during its update, for as long
   as it takes; the inbox hears it once (audit `host.autoupdate.waiting`). The others wait; Resume lets them go on. Back
   with the old version, its job's `jobstate` says how it ended (also for a Kriya Host older than 0.5.9).
+
+**The right folder, and the real reason (HOST-UPD2, 0.5.10)**
+
+- The update's job is named `hwupd…`. install.sh and install.ps1 take the Kriya Host folder from it
+  (`HW_STATE=<folder>/jobs/hwupd…`, set by every Kriya Host since 0.5.0) and the service name from that folder's
+  config.json; no other folder is looked at. A job with another name (a host worker) never counts as an update job.
+- When that config.json names another address than `--url` (the one the running Kriya Host uses), or has no valid join,
+  the update stops before any change: a restart would lose the computer. The row says so. To repair it in the same
+  folder, put `KRIYA_HOST_HOME=<folder> KRIYA_HOST_HOME_EXPLICIT=1` before `sh` in the join command.
+- Every other early end is reported too: by the installer, or by its last line, read from the job. Keys, tokens, join
+  codes and sign-ins are taken out. "Cut off" is left for a job that was killed, timed out or never ran.
+- An update never makes a new Kriya Host folder.
+- A join into the folder of a Kriya Host that is joined to another address is refused before the code is spent, in a job
+  or not (`kriya-host join`, install.sh, install.ps1), unless `KRIYA_HOST_HOME_EXPLICIT=1`. Joining again to the same
+  address, or after a removal, works as before; without `KRIYA_HOST_HOME` another Kriya still gets a folder of its own.
 
 The portal serves the last 3 Kriya Host versions (`scripts/portal-copy.sh` keeps the copied `host/<v>/` and the 2
 newest already there, each checked against its SHA256SUMS; `KRIYA_HOST_KEEP` changes the count), so a Kriya One up to

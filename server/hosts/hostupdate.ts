@@ -10,6 +10,7 @@ import { emit } from './bus.ts';
 import { paths } from './config.ts';
 import * as users from './users.ts';
 import type { User } from './users.ts';
+import { redactSecrets } from '../codexproto.ts';
 
 export { cmpVersion };
 
@@ -296,13 +297,34 @@ async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'hos
   return { ok: true, job, command: u.script };
 }
 
+/** What a machine says about its update, fit to show: one line, no key, token, join code or sign-in in it. */
+function plain(reason: string) {
+  const s = reason
+    .replace(/\bkh_[\w-]+/g, '…')
+    .replace(/\/\/[^\s/@]+@/g, '//')
+    .replace(/(update-check\/|(?:--?check-?token|--?join|--?code)[ =]+)[^\s;]+/gi, '$1…')
+    .replace(/\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){1,2}\b/g, '…')
+    .replace(/\b[0-9a-f]{32}\b/gi, '…');
+  return redactSecrets(s).replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/** The last line an installer printed (not the lines PowerShell adds below an error). */
+function lastLine(output: string) {
+  const lines = output
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(\+ |At line:|At .*:\d+ char:|[|~+\s]+$)/.test(l));
+  return (lines.at(-1) ?? '').replace(/^\| +/, '').slice(0, 400);
+}
+
 function failed(id: string, reason: string, guessed = false) {
   const s = load();
   const rec = s.machines[id];
   if (rec?.state === 'failed' && rec.guessed && !guessed) {
     // This server had given up; now the machine says how it really ended.
     rec.guessed = false;
-    rec.reason = reason.replace(/\s+/g, ' ').trim().slice(0, 300) || rec.reason;
+    rec.reason = plain(reason) || rec.reason;
     if (s.rollout?.paused?.machine === id) s.rollout.paused.reason = rec.reason ?? '';
     save();
     users.audit('host', 'host.autoupdate.failed', { machine: id, from: rec.from, to: rec.target, by: rec.by, canary: rec.canary, reason: rec.reason });
@@ -313,7 +335,7 @@ function failed(id: string, reason: string, guessed = false) {
   const m = hostlink.find(id);
   const label = m?.label ?? id;
   rec.state = 'failed';
-  rec.reason = reason.replace(/\s+/g, ' ').trim().slice(0, 300) || 'failed';
+  rec.reason = plain(reason) || 'failed';
   rec.endedAt = iso(deps.now());
   const ro = rolloutFor(s, rec.target);
   ro.paused = { machine: id, label, reason: rec.reason, at: rec.endedAt };
@@ -357,7 +379,14 @@ async function settle(id: string) {
   // Only a clear answer decides: the job ended, or there is no such job (it never started there).
   if (!st || st.running === true || (st.running !== false && st.exists !== false)) return;
   const said = [...String(st?.output ?? '').matchAll(/^kriya-host update: (.+)$/gm)].at(-1)?.[1];
-  failed(id, said ?? `the update was cut off on ${m.label} before it was finished${st?.exit?.timedOut ? ' (it took too long)' : ''}; Kriya Host ${m.info?.version ?? '?'} still runs there`);
+  if (said) return failed(id, said);
+  // HOST-UPD2: it ended by itself without saying so the usual way: its own last line is the reason. Killed, timed out or
+  // never started: cut off, with the last line it got to.
+  const last = lastLine(String(st?.output ?? ''));
+  const code = st?.exit?.code;
+  const still = `Kriya Host ${m.info?.version ?? '?'} still runs there`;
+  if (last && !st?.exit?.timedOut && typeof code === 'number' && code >= 0 && code < 128) return failed(id, `the update stopped on ${m.label}: ${last.slice(0, 200)}; ${still}`);
+  failed(id, `the update was cut off on ${m.label} before it was finished${st?.exit?.timedOut ? ' (it took too long)' : ''}; ${still}${last ? ` (its last line: ${last.slice(0, 120)})` : ''}`);
 }
 
 /** hostlink: a machine said hello (joined, rejoined, reconnected) with its version. */

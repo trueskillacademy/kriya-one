@@ -113,3 +113,33 @@ func TestJoinCLIInsideAJobLeavesTheHostAlone(t *testing.T) {
 		t.Fatal("config.json changed by uninstall")
 	}
 }
+
+// HOST-UPD2: a join by any process (not in a job) into the folder of a Kriya Host joined to another address is refused
+// before the join code is spent; the owner's re-joins still work.
+func TestJoinOverAnotherKriyasHostNeedsExplicit(t *testing.T) {
+	s := newKHSandbox(t)
+	own := filepath.Join(s.home, ".kriya-host")
+	s.joined(own) // to http://k:8810
+	before := s.read(filepath.Join(own, "config.json"))
+	url, joins := stubJoin(t)
+	for _, env := range [][]string{{"KRIYA_HOST_HOME=" + own}, {"KRIYA_HOST_UNIT=t2-x"}} {
+		out, code := s.kh(env, "join", url, "ABCD-EFGH-JKLM", "--no-start")
+		if code == 0 || !strings.Contains(out, "is joined to http://k:8810") || !strings.Contains(out, "KRIYA_HOST_HOME_EXPLICIT=1") {
+			t.Fatalf("%v: code %d\n%s", env, code, out)
+		}
+		if *joins != 0 || s.read(filepath.Join(own, "config.json")) != before {
+			t.Fatalf("%v: the code was spent or config.json changed", env)
+		}
+	}
+	// On purpose, and then again to the same address.
+	for _, env := range [][]string{{"KRIYA_HOST_HOME=" + own, "KRIYA_HOST_HOME_EXPLICIT=1"}, {"KRIYA_HOST_HOME=" + own}} {
+		if out, code := s.kh(env, "join", url, "ABCD-EFGH-JKLM", "--no-start"); code != 0 {
+			t.Fatalf("%v: code %d\n%s", env, code, out)
+		}
+	}
+	// Without either variable another Kriya gets a folder of its own, as before.
+	url2, _ := stubJoin(t)
+	if out, code := s.kh(nil, "join", url2, "ABCD-EFGH-JKLM", "--no-start"); code != 0 || !strings.Contains(out, "a Kriya Host of its own") {
+		t.Fatalf("a second Kriya: code %d\n%s", code, out)
+	}
+}

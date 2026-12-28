@@ -1081,14 +1081,16 @@ const hostUpdateOf = (id: string) => {
  * it; for several Kriya Ones on one machine, this one's Kriya Host folder and service (onehosts.ts instanceCommands).
  * KH1 `checked`: the binary comes from the Kriya portal for that version and is refused unless its SHA-256 is the one
  * given (from the portal's SHA256SUMS); with a token, install.sh waits for the rejoin and rolls back without it
- * (hostupdate.ts). Every value is checked here: nothing else reaches the shell line.
+ * (hostupdate.ts). HOST-UPD2: that one is Kriya's own job there: it is given the address as the machine knows it (install.sh
+ * compares it with that Kriya Host's settings) and finds its folder and service by its job (hwupd…), so the instance's
+ * folder is not guessed here. Every value is checked here: nothing else reaches the shell line.
  */
 export function updateCommand(m: Joined, name = process.env.KRIYA_ONE_NAME ?? '', checked?: { portal: string; version: string; sha256: string; token?: string; wait?: number }) {
   const b = (m.info?.url ?? '').replace(/\/+$/, '');
   if (!b) throw new HostError(`${m.label} hasn't said which Kriya address it uses: run the install command from Settings → Machines there`, 409);
   if (!/^https?:\/\/[^\s'"`;|&$<>()\\]+$/.test(b)) throw new HostError(`${m.label}'s Kriya address isn't a plain http(s) address: run the install command from Settings → Machines there`, 409);
   const named = /^[a-z0-9][a-z0-9-]{0,30}$/.test(name) && name !== 'assistant';
-  const env = named ? { KRIYA_HOST_HOME: `~/.kriya-host-${name}`, KRIYA_HOST_UNIT: `kriya-host-${name}`, KRIYA_HOST_LAUNCHPAD_HEAL: 'off' } : {};
+  const env = named && !checked?.token ? { KRIYA_HOST_HOME: `~/.kriya-host-${name}`, KRIYA_HOST_UNIT: `kriya-host-${name}`, KRIYA_HOST_LAUNCHPAD_HEAL: 'off' } : {};
   const win = m.info?.os === 'windows';
   const root = m.info?.root || '';
   const folder = root ? (win ? `${root.replace(/[\\/]+$/, '')}\\.kriya-host-update` : `${root.replace(/\/+$/, '')}/.kriya-host-update`) : '';
@@ -1101,8 +1103,8 @@ export function updateCommand(m: Joined, name = process.env.KRIYA_ONE_NAME ?? ''
     if (!/^[0-9a-f]{64}$/.test(sha256)) throw new HostError('not a SHA-256', 500);
     if (token !== undefined && !/^[0-9a-f]{32}$/.test(token)) throw new HostError('not an update token', 500);
     const w = Number.isInteger(wait) && wait! > 0 && wait! < 10_000 ? wait! : 180;
-    sh = ` -s -- --portal ${portal} --version ${version} --sha256 ${sha256}${token ? ` --check-token ${token} --wait ${w}` : ''}`;
-    ps = ` -Portal ${portal} -Version ${version} -Sha256 ${sha256}${token ? ` -CheckToken ${token} -Wait ${w}` : ''}`;
+    sh = ` -s --${token ? ` --url ${b}` : ''} --portal ${portal} --version ${version} --sha256 ${sha256}${token ? ` --check-token ${token} --wait ${w}` : ''}`;
+    ps = `${token ? ` -Url ${b}` : ''} -Portal ${portal} -Version ${version} -Sha256 ${sha256}${token ? ` -CheckToken ${token} -Wait ${w}` : ''}`;
   }
   if (win) {
     const pe = Object.entries(env).map(([k, v]) => `$env:${k}="${v.replace(/^~\//, '$HOME/')}"; `).join('');
