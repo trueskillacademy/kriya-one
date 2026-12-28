@@ -912,7 +912,8 @@ Kriya as a desktop of apps, and as a home screen on the phone. Your work and you
   **Re-calibrate**. A recording that cannot be sent stays in the chat
   with **Resend**.
 - **Silence before sending**, in the same row, is how long Kriya waits after your last word: 0.6 seconds, or what you choose
-  from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. The same setting is in Settings → Voice.
+  from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
+  Kriya writes down what you said before. The same setting is in Settings → Voice.
 - **As an app on your phone:** in Chrome, open the OS view, then the menu (⋮) → **Install app**. It opens without the
   browser's bar, in the view you used last. If an older Kriya icon shows the browser's bar, remove that icon first.
   On the desktop, right-click it → **Install as app**.

@@ -87,9 +87,10 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   });
 
   const nothing = () => L.muted || note(UNCLEAR); // muted over nothing but the room's noise: nothing is wrong
-  function startTake() {
+  /** agoMs: how long ago the sentence began, when the detector could not start it at once. */
+  function startTake(agoMs = 0) {
     if (!ear.listening || heardOthers.size) return;
-    began = performance.now();
+    began = performance.now() - agoMs; // a “yes” from before a question is no answer to it
     void startListening({ label, kind, deliver: sentence, nothing });
   }
   onVoice((v) => {

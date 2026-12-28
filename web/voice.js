@@ -743,7 +743,7 @@ function fallbackNotice() {
 // nothing else is going on. When you start talking, a take starts by itself (with the second before it, so the
 // first word isn't cut, on WAV and compressed uploads alike), and the silence pause sends ONLY the finished utterance.
 // Detection is muted while Kriya's own TTS is playing (no false sends), during a take, or when this panel isn't on screen.
-const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null, keepHeard: false, shortWords: false, redo: 0 };
+const listen = { on: false, phase: 'off', thresholdDb: null, noiseFloorDb: null, start: null, src: null, node: null, vad: null, ring: [], ringN: 0, ringEnd: 0, pre: null, keepHeard: false, shortWords: false, redo: 0, next: null, keepFrom: null };
 const hfListeners = new Set();
 const emitHf = () => {
   const snap = handsFreeState();
@@ -764,6 +764,7 @@ let hushed = false;
 export function hushListening(on) {
   if (hushed === !!on) return;
   hushed = !!on;
+  if (hushed) dropNext();
   if (!hushed) Object.assign(listen, { ring: [], ringN: 0 });
   listen.vad?.setTtsPlaying(hushed || speaking);
   rec.vad?.setTtsPlaying(hushed || speaking);
@@ -778,6 +779,11 @@ export const PREROLL_S = 1.0;
 const RING_S = PREROLL_S + 1;
 // Where words said while the room is measured are kept (keepHeard), it goes back over the measuring too.
 const RING_KEEP_S = RING_S + CALIBRATE_MS_DEFAULT / 1000 + 0.5;
+// What is said while the sentence before is still being written down (shortWords: Companion and the OS view). With a short
+// silence before sending people often go on meanwhile. listen.next is where that began; its take starts when the sentence
+// before is done, and the ring keeps everything from listen.keepFrom on until then, this long at most.
+const NEXT_MAX_S = 60;
+const dropNext = () => Object.assign(listen, { next: null, keepFrom: null });
 // After a compressed hands-free take, its delayed recorder runs this much longer than the delay line strictly needs:
 // with the default 0.6 s of silence it keeps 0.25 s after the last loud frame (a soft word ending under the VAD's
 // threshold), and the take is sent 0.25 s later than a WAV one. The Opus upload is no longer than before: the same
@@ -882,10 +888,16 @@ export async function setHandsFree(on, start, { calibrate = true, keepHeard = fa
         emitHf();
       },
       onStart: (agoMs = 0) => {
-        if (!listen.on || voice.state !== 'idle' || speaking || hushed || !panelShown()) return;
+        if (!listen.on || speaking || hushed || !panelShown()) return;
+        if (voice.state === 'busy' && listen.shortWords) {
+          listen.next ??= { rate, at: listen.ringEnd };
+          listen.keepFrom ??= listen.ringEnd - PREROLL_S * rate;
+          return;
+        }
+        if (voice.state !== 'idle') return;
         // Where the VAD fired: the take reads the ring from PREROLL_S before it once its own capture begins.
         rec.fromVad = { rate, at: listen.ringEnd - Math.round((agoMs * rate) / 1000), late: agoMs > 0 };
-        listen.start?.();
+        listen.start?.(agoMs);
         if (voice.state === 'idle') rec.fromVad = null; // no take started (e.g. voice still setting up)
       },
     });
@@ -899,7 +911,8 @@ export async function setHandsFree(on, start, { calibrate = true, keepHeard = fa
       listen.ring.push(c);
       listen.ringN += c.length;
       listen.ringEnd += c.length;
-      while (listen.ringN - listen.ring[0].length > (keepHeard ? RING_KEEP_S : RING_S) * rate) listen.ringN -= listen.ring.shift().length;
+      const kept = Math.max((keepHeard ? RING_KEEP_S : RING_S) * rate, listen.keepFrom === null ? 0 : Math.min(NEXT_MAX_S * rate, listen.ringEnd - listen.keepFrom));
+      while (listen.ringN - listen.ring[0].length > kept) listen.ringN -= listen.ring.shift().length;
       // A hands-free take records from here: first the pre-roll (the ring, this chunk included), then each chunk.
       const tap = rec.tap;
       if (tap && voice.state === 'rec') {
@@ -907,8 +920,20 @@ export async function setHandsFree(on, start, { calibrate = true, keepHeard = fa
           for (const x of prerollChunks(tap.pending.at)) capture(x);
           rec.vad?.begun();
         } else capture(c);
+        if (tap.pending) listen.keepFrom = null;
         tap.pending = null;
       }
+      if (speaking || hushed || voice.state === 'rec') listen.next = null;
+      if (listen.next && voice.state === 'idle') {
+        // The sentence before is done: now this one, from where it began (as one that began while the room was measured).
+        const { at } = listen.next;
+        listen.next = null;
+        rec.fromVad = { rate, at, late: true };
+        listen.start?.(((listen.ringEnd - at) / rate) * 1000);
+        if (voice.state === 'idle') rec.fromVad = listen.keepFrom = null;
+      }
+      if (voice.state === 'idle' && !listen.next) listen.keepFrom = null;
+      if (voice.state === 'busy' && listen.shortWords && !speaking && !hushed) return void listen.vad?.feed(c, rate);
       if (voice.state !== 'idle' || speaking || hushed) {
         if (listen.vad?.speaking) listen.vad.reset();
         return;
@@ -938,6 +963,7 @@ onVoicePrefs((k, v) => {
 function stopHandsFree() {
   const was = listen.on || listen.phase !== 'off';
   listen.on = false;
+  dropNext();
   listen.phase = 'off';
   listen.vad?.close();
   try {

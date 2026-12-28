@@ -344,6 +344,26 @@ export function handsFreeCases(phone: boolean) {
       await p.evaluate(() => localStorage.removeItem('upa.handsFreePauseSec'));
     });
 
+    test('what is said while the sentence before is still being written down is a message too, from its first word', async () => {
+      await until(async () => (await mic()).voice === 'idle', 'idle');
+      const [n, m] = [takes.length, sent.length];
+      writing = 2500;
+      await p.evaluate(() => (window as any).__say());
+      await until(async () => (await mic()).voice === 'busy', 'the first is being written down');
+      const said = performance.now();
+      await p.evaluate(() => (window as any).__say([[0.3, 0.4], [0.45, 0], [0.7, 0.4], [1.9, 0]])); // over before the first is written down
+      assert.equal((await mic()).voice, 'busy');
+      assert.ok(performance.now() - said < 2400);
+      await until(() => takes.length === n + 2 && sent.length === m + 2, 'both were sent', 9000);
+      writing = 0;
+      const runs = await loud(takes.at(-1)!);
+      assert.equal(runs.length, 2, `the short first word and the rest: ${JSON.stringify(runs)}`);
+      assert.ok(runs[1]![1]! > 1.1, 'whole');
+      await until(async () => (await mic()).voice === 'idle', 'idle');
+      await nothing(1200);
+      assert.equal(takes.length, n + 2, 'each once');
+    });
+
     test('the microphone is not allowed: the part says that it could not measure, and why; Try again', async () => {
       await p.evaluate(() => { const m = navigator.mediaDevices as any; (window as any).__get = m.getUserMedia; m.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
       await $('.k-gear').click();
