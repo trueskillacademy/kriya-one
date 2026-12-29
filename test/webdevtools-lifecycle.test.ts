@@ -130,6 +130,9 @@ function listSessionProcs(stateRoot: string) {
   });
 }
 
+// Not the runner's own temp folder: its path is too long for the socket a full Chromium makes in its profile (108 characters).
+const stateDir = (name: string) => fs.mkdtempSync(`/tmp/dtm-${name}-`);
+
 async function waitForZero(stateRoot: string, timeoutMs = 6_000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
@@ -184,7 +187,7 @@ describe('DT-MEM1: web-devtools Chromium bounds, WebGL rendering, and clean sess
 const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.includes('chrome-devtools-mcp');
 
   test('normal end: WebGL renders, memory flags are active, and 0 processes remain after close', { timeout: 90_000 }, async () => {
-    const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dtmem1-normal-'));
+    const stateRoot = stateDir('normal');
     try {
       const { c } = await startSession(stateRoot);
       const procs = listSessionProcs(stateRoot);
@@ -207,7 +210,7 @@ const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.inc
   });
 
   test('crash: SIGKILL to chrome-devtools-mcp leaves 0 dangling Chromium processes', { timeout: 90_000 }, async () => {
-    const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dtmem1-crash-'));
+    const stateRoot = stateDir('crash');
     try {
       const { c } = await startSession(stateRoot);
       const procs = listSessionProcs(stateRoot);
@@ -225,7 +228,7 @@ const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.inc
   });
 
   test('killed parent: SIGKILL to mcp.mjs leaves 0 dangling devtoolsd or Chromium processes', { timeout: 90_000 }, async () => {
-    const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dtmem1-killparent-'));
+    const stateRoot = stateDir('killparent');
     try {
       const { c, t } = await startSession(stateRoot);
       const mcpPid = (t as any).pid;
@@ -246,7 +249,7 @@ const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.inc
     timeout: 90_000,
     skip: os.freemem() < 15 * 1024 ** 3 ? 'needs >=15 GB free RAM' : false,
   }, async () => {
-    const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dtmem1-memwatch-'));
+    const stateRoot = stateDir('memwatch');
     try {
       const { c } = await startSession(stateRoot);
       await c.callTool({ name: 'navigate_page', arguments: { url: `http://127.0.0.1:${port}/alloc` } }, undefined, { timeout: 60_000 });
