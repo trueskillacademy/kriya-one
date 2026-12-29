@@ -118,11 +118,8 @@ describe('MACGUARD1 · Playwright’s downloaded browsers', () => {
     }
   });
 
-  // The guard still stops Chromium at two more places than its files. Those are the owner's to open (REPORT of MACGUARD1),
-  // so they are added here only, to show that a page then opens and that nothing else is missing.
-  const TWO_RULES = '(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))\n(allow mach-register mach-lookup (global-name-regex #"^org[.]chromium[.]Chromium[.]MachPortRendezvousServer[.][0-9]+$"))\n';
   const build = mac && fs.existsSync(REAL_PW) ? fs.readdirSync(REAL_PW).find((n) => /^chromium_headless_shell-\d+$/.test(n)) : undefined;
-  test('live: with two more rules the headless browser opens a page and takes a screenshot, its profile in the tmp folder', { skip: !build && 'needs macOS and a downloaded headless shell', timeout: 60_000 }, () => {
+  test('live: a guarded worker’s command opens a page in the headless browser and takes a screenshot, its profile in the tmp folder', { skip: !build && 'needs macOS and a downloaded headless shell', timeout: 60_000 }, () => {
     spawnSync('cp', ['-Rc', path.join(REAL_PW, build!), path.join(PW, build!)]);
     const bin = path.join(PW, build!, fs.readdirSync(path.join(PW, build!)).find((n) => n.startsWith('chrome-'))!, 'chrome-headless-shell');
     put(path.join(WORK, 'shot.cjs'), `
@@ -136,10 +133,50 @@ describe('MACGUARD1 · Playwright’s downloaded browsers', () => {
         console.log(await p.title(), fs.readdirSync(process.env.TMPDIR).some((n) => n.startsWith('playwright_chromiumdev_profile-')));
         await b.close(); s.close();
       })().catch((e) => { console.error(e.message); process.exit(1); });`);
-    const g = guard();
-    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', ng.buildSeatbeltProfile(g.shellPlan!) + TWO_RULES, process.execPath, 'shot.cjs'], { cwd: WORK, encoding: 'utf8', timeout: 50_000, env: { HOME, PATH: process.env.PATH, TMPDIR: g.shellPlan!.tmpDir } });
-    assert.deepEqual([r.status, r.stdout], [0, 'MG1 page true\n'], r.stderr);
+    const r = sh(`"${process.execPath}" shot.cjs`); // the shell and the profile Kriya gives a worker, nothing added
+    assert.deepEqual([r.code, r.out], [0, 'MG1 page true\n'], r.err);
     assert.equal(fs.readFileSync(path.join(WORK, 'shot.png')).subarray(1, 4).toString(), 'PNG');
+  });
+
+  test('the profile opens one IOKit client and one family of mach names for Chromium, no more', { skip: process.platform === 'win32' && 'POSIX paths' }, () => {
+    const lines = ng.buildSeatbeltProfile({ cwd: WORK, home: HOME, tmpDir: path.join(AGENT, 'native-tmp', 'w-claude') }).split('\n');
+    assert.deepEqual(lines.filter((l) => /iokit/.test(l)), ['(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))']);
+    assert.deepEqual(lines.filter((l) => /mach-register|mach\*|global-name-regex|global-name-prefix/.test(l)), ['(allow mach-register mach-lookup (global-name-regex #"^org[.]chromium[.]Chromium[.]MachPortRendezvousServer[.][0-9]+$"))']);
+  });
+
+  const cc = mac && spawnSync('/usr/bin/xcrun', ['--find', 'cc']).status === 0;
+  test('live: other IOKit clients and other mach names are still refused', { skip: !cc && 'needs macOS and a C compiler', timeout: 60_000 }, () => {
+    put(path.join(WORK, 'probe.c'), `
+      #include <IOKit/IOKitLib.h>
+      #include <servers/bootstrap.h>
+      #include <stdio.h>
+      int main(int c, char **v) { // open CLASS | register NAME | lookup NAME, in pairs; prints each result code
+        for (int i = 1; i + 1 < c; i += 2) {
+          int r; mach_port_t p = 0;
+          if (v[i][0] == 'o') {
+            io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(v[i + 1])); io_connect_t k = 0;
+            r = s ? IOServiceOpen(s, mach_task_self(), 0, &k) : -1;
+          } else r = v[i][0] == 'r' ? bootstrap_check_in(bootstrap_port, v[i + 1], &p) : bootstrap_look_up(bootstrap_port, v[i + 1], &p);
+          printf("%s %s %d\\n", v[i], v[i + 1], r);
+        }
+      }`);
+    const made = spawnSync('/usr/bin/xcrun', ['cc', '-framework', 'IOKit', 'probe.c', '-o', 'probe'], { cwd: WORK, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    const [OK, IO_REFUSED, MACH_REFUSED, MACH_UNKNOWN] = [0, -536870174, 1100, 1102]; // kIOReturnNotPermitted, BOOTSTRAP_NOT_PRIVILEGED, BOOTSTRAP_UNKNOWN_SERVICE
+    const own = `org.chromium.Chromium.MachPortRendezvousServer.${process.pid}`;
+    const open: [string, number][] = [['open IOPMrootDomain', OK], [`register ${own}`, OK], [`lookup ${own}0`, MACH_UNKNOWN]];
+    const shut: [string, number][] = [
+      ...['IOSurfaceRoot', 'AppleSMC', 'AppleKeyStore'].map((n): [string, number] => [`open ${n}`, IO_REFUSED]),
+      ...[`${own}x`, `x${own}`, `${own}.1`, 'org.chromium.Chromium.MachPortRendezvousServer.', `org.chromium.Chromium.Other.${process.pid}`, `com.google.Chrome.MachPortRendezvousServer.${process.pid}`].flatMap((n): [string, number][] => [[`register ${n}`, MACH_REFUSED], [`lookup ${n}`, MACH_REFUSED]]),
+      ...['com.apple.windowserver.active', 'com.apple.pasteboard.1', 'com.apple.tccd', 'com.apple.SecurityServer'].map((n): [string, number] => [`lookup ${n}`, MACH_REFUSED]),
+    ];
+    const want = [...open, ...shut];
+    const args = want.map(([a]) => a).join(' ');
+    const r = sh(`./probe ${args}`);
+    assert.deepEqual(r.out.trim().split('\n'), want.map(([a, n]) => `${a} ${n}`), r.err);
+    // Without the guard the same probe is refused nowhere (a Mac without one of these IOKit services says -1).
+    const free = spawnSync(path.join(WORK, 'probe'), args.split(' '), { encoding: 'utf8' }).stdout;
+    assert.doesNotMatch(free, / (-536870174|1100)$/m);
   });
 });
 

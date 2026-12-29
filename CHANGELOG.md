@@ -55,6 +55,7 @@
   its scratchpad works. Its temp files are in its own private folder, and its shell no longer tries your start files (`~/.profile`).
 - **"Denied"** is shown only for what the guard stopped. A command that failed for another reason says "failed".
 - Workers may read the test browsers Playwright downloaded (`~/Library/Caches/ms-playwright`): only those, never a browser profile there.
+  A worker can open pages with them and take screenshots.
 
 ## 0.5.10 (2026-12-28)
 

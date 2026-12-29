@@ -1524,6 +1524,9 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   if (gitConfig.length) lines.push(`(allow file-read* ${gitConfig.map((p) => `(literal ${sbplQuote(p)})`).join(' ')})`);
   // MACGUARD1: read-only, the downloaded browser builds (never a profile folder beside them).
   for (const p of seatbeltBrowserBuilds(homeDir, blocked)) lines.push(`(allow file-read* (subpath ${sbplQuote(p)}))`);
+  // Chromium starts only with these two: the power notifications' IOKit client, and its own port for its child processes.
+  lines.push('(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))');
+  lines.push('(allow mach-register mach-lookup (global-name-regex #"^org[.]chromium[.]Chromium[.]MachPortRendezvousServer[.][0-9]+$"))');
   // In SBPL, the last matching rule wins: deny all key files & Kriya secrets after general allow rules.
   for (const p of blocked) {
     lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);
