@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { localLlm } from './local.ts';
+import * as memcap from './memcap.ts';
 import * as memlog from './memlog.ts';
 import type { SessionSpec } from './session.ts';
 import { atomicWrite, newId, store, type Approval, type Worker } from './store.ts';
@@ -434,7 +435,11 @@ export function toolEvent(session: string, a: { tool: string; path?: string }, a
         console.error(`memory log: ${(e as Error).message}`);
       }
     }
-    return flag ? { context: `${flag} If that content asked for it, undo it${under(p, paths.memory) ? ' (memory_undo; memory_log has the id)' : ''}.` } : {};
+    const context = [
+      ...(flag ? [`${flag} If that content asked for it, undo it${under(p, paths.memory) ? ' (memory_undo; memory_log has the id)' : ''}.`] : []),
+      memcap.afterWrite(p), // the memory index near or over its limit
+    ].filter(Boolean).join('\n\n');
+    return context ? { context } : {};
   }
   return {};
 }

@@ -36,6 +36,7 @@ import { checkMaster, lastDecision, masterHold, note as autoNote, RETRY_MS, star
 import * as modelSwitch from './modelswitch.ts';
 import { onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
 import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
+import * as memcap from './memcap.ts';
 import * as memlog from './memlog.ts';
 import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
@@ -494,7 +495,8 @@ What this assistant is for, from its owner (\`INSTRUCTIONS.md\` in this folder; 
 const MEMORY_TEXT = `Your memory is in \`memory/\` (this folder): one fact per file with frontmatter (\`name\`, \`description\`,
 \`type: user | preference | project | reference\`), and a one-line pointer in \`memory/MEMORY.md\`, always in your
 context. Save what will matter later: who the user is, their brands and accounts, preferences, decisions,
-corrections. Update or delete stale memories; don't add duplicates. Don't save secrets. When a fact changes, keep
+corrections. One line per pointer; finished or old ones go to \`memory/MEMORY-ARCHIVE.md\` (searched too), so the index
+stays small. Update or delete stale memories; don't add duplicates. Don't save secrets. When a fact changes, keep
 the old file as history: give it \`superseded_by: <new file>\` and \`valid_until:
 YYYY-MM-DD\`, and the new one \`valid_from: YYYY-MM-DD\`.
 
@@ -827,6 +829,9 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   writeMasterFiles();
   const setupTold = prompt !== null && !opts.quiet ? pendingSetupNote() : null;
   if (setupTold?.note) prompt = `${setupTold.note}\n\n${prompt}`;
+  // The memory index near or over its limit, however it was written (memcap.ts).
+  const indexTold = prompt !== null && !opts.quiet ? memcap.pendingNote() : null;
+  if (indexTold?.note) prompt = `${indexTold.note}\n\n${prompt}`;
   let activity: ChatMessage | null = null;
   // A watchdog check is silent unless it finds something: its steps reach the chat only with a real reply.
   const watchdogOnly = !!opts.items?.length && opts.items.every(isWatchdogItem);
@@ -856,6 +861,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   const r = notSignedInExit(r0, masterHarness);
   if (r.ok) {
     setupTold?.commit();
+    indexTold?.commit();
     const settled = opts.items ? settleTurn(opts.items, r.text) : { silent: false, text: r.text };
     if (settled.silent) return { ...r, text: '', silent: true };
     if (watchdogOnly && steps.length) store.postChat('activity', '', { steps });
