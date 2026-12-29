@@ -11,6 +11,37 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.11 (2026-12-29)
+
+> Kriya now opens in the OS view, in one window. Comment on any app, or change your own apps while you watch. Choose the AI for a new app and speak what it should do. Your own apps can use Kriya's hearing, voice and AI.
+
+### Voice
+
+- **Say what a new app should do**: in Add New App, press Speak and talk as long as you like, with pauses, until you press Stop.
+- **An app you installed can use the microphone in the desktop app**: Kriya asks you once for each app. While it listens, a sign at the top names the app and has Stop. Kriya and an app never listen at the same time.
+
+### Workers & engines
+
+- **See what Kriya is doing (in the OS view)**: press "Ready" or "Working" in Kriya's window. You see its last steps and its screen.
+- **Choose the AI for a new app**: Add New App shows which AI builds it, and Change offers every AI that is ready. It keeps your choice for later changes.
+- **Companion on more engines**: also Codex 0.166.0, and Antigravity 1.6.4 or a later 1.6, both on Linux only. Meetings run on that Antigravity too.
+- **Changed: meetings on Codex** now need Codex 0.166.0 on Linux. On a Mac or Windows, use Claude Code or a local model for meetings.
+- **Guarded workers on a Mac**: commands that worked are no longer shown as failed, and workers can open pages in a test browser.
+
+### Browser & devices
+
+- **Kriya opens in the OS view, for everyone**, also after an update. Prefer Classic? Press Switch to Classic at the top; Kriya remembers it. In the desktop app both share one window.
+- **Comment on any app (in the OS view)**: press the target button in an app's title bar, tap what should change, and write or say it. Kriya gets it all as one message with a screenshot.
+- **Live review (in the OS view)**: change an app you made while you watch, in a copy. Press Freeze when you like it; your entries stay, and you can go back.
+- **Kriya's chat in full screen (in the OS view)**: press the button with the four corners at the top of Kriya's window.
+- **App icons**: let Kriya make one, or right-click an app and choose Change icon.
+- **Your own apps can use Kriya**: make a key in Settings → Sign-ins → Connected apps. An app can listen, speak or have an AI worker that uses only the app's own actions. The sample app Live Captions turns spoken English into Hindi text.
+
+### Install
+
+- **The backup before an update keeps what matters first**: memory, settings, sign-ins, chats and app data. It stops at 1 GB; drafts and other big folders are then left out, and the log names them.
+- **Known limits**: Live review doesn't run on Windows, and works only with Claude or a local model. Nobody has tried this version on a real Windows PC yet.
+
 ## 0.5.10 (2026-12-28)
 
 > Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is back, and Kriya installs as a real app on your phone. Kriya Host updates say the real reason when they stop.

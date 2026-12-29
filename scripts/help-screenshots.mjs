@@ -290,6 +290,8 @@ async function main() {
   await post('/api/one/appearance', { theme: 'system' });
   await seedCanvas();
   if (V059) return v059();
+  // The steps show Classic; Kriya opens in the OS view.
+  await post('/api/os/desk/view', { view: 'classic' });
 
   browser = await pw.launch({ executablePath: chromium() });
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'light', deviceScaleFactor: 1 });
@@ -789,6 +791,10 @@ async function v059() {
     await p.goto(`${BASE}/setup#settings/look`);
     await p.waitForSelector('[data-card="view"] [aria-pressed="true"]');
     await save('choice');
+    await p.goto(`${BASE}/setup#settings/signins/apps`);
+    await p.reload();
+    await p.locator('h2', { hasText: 'Connected apps' }).first().scrollIntoViewIfNeeded();
+    await save('connected-apps');
   }
   for (const { p, phone, save } of looks) {
     await p.bringToFront();
@@ -796,6 +802,21 @@ async function v059() {
     await p.waitForSelector('.d-ico[data-id="files"]');
     await p.waitForTimeout(1200);
     await save('desktop');
+    // 0.5.11: from the state's word in Kriya's window to its row in AI Workforce; the chat in full screen; the target button.
+    if (phone) await p.click('[data-tab-to="kriya"]');
+    await p.locator(phone ? '#conv .k-talk .k-see' : '#kriya .k-talk .k-see').click();
+    await p.locator('#win-workforce .w-row[data-id="kriya"]').waitFor({ state: 'attached' });
+    await save('console');
+    await p.locator('#win-workforce [data-win="close"]').click();
+    if (!phone) {
+      await p.locator('#kriya .k-full-btn').click();
+      await save('chat-full');
+      await p.locator('#kriya .k-full-btn').click();
+    } else await p.click('[data-tab-to="desk"]');
+    await p.waitForTimeout(600);
+    await p.reload();
+    await p.waitForSelector('.d-ico[data-id="files"]');
+    await p.waitForTimeout(1200);
     // Add New App: the kinds, then the words.
     if (phone) await p.click('.strip [data-more]');
     else await p.mouse.click(560, 640, { button: 'right' });

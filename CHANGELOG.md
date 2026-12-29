@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.5.11 (2026-12-29)
+
+Kriya opens in the OS view for everyone, in one window; Switch to Classic is remembered. Your own apps can use Kriya's hearing, voice and
+AI, with Live Captions as a sample. Comment on any app, change your own apps while you watch, choose the AI for a new app and speak what it
+should do. The backup before an update keeps what matters first.
+
 ### OS view
 
 - **Kriya opens in the OS view** (OSONE1), for new and existing users, in the desktop app, in browsers and on phones. It is no
@@ -28,6 +34,9 @@
 - **Kriya's chat in full screen** (OSFULL1): a button at the top of Kriya's window lets the chat fill the whole Kriya window. The
   same button or Esc brings the window back at its earlier size and place. Typed words, files, the place you were reading, a
   running reply and listening stay. When you or Kriya open an app, the chat makes room for it. Kriya remembers the choice.
+- **See what Kriya is doing** (OSCONSOLE1): press the state in Kriya's window ("Ready", "Working", with a small eye). AI Workforce
+  opens at Kriya itself, its new first row, with its last steps and its screen. It is only for looking. The window is not wider for it.
+- Fixed: a worker's screen in AI Workforce was white, with uneven letters. It is dark and even now, as in Classic. The word "null" under the list is gone.
 
 ### Apps
 
@@ -48,6 +57,34 @@
   the screen locks, when the computer sleeps, and when the app is no longer on the screen.
 - **Live Captions** says what to do when the microphone does not start, and keeps its captions after a restart. On Kriya's canvas it
   no longer sends the same news over and over.
+
+### Your own apps can use Kriya
+
+- **Connected apps** (Kriya SDK): Settings → **Sign-ins** → **Connected apps** makes a key for an app. The app can then turn speech
+  into text, text into speech, or have one AI worker that can use only the app's own actions. You tick which. **Remove** cuts it off
+  at once. Your chats, files and settings stay closed to it. How to: `docs/sdk/README.md`, with a client for JavaScript in `sdk/js`.
+- **Live Captions**, a sample app: speak English, read Hindi. It comes with Kriya's source in `sdk/examples/live-captions` and runs
+  in the OS view, in a browser or in a window of its own. It is not installed by itself.
+- **One start screen** for Companion, the Meeting Coach and apps: the AI, its model and effort, and what is missing.
+
+### AI engines
+
+- **Companion and apps also run on Codex and Antigravity, and meetings on Antigravity too**, where their protection was tried:
+  Codex 0.166.0 and Antigravity 1.6.4 or a later 1.6, both on Linux only. Elsewhere they stay off and the start screen says why.
+- **Changed: meetings on Codex** now need Codex 0.166.0 on Linux. On a Mac, on Windows and with another version they no longer
+  start there; use Claude Code or a local model. Before, Codex could still read files during a meeting.
+- Fixed: an AI that is only busy is no longer reported as "The plan's limit is reached".
+
+### Updates
+
+- **The backup before an update keeps what matters first** (BACKUP1): memory, settings, sign-ins, chats, automations, approvals, skills,
+  tools and app data. It still stops at 1 GB; then drafts and other big folders are left out, and the log names them. On a large
+  install, memory could be left out before.
+
+### Limits
+
+- Live review doesn't run on Windows, and only with Claude or a local model.
+- The Windows version was built and tested automatically. Nobody has tried it on a real Windows PC.
 
 ### Workers on a Mac
 

@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.10](https://img.shields.io/badge/version-0.5.10-informational)](CHANGELOG.md)
+[![Version 0.5.11](https://img.shields.io/badge/version-0.5.11-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.10
+## What's new in 0.5.11
 
-- **Hands-free sends sooner**: Kriya waits 1 second after your last word instead of 1.2. Change it in Settings → Voice → Silence before sending, from 0.5 to 3 seconds. A value you saved stays.
-- **Hands-free opens in the gear (in the OS view)**: see how far Kriya is with measuring the room's noise, and set the silence right there.
-- **Go on talking (in the OS view and Companion)**: what you say while Kriya writes down your last sentence is no longer lost.
-- **Send and Mute finish what you are saying (in the OS view)**: press Send while Kriya records and it goes at once, together with what you typed. Mute sends what you said, then turns the microphone off.
-- **Throw a recording away (in the OS view)** with the small ✕ beside "Recording", or Esc.
-- **The phone's screen stays on while you use the OS view**: change it in Settings → Voice → Keep screen awake.
-- **Files go along with what you say (in the OS view)**: on a computer, files in the message box are now sent with your spoken message too.
+- **Say what a new app should do**: in Add New App, press Speak and talk as long as you like, with pauses, until you press Stop.
+- **An app you installed can use the microphone in the desktop app**: Kriya asks you once for each app. While it listens, a sign at the top names the app and has Stop. Kriya and an app never listen at the same time.
+- **See what Kriya is doing (in the OS view)**: press "Ready" or "Working" in Kriya's window. You see its last steps and its screen.
+- **Choose the AI for a new app**: Add New App shows which AI builds it, and Change offers every AI that is ready. It keeps your choice for later changes.
+- **Companion on more engines**: also Codex 0.166.0, and Antigravity 1.6.4 or a later 1.6, both on Linux only. Meetings run on that Antigravity too.
+- **Changed: meetings on Codex** now need Codex 0.166.0 on Linux. On a Mac or Windows, use Claude Code or a local model for meetings.
+- **Guarded workers on a Mac**: commands that worked are no longer shown as failed, and workers can open pages in a test browser.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.10 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.10) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.11 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.11) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
@@ -97,6 +97,8 @@ then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-o
 
 ## What you get
 
+- **A desktop of apps.** Kriya opens in the OS view: apps in windows, or a home screen on the phone, with Kriya beside them.
+  Prefer the chat with a canvas? **Switch to Classic**; Kriya remembers it.
 - **Chat and canvas.** Chat on one side, a canvas on the other: the assistant puts pages, apps, documents and
   previews there, and you point at things on them to say what to change.
 - **Voice.** Talk and listen in the browser (above), or use speech servers you run yourself.

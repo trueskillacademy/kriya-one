@@ -99,7 +99,7 @@ export function mount(el, desk, opts = {}) {
       return b;
     };
     const rows = [...l].sort((a, b) => RANK(a) - RANK(b)).map((x) => row(x, x.raw.progress?.at(-1)?.text ?? (x.over ? `${x.status}${x.at ? `, ${whenText(Date.parse(x.at))}` : ''}` : x.status)));
-    two.list.replaceChildren(row(me, me.line || me.status), make('hr', { className: 'w-line' }), make('h3', { textContent: busy ? `${busy} ${busy === 1 ? 'worker' : 'workers'} working now` : 'No worker is working now' }), ...rows, rows.length ? null : make('p', { className: 'osp-quiet', textContent: 'No worker yet. When Kriya starts one for a longer job, it shows here.' }));
+    two.list.replaceChildren(row(me, me.line || me.status), make('hr', { className: 'w-line' }), make('h3', { textContent: busy ? `${busy} ${busy === 1 ? 'worker' : 'workers'} working now` : 'No worker is working now' }), ...(rows.length ? rows : [make('p', { className: 'osp-quiet', textContent: 'No worker yet. When Kriya starts one for a longer job, it shows here.' })]));
     if (had) two.list.querySelector(`[data-id="${CSS.escape(had)}"]`)?.focus();
   }
 

@@ -836,8 +836,9 @@ app and in its tray or menu bar icon. Nothing runs, listens or downloads before 
   folder it is held until you click, and one click lets that one command run once. The check can't see everything: a
   script or program that deletes by itself, a file name that is only put together while the command runs, or a file that
   is written over. There Companion only has its instructions to ask you first.
-- **Models:** Companion offers Claude Code and your local models. Codex and Antigravity are not offered yet, because
-  Kriya can't check their commands before they run.
+- **Models:** Companion offers Claude Code and your local models. On Linux also Codex 0.166.0, and Antigravity 1.6.4 or a
+  later 1.6. Elsewhere, and with other versions, those two stay off: Kriya's protection was not tried there. The start screen
+  says so.
 - **Keyboard:** Ctrl+Alt+K (Cmd+Option+K on a Mac) brings the keyboard to Companion. Press it again, or Escape, to go
   back.
 - **Meetings:** while Meeting Coach or dictation uses the microphone, Companion waits and says so. Kriya's main window
@@ -994,6 +995,17 @@ On this computer, http://localhost and the port always works. Other modes on the
 default), **My home or office network (own certificate)** (each device trusts it once), or **Anywhere, with my own
 domain** (Let's Encrypt through Cloudflare DNS).
 
+### Connected apps
+
+Your own app can use this Kriya: turn speech into text, turn text into speech, or have an AI worker that can use only the
+app's own actions.
+
+1. Open Settings → **Sign-ins** → **Connected apps** and type the app's name.
+2. Tick what it may do and press **Create key**. Copy the key into the app: Kriya shows it only once.
+
+Your chats, files and settings stay closed to the app. **Remove** cuts it off at once. For people who write apps:
+`docs/sdk/README.md` in Kriya's source. The sample app there, **Live Captions**, turns spoken English into Hindi text.
+
 ### Telegram
 
 Settings → **Sign-ins** → **Chat apps** (the **Telegram** card) lets you talk to the assistant from Telegram. Make
@@ -1045,8 +1057,9 @@ this Kriya.
   computer Kriya runs on. Then **Save and use**. In a meeting the change shows at the next update. Tap a card for its
   details. You can also ask in the chat: "in my meeting app, make the right card show what I should avoid".
 - **AI model for meetings:** choose one in the window before you start, or in Settings → Meeting Coach. Kriya's own model
-  stays as it is. Files and folders work with Claude Code and the local model. Antigravity can't run meetings yet: some of
-  its own tools can't be switched off.
+  stays as it is. Meetings run on Claude Code and a local model; on Linux also on Codex 0.166.0, and Antigravity 1.6.4 or a
+  later 1.6. Elsewhere, and with other versions, those two are off for meetings, and the window says why. Files and folders
+  work with Claude Code and the local model.
 - It hears the meeting with Kriya's default speech-to-text. **Mic + call sound** also hears the call (Mac and
   Windows): your mic lines are "Me", the call's are "Them".
 - When the pack doesn't have an answer, the coach can ask Kriya; the window shows **Asked Kriya:** with the question,

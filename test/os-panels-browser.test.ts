@@ -299,6 +299,7 @@ describe('OS view panels', () => {
     await p.locator('.w-row[aria-current]', { hasText: 'Tax research' }).waitFor();
     assert.equal(await p.locator('.w-row').count(), 25, 'Kriya itself, then the 24 workers');
     assert.equal(await p.locator('.w-row').first().getAttribute('data-id'), 'kriya');
+    assert.doesNotMatch(await p.locator('.w-row').last().evaluate((e) => e.parentElement!.textContent!), /null/, 'nothing but words under the last worker');
     await p.locator('.w-screen .term', { hasText: 'reading page' }).waitFor();
     // It reports a step, then finishes, while it is on the screen.
     await k.agent('progress', { text: 'Reading the tax pages' });
