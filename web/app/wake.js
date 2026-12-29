@@ -34,11 +34,15 @@ const held = (reason, on) => (on ? wake.hold(reason) : wake.drop(reason));
  */
 const IDLE_MS = 5000;
 let idleSince = 0;
+let last = null;
 function askedHere() {
-  if (S.master?.status === 'working') {
+  // The connection is lost (boot.js away): not known, which is not idle. As before, until it is back or WORK_MAX_MS are over.
+  if (!S.master) return last;
+  if (S.master.status === 'working') {
     idleSince = 0;
-    return S.voiceTurn || S.askedAt ? `asked ${S.askedAt}` : null;
+    return (last = S.voiceTurn || S.askedAt ? `asked ${S.askedAt}` : null);
   }
+  last = null;
   idleSince ||= Date.now();
   if (S.askedAt && Date.now() - Math.max(idleSince, S.askedAt) > IDLE_MS) S.askedAt = 0;
   return null;

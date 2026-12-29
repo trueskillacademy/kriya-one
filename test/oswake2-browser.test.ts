@@ -12,7 +12,7 @@ import { kriyaOne } from './universe-one.ts';
 describe('Keep the screen awake while Kriya works on a typed request', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
   const now = new WeakMap<Page, { held: number; asked: number }>();
-  const open = async (at: string, o: { mode?: string; work?: number; refuse?: number } = {}) => {
+  const open = async (at: string, o: { mode?: string; work?: number; refuse?: number; stream?: boolean } = {}) => {
     const p = await k.ctx.newPage();
     now.set(p, { held: 0, asked: 0 });
     p.on('console', (m) => m.text().startsWith('WAKE ') && now.set(p, JSON.parse(m.text().slice(5))));
@@ -20,6 +20,15 @@ describe('Keep the screen awake while Kriya works on a typed request', () => {
     await p.addInitScript((x) => {
       const w = { asked: 0, held: 0 };
       const tell = () => console.log(`WAKE ${JSON.stringify(w)}`);
+      if (x.stream) {
+        const Real = window.EventSource;
+        window.EventSource = class extends Real {
+          constructor(u: string | URL, i?: EventSourceInit) {
+            super(u, i);
+            if (String(u).includes('/api/events')) (window as any).stream = this;
+          }
+        } as typeof EventSource;
+      }
       localStorage.setItem('upa.keepAwake', x.mode ?? 'voice');
       localStorage.setItem('upa.wakeLingerMs', '500');
       localStorage.setItem('upa.wakeWorkMs', String(x.work ?? 60_000));
@@ -89,6 +98,19 @@ describe('Keep the screen awake while Kriya works on a typed request', () => {
       await p.waitForTimeout(8000); // the turn ends before the next test
     });
   }
+
+  test('classic: the connection is lost for a while during the work: still held, and let go after the answer', { timeout: 60_000 }, async () => {
+    const q = await open('/', { stream: true });
+    await VIEWS.classic.type(q, 'think 24');
+    await q.waitForFunction(() => !(document.getElementById('thinking') as HTMLElement).hidden);
+    await q.waitForTimeout(1500); // the linger after the last key is over
+    await until(q, 1, 'Kriya works on it');
+    // The stream fails: after 8 s the panel no longer knows what the assistant does (UI5), which is not "it is idle".
+    await q.evaluate(() => (window as any).stream.onerror());
+    await stays(q, 16_000, 'Kriya still works on it');
+    assert.match((await q.locator('#status-blob').getAttribute('aria-label')) ?? '', /^Connecting/, 'the panel did not know');
+    await until(q, 0, 'let go after the answer', 20_000);
+  });
 
   test('typed on another device: this screen may sleep', { timeout: 60_000 }, async () => {
     const [mine, other] = [await open('/universe'), await open('/')];
