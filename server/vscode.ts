@@ -561,13 +561,16 @@ export function pageLoaded(token: string, folder: string | null, now = Date.now(
   for (const [t, p] of pages) if (pages.size >= 200 && !p.sockets) pages.delete(t);
   pages.set(token, { folder: folder ? realOr(folder) : '', loaded: now, sockets: pages.get(token)?.sockets ?? 0 });
 }
-/** A connection of that page is there; call the answer once when it is gone. */
+/** A connection of that page is there; call the answer when it is gone. */
 export function pageConnected(token: string): () => void {
-  const p = () => pages.get(token);
-  if (p()) p()!.sockets++;
+  const p = pages.get(token);
+  if (p) p.sockets++;
   poke();
+  let on = !!p;
   return () => {
-    if (p()?.sockets) p()!.sockets--;
+    const now = on && pages.get(token);
+    on = false;
+    if (now && now.sockets) now.sockets--;
     poke();
   };
 }
@@ -1037,12 +1040,13 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
   ensure().then(
     (port) => {
       const keep = setInterval(() => canvasOrigin.lookup(m[1]!), 60_000);
-      const gone = pageConnected(m[1]!);
-      const end = () => (clearInterval(keep), gone());
-      if (socket.destroyed) return end();
-      socket.once('close', end);
+      socket.once('close', () => clearInterval(keep));
       withoutOurCookie(req);
-      proxyUpgrade(req, socket, head, port, (m[2] || '/') + (m[3] ?? ''));
+      proxyUpgrade(req, socket, head, port, (m[2] || '/') + (m[3] ?? ''), () => {
+        const gone = pageConnected(m[1]!);
+        if (socket.destroyed) gone();
+        else socket.once('end', gone).once('close', gone); // (end: the page left; code-server may take a while to let go)
+      });
     },
     (e) => refuseUpgrade(socket, 503, (e as Error).message),
   );
