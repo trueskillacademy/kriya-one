@@ -79,12 +79,12 @@ export function scanText(text) {
   return { leaks: grab(BANNED_TEXT_RE), docker: grab(DOCKER_COPY_RE) };
 }
 
-/** A reload loop: the same URL loaded ≥3 times in one checkpoint, or more loads than the journey asked for + 3. */
+/** A reload loop: the same URL loaded ≥3 times in one checkpoint, or more loads than the journey asked for + 4. */
 export function detectReloadLoop(navUrls, gotos = 0) {
   const counts = {};
   for (const u of navUrls) counts[u] = (counts[u] ?? 0) + 1;
   const worst = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-  const loop = (worst && worst[1] >= 3 && worst[1] > gotos) || navUrls.length > gotos + 3;
+  const loop = (worst && worst[1] >= 3 && worst[1] > gotos) || navUrls.length > gotos + 4;
   return { loop, worst: worst ? { url: worst[0], count: worst[1] } : null };
 }
 

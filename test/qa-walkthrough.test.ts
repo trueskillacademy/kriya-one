@@ -167,6 +167,11 @@ describe('run.mjs invariants', () => {
     assert.equal(detectReloadLoop(['/setup', '/login', '/setup', '/login', '/setup'], 1).loop, true);
     assert.equal(detectReloadLoop(['/setup'], 1).loop, false);
     assert.equal(detectReloadLoop(['/setup', '/'], 2).loop, false);
+    // JOURNEYLIMIT1: chat-empty makes 4 intentional main-frame navigations with 0 gotos:
+    // /setup → / (click Ready), / → /universe (viewgate.js), /universe replaceState (desk: true), /universe → / (click #back).
+    assert.equal(detectReloadLoop(['/', '/universe', '/universe', '/'], 0).loop, false);
+    assert.equal(detectReloadLoop(['/', '/universe', '/universe', '/', '/universe'], 0).loop, true);
+    assert.equal(detectReloadLoop(['/', '/universe', '/universe', '/universe'], 0).loop, true);
   });
   test('evaluateCheckpoint: PASS, FAIL on errors/overflow/asserts, WARN-only stays PASS, env limits → BLOCKED', () => {
     assert.equal(evaluateCheckpoint({}, []).status, 'PASS');
