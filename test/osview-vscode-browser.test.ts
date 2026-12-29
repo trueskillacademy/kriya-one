@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import type { Page } from 'playwright-core';
+import { tmpDir } from './harness.ts';
+import { kriyaOne } from './universe-one.ts';
+
+// VS Code in the OS view (web/universe/panels/tool.js, server/vscode.ts): its window opens the folder and file Kriya was
+// asked for, whatever state the window is in. With a stand-in for code-server (fixtures/fake-code-server); with a real one
+// when KRIYA_TEST_CODE_SERVER is its release, prepared as for vscode-browser. Screenshots to $SCREENSHOT_DIR when set.
+
+const REAL = process.env.KRIYA_TEST_CODE_SERVER ?? '';
+const SHOTS = process.env.SCREENSHOT_DIR ?? '';
+const ROOT = fs.realpathSync(tmpDir('osview-vscode-'));
+const SHARED = path.join(ROOT, 'shared');
+const [ONE, TWO] = ['one', 'two'].map((n) => path.join(SHARED, n)) as [string, string];
+const HELLO = path.join(ONE, 'hello.py');
+const OTHER = path.join(TWO, 'other.py');
+const WIN = '#win-tool-vscode';
+const FRAME = `${WIN} iframe.tool-frame`;
+
+describe('VS Code in the OS view', () => {
+  let k: Awaited<ReturnType<typeof kriyaOne>>;
+  let pages: Page[] = [];
+
+  before(async () => {
+    for (const [f, t] of [[HELLO, "print('hello')\nprint('again')\n"], [OTHER, "print('other')\n"]] as const) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, t);
+    }
+    fs.mkdirSync(path.join(ROOT, 'home'));
+    Object.assign(process.env, {
+      KRIYA_CODE_SERVER_DIR: REAL || path.join(import.meta.dirname, 'fixtures', 'fake-code-server'), KRIYA_VSCODE_DATA: path.join(ROOT, 'data'),
+      UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, UPA_VSCODE_WAIT_MS: REAL ? '40000' : '5000', HOME: path.join(ROOT, 'home'),
+    });
+    // No engine runs: Kriya's own session is only its token, for the calls below.
+    k = await kriyaOne({ tools: 'vscode', testApps: false, prepare: (home) => {
+      const f = path.join(home, 'state', 'state.json');
+      const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+      s.sessions.master = { sessionId: '00000000-0000-4000-8000-000000000001', token: 'replaced-at-start', configHash: null, turn: null };
+      fs.writeFileSync(f, JSON.stringify(s));
+    } });
+  });
+  after(async () => void (await k?.close()));
+  // Each test starts as a new Kriya does: VS Code is not on the canvas and no page is open.
+  beforeEach(async () => {
+    await Promise.all(pages.map((p) => p.close()));
+    pages = [];
+    for (const i of (await k.master('canvas_list', {})).items) if (i.tool === 'vscode') await k.master('canvas_close', { item_id: i.id });
+  });
+
+  const open = async (at: string, first?: (p: Page) => Promise<unknown>) => {
+    const p = await k.ctx.newPage();
+    pages.push(p);
+    p.on('pageerror', (e) => k.errors.push(e.message));
+    await first?.(p);
+    await p.goto(k.base + at);
+    await p.waitForSelector(at === '/' ? '#btn-more' : '#kriya textarea');
+    return p;
+  };
+  const desk = (first?: (p: Page) => Promise<unknown>) => open('/universe', first);
+  const within = (p: Page, sel = FRAME) => p.frameLocator(sel);
+  /** The window opened by the person: there is no item yet, so no folder. */
+  const windowOf = async (p: Page) => {
+    await k.master('app_show', { app: 'tool', tab: 'vscode' });
+    await within(p).locator('.monaco-workbench').waitFor({ timeout: 60_000 });
+  };
+  /** The file is on screen in that frame, and the assistant was told so. */
+  const shows = async (p: Page, r: any, file: string, line: number, sel = FRAME) => {
+    assert.equal(r.delivery, 'done', JSON.stringify(r));
+    const f = within(p, sel);
+    if (!REAL) return void (await f.locator('#open', { hasText: `${file}:${line}` }).waitFor());
+    await f.locator('.tab.active', { hasText: path.basename(file) }).waitFor();
+    await f.locator('.statusbar', { hasText: `Ln ${line}` }).waitFor();
+  };
+  const shot = async (p: Page, name: string) => {
+    if (!SHOTS) return;
+    if (REAL) await p.waitForTimeout(1200);
+    await p.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  };
+
+  test('(a) the window is open and has no folder: code_open gives it the folder and the file', async () => {
+    const p = await desk();
+    await windowOf(p);
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
+    await shot(p, 'osview-open');
+  });
+
+  test('(b) the canvas port answers late: the window moves there by itself', async () => {
+    let late = true;
+    const p = await desk((x) => x.route('**/_upa/hello', (r) => (late ? r.abort() : r.continue())));
+    await k.master('app_show', { app: 'tool', tab: 'vscode' });
+    await within(p).locator('#kriya-vscode-needs-canvas-origin').waitFor();
+    await shot(p, 'osview-late-port');
+    late = false;
+    await within(p).locator('.monaco-workbench').waitFor({ timeout: 40_000 });
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
+  });
+
+  test('(c) VS Code is Kriya’s focused item but its window was closed: it opens again', async () => {
+    const p = await desk();
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
+    await p.click(`${WIN} [data-win="close"]`);
+    await p.waitForSelector(FRAME, { state: 'detached' });
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 1 }), HELLO, 1);
+  });
+
+  test('(d) another folder while the window is open: it changes over', async () => {
+    const p = await desk();
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
+    await shows(p, await k.master('code_open', { folder: TWO, file: OTHER, line: 1 }), OTHER, 1);
+    assert.equal(await p.locator(FRAME).count(), 1);
+    await shot(p, 'osview-other-folder');
+  });
+
+  test('Classic opens the file, and another folder, as before', async () => {
+    const p = await open('/');
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2, 'iframe.frame:not([aria-hidden])');
+    await shows(p, await k.master('code_open', { folder: TWO, file: OTHER, line: 1 }), OTHER, 1, 'iframe.frame:not([aria-hidden])');
+  });
+
+  test('no errors in the page', () => assert.deepEqual(k.errors, []));
+});
