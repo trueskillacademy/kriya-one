@@ -10,6 +10,10 @@
 - **One window in the desktop app**: the OS view fills the screen in Kriya's own window. **Switch to Classic** brings Classic back
   in that window, at the size and place it had. Before, there were two windows. Open apps, running work and words you have not sent
   yet stay as they are.
+- **Point and comment in any app** (OSREVIEW1): a new button in the title bar of every app window. Tap the places that should
+  change, write or say what for each, and send them all to Kriya as one message with a screenshot. It works in your tools, apps
+  made with Add New App, Sheets, Document, Presentation, Whiteboard, Files and Settings, on the desktop and on phones. The app does
+  not react to your taps meanwhile, and Kriya changes nothing in it until you are done. Passwords are never sent.
 - **In a browser** the words and files in the message box, and the open apps, are there again after a switch.
 - The tick **OS view (Experimental)** in Settings → Devices → Machines and the question at the end of setup are gone.
 - On a Mac: the OS view goes full screen only while Kriya is in front, never while you work in another app. **⌘W** closes the app

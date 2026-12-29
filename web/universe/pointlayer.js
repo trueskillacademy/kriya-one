@@ -91,8 +91,9 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
   const cross = h('div', { class: 'pn-cross', hidden: true });
   const rubber = h('div', { class: 'pn-box pn-rubber', hidden: true });
   const help = h('p', { class: 'pn-sr', id: `pn-help-${id.replace(/\W/g, '-')}` }, 'The arrow keys move the cross, with Shift in small steps. Enter puts a comment there. Page Up and Page Down scroll. Escape leaves.');
+  const pinHelp = h('p', { class: 'pn-sr', id: `${help.id}-pin` }, 'Enter opens it, the arrow keys move it, Delete removes it.');
   const layer = h('div', { class: 'pn-layer', tabindex: '0', role: 'application', 'aria-label': `${name}: point at a place to comment on it`, 'aria-describedby': help.id }, rubber, cross, marks);
-  const cover = h('div', { class: 'pn' }, layer, help);
+  const cover = h('div', { class: 'pn' }, layer, help, pinHelp);
   const says = h('span', { class: 'pn-says', role: 'status' });
   const chips = h('span', { class: 'pn-chips', role: 'group', 'aria-label': 'Comments' });
   const turner = h('span', { class: 'pn-turn', role: 'group', hidden: true });
@@ -256,7 +257,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
     const busy = mine() && !rec;
     const label = !micAvailable() ? 'The microphone is not available here' : rec ? 'Stop and keep what I said' : 'Say it';
     mic.title = label;
-    mic.setAttribute('aria-label', label);
+    mic.setAttribute('aria-label', micAvailable() ? 'Say the comment' : label); // on or off is aria-pressed
     mic.setAttribute('aria-pressed', String(rec));
     mic.disabled = !micAvailable() || busy || (voice.state !== 'idle' && !mine());
     words.hidden = !rec && !busy;
@@ -276,7 +277,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
       bare = now;
       marks.replaceChildren(...pins.flatMap((p, i) => {
         if (!p.seen) return [];
-        const b = h('button', { type: 'button', class: `pn-pin${p === open ? ' active' : ''}`, 'data-key': p.key, 'aria-label': `Comment ${i + 1}${p.el || p.where ? ` on ${p.where || elShort(p.el)}` : ''}: ${p.note || 'empty'}. Enter opens it, the arrow keys move it, Delete removes it.`, title: p === open ? null : short(p.note, 200) || null }, String(i + 1));
+        const b = h('button', { type: 'button', class: `pn-pin${p === open ? ' active' : ''}`, 'data-key': p.key, 'aria-label': `Comment ${i + 1}${p.el || p.where ? ` on ${p.where || elShort(p.el)}` : ''}: ${p.note || 'empty'}`, 'aria-describedby': pinHelp.id, title: p === open ? null : short(p.note, 200) || null }, String(i + 1));
         Object.assign(b.style, { left: `${p.x}px`, top: `${p.y}px` });
         const frame = p.box && h('div', { class: 'pn-box' });
         if (frame) Object.assign(frame.style, boxCss(p.box));

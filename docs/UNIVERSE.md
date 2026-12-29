@@ -32,11 +32,11 @@ The OS view is a desktop of web apps that Kriya works in, and what Kriya opens i
 
 ```js
 export async function mount(el, host) {
-  return { guide, open, look, do: doCommands, undo, redo, stop, save, exportPdf, close };
+  return { guide, open, look, do: doCommands, undo, redo, stop, save, exportPdf, close, point };
 }
 ```
 
-`guide` is a string. The others are functions that return promises. `redo`, `exportPdf` are optional.
+`guide` is a string. The others are functions that return promises. `redo`, `exportPdf` and `point` (an object, section 11) are optional.
 
 | Call | Takes | Answers |
 |---|---|---|
@@ -167,6 +167,24 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
   anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
+
+## 11. Point and comment
+
+The target button in every title bar puts one layer over the window's page (`web/universe/pointlayer.js`): a tap drops a numbered pin with a comment box, nothing reaches the app. **Send all** makes one message of it (`pointnotes.js`, `server/osreview.ts`, `formatAppReview` in `server/review.ts`), with a screenshot the server makes from a copy of the page, without scripts. Nothing changes in how apps are closed off from each other: the page is only asked by message.
+
+| Kind of app | What is under a pin | Screenshot | Scrolling |
+|---|---|---|---|
+| Tool, Add New App, SDK app, also in a closed frame (microphone) | element, text, css path, through `web/bridge.js` | yes | the pin goes along |
+| Sheets, Document, Presentation | sheet and cell, paragraph or table, slide and thing | yes, one for each place, up to four | the pin goes along; buttons for the next slide or sheet |
+| Whiteboard | as Point & say: item id, version, element | yes | the pin goes along |
+| Files, Settings, AI Workforce | element, text | yes | the pin goes along |
+| A page without the bridge (another site, a PDF) | nothing, position only; the message says so | none; for a web address on the Whiteboard the server's own picture of it | does not scroll |
+
+- While a review is on, Kriya's `app_do` and every other call that changes the app is refused with code `reviewing`, new versions and data wait, and it all comes when the review ends. A review can't begin while Kriya works in the app.
+- What is typed in password fields, hidden fields and fields whose name says password, token, key or PIN is not sent; in the picture they are dots. Any element with `data-private` on an input is treated the same. Secrets Kriya knows are taken out of texts and pictures' text too.
+- An app may name its places. `point` (all parts optional): `at(x, y, el)` → `{ where, ref, text, rect }`; `rect(ref)` → where it is now, `null`: not shown; `seen(x, y)`; `show(ref)`; `turn: { name: 'slide', by(n) }`; `view()` / `view(v)`: what is open, and back to it; `css()`: rules for fonts made in script. `where` is what the person and Kriya read ("sheet “Sales”, cell B4").
+- A panel answers `point()` → `{ el, item? }` (what is commented on) and `hold(on)` (nothing new meanwhile); without them its whole body is.
+- `pointWindow(desk, { w, id, name, visible, send, onComment, onEnd })` turns tapping on for one window and gives back the places (where, what is under it, the comment), apart from what is done with them. What the button does is the list `WAYS` in `pointnotes.js`.
 
 ## The microphone for an installed app (desktop app)
 
