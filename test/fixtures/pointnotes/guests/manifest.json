@@ -1,0 +1,1 @@
+{ "slug": "guests", "name": "Guest list", "version": "0.1.0", "description": "Made with Add New App in the tests.", "app": { "static": "app" }, "secrets": [], "workers": false }

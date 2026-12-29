@@ -39,7 +39,12 @@ export function mount(el, desk, opts = {}) {
     itemId = id;
     void rescope(frame, urlOf(), id).catch((e) => console.warn('the app did not take its item', e));
   }
+  // The person comments on what the app shows (pointnotes.js): it is told of nothing new until they are done.
+  let still = false;
+  let later = [];
+  const wait = (f) => still && (later.push(f), true);
   function news(what, e) {
+    if (what !== 'settings' && wait(() => news(what, e))) return;
     if (what === 'settings') void appMicChanged();
     if (!frame) return;
     const mine = (id) => live?.state.canvas.items.find((i) => i.id === id && i.kind === 'tool' && i.tool === slug)?.id;
@@ -55,7 +60,7 @@ export function mount(el, desk, opts = {}) {
   }
   // An app that can't follow changes itself: its page again behind this one, then in its place, scrolled as it was.
   function again(e) {
-    if (e.data?.upa !== 'reload' || !e.data.keep || !frame || next || e.source !== frame.contentWindow) return;
+    if (e.data?.upa !== 'reload' || !e.data.keep || !frame || next || e.source !== frame.contentWindow || wait(() => again(e))) return;
     const was = frame;
     const el = (next = make('iframe', { className: 'tool-frame', title: was.title, allow: FRAME_ALLOW, style: 'visibility: hidden' }));
     mic(el);
@@ -116,6 +121,11 @@ export function mount(el, desk, opts = {}) {
       if (tab) void open(tab);
     },
     title: () => title,
+    point: () => frame && { el: frame, item: itemId },
+    hold(on) {
+      still = on;
+      if (!on) later.splice(0).forEach((f) => f());
+    },
     focus: () => frame?.focus(),
     close() {
       removeEventListener('message', again);

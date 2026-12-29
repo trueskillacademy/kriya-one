@@ -27,6 +27,11 @@
 //   {upa:'scroll', px}                        → no reply: px down (or up) in the page's own scroller, at once (the gamepad's
 //                                               analog sticks, ~60 a second: web/gamepad.js)
 //   {upa:'locate', id, paths:[css…]}          → {upa:'locate:result', id, rects}      where a past review's elements are now
+//   In the OS view a pin stays with what it points at (web/universe/pointnotes.js; web/pointpage.js is the same for
+//   the pages that have no bridge, keep the two in step): probe's points may carry a `key`, the page remembers the element;
+//   {upa:'locate', id, keys:[{key, path, at:[x, y]}…]} → rects with `seen`: is that spot of it on the screen
+//   {upa:'scroll', id, dx, dy, x, y}: what scrolls under that spot · {upa:'show', id, key, path}: scrolls it into view ·
+//   {upa:'keep', id} and {upa:'back', id}: remembers where everything is scrolled to, and puts it back
 (() => {
   if (window.UPA) return;
   const q = new URLSearchParams(location.search);
@@ -434,6 +439,17 @@
     }
     return parts.join(' > ');
   }
+  /** A field for a password, a code or a card: what is in it is never told, also while the page shows it in clear. */
+  const SECRET = /pass(?:word|code|phrase|wd)?\b|secret|token|api[\s_-]?key|private[\s_-]?key|\b(?:otp|pin|cvc|cvv|2fa)\b/i;
+  const wasSecret = new WeakSet(); // it was a password field once
+  const secret = (el) => {
+    if (!el.matches?.('input, textarea')) return false;
+    if (el.type === 'password') wasSecret.add(el);
+    const words = ['name', 'id', 'aria-label', 'placeholder', 'data-private'].map((a) => el.getAttribute(a) ?? '').join(' ');
+    return wasSecret.has(el) || el.hasAttribute('data-private') || /(?:password|one-time-code|\bcc-)/.test(el.autocomplete) || SECRET.test(words.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' '));
+  };
+  const masked = (v) => '•'.repeat(Math.min(10, v.length));
+  if (embedded) addEventListener('focusin', (e) => void secret(e.target), true); // seen as one before its page shows it
   function describe(el) {
     if (!el || el.nodeType !== 1) return null;
     const r = el.getBoundingClientRect();
@@ -442,7 +458,7 @@
       const v = el.getAttribute(a);
       if (v) attrs[a] = v.slice(0, 160);
     }
-    if ('value' in el && typeof el.value === 'string' && el.value && el.type !== 'password') attrs.value = el.value.slice(0, 80);
+    if ('value' in el && typeof el.value === 'string' && el.value && el.type !== 'hidden' && !secret(el)) attrs.value = el.value.slice(0, 80);
     return {
       tag: el.tagName.toLowerCase(),
       id: el.id || null,
@@ -454,8 +470,18 @@
     };
   }
   /** A pin: the element under it. A box: the smallest element around it, and the top-level elements inside it. */
+  const held = new Map(); // a pin's key → the element under it
   function probe(p) {
-    if (!p.box) return { el: describe(document.elementFromPoint(p.x, p.y)), inside: [] };
+    const r = beneath(p);
+    if (typeof p.key === 'string' && r.on) held.set(p.key, r.on);
+    delete r.on;
+    return r;
+  }
+  function beneath(p) {
+    if (!p.box) {
+      const on = document.elementFromPoint(p.x, p.y);
+      return { on, el: describe(on), inside: [] };
+    }
     const b = p.box;
     const fits = (r) => r.left >= b.x - 2 && r.top >= b.y - 2 && r.right <= b.x + b.w + 2 && r.bottom <= b.y + b.h + 2;
     let el = document.elementFromPoint(b.x + b.w / 2, b.y + b.h / 2);
@@ -469,7 +495,50 @@
       return r.width * r.height > 64 && fits(r) && getComputedStyle(x).visibility !== 'hidden';
     });
     const inside = all.filter((x) => !all.some((y) => y !== x && y.contains(x))).slice(0, 8).map(describe);
-    return { el: describe(el), inside };
+    return { on: el, el: describe(el), inside };
+  }
+  /** Is this spot on the screen, or scrolled out of a part of the page? */
+  function inView(el, x, y) {
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+    for (let up = el; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+      if (/^visible( visible)?$/.test(getComputedStyle(up).overflow)) continue;
+      const r = up.getBoundingClientRect();
+      if (x < r.left - 1 || y < r.top - 1 || x > r.right + 1 || y > r.bottom + 1) return false;
+    }
+    return true;
+  }
+  const heldEl = (k) => {
+    const el = held.get(k?.key);
+    if (el?.isConnected) return el;
+    try {
+      return typeof k?.path === 'string' && k.path ? document.querySelector(k.path) : null;
+    } catch {
+      return null;
+    }
+  };
+  function placed(k) {
+    const el = heldEl(k);
+    const r = el?.getBoundingClientRect();
+    if (!r || r.width + r.height <= 0) return null;
+    const [fx, fy] = Array.isArray(k.at) ? k.at : [r.width / 2, r.height / 2];
+    return { x: r.left, y: r.top, w: r.width, h: r.height, seen: inView(el, r.left + Math.min(fx, r.width), r.top + Math.min(fy, r.height)) };
+  }
+  let kept = [];
+  const scrolled = () => [document.scrollingElement, ...document.querySelectorAll('*')].filter((e) => e && (e.scrollTop || e.scrollLeft)).map((e) => ({ e, x: e.scrollLeft, y: e.scrollTop }));
+  function putScroll() {
+    for (const { e } of scrolled()) if (!kept.some((k) => k.e === e)) e.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+    for (const k of kept) k.e.scrollTo({ left: k.x, top: k.y, behavior: 'instant' });
+  }
+  /** What moves when the wheel turns over this spot: the nearest part that still can, else the page. */
+  function scrollAt(x, y, dx, dy) {
+    const can = (e) => {
+      const st = getComputedStyle(e);
+      const go = (o, max, at, d) => d && /^(auto|scroll|overlay)$/.test(o) && max > 1 && (d > 0 ? at < max - 1 : at > 1);
+      return go(st.overflowY, e.scrollHeight - e.clientHeight, e.scrollTop, dy) || go(st.overflowX, e.scrollWidth - e.clientWidth, e.scrollLeft, dx);
+    };
+    let e = document.elementFromPoint(x, y);
+    while (e && e !== document.body && e !== document.documentElement && !can(e)) e = e.parentElement;
+    (e && e !== document.body && e !== document.documentElement ? e : document.scrollingElement).scrollBy({ left: dx, top: dy, behavior: 'instant' });
   }
   /** The DOM as shown now, for the server's headless render: no scripts, canvases as images, form values kept. */
   function snapshot() {
@@ -492,8 +561,9 @@
         } catch {}
       } else if (el.tagName === 'INPUT') {
         if (el.type === 'checkbox' || el.type === 'radio') el.checked ? c.setAttribute('checked', '') : c.removeAttribute('checked');
-        else if (el.type !== 'password' && el.type !== 'file') c.setAttribute('value', el.value);
-      } else if (el.tagName === 'TEXTAREA') c.textContent = el.value;
+        else if (el.type === 'hidden') c.removeAttribute('value');
+        else if (el.type !== 'file') c.setAttribute('value', secret(el) ? masked(el.value) : el.value);
+      } else if (el.tagName === 'TEXTAREA') c.textContent = secret(el) ? masked(el.value) : el.value;
       else if (el.tagName === 'SELECT') [...c.options].forEach((o, j) => (el.options[j]?.selected ? o.setAttribute('selected', '') : o.removeAttribute('selected')));
       else if (el.tagName === 'DETAILS' && el.open) c.setAttribute('open', '');
       else if (el.tagName === 'STYLE' && el.sheet) {
@@ -560,6 +630,10 @@
     const reply = (msg) => e.source.postMessage({ ...msg, id: d.id }, e.origin === 'null' ? '*' : e.origin);
     try {
       if (d.upa === 'probe' && Array.isArray(d.points)) reply({ upa: 'probe:result', results: d.points.slice(0, 40).map(probe), viewport: viewport() });
+      else if (d.upa === 'locate' && Array.isArray(d.keys)) reply({ upa: 'locate:result', rects: d.keys.slice(0, 40).map(placed), viewport: viewport() });
+      else if (d.upa === 'show') heldEl(d)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }), requestAnimationFrame(() => reply({ upa: 'show:result', viewport: viewport() }));
+      else if (d.upa === 'keep') (kept = scrolled()), reply({ upa: 'keep:result' });
+      else if (d.upa === 'back') putScroll(), reply({ upa: 'back:result' });
       else if (d.upa === 'locate' && Array.isArray(d.paths))
         reply({
           upa: 'locate:result',
@@ -577,7 +651,8 @@
       else if (d.upa === 'scroll' && typeof d.px === 'number' && Number.isFinite(d.px)) scrollPx(Math.max(-2000, Math.min(2000, d.px)));
       else if (d.upa === 'scroll' && (d.page === 1 || d.page === -1)) reply({ upa: 'scroll:result', end: scrollPage(d.page, d.frac) === 'end', viewport: viewport() });
       else if (d.upa === 'scroll') {
-        scrollBy(Number(d.dx) || 0, Number(d.dy) || 0);
+        if (Number.isFinite(d.x) && Number.isFinite(d.y)) scrollAt(d.x, d.y, Number(d.dx) || 0, Number(d.dy) || 0);
+        else scrollBy(Number(d.dx) || 0, Number(d.dy) || 0);
         requestAnimationFrame(() => reply({ upa: 'scroll:result', viewport: viewport() }));
       }
     } catch (err) {

@@ -20,6 +20,7 @@ export interface SelfLoad {
 let self: (() => SelfLoad) | null = null;
 /** How this server loads its own pages (http.ts selfLoad: its address and the sign-in cookie). */
 export const setSelfLoad = (f: () => SelfLoad) => void (self = f);
+export const selfLoad = () => self?.() ?? null;
 
 // X20: cross-OS Chromium lookup (macOS Chrome/Edge/Brave/Chromium, Windows Chrome/Edge/Brave, Linux, Playwright cache).
 const chromium = () => hasChromium();

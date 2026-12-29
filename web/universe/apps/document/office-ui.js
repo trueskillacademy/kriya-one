@@ -63,6 +63,8 @@ export function sheetFonts(base) {
   ];
   return [...four('Calibri', 'Carlito'), ...four('Carlito', 'Carlito'), ...four('Cambria', 'Caladea'), ...four('Caladea', 'Caladea'), ...four('Times New Roman', 'Tinos'), ...four('Courier New', 'Cousine')];
 }
+/** The same as rules: a picture of the page is drawn elsewhere (web/pointpage.js), where document.fonts has none of them. */
+export const fontCss = (base) => sheetFonts(base).map((f) => `@font-face{font-family:"${f.family}";src:url("${f.src}") format("truetype");font-weight:${f.weight};font-style:${f.style}}`).join('\n');
 export const fontsFor = (list) => list;
 
 /** Where everything in `root` is scrolled to; → a function that puts it back once the page is drawn anew (within a second). */

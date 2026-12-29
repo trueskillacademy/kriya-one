@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calendar</title>
+<link rel="stylesheet" href="look.css"></head>
+<body>
+<header><button id="prev" type="button">‹</button><h1 id="month">December 2026</h1><button id="next" type="button">›</button><span class="grow"></span><button id="new" class="go" type="button">New event</button></header>
+<main><div id="grid"></div>
+<aside><h2>Today</h2><div id="list"></div></aside></main>
+<form><label>Calendar password <input id="pw" name="sync-password" type="password" value="from-the-markup-77"></label><label>Sync token <input id="tok" name="syncToken" value="tok-plain-4242"></label><p hidden id="secret-note">HIDDEN-NOTE-9</p><input type="hidden" name="k" value="HIDDEN-FIELD-9"></form>
+<p id="n" data-n="0">0 clicks</p>
+<script>
+const grid = document.getElementById('grid');
+for (let d = 1; d <= 31; d++) grid.insertAdjacentHTML('beforeend', `<button type="button" class="day" id="d${d}"><b>${d}</b>${d % 5 === 0 ? `<i class="ev">Standup ${d}</i>` : ''}</button>`);
+const list = document.getElementById('list');
+for (let i = 1; i <= 40; i++) list.insertAdjacentHTML('beforeend', `<p class="row" id="r${i}">Appointment ${i}</p>`);
+document.getElementById('pw').value = 'typed-secret-88';
+let n = 0;
+addEventListener('click', () => { document.getElementById('n').textContent = `${++n} clicks`; });
+addEventListener('keydown', () => { document.body.dataset.keys = String(+(document.body.dataset.keys ?? 0) + 1); });
+</script>
+</body></html>

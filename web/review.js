@@ -8,10 +8,10 @@
 // "Last review" shows their pins again, also on the next version.
 
 import { icon } from './icons.js';
+import { boxCss, boxOf, elShort, frameAsk, h, isDrag, short } from './pointlib.js';
 import { startListening, voice } from './voice.js';
 
 const LONG_MS = 550;
-const DRAG_PX = 12;
 const SHOW_LAST_KEY = 'upa.review.showLast';
 
 const R = {
@@ -33,50 +33,19 @@ const R = {
   bridged: null, // null = not asked yet, true = the page answers (same origin), false = it doesn't (cross-origin)
 };
 let deps = null; // { api, toast, onSent(spoken), talkToItem, focusPanel }
-let seq = 0;
-const waiting = new Map(); // request id → resolve
-
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs ?? {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  return el;
-}
 
 // ---- talking to the page (web/bridge.js) ----
 
+const line = frameAsk(() => R.frame?.el.contentWindow);
 /** A request to the page in the canvas; resolves with its answer, or null (no bridge: a cross-origin page). */
-function ask(upa, body = {}, ms = 700) {
-  const win = R.frame?.el.contentWindow;
-  if (!win) return Promise.resolve(null);
-  const id = `ps${++seq}`;
-  return new Promise((resolve) => {
-    const t = setTimeout(() => {
-      waiting.delete(id);
-      if (upa === 'probe') R.bridged = false;
-      resolve(null);
-    }, ms);
-    waiting.set(id, (d) => {
-      clearTimeout(t);
-      R.bridged = true;
-      resolve(d);
-    });
-    win.postMessage({ upa, id, ...body }, '*');
-  });
-}
-
-function onMessage(e) {
-  const d = e.data;
-  if (!d || typeof d.id !== 'string' || !waiting.has(d.id) || e.source !== R.frame?.el.contentWindow) return;
-  const f = waiting.get(d.id);
-  waiting.delete(d.id);
-  if (d.viewport) R.vp = d.viewport;
-  f(d);
+async function ask(upa, body, ms) {
+  const el = R.frame?.el;
+  const d = await line.ask(upa, body, ms);
+  if (!el || R.frame?.el !== el) return d;
+  if (d) R.bridged = true;
+  else if (upa === 'probe') R.bridged = false;
+  if (d?.viewport) R.vp = d.viewport;
+  return d;
 }
 
 // ---- drafts ----
@@ -267,16 +236,14 @@ function released(id) {
 
 function rubberTo(d, p) {
   const rubber = R.layer.querySelector('.ps-rubber');
-  const w = Math.abs(p.x - d.x);
-  const hh = Math.abs(p.y - d.y);
-  if (w > DRAG_PX || hh > DRAG_PX) d.box = true;
+  if (isDrag(p, d)) d.box = true;
   if (!d.box) return;
   rubber.hidden = false;
-  Object.assign(rubber.style, { left: `${Math.min(p.x, d.x)}px`, top: `${Math.min(p.y, d.y)}px`, width: `${w}px`, height: `${hh}px` });
+  Object.assign(rubber.style, boxCss(boxOf(p, d)));
 }
 function dropAt(d, p) {
   R.layer.querySelector('.ps-rubber').hidden = true;
-  if (d?.box) addPin({ x: Math.min(p.x, d.x), y: Math.min(p.y, d.y) }, { x: Math.round(Math.min(p.x, d.x)), y: Math.round(Math.min(p.y, d.y)), w: Math.round(Math.abs(p.x - d.x)), h: Math.round(Math.abs(p.y - d.y)) });
+  if (d?.box) addPin(boxOf(p, d), boxOf(p, d));
   else addPin(p);
 }
 function vmove(dx, dy) {
@@ -327,15 +294,7 @@ function buildLayer() {
     R.ptr = p;
     spot(p);
     const d = R.drag;
-    if (d && d.id === e.pointerId) {
-      const w = Math.abs(p.x - d.x);
-      const hh = Math.abs(p.y - d.y);
-      if (w > DRAG_PX || hh > DRAG_PX) d.box = true;
-      if (d.box) {
-        rubber.hidden = false;
-        Object.assign(rubber.style, { left: `${Math.min(p.x, d.x)}px`, top: `${Math.min(p.y, d.y)}px`, width: `${w}px`, height: `${hh}px` });
-      }
-    }
+    if (d && d.id === e.pointerId) rubberTo(d, p);
   });
   layer.addEventListener('pointerdown', (e) => {
     if (!R.on || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -354,9 +313,7 @@ function buildLayer() {
     R.drag = null;
     rubber.hidden = true;
     if (e.type === 'pointercancel') return;
-    const p = layerPoint(e);
-    if (d.box) addPin({ x: Math.min(p.x, d.x), y: Math.min(p.y, d.y) }, { x: Math.round(Math.min(p.x, d.x)), y: Math.round(Math.min(p.y, d.y)), w: Math.round(Math.abs(p.x - d.x)), h: Math.round(Math.abs(p.y - d.y)) });
-    else addPin(p);
+    dropAt(d, layerPoint(e));
   };
   layer.addEventListener('pointerup', end);
   layer.addEventListener('pointercancel', end);
@@ -380,9 +337,6 @@ function place() {
   Object.assign(R.layer.style, { left: `${f.offsetLeft}px`, top: `${f.offsetTop}px`, width: `${f.offsetWidth}px`, height: `${f.offsetHeight}px` });
 }
 const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place()) : null;
-
-const short = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const elShort = (el) => (el ? `${el.tag}${el.id ? `#${el.id}` : el.classes?.[0] ? `.${el.classes[0]}` : ''}${el.text ? ` “${short(el.text, 28)}”` : ''}` : '');
 
 // Where a past review's pins go now. Its elements are looked up again in the page (by their CSS path), so the pins land
 // on the same things even when the new version moved them or the canvas is another size. Without the element (another
@@ -561,7 +515,6 @@ export function initReview(d) {
   try {
     R.showLast = localStorage.getItem(SHOW_LAST_KEY) === '1';
   } catch {}
-  window.addEventListener('message', onMessage);
   addEventListener('resize', () => R.layer && render());
 }
 

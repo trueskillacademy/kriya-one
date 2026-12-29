@@ -267,6 +267,16 @@ async function say(b: any) {
   return ask(said, via, id, message(said, files), undefined, files);
 }
 
+/** The comments of a review in an app window (osreview.ts): one request; said: as the chat shows it, words: as Kriya reads it. */
+export async function askReview(o: { id: string; via: Via; said: string; words: string; files: Attachment[] }) {
+  if (f.seen.includes(o.id)) return { how: 'duplicate' };
+  f.seen = [...f.seen, o.id].slice(-300);
+  const t = told();
+  const first = t.first ? '' : FIRST;
+  t.first = true;
+  return ask(o.said, o.via, o.id, [first, o.words].filter(Boolean).join('\n'), undefined, o.files); // what was read from the app stays last
+}
+
 async function ask(said: string, via: Via, id = newId('u'), words = message(said), same?: Job, files: Attachment[] = []) {
   if (!live()) before = { job, undone, note };
   note = null;

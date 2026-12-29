@@ -4,7 +4,7 @@
 import { guide } from './guide.js';
 import { Steps } from './steps.js';
 import { blocksAt, lookText, nameBlocks, runCommands, summaryOf, textOf } from './commands.js';
-import { fontsFor, guardViewOnly, keepScroll, makeBar, MARK_MS, sheetFonts } from './office-ui.js';
+import { fontCss, fontsFor, guardViewOnly, keepScroll, makeBar, MARK_MS, sheetFonts } from './office-ui.js';
 
 const isZip = (b) => b.length > 100 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 
@@ -337,6 +337,28 @@ export async function mount(el, host) {
       el.replaceChildren();
       css.remove();
       return {};
+    },
+    // comments on a place (web/pointpage.js): the paragraph or table, by Kriya's own name for it
+    point: {
+      at(x, y, el) {
+        let p = el;
+        while (p && !p.hasAttribute('data-id')) p = p.parentElement ?? p.getRootNode().host;
+        const id = p?.getAttribute('data-id');
+        const b = id && model?.blocks.find((q) => editorIds(q.kid).includes(id));
+        if (!b) return null;
+        const r = p.getBoundingClientRect();
+        return { where: `${b.type === 'table' ? 'table' : 'paragraph'} ${b.kid}`, ref: { id }, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, text: p.textContent };
+      },
+      rect(ref) {
+        const r = findAll(ed.shadowRoot ?? ed, `[data-id="${CSS.escape(ref.id)}"]`)[0]?.getBoundingClientRect();
+        return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+      },
+      seen(x, y) {
+        const r = box.getBoundingClientRect();
+        return x >= r.left && y >= r.top && x <= r.right && y <= r.bottom;
+      },
+      show: (ref) => findAll(ed.shadowRoot ?? ed, `[data-id="${CSS.escape(ref.id)}"]`)[0]?.scrollIntoView({ block: 'center' }),
+      css: () => fontCss(import.meta.url),
     },
     // for the try page and the tests
     editor: ed,

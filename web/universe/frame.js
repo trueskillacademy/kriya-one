@@ -89,6 +89,7 @@ port.onmessage = ({ data: m }) => {
     return m.ok ? f?.ok(m.result) : f?.no(Object.assign(new Error(m.error?.message ?? 'That did not work.'), { code: m.error?.code }));
   }
   if (m.t === 'changed') return void (chain = chain.then(() => app?.changed?.(m)).catch((e) => console.warn('the changed file was not loaded', e))); // another program wrote the open file
+  if (m.t === 'point') return void point(m);
   if (m.t !== 'call') return;
   const go = () => run(m).then(
     (result) => port.postMessage({ t: 'answer', id: m.id, ok: true, result: JSON.parse(JSON.stringify(result ?? {})) }),
@@ -97,6 +98,17 @@ port.onmessage = ({ data: m }) => {
   if (m.method === 'stop') void go();
   else chain = chain.then(go);
 };
+// The person points at places in the app and leaves comments (pointnotes.js): what is there, where it is now, how it looks.
+let pointer = null;
+async function point({ id, op, body }) {
+  try {
+    pointer ??= (await import('../pointpage.js')).pointPage({ app: () => app?.point ?? null });
+    port.postMessage({ t: 'pointed', id, result: JSON.parse(JSON.stringify(await pointer(op, body))) });
+  } catch (e) {
+    console.warn('point:', e);
+    port.postMessage({ t: 'pointed', id, result: null });
+  }
+}
 // The desk gives this frame the keyboard and says so; the two may arrive in either order. The frame never takes the keyboard
 // itself: the person may have gone on to Kriya's line meanwhile, and what they type belongs there.
 let wanted = false;
