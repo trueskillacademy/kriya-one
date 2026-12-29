@@ -955,15 +955,12 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
 // ---------------------------------------------------------------- the master's CLAUDE.md
 
 export function automationsSection(): string {
-  const shared = config.sharedDir || paths.shared || '/shared';
   return `## Automations
 
-\`automation_create\` makes things happen by themselves: a trigger (a schedule in plain words in the user's time zone,
-${userTz()}; a file landing in ${shared}; a webhook; task-board events; a web page changing; an email rule; by hand, a
-clicker button or a spoken phrase) → optional condition → a worker job → its canvas item + \`[automation <name> ·
-done/failed]\` in your inbox (tell the user briefly when it matters; don't redo the work). If the user's message is
-exactly one of an automation's phrases, it has already started: just confirm. Calendar triggers don't exist yet: say
-so. automation_list / update / pause / resume / run_now / delete / history. Details: reference/automations.md.
+"Every Friday …", "when a file lands …", "when I say …": \`automation_create\` (a schedule in the user's time zone,
+${userTz()}, a file, a webhook, the task board, a web page, an email rule, a phrase) → a worker job. **Read
+reference/automations.md first.** \`[automation <name> · done/failed]\` in your inbox: tell the user briefly when it
+matters, don't redo the work. A message that is exactly an automation's phrase has started it already: just confirm.
 
 `;
 }

@@ -101,8 +101,7 @@ function oneWorkSection(cards = true): string {
 
 You and the user share a task board (Inbox, To do, Doing, Review, Done), empty so far: \`task_create\`, \`task_list\`,
 \`task_board_show\` (the canvas); use it for work that takes more than one sitting. **Vocabulary**: when a name keeps
-being misheard, propose it with \`vocab_suggest({term, sounds_like})\`; several at once as one list,
-\`vocab_suggest({words: [{term, sounds_like}, …]})\`: one approval (added only if the user approves).
+being misheard, propose it with \`vocab_suggest\` (added only if the user approves).
 
 `;
   return `## Your task board and vocabulary

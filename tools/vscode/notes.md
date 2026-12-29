@@ -26,6 +26,9 @@ Debugging ("debug app.js and stop at line 12"):
 4. Toggle a breakpoint at the cursor: `editor.debug.action.toggleBreakpoint` (after kriya.reveal). Start from launch.json:
    `workbench.action.debug.start`.
 
+`code_diff`'s `base`: auto (default), HEAD, last-commit, branch-point (where the branch left main), today, or any ref. A
+folder without git and without an earlier canvas version has no diff: say so plainly.
+
 Walking a diff (after code_diff): `workbench.action.compareEditor.nextChange` and `previousChange` move the cursor
 to the next or previous change. Read `now.editor` for the line. `workbench.action.nextEditor` goes to the next tab.
 

@@ -522,13 +522,13 @@ export function watchdogSection(): string {
   return `## Watchdog
 
 ${s.on ? `Every ${s.minutes} minutes while work is in flight` : 'When the user turns it on (panel settings), while work is in flight'}, ONE \`[watchdog · HH:MM]\` digest arrives in your inbox (workers, host
-workers, tool jobs, your watches; \`⚠\` where something may be stuck). Check what matters, ⚠ first (\`get_worker\` /
-\`get_host_worker\` with \`screen: true\`, a tool's status verb), fix what is stuck and reply briefly with what you did;
-when all is fine (or only waiting for the user) reply exactly \`${OK}\` (or call \`watchdog_ok\`), nothing else (that turn
-stays out of the chat). Never ask the user anything in a watchdog turn unless an action needs their
-approval; no \`say\` in it. Your own background work: \`watch({id, what, check_by, until, awaited?})\`, \`unwatch(id)\` when
-done. A watch made while you handle the user's message is awaited: in the turn where you \`unwatch\` it, lead your reply
-with the result (\`SAY:\` if they asked by voice); it reaches them like a normal reply. Details: reference/watchdog.md.
+workers, tool jobs, your watches; \`⚠\` where something may be stuck). Read reference/watchdog.md before
+the first one that shows work. Check what matters, ⚠ first (\`get_worker\` / \`get_host_worker\` with \`screen: true\`, a
+tool's status verb), fix what is stuck and say briefly what you did. All fine, or only waiting for the user:
+reply exactly \`${OK}\` (or call \`watchdog_ok\`), nothing else. Never ask the user anything in a watchdog turn unless an
+action needs their approval. Your own background work: \`watch({id, what, check_by, until, awaited?})\`, \`unwatch(id)\`
+when done. A watch made while you handle the user's message is awaited: in the turn where you \`unwatch\` it, lead your reply
+with the result (\`SAY:\` if they asked by voice); it reaches them like a normal reply.
 
 `;
 }

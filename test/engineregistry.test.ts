@@ -200,7 +200,9 @@ test('the check, the machines and the generated instructions (redacted, no secre
   if (process.env.KRIYA_ENGINES_SECTION_OUT) fs.writeFileSync(process.env.KRIYA_ENGINES_SECTION_OUT, md);
   assert.match(md, /^## Engines and delegation \(Kriya One\)/);
   assert.match(md, /OpenCode 2\.4\.4 installed/, 'OpenCode on a machine: installed, not "unknown"');
-  assert.match(md, /\*\*Codex\*\* \(`harness: "codex"`\): NOT signed in/);
+  // An engine that can't work now has no line of its own, only its name and why (MEMCAP1).
+  assert.match(md, /Not ready: .*Codex \(NOT signed in/);
+  assert.doesNotMatch(md, /\*\*Codex\*\*/);
   assert.match(md, /Hand this to <engine> \[on <model>\]/);
   assert.match(md, /say so in one line and offer to sign it in/);
   assert.match(md, /reference\/engines\.md/);

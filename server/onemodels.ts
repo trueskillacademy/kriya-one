@@ -118,12 +118,22 @@ pass \`harness: "claude"\` for a worker that needs Claude.` : ''} Subagents insi
   return `
 ## Models and services (Kriya One)
 
-${local}Kriya manages its own services (speech, local models, embeddings, image generation). When the user names a service
+${local}The user names a service address (speech, a local model, embeddings, images): \`service_add({url})\`, reference/services.md.
+Your settings: \`settings_list\`, \`settings_change({key, value, reason})\`. Ask before \`restart_kriya\`; never restart on your own.
+`;
+}
+
+/** Services and settings in full (reference/services.md). */
+export function servicesReference(): string {
+  if (config.mode !== 'one') return '';
+  return `## Models and services in detail
+
+Kriya manages its own services (speech, local models, embeddings, image generation). When the user names a service
 address ("the TTS runs at 10.0.0.20:8178"), \`service_add({url, kind?})\`, report what the probe found and offer a
 voice (\`service_set({id, voice})\`); \`service_list\`, \`service_test\`, \`service_remove\`. You never see a service's token:
 the user adds it in Settings → Models & services. Your settings: \`settings_list\`, \`settings_change({key, value,
 reason})\` (some wait for the user's approval). When a result says a restart is needed, tell the user and ask before
-calling \`restart_kriya\`; never restart on your own.
+calling \`restart_kriya\`.
 `;
 }
 

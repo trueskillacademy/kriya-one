@@ -11,9 +11,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// The gate (test/promptsize.test.ts). The goals are lower: a fresh install under 20k, one joined machine about 25k, everything
-// under 32k; Claude Code warns over 40k.
-export const LIMITS = { fresh: 22_000, professional: 28_000, everything: 34_000 };
+// The gate (test/promptsize.test.ts). Lower since MEMCAP1: the how-tos are in reference/. AGENTS.md, which also has
+// the skills' list, stays under the same limit.
+export const LIMITS = { fresh: 20_500, professional: 22_000, everything: 25_000 };
 
 /** `## ` sections and their sizes (characters), the text before the first heading as "(top)"; tool lines apart. */
 export function sections(text) {
