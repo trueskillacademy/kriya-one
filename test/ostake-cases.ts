@@ -202,7 +202,7 @@ export function takeCases(phone: boolean) {
       await stuck();
       await x.waitFor();
       assert.equal(await x.getAttribute('aria-label'), 'Discard the recording');
-      assert.ok(await $('.k-word').evaluate((w) => w.scrollWidth <= w.clientWidth), 'how it ends is read whole');
+      assert.ok(await $('.k-word > span').evaluate((w) => w.scrollWidth <= w.clientWidth), 'how it ends is read whole');
       const box = (await x.boundingBox())!;
       if (phone) {
         const hit = (dy: number) => p.evaluate(([a, b]) => !!document.elementFromPoint(a!, b!)?.closest('.k-drop'), [box.x + box.width / 2, box.y + dy]);

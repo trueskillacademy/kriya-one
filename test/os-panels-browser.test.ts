@@ -297,7 +297,8 @@ describe('OS view panels', () => {
   test('AI Workforce: all workers left, the chosen one right; one starts and ends while watched; Stop asks first', async () => {
     const p = await panel('workforce', { tab: 'Tax research' });
     await p.locator('.w-row[aria-current]', { hasText: 'Tax research' }).waitFor();
-    assert.equal(await p.locator('.w-row').count(), 24);
+    assert.equal(await p.locator('.w-row').count(), 25, 'Kriya itself, then the 24 workers');
+    assert.equal(await p.locator('.w-row').first().getAttribute('data-id'), 'kriya');
     await p.locator('.w-screen .term', { hasText: 'reading page' }).waitFor();
     // It reports a step, then finishes, while it is on the screen.
     await k.agent('progress', { text: 'Reading the tax pages' });

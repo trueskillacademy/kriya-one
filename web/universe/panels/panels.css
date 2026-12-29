@@ -137,6 +137,7 @@
 .w-row:hover { background: var(--well); }
 .w-row[aria-current] { background: var(--ts-surface-raised) !important; box-shadow: 0 0 0 2px var(--ts-focus); }
 .w-row .tx { min-width: 0; }
+.w-line { width: calc(100% - 22px); height: 0; flex: none; margin: 8px 11px 2px; border: 0; border-top: 1px solid var(--ts-border); }
 .w-row b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-row small { display: block; font-size: 13px; color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .osp-force .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ts-text-subtle); }
@@ -157,12 +158,14 @@
 .w-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .w-steps li.none { display: block; color: var(--ts-text-muted); }
 .w-steps i { width: 22px; height: 22px; border-radius: 50%; background: #16784F; }
+.w-steps .bad i { background: var(--ts-danger); }
 .w-steps .now i { background: var(--ts-primary); box-shadow: 0 0 0 4px var(--ts-primary-tint); }
 .w-steps .now span { font-weight: 600; }
 .w-steps small { color: var(--ts-text-muted); font-size: 12px; }
 .w-screen { min-height: 240px; display: grid; }
 .w-screen > .term-box { height: clamp(240px, 46vh, 560px); }
-.w-screen .term { margin: 0; height: 100%; overflow: auto; padding: 12px 15px; border-radius: 12px; background: #0B1022; color: #DCE3F8; font: 13px/1.6 var(--ts-font-mono); white-space: pre-wrap; }
+/* .osp: over Classic's own .term, whose colours and letters are not known on this page (ui.js borrow). */
+.osp .w-screen .term { margin: 0; height: 100%; border-color: transparent; overflow: auto; padding: 12px 15px; border-radius: 12px; background: #0B1022; color: #DCE3F8; font: 13px/1.6 var(--ts-font-mono); white-space: pre-wrap; }
 .osp.phone .w-main { padding: 12px 14px calc(var(--dock, 0px) + 20px); }
 .osp.phone .w-row { min-height: 56px; }
 

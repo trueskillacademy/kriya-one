@@ -820,7 +820,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   let activity: ChatMessage | null = null;
   // A watchdog check is silent unless it finds something: its steps reach the chat only with a real reply.
   const watchdogOnly = !!opts.items?.length && opts.items.every(isWatchdogItem);
-  const steps: { tool: string; text: string; ok?: boolean }[] = [];
+  const steps: { tool: string; text: string; ts: string; ok?: boolean }[] = [];
   let said: string | null = null; // the SAY line already sent early (one per turn)
   // The "stay free" guard counts this turn's tool calls (not housekeeping's).
   delegateGuard.turnStart();
@@ -832,7 +832,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
       if (e.kind === 'text' && !said && !watchdogOnly && !opts.quiet) said = earlySay(e.text, { ...turnOrigin() });
       if (e.kind === 'tool') {
         delegateGuard.toolEvent(e.name, nudgeAt);
-        steps.push({ tool: e.name, text: e.summary });
+        steps.push({ tool: e.name, text: e.summary, ts: new Date().toISOString() });
         bus.publish({ type: 'activity', who: 'master', text: e.summary, tool: e.name });
         if (watchdogOnly) return;
         if (!activity) activity = store.postChat('activity', '', { steps });

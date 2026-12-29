@@ -3,14 +3,15 @@
 import { api } from '../../app/api.js';
 import { applyApproval } from '../../pendingapprovals.js';
 
-const S = { canvas: { items: [], focus: null }, workers: [], hostWorkers: { workers: [] }, viewer: null, approvals: new Map() };
-const watchers = new Set();
+const S = { master: null, chat: [], canvas: { items: [], focus: null }, workers: [], hostWorkers: { workers: [] }, viewer: null, approvals: new Map() };
+const KEEP = 40; // messages: enough for Kriya's last request and its steps
+const watchers = new Map(); // f → { kriya }: whether it wants to hear of Kriya's own state and chat too
 let es = null;
-const changed = (what, e) => watchers.forEach((f) => f(what, e));
+const changed = (what, e) => watchers.forEach((o, f) => (o.kriya || !['master', 'chat'].includes(what)) && f(what, e));
 
 async function load() {
   const s = await api('/api/state');
-  Object.assign(S, { canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, viewer: s.viewer ?? null, approvals: new Map((s.approvals ?? []).map((a) => [a.id, a])) });
+  Object.assign(S, { master: s.master ?? null, chat: (s.chat ?? []).slice(-KEEP), canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, viewer: s.viewer ?? null, approvals: new Map((s.approvals ?? []).map((a) => [a.id, a])) });
   changed('all');
 }
 function connect() {
@@ -25,15 +26,22 @@ function connect() {
     if (e.type === 'canvas') S.canvas = { items: e.items, focus: e.focus, review: e.review ?? null };
     else if (e.type === 'workers') S.workers = e.workers;
     else if (e.type === 'host-workers') S.hostWorkers = { workers: e.workers };
+    else if (e.type === 'master') S.master = e.status ?? null;
+    else if (e.type === 'chat' || e.type === 'chat.update') {
+      const i = S.chat.findIndex((m) => m.id === e.message.id);
+      if (i >= 0) S.chat[i] = e.message;
+      else if (e.type === 'chat') S.chat = [...S.chat, e.message].slice(-KEEP);
+      return changed('chat', e);
+    } else if (e.type === 'chat.reset') return (S.chat = e.messages.slice(-KEEP)), changed('chat', e);
     else if (e.type === 'approval') applyApproval(S.approvals, e.approval);
     else if (!['canvas.state', 'publish', 'tools', 'app.data', 'settings', 'livereview'].includes(e.type)) return;
     changed(e.type, e);
   };
 }
 
-/** f(what, event) at once and after every change; → { state, stop() }. */
-export async function watch(f) {
-  watchers.add(f);
+/** f(what, event) at once and after every change; → { state, stop() }. kriya: also after a change of Kriya's own state (master) or chat. */
+export async function watch(f, { kriya = false } = {}) {
+  watchers.set(f, { kriya });
   if (!es) {
     connect();
     await load().catch((e) => {

@@ -97,7 +97,7 @@ for (const small of [false, true]) {
         assert.ok(drop && strip && box && line, `${what}: all there`);
         const over = (a: typeof box, b: typeof box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
         assert.ok(!over(drop, strip) && !over(line, strip) && !over(strip, box) && !over(line, box), `${what}: ${JSON.stringify({ drop, strip, box, line })}`);
-        const wide = await $('.k-word').evaluate((w) => [w.scrollWidth, w.clientWidth, w.textContent]);
+        const wide = await $('.k-word > span').evaluate((w) => [w.scrollWidth, w.clientWidth, w.textContent]);
         assert.ok(wide[0]! <= wide[1]!, `${what}: how it ends is read whole: ${wide}`);
         for (const id of ['hw-asks']) assert.ok(await p.locator(`.ws-item[data-worker-id="${id}"]`).evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), `${what}: a worker can be pressed`);
         await x.narrow(p);
