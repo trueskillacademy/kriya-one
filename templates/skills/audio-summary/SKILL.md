@@ -1,6 +1,6 @@
 ---
 name: audio-summary
-description: "Turns a chat, file, web page or canvas item into an audio file (MP3), in full or as a spoken summary. Use for an audio version, a podcast, an mp3 or something to listen to later."
+description: "Turns a chat, file, web page or canvas item into an audio file, in full or as a spoken summary. Use for an audio version, podcast, mp3, something to listen to later or \"read this to me as a file\"."
 metadata:
   kriya-source: bundled
   kriya-updated: "2026-12-29T00:00:00.000Z"
