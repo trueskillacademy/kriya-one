@@ -23,9 +23,10 @@ describe('Add New App: which AI builds it', () => {
     await f.call('parts/get', { id: 'base' });
     for (const t = Date.now(); Date.now() - t < 5000 && (await f.call('list')).parts[0].state !== 'have'; ) await new Promise((r) => setTimeout(r, 20));
   });
-  after(() => {
+  after(async () => {
     f?.close();
-    spawnSync('tmux', ['-L', process.env.UPA_TMUX_SOCKET!, 'kill-server']);
+    // Its terminal opens a moment after spawnWorker(), and once more when the engine ends at once: end it until it stays away.
+    for (let gone = 0; gone < 5; await new Promise((r) => setTimeout(r, 200))) gone = spawnSync('tmux', ['-L', process.env.UPA_TMUX_SOCKET!, 'kill-server']).status ? gone + 1 : 0;
   });
   beforeEach(() => void (f.engines.find((e) => e.id === 'agy')!.signedIn = true));
   const make = async (o: object) => {
