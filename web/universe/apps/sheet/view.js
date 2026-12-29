@@ -316,6 +316,62 @@ export class SheetView {
     this.selected();
   }
 
+  // ---------------------------------------------------------------- comments on a place (web/pointpage.js)
+
+  /** The headers that are on the screen say which cell is where, frozen rows, zoom and hidden columns included. */
+  heads(kind) {
+    return [...(this.ed.shadowRoot?.querySelectorAll(`.xg-hbox-${kind}`) ?? [])].flatMap((box) => {
+      const c = box.getBoundingClientRect();
+      return [...box.querySelectorAll('.xg-hd')].map((e) => {
+        const r = e.getBoundingClientRect();
+        const [lo, hi, from, to] = kind === 'col' ? [r.left, r.right, c.left, c.right] : [r.top, r.bottom, c.top, c.bottom];
+        return { name: e.textContent.trim(), lo, hi, from: Math.max(lo, from), to: Math.min(hi, to) };
+      });
+    }).filter((x) => x.to - x.from > 1);
+  }
+  point = {
+    at: (x, y, el) => {
+      const sheet = this.session?.workbook.sheets[this.core.activeSheet];
+      if (!sheet) return null;
+      const on = `sheet “${sheet.name}”`;
+      if (el?.closest?.('.xg-obj')) return { where: `${on}, a chart or picture on it` };
+      const b = this.box.getBoundingClientRect();
+      if (y < b.top || y > b.bottom) return { where: on };
+      const col = this.heads('col').find((c) => x >= c.from && x < c.to);
+      const row = this.heads('row').find((r) => y >= r.from && y < r.to);
+      if (!col || !row) return { where: `${on}${col ? `, column ${col.name}` : row ? `, row ${row.name}` : ''}` };
+      const cell = `${col.name}${row.name}`;
+      const at = { row: Number(row.name) - 1, col: [...col.name].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1 };
+      const [value, input] = [valueText(this.session.workbook, sheet.rows.get(at.row)?.get(at.col)) || '', cellInputText(this.session.workbook, this.core.activeSheet, at.row, at.col) ?? ''];
+      return { where: `${on}, cell ${cell}`, ref: { s: this.core.activeSheet, ...at, cell }, rect: { x: col.lo, y: row.lo, w: col.hi - col.lo, h: row.hi - row.lo }, text: String(input).startsWith('=') ? `${value} (${input})` : String(value) };
+    },
+    rect: (ref) => {
+      if (this.core.activeSheet !== ref.s) return null;
+      const [, name, n] = ref.cell.match(/^([A-Z]+)(\d+)$/);
+      const [col, row] = [this.heads('col').find((c) => c.name === name), this.heads('row').find((r) => r.name === n)];
+      return col && row ? { x: col.lo, y: row.lo, w: col.hi - col.lo, h: row.hi - row.lo } : null;
+    },
+    seen: (x, y) => this.heads('col').some((c) => x >= c.from && x <= c.to) && this.heads('row').some((r) => y >= r.from && y <= r.to),
+    show: async (ref) => {
+      if (this.core.activeSheet !== ref.s) this.ed.setActiveSheet(ref.s), await this.painted();
+      const m = createGridMetrics(this.session.workbook.sheets[ref.s], { zoom: 100 });
+      const zoom = (this.ed.zoom || 100) / 100;
+      const box = this.ed.shadowRoot?.querySelector('.xg-scroller');
+      if (!this.point.rect(ref)) box?.scrollTo(Math.max(0, m.colLeft(ref.col) * zoom - box.clientWidth / 3), Math.max(0, m.rowTop(ref.row) * zoom - box.clientHeight / 3));
+      await this.painted();
+    },
+    view: (s) => (s === undefined ? this.core.activeSheet : s === this.core.activeSheet || this.ed.setActiveSheet(s)),
+  };
+  /** To the next sheet or the one before, while the comments lie over the tabs. */
+  pointTurn = {
+    name: 'sheet',
+    by: async (n) => {
+      const seen = this.session.workbook.sheets.flatMap((x, i) => (x.state === 'visible' ? [i] : []));
+      const to = seen[seen.indexOf(this.core.activeSheet) + n];
+      if (to !== undefined) this.ed.setActiveSheet(to), await this.painted();
+    },
+  };
+
   /** What is selected, for Kriya's window: { label, text }. */
   held() {
     const { s, range, drawing } = this.selection();

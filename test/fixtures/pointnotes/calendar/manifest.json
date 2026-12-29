@@ -1,0 +1,1 @@
+{ "slug": "calendar", "name": "Calendar", "version": "1.0.0", "description": "A month and its appointments, for the tests of comments in an app window.", "app": { "static": "app" }, "secrets": [], "workers": false }

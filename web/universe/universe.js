@@ -14,6 +14,7 @@ import { makePhone } from './phone.js';
 import { makePrefs } from './prefs.js';
 import { appIcon, glyph, iconHtml, toolIcon } from './icons.js';
 import { wake, wireWake } from '../app/wake.js';
+import { makePointNotes } from './pointnotes.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor, typing } from './kriya/talk.js';
 import { canvasFront, typingWatch } from './canvasfront.js';
@@ -103,7 +104,7 @@ function connect() {
     else if (m.type === 'show') void openAt(m.app, undefined, m.tab, { stay: true });
     else if (m.type === 'moved') moved();
     else if (m.type === 'theme') window.TSKit.mode() !== m.theme && window.TSKit.setMode(m.theme);
-    else if (m.type === 'file') wins.get(m.app)?.tell?.({ t: 'changed', path: m.path, stamp: m.stamp });
+    else if (m.type === 'file') held(m.app, () => wins.get(m.app)?.tell?.({ t: 'changed', path: m.path, stamp: m.stamp }));
     else if (m.type === 'folder') wins.get('files')?.panel?.changed?.(m);
     else if (m.type === 'windows') (kept = m.wins), (filled = m.fill), desktop?.heard({ wins: kept, fill: filled }), tellRoom(); // Kriya gave one another size
   };
@@ -197,8 +198,10 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button><button type="button" class="win-menu" data-win="menu" aria-haspopup="menu">${iconHtml(app.icon)}</button><b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="min" title="Minimise">${glyph('minus')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button><button type="button" class="win-menu" data-win="menu" aria-haspopup="menu">${iconHtml(app.icon)}</button><b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn" data-win="point" title="Point and comment" aria-pressed="false">${glyph('crosshair')}</button><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="min" title="Minimise">${glyph('minus')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
   el.querySelector('[data-win="home"]').onclick = () => showDesktop(true);
+  el.querySelector('[data-win="point"]').setAttribute('aria-label', `Point at places in ${app.name} and comment`);
+  el.querySelector('[data-win="point"]').onclick = () => notes.toggle(id);
   el.querySelector('[data-win="min"]').setAttribute('aria-label', `Minimise ${app.name}`);
   el.querySelector('[data-win="min"]').onclick = () => minimise(id);
   handsOn(id, el);
@@ -252,7 +255,7 @@ async function panel(w) {
   const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
   const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
-  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), close: () => p.close() };
+  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), hold: (on) => p.hold?.(on), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
   w.panel.shown(visible(w.app.id));
 }
@@ -274,6 +277,14 @@ async function frame(w) {
     waiting.set(id, { ok, no });
     port.postMessage({ t: 'call', id, method, args });
   });
+  // The comments' questions to the app (pointnotes.js): what is at a spot, where it is now, how the page looks.
+  const pointed = new Map();
+  w.point = (op, body) => new Promise((ok) => {
+    const id = crypto.randomUUID();
+    pointed.set(id, ok);
+    port.postMessage({ t: 'point', id, op, body });
+    setTimeout(() => pointed.delete(id) && ok(null), 10_000);
+  });
   const there = new Promise((ok, no) => {
     const give = (e) => {
       if (e.source !== el.contentWindow || e.data?.universe !== 'hello') return;
@@ -290,6 +301,7 @@ async function frame(w) {
         waiting.delete(m.id);
         return m.ok ? p?.ok(m.result) : p?.no(Object.assign(new Error(m.error.message), { code: m.error.code }));
       }
+      if (m.t === 'pointed') return pointed.get(m.id)?.(m.result), void pointed.delete(m.id);
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'typing') return hands.typed(el);
       if (m.t === 'files') return void appFiles(w, port, m);
@@ -362,6 +374,8 @@ async function carry(id, app, method, args) {
   const w = wins.get(app);
   if (!w?.on || !w.call) throw Object.assign(new Error('The app is not open.'), { code: 'not_open' });
   await w.ready;
+  // The person points at places in it and comments: it stays as it is until they have sent that, or left.
+  if (notes.has(app) && !['look', 'stop'].includes(method) && !(method === 'open' && (!args?.path || args.path === w.path))) throw Object.assign(new Error(`The person is commenting on ${w.app.name} right now, so nothing was changed. End your turn: their comments come as a message of their own, then go on with both.`), { code: 'reviewing' });
   return w.call(id, method, args);
 }
 
@@ -530,6 +544,7 @@ function handsOn(id, el) {
       { label: r.fills ? 'Back to its own size' : 'Fill the desktop', icon: r.fills ? 'minimize' : 'maximize', off: !r.can, run: () => fillWin(id) },
       { label: 'The app’s own size', icon: 'rotate-ccw', off: r.fills || !isSized(apps.get(id), kept[id]), run: () => ownWin(id) },
       null,
+      { label: notes.has(id) ? 'Leave the comments' : 'Point and comment', icon: 'crosshair', run: () => notes.toggle(id) },
       { label: 'Minimise', icon: 'minus', run: () => minimise(id) },
       { label: 'Close', icon: 'x', run: () => void closeWin(id) },
     ]);
@@ -704,6 +719,7 @@ async function openAt(id, path, tab, { stay = false, last = false } = {}) {
   const app = apps.get(id);
   if (!app || app.status === 'coming') return false;
   if (path && busy(id)) return desk.toast(`Kriya is working in ${app.name}. Stop the work first.`), false;
+  if ((path || tab) && notes.has(id)) return desk.toast(`Send or cancel your comments on ${app.name} first.`), false;
   const w = win(id);
   const fresh = !w.panel;
   if (fresh) w.first = { path, tab }; // a panel that is only now being made starts there
@@ -738,7 +754,21 @@ const recording = () => {
   const L = kWin && !leaving ? talkFor(desk).L : null;
   return !!L && !!(L.take || L.gotIt || (L.way === 'hands' && (L.rec || L.live)));
 };
-desk.occupied = () => recording() || hands.on() || !!pulling;
+desk.occupied = () => recording() || hands.on() || !!pulling || notes.any();
+/** Comments on what an app shows (pointnotes.js). What would change it meanwhile waits. */
+const after = new Map(); // app → what to do then
+const notes = makePointNotes(desk, {
+  win: (id) => wins.get(id), name: nameOf, visible, busy: (id) => busy(id), front: () => front,
+  free: (id) => {
+    const list = after.get(id) ?? [];
+    after.delete(id);
+    list.forEach((f) => f());
+  },
+});
+function held(id, f) {
+  if (notes.has(id)) after.set(id, [...(after.get(id) ?? []), f]);
+  else f();
+}
 const canvasNews = canvasFront({
   busy: () => desk.occupied(),
   ready: () => apps.has('whiteboard') && !!kWin,
@@ -794,6 +824,7 @@ function go(id, lead) {
 function drop(id) {
   const w = wins.get(id);
   if (!w) return;
+  notes.drop(id);
   wins.delete(id);
   w.panel?.close();
   w.el.remove();
@@ -802,6 +833,7 @@ async function closeWin(id) {
   const w = wins.get(id);
   if (!w?.on) return;
   if (busy(id)) return desk.toast(`Kriya is working in ${w.app.name}. Stop the work first.`);
+  if (!(await notes.leave(id)) || !w.on) return;
   w.on = false;
   recent = recent.filter((x) => x !== id && wins.get(x)?.on);
   leaveFront(id);
@@ -903,6 +935,7 @@ function drawApps() {
 function setTools({ tools: now }) {
   for (const [id, a] of apps) {
     if (!a.tool || now.some((t) => t.slug === a.tab)) continue;
+    notes.drop(id); // removed from Kriya: there is nothing left to comment on
     if (wins.get(id)?.on) void closeWin(id);
     apps.delete(id);
   }
@@ -932,6 +965,7 @@ function restAt(w) {
 function tellRoom(always = true) {
   seeHer(always);
   arrange();
+  notes.stand();
   const { over: r } = desk.room;
   for (const w of wins.values()) {
     const b = restAt(w);

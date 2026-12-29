@@ -85,7 +85,7 @@ async function load(holder) {
   S.mode = 'one';
 
   const [canvas, , , publish, mode, render, news, review] = await Promise.all(['canvas', 'deletes', 'lifecycle', 'publish', 'review-mode', 'render', 'canvasnews'].map((m) => import(`../../app/${m}.js`)).concat(import('../../review.js')));
-  Object.assign(page, { canvas, publish, render, news, tabs: root.querySelector('#item-tabs') });
+  Object.assign(page, { canvas, review, publish, render, news, tabs: root.querySelector('#item-tabs') });
   review.initReview({ api, toast: (t) => say(t), onSent: () => {}, focusPanel: () => page.tabs.querySelector('.active')?.focus({ preventScroll: true }) });
   mode.startReviewMode();
   page.tabs.addEventListener('keydown', tabKeys);
@@ -145,6 +145,10 @@ export function mount(el, on, opts = {}) {
   let wanted = opts.tab ?? null;
   let wantedAt = Date.now();
   let later = 0;
+  let still = false; // the person comments on the page (pointnotes.js): it stays as it is until they are done
+  let missed = false;
+  let told = [];
+  let hear = () => {};
   const off = [];
   const holder = make('div', { className: 'wb-holder', attrs: { 'data-titles': 'own' } });
   if (!page) holder.append(make('p', { className: 'wb-none', textContent: 'Loading…' }));
@@ -153,6 +157,7 @@ export function mount(el, on, opts = {}) {
   function take() {
     clearTimeout(later);
     if (!live || !page?.canvas) return;
+    if (still) return void (missed = true);
     let shared = live.state.canvas;
     // Another page came to the front while the person types here or talks: theirs stays until they have finished.
     const mine = S.loaded ? S.canvas.focus : null;
@@ -188,12 +193,16 @@ export function mount(el, on, opts = {}) {
     holder.replaceChildren(page.box);
     live = await watch((what, e) => {
       if (!live) return;
+      if (still && ['canvas.state', 'app.data', 'again'].includes(what)) return void told.push([what, e]);
+      hear(what, e);
+    });
+    hear = (what, e) => {
       if (what === 'canvas.state') return page.canvas.postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
       if (what === 'app.data' || what === 'again') return page.canvas.dataChanged(what === 'again' ? { why: 'again' } : e);
       if (what === 'all' || what === 'canvas') take(), wanted && S.loaded && (Date.now() - wantedAt < 3000 ? go({ tab: wanted }) : (wanted = null));
       else if (what === 'approval') page.render.invalidate('canvas');
       if (['all', 'approval', 'publish', 'tools'].includes(what)) void page.publish.refreshPublishApps();
-    });
+    };
     page.on = true;
     take();
     void page.publish.refreshPublishApps();
@@ -212,6 +221,21 @@ export function mount(el, on, opts = {}) {
     },
     go,
     title: () => name,
+    /** The page in front, for comments; none is there: the Whiteboard itself. */
+    point() {
+      const el = page?.box.querySelector('.canvas-body > iframe.frame:not([hidden])');
+      const item = S.canvas.items.find((i) => i.id === S.canvas.focus);
+      page?.review?.pointApi.set(false);
+      return el && item ? { el, canvas: { id: item.id, version: item.current, title: item.title } } : null;
+    },
+    hold(on) {
+      still = on;
+      if (on) return;
+      if (missed) (missed = false), take();
+      const list = told;
+      told = [];
+      list.forEach((x) => hear(...x));
+    },
     focus: () => (page?.tabs?.querySelector('.active') ?? holder.querySelector('button'))?.focus({ preventScroll: true }),
     close() {
       if (page?.canvas) {

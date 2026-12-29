@@ -20,7 +20,7 @@ export interface Who {
 export type Route = (req: http.IncomingMessage, res: http.ServerResponse, url: URL, who: Who, json: Json, readJson: ReadJson) => Promise<boolean>;
 
 /** The parts that come with other files. One that isn't there answers 404. */
-const FILES: Record<string, string> = { files: 'osfiles.ts', newapp: 'osnewapp.ts', live: 'livereview.ts' };
+const FILES: Record<string, string> = { files: 'osfiles.ts', newapp: 'osnewapp.ts', live: 'livereview.ts', review: 'osreview.ts' };
 interface Part {
   route: Route;
   /** Called once, when Kriya's state is loaded. */

@@ -279,5 +279,6 @@ export async function mount(el, host) {
       return {};
     },
     view,
+    point: { ...view.point, get turn() { return view.session?.workbook.sheets.filter((x) => x.state === 'visible').length > 1 ? view.pointTurn : null; } }, // comments on a place (web/pointpage.js)
   };
 }

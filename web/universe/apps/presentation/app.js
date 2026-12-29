@@ -5,7 +5,7 @@
 import { guide } from './guide.js';
 import { Steps } from '../document/steps.js';
 import { lookText, nameSlides, plainText, runCommands, summaryOf, thingAt } from './commands.js';
-import { guardViewOnly, makeBar, MARK_MS, sheetFonts } from '../document/office-ui.js';
+import { fontCss, guardViewOnly, makeBar, MARK_MS, sheetFonts } from '../document/office-ui.js';
 
 const isZip = (b) => b.length > 100 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
 const h = (tag, props = {}, ...kids) => {
@@ -392,6 +392,44 @@ export async function mount(el, host) {
     return { path: made.path, pages: r.report?.pages, ...(slidesLeft.length ? { missing: slidesLeft.join(', ') } : {}) };
   }
 
+  // ---------------------------------------------------------------- comments on a place (web/pointpage.js)
+
+  const slideName = (i) => `slide ${i + 1} (${slides[i].kid})`;
+  const placeOf = (s, e) => {
+    const at = stageBox.getBoundingClientRect();
+    const k = fit();
+    return e ? { x: at.left + (e.x ?? 0) * k, y: at.top + (e.y ?? 0) * k, w: (e.width ?? 0) * k, h: (e.height ?? 0) * k } : { x: at.left, y: at.top, w: at.width, h: at.height };
+  };
+  const point = {
+    at(x, y, el) {
+      if (!L) return null;
+      const row = el?.closest?.('.pres-list [data-kid]');
+      if (row) return { where: `${slideName(slides.findIndex((s) => s.kid === row.dataset.kid))}, in the list` };
+      const b = stageBox.getBoundingClientRect();
+      if (x < b.left || y < b.top || x > b.right || y > b.bottom) return { where: slideName(current) };
+      const s = slides[current];
+      const id = document.elementsFromPoint(x, y).map((n) => stageBox.contains(n) && n.closest('[data-element-id]')?.getAttribute('data-element-id')).find(Boolean);
+      // Nothing is drawn right there (an empty text box, the gap in a frame): the last thing whose place it is.
+      const holds = (r) => x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
+      const e = (id && s.elements.find((t) => t.id === id)) || s.elements.findLast((t) => holds(placeOf(s, t))) || null;
+      return { where: `${slideName(current)}${e ? `, ${e.kid} (${e.type})` : ''}`, ref: { s: s.kid, e: e?.kid ?? null }, rect: placeOf(s, e), ...(e ? { text: e.type === 'table' ? e.tableData.rows.map((r) => r.cells.map((c) => c.text).join(' ')).join(' / ') : plainText(e) } : { text: '' }) };
+    },
+    rect(ref) {
+      const s = slides[current];
+      return s?.kid !== ref.s ? null : placeOf(s, ref.e && s.elements.find((e) => e.kid === ref.e));
+    },
+    seen(x, y) {
+      const r = main.getBoundingClientRect();
+      return x >= r.left && y >= r.top && x <= r.right && y <= r.bottom;
+    },
+    show: (ref) => go(slides.findIndex((s) => s.kid === ref.s)),
+    get turn() {
+      return slides.length > 1 ? { name: 'slide', by: (n) => go(current + n) } : null;
+    },
+    view: (i) => (i === undefined ? current : i === current || go(i)),
+    css: () => fontCss(import.meta.url),
+  };
+
   const blank = async () => (await import('./blank.js')).blankPptx();
 
   return {
@@ -480,6 +518,7 @@ export async function mount(el, host) {
       for (const f of faces) document.fonts.delete(f);
       return {};
     },
+    point,
     // for the try page and the tests
     go,
     pick: (kid) => ((picked = kid), drawPick(), told()),

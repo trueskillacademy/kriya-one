@@ -167,6 +167,11 @@ PC the clicker bridge (`deploy/tv-kiosk/clicker-bridge`) holds the presenter exc
   a drag draws a box; hold talk to say what should change (or type it). **Send review** posts one message with every
   pin, its note, the element under it and a screenshot with the pins drawn. **Last review** shows those pins again on
   the next version.
+- **Point and comment (OS view)**: the target button in the title bar of every app window does the same for any app: tools,
+  apps made with Add New App, Sheets, Document, Presentation, Whiteboard, Files, Settings. Tap where something should
+  change and write or say what; the app itself does not react meanwhile. **Send all** posts one message with every comment,
+  what is under it and a screenshot. **Cancel** or Esc leaves, and asks when there are comments. The wheel, or a finger that
+  moves, scrolls the app; the pins go along. How it works and what each kind of app can do: docs/UNIVERSE.md, 11.
 - **Review mode**: one canvas item, the focused one, fills the whole screen (and the browser goes full screen) to
   review it and iterate. On with the eye icon at the end of the tab row, **R**, the ⋯ menu, a learned clicker button or
   the assistant (`review_mode`); off with **Esc**, **R** or the button top right. A new version of the item, or another

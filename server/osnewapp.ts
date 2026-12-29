@@ -136,6 +136,8 @@ const find = (id: unknown): Rec => {
 };
 const workerOf = (r: Rec): Worker | null => (r.workerId && store.state.workers.find((w) => w.id === r.workerId)) || null;
 const drawerOf = (r: Rec): Worker | null => (r.drawing && store.state.workers.find((w) => w.id === r.drawing)) || null;
+/** Was this tool made with Add New App? */
+export const madeTool = (slug: string) => all().some((r) => r.tool && r.slug === slug);
 const folderOf = (r: Rec) => path.join(r.tool ? paths.userTools : paths.workspaces, r.slug);
 function set(r: Rec, p: Partial<Rec>) {
   Object.assign(r, p);
