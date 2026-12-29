@@ -40,6 +40,8 @@ describe('Add New App: the server', () => {
     assert.deepEqual([r.state, r.fill, r.open], ['ready', 1, { app: 'tool', tab: 'packing-list' }]);
     assert.equal(f.store.state.inbox.length, 0, 'the main Kriya has nothing left to do');
     assert.match(f.jobs.at(-1)!.a.approach, /"window":\{"width":480,"height":680\}/, 'the builder is told to decide the size');
+    assert.match(f.jobs.at(-1)!.a.approach, /Never answer a state with a state/);
+    assert.match(f.jobs.at(-1)!.a.approach, /keeps entries.*mcp\.mjs.*list, add, update.*share one storage module/, 'Kriya can save an entry in it');
     const m = JSON.parse(fs.readFileSync(path.join(f.HOME, 'tools', 'packing-list', 'manifest.json'), 'utf8'));
     assert.deepEqual(m.window, { width: 480, height: 680 }, 'the builder left it out: Kriya’s own first guess');
   });
@@ -102,6 +104,8 @@ describe('Add New App: the server', () => {
     const rec = f.publish.getApp('tip-helper')!;
     assert.deepEqual([rec.publishable, rec.tier, rec.liveUrl], [true, 'T1', null]);
     assert.match(f.job.last().a.approach, /DON'T publish/);
+    assert.match(f.job.last().a.approach, /Never answer a state with a state/);
+    assert.doesNotMatch(f.job.last().a.approach, /mcp\.mjs/, 'a web app has no verbs');
     f.job.good();
     f.job.end('done');
     const a = await f.until(id, 'ready', 'failed');

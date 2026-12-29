@@ -74,7 +74,7 @@ export function mount(el, desk, opts = {}) {
     else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
     else if (what === 'canvas.state') {
       if (e.from === 'agent') adopt(mine(e.itemId));
-      if (e.itemId === itemId) frame.contentWindow?.postMessage({ upa: 'state', itemId, state: e.state, from: e.from }, '*');
+      if (e.itemId === itemId) frame.contentWindow?.postMessage({ upa: 'state', itemId, state: e.state, from: e.from, picked: e.picked }, '*');
     } else if (what === 'canvas') {
       const open = live.state.canvas.items.filter((i) => i.kind === 'tool' && i.tool === slug);
       adopt(mine(e.opened) ?? (open.some((i) => i.id === itemId) ? null : open.at(-1)?.id));

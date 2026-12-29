@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
 import { CanvasError, checkCanvasApp, getItem, itemUrl, type CanvasAppStatus } from './canvas.ts';
-import { lookLive, type Live } from './livecheck.ts';
+import { holdState, lookLive, type Live } from './livecheck.ts';
 import { getBrowser } from './review.ts';
 import { hasChromium } from './runtime.ts';
 import { newId, store } from './store.ts';
@@ -109,6 +109,7 @@ export async function checkItem(a: { item_id?: string; screenshot?: boolean; dar
     const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme });
     try {
       if (s.cookie) await ctx.addCookies([{ name: s.cookie.name, value: s.cookie.value, url: s.origin }]);
+      await holdState(ctx, item.state); // a page that says at its start what it shows must not change what the user chose
       const page = await ctx.newPage();
       if (scheme === 'light') {
         page.on('pageerror', (e) => errors.push(String(e.message ?? e).slice(0, 300)));
@@ -157,12 +158,12 @@ export async function checkItem(a: { item_id?: string; screenshot?: boolean; dar
   // An app (not a page of words, not one of Kriya's own tools): live both ways. A new one has to be; an older one gets a note.
   const tool = item.kind === 'tool' && item.tool ? getTool(item.tool) : null;
   if (out.ok && (tool ? tool.source === 'user' : v?.backend || (v?.source && !v.entry?.match(/\.(md|png|jpe?g|pdf|svg|gif|webp)$/i)))) {
-    out.live = await lookLive({ ...s, url }).catch((e) => ({ data: 'not applicable' as const, state: 'not applicable' as const, note: `could not be looked at: ${(e as Error).message.split('\n')[0]}` }));
+    out.live = await lookLive({ ...s, url, state: item.state }).catch((e) => ({ data: 'not applicable' as const, state: 'not applicable' as const, note: `could not be looked at: ${(e as Error).message.split('\n')[0]}` }));
     if (out.live.problem) {
       const isNew = tool ? store.state.liveTools?.includes(tool.slug) : item.live;
-      if (isNew) {
+      if (isNew || out.live.rounds) {
         out.ok = false;
-        out.problem = `the app is not live: ${out.live.problem}. Every new app has to be (the canvas-app skill, "Live both ways"): put it right and check again before you say it is done.`;
+        out.problem = `${isNew ? 'the app is not live: ' : ''}${out.live.problem}. ${isNew ? 'Every new app has to be (the canvas-app skill, "Live both ways")' : 'The canvas-app skill, "Live both ways", has more'}: put it right and check again before you say it is done.`;
       } else if (tool || v?.backend) out.note = `an older app that is not live: ${out.live.problem}. It works as before (what Kriya changes in its data still shows within about two seconds); offer to update it when the user wants.`;
     }
   }

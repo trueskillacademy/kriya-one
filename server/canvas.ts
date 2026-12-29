@@ -547,13 +547,13 @@ export function toolItem(slug: string, state?: Record<string, unknown>): { item:
   return { item: getItem(openTool({ tool: slug, focus: false, ...(state ? { state } : {}) }).item_id), made: true };
 }
 
-export function setState(id: string, patch: Record<string, unknown>, from: 'agent' | 'ui', replace = false) {
+export function setState(id: string, patch: Record<string, unknown>, from: 'agent' | 'ui', replace = false, picked = false) {
   const item = getItem(id);
   store.update(() => {
     item.state = replace ? patch : { ...item.state, ...patch };
     item.updatedAt = now();
   });
-  bus.publish({ type: 'canvas.state', itemId: id, state: item.state, from });
+  bus.publish({ type: 'canvas.state', itemId: id, state: item.state, from, ...(picked ? { picked: true as const } : {}) });
   return item.state;
 }
 

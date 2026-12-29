@@ -197,7 +197,7 @@ export function mount(el, on, opts = {}) {
       hear(what, e);
     });
     hear = (what, e) => {
-      if (what === 'canvas.state') return page.canvas.postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
+      if (what === 'canvas.state') return page.canvas.postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from, picked: e.picked });
       if (what === 'app.data' || what === 'again') return page.canvas.dataChanged(what === 'again' ? { why: 'again' } : e);
       if (what === 'all' || what === 'canvas') take(), wanted && S.loaded && (Date.now() - wantedAt < 3000 ? go({ tab: wanted }) : (wanted = null));
       else if (what === 'approval') page.render.invalidate('canvas');

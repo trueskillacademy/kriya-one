@@ -9,7 +9,18 @@ import { kriyaOne } from './universe-one.ts';
 // without data and without anything to press has nothing to prove. And it only looks: the data stays byte for byte.
 const FIX = path.resolve(import.meta.dirname, 'fixtures/taskbook');
 const page = fs.readFileSync(path.join(FIX, 'index.html'), 'utf8');
-const APPS: Record<string, { html: string; old?: boolean }> = {
+const DAYS = path.resolve(import.meta.dirname, 'fixtures/apploop');
+const days = (how: string) => ({ html: fs.readFileSync(path.join(DAYS, 'index.html'), 'utf8').replace("HOW = 'right'", `HOW = '${how}'`), start: path.join(DAYS, 'start.mjs') });
+const listens = page.replace("HOW = 'plain'", "HOW = 'listens'");
+const APPS: Record<string, { html: string; old?: boolean; start?: string }> = {
+  // APPLOOP1: pages that answer a state with a state, in one step or a longer way round, and some that only seem to.
+  answers: { html: listens.replace('((filter = s.filter ?? filter), render())', '{ if (s.filter && s.filter !== filter) (filter = s.filter), render(), UPA.setState({ filter }); }') },
+  calendar: days('answers'),
+  around: days('around'),
+  late: days('late'),
+  right: days('right'),
+  ticks: { html: listens + '<script>setInterval(() => UPA.setState({ at: Date.now() }), 200)</script>' },
+  corrects: { html: listens.replace('((filter = s.filter ?? filter), render())', "{ if (['all', 'short'].includes(s.filter)) (filter = s.filter), render(); else UPA.setState({ filter }); }") },
   live: { html: page.replace("HOW = 'plain'", "HOW = 'listens'") + '<script>fetch("api/items", { method: "POST", body: JSON.stringify({ text: "written at every start" }) })</script>' },
   plain: { html: page },
   older: { html: page, old: true },
@@ -29,7 +40,7 @@ describe('canvas_check: is an app live both ways', () => {
       for (const [slug, a] of Object.entries(APPS)) {
         const dir = path.join(home, 'tools', slug);
         fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
-        fs.copyFileSync(path.join(FIX, 'start.mjs'), path.join(dir, 'start.mjs'));
+        fs.copyFileSync(a.start ?? path.join(FIX, 'start.mjs'), path.join(dir, 'start.mjs'));
         fs.writeFileSync(path.join(dir, 'index.html'), a.html);
         fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ slug, name: slug, description: 'A list.', summary: 'A list.', app: { start: 'start.mjs' }, secrets: [], workers: false }));
         fs.writeFileSync(path.join(dir, 'state', 'items.json'), JSON.stringify([{ id: 1, text: 'Water the plants' }]));
@@ -81,10 +92,38 @@ describe('canvas_check: is an app live both ways', () => {
     assert.match(x.problem, /not live/);
   });
 
+  for (const s of ['answers', 'calendar', 'around', 'late'])
+    test(`a page that keeps answering states is reported, with how to put it right: ${s}`, async () => {
+      const r = await check(s);
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.equal(r.live.rounds, 'endless', JSON.stringify(r.live));
+      assert.match(r.problem, /goes round for ever.*UPA\.onState should only draw/);
+    });
+
+  for (const s of ['right', 'ticks', 'corrects'])
+    test(`a page that does not go round passes: ${s}`, async () => {
+      const r = await check(s);
+      assert.deepEqual([r.ok, r.live.data, r.live.state, r.live.rounds], [true, 'ok', 'ok', undefined], JSON.stringify(r));
+    });
+
+  test('the state is as it was: nothing the look sends reaches Kriya or an open window', async () => {
+    const { item_id } = await k.master('canvas_open_tool', { tool: 'live', focus: false });
+    for (const s of ['live', 'calendar']) {
+      const state = s === 'live' ? { filter: 'short', note: 'mine' } : { day: 7, note: 'mine' };
+      await k.master('canvas_set_state', { tool: s, state, replace: true });
+      const kept = () => fs.readFileSync(path.join(k.home, 'tools', s, 'state', 'items.json'), 'utf8');
+      const before = s === 'calendar' ? kept() : '';
+      await k.master('canvas_check', { item_id: s === 'live' ? item_id : (await k.master('canvas_get_state', { tool: s })).item_id, screenshot: false });
+      assert.deepEqual((await k.master('canvas_get_state', { tool: s })).state, state, s);
+      if (before) assert.equal(kept(), before);
+    }
+    assert.equal(fs.existsSync(path.join(k.home, 'tools', 'around', 'state', 'settings.json')), false, 'its settings were never written');
+  });
+
   test('nothing was written by looking (only the check of blank pages loads an app as a person does)', async () => {
     for (const s of ['plain', 'older', 'deaf', 'mute']) assert.equal(fs.readFileSync(data(s), 'utf8'), '[{"id":1,"text":"Water the plants"}]', s);
     // This one writes at every start by itself: once for the ordinary look, never for the live one.
-    assert.equal(JSON.parse(fs.readFileSync(data('live'), 'utf8')).length, 2);
+    assert.equal(JSON.parse(fs.readFileSync(data('live'), 'utf8')).length, 3); // looked at twice
     assert.deepEqual(k.errors, []);
   });
 });

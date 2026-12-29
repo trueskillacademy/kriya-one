@@ -66,7 +66,7 @@ $UPA_HOME/tools/<slug>/           (slug: lower-case letters, digits and dashes; 
 - A tool's app is served at `/tools/<slug>/app/`: use **relative** fetch paths (`fetch('api/items')`), never
   `'/api/…'`. It gets `$PORT`, `$UPA_TOOL_DIR` and `$UPA_BASE` (no `$APP_DATA`: keep data in `state/`, or in
   `$UPA_SHARED_DIR/<app>/` when the user asks for a shared place). Add an `mcp` server (`"mcp":{"command":"node","args":["mcp.mjs"]}`)
-  only when you need verbs for it in chat.
+  only when you need verbs for it in chat: an app that keeps entries does (see "Live both ways").
 - To change it later: edit the folder, `reload_tools`, and the canvas shows the new version.
 
 ## 1. Canvas app folder with a backend (Kriya tool or canvas page)
@@ -148,11 +148,18 @@ const tell = () => UPA.setState({ filter });                  // once at the sta
 load(); tell();
 ```
 
+- **Never answer a state with a state:** `onState` only draws. No `tell()` or `setState` in it, nor in anything it calls:
+  every state you send comes back to the page (and to other open windows), so two quick changes would go round for ever
+  and the page flickers between them. Same for `onData`: it reads and draws, it never writes.
+  Test it: change two things quickly (Next, Next), wait 3 seconds: the page and `canvas_get_state` must stay still.
+- Give an app that keeps entries (events, notes, tasks) verbs of its own (`mcp.mjs`: list, add, update), so the user can ask
+  you to save one. The page's server and the verbs share one storage module.
 - To change its data, use its verbs or write its data files (or call its API): the open app follows within a second.
 - To work it: `canvas_set_state({ tool: "<slug>", state })`, and `canvas_get_state({ tool })` reads what it shows. Put
   into the state what the person could pick: view, filter, date, selected entry, a calculator's input. No secrets.
 - `canvas_check` tries both (it only looks, nothing is written) and says `live: { data, state }`. For a new app `missing`
-  means not done. A page with no data and nothing to press is `not applicable`. An older app only gets a note.
+  means not done. A page with no data and nothing to press is `not applicable`. An older app only gets a note. It also gives
+  the page two quick states: `rounds: "endless"` means it answers a state with a state. That is never done, old or new.
 
 ## 2. Check before you show it
 

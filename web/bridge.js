@@ -1,7 +1,8 @@
 // upa bridge for canvas pages and tool apps. Loaded as /_upa/bridge.js (injected into HTML pages automatically).
 //
 //   UPA.onState((state, item) => render(state))   called on load and whenever the state changes
-//   UPA.setState({ device: 'mobile' })             merge into the item's state (the assistant can read it)
+//   UPA.setState({ device: 'mobile' })             merge into the item's state (the assistant can read it). It comes
+//                                                  back through onState, here and in other windows: never call it from there
 //   UPA.onData(() => load())                       the app's data changed (the assistant, another window or device) or may
 //                                                  have (a lost connection is back): load it again and draw it in place
 //   UPA.send('Make the logo bigger', { data, image })   a message to the assistant from this page
@@ -371,6 +372,8 @@
   let unsent = null; // what a tool's page said of itself before it had an item
 
   const emit = () => {
+    if (listeners.length) toldAt = performance.now();
+    emitting++;
     for (const f of listeners) {
       try {
         f(state, item);
@@ -378,7 +381,155 @@
         console.error('UPA.onState listener failed', e);
       }
     }
+    emitting--;
   };
+
+  // ---- every state a page sends comes back to it ----
+  // `known` is what the server has, as far as it is known here; `under` are this page's own changes whose echo has not
+  // come yet. The page is always shown both together: an echo of its last but one change never takes the last one back.
+  // Both are the bridge's own copies: a page may change the object it was given and send that.
+  let known = null;
+  let under = [];
+  const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
+  const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+  const put = (s, c) => (c.replace ? c.patch : { ...s, ...c.patch });
+  const view = () => under.reduce(put, known ?? {});
+  const same = (s, c) => (c.replace ? canon(s) === canon(c.patch) : Object.keys(c.patch).every((k) => canon(s[k]) === canon(c.patch[k])));
+  const refresh = () => (state = plain(view()));
+
+  // A page that answers a state with a state (from UPA.onState, or a longer way round over its own data) keeps two quick
+  // changes going round for ever. What it sends within ANSWER ms of being told something, without the person having done
+  // anything in between, is an answer; the same state as an answer more than ROUNDS times is a page going round. It is
+  // stopped then, and shown once more what was chosen last. What the person does, and ever new states, are never stopped.
+  const ANSWER = 800;
+  const ROUNDS = 3;
+  const FEW = 24; // a circle has no more states than this
+  const QUIET = 3000; // so long without an answer: it is over
+  const FRESH = 10_000; // a choice older than this is not brought back
+  const LATE = 1500; // so long after a choice, an answer that brings back an earlier one is late, not meant
+  let emitting = 0;
+  let toldAt = -Infinity; // the page was last told something: a state, or that its data changed
+  let touchedAt = -Infinity; // the person last pressed something
+  let hand = false; // what runs now comes straight from something the person did
+  let pickedAt = 0; // the press that made the choice below
+  let chosen = null; // { patch, replace, at }: what the person, or the assistant, chose last
+  const picks = new Set(); // the states chosen lately, by their sum, the last one at the end
+  const recent = new Set(); // the latest states, by their sum
+  const rounds = new Map(); // state, by its sum → how often it was an answer
+  let answeredAt = -Infinity;
+  let stopped = false;
+  let warned = false;
+  let settles = 0;
+  let settleBy = 0;
+  let settleTimer = null;
+  const trim = (m, n) => m.size > n && m.delete(m.keys().next().value);
+  const last = (set, sum) => (set.delete(sum), set.add(sum), trim(set, 40));
+  const saw = (sum) => last(recent, sum);
+  /** Is it what was chosen before the last choice, just after that one? */
+  const overtaken = (sum) => !!chosen && performance.now() - chosen.at < LATE && picks.has(sum) && [...picks].at(-1) !== sum;
+  const afresh = () => (rounds.clear(), (stopped = false), (settles = 0));
+  const PRESS = ['pointerdown', 'pointerup', 'touchmove', 'keydown', 'beforeinput', 'input', 'change', 'wheel', 'drop'];
+  for (const type of [...PRESS, 'click', 'keyup', 'pointermove', 'pointerover', 'mousemove', 'mouseover', 'dragover', 'submit'])
+    addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
+      if (!hand) (hand = true), setTimeout(() => (hand = false));
+      if (PRESS.includes(type) || (type === 'pointermove' && e.buttons)) (touchedAt = performance.now()), afresh();
+    }, { capture: true, passive: true });
+
+  function choose(c, sum) {
+    const at = performance.now();
+    last(picks, sum);
+    chosen = c.replace || !chosen || at - chosen.at > FRESH ? { ...c, at } : { patch: { ...chosen.patch, ...c.patch }, replace: chosen.replace, at };
+  }
+  /** May this change go out? Not when the page is only going round. */
+  function goes(c) {
+    const now = performance.now();
+    const sum = sumOf(canon(put(view(), c)));
+    saw(sum);
+    // The person's: straight from what they did, or the first thing said after it (once something was saved or typed out).
+    if (!emitting && (hand || (pickedAt !== touchedAt && (touchedAt > toldAt || now - touchedAt < ANSWER)))) return (pickedAt = touchedAt), choose(c, sum), (c.picked = true);
+    if (overtaken(sum)) return stop();
+    if (!emitting && (touchedAt > toldAt || now - toldAt > ANSWER)) return true;
+    if (now - answeredAt > QUIET) afresh();
+    answeredAt = now;
+    const n = (rounds.get(sum) ?? 0) + 1;
+    rounds.set(sum, n);
+    trim(rounds, FEW);
+    if (n <= ROUNDS && !(stopped && n > 1)) return true;
+    return stop();
+  }
+  function stop() {
+    stopped = true;
+    if (!warned) (warned = true), console.warn('UPA: this page answers a state with a state and went round between the same few; it was stopped. UPA.onState should only draw: no UPA.setState in it, nor in what it calls.');
+    settle();
+    return false;
+  }
+  /** Once it is quiet: what was chosen last is what the server has and what the page shows. */
+  function settle() {
+    const now = performance.now();
+    if (!settleTimer) settleBy = now + 1000;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (settles++ >= 4) return;
+      if (chosen && performance.now() - chosen.at < FRESH && !same(view(), chosen)) void transmit({ patch: chosen.patch, replace: chosen.replace }).catch(() => {});
+      refresh();
+      emit();
+    }, Math.max(0, Math.min(300, settleBy - now)));
+  }
+  async function transmit({ patch, replace, picked }) {
+    const c = { patch, replace };
+    under.push(c);
+    if (known) refresh();
+    const drop = () => under.includes(c) && under.splice(0, under.indexOf(c) + 1);
+    let j;
+    try {
+      j = await call(`/api/canvas/${itemId}/state`, { state: patch, replace: !!replace, ...(picked ? { picked } : {}) });
+    } catch (e) {
+      under = under.filter((x) => x !== c);
+      if (known) refresh();
+      throw e;
+    }
+    pushes++;
+    if (under.includes(c)) {
+      known = j.state;
+      // Its echo should be here any moment; should it never come, this answer was the news.
+      setTimeout(() => {
+        const before = canon(view());
+        if (drop() && canon(view()) !== before) refresh(), emit();
+      }, 3000);
+    }
+    return refresh();
+  }
+  // canvas_check tries the page with two quick states (server/livecheck.ts). From then on nothing it sends leaves the page:
+  // it comes back as Kriya would send it, and nothing here lets it settle.
+  let trial = null; // { sent, echo }
+  const told = (s) => ((known = plain(s)), (under = []), refresh(), emit());
+  function tried(c) {
+    trial.sent++;
+    const next = plain(put(view(), c));
+    (known = next), (under = []), refresh();
+    setTimeout(() => trial.echo && told(next), 300);
+    return state;
+  }
+  /** A state came: this page's own change back, or somebody else's. */
+  function pushed(s, from, picked) {
+    if (trial) return;
+    pushes++;
+    known = s || {};
+    const i = under.findIndex((c) => same(known, c));
+    if (i >= 0) under.splice(0, i + 1);
+    const sum = sumOf(canon(known));
+    // The assistant's choice, or the person's in another window: it is the last one here too.
+    const theirs = from === 'agent' || (i < 0 && picked && !under.length);
+    if (theirs) afresh(), (chosen = null), choose({ patch: known, replace: true }, sum);
+    else if (i < 0 && !recent.has(sum)) chosen = null; // something new since
+    saw(sum);
+    refresh();
+    emit();
+    // Another window of the same page was still answering when this one had its last choice.
+    if (chosen && !same(view(), chosen) && (stopped || (i < 0 && !theirs && overtaken(sum) && performance.now() - chosen.at < ANSWER))) settle();
+  }
 
   async function call(path, body) {
     const r = await nativeFetch(withToken(path), { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -395,7 +546,7 @@
   async function load() {
     if (!itemId) {
       // A tool opened by itself (the OS view's dock): it has no item until the assistant asks for one.
-      if (/^\/tools\//.test(pagePath) && state === null) (state = {}), emit();
+      if (/^\/tools\//.test(pagePath) && state === null) (known = {}), refresh(), emit();
       return;
     }
     const ask = ++asks;
@@ -403,7 +554,7 @@
     const j = await call(`/api/canvas/${itemId}`);
     if (ask !== asks) return;
     item = j;
-    if (push === pushes) state = j.state || {};
+    if (push === pushes) (known = j.state || {}), refresh();
     emit();
   }
 
@@ -669,9 +820,7 @@
     if (d && d.upa === 'canvas-token' && embedded && e.source === window.parent && typeof d.token === 'string' && /^[\w-]{32}$/.test(d.token)) return void ((token = d.token), (panelOrigin = /^https?:\/\//.test(e.origin) ? e.origin : panelOrigin));
     if (!d || d.itemId !== itemId) return;
     if (d.upa === 'state') {
-      pushes++;
-      state = d.state || {};
-      emit();
+      pushed(d.state, d.from, d.picked);
     } else if (d.upa === 'item') {
       load().catch(() => {});
     }
@@ -689,9 +838,7 @@
       if (e.type === 'app.data') return dataNews(e);
       if (!itemId) return;
       if (e.type === 'canvas.state' && e.itemId === itemId) {
-        pushes++;
-        state = e.state || {};
-        emit();
+        pushed(e.state, e.from, e.picked);
       } else if (e.type === 'canvas' || e.type === 'approval') load().catch(() => {});
     };
   }
@@ -706,8 +853,9 @@
     const j = await call(`/api/canvas/${id}`);
     if (itemId !== id) return;
     item = j;
-    state = { ...mine, ...j.state };
-    if (mine && Object.keys(mine).some((k) => !(k in (j.state ?? {})))) await call(`/api/canvas/${id}/state`, { state }).catch(() => {});
+    known = { ...mine, ...j.state };
+    refresh();
+    if (mine && Object.keys(mine).some((k) => !(k in (j.state ?? {})))) await call(`/api/canvas/${id}/state`, { state: known }).catch(() => {});
     emit();
   }
 
@@ -815,6 +963,7 @@
   function dataNews(d) {
     const own = d.page === pageId;
     if (dataListeners.length) {
+      toldAt = performance.now();
       for (const f of dataListeners) {
         try {
           Promise.resolve(f({ own, again: d.why === 'again' })).catch((e) => console.error('UPA.onData listener failed', e));
@@ -856,7 +1005,11 @@
     },
     /** For canvas_check (server/livecheck.ts): what this page listens to, what it says it shows, and a change to try it with. */
     get live() {
-      return { onData: dataListeners.length > 0, state: listeners.length > 0, shown: { ...state }, tell: () => dataNews({ why: 'changed' }) };
+      return { onData: dataListeners.length > 0, state: listeners.length > 0, shown: { ...state }, tell: () => dataNews({ why: 'changed' }), trial: {
+        start: (states) => ((trial = { sent: 0, echo: true }), states.forEach((s, i) => setTimeout(() => told({ ...view(), ...s }), i * 150))),
+        sent: () => trial?.sent ?? 0,
+        silence: () => void (trial.echo = false),
+      } };
     },
     get state() {
       return state;
@@ -869,15 +1022,20 @@
       if (state !== null) f(state, item);
     },
     async setState(patch, opts = {}) {
+      if (trial) return tried({ patch: plain(patch), replace: !!opts.replace });
       if (!itemId && /^\/tools\//.test(pagePath)) {
         unsent = opts.replace ? { ...patch } : { ...unsent, ...patch };
-        return (state = opts.replace ? { ...patch } : { ...state, ...patch });
+        known = plain(opts.replace ? patch : { ...state, ...patch });
+        return refresh();
       }
       if (!itemId) throw new Error('not a canvas item');
-      const j = await call(`/api/canvas/${itemId}/state`, { state: patch, replace: !!opts.replace });
-      pushes++;
-      state = j.state;
-      return state;
+      const c = { patch: plain(patch), replace: !!opts.replace };
+      // Nothing would change: not sent. (Before the first answer it isn't known.)
+      if (known && same(view(), c)) {
+        if (hand && !emitting) (pickedAt = touchedAt), choose(c, sumOf(canon(view())));
+        return state;
+      }
+      return goes(c) ? transmit(c) : state;
     },
     async send(text, opts = {}) {
       if (!itemId) throw new Error('not a canvas item');

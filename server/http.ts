@@ -399,7 +399,7 @@ async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResp
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
     const send = (e: any) => {
-      if (e?.type === 'canvas.state' && e.itemId === scope.item) res.write(`data: ${JSON.stringify({ type: e.type, itemId: e.itemId, state: e.state })}\n\n`);
+      if (e?.type === 'canvas.state' && e.itemId === scope.item) res.write(`data: ${JSON.stringify({ type: e.type, itemId: e.itemId, state: e.state, from: e.from, picked: e.picked })}\n\n`);
       else if (e?.type === 'canvas' || e?.type === 'approval') res.write(`data: ${JSON.stringify({ type: e.type })}\n\n`);
       else if (e?.type === 'app.data' && (e.itemId ? e.itemId === scope.item : scope.kind === 'tool' && e.tool === scope.slug)) res.write(`data: ${JSON.stringify({ type: e.type, page: e.page })}\n\n`);
     };
@@ -1012,7 +1012,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // Point & say: the page's DOM snapshot (canvases inlined as images) can be several MB.
     if (action === 'review') return json(res, 200, await canvas.submitReview(id, await readJson(req, 24 * 1024 * 1024), selfLoad()));
     const b = await readJson(req);
-    if (action === 'state') return json(res, 200, { state: canvas.setState(id, b.state ?? {}, 'ui', !!b.replace) });
+    if (action === 'state') return json(res, 200, { state: canvas.setState(id, b.state ?? {}, 'ui', !!b.replace, b.picked === true) });
     if (action === 'send') return (canvas.sendFromCanvas(id, String(b.text ?? ''), b.data, b.image, b.voice === true && panelAuth.fromPanel(req)), json(res, 200, { ok: true }));
     if (action === 'close') return (canvas.closeItem(id), json(res, 200, { ok: true }));
     if (action === 'focus') return (canvas.focusItem(id), json(res, 200, { ok: true }));
