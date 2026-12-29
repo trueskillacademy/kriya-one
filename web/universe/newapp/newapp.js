@@ -129,7 +129,10 @@ async function refresh(desk) {
   clearTimeout(s.timer);
   if (busy) s.timer = setTimeout(() => void refresh(desk).catch(() => {}), 1000);
 }
-export const watchNewApps = (desk) => refresh(desk).catch(() => {});
+export const watchNewApps = (desk) => {
+  desk.newAppNews = () => void refresh(desk).catch(() => {}); // another icon, asked for in the chat (kriya/feed.js)
+  return refresh(desk).catch(() => {});
+};
 
 async function open(desk, a) {
   if (a.kind !== 'native') return desk.openApp(a.open.app, { tab: a.open.tab });

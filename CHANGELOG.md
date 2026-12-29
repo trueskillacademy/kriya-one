@@ -31,6 +31,8 @@
 
 ### Apps
 
+- **Another icon also for apps made with an earlier Kriya**: right-click → **Change icon**, or ask Kriya in the chat; the desktop shows it
+  at once. A drawing that an app's builder had left in its folder no longer becomes its icon by itself.
 - **Choose the AI for a new app** (NEWAPP-AI1): Add New App shows which AI builds it, and **Change** offers every AI that is
   ready, with its models and effort. What is not ready says why. The choice counts for another try and for later changes too. It
   is never switched without telling you.

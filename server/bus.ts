@@ -40,6 +40,8 @@ export type UpaEvent =
   | { type: 'publish' }
   // A Live review changed (livereview.ts): its window asks for it again. frozen: the real app has another version now.
   | { type: 'livereview'; id: string; app: string; frozen?: boolean }
+  // An app of Add New App has another icon, or the drawing asked for in the chat can't be used (osnewapp.ts): the desktop asks again.
+  | { type: 'newapp' }
   // The assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
   | { type: 'desktop'; driving: boolean; op?: string }
   // Companion (Beta) was turned on or off (companion.ts): its menu and tray entries come and go.

@@ -55,6 +55,7 @@ export function createFeed(desk) {
     else if (e.type === 'host-workers') (feed.hostWorkers = { workers: e.workers ?? [], approvals: e.approvals ?? [] }), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
     else if (e.type === 'clicker') tell('clicker', e);
+    else if (e.type === 'newapp') desk.newAppNews?.();
     else if (e.type === 'canvas') {
       if (e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
       desk.canvasNews?.(e);

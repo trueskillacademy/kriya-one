@@ -264,6 +264,7 @@ async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
     keepPicture(r, png);
     if (r.kind === 'web') webIcon(r);
     set(r, { iconNote: null, ...p });
+    bus.publish({ type: 'newapp' });
   } finally {
     changing.delete(r.id);
   }
@@ -283,6 +284,7 @@ async function nextIcon(r: Rec) {
     await useIcon(r, pic, writePng(pic), { make: true, made: true, drawing: null });
   } catch (e) {
     set(r, { drawing: null, iconNote: `${plainError(e, 'The new icon can’t be used.')} The icon stays as it was.` });
+    bus.publish({ type: 'newapp' });
   }
 }
 /** A worker starts in the folder: a drawing that lies there already, which was never the icon, is not its work. */
