@@ -12,8 +12,10 @@ const load = (f: string) => import(path.join(import.meta.dirname, '..', 'web', '
 const SHOTS = process.env.POINT_SHOTS;
 
 export async function pointKriya() {
+  Object.assign(process.env, { KRIYA_VOICE_MOCK: '1', KRIYA_VOICE_AUTOSETUP: '0' }); // speech to text without a model
   const k = await kriyaOne({ prepare: (home) => {
     for (const t of ['calendar', 'guests']) fs.cpSync(path.join(FIX, t), path.join(home, 'tools', t), { recursive: true });
+    fs.cpSync(path.join(FIX, '..', 'calculator'), path.join(home, 'tools', 'calculator'), { recursive: true });
     const state = path.join(home, 'state', 'state.json');
     const st = JSON.parse(fs.readFileSync(state, 'utf8'));
     st.sessions.master = { sessionId: '00000000-0000-4000-8000-000000000001', token: 'replaced-at-start', configHash: null, turn: null };
@@ -40,10 +42,10 @@ export async function pointKriya() {
       return p;
     },
     async tool(p: Page, slug: string, ready: string) {
-      await p.locator('.d-ico', { hasText: slug === 'guests' ? 'Guest list' : 'Calendar' }).dblclick();
+      await p.locator('.d-ico', { hasText: slug === 'guests' ? 'Guest list' : slug === 'calculator' ? 'Calculator' : 'Calendar' }).dblclick();
       const w = p.locator(`#win-tool-${slug}`);
       const f = w.locator('iframe').contentFrame();
-      await f.locator(ready).waitFor();
+      await f.locator(ready).first().waitFor();
       return { w, f };
     },
     async file(p: Page, name: string, app: string, ready: string) {

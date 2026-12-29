@@ -88,6 +88,20 @@ test('Whiteboard: today’s review of the item with its version; a new version w
   await k.until(async () => (await f().locator('#h').innerText()) === 'Plan two', 'then the new version comes');
 });
 
+test('a page of another site on the Whiteboard: pins by position, and the message says so', { skip, timeout: 60_000 }, async () => {
+  await p.route('https://elsewhere.example/**', (r) => r.fulfill({ contentType: 'text/html', body: '<title>Elsewhere</title><h1>Elsewhere</h1>' }));
+  const a = await k.agent('canvas_show', { title: 'Elsewhere', url: 'https://elsewhere.example/' });
+  assert.ok(a.item_id, JSON.stringify(a));
+  const w = p.locator('#win-whiteboard');
+  await w.locator('iframe.frame:not([hidden])').last().contentFrame().getByRole('heading', { name: 'Elsewhere' }).waitFor();
+  await k.start(w);
+  await k.until(async () => /can’t be read: pins go by position/.test(await w.locator('.pn-says').innerText()), 'it says that the page can’t be read');
+  await k.pin(p, w.locator('.pn-layer'), 'Another heading', { x: 60, y: 40 });
+  const text = await k.send(w);
+  assert.match(text, /Cross-origin page: coordinates only/);
+  assert.match(text, /Another heading/);
+});
+
 test('Files, a part of Kriya itself: the thing under the pin, and nothing is opened', { skip, timeout: 60_000 }, async () => {
   await p.locator('#win-whiteboard [aria-label^="Close"]').click();
   await p.locator('#dock [data-id="files"]').click();

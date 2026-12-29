@@ -73,4 +73,36 @@ for (const dark of [false, true]) test(`tap, scroll with a finger, send (${dark 
   await p.context().close();
 });
 
+test('a small window: the bar and the comment box fit; a comment said aloud', { skip, timeout: 60_000 }, async () => {
+  const p = await k.desk();
+  await p.route('**/api/voice/transcribe', (r) => r.fulfill({ json: { text: 'Bigger buttons please.' } }));
+  const take = p.getByRole('button', { name: /use it here/i });
+  if (await take.isVisible().catch(() => false)) await take.click();
+  for (const x of await p.locator('.win:not(.off) [aria-label^="Close"]').all()) await x.click().catch(() => {});
+  const { w, f } = await k.tool(p, 'calculator', 'button');
+  const o = (await w.boundingBox())!;
+  assert.ok(o.width <= 380, `it is small: ${o.width}`);
+  for (const x of await w.locator('.win-top button:visible').all()) {
+    const b = (await x.boundingBox())!;
+    assert.ok(b.x >= o.x && b.x + b.width <= o.x + o.width, 'the title bar holds its buttons');
+  }
+  await k.start(w);
+  const b = (await f.locator('button').first().boundingBox())!;
+  await p.mouse.click(b.x + 8, b.y + 8);
+  const box = w.locator('.pn-note');
+  await box.waitFor();
+  const inside = async (l: typeof box) => { const r = (await l.boundingBox())!; return r.x >= o.x && r.x + r.width <= o.x + o.width; };
+  assert.ok(await inside(box));
+  for (const s of ['.pn-cancel', '.pn-send']) assert.ok(await inside(w.locator(s)), s);
+  await box.locator('.pn-mic').click();
+  await k.until(async () => (await box.locator('.pn-mic').getAttribute('aria-pressed')) === 'true', 'it records');
+  await k.shot(p, 'desk-small-recording');
+  await p.waitForTimeout(1500);
+  await box.locator('.pn-mic').click();
+  await k.until(async () => (await box.locator('.pn-text').inputValue()) === 'Bigger buttons please.', 'the words are in the comment');
+  const text = await k.send(w);
+  assert.match(text, /1\. Bigger buttons please\. \(spoken\)/);
+  await p.close();
+});
+
 test('no page error', { skip }, () => assert.deepEqual(k.errors, []));

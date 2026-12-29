@@ -260,8 +260,10 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
     mic.setAttribute('aria-label', micAvailable() ? 'Say the comment' : label); // on or off is aria-pressed
     mic.setAttribute('aria-pressed', String(rec));
     mic.disabled = !micAvailable() || busy || (voice.state !== 'idle' && !mine());
-    words.hidden = !rec && !busy;
-    const t = rec ? voice.live || 'Listening…' : busy ? 'Writing it down…' : '';
+    // Nothing heard, too short, not written down (the recording is kept then): why, for as long as Kriya says it.
+    const why = voice.state === 'idle' && voice.target?.pin === open && !/^Added/.test(voice.status) ? [voice.status, voice.hint].filter(Boolean).join('. ') : '';
+    const t = rec ? voice.live || 'Listening…' : busy ? 'Writing it down…' : why;
+    words.hidden = !t;
     if (words.textContent !== t) words.textContent = t;
     stand();
   }
