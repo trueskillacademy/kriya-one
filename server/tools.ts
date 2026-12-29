@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bus } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { userToolGrant } from './jail.ts';
 import { scrubbedEnv, serviceEnv, withoutSecrets } from './safeenv.ts';
 import { allOfKinds, forKinds } from './services.ts';
 
@@ -210,6 +211,34 @@ export const workerDefaultTools = () => tools.filter((t) => !t.error && t.worker
 
 /** The slugs of a list that are installed here as a tool with an MCP server (others are skipped), in the list's order. */
 export const installedOf = (slugs: string[]) => slugs.filter((s, i) => slugs.indexOf(s) === i && tools.some((t) => t.slug === s && !t.error && t.mcp));
+
+/** WORKERTOOL1: of these slugs, the tools the user added that run an MCP server (they run in the worker's own sandbox). */
+export const userToolsOf = (slugs: string[]) => tools.filter((t) => t.source === 'user' && !t.error && t.mcp && slugs.includes(t.slug)).map((t) => t.slug);
+
+/**
+ * WORKERTOOL1: why a tool the user added can't start for a worker, in plain words for the master; null when nothing is
+ * wrong. `guarded`: the worker's engine runs in the guard, which opens the tool's own folder and nothing it links to.
+ */
+export function userToolProblem(slug: string, guarded: boolean): string | null {
+  const t = tools.find((x) => x.slug === slug && x.source === 'user');
+  if (!t) return null;
+  if (t.error) return `the tool "${slug}" can't start: its manifest.json is not right (${t.error})`;
+  if (!t.mcp) return null;
+  if (guarded) {
+    try {
+      userToolGrant(slug);
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+  for (const a of t.mcp.args ?? []) {
+    if (path.isAbsolute(a) || !/^[^-].*\.([cm]?[jt]s|py|sh)$/.test(a)) continue;
+    const f = path.join(t.dir, a);
+    if (!fs.existsSync(f)) return `the tool "${slug}" can't start: its file ${a} is missing from ${t.dir}`;
+    if (guarded && path.relative(fs.realpathSync(t.dir), fs.realpathSync(f)).startsWith('..')) return `the tool "${slug}" can't be given to a worker: its file ${a} is a link to a place outside ${t.dir}`;
+  }
+  return null;
+}
 
 export function toolSummary(t: Tool) {
   const secrets = readSecrets();

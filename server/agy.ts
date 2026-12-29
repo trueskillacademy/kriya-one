@@ -287,7 +287,7 @@ export class AgySession {
           // SEC1: the engine's commands go through its shell, the command jail.
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'agy', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: agyBin, shellToken: slim(spec.toolset) });
+        const guard = engineGuard({ engine: 'agy', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: agyBin, shellToken: slim(spec.toolset), userTools: spec.userTools });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

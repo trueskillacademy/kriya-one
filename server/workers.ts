@@ -9,6 +9,7 @@ import { config, paths } from './config.ts';
 import { DEFAULT_TZ, validTimeZone } from './cron.ts';
 import { harnessInfo, HARNESSES, newHarnessSession, type HarnessName, type HarnessSession } from './harness.ts';
 import { recentUntrusted, untrustedSpec, untrustedTools, wrapForInbox } from './guard.ts';
+import { engineProcessGuarded } from './engineguard.ts';
 import { enqueue } from './inbox.ts';
 import { WORKER_PROTOCOL, WORKER_RULES, workerInstructions } from './instructions.ts';
 import * as learnings from './learnings.ts';
@@ -24,7 +25,7 @@ import { PORTS_LINE } from './sessionports.ts';
 import { toolsView } from './progtools.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
-import { listTools, mcpServersFor, readSecrets } from './tools.ts';
+import { listTools, mcpServersFor, readSecrets, userToolProblem, userToolsOf } from './tools.ts';
 import { parseToolset, resolveToolset, shellRulesLine, slim, softShellSupported, ToolsetError, toolsShown, type Resolved, type Toolset } from './toolset.ts';
 import { pageOfLines, readPage, redactor, redactResult } from './workertranscript.ts';
 import { ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE } from './enginesteps.ts';
@@ -319,6 +320,7 @@ function spec(w: Worker): SessionSpec {
     mcpServers: slim(ts) ? {} : mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }),
     allowTools: [],
     addDirs: w.extraDirs,
+    userTools: userToolsOf(w.tools),
     autoMemory: false, // DT3
     ...(slim(ts) ? { toolset: ts } : {}),
     appendSystemPrompt: workerInstructions(harnessOf(w), !slim(ts) && w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${rules}\n\n${oss.GORTEX_LINE}` : rules, WORKER_PROTOCOL),
@@ -461,6 +463,7 @@ function spawnNamed(a: SpawnArgs) {
   // NAT-SHELL1: keep w.tools populated on slim toolsets so `kriya-tool` (via kriya_tool_servers + toolbroker) reaches
   // the worker's authorized tools with the same approvals/guard, while spec(w) still omits them from the model's MCP config.
   const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
+  requireTools(codeGraphOnlyInSelected(wanted, folder), harness);
   const cg = codeGraphNote(wanted, folder);
   const w: Worker = {
     id,
@@ -519,6 +522,22 @@ function spawnNamed(a: SpawnArgs) {
  */
 const toolsFor = (a: SpawnArgs) => a.tools ?? defaultWorkerTools(a.kind, `${a.name} ${a.task}`);
 
+/** WORKERTOOL1: why one of these tools can't start for a worker on this harness (tools.ts userToolProblem), or null. */
+function toolProblem(tools: string[], h: HarnessName): string | null {
+  const guarded = engineProcessGuarded(h === 'local' ? 'claude' : h === 'pi' || h === 'qwen' ? 'oss' : h);
+  for (const t of tools) {
+    const p = userToolProblem(t, guarded);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** At the start the master hears it at once, instead of a worker without its tool. */
+function requireTools(tools: string[], h: HarnessName) {
+  const p = toolProblem(tools, h);
+  if (p) throw new WorkerError(`${p}. Repair it (then reload_tools), or give the worker other \`tools\`.`);
+}
+
 /**
  * gortex indexes only the repos the user selected (0.4.14, the founder's decision): a worker whose folder is not in one
  * of them (or a worktree / clone of one) gets no code-graph tool, rather than the graph of some other repo.
@@ -560,6 +579,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
   const cg = codeGraphNote(tools, folder);
   tools = codeGraphOnlyInSelected(tools, folder);
+  requireTools(tools, harness);
   const w: Worker = {
     id,
     name: a.name,
@@ -693,7 +713,9 @@ async function pump(id: string, resume = false) {
       }
       const turnStartedAt = Date.now();
       let sawEvent = false;
-      const r = await s.runTurn(spec(w), prompt, {
+      // WORKERTOOL1: a tool that broke since the worker was made: the master gets the reason, not a worker without it.
+      const broken = toolProblem(w.tools, harnessOf(w));
+      const r: Awaited<ReturnType<HarnessSession['runTurn']>> = broken ? { ok: false, sent: false, text: '', reason: 'error', error: broken } : await s.runTurn(spec(w), prompt, {
         timeoutMs: 4 * 60 * 60_000,
         onEvent: (e) => {
           sawEvent = true;

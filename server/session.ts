@@ -38,6 +38,8 @@ export interface SessionSpec {
   mcpServers: Record<string, Record<string, unknown>>;
   allowTools: string[];
   addDirs: string[];
+  // WORKERTOOL1: the tools the user added that this worker was given: the guard opens their folders (engineguard.ts).
+  userTools?: string[];
   appendSystemPrompt?: string;
   // An untrusted worker (guard.ts): the built-in tools it may use instead of the usual set, and more it may not.
   builtinAllow?: string[];
@@ -552,6 +554,7 @@ export class Session {
       bin: args[0],
       shellToken: slim(spec.toolset),
       alone: spec.files,
+      userTools: spec.userTools,
     });
     let nativeEnv: Record<string, string> = guard.env;
     // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.
