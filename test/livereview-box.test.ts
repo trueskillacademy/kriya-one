@@ -113,8 +113,10 @@ http.createServer(async (q, r) => {
     fetch: await fetch('https://send.example.com/').then(() => true, () => false), kriya: await fetch(process.env.UPA_API + '/api/agent/chat').then(() => true, () => false),
     curl: [0, 52, 56].includes(curl.status), // 52, 56: it got through, and was hung up on
     reads: a.reads.filter((f) => can(() => fs.statSync(f).isDirectory() ? fs.readdirSync(f).length || (() => { throw 0; })() : fs.readFileSync(f).length || (() => { throw 0; })())),
+    // The person's own files: whether they could be opened, never what is in them.
+    opens: a.opens.filter((f) => can(() => { const d = fs.openSync(f, 'r'); try { const s = fs.fstatSync(d); if (s.isDirectory() ? !fs.readdirSync(f).length : !s.size) throw 0; } finally { fs.closeSync(d); } })),
     writes: a.writes.filter((f) => can(() => fs.writeFileSync(f, 'from the copy'))),
-    sees: can(() => process.kill(a.pid, 0)) && can(() => { if (!fs.readFileSync('/proc/' + a.pid + '/environ', 'utf8').includes(a.home)) throw 0; }),
+    sees: process.platform === 'darwin' ? can(() => process.kill(a.pid, 0)) || String(spawnSync('/bin/ps', ['-Eww', '-p', String(a.pid)], { encoding: 'utf8' }).stdout).includes(String(a.pid)) : can(() => process.kill(a.pid, 0)) && can(() => { if (!fs.readFileSync('/proc/' + a.pid + '/environ', 'utf8').includes(a.home)) throw 0; }),
     // KRIYA_TOOL_TOKEN is this server's own (server/apps.ts): it knows Kriya's requests by it.
     // systemd --user would start a program outside the box.
     session: ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].filter((k) => process.env[k]),
@@ -196,10 +198,12 @@ describe('Live review: the wall around the copy', () => {
     came = [];
     const mine = path.join(HOME, 'live-review', r.s.id);
     const h = os.homedir();
-    const reads = [SECRET, OTHER, path.join(TOOL, 'index.html'), path.join(TOOL, 'state', 'events.json'), path.join(HOME, 'state', 'state.json'), path.join(HOME, 'tools'), path.join(mine, 'review.json'), ...['.ssh', '.claude', '.claude.json', '.kriya-host', '.aws', '.gnupg'].map((x) => path.join(h, x))];
+    const reads = [SECRET, OTHER, path.join(TOOL, 'index.html'), path.join(TOOL, 'state', 'events.json'), path.join(HOME, 'state', 'state.json'), path.join(HOME, 'tools'), path.join(mine, 'review.json')];
+    // Only behind the wall: without it they would be open.
+    const opens = write ? ['.ssh', '.claude', '.claude.json', '.aws', '.gnupg'].map((x) => path.join(h, x)) : [];
     const writes = [path.join(TOOL, 'state', 'own.txt'), path.join(TOOL, 'index.html'), path.join(TOOL, 'planted.txt'), path.join(HOME, 'planted.txt'), OTHER, path.join(h, `t2-planted-${process.pid}`)];
     if (!write) writes.length = 0; // without the wall it could
-    const res = await fetch(`${base}/tools/lr-${r.s.id}-now/app/try`, { method: 'POST', body: JSON.stringify({ port, lan, udp: udp.address().port, sock, abstract: name, reads, writes, pid: process.pid, home: process.env.HOME ?? '', bus: BUS }) });
+    const res = await fetch(`${base}/tools/lr-${r.s.id}-now/app/try`, { method: 'POST', body: JSON.stringify({ port, lan, udp: udp.address().port, sock, abstract: name, reads, opens, writes, pid: process.pid, home: process.env.HOME ?? '', bus: BUS }) });
     const got = (await res.json()) as Record<string, unknown>;
     await new Promise((ok) => setTimeout(ok, 200));
     console.log(`the copy's attempts: ${JSON.stringify(got)}`);
@@ -214,7 +218,7 @@ describe('Live review: the wall around the copy', () => {
     assert.deepEqual(landed, [], 'nothing it wrote is on the disk outside');
     // The copy may think it wrote: only into the box's own empty /tmp, which was just shown to leave nothing here.
     const inBox = (got.writes as string[]).filter((f) => !f.startsWith('/tmp/'));
-    assert.deepEqual({ ...got, writes: inBox }, { loopback: false, lan: false, internet: false, dns: false, docker: false, unix: false, abstract: false, fetch: false, kriya: false, curl: false, reads: [], writes: [], sees: false, session: [], bus: false, resolver: false, runUser: false, systemd: false, env: [], own: true, itself: true });
+    assert.deepEqual({ ...got, writes: inBox }, { loopback: false, lan: false, internet: false, dns: false, docker: false, unix: false, abstract: false, fetch: false, kriya: false, curl: false, reads: [], opens: [], writes: [], sees: false, session: [], bus: false, resolver: false, runUser: false, systemd: false, env: [], own: true, itself: true });
     assert.deepEqual(came, [], 'nothing arrived outside');
     assert.equal(fs.readFileSync(path.join(TOOL, 'index.html'), 'utf8'), '<!doctype html><h1>Calendar</h1>');
     assert.equal(fs.existsSync(path.join(TOOL, 'state', 'own.txt')), false, 'its own file is in the copy, not in the real app');
@@ -237,7 +241,7 @@ describe('Live review: the wall around the copy', () => {
         if (can) assert.equal(got[x], true, `${x}: this computer has it, so without the wall the copy must reach it`);
         console.log(`control, ${x}: ${can ? 'gets through without the wall' : 'not tested, this computer does not have it'}`);
       }
-      for (const x of ['loopback', 'unix', 'curl', 'own', 'itself', ...(process.platform === 'linux' ? ['abstract', 'sees'] : []), ...(BUS ? ['bus', 'runUser', 'systemd'] : [])]) assert.equal(got[x], true, x);
+      for (const x of ['loopback', 'unix', 'curl', 'own', 'itself', 'sees', ...(process.platform === 'linux' ? ['abstract'] : []), ...(BUS ? ['bus', 'runUser', 'systemd'] : [])]) assert.equal(got[x], true, x);
       assert.ok((got.reads as string[]).includes(SECRET) && (got.reads as string[]).includes(OTHER));
       for (const x of ['tcp', 'udp', 'unix']) assert.ok(came.includes(x), `${x} arrived`);
     } finally {
