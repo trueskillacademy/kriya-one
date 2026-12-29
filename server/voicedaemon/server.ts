@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -335,8 +336,19 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
   };
 }
 
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+
 // Standalone entry point when spawned by server/voicebackends/onnx.ts
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain()) {
   startVoiceDaemon()
     .then((d) => {
       const onSig = () => void d.close().then(() => process.exit(0));

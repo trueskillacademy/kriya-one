@@ -244,8 +244,19 @@ export async function createLiveCaptionsServer({
   };
 }
 
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+
 // Kriya ends its apps with SIGTERM: what was said last is kept too.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain()) {
   const srv = await createLiveCaptionsServer();
   console.log(`live-captions app listening on ${srv.url}`);
   for (const s of ['SIGTERM', 'SIGINT']) process.once(s, () => (srv.core.dispose(), process.exit(0)));

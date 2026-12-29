@@ -4,6 +4,7 @@
 // against both; change the two together. Only what a model or a speech engine would say is made up. No dependencies.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
@@ -629,8 +630,19 @@ export async function createFakeKriya(opts = {}) {
   };
 }
 
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+
 // On its own: node sdk/js/fake-kriya.mjs [--port 19810]
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain()) {
   const at = process.argv.indexOf('--port');
   const fake = await createFakeKriya({ port: at >= 0 ? Number(process.argv[at + 1]) : 19810 });
   console.log(`Fake Kriya SDK v1 listening on ${fake.url}`);
