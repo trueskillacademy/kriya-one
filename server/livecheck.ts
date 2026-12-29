@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Route } from 'playwright-core';
+import type { BrowserContext, Page, Request } from 'playwright-core';
 import { getBrowser } from './review.ts';
 
 // Is an app live, both ways (docs/UNIVERSE.md, "Live apps")? A new app has to be before it counts as done:
@@ -21,6 +21,7 @@ export interface Live {
 }
 
 const WORD = 'zqlive';
+const SLOW = 10_000; // data that takes longer to answer is not waited for
 const DATA_FIX = 'load the data in one function that draws it in place, and register it: UPA.onData(load)';
 const STATE_FIX = 'UPA.onState((s) => show the view in s) and UPA.setState({…what is shown: view, filter, selection}) once at the start and whenever the person changes it';
 
@@ -89,11 +90,11 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
   const ctx = await b.newContext({ viewport: { width: 1280, height: 860 } });
   try {
     if (a.cookie) await ctx.addCookies([{ name: a.cookie.name, value: a.cookie.value, url: a.origin }]);
-    let reads: string[] = [];
+    let reads = 0;
     let shown: string | null = null; // not null: the change is on
     let marked = 0;
     let wrote: Map<string, object> | null = null; // not null: two states are being tried; what the page would have written, by address
-    const asksOf = (r: Route) => /^(fetch|xhr)$/.test(r.request().resourceType()) && !/\/(_upa|api\/canvas|api\/canvas-origin)\//.test(new URL(r.request().url()).pathname);
+    const asksOf = (r: Request) => /^(fetch|xhr)$/.test(r.resourceType()) && /^(GET|HEAD)$/.test(r.method()) && !/\/(_upa|api\/canvas|api\/canvas-origin)\//.test(new URL(r.url()).pathname);
     await ctx.route('**/*', async (route) => {
       const r = route.request();
       if (r.method() === 'OPTIONS') return route.continue();
@@ -107,8 +108,8 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
         }
         return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true }) });
       }
-      if (!asksOf(route)) return route.continue();
-      reads.push(new URL(r.url()).pathname);
+      if (!asksOf(r)) return route.continue();
+      reads++;
       const written = wrote?.get(new URL(r.url()).pathname);
       if (written) {
         try {
@@ -123,7 +124,12 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
       try {
         const res = await route.fetch();
         const text = await res.text();
-        const j = JSON.parse(text);
+        let j: unknown;
+        try {
+          j = JSON.parse(text);
+        } catch {
+          return await route.fulfill({ response: res }); // not such data: as it is, without asking twice
+        }
         marked += mark(j, shown);
         await route.fulfill({ response: res, body: JSON.stringify(j) });
       } catch {
@@ -132,9 +138,31 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
     });
     await holdState(ctx, a.state);
     const page = await ctx.newPage();
+    // What the page asked for since the last fresh(), and which of it has its answer: a read counts only once that is
+    // there (and marked), however slow it is. By address: one that is asked again and again has answered once.
+    let asked = new Map<Request, string>();
+    let waiting = new Set<string>();
+    let answered = new Set<string>();
+    let movedAt = Date.now(); // the last time one more was asked or answered
+    const fresh = () => ((asked = new Map()), (waiting = new Set()), (answered = new Set()), (movedAt = Date.now()));
+    page.on('request', (r) => {
+      if (!asksOf(r)) return;
+      const at = new URL(r.url()).pathname + new URL(r.url()).search.replace(/\d{6,}/g, ''); // without a time against caches
+      asked.set(r, at);
+      if (!answered.has(at) && !waiting.has(at)) waiting.add(at), (movedAt = Date.now());
+    });
+    const came = (r: Request) => {
+      const at = asked.get(r);
+      if (at === undefined || answered.has(at)) return;
+      answered.add(at), waiting.delete(at), (movedAt = Date.now());
+    };
+    page.on('requestfinished', came);
+    page.on('requestfailed', came);
     await page.goto(new URL(a.url, a.origin).href, { waitUntil: 'load', timeout: 20_000 });
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
     await page.waitForTimeout(400);
+    // Its data may still be on its way: what is not drawn yet can't be seen to change.
+    for (const end = Date.now() + SLOW; Date.now() < end && (waiting.size || Date.now() - movedAt < 400); ) await page.waitForTimeout(60);
     const has = await page.evaluate(() => {
       const w = window as any;
       const on = (e: Element) => !!e.getClientRects().length;
@@ -148,18 +176,26 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
     });
     const out: Live = { data: 'not applicable', state: 'not applicable' };
     const problems: string[] = [];
-    if (reads.length || has.form) {
+    if (reads || has.form) {
       const listens = has.onData === true;
       shown = await seenText(page);
-      const from = reads.length;
       let there = false;
       if (listens) {
+        fresh();
         await page.evaluate(() => (window as any).UPA.live.tell());
-        for (const end = Date.now() + 2500; !there && Date.now() < end; await page.waitForTimeout(60)) there = reads.length > from && (marked ? (await seenText(page)).includes(WORD) : reads.length > from);
+        const from = Date.now();
+        // Until it shows the word; given up 2.5 s after it asked for nothing, or after the last answer came; and at the end.
+        for (const end = from + SLOW; ; await page.waitForTimeout(60)) {
+          if (marked && (there = (await seenText(page)).includes(WORD))) break;
+          const still = Date.now() - movedAt;
+          if (!waiting.size && still > (asked.size && !marked ? 500 : 2500)) break;
+          if (Date.now() > end && (!marked || still > 2500 || Date.now() > end + 2500)) break;
+        }
+        if (!marked) there = asked.size > 0 && !waiting.size; // all of it was looked at, and nothing in it is on the page
       }
       out.data = there ? 'ok' : 'missing';
       if (!listens) problems.push(`a change Kriya makes in its data does not show in the open app: it doesn’t listen. ${DATA_FIX}`);
-      else if (!there) problems.push(reads.length === from ? `its UPA.onData function does not ask for the data again. ${DATA_FIX}` : `its UPA.onData function loads the data but the page doesn’t show what changed. ${DATA_FIX}`);
+      else if (!there) problems.push(!asked.size ? `its UPA.onData function does not ask for the data again. ${DATA_FIX}` : !marked ? `its data did not answer within ${SLOW / 1000} seconds after a change, so nobody can see whether the page draws it. Answer at once with what is there and work out the rest behind it` : `its UPA.onData function loads the data but the page doesn’t show what changed. ${DATA_FIX}`);
       else if (!marked) out.note = 'it asks for its data again; there was nothing in it yet to see it drawn';
       shown = null;
     }
