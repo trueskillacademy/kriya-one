@@ -6,17 +6,51 @@
 // caller but the session key. Without that user (a dev checkout) it runs as the caller, in its temp folder.
 //
 //   node lib/devtoolsd.mjs <session key>
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { serverArgs, serverEnv } from './policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ISOLATED_ROOT = '/var/lib/kriya-devtools';
 export const HEADLESS_SHELL = '/usr/local/bin/chromium-headless-shell';
+export const SESSION_MEM_LIMIT_GB = 4;
+const SESSION_MEM_SUSTAIN_MS = 3_000;
+const SESSION_MEM_SAMPLE_MS = 1_000;
 const KEEP_FILES_MS = 24 * 3600_000;
+
+export function memoryLimitMessage(limitGb = SESSION_MEM_LIMIT_GB) {
+  return `the page used more than ${limitGb} GB; pause its animation loop or make the scene smaller`;
+}
+
+/** Triggers only when RSS stays continuously above limitBytes for sustainMs. */
+export function createMemoryWatch({ limitBytes = SESSION_MEM_LIMIT_GB * 1024 ** 3, sustainMs = SESSION_MEM_SUSTAIN_MS, now = () => Date.now() } = {}) {
+  let overSince = 0;
+  return {
+    sample(bytes) {
+      if (bytes > limitBytes) {
+        const t = now();
+        if (!overSince) {
+          overSince = t;
+          return false;
+        }
+        if (t - overSince >= sustainMs) {
+          overSince = 0;
+          return true;
+        }
+        return false;
+      }
+      overSince = 0;
+      return false;
+    },
+    reset() {
+      overSince = 0;
+    },
+  };
+}
 
 /** Cross-OS user tag (never calls process.getuid() unguarded on Windows). */
 export function uidTag(getuid = process.getuid) {
@@ -198,6 +232,158 @@ async function sweep(root) {
   }
 }
 
+function hasWholePathAfter(str, prefix, target) {
+  if (!str || !target) return false;
+  const needle = prefix + target;
+  let i = str.indexOf(needle);
+  while (i !== -1) {
+    const before = i === 0 ? '' : str[i - 1];
+    const after = str[i + needle.length] ?? '';
+    if ((i === 0 || before === ' ' || before === '\0') && (after === '' || after === '/' || after === ' ' || after === '\0')) return true;
+    i = str.indexOf(needle, i + 1);
+  }
+  return false;
+}
+
+function isBrowserExec(cmd) {
+  const idx = cmd.indexOf(' --');
+  const head = idx > 0 ? cmd.slice(0, idx) : cmd;
+  return /(?:chrom|headless[_-]shell|msedge|brave)/i.test(head);
+}
+
+function matchesSessionTmp(p, normTmp) {
+  if (!normTmp) return false;
+  if (hasWholePathAfter(p.env, 'TMPDIR=', normTmp)) return true;
+  if (!isBrowserExec(p.cmd)) return false;
+  return (
+    hasWholePathAfter(p.cmd, '--user-data-dir=', normTmp) ||
+    hasWholePathAfter(p.cmd, '--disk-cache-dir=', normTmp) ||
+    hasWholePathAfter(p.cmd, '--crash-dumps-dir=', normTmp)
+  );
+}
+
+function readAllProcs(selfPid = process.pid) {
+  const all = new Map();
+  if (process.platform === 'linux') {
+    let names = [];
+    try {
+      names = fs.readdirSync('/proc');
+    } catch {}
+    for (const name of names) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      if (pid === selfPid) continue;
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const rp = stat.lastIndexOf(')');
+        const fields = stat.slice(rp + 2).split(' ');
+        const ppid = Number(fields[1]);
+        const pgrp = Number(fields[2]);
+        const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();
+        const env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8');
+        all.set(pid, { pid, ppid, pgrp, cmd, env });
+      } catch {}
+    }
+  } else if (process.platform !== 'win32') {
+    const r = spawnSync('ps', ['-eo', 'pid=,ppid=,pgid=,args='], { encoding: 'utf8' });
+    for (const line of (r.stdout || '').split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (pid === selfPid) continue;
+      all.set(pid, { pid, ppid: Number(m[2]), pgrp: Number(m[3]), cmd: m[4], env: '' });
+    }
+  }
+  return all;
+}
+
+/** Find PIDs belonging ONLY to this session's process tree or exact whole tmp path (by PID/PGID, never by process name). */
+export function findSessionPids(tmpDir, rootPid = 0, { procs } = {}) {
+  const selfPid = process.pid;
+  const all = procs ? new Map(procs.filter((p) => p.pid !== selfPid).map((p) => [p.pid, p])) : readAllProcs(selfPid);
+  const normTmp = tmpDir && tmpDir.length > 1 ? tmpDir.replace(/\/+$/, '') : tmpDir || '';
+  const matched = new Set();
+  const pgrps = new Set();
+  if (rootPid > 0 && all.has(rootPid)) {
+    matched.add(rootPid);
+    const rp = all.get(rootPid);
+    if (rp.pgrp === rootPid) pgrps.add(rp.pgrp);
+  }
+  for (const p of all.values()) {
+    if (matchesSessionTmp(p, normTmp)) {
+      matched.add(p.pid);
+      if (p.pgrp === p.pid) pgrps.add(p.pgrp);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const p of all.values()) {
+      if (!matched.has(p.pid) && (matched.has(p.ppid) || pgrps.has(p.pgrp))) {
+        matched.add(p.pid);
+        changed = true;
+      }
+    }
+  }
+  return [...matched];
+}
+
+function signalPids(pids, sig) {
+  for (const pid of pids) {
+    try { process.kill(pid, sig); } catch {}
+  }
+}
+
+/** Total resident memory (bytes) of this session's process tree. */
+export function sessionTreeRssBytes(tmpDir, rootPid = 0) {
+  if (process.platform === 'win32') return 0;
+  const pids = findSessionPids(tmpDir, rootPid);
+  if (!pids.length) return 0;
+  let totalKb = 0;
+  if (process.platform === 'linux') {
+    for (const pid of pids) {
+      try {
+        const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+        const m = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
+        if (m) totalKb += Number(m[1]);
+      } catch {}
+    }
+  } else {
+    const r = spawnSync('ps', ['-o', 'rss=', '-p', pids.join(',')], { encoding: 'utf8' });
+    for (const line of (r.stdout || '').split('\n')) {
+      const n = Number(line.trim());
+      if (Number.isFinite(n) && n > 0) totalKb += n;
+    }
+  }
+  return totalKb * 1024;
+}
+
+async function reapPids(listFn) {
+  const first = listFn();
+  if (!first.length) return;
+  signalPids(first, 'SIGTERM');
+  const deadline = Date.now() + 1500;
+  while (Date.now() < deadline) {
+    if (!listFn().length) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const stuck = listFn();
+  if (stuck.length) signalPids(stuck, 'SIGKILL');
+}
+
+async function reapSession(tmpDir, childPid) {
+  if (process.platform === 'win32') {
+    if (childPid > 0) spawnSync('taskkill', ['/pid', String(childPid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
+  await reapPids(() => findSessionPids(tmpDir, childPid));
+}
+
+async function reapBrowserOnly(tmpDir, childPid) {
+  if (process.platform === 'win32') return;
+  await reapPids(() => findSessionPids(tmpDir, childPid).filter((pid) => pid !== childPid));
+}
+
 function main() {
   const die = (m) => {
     process.stderr.write(`web-devtools: ${m}\n`);
@@ -240,19 +426,77 @@ function main() {
     try { process.umask(0o022); } catch {}
   }
   const child = spawn(process.execPath, serverArgs({ entry, exe, workspace: files }), {
-    stdio: 'inherit',
+    stdio: ['pipe', 'pipe', 'inherit'],
     cwd: files,
     env: serverEnv({ home, tmp, base: process.env }),
+    detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  const done = (code) => {
+  child.stdout.pipe(process.stdout);
+  let pendingMemError = null;
+  let reapingBrowser = false;
+  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+    if (pendingMemError && line.trim()) {
+      try {
+        const m = JSON.parse(line);
+        if (m?.method === 'tools/call' && m.id != null) {
+          const msg = pendingMemError;
+          pendingMemError = null;
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: msg }], isError: true } }) + '\n');
+          return;
+        }
+      } catch {}
+    }
+    if (!child.stdin.destroyed) child.stdin.write(line + '\n');
+  }).on('close', () => {
+    if (!child.stdin.destroyed) child.stdin.end();
+  });
+
+  const memWatcher = createMemoryWatch();
+  const memWatch = setInterval(() => {
+    if (closing || reapingBrowser || process.platform === 'win32') return;
+    if (!memWatcher.sample(sessionTreeRssBytes(tmp, child.pid ?? 0))) return;
+    reapingBrowser = true;
+    pendingMemError = memoryLimitMessage(SESSION_MEM_LIMIT_GB);
+    process.stderr.write(`web-devtools: ${pendingMemError}\n`);
+    void reapBrowserOnly(tmp, child.pid ?? 0).finally(() => {
+      reapingBrowser = false;
+    });
+  }, SESSION_MEM_SAMPLE_MS);
+  memWatch.unref();
+
+  let closing = false;
+  const finish = async (code) => {
+    if (closing) return;
+    closing = true;
+    clearInterval(parentWatch);
+    clearInterval(memWatch);
+    await reapSession(tmp, child.pid ?? 0);
     // The throwaway profile goes with the browser (--isolated); what's left of tmp and home goes now, files stay a day.
-    for (const d of [tmp, home]) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [tmp, home]) {
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+    }
     process.exit(code ?? 0);
   };
-  child.on('exit', (code, sig) => done(code ?? (sig ? 1 : 0)));
+  const shutdown = (sig, code = 0) => {
+    if (closing) return;
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      try { process.kill(child.pid, sig); } catch {}
+      setTimeout(() => void finish(code), 3000).unref();
+    } else {
+      void finish(code);
+    }
+  };
+  // If parent (mcp.mjs) is SIGKILL'd, our PPID changes (reparented to PID 1 / subreaper): tear down immediately.
+  const parentPid = process.ppid;
+  const parentWatch = setInterval(() => {
+    if (process.platform !== 'win32' && parentPid > 1 && process.ppid !== parentPid) shutdown('SIGTERM', 1);
+  }, 500);
+  parentWatch.unref();
+
+  child.on('exit', (code, sig) => void finish(code ?? (sig ? 1 : 0)));
   child.on('error', (e) => die(e.message));
-  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill(s));
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => shutdown(s, 0));
 }
 
 const isMain = () => {

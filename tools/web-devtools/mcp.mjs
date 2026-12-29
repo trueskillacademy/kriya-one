@@ -20,7 +20,8 @@ export const NOTES =
   'Kriya: this is a clean TEST Chromium for the web app you are building, separate from the web-browser tool: no logins, a fresh profile every start, ' +
   'only pages on this machine (http://localhost:<port> or 127.0.0.1); anything else, file: pages and files outside its own folder are refused. ' +
   'Start the app\'s dev server first. For an audit: new_page({url}), performance_start_trace({reload: true, autoStop: true}) (LCP, CLS, insights), ' +
-  'list_console_messages, list_network_requests; emulate for a slow CPU/network or a phone. Leave filePath out to get screenshots and traces inline.';
+  'list_console_messages, list_network_requests; emulate for a slow CPU/network or a phone. Leave filePath out to get screenshots and traces inline. ' +
+  'Pause continuous WebGL render loops before taking screenshots in CPU-only headless Chrome so software rendering does not stall or spike memory.';
 
 /** How the server starts: as the caller, on this computer (its own throwaway profile and state folder). */
 export function placement(key, env = process.env, platform = process.platform, getuid = process.getuid) {
@@ -56,7 +57,12 @@ function main() {
       if (why) return void out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `Refused: ${why}.` }], isError: true } });
     }
     child.stdin.write(line + '\n');
-  }).on('close', () => child.stdin.end());
+  }).on('close', () => {
+    child.stdin.end();
+    setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    }, 5000).unref();
+  });
 
   readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
     if (inits.size) {

@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const [bin, ...gxArgs] = process.argv.slice(2);
 const HOME = process.env.HOME || '.';
@@ -272,7 +273,18 @@ function cachedTools() {
 
 // ---------------------------------------------------------------- main
 
-if (process.argv[1] && import.meta.url === new URL(`file://${path.resolve(process.argv[1])}`).href) {
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+
+if (isMain()) {
   if (!bin) {
     log('usage: gortexproxy.mjs <gortex> [mcp args…]');
     process.exit(2);
