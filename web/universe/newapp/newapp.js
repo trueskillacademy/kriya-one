@@ -29,7 +29,7 @@ const says = (e) => String(e?.error || e?.message || 'That did not work. Try aga
 const states = new WeakMap();
 function stateOf(desk) {
   let s = states.get(desk);
-  if (!s) states.set(desk, (s = { data: null, seen: new Map(), timer: 0, close: null, live: null }));
+  if (!s) states.set(desk, (s = { data: null, seen: new Map(), timer: 0, close: null, live: null, leave: null, last: null, drafts: {} }));
   return s;
 }
 const get = (desk) => desk.api(`${API}list`);
@@ -46,16 +46,27 @@ function css() {
 function show(desk, title, html) {
   const s = stateOf(desk);
   css();
+  leave(s);
   s.close?.();
   s.live = null;
   const el = document.createElement('div');
   el.className = `na${desk.phone ? ' na-phone' : ''}`;
   el.innerHTML = html;
   s.close = desk.dialog(el, { title });
+  // Closed in any way: ×, Esc, a click beside it, the next step.
+  el.closest('dialog')?.addEventListener('close', () => s.el === el && leave(s));
+  s.el = el;
   return el;
+}
+/** What the dialog that goes away must still do: the microphone goes off. */
+function leave(s) {
+  const f = s.leave;
+  s.leave = null;
+  f?.();
 }
 function shut(desk) {
   const s = stateOf(desk);
+  leave(s);
   s.close?.();
   s.close = s.live = null;
 }
@@ -165,13 +176,51 @@ const loadHtml = (p) => (p.state === 'have' ? '<span class="ok">Downloaded</span
 
 // ---------------------------------------------------------------- what it should do, name, icon
 
-function form(desk, kind, had = {}) {
+function form(desk, kind) {
   const s = stateOf(desk);
+  const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
   const K = KINDS[kind];
   const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1] };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><label for="na-want">What should it do?</label><textarea id="na-want" rows="3" maxlength="400" placeholder="${esc(K.ask)}">${esc(had.want)}</textarea><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}"><span class="lb">Icon</span><div class="na-pick" role="group" aria-label="Icon">${Object.keys(GLYPHS).map((g) => `<button type="button" data-glyph="${g}" aria-label="${GLYPH_NAMES[g]}"><img alt=""></button>`).join('')}</div><div class="na-pick" role="group" aria-label="Colour">${Object.entries(COLOURS).map(([c, [a, b]]) => `<button type="button" class="col" data-colour="${c}" aria-label="${COLOUR_NAMES[c]}"><i style="background:linear-gradient(145deg,${a},${b})"></i></button>`).join('')}</div></div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}"><span class="lb">Icon</span><div class="na-pick" role="group" aria-label="Icon">${Object.keys(GLYPHS).map((g) => `<button type="button" data-glyph="${g}" aria-label="${GLYPH_NAMES[g]}"><img alt=""></button>`).join('')}</div><div class="na-pick" role="group" aria-label="Colour">${Object.entries(COLOURS).map(([c, [a, b]]) => `<button type="button" class="col" data-colour="${c}" aria-label="${COLOUR_NAMES[c]}"><i style="background:linear-gradient(145deg,${a},${b})"></i></button>`).join('')}</div></div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
+  want.value = had.want ?? '';
+  want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
+  // Long is fine; too long is said, and nothing is ever cut off.
+  const max = s.data.wantMax;
+  const long = el.querySelector('.na-long');
+  const count = () => {
+    const n = want.value.trim().length;
+    long.hidden = n < max * 0.9;
+    long.toggleAttribute('data-bad', n > max);
+    const t = long.hidden ? '' : n > max ? `This is too long: ${n.toLocaleString('en')} of ${max.toLocaleString('en')} characters. Make it shorter before you build. Nothing was cut off.` : `${n.toLocaleString('en')} of ${max.toLocaleString('en')} characters`;
+    if (long.textContent !== t) long.textContent = t;
+  };
+  count();
+  const [button, line] = ['.na-speak', '.na-said'].map((q) => el.querySelector(q));
+  let mic = null;
+  button.hidden = true;
+  const listens = import('./speak.js').then((m) => {
+    if (!el.isConnected) return;
+    mic = m.speakInto(want, { button, line });
+    button.hidden = false;
+  });
+  listens.catch(() => {}); // it can’t be loaded: typing works
+  const draft = () => (s.drafts[kind] = { ...pick, want: want.value, name: name.value });
+  let sent = false;
+  void s.last?.then(() => {
+    const w = s.drafts[kind]?.want ?? ''; // the form was opened again before they were there
+    if (el.isConnected && w.length > want.value.length && w.startsWith(want.value)) (want.value = w), want.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  s.leave = () => {
+    const over = mic?.close();
+    if (sent) return;
+    draft();
+    s.last = over?.then(() => void (s.drafts[kind] && draft())); // the last words come a moment later
+  };
+  // Esc while it listens stops that, and does not close the form.
+  el.addEventListener('keydown', (e) => e.key === 'Escape' && !e.defaultPrevented && mic?.on && (e.preventDefault(), e.stopPropagation(), void mic.stop()));
+  el.addEventListener('spoken', () => (count(), want.removeAttribute('aria-invalid'), (el.querySelector('.na-err').textContent = '')));
   const look = () => {
     el.querySelectorAll('[data-glyph]').forEach((b) => (b.setAttribute('aria-pressed', b.dataset.glyph === pick.glyph), (b.firstChild.src = appIcon(b.dataset.glyph, pick.colour))));
     el.querySelectorAll('[data-colour]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.colour === pick.colour));
@@ -182,24 +231,37 @@ function form(desk, kind, had = {}) {
   const ai = aiLine(desk, el.querySelector('[data-ai]'));
   el.oninput = (e) => {
     look();
+    count();
     e.target.removeAttribute('aria-invalid');
     el.querySelector('.na-err').textContent = '';
   };
   el.querySelectorAll('.na-pick button').forEach((b) => (b.onclick = () => (Object.assign(pick, b.dataset), look())));
   el.querySelector('[data-back]').onclick = () => openNewApp(desk);
   if (loading) (s.live = () => (el.querySelector('.na-ld').innerHTML = loadHtml(base(s))))();
-  el.querySelector('form').onsubmit = (e) => {
+  let warned = false;
+  el.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
     const go = el.querySelector('[type=submit]');
+    if (go.disabled) return;
+    if (mic) {
+      go.disabled = true;
+      const all = await mic.finish();
+      go.disabled = false;
+      if (!el.isConnected) return;
+      if (!all && !warned) return (warned = true), void (el.querySelector('.na-err').textContent = 'Some of what you said is not in the box. Try again above, or press Build it once more to go on without it.');
+    }
     for (const [f, text] of [[want, 'Say in a few words what it should do.'], [name, 'Give it a name.']]) {
       const empty = !f.value.trim();
       f.setAttribute('aria-invalid', empty);
       if (empty) return f.focus(), void (el.querySelector('.na-err').textContent = text);
     }
+    if (want.value.trim().length > max) return want.setAttribute('aria-invalid', true), want.focus(), count();
     if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
       await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png }, ai: ai.choice() });
+      sent = true;
+      delete s.drafts[kind];
       shut(desk);
       await refresh(desk);
       if (desk.front()) desk.showDesktop(true);

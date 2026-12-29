@@ -10,7 +10,7 @@ import { knownEngines } from './coach.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
 import * as ai from './osnewappai.ts';
-import { cleanName, cleanWant, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
+import { cleanName, cleanWant, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng } from './osnewappicon.ts';
 import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
@@ -407,7 +407,7 @@ function view(r: Rec) {
     open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
   };
 }
-export const overview = () => ({ system: systemName(deps.parts().platform), apps: all().map(view), parts: deps.parts().list(), may: PERMISSIONS });
+export const overview = () => ({ system: systemName(deps.parts().platform), apps: all().map(view), parts: deps.parts().list(), may: PERMISSIONS, wantMax: WANT_MAX });
 
 const CALLS: Record<string, (b: any) => unknown> = {
   create: (b) => {

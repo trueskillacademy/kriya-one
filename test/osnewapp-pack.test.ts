@@ -32,7 +32,7 @@ describe('names', () => {
     for (const n of ['', '   ', '🎉', '...', 'x'.repeat(41), 7, null]) assert.throws(() => cleanName(n), { code: 'name' });
     assert.equal(cleanName('  a\n b\u202Egpj\u200b '), 'a bgpj');
     assert.throws(() => cleanWant('x'), { code: 'want' });
-    assert.throws(() => cleanWant('x'.repeat(401)), { code: 'want' });
+    assert.throws(() => cleanWant('x'.repeat(20_001)), { code: 'want' });
     assert.equal(cleanWant('a list\r\nof\u0007 things'), 'a list\nof things');
   });
   test('taken: the next free one', () => assert.equal(slugOf('Timer', (s) => s === 'timer' || s === 'timer-2'), 'timer-3'));

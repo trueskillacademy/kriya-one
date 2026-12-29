@@ -44,6 +44,26 @@
 .na-form :is(label, .lb) { display: block; margin-bottom: 5px; font-weight: 600; }
 .na-form :is(textarea, input) { display: block; width: 100%; margin: 0 0 14px; padding: 9px 12px; border: 1px solid var(--ts-border-strong); border-radius: 10px; background: var(--ts-surface-sunken); color: inherit; font: inherit; resize: none; }
 .na-form [aria-invalid="true"] { border-color: var(--na-bad); }
+/* It grows with what is said or typed; where the browser can't, it scrolls as before. */
+.na-form textarea { width: 100%; height: auto; min-block-size: calc(3lh + 20px); max-block-size: calc(10lh + 20px); field-sizing: content; overflow-y: auto; }
+.na-ask { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.na-ask label { flex: 1; margin: 0; }
+.na .na-speak { flex: none; gap: 7px; min-height: 32px; padding: 0 12px; }
+.na-speak[hidden] { display: none !important; }
+.na-speak svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.na-speak .na-lv { display: none; }
+.na .na-speak[data-on] { background: var(--na-bad); color: #fff; }
+:root[data-theme="dark"] .na .na-speak[data-on] { color: #400; }
+.na-speak[data-on] svg { display: none; }
+.na-speak[data-on] .na-lv { display: flex; align-items: center; gap: 2px; height: 16px; }
+.na-lv i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform: scaleY(var(--l, .2)); transition: transform .09s linear; }
+.na-said { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -8px 0 12px; font-size: 13px; }
+.na-said[hidden], .na-said:empty { display: none; }
+.na-said span { flex: 1 1 200px; }
+.na-said[data-bad], .na-long[data-bad] { color: var(--na-bad); font-weight: 600; }
+.na-said .na-btn { color: var(--ts-text); }
+.na-said .na-btn[hidden] { display: none; }
+.na-form .na-long { margin: -8px 0 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .na-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .na .na-pick button { padding: 3px; border-radius: 14px; }
 .na-pick img { display: block; width: 46px; height: 46px; border-radius: 25%; }
@@ -92,10 +112,12 @@
 .na-phone .na-ready .pic { height: 150px; }
 .na-phone .na-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .na-phone .na-err { flex-basis: 100%; order: -1; }
-.na-phone .na-form :is(textarea, input) { min-height: 46px; font-size: 16px; }
+.na-phone .na-form :is(textarea, input) { font-size: 16px; }
+.na-phone .na-form input { min-height: 46px; }
+.na-phone .na-speak { min-height: 44px; }
 .na-phone .na-ai summary { min-height: 48px; }
 .na-phone .na-ai { --kriya-pick: 46px; }
 .na-phone .na-pick .col { display: grid; place-items: center; width: 44px; height: 44px; }
 .na-phone .na-look { grid-template-columns: 56px minmax(0, 1fr); justify-content: start; justify-items: start; gap: 0 14px; padding: 10px 14px; text-align: left; }
 .na-phone .na-look img { grid-row: span 2; width: 56px; }
-@media (prefers-reduced-motion: reduce) { .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .na-lv i { transition: none; } .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }
