@@ -47,11 +47,10 @@ export function serverArgs({ entry, exe, workspace, viewport = '1280x800', idle 
     // keeps Chromium from resolving other names.)
     '--chromeArg=--no-pings',
     '--chromeArg=--lang=en-US',
-    // DT-MEM1: bound V8 heap, renderer processes, GPU/SwiftShader memory pool and disk cache so heavy SPAs or
-    // software-rendered WebGL pages cannot spike to multi-GB while normal WebGL pages still render.
+    // DT-MEM1: bound V8 heap, renderer processes and disk cache; SwiftShader WebGL GPU memory is not bounded by
+    // Chromium flags (--force-gpu-mem-available-mb has no effect on SwiftShader) and is watched in devtoolsd.mjs.
     '--chromeArg=--js-flags=--max-old-space-size=768',
     '--chromeArg=--renderer-process-limit=2',
-    '--chromeArg=--force-gpu-mem-available-mb=256',
     '--chromeArg=--disk-cache-size=67108864',
     '--chromeArg=--disable-background-networking',
     '--chromeArg=--disable-component-update',

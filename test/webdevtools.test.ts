@@ -58,10 +58,39 @@ test('serverArgs: a clean, headless, isolated test browser over a pipe, loopback
   // DT-MEM1: bounded memory and process count for low-RAM / SwiftShader WebGL sessions.
   assert.ok(chrome.some((x) => /^--js-flags=--max-old-space-size=\d+$/.test(x)), 'V8 heap cap set');
   assert.ok(chrome.some((x) => /^--renderer-process-limit=\d+$/.test(x)), 'renderer process limit set');
-  assert.ok(chrome.some((x) => /^--force-gpu-mem-available-mb=\d+$/.test(x)), 'GPU/SwiftShader memory cap set');
+  assert.ok(!chrome.some((x) => x.startsWith('--force-gpu-mem-available-mb')), 'no-op --force-gpu-mem-available-mb flag removed');
   assert.ok(chrome.some((x) => /^--disk-cache-size=\d+$/.test(x)), 'disk cache cap set');
   for (const f of ['--disable-background-networking', '--disable-component-update', '--disable-extensions', '--disable-sync'])
     assert.ok(chrome.includes(f), f);
+});
+
+test('DT-MEM1: createMemoryWatch triggers only after sustained RSS above limit and formats plain message', async () => {
+  const { createMemoryWatch, memoryLimitMessage, SESSION_MEM_LIMIT_GB } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
+  assert.equal(SESSION_MEM_LIMIT_GB, 4);
+  assert.equal(
+    memoryLimitMessage(SESSION_MEM_LIMIT_GB),
+    'the page used more than 4 GB; pause its animation loop or make the scene smaller',
+  );
+  let t = 1000;
+  const limit = 4 * 1024 ** 3;
+  const w = createMemoryWatch({ limitBytes: limit, sustainMs: 3000, now: () => t });
+  // Below limit: never triggers
+  assert.equal(w.sample(limit - 1), false);
+  // Brief spike above limit then drops back below: resets timer, does not trigger
+  t += 1000;
+  assert.equal(w.sample(limit + 1), false);
+  t += 2000;
+  assert.equal(w.sample(limit - 1), false);
+  // Sustained above limit for 3s: triggers on the 3s mark
+  t += 1000;
+  assert.equal(w.sample(limit + 100), false);
+  t += 1500;
+  assert.equal(w.sample(limit + 100), false);
+  t += 1500;
+  assert.equal(w.sample(limit + 100), true);
+  // Resets after triggering
+  t += 1000;
+  assert.equal(w.sample(limit + 100), false);
 });
 
 test('DT-MEM1: worker notes warn about pausing continuous WebGL loops before screenshots', async () => {
@@ -70,6 +99,62 @@ test('DT-MEM1: worker notes warn about pausing continuous WebGL loops before scr
   assert.match(notesMd, /pause|stop/i, 'notes.md advises pausing continuous WebGL loops');
   const mcpMod = await import(path.join(TOOL, 'mcp.mjs'));
   assert.match(mcpMod.NOTES, /WebGL/i, 'mcp.mjs NOTES mentions WebGL');
+});
+
+test('DT-MEM1: findSessionPids matches only this session tree or exact whole tmp path, never prefix-colliding sessions or unrelated shell commands', async () => {
+  const { findSessionPids } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
+  const tmpDir = '/tmp/kriya-devtools-1000/s-abc/tmp';
+  const procs = [
+    // Own session root + child
+    { pid: 100, ppid: 1, pgrp: 100, cmd: '/usr/bin/node chrome-devtools-mcp.js', env: `TMPDIR=${tmpDir}\0HOME=/tmp/h\0` },
+    { pid: 101, ppid: 100, pgrp: 100, cmd: '/usr/bin/node helper.js', env: '' },
+    // Detached Chromium belonging to this session (matched via exact --user-data-dir and TMPDIR) + its renderer child
+    { pid: 200, ppid: 1, pgrp: 200, cmd: `/opt/chrome-headless-shell --headless --user-data-dir=${tmpDir}/profile1`, env: `TMPDIR=${tmpDir}\0` },
+    { pid: 201, ppid: 200, pgrp: 200, cmd: '/opt/chrome-headless-shell --type=renderer', env: '' },
+    // Another session whose tmp path only starts with tmpDir (prefix collision: tmp2, tmp-2)
+    { pid: 300, ppid: 1, pgrp: 300, cmd: `/opt/chrome-headless-shell --headless --user-data-dir=${tmpDir}2/profile1`, env: `TMPDIR=${tmpDir}2\0` },
+    { pid: 301, ppid: 1, pgrp: 301, cmd: `/opt/chrome-headless-shell --headless --user-data-dir=${tmpDir}-other/profile1`, env: `TMPDIR=${tmpDir}-other\0` },
+    // Unrelated shell commands that merely mention tmpDir in their arguments
+    { pid: 400, ppid: 1, pgrp: 400, cmd: `/bin/sh -c ls ${tmpDir}`, env: 'PATH=/usr/bin\0' },
+    { pid: 401, ppid: 1, pgrp: 401, cmd: `grep -r foo ${tmpDir}/bar`, env: 'PATH=/usr/bin\0' },
+    { pid: 402, ppid: 1, pgrp: 402, cmd: `bash -c echo "${tmpDir}"`, env: 'PATH=/usr/bin\0' },
+  ];
+  const found = findSessionPids(tmpDir, 100, { procs }).sort((a: number, b: number) => a - b);
+  assert.deepEqual(found, [100, 101, 200, 201]);
+  // Also check macOS/space-delimited Browser path and --user-data-dir= without env
+  const macProcs = [
+    { pid: 500, ppid: 1, pgrp: 500, cmd: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless --user-data-dir=${tmpDir}/p`, env: '' },
+    { pid: 501, ppid: 1, pgrp: 501, cmd: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless --user-data-dir=${tmpDir}2/p`, env: '' },
+    { pid: 502, ppid: 1, pgrp: 502, cmd: `bash -c echo --user-data-dir=${tmpDir}/p`, env: '' },
+  ];
+  assert.deepEqual(findSessionPids(tmpDir, 0, { procs: macProcs }), [500]);
+});
+
+test('DT-MEM1: findSessionPids against real /proc ignores prefix-colliding session and unrelated shell command', { skip: process.platform !== 'linux' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const { findSessionPids } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
+  const base = tmpDir('dtmem-proc-');
+  const ownTmp = path.join(base, 's-a', 'tmp');
+  const otherTmp = `${ownTmp}2`;
+  fs.mkdirSync(ownTmp, { recursive: true });
+  fs.mkdirSync(otherTmp, { recursive: true });
+  const spawnSleep = (cmd: string, args: string[], env: NodeJS.ProcessEnv) =>
+    spawn(cmd, args, { env, stdio: 'ignore', detached: true });
+  const ownProc = spawnSleep(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { PATH: process.env.PATH, TMPDIR: ownTmp });
+  const otherProc = spawnSleep(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { PATH: process.env.PATH, TMPDIR: otherTmp });
+  const shellProc = spawnSleep('/bin/sh', ['-c', `sleep 30 # ${ownTmp} --user-data-dir=${ownTmp}`], { PATH: process.env.PATH });
+  try {
+    await new Promise((r) => setTimeout(r, 150));
+    const found = findSessionPids(ownTmp, 0);
+    assert.ok(found.includes(ownProc.pid!), `expected own session pid ${ownProc.pid} in ${JSON.stringify(found)}`);
+    assert.ok(!found.includes(otherProc.pid!), `prefix-colliding session pid ${otherProc.pid} must not match`);
+    assert.ok(!found.includes(shellProc.pid!), `unrelated shell pid ${shellProc.pid} must not match`);
+  } finally {
+    for (const p of [ownProc, otherProc, shellProc]) {
+      if (p.pid) try { process.kill(-p.pid, 'SIGKILL'); } catch { try { process.kill(p.pid, 'SIGKILL'); } catch {} }
+    }
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('serverEnv: no update check, no config discovery, no telemetry; HOME and TMPDIR its own; nothing of the caller', () => {

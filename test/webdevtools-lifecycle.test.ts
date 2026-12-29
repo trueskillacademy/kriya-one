@@ -30,6 +30,64 @@ if (gl) {
 }
 </script></body></html>`;
 
+const WEBGL_ALLOC_HTML = `<!doctype html><html><body style="margin:0;background:#111">
+<canvas id="c" width="512" height="512"></canvas>
+<script>
+const gl = document.getElementById('c').getContext('webgl2') || document.getElementById('c').getContext('webgl');
+if (gl) {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }');
+  gl.compileShader(vs);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, 'precision mediump float; uniform sampler2D u; void main(){ gl_FragColor = texture2D(u, vec2(0.5,0.5)); }');
+  gl.compileShader(fs);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const loc = gl.getAttribLocation(prog, 'p');
+  const qbuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, qbuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const keep = [];
+  let frame = 0;
+  function step() {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    const px = new Uint8Array(1024 * 1024 * 4);
+    px.fill((frame * 17) & 255);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 1024, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const fbo = gl.createFramebuffer();
+    const rtTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, rtTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 1024, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 1024, 1024);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rtTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+    gl.viewport(0, 0, 1024, 1024);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, qbuf);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const vbuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(1024 * 1024), gl.STATIC_DRAW);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.flush();
+    keep.push(tex, fbo, rtTex, rb, vbuf);
+    frame++;
+    requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+</script></body></html>`;
+
 /** Find all processes belonging ONLY to this test's unique WEB_DEVTOOLS_STATE folder and their descendants/PGIDs (by PID, never by name). */
 function listSessionProcs(stateRoot: string) {
   const all = new Map<number, { pid: number; ppid: number; pgrp: number; cmd: string; env: string }>();
@@ -95,9 +153,9 @@ describe('DT-MEM1: web-devtools Chromium bounds, WebGL rendering, and clean sess
   let port = 0;
 
   before(async () => {
-    srv = http.createServer((_req, res) => {
+    srv = http.createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(WEBGL_HTML);
+      res.end(req.url === '/alloc' ? WEBGL_ALLOC_HTML : WEBGL_HTML);
     });
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
     port = (srv.address() as any).port;
@@ -134,7 +192,7 @@ const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.inc
       assert.ok(chromeProc, `expected Chromium browser process in ${JSON.stringify(procs)}`);
       assert.match(chromeProc.cmd, /--js-flags=--max-old-space-size=\d+/);
       assert.match(chromeProc.cmd, /--renderer-process-limit=\d+/);
-      assert.match(chromeProc.cmd, /--force-gpu-mem-available-mb=\d+/);
+      assert.doesNotMatch(chromeProc.cmd, /--force-gpu-mem-available-mb/);
 
       const res = await c.callTool({ name: 'evaluate_script', arguments: { function: '() => window.__webgl' } }, undefined, { timeout: 30_000 });
       const text = ((res.content ?? []) as any[]).map((x) => x.text ?? '').join('');
@@ -179,6 +237,49 @@ const isBrowserProc = (p: { cmd: string }) => /chrom/i.test(p.cmd) && !p.cmd.inc
       const leftover = await waitForZero(stateRoot, 8_000);
       await c.close().catch(() => {});
       assert.deepEqual(leftover, [], `expected 0 leftover processes after SIGKILL to mcp.mjs`);
+    } finally {
+      cleanupSession(stateRoot);
+    }
+  });
+
+  test('memory watch: runaway WebGL page ends only this session browser, explains why on next call, and keeps MCP alive', {
+    timeout: 90_000,
+    skip: os.freemem() < 15 * 1024 ** 3 ? 'needs >=15 GB free RAM' : false,
+  }, async () => {
+    const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dtmem1-memwatch-'));
+    try {
+      const { c } = await startSession(stateRoot);
+      await c.callTool({ name: 'navigate_page', arguments: { url: `http://127.0.0.1:${port}/alloc` } }, undefined, { timeout: 60_000 });
+      // Wait up to 35s for devtoolsd's 4 GB sustained memory watch to end ONLY the browser processes.
+      const deadline = Date.now() + 35_000;
+      let browserGone = false;
+      while (Date.now() < deadline) {
+        const procs = listSessionProcs(stateRoot);
+        const browsers = procs.filter(isBrowserProc);
+        if (browsers.length === 0 && procs.some((p) => p.cmd.includes('chrome-devtools-mcp'))) {
+          browserGone = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      assert.ok(browserGone, 'expected memory watch to end browser while keeping chrome-devtools-mcp alive');
+
+      // Next tool call explains plainly why the browser was ended.
+      const nextCall = await c.callTool({ name: 'take_screenshot', arguments: {} }, undefined, { timeout: 15_000 });
+      const nextText = ((nextCall.content ?? []) as any[]).map((x) => x.text ?? '').join('');
+      assert.equal(nextCall.isError, true);
+      assert.equal(nextText, 'the page used more than 4 GB; pause its animation loop or make the scene smaller');
+
+      // The same MCP connection still works for a fresh normal WebGL page.
+      const fresh = await c.callTool({ name: 'new_page', arguments: { url: `http://127.0.0.1:${port}/` } }, undefined, { timeout: 60_000 });
+      assert.ok(!fresh.isError, `expected new_page after memory watch to succeed, got: ${JSON.stringify(fresh)}`);
+      const ev = await c.callTool({ name: 'evaluate_script', arguments: { function: '() => window.__webgl' } }, undefined, { timeout: 30_000 });
+      const evText = ((ev.content ?? []) as any[]).map((x) => x.text ?? '').join('');
+      assert.match(evText, /"ok":\s*true/, `expected normal WebGL page to render after recovery, got: ${evText}`);
+
+      await c.close();
+      const leftover = await waitForZero(stateRoot);
+      assert.deepEqual(leftover, [], `expected 0 leftover processes after close`);
     } finally {
       cleanupSession(stateRoot);
     }
