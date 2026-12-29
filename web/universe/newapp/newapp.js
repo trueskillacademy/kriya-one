@@ -5,6 +5,7 @@
 //   watchNewApps(desk)    once, when the desk starts: the icons of the apps made here, and those still being built
 //   openIcon(desk, id)    a click on one of those icons (its kind is 'newapp')
 
+import { aiLine } from './ai.js';
 import { appIcon, appIconPng, COLOURS, GLYPHS, PICTURES } from './glyphs.js';
 
 const KINDS = {
@@ -16,6 +17,7 @@ const GLYPH_NAMES = { box: 'Box', check: 'Tick', leaf: 'Leaf', star: 'Star', pin
 const COLOUR_NAMES = { sea: 'Blue', leaf: 'Green', sun: 'Yellow', rose: 'Pink', plum: 'Purple', slate: 'Grey' };
 const MOVING = ['waiting', 'building', 'checking'];
 const API = '/api/os/newapp/';
+const NO_AI = 'No AI is ready to build it. Set one up in Settings, under AI engines.';
 const HOST = 'the computer Kriya runs on';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -168,7 +170,7 @@ function form(desk, kind, had = {}) {
   const K = KINDS[kind];
   const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1] };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><label for="na-want">What should it do?</label><textarea id="na-want" rows="3" maxlength="400" placeholder="${esc(K.ask)}">${esc(had.want)}</textarea><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}"><span class="lb">Icon</span><div class="na-pick" role="group" aria-label="Icon">${Object.keys(GLYPHS).map((g) => `<button type="button" data-glyph="${g}" aria-label="${GLYPH_NAMES[g]}"><img alt=""></button>`).join('')}</div><div class="na-pick" role="group" aria-label="Colour">${Object.entries(COLOURS).map(([c, [a, b]]) => `<button type="button" class="col" data-colour="${c}" aria-label="${COLOUR_NAMES[c]}"><i style="background:linear-gradient(145deg,${a},${b})"></i></button>`).join('')}</div></div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><label for="na-want">What should it do?</label><textarea id="na-want" rows="3" maxlength="400" placeholder="${esc(K.ask)}">${esc(had.want)}</textarea><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}"><span class="lb">Icon</span><div class="na-pick" role="group" aria-label="Icon">${Object.keys(GLYPHS).map((g) => `<button type="button" data-glyph="${g}" aria-label="${GLYPH_NAMES[g]}"><img alt=""></button>`).join('')}</div><div class="na-pick" role="group" aria-label="Colour">${Object.entries(COLOURS).map(([c, [a, b]]) => `<button type="button" class="col" data-colour="${c}" aria-label="${COLOUR_NAMES[c]}"><i style="background:linear-gradient(145deg,${a},${b})"></i></button>`).join('')}</div></div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
   const look = () => {
     el.querySelectorAll('[data-glyph]').forEach((b) => (b.setAttribute('aria-pressed', b.dataset.glyph === pick.glyph), (b.firstChild.src = appIcon(b.dataset.glyph, pick.colour))));
@@ -177,6 +179,7 @@ function form(desk, kind, had = {}) {
     el.querySelector('.na-look span').textContent = name.value.trim() || 'New app';
   };
   look();
+  const ai = aiLine(desk, el.querySelector('[data-ai]'));
   el.oninput = (e) => {
     look();
     e.target.removeAttribute('aria-invalid');
@@ -193,9 +196,10 @@ function form(desk, kind, had = {}) {
       f.setAttribute('aria-invalid', empty);
       if (empty) return f.focus(), void (el.querySelector('.na-err').textContent = text);
     }
+    if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png } });
+      await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png }, ai: ai.choice() });
       shut(desk);
       await refresh(desk);
       if (desk.front()) desk.showDesktop(true);
@@ -219,7 +223,7 @@ export async function openIcon(desk, id) {
   if (a.state === 'asking') return void desk.openApp('whiteboard', { tab: a.open.tab });
   if (a.state === 'question') return question(desk, a);
   if (a.state === 'failed' || a.state === 'stopped') return failed(desk, a);
-  const el = one(desk, a, a.name, '<p data-step></p><div class="na-ld"><span class="bar"><i></i></span></div><div></div>', `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span>${a.workerId ? '<button type="button" class="na-btn go" data-work>See the work</button>' : ''}`);
+  const el = one(desk, a, a.name, `<p data-step></p>${a.ai ? `<p class="na-by">Built by ${esc(a.ai.words)}</p>` : '<p hidden></p>'}<div class="na-ld"><span class="bar"><i></i></span></div>`, `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span>${a.workerId ? '<button type="button" class="na-btn go" data-work>See the work</button>' : ''}`);
   const w = el.querySelector('[data-work]');
   if (w) w.onclick = () => (shut(desk), desk.openApp('workforce', { tab: a.workerId }));
   (s.live = () => {
@@ -230,16 +234,20 @@ export async function openIcon(desk, id) {
   })();
 }
 /** The picture, a text and buttons; `data-do` is a call of the server about this app. */
-function one(desk, a, title, html, buttons) {
+function one(desk, a, title, html, buttons, more = () => ({})) {
   const el = show(desk, title, `<div class="na-one"><img src="${appIcon(a.glyph, a.colour)}" alt="">${html}<div class="na-row">${buttons}</div></div>`);
   el.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => work(el, b, async () => {
-    await post(desk, b.dataset.do, { id: a.id, how: b.dataset.how });
+    await post(desk, b.dataset.do, { id: a.id, how: b.dataset.how, ...more(b.dataset.do) });
     shut(desk);
     await refresh(desk);
   }).then((e) => e?.code === 'no_parts' && ready(desk))));
   return el;
 }
-const failed = (desk, a) => one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="retry">Try again</button>');
+function failed(desk, a) {
+  let ai = null;
+  const el = one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div data-ai></div>`, '<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="retry">Try again</button>', (call) => (call === 'retry' ? { ai: ai?.choice() } : {}));
+  ai = aiLine(desk, el.querySelector('[data-ai]'), a.ai);
+}
 
 /** It needs more than the ready-made program can do. The large tools are offered only once Kriya can really get them. */
 function question(desk, a) {

@@ -18,6 +18,16 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
   fs.mkdirSync(path.join(HOME, '.one'), { recursive: true });
   const [{ store }, newapp, workers, parts, pack, publish, canvas, one] = await Promise.all([import('../server/store.ts'), import('../server/osnewapp.ts'), import('../server/workers.ts'), import('../server/osshellparts.ts'), import('../server/osshellpack.ts'), import('../server/publish.ts'), import('../server/canvas.ts'), import('../server/one.ts')]);
   store.load();
+  // Which AI is here: one with all choices, one that is not signed in, one that has no effort.
+  const registry = await import('../server/engineregistry.ts');
+  const engine = (id: string, label: string, o: object) => ({ id, label, available: true, version: '1', signedIn: true, account: null, models: [], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], quota: null, quotaWhy: null, goodFor: '', checkedAt: null, ...o }) as any;
+  const engines = [
+    engine('claude', 'Claude Code', { models: [{ id: '', label: 'Opus 5.6 (default)' }, { id: 'sonnet', label: 'Sonnet 5.6' }, { id: 'haiku', label: 'Haiku 5.5' }] }),
+    engine('codex', 'OpenAI Codex', { signedIn: false, models: [{ id: '', label: 'Codex’s default' }] }),
+    engine('agy', 'Google Antigravity', { models: [{ id: '', label: 'Antigravity’s default' }, { id: 'gemini-3.8-pro', label: 'Gemini 3.8 Pro' }], efforts: ['low', 'medium', 'high'] }),
+    engine('local', 'Local model', { signedIn: false }),
+  ];
+  registry._setRecords(engines);
   publish.init({ read: one.readOwn, write: one.writeOwn } as any);
 
   // the download
@@ -63,7 +73,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
     spawn: ((a: any) => {
       const id = `wfake${jobs.length + 1}`;
       jobs.push({ id, a });
-      store.update((s) => void s.workers.push({ id, name: a.name, task: a.task, approach: a.approach, verification: a.verification, folder: a.folder, model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'working', progress: [], result: null, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: new Date().toISOString(), finishedAt: null } as any));
+      store.update((s) => void s.workers.push({ id, name: a.name, task: a.task, approach: a.approach, verification: a.verification, folder: a.folder, model: a.model ?? 'sonnet', effort: a.effort ?? 'low', tools: [], extraDirs: [], status: 'working', progress: [], result: null, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: new Date().toISOString(), finishedAt: null } as any));
       if (auto.on) void (async () => {
         for (const t of ['1/4 Two screens are enough', '2/4 The first screen works', '3/4 Everything is built', '4/4 Every button tried']) await new Promise((r) => setTimeout(r, 1500)), job.say(t);
         job.good();
@@ -98,7 +108,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
     return { status: r.status, ...((await r.json()) as any) };
   };
   return {
-    HOME, url, call, job, jobs, auto, down, parts: p, started, store, newapp, canvas, publish, workers,
+    HOME, url, call, job, jobs, engines, registry, auto, down, parts: p, started, store, newapp, canvas, publish, workers,
     app: async (id: string) => (await call('list')).apps.find((a: any) => a.id === id),
     async until(id: string, ...states: string[]) {
       for (const t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 20))) {

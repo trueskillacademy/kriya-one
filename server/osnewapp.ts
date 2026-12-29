@@ -6,8 +6,10 @@ import path from 'node:path';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { liveOf } from './canvascheck.ts';
+import { knownEngines } from './coach.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
+import * as ai from './osnewappai.ts';
 import { cleanName, cleanWant, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng } from './osnewappicon.ts';
 import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
@@ -58,6 +60,8 @@ interface Rec {
   open: string | null;
   /** How often it was sent back because it was not live. */
   again?: number;
+  /** Which AI builds it, as the person chose it; also for another try and for a later change. None: as for any worker. */
+  ai?: ai.Ai;
   createdAt: string;
 }
 
@@ -153,23 +157,30 @@ function create(b: any): Rec {
     if (p.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(deps.parts().platform)} apps is not available yet.`);
     if (p.state === 'none' || p.state === 'failed') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
   }
+  const chosen = b.ai === undefined || b.ai === null ? null : ai.check(b.ai, ai.engines());
   const l = all();
   if (l.length >= MAX) throw new NewAppError(409, 'too_many', 'There are too many apps. Remove one first.');
   const taken = (s: string) => l.some((x) => x.slug === s) || !!publish.getApp(s) || !!getTool(s) || fs.existsSync(path.join(paths.workspaces, s)) || fs.existsSync(path.join(paths.userTools, s));
   const r: Rec = {
     id: `na${crypto.randomBytes(5).toString('hex')}`, kind, name, want, slug: slugOf(name, taken), glyph: icon.glyph, colour: icon.colour, state: 'waiting', why: null, workerId: null, itemId: null,
-    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(),
+    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}),
   };
   fs.mkdirSync(path.dirname(iconFile(r)), { recursive: true, mode: 0o700 });
   fs.writeFileSync(iconFile(r), png, { mode: 0o600 });
   l.push(r);
   save();
+  if (chosen) ai.remember(chosen, ai.engines());
   return r;
 }
 
 /** From the start, or from where it stopped. */
 async function begin(r: Rec) {
   try {
+    if (r.ai && !ai.engines().length) {
+      set(r, { state: 'waiting', why: r.why });
+      await knownEngines(20_000); // Kriya has only just started
+      if (r.state !== 'waiting' || !all().includes(r)) return;
+    }
     if (r.kind === 'native') {
       if (r.more && !r.without) return set(r, { state: 'question', why: null });
       if (!deps.parts().have()) {
@@ -214,13 +225,9 @@ bus.on('event', (e: any) => {
   if (!r) return;
   const app = publish.getApp(r.slug);
   if (!app?.wizard) return; // not a choice that can be built today: the page says so
-  set(r, { accepted: true, tool: app.stack === 'kriya-tool' });
+  set(r, { state: 'waiting', accepted: true, tool: app.stack === 'kriya-tool' });
   canvas.closeItem(e.itemId);
-  try {
-    build(r);
-  } catch (x) {
-    fail(r, plainError(x, `Kriya could not start on it: ${(x as Error).message}`));
-  }
+  void begin(r);
 });
 // The page then tells the main Kriya "Proceed to build it". This one is being built already: it must not start twice.
 inboxEvents.prependListener('item', (item: { id: string; from: string; text: string }) => {
@@ -263,12 +270,25 @@ function brief(r: Rec): { task: string; approach: string; verification: string }
 
 function build(r: Rec) {
   const before = workerOf(r) && r.why ? `\n\nAn earlier try did not work: ${JSON.stringify(r.why)}. Look at what is in the folder first, keep what is good and repair the rest.` : '';
+  const by = r.ai ? ai.asSpawn(ai.check(r.ai, ai.engines())) : {}; // not ready any more: said, never another one
   const b = brief(r);
   const folder = folderOf(r);
   fs.mkdirSync(folder, { recursive: true });
-  const w = deps.spawn({ name: `${r.name} (new app)`.slice(0, 80), task: b.task + before, approach: b.approach, verification: b.verification, folder, kind: 'coding' });
+  const w = deps.spawn({ name: `${r.name} (new app)`.slice(0, 80), task: b.task + before, approach: b.approach, verification: b.verification, folder, kind: 'coding', ...by });
   set(r, { state: 'building', why: null, workerId: w.worker_id });
 }
+
+// A later change of the app, asked for in the chat: the same AI. (The builds here name it themselves.)
+workerHooks.folderAi = (folder) => {
+  const r = all().find((x) => x.ai && (folder === folderOf(x) || folder.startsWith(folderOf(x) + path.sep)));
+  if (!r) return null;
+  const l = ai.engines();
+  try {
+    return { ...ai.asSpawn(ai.check(r.ai, l)), note: `${ai.words(r.ai!, l)}: the person chose it for ${r.name}. For another one name a harness or an engine.` };
+  } catch (e) {
+    throw new NewAppError(409, 'ai', `${r.name} is built with ${ai.words(r.ai!, l)}, as the person chose. ${(e as Error).message} Ask the person before another AI does it, then name it as harness or engine.`);
+  }
+};
 
 /** The worker's report comes here, not to the main Kriya: nothing is left for it to do. */
 workerHooks.end.push((w, how, detail) => {
@@ -376,11 +396,11 @@ function view(r: Rec) {
   const last = notes.at(-1)?.replace(/^\s*[1-4]\s*\/\s*4\s*[:.,-]?\s*/, '');
   const step =
     r.state === 'asking' ? 'Has a question for you' : r.state === 'question' ? 'Has a question for you'
-      : r.state === 'waiting' ? 'Waits for the download'
+      : r.state === 'waiting' ? (r.kind === 'native' ? 'Waits for the download' : 'Getting started')
         : r.state === 'checking' ? 'Kriya tries it'
           : r.state === 'building' ? (w?.limitWait ? 'Waits until the plan’s limit is free again' : last ? knownRedactor()(last).slice(0, 90) : 'Getting started') : null;
   return {
-    id: r.id, kind: r.kind, name: r.name, want: r.want, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
+    id: r.id, kind: r.kind, name: r.name, ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
     fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null,
     tool: r.tool ? r.slug : null,
     // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
@@ -399,8 +419,10 @@ const CALLS: Record<string, (b: any) => unknown> = {
     const r = find(b?.id);
     if (r.state !== 'failed' && r.state !== 'stopped') throw new NewAppError(409, 'busy', 'It is being built already.');
     if (r.kind === 'native' && deps.parts().list()[0]!.state === 'none') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
+    const chosen = b.ai === undefined || b.ai === null ? null : ai.check(b.ai, ai.engines());
+    if (chosen) ai.remember(chosen, ai.engines());
     const why = r.why;
-    set(r, { state: 'waiting', again: 0 });
+    set(r, { state: 'waiting', again: 0, ...(chosen ? { ai: chosen } : {}) });
     r.why = why; // the next worker is told what went wrong
     void begin(r);
     return { app: view(r) };
@@ -472,6 +494,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (!who.panel) throw new NewAppError(403, 'refused', 'Only Kriya’s own window may do this.');
     const name = url.pathname.replace(/^\/api\/os\/newapp\//, '');
     if (name === 'list' && req.method === 'GET') return json(res, 200, overview());
+    if (name === 'ai' && req.method === 'GET') return await knownEngines(3000), json(res, 200, ai.view(ai.engines()));
     const call = req.method === 'POST' && Object.hasOwn(CALLS, name) ? CALLS[name]! : null;
     if (!call) throw new NewAppError(404, 'not_found', 'not found');
     // Only the icon's picture is large.

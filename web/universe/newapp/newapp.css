@@ -59,9 +59,23 @@
 .na-err:empty { display: none; }
 .na-form .na-row { justify-content: space-between; }
 
+/* which AI builds it: one line, the pickers behind it */
+.na-ai { grid-column: 1 / -1; min-width: 0; }
+.na-ai details { border: 1px solid var(--ts-border); border-radius: 12px; }
+.na-ai summary { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 12px; border-radius: 12px; cursor: pointer; list-style: none; }
+.na-ai summary::-webkit-details-marker { display: none; }
+.na-ai summary .lb { flex: none; margin: 0; font-weight: 600; }
+.na-ai summary .now { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.na-ai summary .ch { flex: none; font-weight: 600; color: var(--na-blue); }
+.na-ai details[open] .ch { visibility: hidden; }
+.na-ai-why { margin: 0 12px 8px !important; padding-left: 10px; border-left: 3px solid var(--ts-amber-600, #C27803); overflow-wrap: anywhere; }
+.na-ai kriya-start { padding: 2px 12px 12px; }
+.na-one .na-ai { margin-top: 8px; }
+.na-one .na-by { font-size: 13px; }
+
 /* one app: how far it is, why it failed, its question */
 .na-one { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 18px; width: 520px; max-width: 100%; }
-.na-one > img { grid-row: span 3; width: 72px; border-radius: 25%; }
+.na-one > img { grid-row: span 4; width: 72px; border-radius: 25%; }
 .na-one p { overflow-wrap: anywhere; font-size: 15px; }
 .na-one .na-row { grid-column: 1 / -1; }
 
@@ -79,6 +93,8 @@
 .na-phone .na-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .na-phone .na-err { flex-basis: 100%; order: -1; }
 .na-phone .na-form :is(textarea, input) { min-height: 46px; font-size: 16px; }
+.na-phone .na-ai summary { min-height: 48px; }
+.na-phone .na-ai { --kriya-pick: 46px; }
 .na-phone .na-pick .col { display: grid; place-items: center; width: 44px; height: 44px; }
 .na-phone .na-look { grid-template-columns: 56px minmax(0, 1fr); justify-content: start; justify-items: start; gap: 0 14px; padding: 10px 14px; text-align: left; }
 .na-phone .na-look img { grid-row: span 2; width: 56px; }

@@ -55,7 +55,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
  * report over: the master gets no "worker finished / stalled" item for that worker.
  */
-export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void> } = { end: [] };
+export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void>; /** osnewapp.ts: the AI chosen for the app in this folder. */ folderAi?: (folder: string) => FolderAi | null } = { end: [] };
 const claimed = (w: Worker, how: 'finished' | 'stalled', detail: string) => workerHooks.end.some((h) => h(w, how, detail));
 
 const TERMINAL: Worker['status'][] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -385,9 +385,23 @@ export interface SpawnArgs {
   shell_soft?: boolean;
   shellSoft?: boolean;
   untrusted?: boolean;
+  /** Kriya's own code only: the llm service a `local` worker runs on (osnewappai.ts). */
+  llmService?: string;
 }
 
+/** What an app of "Add New App" is built with, for a later change of it (osnewapp.ts). Throws when that is not ready. */
+export type FolderAi = Pick<SpawnArgs, 'harness' | 'engine' | 'model' | 'effort' | 'llmService'> & { note: string };
+
 export function spawnWorker(a: SpawnArgs) {
+  // The person chose the AI for the app in this folder: it goes on with that, unless an engine is named here. A model or an
+  // effort alone does not count (it may mean nothing to that engine): the result says which AI it is.
+  const chosen = a.harness || a.engine || !a.folder ? null : (workerHooks.folderAi?.(path.resolve(a.folder)) ?? null);
+  if (!chosen) return spawnNamed(a);
+  const { note, ...ai } = chosen;
+  const { model: _model, effort: _effort, ...rest } = a;
+  return { ...spawnNamed({ ...rest, ...ai }), ai: note };
+}
+function spawnNamed(a: SpawnArgs) {
   const id = newId('w');
   const folder = path.resolve(a.folder || path.join(paths.workspaces, slugify(a.name)));
   if (folder === '/' || folder === path.resolve(process.env.HOME ?? '/')) throw new WorkerError('pick a project folder, not / or your home folder');
@@ -429,7 +443,7 @@ export function spawnWorker(a: SpawnArgs) {
   const model = harness !== 'claude' && /^(opus|sonnet|haiku|fable)$|^claude-/i.test(a.model ?? '') ? '' : (a.model ?? '');
   // Local: the agent's own llm service and model (a local agent), else the default llm service and its model.
   // Kriya One: the llm service the user chose for local workers (onemodels.ts), else the default one.
-  const llmService = harness === 'local' ? (own ? config.masterLlmService : oneWorkerService()?.id ?? '') : '';
+  const llmService = harness === 'local' ? a.llmService || (own ? config.masterLlmService : oneWorkerService()?.id ?? '') : '';
   const llm = harness === 'local' ? localLlm(llmService) : null;
   const ownModel = own ? config.masterHarnessModel : '';
   if (harness === 'local' && !(model || ownModel || llm?.model)) throw new WorkerError(llm ? `${NO_LLM} (the llm service names no model)` : NO_LLM);
