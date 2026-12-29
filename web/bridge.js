@@ -30,7 +30,7 @@
 //   In the OS view a pin stays with what it points at (web/universe/pointnotes.js; web/pointpage.js is the same for
 //   the pages that have no bridge, keep the two in step): probe's points may carry a `key`, the page remembers the element;
 //   {upa:'locate', id, keys:[{key, path, at:[x, y]}…]} → rects with `seen`: is that spot of it on the screen
-//   {upa:'scroll', id, dx, dy, x, y}: what scrolls under that spot · {upa:'show', id, key, path}: scrolls it into view ·
+//   {upa:'scroll', id, dx, dy, x, y, same?}: what scrolls under that spot (same: what the last one scrolled) · {upa:'show', id, key, path}: scrolls it into view ·
 //   {upa:'keep', id} and {upa:'back', id}: remembers where everything is scrolled to, and puts it back
 (() => {
   if (window.UPA) return;
@@ -530,7 +530,9 @@
     for (const k of kept) k.e.scrollTo({ left: k.x, top: k.y, behavior: 'instant' });
   }
   /** What moves when the wheel turns over this spot: the nearest part that still can, else the page. */
-  function scrollAt(x, y, dx, dy) {
+  let latched = null; // what the finger that is still down began to scroll
+  function scrollAt(x, y, dx, dy, same) {
+    if (same && latched?.isConnected) return latched.scrollBy({ left: dx, top: dy, behavior: 'instant' });
     const can = (e) => {
       const st = getComputedStyle(e);
       const go = (o, max, at, d) => d && /^(auto|scroll|overlay)$/.test(o) && max > 1 && (d > 0 ? at < max - 1 : at > 1);
@@ -538,7 +540,8 @@
     };
     let e = document.elementFromPoint(x, y);
     while (e && e !== document.body && e !== document.documentElement && !can(e)) e = e.parentElement;
-    (e && e !== document.body && e !== document.documentElement ? e : document.scrollingElement).scrollBy({ left: dx, top: dy, behavior: 'instant' });
+    latched = e && e !== document.body && e !== document.documentElement ? e : document.scrollingElement;
+    latched.scrollBy({ left: dx, top: dy, behavior: 'instant' });
   }
   /** The DOM as shown now, for the server's headless render: no scripts, canvases as images, form values kept. */
   function snapshot() {
@@ -651,7 +654,7 @@
       else if (d.upa === 'scroll' && typeof d.px === 'number' && Number.isFinite(d.px)) scrollPx(Math.max(-2000, Math.min(2000, d.px)));
       else if (d.upa === 'scroll' && (d.page === 1 || d.page === -1)) reply({ upa: 'scroll:result', end: scrollPage(d.page, d.frac) === 'end', viewport: viewport() });
       else if (d.upa === 'scroll') {
-        if (Number.isFinite(d.x) && Number.isFinite(d.y)) scrollAt(d.x, d.y, Number(d.dx) || 0, Number(d.dy) || 0);
+        if (Number.isFinite(d.x) && Number.isFinite(d.y)) scrollAt(d.x, d.y, Number(d.dx) || 0, Number(d.dy) || 0, d.same === true);
         else scrollBy(Number(d.dx) || 0, Number(d.dy) || 0);
         requestAnimationFrame(() => reply({ upa: 'scroll:result', viewport: viewport() }));
       }

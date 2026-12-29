@@ -5,8 +5,8 @@
 // on the Whiteboard). One layer lies over the window's page, so nothing reaches the app, and nothing of the app's own
 // isolation changes: a page that can't be asked gets its pins by position only.
 //
-//   makePointNotes(desk, page) → { toggle(id), has(id), leave(id) → may it go?, drop(id), draw(), hold }
-//   page: { win(id): its window's record, name(id), visible(id), busy(id), front(): id }
+//   makePointNotes(desk, page) → { toggle(id), has(id), any(), leave(id) → may it go?, drop(id), stand() }
+//   page: { win(id): its window's record, name(id), visible(id), busy(id), front(): id, free(id): its review has ended }
 import { boxCss, boxOf, elShort, frameAsk, h, isDrag, short } from '../pointlib.js';
 import { pointPage } from '../pointpage.js';
 import { micAvailable, onVoice, startListening, stopListening, voice } from '../voice.js';
@@ -351,9 +351,9 @@ export function makePointNotes(desk, page) {
     let down = null; // { id, touch, x, y, last, moved }
     let dragged = null; // { pin, dx, dy, moved }
     let by = null; // { x, y, dx, dy } to scroll at the next picture
-    function scroll(x, y, dx, dy) {
+    function scroll(x, y, dx, dy, same = false) {
       if (by) return void ((by.dx += dx), (by.dy += dy));
-      by = { x, y, dx, dy };
+      by = { x, y, dx, dy, same };
       requestAnimationFrame(() => {
         const s = by;
         by = null;
@@ -378,7 +378,7 @@ export function makePointNotes(desk, page) {
       } else if (down) {
         down.moved ||= isDrag(at, down);
         if (!down.moved) return;
-        if (down.touch) scroll(down.x, down.y, down.last.x - at.x, down.last.y - at.y); // a finger scrolls, as everywhere
+        if (down.touch) scroll(down.x, down.y, down.last.x - at.x, down.last.y - at.y, down.goes), (down.goes = true); // a finger scrolls, as everywhere
         else (rubber.hidden = false), Object.assign(rubber.style, boxCss(boxOf(down, at)));
         down.last = at;
       }

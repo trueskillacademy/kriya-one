@@ -59,6 +59,9 @@ export function pointPage({ root = null, app = () => null, free = (f) => f() } =
       return el;
     });
   }
+  const textOf = (el) => (el?.innerText ?? el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  /** A picture or an icon says nothing itself: the thing it stands on does. */
+  const holder = (el) => (/^(input|textarea|select)$/.test(el.localName) ? null : el.closest('button, a, label, li, tr, figure, [role="button"], [role="row"], [role="option"]'));
   function describe(el, text) {
     if (!el) return null;
     const attrs = {};
@@ -70,7 +73,7 @@ export function pointPage({ root = null, app = () => null, free = (f) => f() } =
     const r = inRoot(el.getBoundingClientRect());
     return {
       tag: el.localName, id: el.id || null, classes: [...el.classList].slice(0, 4), path: cssPath(el, top),
-      text: (text ?? el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
+      text: (text ?? (textOf(el) || textOf(holder(el)))).slice(0, 140),
       rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }, attrs,
     };
   }
@@ -142,13 +145,16 @@ export function pointPage({ root = null, app = () => null, free = (f) => f() } =
     for (const { e } of scrolled()) if (!kept.at.some((k) => k.e === e)) e.scrollTo?.({ left: 0, top: 0, behavior: 'instant' });
     for (const k of kept.at) k.e.scrollTo?.({ left: k.x, top: k.y, behavior: 'instant' });
   }
-  function scrollAt({ x = size().w / 2, y = size().h / 2, dx = 0, dy = 0 }) {
+  let scroller = null; // what the finger that is still down began to scroll
+  function scrollAt({ x = size().w / 2, y = size().h / 2, dx = 0, dy = 0, same = false }) {
+    if (same && scroller?.isConnected) return scroller.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+    scroller = null;
     const can = (e) => {
       const st = getComputedStyle(e);
       const go = (o, max, at, d) => d && /^(auto|scroll|overlay)$/.test(o) && max > 1 && (d > 0 ? at < max - 1 : at > 1);
       return go(st.overflowY, e.scrollHeight - e.clientHeight, e.scrollTop, dy) || go(st.overflowX, e.scrollWidth - e.clientWidth, e.scrollLeft, dx);
     };
-    for (let e = under(x, y); e && e !== up(top); e = up(e)) if (can(e)) return e.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+    for (let e = under(x, y); e && e !== up(top); e = up(e)) if (can(e)) return (scroller = e).scrollBy({ left: dx, top: dy, behavior: 'instant' });
   }
 
   // ---- the page as it looks, for the server's picture: no scripts, canvases as pictures, shadow roots written out
@@ -225,13 +231,15 @@ export function pointPage({ root = null, app = () => null, free = (f) => f() } =
       html.append(inner);
     }
     let out = `<!doctype html>\n${html.outerHTML}`;
-    for (const u of new Set(out.match(/blob:[^"'\s)&]+/g) ?? [])) {
+    for (const u of new Set(out.match(/blob:https?:[^"'\s)&]+/g) ?? [])) {
       const data = await fetch(u).then((r) => r.blob()).then((b) => new Promise((ok) => Object.assign(new FileReader(), { onload: (e) => ok(e.target.result), onerror: () => ok('data:,') }).readAsDataURL(b))).catch(() => 'data:,');
       out = out.replaceAll(u, data);
     }
     // Under a token of its own (server/canvasorigin.ts) an address is the same one without it.
     const token = location.pathname.match(/^\/_c\/[\w-]{32}(?=\/)/)?.[0];
-    return token ? out.replaceAll(`${location.origin}${token}/`, '/').replaceAll(`${token}/`, '/') : out;
+    if (token) out = out.replaceAll(`${location.origin}${token}/`, '/').replaceAll(`${token}/`, '/');
+    // The picture is made at an address of its own: what is this server's is asked there, not here.
+    return out.replaceAll(/((?:href|src)=")(https?:\/\/[^/"]+)(?=\/)/g, (all, at, origin) => (origin === location.origin ? at : all));
   }
 
   const drawn = () => new Promise((ok) => (setTimeout(ok, 250), requestAnimationFrame(() => requestAnimationFrame(ok))));

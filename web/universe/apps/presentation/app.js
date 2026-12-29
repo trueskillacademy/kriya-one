@@ -409,7 +409,9 @@ export async function mount(el, host) {
       if (x < b.left || y < b.top || x > b.right || y > b.bottom) return { where: slideName(current) };
       const s = slides[current];
       const id = document.elementsFromPoint(x, y).map((n) => stageBox.contains(n) && n.closest('[data-element-id]')?.getAttribute('data-element-id')).find(Boolean);
-      const e = id ? s.elements.find((t) => t.id === id) : null;
+      // Nothing is drawn right there (an empty text box, the gap in a frame): the last thing whose place it is.
+      const holds = (r) => x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
+      const e = (id && s.elements.find((t) => t.id === id)) || s.elements.findLast((t) => holds(placeOf(s, t))) || null;
       return { where: `${slideName(current)}${e ? `, ${e.kid} (${e.type})` : ''}`, ref: { s: s.kid, e: e?.kid ?? null }, rect: placeOf(s, e), ...(e ? { text: e.type === 'table' ? e.tableData.rows.map((r) => r.cells.map((c) => c.text).join(' ')).join(' / ') : plainText(e) } : { text: '' }) };
     },
     rect(ref) {
