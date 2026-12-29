@@ -899,11 +899,21 @@ on the right. Your work and your conversation are the same in both.
   size. The four corners fill the desktop, the line puts the window away, and its icon in the dock brings it back. **Show
   desktop** in the dock puts all windows away; press it again to bring them back. Press the app's icon in the title bar for
   a menu you can also use with the keyboard. On a phone, an app always has the whole screen.
-- **Comment on any app:** press the target button (**Point and comment**) in the title bar. Then tap where something should
+- **Comment on any app:** press the target button in the title bar and choose **Send notes**. Then tap where something should
   change and write what, or say it with the microphone in the box. The app does not react while you do this. Add as many as
   you want; tap a number to change or delete its comment, drag it to move it. **Send all** sends everything to Kriya as one
   message with a screenshot. **Cancel** or Esc leaves; Kriya asks first if you have comments. Passwords are not sent.
   Some pages from other websites can't be read: Kriya then only gets the positions, and the message says so.
+- **Change an app while you watch (Live review):** press the target button in the title bar of an app you made and choose **Live
+  review**. Pick the AI and press **Open the copy**. A copy of the app opens with a copy of its data; the real app keeps working.
+  Say, type or tap (**Tap a spot**) what should be different. Each request is in the list with how far it is. You need not wait
+  for one before the next. **Undo** takes one back. Hold **Compare** to see the app as it was before.
+  **Freeze** tries the new design, shows what changed and asks. Then it replaces the real app's design. What you entered in the
+  copy is thrown away; the entries in the real app stay. **Go back to the old version** is in the same menu afterwards.
+  Close the window without Freeze and the copy is kept: choose **Continue Live review** later, or discard it under **⋯**.
+  The copy can't send, publish, pay or use your accounts; it says when something was held back. While the window is in front, what you
+  say to Kriya goes to the review. Untick **What I say goes here** to talk to Kriya instead.
+  Kriya's own apps have only Send notes. Live review needs Kriya's sandbox (Settings → Safety Shield) and does not work on Windows yet.
 - **Home on a phone:** tap twice, quickly, on a bar or an empty place to go to the home screen. Your apps stay open.
 - **Open apps follow Kriya:** ask Kriya to add, change or show something in an app: you see it at once, without opening the app
   again. While you are typing in it, it waits until you are done. This works in every window and on every device you are

@@ -14,6 +14,11 @@
   change, write or say what for each, and send them all to Kriya as one message with a screenshot. It works in your tools, apps
   made with Add New App, Sheets, Document, Presentation, Whiteboard, Files and Settings, on the desktop and on phones. The app does
   not react to your taps meanwhile, and Kriya changes nothing in it until you are done. Passwords are never sent.
+- **Live review** (LIVEREV1): the same button offers a second way for apps you made. A copy of the app opens with a copy of its data.
+  Say, type or tap what should be different and watch it change; you need not wait for one change before the next. Undo any change,
+  hold **Compare** to see the app as it was, and press **Freeze** when you like it: the new design goes into the real app, your
+  entries stay, and you can go back to the old version. The copy can't send, publish, pay or use your accounts. It works for tools
+  with an app and apps made with Add New App, with Claude or a local model, where Kriya's sandbox runs (not on Windows yet).
 - **In a browser** the words and files in the message box, and the open apps, are there again after a switch.
 - The tick **OS view (Experimental)** in Settings → Devices → Machines and the question at the end of setup are gone.
 - On a Mac: the OS view goes full screen only while Kriya is in front, never while you work in another app. **⌘W** closes the app

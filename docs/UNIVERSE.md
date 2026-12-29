@@ -202,7 +202,8 @@ The target button in every title bar puts one layer over the window's page (`web
 - What is typed in password fields, hidden fields and fields whose name says password, token, key or PIN is not sent; in the picture they are dots. Any element with `data-private` on an input is treated the same. Secrets Kriya knows are taken out of texts and pictures' text too.
 - An app may name its places. `point` (all parts optional): `at(x, y, el)` → `{ where, ref, text, rect }`; `rect(ref)` → where it is now, `null`: not shown; `seen(x, y)`; `show(ref)`; `turn: { name: 'slide', by(n) }`; `view()` / `view(v)`: what is open, and back to it; `css()`: rules for fonts made in script. `where` is what the person and Kriya read ("sheet “Sales”, cell B4").
 - A panel answers `point()` → `{ el, item? }` (what is commented on) and `hold(on)` (nothing new meanwhile); without them its whole body is.
-- `pointWindow(desk, { w, id, name, visible, send, onComment, onEnd })` turns tapping on for one window and gives back the places (where, what is under it, the comment), apart from what is done with them. What the button does is the list `WAYS` in `pointnotes.js`.
+- `pointWindow(desk, { w, id, name, visible, send, onComment, onEnd })` turns tapping on for one window and gives back the places (where, what is under it, the comment), apart from what is done with them. What the button offers is the list `WAYS` in `pointnotes.js`: Send notes, and Live review (docs/LIVE-REVIEW.md), which uses the same pins without `send`: each comment goes to its AI as soon as its box is closed.
+- `desk.sayTo(text)` → true: the window in front took what was said to Kriya (`kriya/talk.js`). Only a Live review sets it.
 
 ## The microphone for an installed app (desktop app)
 

@@ -172,6 +172,8 @@ PC the clicker bridge (`deploy/tv-kiosk/clicker-bridge`) holds the presenter exc
   change and write or say what; the app itself does not react meanwhile. **Send all** posts one message with every comment,
   what is under it and a screenshot. **Cancel** or Esc leaves, and asks when there are comments. The wheel, or a finger that
   moves, scrolls the app; the pins go along. How it works and what each kind of app can do: docs/UNIVERSE.md, 11.
+- **Live review (OS view)**: the same button, second choice, for apps you made: a copy changes while you talk or tap, and **Freeze**
+  puts the design into the real app. docs/LIVE-REVIEW.md.
 - **Review mode**: one canvas item, the focused one, fills the whole screen (and the browser goes full screen) to
   review it and iterate. On with the eye icon at the end of the tab row, **R**, the ⋯ menu, a learned clicker button or
   the assistant (`review_mode`); off with **Esc**, **R** or the button top right. A new version of the item, or another
