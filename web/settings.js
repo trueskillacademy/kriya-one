@@ -16,6 +16,7 @@ import { padSettings } from './gamepad.js';
 import { HEADLINE } from './help/tagline.js';
 import { confirm, status, toggle } from './kit/kit.js';
 import { PAUSE_SEC_MAX, PAUSE_SEC_MIN } from './handsfree.js';
+import { AWAKE, AWAKE_HINT, wakeLine } from './wakelock.js';
 import { handsFreeAutoSend, handsFreePauseSec, keepAwake, sendSendsRecording, setHandsFreeAutoSend, setHandsFreePauseSec, setKeepAwake, setSendSendsRecording } from './voiceprefs.js';
 
 const GESTURE_LABEL = { press: 'press', double: 'double press', long: 'long press' };
@@ -387,10 +388,8 @@ export function openSettings(o, tab = 'clicker') {
   // ---- voice (0.4.11 MV1–MV3): this browser's ----
   // Keep the screen awake (web/wakelock.js through web/app/wake.js), Send sends a take being recorded (web/app/composer.js),
   // voice-only mode (web/app/voice-only.js). o.wake: the lock's state(); o.voiceOnly(on): the mode.
-  const AWAKE = [['off', 'Off'], ['voice', 'In use'], ['always', 'Always']];
   const awakeRow = () => {
     const st = status();
-    const can = o.wake ? o.wake().supported : !!navigator.wakeLock;
     const el = segOf('Keep screen awake', AWAKE, keepAwake(), (v, was) => {
       try {
         setKeepAwake(v);
@@ -400,9 +399,23 @@ export function openSettings(o, tab = 'clicker') {
         st.set(e?.message ?? 'Could not save', 'down');
       }
     });
+    // What the lock really does now (WAKELOCK2), told of each change until the dialog has left the page.
+    const now = h('div', { class: 'small', 'data-wake': '', 'aria-live': 'polite' });
+    const draw = () => {
+      const { is, text } = wakeLine(o.wake ? o.wake() : { supported: !!navigator.wakeLock, secure: window.isSecureContext !== false, mode: keepAwake() });
+      now.dataset.wake = is;
+      if (now.textContent !== text) now.textContent = text;
+      el.mark(keepAwake());
+    };
+    draw();
+    let seen = false;
+    const off = window.kriyaWake?.on(() => {
+      if (now.isConnected) seen = true;
+      else if (seen) return off();
+      draw();
+    });
     return h('div', { class: 'set-row', 'data-set': 'keep-awake' },
-      h('div', {}, h('b', {}, 'Keep screen awake'), h('div', { class: 'small muted' }, 'In use (the default): the screen doesn\'t sleep while you talk, a take is sent, the assistant works on what you said or a reply is spoken, and for a minute after you last touched the panel (5 minutes in voice-only mode). Always: as long as the panel is open and in front. Hidden or in the background, the screen sleeps as usual.'),
-        can ? null : h('div', { class: 'small muted', 'data-wake-unsupported': '' }, 'This browser can\'t keep the screen awake (no Screen Wake Lock here, or the page isn\'t on HTTPS): the setting does nothing.')),
+      h('div', {}, h('b', {}, 'Keep screen awake'), h('div', { class: 'small muted' }, AWAKE_HINT), now),
       withStatus(st, el));
   };
   const handsFreeRow = () => {

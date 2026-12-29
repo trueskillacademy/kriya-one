@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createWakeLock } from '../web/wakelock.js';
+import { createWakeLock, wakeLine } from '../web/wakelock.js';
 
 // Keep the screen awake (0.4.11 MV1, web/wakelock.js): the manager over a fake navigator.wakeLock, a fake document
 // (visibilityState and its event) and a fake clock. Acquired while a reason is held, kept for the linger after, released
 // when idle, hidden or off; asked for again when the page is back in front or the system let it go; a no-op without
 // the API. The panel's wiring (a take, a reply) is in test/mobilevoice-browser.test.ts.
 
-function fakes(opts: { fail?: string } = {}) {
+function fakes(opts: { fail?: string; asked?: number; pend?: (n: number) => Promise<void> | void } = {}) {
   let t = 0;
   const timers: { at: number; f: () => void; id: number }[] = [];
   let seq = 0;
@@ -22,6 +22,8 @@ function fakes(opts: { fail?: string } = {}) {
     wakeLock: {
       request: async (type: string) => {
         assert.equal(type, 'screen');
+        opts.asked = (opts.asked ?? 0) + 1;
+        if (opts.pend) await opts.pend(opts.asked);
         if (opts.fail) throw Object.assign(new Error('no'), { name: opts.fail });
         const rl = new Set<() => void>();
         const s: any = {
@@ -218,4 +220,178 @@ test('dispose releases and stops listening', async () => {
   await f.setVisible(false);
   await f.setVisible(true);
   assert.equal(f.held(), 0);
+});
+
+// WAKELOCK2: a lock that was refused, or lost while still wanted, is asked for again: with a growing pause, a limit, at
+// the next tap, and never while the page is hidden.
+
+test('refused once: asked for again by itself, with nothing touched', async () => {
+  const o = { fail: 'NotAllowedError', asked: 0 } as { fail?: string; asked: number };
+  const f = fakes(o);
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.flush();
+  assert.equal(f.held(), 0);
+  assert.equal(wl.state().refused, true);
+  o.fail = undefined; // the battery saver is off
+  await f.advance(10_000);
+  assert.equal(f.held(), 1);
+  assert.equal(wl.state().refused, false);
+});
+
+test('refused for ever: the pauses grow, it gives up, and coming back to the page starts again', async () => {
+  const o = { fail: 'NotAllowedError', asked: 0 };
+  const f = fakes(o);
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.advance(60_000);
+  assert.ok(o.asked >= 4 && o.asked <= 7, `${o.asked} in the first minute`);
+  await f.advance(60 * 60_000);
+  const all = o.asked;
+  assert.ok(all <= 12, `${all} in an hour`);
+  await f.advance(60 * 60_000);
+  assert.equal(o.asked, all, 'it has given up');
+  await f.setVisible(false);
+  await f.setVisible(true);
+  await f.advance(60_000);
+  assert.ok(o.asked > all + 2, 'a new start');
+});
+
+test('refused: a tap asks at once, but many taps and keys do not ask many times', async () => {
+  const o = { fail: 'NotAllowedError', asked: 0 };
+  const f = fakes(o);
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.advance(30 * 60_000);
+  const all = o.asked;
+  wl.poke();
+  await f.flush();
+  assert.equal(o.asked, all + 1, 'the tap');
+  for (let i = 0; i < 100; i++) wl.poke(), await f.flush();
+  assert.equal(o.asked, all + 1, 'not once for every key');
+  o.fail = '';
+  await f.advance(1100);
+  wl.poke();
+  await f.flush();
+  assert.equal(f.held(), 1);
+});
+
+test('hidden: a refused lock is not asked for', async () => {
+  const o = { fail: 'NotAllowedError', asked: 0 };
+  const f = fakes(o);
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.flush();
+  await f.setVisible(false);
+  const n = o.asked;
+  await f.advance(60 * 60_000);
+  assert.equal(o.asked, n);
+});
+
+test('hidden while the request is on its way, back in front before its refusal: asked for again', async () => {
+  let refuse = () => {};
+  const f = fakes({ pend: (n) => (n === 1 ? new Promise<void>((_, no) => (refuse = () => no(Object.assign(new Error('hidden'), { name: 'NotAllowedError' })))) : undefined) });
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.flush();
+  await f.setVisible(false);
+  await f.setVisible(true);
+  refuse();
+  await f.advance(10_000);
+  assert.equal(f.held(), 1);
+  assert.equal(wl.state().active, true);
+});
+
+test('a request that is never answered does not block the next one', async () => {
+  const f = fakes({ pend: (n) => (n === 1 ? new Promise<void>(() => {}) : undefined) });
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.advance(60_000);
+  assert.equal(f.held(), 1);
+});
+
+test('two answers, the older one late: one lock is kept, and letting go lets go of all', async () => {
+  let answer = () => {};
+  const f = fakes({ pend: (n) => (n === 1 ? new Promise<void>((ok) => (answer = ok)) : undefined) });
+  let mode: 'always' | 'off' = 'always';
+  const wl = createWakeLock({ ...f.env, mode: () => mode });
+  wl.sync();
+  await f.advance(60_000);
+  answer();
+  await f.flush();
+  assert.equal(f.held(), 1);
+  mode = 'off';
+  wl.sync();
+  await f.flush();
+  assert.equal(f.held(), 0);
+});
+
+test('a lock the system takes back at once, every time: not a fast loop', async () => {
+  const f = fakes();
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  const n = () => f.sentinels.length;
+  wl.sync();
+  await f.flush();
+  for (let i = 0; i < 50; i++) {
+    void f.sentinels.at(-1).release();
+    await f.advance(100);
+  }
+  assert.ok(n() <= 5, `${n()} requests in 5 seconds`);
+});
+
+test('a lock that is already let go when it arrives is asked for again', async () => {
+  const f = fakes();
+  const real = f.nav.wakeLock.request;
+  let first = true;
+  f.nav.wakeLock.request = async (t: string) => {
+    const s = await real(t);
+    if (first) (first = false), await s.release();
+    return s;
+  };
+  const wl = createWakeLock({ ...f.env, mode: () => 'always' });
+  wl.sync();
+  await f.flush();
+  await f.advance(10_000);
+  assert.equal(f.held(), 1);
+});
+
+test('what the setting says about the lock: its real state in one plain line', async () => {
+  const o = { fail: '' };
+  const f = fakes(o);
+  let mode: 'off' | 'voice' | 'always' = 'voice';
+  const wl = createWakeLock({ ...f.env, secure: true, mode: () => mode });
+  const now = () => wakeLine(wl.state());
+  assert.equal(now().is, 'idle');
+  wl.poke();
+  await f.flush();
+  assert.equal(now().is, 'awake');
+  await f.advance(61_000);
+  assert.equal(now().is, 'idle');
+  mode = 'off';
+  wl.sync();
+  assert.equal(now().is, 'off');
+  mode = 'always';
+  o.fail = 'NotAllowedError';
+  wl.sync();
+  await f.flush();
+  assert.equal(now().is, 'refused');
+  assert.match(now().text, /battery saver/i);
+  const none = (secure: boolean) => wakeLine(createWakeLock({ ...f.env, nav: {}, secure } as any).state());
+  assert.equal(none(false).is, 'insecure');
+  assert.match(none(false).text, /https/);
+  assert.equal(none(true).is, 'unsupported');
+});
+
+test('on(): everyone who shows the state is told, until they stop listening', async () => {
+  const f = fakes();
+  const wl = createWakeLock(f.env);
+  const seen: boolean[] = [];
+  const off = wl.on((s) => seen.push(s.active));
+  wl.hold('rec');
+  await f.flush();
+  assert.equal(seen.at(-1), true);
+  off();
+  const n = seen.length;
+  wl.drop('rec');
+  assert.equal(seen.length, n);
 });

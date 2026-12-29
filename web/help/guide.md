@@ -119,13 +119,22 @@ the reply is spoken (even with the speaker button off) and the last exchange sho
 
 ### Keeping the screen awake
 
-On a phone the screen doesn't sleep while you are talking to the assistant: while a take is recorded or sent, while
-the assistant works on what you said, while a reply is spoken, and for a minute after you last touched the panel (5
-minutes in voice-only mode). The OS view does the same, also while you use an app in it. In the background, or with the screen turned off yourself, it sleeps as usual.
-Settings menu (sliders) → **Voice settings…** → **Keep screen awake**: **Off**, **In use** (the default) or **Always**
-(as long as the panel is open and in front). It needs a browser with the Screen Wake Lock (Chrome, Edge and Samsung
-Internet on Android, Safari 16.4 and later on iPhone, Firefox 126 and later) and HTTPS; elsewhere it does nothing and
-Settings says so.
+On a phone the screen doesn't sleep while you use Kriya: while you talk and your recording is sent, while Kriya works on
+what you said or typed on this device, while a reply is spoken, and for a minute after your last touch (5 minutes in
+voice-only mode). The OS view does the same, also while you use an app in it. One request keeps the screen awake for 10
+minutes at most, so a long or stuck job doesn't empty the battery. In the background, or when you turn the screen off
+yourself, it sleeps as usual.
+
+**Keep screen awake** has **Off**, **In use** (the default, as above) and **Always** (as long as Kriya is open and in
+front). It is one choice for both views, kept in this browser:
+
+- **OS view**: Settings → **Voice** → **Keep screen awake**.
+- **Classic**: Settings menu (sliders) → **Voice settings…** → **Keep screen awake**.
+
+The line at the setting says what happens now: the screen is kept awake, it isn't needed now, your device refused it, or it
+isn't possible here. A device mostly refuses because of its battery saver or a low battery: turn the saver off or charge
+it. Kriya tries again by itself for a while, and when you tap. It needs https and a browser that can do it: Chrome, Edge
+and Samsung Internet on Android, Safari 16.4 and later on iPhone, Firefox 126 and later.
 
 ### Where speech runs
 

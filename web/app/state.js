@@ -23,6 +23,7 @@ export const S = {
   loaded: false,
   // Set when this tab sent something by voice: replies are then spoken, until the next typed message.
   voiceTurn: false,
+  askedAt: 0, // when this tab last asked the assistant something, said or typed, until that is done (web/app/wake.js)
   updates: [], // background updates nobody has played or dismissed yet (GET /api/voice/updates)
   // Spoken replies (the speaker button, voice-ui.js): on unless turned off in this browser. desk.pause turns them
   // off until desk.resume, and nothing plays by itself meanwhile.

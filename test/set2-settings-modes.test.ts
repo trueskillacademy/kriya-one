@@ -135,7 +135,7 @@ test('the setup (UX-SETUP1) is untouched: no theme, voice or business step comes
 });
 
 test('the new code uses brand tokens only: no raw colours, no --ts-ink', () => {
-  const files = ['web/one/routes.js', 'web/one/cards/glance.js', 'web/one/cards/signins.js', 'web/one/cards/voicesimple.js', 'web/one/cards/instructions.js', 'web/one/cards/startup.js', 'web/one/cards/voicemap.js', 'web/one/cards/computersmap.js', 'web/one/cards/shield.js'];
+  const files = ['web/one/routes.js', 'web/one/cards/glance.js', 'web/one/cards/signins.js', 'web/one/cards/voicesimple.js', 'web/one/cards/instructions.js', 'web/one/cards/startup.js', 'web/one/cards/awake.js', 'web/one/cards/voicemap.js', 'web/one/cards/computersmap.js', 'web/one/cards/shield.js'];
   for (const f of files) {
     const src = fs.readFileSync(path.join(REPO, f), 'utf8');
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b(?![\w-]*['"]?\s*[:}])|rgb\(|hsl\(|--ts-ink/, f);
@@ -237,6 +237,7 @@ test('"How it should work" reads and writes the assistant\'s INSTRUCTIONS.md (on
   const size = await call('/api/one/startup');
   assert.equal(size.status, 200);
   assert.equal(size.body.measured, null);
+  assert.equal(size.body.parts.at(-1).tokens, null, 'no number for an engine Kriya can’t count');
   assert.ok(size.body.parts.some((p: { id: string; tokens: number }) => p.id === 'instructions' && p.tokens > 3000));
   assert.equal(size.body.index.limit, 5000);
   assert.equal((await call('/api/one/startup', { indexTokens: 8000 })).body.index.limit, 8000);

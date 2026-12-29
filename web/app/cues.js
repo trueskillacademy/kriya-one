@@ -4,6 +4,7 @@ import { cueQuietMs, cueSettings, playCue, setCueSetting, stopThinking, unlockCu
 import { icon } from '/ui/icons.js';
 import { isSpeaking, onSpeaking, onTake, setCueGate } from '/ui/voice.js';
 import { toast } from '/ui/app/dom.js';
+import { S } from '/ui/app/state.js';
 import { activityBeat } from '/ui/app/timers.js';
 
 // ---------------- the cues after a send ----------------
@@ -41,7 +42,7 @@ function notLanded(late = false) {
 
 /** Wrap a request that hands the assistant something to do (voice: it was said): thinking at its turn. */
 export function sent(p, voice = false) {
-  lastSent = Date.now();
+  lastSent = S.askedAt = Date.now();
   if (!cueFor(voice)) return p;
   const take = (posting = ++takeSeq);
   expectAck(ACK_MS);

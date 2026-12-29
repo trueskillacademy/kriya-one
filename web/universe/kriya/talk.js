@@ -84,6 +84,7 @@ function createTalk(desk) {
   let measuredT = 0;
 
   // ---- what the server says
+  const mine = new Set(); // the requests sent from this page
   let over = null; // the word about Kriya that was about work which is over by now
   const master = () => (feed.master && feed.master === over ? { ...over, status: 'idle' } : feed.master);
   function take(s) {
@@ -92,6 +93,9 @@ function createTalk(desk) {
     // Its work here is over: what it told last about being busy was about that. The next word from it says more.
     // Only for a moment: it tells of a change only, so when it went straight on with something else, no word comes.
     if (S?.phase === 'working' && s.phase !== 'working' && master()?.status === 'working') (over = feed.master), setTimeout(() => ((over = null), paint()), 1500);
+    // Several requests that waited begin as one job, under the first one's id: one of them was from this page.
+    const waited = S?.waiting?.some((r) => mine.has(r.id));
+    if (waited && s.phase === 'working' && s.job?.here && !mine.has(s.job.id) && !(s.waiting ?? []).some((r) => mine.has(r.id))) mine.add(s.job.id);
     S = s;
     paint();
   }
@@ -120,6 +124,7 @@ function createTalk(desk) {
     L.sending++;
     paint();
     const id = from || crypto.randomUUID();
+    mine.add(id);
     const until = gaveUp;
     try {
       for (let i = 0; i < 4; i++) {
@@ -440,8 +445,14 @@ function createTalk(desk) {
       return S;
     },
     busy: () => isBusy(S, L, master()),
-    /** Kriya works on something that was said here: the screen stays awake for the answer. */
-    answering: () => talkNow() !== null && (!!L.sending || (S?.phase === 'working' && !!S.job?.here && S.job.via === 'voice')),
+    /** What Kriya works on that was said, or typed on this page: the screen stays awake for the answer. Its id, or null. */
+    answering() {
+      if (talkNow() === null) return null;
+      if (L.sending) return 'sending';
+      if (S?.phase !== 'working') return null;
+      if (S.job?.here && (S.job.via === 'voice' || mine.has(S.job.id))) return S.job.id;
+      return S.waiting?.find((r) => mine.has(r.id))?.id ?? null;
+    },
     staged: (o) => void boxes.push(o),
     setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
     view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, master()?.status === 'working' && !['working', 'asking'].includes(S?.phase)),

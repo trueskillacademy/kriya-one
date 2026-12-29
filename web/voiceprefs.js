@@ -94,4 +94,9 @@ export function setVoiceOnlyMode(mode) {
   return m;
 }
 
+// Changed in another tab of this browser, or in Settings on its own page: it counts here at once too.
+globalThis.addEventListener?.('storage', (e) => {
+  if (e.key === KEYS.keepAwake || e.key === null) for (const f of listeners) f('keepAwake', keepAwake());
+});
+
 export const onVoicePrefs = (f) => (listeners.add(f), () => listeners.delete(f));

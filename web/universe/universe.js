@@ -992,7 +992,7 @@ async function setUpDesktop() {
   setTools(st);
   $('kriya').hidden = $('conv').hidden = false;
   kWin = mountKriya($('kriya'), desk);
-  wireWake({ thinking: talkFor(desk).answering }); // keep the screen awake while it is used
+  wireWake({ working: talkFor(desk).answering }); // keep the screen awake while it is used
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
   talkFor(desk).on(() => (recording() && hands.done(), canvasNews.waits && canvasNews.look()));

@@ -29,6 +29,7 @@ export const CARDS = {
   voicesimple: { title: 'Voice', words: 'voice talk speak listen on off hands-free language test sample silence before sending pause wait stop talking seconds' },
   voice: { title: 'Voice', words: 'speech microphone mic talk listen speak tts asr speech-to-text text-to-speech whisper moonshine parakeet fluid automatic recommended hands-free vad silence before sending pause wait seconds stop when i stop talking servers native background browser',
     also: [{ key: 'mic-level', title: 'Minimum mic level to start listening', words: 'background noise threshold level meter calibrate hands-free vad trigger sensitivity' }] },
+  awake: { title: 'Keep screen awake', words: 'keep screen awake on wake lock sleep dark dim turns off lock phone battery saver always in use timeout' },
   dictation: { title: 'Dictation in any app', words: 'dictation dictate type paste any app keyboard shortcut hotkey global speech to text whisper accessibility' },
   voicemap: { title: 'How voice runs here', words: 'voice engine onnx runtime audio.cpp ep acceleration gpu cpu rss memory idle sleep install uninstall unload backend' },
   voicemodels: { title: 'Voice models', words: 'speech-to-text model text-to-speech model listening speaking asr tts voice language' },
@@ -138,6 +139,7 @@ export const SECTIONS = [
     subs: [
       { key: 'basics', title: 'Voice', cards: ['voicesimple'], only: 'express', near: 'voice/voice' },
       { key: 'voice', title: 'Voice', cards: ['voice'], only: 'advanced', near: 'voice/basics' },
+      { key: 'awake', title: 'Keep screen awake', cards: ['awake'] },
       { key: 'how', title: 'How voice runs here', cards: ['voicemap'], only: 'advanced', near: 'voice/basics' },
       { key: 'models', title: 'Models', cards: ['voicemodels'], only: 'advanced', near: 'voice/basics' },
       { key: 'vocab', title: 'Words to get right', cards: ['vocab'], only: 'advanced', near: 'voice/basics' },

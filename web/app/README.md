@@ -41,7 +41,7 @@ api · dom · state · worker-strip-model
 | [via.js](via.js) | what pressed a voice button (`viaOf`: mouse, touch, pen, keyboard), for the shortcut tip | – |
 | [composer.js](composer.js) | the message box, Send (it also sends a take being recorded: Settings → Voice), attachments and their uploads, `tryPrompt` | api, cues, dom, layout, state, via |
 | [read-aloud.js](read-aloud.js) | which new messages this tab speaks (`speakNew`), the early SAY line (`speakEarly`) | api, cues, dom, state |
-| [wake.js](wake.js) | keep the screen awake (Screen Wake Lock, `web/wakelock.js`) while a take, a reply or a voice turn runs, and a while after the last tap | state |
+| [wake.js](wake.js) | keep the screen awake (Screen Wake Lock, `web/wakelock.js`) while a take, a reply or a request from this tab runs (10 minutes at most), and a while after the last tap | state |
 | [updates.js](updates.js) | background updates: the pill, play / dismiss, auto-play, `reportActive` | api, cues, dom, render, state |
 | [status-dot.js](status-dot.js) | the status dot (`renderBlob`) | approvals, dom, state |
 | [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen; the shared voice actions (`toggleTalk`, `toggleAnswer`, `startTake`, `sendTake`, `cancelTake`, `onTalkStart`, `onTalkSend`; `voiceActions` = start, send, cancel, toggle as their aliases, also `window.kriyaVoice`) the keyboard shortcuts, the composer's Send and voice-only mode call | api, composer, cues, dom, state, via |

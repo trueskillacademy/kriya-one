@@ -37,6 +37,7 @@ import { brainCard, connectorsCard, signinsCard } from './cards/signins.js';
 import { voiceSimpleCard } from './cards/voicesimple.js';
 import { instructionsCard } from './cards/instructions.js';
 import { startupCard } from './cards/startup.js';
+import { awakeCard } from './cards/awake.js';
 import { voiceMapCard, voiceModelsCard } from './cards/voicemap.js';
 import { computersMapCard } from './cards/computersmap.js';
 import { shieldCard, shieldOf } from './cards/shield.js';
@@ -60,6 +61,7 @@ export const MAKERS = {
   'local-models': localModelsCard,
   voicesimple: voiceSimpleCard,
   voice: () => voiceCard(null),
+  awake: awakeCard,
   voicemap: voiceMapCard,
   voicemodels: voiceModelsCard,
   vocab: vocabCard,
