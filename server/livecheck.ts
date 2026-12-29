@@ -177,10 +177,16 @@ export async function lookLive(a: { origin: string; cookie: { name: string; valu
         await page.waitForTimeout(ms);
         return (await sent()) - from;
       };
-      wrote = new Map();
-      await page.evaluate((l) => (window as any).UPA.live.trial.start(l), [other, has.shown]);
-      await page.waitForTimeout(1000);
-      const told = await during(1200);
+      // On a busy machine its answers to the two can fall together, and that round ends by itself: a page that answered at
+      // all is tried again. One that answers nothing (as it should be) is done after the first.
+      let told = 0;
+      for (let tries = 0; tries < 3 && told < 2; tries++) {
+        wrote = new Map();
+        await page.evaluate((l) => (window as any).UPA.live.trial.start(l), [other, has.shown]);
+        await page.waitForTimeout(1000);
+        told = await during(1200);
+        if (!(await sent())) break;
+      }
       if (told >= 2) {
         // A clock or an animation sends by itself, also when nothing comes back.
         await page.evaluate(() => (window as any).UPA.live.trial.silence());

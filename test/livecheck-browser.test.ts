@@ -18,6 +18,8 @@ const APPS: Record<string, { html: string; old?: boolean; start?: string }> = {
   calendar: days('answers'),
   around: days('around'),
   late: days('late'),
+  // A busy machine: its answers to the first two states go out together, as one, and that round ends by itself.
+  merged: { ...days('around'), html: days('around').html.replace('const keep = () => fetch(', 'let first = 0;\n  const keep = async () => (await new Promise((r) => setTimeout(r, Math.max(0, (first ||= Date.now()) + 500 - Date.now()))), save());\n  const save = () => fetch(') },
   right: days('right'),
   ticks: { html: listens + '<script>setInterval(() => UPA.setState({ at: Date.now() }), 200)</script>' },
   corrects: { html: listens.replace('((filter = s.filter ?? filter), render())', "{ if (['all', 'short'].includes(s.filter)) (filter = s.filter), render(); else UPA.setState({ filter }); }") },
@@ -92,7 +94,7 @@ describe('canvas_check: is an app live both ways', () => {
     assert.match(x.problem, /not live/);
   });
 
-  for (const s of ['answers', 'calendar', 'around', 'late'])
+  for (const s of ['answers', 'calendar', 'around', 'late', 'merged'])
     test(`a page that keeps answering states is reported, with how to put it right: ${s}`, async () => {
       const r = await check(s);
       assert.equal(r.ok, false, JSON.stringify(r));
