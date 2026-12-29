@@ -32,7 +32,7 @@ describe('VS Code in the OS view', () => {
     fs.mkdirSync(path.join(ROOT, 'home'));
     Object.assign(process.env, {
       KRIYA_CODE_SERVER_DIR: REAL || path.join(import.meta.dirname, 'fixtures', 'fake-code-server'), KRIYA_VSCODE_DATA: path.join(ROOT, 'data'),
-      UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, UPA_VSCODE_WAIT_MS: REAL ? '40000' : '5000', HOME: path.join(ROOT, 'home'),
+      UPA_SHARED_DIR: SHARED, UPA_FILE_ROOTS: SHARED, UPA_VSCODE_WAIT_MS: REAL ? '15000' : '5000', HOME: path.join(ROOT, 'home'),
     });
     // No engine runs: Kriya's own session is only its token, for the calls below.
     k = await kriyaOne({ tools: 'vscode', testApps: false, prepare: (home) => {
@@ -120,6 +120,23 @@ describe('VS Code in the OS view', () => {
     await shows(p, await k.master('code_open', { folder: TWO, file: OTHER, line: 1 }), OTHER, 1);
     assert.equal(await p.locator(FRAME).count(), 1);
     await shot(p, 'osview-other-folder');
+  });
+
+  test('(d) what was typed just before another folder comes is not lost, and Kriya is told of what is not saved', async () => {
+    const p = await desk();
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 1 }), HELLO, 1);
+    if (!REAL) await within(p).locator('#typed').fill('typed');
+    else {
+      await within(p).locator('.view-lines').first().click();
+      await p.keyboard.press('Control+Home');
+      await p.keyboard.type('# typed ');
+    }
+    const r = await k.master('code_open', { folder: TWO, file: OTHER, line: 1 });
+    await shows(p, r, OTHER, 1);
+    if (!REAL) return assert.deepEqual([r.unsaved, /shows them again/.test(r.unsaved_note)], [[HELLO], true]);
+    // VS Code's own auto save is on by default: the file has it, so there is nothing to tell.
+    assert.match(fs.readFileSync(HELLO, 'utf8'), /^# typed /);
+    assert.equal(r.unsaved, undefined);
   });
 
   test('code_run and code_focus open the closed window again, and the answer is that of the VS Code on screen', async () => {

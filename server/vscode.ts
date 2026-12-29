@@ -672,6 +672,31 @@ export function openItem(folder: string, focus = true) {
   return canvas.openTool({ tool: SLUG, title, ...(item ? { item_id: item.id } : {}), state: { folder }, focus, front: focus });
 }
 
+/**
+ * openItem, when VS Code may be on screen with another folder: that page goes, so it first gets the time to write down what
+ * was just typed (the extension's `leave`; at once when nothing is unsaved). → the item, and what to say about it.
+ */
+async function openFolder(folder: string) {
+  const others = [...new Set([...pages.values()].filter((p) => p.sockets > 0 && p.folder && p.folder !== realOr(folder)).map((p) => p.folder))];
+  const unsaved: string[] = [];
+  let unknown = false;
+  await Promise.all(others.map(async (from) => {
+    const c = enqueue(from, { type: 'leave' }, Date.now(), true);
+    const o = await outcome(c, 10_000);
+    cancel(c);
+    if (o.state !== 'done' || o.result?.ok === false) unknown = true;
+    else if (Array.isArray(o.result?.unsaved)) unsaved.push(...(o.result.unsaved as string[]));
+  }));
+  const shown = openItem(folder);
+  return {
+    shown,
+    left: {
+      ...(unsaved.length ? { unsaved, unsaved_note: 'Not saved in the folder VS Code had open before: VS Code kept these edits and shows them again when that folder is opened. Tell the user.' } : {}),
+      ...(unknown ? { unsaved_unknown: 'VS Code did not say whether the folder it had open before had unsaved edits. Tell the user to look there.' } : {}),
+    },
+  };
+}
+
 /** The folder a file opens in: the one VS Code has open when the file is in it, else its repository's top, else its own. */
 function folderFor(file: string): string {
   const open = itemFolder(currentItem());
@@ -715,27 +740,27 @@ export async function codeOpen(a: { folder?: string; file?: string; line?: numbe
     };
   }
   await fetchOrOffer();
-  const shown = openItem(folder);
+  const { shown, left } = await openFolder(folder);
   const fetching = fetchNote();
-  if (!file) return { item_id: shown.item_id, folder, ...(fetching ? { shown: 'The canvas shows the download of VS Code', ...fetching } : await inFront(folder, ' with the folder open')) };
+  if (!file) return { item_id: shown.item_id, folder, ...left, ...(fetching ? { shown: 'The canvas shows the download of VS Code', ...fetching } : await inFront(folder, ' with the folder open')) };
   const c = enqueue(folder, { type: 'open', file, ...(a.line ? { line: a.line } : {}), ...(a.column ? { column: a.column } : {}) });
-  if (fetching) return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: 'queued', ...fetching };
+  if (fetching) return { item_id: shown.item_id, folder, ...left, file, line: a.line ?? null, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
-  return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o, folder) };
+  return { item_id: shown.item_id, folder, ...left, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o, folder) };
 }
 
 export async function codeDiff(a: { folder?: string; file?: string; base?: string }): Promise<Record<string, any>> {
   const plan = diffPlan(a);
   const folder = a.file && itemFolder(currentItem()) && within(allowedFile(a.file) ?? '', itemFolder(currentItem())!) ? itemFolder(currentItem())! : plan.folder;
   await fetchOrOffer();
-  const shown = openItem(folder);
+  const { shown, left } = await openFolder(folder);
   const fetching = fetchNote();
   const files = plan.pairs.map((p) => `${p.status} ${p.path}`);
-  if (!plan.pairs.length) return { item_id: shown.item_id, folder, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)`, ...(fetching ? { installing: fetching.installing } : {}) };
+  if (!plan.pairs.length) return { item_id: shown.item_id, folder, ...left, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)`, ...(fetching ? { installing: fetching.installing } : {}) };
   const c = enqueue(folder, { type: 'diff', title: plan.title, pairs: plan.pairs.map((p) => ({ original: p.original, modified: p.modified })) });
-  if (fetching) return { item_id: shown.item_id, folder, base: plan.base, files, delivery: 'queued', ...fetching };
+  if (fetching) return { item_id: shown.item_id, folder, ...left, base: plan.base, files, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
-  return { item_id: shown.item_id, folder, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o, folder) };
+  return { item_id: shown.item_id, folder, ...left, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o, folder) };
 }
 
 /** What to say once VS Code was brought to the front: whether a page really has it. */
@@ -1117,7 +1142,8 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
       const b = await readJson(req);
       const folder = allowedFolder(b?.folder);
       if (!folder) throw new VsCodeError(`${b?.folder} is not a folder the assistant can see. ${whereTo()}`, 403);
-      return (json(res, 200, { ...openItem(folder), folder }), true);
+      const { shown, left } = await openFolder(folder);
+      return (json(res, 200, { ...shown, folder, ...left }), true);
     }
   } catch (e) {
     if (e instanceof VsCodeError) return (json(res, e.status, { error: e.message }), true);

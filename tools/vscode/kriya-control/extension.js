@@ -8,6 +8,7 @@
 //   {type: 'run', command, args}                         → any VS Code command, or a helper (kriya.reveal,
 //                                                           kriya.breakpoint, kriya.debug, kriya.waitForStop): code_run
 //   {type: 'state'}                                      → what VS Code shows: code_state
+//   {type: 'leave'}                                      → another folder comes next: answered once no edit would be lost
 // A side of a diff is {kind: 'file', path} (the file on disk, editable), {kind: 'git', repo, sha, path} (`git show
 // sha:path`, read only) or {kind: 'empty'} (an added or deleted file's missing side).
 // It also applies the panel's theme (light, dark or the system's) the server passes on with every answer.
@@ -371,10 +372,22 @@ async function state() {
   };
 }
 
+// ---- another folder is another page: this one goes. VS Code writes an edit down about a second after it was typed: to the
+// file (auto save, on by default) or, with that off or for a file without a name, to its backup, which it opens again with
+// the folder. An edit younger than that would be gone. Nothing is saved here that VS Code would not save itself.
+const WRITTEN_MS = 2500;
+let edited = 0; // when something was last typed
+async function leave() {
+  const dirty = () => vscode.workspace.textDocuments.filter((d) => d.isDirty);
+  for (const end = Date.now() + 8000; dirty().length && Date.now() < Math.min(end, edited + WRITTEN_MS); ) await new Promise((r) => setTimeout(r, 50));
+  return { unsaved: dirty().map((d) => (d.uri.scheme === 'file' ? d.uri.fsPath : d.uri.path)).slice(0, 20) };
+}
+
 async function run(cmd) {
   if (cmd.type === 'open') return openAt(cmd.file, cmd.line, cmd.column);
   if (cmd.type === 'run') return runCommand(cmd);
   if (cmd.type === 'state') return { state: await state() };
+  if (cmd.type === 'leave') return leave();
   if (cmd.type === 'diff') {
     const pairs = Array.isArray(cmd.pairs) ? cmd.pairs : [];
     if (!pairs.length) return { shown: 0 };
@@ -403,6 +416,7 @@ const cmdTimeout = (cmd) => (cmd.type === 'run' && /^kriya\.(debug|waitForStop)$
 function activate(context) {
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(SCHEME, provider));
   trackDebug(context);
+  context.subscriptions.push(vscode.workspace.onDidChangeTextDocument((e) => e.contentChanges.length && (edited = Date.now())));
   const api = process.env.KRIYA_VSCODE_API;
   const key = process.env.KRIYA_VSCODE_KEY;
   if (!api || !key) return;

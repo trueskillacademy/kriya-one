@@ -11,7 +11,7 @@ const headers = { 'x-kriya-vscode': process.env.KRIYA_VSCODE_KEY, 'content-type'
 const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>VS Code</title>
-<main class="monaco-workbench"><p id="folder"></p><p id="open"></p></main>
+<main class="monaco-workbench"><p id="folder"></p><p id="open"></p><input id="typed" aria-label="Unsaved"></main>
 <script>
 const folder = new URLSearchParams(location.search).get('folder') ?? '';
 const win = Math.random().toString(36).slice(2);
@@ -25,7 +25,7 @@ const post = (what, body) => fetch(what, { method: 'POST', body: JSON.stringify(
       theme = r.theme;
       for (const c of r.commands) {
         if (c.type === 'open') document.getElementById('open').textContent = c.file + ':' + (c.line ?? 1);
-        await post('./fake-done', { id: c.id, ok: true, ...(c.type === 'state' ? { state: { folders: [folder] } } : {}), ...(c.type === 'run' ? { result: c.command } : {}) });
+        await post('./fake-done', { id: c.id, ok: true, ...(c.type === 'state' ? { state: { folders: [folder] } } : {}), ...(c.type === 'leave' && document.getElementById('typed').value ? { unsaved: [folder + '/hello.py'] } : {}), ...(c.type === 'run' ? { result: c.command } : {}) });
       }
     } catch {
       await new Promise((r) => setTimeout(r, 300));

@@ -70,7 +70,7 @@ export function mount(el, desk, opts = {}) {
       slug = null;
       tools = null;
       void open(s);
-    } else if (what === 'again') tellData(frame, { why: 'again' });
+    } else if (what === 'again') tellData(frame, { why: 'again' }), adopt(null); // VS Code may have got another folder meanwhile
     else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
     else if (what === 'canvas.state') {
       if (e.from === 'agent') adopt(mine(e.itemId));
