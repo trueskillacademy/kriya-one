@@ -926,7 +926,7 @@ export const VERBS: Record<string, Verb> = {
     input: {},
     roles: masterOnly,
     enabled: vscode.available,
-    run: () => vscode.codeFocus(),
+    run: () => vscode.codeFocused(),
   },
   code_run: {
     description:

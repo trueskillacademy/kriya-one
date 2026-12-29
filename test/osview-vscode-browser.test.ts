@@ -74,6 +74,12 @@ describe('VS Code in the OS view', () => {
     await f.locator('.tab.active', { hasText: path.basename(file) }).waitFor();
     await f.locator('.statusbar', { hasText: `Ln ${line}` }).waitFor();
   };
+  const GONE = 300; // its connections end a few milliseconds after a page does
+  const shut = async (p: Page) => {
+    await p.click(`${WIN} [data-win="close"]`);
+    await p.waitForSelector(FRAME, { state: 'detached' });
+    await p.waitForTimeout(GONE);
+  };
   const shot = async (p: Page, name: string) => {
     if (!SHOTS) return;
     if (REAL) await p.waitForTimeout(1200);
@@ -92,6 +98,9 @@ describe('VS Code in the OS view', () => {
     const p = await desk((x) => x.route('**/_upa/hello', (r) => (late ? r.abort() : r.continue())));
     await k.master('app_show', { app: 'tool', tab: 'vscode' });
     await within(p).locator('#kriya-vscode-needs-canvas-origin').waitFor();
+    const says = await within(p).locator('main').innerText();
+    assert.match(says, /opens here by itself/);
+    assert.doesNotMatch(says, /press Reload above/, 'this window has no Reload');
     await shot(p, 'osview-late-port');
     late = false;
     await within(p).locator('.monaco-workbench').waitFor({ timeout: 40_000 });
@@ -101,8 +110,7 @@ describe('VS Code in the OS view', () => {
   test('(c) VS Code is Kriya’s focused item but its window was closed: it opens again', async () => {
     const p = await desk();
     await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
-    await p.click(`${WIN} [data-win="close"]`);
-    await p.waitForSelector(FRAME, { state: 'detached' });
+    await shut(p);
     await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 1 }), HELLO, 1);
   });
 
@@ -112,6 +120,48 @@ describe('VS Code in the OS view', () => {
     await shows(p, await k.master('code_open', { folder: TWO, file: OTHER, line: 1 }), OTHER, 1);
     assert.equal(await p.locator(FRAME).count(), 1);
     await shot(p, 'osview-other-folder');
+  });
+
+  test('code_run and code_focus open the closed window again, and the answer is that of the VS Code on screen', async () => {
+    const p = await desk();
+    await shows(p, await k.master('code_open', { folder: ONE, file: HELLO, line: 2 }), HELLO, 2);
+    await shut(p);
+    const r = await k.master('code_run', { command: 'workbench.action.files.save' });
+    assert.ok(!r.error && !r.delivery, JSON.stringify(r));
+    await p.waitForSelector(FRAME);
+    await shut(p);
+    const f = await k.master('code_focus', {});
+    assert.deepEqual([f.on_screen, f.shown], [true, 'VS Code is in front on the canvas']);
+    await within(p).locator('.monaco-workbench').waitFor();
+  });
+
+  test('what Kriya is told is what is on the screen: code_state, code_focus, code_open, canvas_check, app_show', async () => {
+    const p = await desk();
+    const { item_id } = await k.master('code_open', { folder: ONE, file: HELLO, line: 2 });
+    const ok = await k.master('canvas_check', { item_id });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    assert.match(ok.text, new RegExp(`on screen with ${ONE} open`));
+    assert.match(ok.note, /no screenshot/);
+    assert.equal((await k.master('code_state', {})).running, true, 'the check left no window that takes its commands');
+    // Its window closed.
+    await shut(p);
+    const st = await k.master('code_state', {});
+    assert.equal(st.running, false, JSON.stringify(st));
+    assert.match(st.note, /no open Kriya page has VS Code on screen/);
+    const no = await k.master('canvas_check', { item_id });
+    assert.equal(no.ok, false);
+    assert.match(no.problem, /no open Kriya page has VS Code on screen: code_focus shows it/);
+    // app_show: a tool by its slug or its name; anything else is refused with what there is.
+    for (const tab of ['nothing-like-it', undefined]) assert.match((await k.master('app_show', { app: 'tool', ...(tab ? { tab } : {}) })).error, /no installed tool.*vscode/s);
+    assert.deepEqual(await k.master('app_show', { app: 'tool', tab: 'VS Code' }), { ok: true });
+    await within(p).locator('.monaco-workbench').waitFor();
+    // Nobody has Kriya open.
+    await p.close();
+    await new Promise((r) => setTimeout(r, GONE));
+    for (const f of [await k.master('code_focus', {}), await k.master('code_open', { folder: TWO })]) {
+      assert.equal(f.on_screen, false, JSON.stringify(f));
+      assert.match(f.shown, /not on screen yet/);
+    }
   });
 
   test('Classic opens the file, and another folder, as before', async () => {

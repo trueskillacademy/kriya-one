@@ -1,7 +1,9 @@
 // A stand-in for code-server (KRIYA_CODE_SERVER_DIR), for tests of how Kriya shows VS Code (test/osview-vscode-browser.test.ts):
 // a page that says which folder its address gave it, and asks Kriya for the commands of that folder for as long as it is on
-// screen, as tools/vscode/kriya-control does. It opens nothing: it says what it was told to open.
+// screen, as tools/vscode/kriya-control does. It opens nothing: it says what it was told to open. The page holds a WebSocket,
+// as VS Code's does: that is how Kriya knows it is on a screen.
 'use strict';
+const crypto = require('node:crypto');
 const http = require('node:http');
 
 const api = process.env.KRIYA_VSCODE_API;
@@ -14,6 +16,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>VS Code</title>
 const folder = new URLSearchParams(location.search).get('folder') ?? '';
 const win = Math.random().toString(36).slice(2);
 document.getElementById('folder').textContent = folder || 'no folder open';
+new WebSocket(new URL('./fake-ws', location.href).href.replace(/^http/, 'ws'));
 const post = (what, body) => fetch(what, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
 (async () => {
   for (let theme = '';;) {
@@ -47,4 +50,8 @@ http.createServer(async (req, res) => {
   } catch {
     res.destroy();
   }
+}).on('upgrade', (req, socket) => {
+  const accept = crypto.createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.on('error', () => {}).on('end', () => socket.end()).resume();
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
 }).listen(arg('--socket'));

@@ -11,6 +11,7 @@ import { enqueue, turnEvents, type TurnEnd } from './inbox.ts';
 import * as ws from './linkws.ts';
 import { newId, store, type Approval, type InboxItem, type Worker } from './store.ts';
 import { claimTake } from './takes.ts';
+import { listTools } from './tools.ts';
 import { scanInjection, scanText } from './untrusted.ts';
 import { loadApps, NAME, plain, shown, smallThing, type App } from './universeapps.ts';
 import { createBridge, UniverseError, type Method } from './universebridge.ts';
@@ -577,7 +578,15 @@ export function appShow(a: { app: string; tab?: string }, workerId: string | nul
   if (!bridge.open) return refusal(new UniverseError(409, 'desk_closed', `The ${NAME} is not open.`));
   const x = appOf(a.app) ?? apps.find((y) => plain(y.name) === plain(a.app)) ?? null;
   if (!x || x.status === 'coming') throw new UniverseError(400, 'no_app', `There is no app “${a.app}”. There are: ${apps.filter((y) => y.status !== 'coming' && !y.hidden).map((y) => y.id).join(', ')}; an installed tool's own app is "tool" with the tool's slug as tab.`);
-  bridge.tell({ type: 'show', app: x.id, ...(a.tab ? { tab: a.tab } : {}) });
+  let tab = a.tab;
+  if (x.id === 'tool') {
+    // The page opens nothing for a slug it does not know: said here instead. An app's name will do too.
+    const all = listTools().filter((t) => t.app && !t.error);
+    const t = all.find((y) => y.slug === tab) ?? all.find((y) => tab && plain(y.name) === plain(tab));
+    if (!t) throw new UniverseError(400, 'no_app', `There is no installed tool with an app “${tab ?? ''}”. As tab, one of: ${all.map((y) => y.slug).join(', ') || 'none is installed'}.`);
+    tab = t.slug;
+  }
+  bridge.tell({ type: 'show', app: x.id, ...(tab ? { tab } : {}) });
   return { ok: true };
 }
 

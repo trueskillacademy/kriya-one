@@ -473,7 +473,7 @@ export async function noteFrameBlock(item: CanvasItem, v: CanvasVersion, check =
 }
 
 /** Open a tool's app on the canvas with an initial state (or update an existing tool item). */
-export function openTool(a: { tool: string; title?: string; item_id?: string; state?: Record<string, unknown>; focus?: boolean; lifecycle?: CanvasLifecycle }) {
+export function openTool(a: { tool: string; title?: string; item_id?: string; state?: Record<string, unknown>; focus?: boolean; /** Bring it to the front also when it is the focused item already: its window in the OS view may be closed. */ front?: boolean; lifecycle?: CanvasLifecycle }) {
   if (a.lifecycle !== undefined && !isCanvasLifecycle(a.lifecycle)) {
     throw new CanvasError('lifecycle must be temporary, permanent or undecided');
   }
@@ -531,7 +531,7 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
     if (a.focus !== false) s.canvas.focus = item.id;
     return item;
   });
-  publishCanvas(a.focus !== false && !(before.focus === item.id && before.open) ? item.id : undefined);
+  publishCanvas(a.focus !== false && (a.front || !(before.focus === item.id && before.open)) ? item.id : undefined);
   bus.publish({ type: 'canvas.state', itemId: item.id, state: item.state, from: 'agent' });
   const lc = resolveItemLifecycle(item);
   return { item_id: item.id, version: item.current, url: itemUrl(item), lifecycle: lc.lifecycle, lifecycle_source: lc.lifecycleSource };
