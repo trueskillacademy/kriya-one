@@ -95,6 +95,8 @@ export interface NativeGuardPolicy {
   cwdReadOnly?: boolean;
   /** S2: an engine plan's own sign-in files/folders, taken off the blocked list for that engine only (role 'engine'). */
   allowSecrets?: string[];
+  /** LIVEREV1: nothing outside is reached: Linux a network of its own, macOS no outgoing connection but to `port` here. */
+  offline?: { port: number };
 }
 
 export interface NativeGuardJob {
@@ -141,6 +143,8 @@ export interface NativeGuardPlan {
   scrubEnv?: string[];
   /** NAT-SHELL1: the shell keeps the session's UPA_TOKEN (a "shell" toolset: kriya-tool / kriya need it). */
   passSessionToken?: boolean;
+  /** LIVEREV1: see NativeGuardPolicy. */
+  offline?: { port: number };
 }
 
 export interface NativeGuardCommand {
@@ -758,6 +762,7 @@ export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: num
   // S12: a guarded shell gets its own session (setsid): no controlling terminal to inject keystrokes into (TIOCSTI on
   // kernels < 6.2), even when seccomp is not applied. An engine keeps the pane's terminal (its TUI needs SIGWINCH).
   if ((plan.role ?? 'shell') !== 'engine') args.push('--new-session');
+  if (plan.offline) args.push('--unshare-net');
 
   for (const p of ro) {
     if (p === '/dev' || p.startsWith('/proc') || within(p, plan.home)) continue;
@@ -926,7 +931,7 @@ export function guardedEnv(env: Record<string, string | undefined>, plan: Native
     merged.UV_PYTHON_INSTALL_DIR = kriyaPythonDir(env as NodeJS.ProcessEnv, plan.platform === 'other' ? process.platform : plan.platform);
   }
   // An AppContainer shell can't reach the loopback proxy (its internetClient capability already keeps it off the LAN).
-  const proxy = plan.platform === 'win32' && role === 'shell' ? {} : proxyEnv(proxyUrl);
+  const proxy = plan.offline || (plan.platform === 'win32' && role === 'shell') ? {} : proxyEnv(proxyUrl);
   return { ...merged, ...proxy, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, ...(plan.platform === 'win32' ? { TEMP: plan.tmpDir } : {}) };
 }
 
@@ -1018,6 +1023,7 @@ export function resolveNativeGuardPlan(
   const homeRaw = win ? env.USERPROFILE || env.HOME || os.homedir() : env.HOME || os.homedir();
   const homeDir = win ? pm.normalize(homeRaw.replace(/\//g, '\\')) : path.resolve(homeRaw);
   const mode: NativeGuardMode = policy.mode ?? (env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard');
+  if (policy.offline && (mode !== 'guard' || (platform !== 'linux' && platform !== 'darwin'))) throw new Error('this computer has no guard that keeps a program off the network');
   const ownBlocked = (policy.blocked ?? []).map((p) => expandHome(p, homeDir, platform)).filter(Boolean);
   // S2: an engine may read its own sign-in (e.g. ~/.claude/.credentials.json for Claude Code); nothing else is unblocked.
   const unblock = policy.role === 'engine' ? (policy.allowSecrets ?? []).map((p) => expandHome(p, homeDir, platform)).filter(Boolean) : [];
@@ -1151,6 +1157,7 @@ export function resolveNativeGuardPlan(
     scrubEnv: [...new Set(policy.scrubEnv ?? [])],
     ...(policy.passSessionToken && role === 'shell' ? { passSessionToken: true } : {}),
     ...(policy.cwdReadOnly ? { cwdReadOnly: true } : {}),
+    ...(policy.offline ? { offline: { port: policy.offline.port } } : {}),
     ...(platform === 'win32' && process.platform === 'win32' ? { winIsolation: nativeGuardStatus(false, env).winIsolation } : {}),
   };
 }
@@ -1482,7 +1489,14 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
     }
   }
   // Open network (matching Kriya Host 9 Dec 2026 model), blocking unix sockets under blocked key/session paths.
-  lines.push('(allow network*)');
+  const offline = isPlan ? planOrOpts.offline : undefined;
+  if (offline) {
+    // Kriya comes in over a Unix socket in the program's own folder; the program itself reaches its own port and nothing else.
+    lines.push('(deny network*)');
+    lines.push('(allow network-bind network-inbound (local ip "localhost:*"))');
+    lines.push('(allow network-bind network-inbound (local unix-socket))');
+    lines.push(`(allow network-outbound (remote ip "localhost:${Math.trunc(offline.port)}"))`);
+  } else lines.push('(allow network*)');
   lines.push('(allow system-socket)');
   for (const p of blocked) {
     lines.push(`(deny network-outbound (subpath ${sbplQuote(p)}))`);

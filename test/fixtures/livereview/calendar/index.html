@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Calendar</h1>
+  <nav>
+    <button type="button" id="b-month" data-view="month">Month</button>
+    <button type="button" id="b-list" data-view="list">List</button>
+  </nav>
+</header>
+<main id="month"></main>
+<main id="list" hidden></main>
+<form id="add">
+  <label>What <input name="title" required autocomplete="off"></label>
+  <label>Day <input name="day" type="number" min="1" max="31" value="12" required></label>
+  <button type="submit" id="b-add">Add</button>
+</form>
+<script src="app.js"></script>
+</body>
+</html>

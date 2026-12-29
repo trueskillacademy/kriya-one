@@ -1,0 +1,10 @@
+{
+  "slug": "calendar",
+  "name": "Calendar",
+  "description": "A small calendar.",
+  "summary": "A small calendar.",
+  "app": { "start": "start.mjs" },
+  "window": { "width": 760, "height": 620 },
+  "secrets": ["CALENDAR_KEY"],
+  "workers": false
+}

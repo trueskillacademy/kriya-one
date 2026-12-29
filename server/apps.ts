@@ -32,6 +32,8 @@ interface App {
   scopeUnit?: string;
   /** S10: what its proxied requests carry (toolAppToken). */
   token: string;
+  /** LIVEREV1: a closed one is reached here, its port is one of its own network. */
+  sock?: string;
 }
 
 const apps = new Map<string, App>();
@@ -59,6 +61,11 @@ export function upstreamHeaders(headers: http.IncomingHttpHeaders, token: string
 
 /** The running backend at `port`. */
 const appAt = (port: number) => [...apps.values()].find((a) => a.port === port && !a.exited);
+/** Where a request to it goes: its port, or a closed one's socket. */
+const dial = (port: number) => {
+  const sock = appAt(port)?.sock;
+  return sock ? { socketPath: sock } : { host: '127.0.0.1', port };
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function freePort(): Promise<number> {
@@ -114,7 +121,7 @@ async function waitForPort(port: number, app: App, timeoutMs: number) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until && !app.exited) {
     const ok = await new Promise<boolean>((r) => {
-      const c = net.connect(port, '127.0.0.1', () => (c.end(), r(true)));
+      const c = net.connect(app.sock ? { path: app.sock } : { port, host: '127.0.0.1' }, () => (c.end(), r(true)));
       c.on('error', () => r(false));
     });
     if (ok) return;
@@ -139,6 +146,11 @@ async function waitForPort(port: number, app: App, timeoutMs: number) {
 export interface AppJail {
   rw: string[];
   own?: string[];
+  /**
+   * LIVEREV1 (livereviewbox.ts): a review copy. No network, no setting, secret or address of Kriya's; `run` starts it there and
+   * lets this server in through `sock`. Without a guard that keeps it so, it does not start.
+   */
+  closed?: { run: string; sock: string };
 }
 
 /**
@@ -174,7 +186,8 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   }
   const entry = resolveAppEntry(script);
   const cmdBin = entry.runner === 'node' ? process.execPath : 'bash';
-  const cmdArgs = [entry.script];
+  const closed = jail?.closed;
+  const cmdArgs = closed ? [closed.run, closed.sock, cmdBin, entry.script] : [entry.script];
   const port = await freePort();
   fs.mkdirSync(paths.logs, { recursive: true });
   const log = fs.openSync(appLogFile(key), 'a');
@@ -184,8 +197,9 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   // reaches the backend the same way, in its environment, never a command line.
   // S10: its token last, so nothing above replaces it (scrubbedEnv passes no KRIYA_TOOL_TOKEN of this server's own).
   const token = toolAppToken(key);
-  const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
-  (base as Record<string, string>)[TOOL_TOKEN_ENV] = token;
+  const plainEnv = () => Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'TZ', 'HOME', 'USER'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]!]));
+  const base: Record<string, string> = closed ? { ...plainEnv(), ...env, PORT: String(port), ...hidden } : { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden } as Record<string, string>;
+  base[TOOL_TOKEN_ENV] = token;
   // S4: fail closed natively — a guarded backend whose OS guard is unusable does not start unguarded.
   let nativeGuarded = false;
   if (jail && isNative()) {
@@ -195,6 +209,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
       throw new AppError((e as Error).message, '');
     }
   }
+  if (closed && !nativeGuarded) throw new AppError('this computer has no guard that keeps a review copy to itself', '');
   for (const d of (nativeGuarded && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
   let profilePath: string | undefined;
@@ -202,10 +217,10 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   if (nativeGuarded) {
     const ng = prepareNativeCommand(
       { id: `app-${key}`, cwd: path.dirname(entry.script), runtimeRw: jail!.own ?? [] },
-      [cmdBin, ...cmdArgs],
+      [closed ? process.execPath : cmdBin, ...cmdArgs],
       base,
       // 'app': a shell's filesystem rules, but its env (the backend's own KRIYA_TOOL_TOKEN) is kept.
-      { role: 'app', rw: [...jail!.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
+      { role: 'app', rw: [...jail!.rw, ...(config.sharedDir && !closed ? [config.sharedDir] : [])], ...(closed ? { offline: { port } } : {}) },
     );
     scopeUnit = ng.scopeUnit;
     profilePath = ng.profilePath;
@@ -221,7 +236,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit, token };
+  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit, token, ...(closed ? { sock: closed.sock } : {}) };
   proc.on('exit', (code) => {
     app.exited = true;
     app.code = code;
@@ -260,7 +275,7 @@ export async function checkApp(key: string, start: () => Promise<number>, probe 
     return { ok: false, status: 0, error: (e as Error).message, log: e instanceof AppError ? e.log : appLogTail(key) };
   }
   const r = await new Promise<{ status: number; body: string; error?: string }>((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: probe, headers: upstreamHeaders({ accept: 'text/html,*/*', 'sec-fetch-dest': 'iframe' }, appAt(port)?.token ?? toolAppToken(key)), timeout: 10_000 }, (res) => {
+    const req = http.get({ ...dial(port), path: probe, headers: upstreamHeaders({ accept: 'text/html,*/*', 'sec-fetch-dest': 'iframe' }, appAt(port)?.token ?? toolAppToken(key)), timeout: 10_000 }, (res) => {
       let body = '';
       res.on('data', (d: Buffer) => body.length < 65536 && (body += d.toString()));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
@@ -356,7 +371,7 @@ export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port:
   const nav = isNavigation(req);
   // Its HTML whole (to change it), so not compressed.
   if (opts.html) delete headers['accept-encoding'];
-  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers }, (r) => {
+  const up = http.request({ ...dial(port), method: req.method, path: upstreamPath, headers }, (r) => {
     // A policy set by the route (http.ts: csp.ts) stays, whatever the app sends: both then apply.
     const ours = res.getHeader('content-security-policy');
     const theirs = r.headers['content-security-policy'];
@@ -408,7 +423,7 @@ export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port:
  * app's answer goes back as it is, and on a 101 both sockets are piped into each other until either closes.
  */
 export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, port: number, upstreamPath: string) {
-  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers: upstreamHeaders(req.headers, appAt(port)?.token) });
+  const up = http.request({ ...dial(port), method: req.method, path: upstreamPath, headers: upstreamHeaders(req.headers, appAt(port)?.token) });
   const rawHead = (status: number, msg: string, raw: string[]) => {
     let s = `HTTP/1.1 ${status} ${msg}\r\n`;
     for (let i = 0; i < raw.length; i += 2) s += `${raw[i]}: ${raw[i + 1]}\r\n`;
