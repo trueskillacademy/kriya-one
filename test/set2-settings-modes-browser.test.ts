@@ -409,3 +409,40 @@ test('NAT-UI1 & NAT-UI2: zero stray null/undefined across EVERY Express & Advanc
   await ctx.close();
   await setMode('express');
 });
+
+test('What it reads at the start (MEMCAP1): the count and the estimates, the limit saved by keyboard, light and dark, desktop and phone', { skip, timeout: 60_000 }, async () => {
+  // The first answer of the assistant's conversation, as Claude Code writes it.
+  const master = path.join(AGENT, 'master');
+  assert.equal((await call('/api/one/startup')).measured, null, 'no answer yet: an estimate'); // (and the session has its id)
+  const sessionId = () => JSON.parse(fs.readFileSync(path.join(AGENT, 'state', 'state.json'), 'utf8')).sessions?.master?.sessionId;
+  for (let i = 0; i < 50 && !sessionId(); i++) await new Promise((r) => setTimeout(r, 100));
+  const id = sessionId();
+  const dir = path.join(HOMEDIR, '.claude', 'projects', fs.realpathSync(master).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${JSON.stringify({ type: 'assistant', timestamp: '2026-12-29T10:00:00Z', message: { usage: { input_tokens: 10, cache_creation_input_tokens: 21_000 } } })}\n`);
+  await setMode('advanced');
+  for (const [name, o] of Object.entries({ 'desktop-light': {}, 'desktop-dark': { dark: true }, 'phone-light': { width: 390, height: 844, phone: true }, 'phone-dark': { width: 390, height: 844, phone: true, dark: true } })) {
+    const { p, watch } = await signedIn(o);
+    await go(p, '#settings/assistant/startup');
+    await p.waitForSelector('[data-startup="total"]');
+    assert.match(await p.locator('[data-startup="total"]').innerText(), /^21,010 tokens counted by the model/);
+    assert.match(await p.locator('.startup-card tr[data-key="instructions"]').innerText(), /estimate/);
+    assert.match(await p.locator('.startup-card tr[data-key="engine"]').innerText(), /the rest of the count/);
+    const cells = await p.locator('.startup-card tbody .num').allInnerTexts();
+    assert.equal(cells.reduce((n, c) => n + Number(c.replace(/\D/g, '')), 0), 21_010, 'the lines add up');
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name}: no sideways scroll`);
+    if (name === 'desktop-light') {
+      await p.locator('input[name="index-tokens"]').focus();
+      await p.keyboard.press('Control+A');
+      await p.keyboard.type('8000');
+      await p.keyboard.press('Tab');
+      assert.equal(await p.evaluate(() => (document.activeElement as HTMLButtonElement).textContent), 'Save');
+      await p.keyboard.press('Enter');
+      await p.waitForFunction(() => document.querySelector('.startup-card')!.textContent!.includes('Saved.'));
+    }
+    assert.equal(await p.locator('input[name="index-tokens"]').inputValue(), '8000');
+    await p.locator('.startup-card').screenshot({ path: path.join(SHOTS, `startup-${name}.png`) });
+    assert.deepEqual([...watch.errors, ...watch.failed], [], name);
+  }
+  await setMode('express');
+});

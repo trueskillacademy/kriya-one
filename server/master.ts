@@ -34,9 +34,10 @@ import { listTools, mcpServersFor } from './tools.ts';
 import { earlySay, splitSay } from './voice.ts';
 import { checkMaster, lastDecision, masterHold, note as autoNote, RETRY_MS, startAutoCompact, thresholds, usedPct } from './autocompact.ts';
 import * as modelSwitch from './modelswitch.ts';
-import { onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
+import { listSkills, onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
 import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
 import * as memcap from './memcap.ts';
+import { firstUsage, startupSize } from './startupsize.ts';
 import * as memlog from './memlog.ts';
 import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
@@ -127,6 +128,25 @@ export function agentsMd(): string {
       return '';
     }
   });
+}
+
+/** MEMCAP1: what this conversation started with, per part (Settings → Your assistant → What it reads at the start). */
+export function startupView() {
+  const size = (f: string) => {
+    try {
+      return fs.readFileSync(path.join(paths.master, f), 'utf8').length;
+    } catch {
+      return 0;
+    }
+  };
+  const lists = listsSkills(masterHarness);
+  const skills = lists ? listSkills().filter((s) => s.enabled && s.ok).reduce((n, s) => n + `- kriya:${s.name}: ${s.description}\n`.length, 0) : null;
+  const m = memcap.check();
+  return {
+    // Only Claude Code's transcript has the count; the other engines' lines are all estimates.
+    ...startupSize({ instructions: claudeMd().length, own: size('INSTRUCTIONS.md'), memory: m.chars, skills, measured: masterHarness === 'claude' && masterSession instanceof Session ? firstUsage(masterSession.transcriptFile(paths.master)) : null }),
+    index: { level: m.level, tokens: m.tokens, limit: m.limit, long: m.long.length },
+  };
 }
 
 /** `## Shared folder` when the launchpad mounts its shared folder (UPA_SHARED_DIR); empty otherwise. */
