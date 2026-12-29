@@ -159,7 +159,11 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   the page hears `focus` and `visibilitychange`, and if it still does not ask again it is loaded behind the one on the
   screen and takes its place, scrolled as it was. Never while the person types, has something unsaved, a dialog open,
   something playing or a write on its way.
-- **After a lost connection** every open app is told once (`again: true`).
+- **After a lost connection or a sleep** (the page is on the screen again, awake, or back from the browser's cache; every
+  new stream after the first) both views say `again` to every open app (`web/app/boot.js`, `panels/live.js`). Its canvas
+  token, which runs out after half an hour, is made good first (`tellData` in `web/canvasframe.js`). The bridge then asks
+  for the state and tells the page only when that is not what it shows (`catchUp`), and `UPA.onData` hears `again: true`.
+  It waits while the person types; what they chose without a connection is sent, unless the same was changed later elsewhere.
 - **What it shows**: `canvas_set_state` / `canvas_get_state` with `item_id`, or `tool` with a tool's slug. A window opened
   from the dock has no canvas item; it takes one when Kriya asks (`{upa: 'adopt'}`), without being loaded again.
 - **Every state comes back** to the page that sent it. `web/bridge.js` sends nothing that changes nothing, shows a page its
@@ -169,7 +173,8 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   the desk's own socket (`folder`, `file`; the panel stream carries no paths); an office file is loaded again only when
   nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
-  anything (the page's state neither), and give it two quick states: one that keeps answering them fails. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
+  anything (the page's state neither), and give it two quick states: one that keeps answering them fails. Data that
+  answers late is waited for, 10 seconds at most; an app that never draws it fails. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
 
 ## Add New App: the AI, the voice and the icon
 

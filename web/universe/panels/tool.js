@@ -70,15 +70,17 @@ export function mount(el, desk, opts = {}) {
       slug = null;
       tools = null;
       void open(s);
-    } else if (what === 'again') tellData(frame, { why: 'again' }), adopt(null); // VS Code may have got another folder meanwhile
+    } else if (what === 'again') void tellData(frame, { why: 'again' }), follow(); // it may have got an item, or VS Code another folder, meanwhile
     else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
     else if (what === 'canvas.state') {
       if (e.from === 'agent') adopt(mine(e.itemId));
       if (e.itemId === itemId) frame.contentWindow?.postMessage({ upa: 'state', itemId, state: e.state, from: e.from, picked: e.picked }, '*');
-    } else if (what === 'canvas') {
-      const open = live.state.canvas.items.filter((i) => i.kind === 'tool' && i.tool === slug);
-      adopt(mine(e.opened) ?? (open.some((i) => i.id === itemId) ? null : open.at(-1)?.id));
-    }
+    } else if (what === 'canvas') follow(mine(e.opened));
+  }
+  /** The item this window shows: the one just opened, else the one it has, else the last open one. */
+  function follow(opened) {
+    const open = live.state.canvas.items.filter((i) => i.kind === 'tool' && i.tool === slug);
+    adopt(opened ?? (open.some((i) => i.id === itemId) ? null : open.at(-1)?.id));
   }
   // An app that can't follow changes itself: its page again behind this one, then in its place, scrolled as it was.
   function again(e) {

@@ -1,6 +1,7 @@
 // What Whiteboard and AI Workforce show: Kriya's own state and its stream of changes (GET /api/state, /api/events), as the main
 // window has them. Open only while one of the two is.
 import { api } from '../../app/api.js';
+import { onAwake } from '../../canvasframe.js';
 import { applyApproval } from '../../pendingapprovals.js';
 
 const S = { master: null, chat: [], canvas: { items: [], focus: null }, workers: [], hostWorkers: { workers: [] }, viewer: null, approvals: new Map() };
@@ -14,13 +15,23 @@ async function load() {
   Object.assign(S, { master: s.master ?? null, chat: (s.chat ?? []).slice(-KEEP), canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, viewer: s.viewer ?? null, approvals: new Map((s.approvals ?? []).map((a) => [a.id, a])) });
   changed('all');
 }
-function connect() {
-  let first = true;
-  es = new EventSource('/api/events');
+/** After a break or a sleep: what was missed, for whoever watches ('again'). Tried until Kriya answers. */
+let missing = null; // the stream it is asked for
+function again() {
+  const src = es;
+  if (!src || missing === src) return;
+  missing = src;
+  const done = () => missing === src && (missing = null);
+  void load().then(() => (done(), es === src && changed('again')), () => setTimeout(() => (done(), es === src && again()), 2000));
+}
+function connect(first = true) {
+  const src = (es = new EventSource('/api/events'));
   es.onopen = () => {
-    if (!first) void load().then(() => changed('again'), () => {}); // a break: what was missed
+    if (!first) again();
     first = false;
   };
+  // The browser gave up on it (Kriya was starting, the page was in the browser's cache): a new one.
+  es.onerror = () => src.readyState === EventSource.CLOSED && setTimeout(() => src === es && connect(false), 2000);
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (e.type === 'canvas') S.canvas = { items: e.items, focus: e.focus, review: e.review ?? null };
@@ -38,6 +49,13 @@ function connect() {
     changed(e.type, e);
   };
 }
+
+onAwake(() => {
+  if (!es) return;
+  if (es.readyState === EventSource.OPEN) return again();
+  es.close(); // not waiting for the browser's next try
+  connect(false);
+});
 
 /** f(what, event) at once and after every change; → { state, stop() }. kriya: also after a change of Kriya's own state (master) or chat. */
 export async function watch(f, { kriya = false } = {}) {

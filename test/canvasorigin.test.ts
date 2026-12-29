@@ -79,6 +79,17 @@ describe('tokens', () => {
     assert.deepEqual(co.lookup(chosen)?.scope, { kind: 'canvas', item: 'c1' });
   });
 
+  test('an open page’s token, renewed by the panel after a sleep, is good again; for the same scope and viewer only', () => {
+    const [chosen, t0, scope] = ['B'.repeat(32), Date.now(), { kind: 'canvas', item: 'c1' } as const];
+    co.mint(scope, { role: 'owner' }, t0, chosen);
+    assert.equal(co.mint(scope, { role: 'owner' }, t0 + co.IDLE_MS - 1, chosen), chosen, 'while it is good');
+    assert.ok(co.lookup(chosen, t0 + 2 * co.IDLE_MS - 2), 'its time starts again');
+    assert.equal(co.mint(scope, { role: 'owner' }, t0 + 9 * co.IDLE_MS, chosen), chosen, 'after it ran out');
+    assert.ok(co.lookup(chosen, t0 + 9 * co.IDLE_MS + 1));
+    assert.notEqual(co.mint(scope, { role: 'shared' }, t0 + 9 * co.IDLE_MS + 2, chosen), chosen, 'another viewer');
+    assert.notEqual(co.mint({ kind: 'canvas', item: 'c2' }, { role: 'owner' }, t0 + 9 * co.IDLE_MS + 2, chosen), chosen, 'another item');
+  });
+
   test('enter: the grant and the path asked for; out of scope, unknown or malformed refused; the preflight answered', async () => {
     const t = co.mint({ kind: 'canvas', item: 'c1' }, { role: 'owner' });
     const r1 = res();

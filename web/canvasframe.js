@@ -77,7 +77,7 @@ export const isolated = (url) => typeof url === 'string' && /^\/(canvas\/|tools\
 const tokenized = (url) => /^\/(canvas\/|tools\/[\w-]+\/app)/.test(url);
 
 const tokens = new WeakMap(); // frame element → its token
-const given = new WeakMap(); // frame element → every token its page may know: the one in its address, and later ones
+const given = new WeakMap(); // frame element → every token its page may know, with its address: the first one, and later ones
 
 // A closed frame (web/app/appmic.js: an app that may use the microphone): on the canvas origin's address, but in an origin of
 // its own (no allow-same-origin), so no other app and no canvas page can read it or lead it elsewhere. A page that comes into
@@ -126,7 +126,7 @@ export function loadFrame(el, url) {
   if (!origin) reprobe();
   const t = newToken();
   tokens.set(el, t);
-  given.set(el, new Set([t]));
+  given.set(el, new Map([[t, url]]));
   if (closed.has(el)) closed.set(el, 0);
   panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) })
     .then((r) => r.ok || Promise.reject(Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })))
@@ -158,13 +158,33 @@ export async function rescope(el, url, itemId) {
   const r = await panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   tokens.set(el, t);
-  given.get(el)?.add(t);
+  given.get(el)?.set(t, url);
   greet(el);
   el.contentWindow?.postMessage({ upa: 'adopt', itemId }, '*');
 }
 
-/** An app's data changed (the `app.data` event), or may have (why: 'again', after a lost connection): its page is told. */
-export const tellData = (el, e = {}) => el?.contentWindow?.postMessage({ upa: 'data', page: e.page ?? null, why: e.why ?? 'changed' }, '*');
+/**
+ * An app's data changed (the `app.data` event), or its data and its state may have (why: 'again', after a lost connection
+ * or a sleep): its page is told.
+ */
+export async function tellData(el, e = {}) {
+  if (e.why === 'again') await renew(el);
+  el?.contentWindow?.postMessage({ upa: 'data', page: e.page ?? null, why: e.why ?? 'changed' }, '*');
+}
+/** What the page may load with runs out while the device sleeps (server/canvasorigin.ts IDLE_MS): the same tokens are good again. */
+async function renew(el) {
+  await Promise.all([...(given.get(el) ?? [])].map(([token, url]) =>
+    panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token }), signal: AbortSignal.timeout(5000) }).catch(() => {})));
+}
+
+/** f() when this page is back: on the screen again, awake again, or brought back from the browser's cache. Once for all of them. */
+export function onAwake(f) {
+  let t = null;
+  const back = () => document.visibilityState === 'visible' && (clearTimeout(t), (t = setTimeout(f, 50)));
+  document.addEventListener('visibilitychange', back);
+  document.addEventListener('resume', back);
+  addEventListener('pageshow', (e) => e.persisted && back());
+}
 
 /**
  * A page that can't follow changes asked to be loaded again ({upa:'reload', keep}): `next`, already in the page over or
