@@ -10,8 +10,9 @@ import { knownEngines } from './coach.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
 import * as ai from './osnewappai.ts';
-import { cleanName, cleanWant, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
-import { readPng } from './osnewappicon.ts';
+import { cleanName, cleanWant, iconSay, withWebIcon, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
+import { readPng, resize, writePng, type Picture } from './osnewappicon.ts';
+import { drawIcon, SVG_MAX } from './osnewappsvg.ts';
 import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
 import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
@@ -30,6 +31,8 @@ import { knownRedactor, spawnWorker, stopWorker, workerHooks } from './workers.t
 //   - Native OS app: the same worker makes the web files; they go into a copy of the ready-made program (osshellpack.ts),
 //     which is downloaded the first time (osshellparts.ts).
 //   - A worker's "done" is not the end: Kriya starts the app and looks at its files itself. Only then is the icon ready.
+//   - Its icon is one of the ready-made ones, or the worker draws it (ICON, osnewappsvg.ts). The picture is one PNG here,
+//     and useIcon() brings it everywhere. A drawing that is missing or refused never fails the app.
 //   - Every state is kept, so a restart of Kriya loses nothing.
 
 /**
@@ -62,6 +65,17 @@ interface Rec {
   again?: number;
   /** Which AI builds it, as the person chose it; also for another try and for a later change. None: as for any worker. */
   ai?: ai.Ai;
+  /** The person let Kriya make the icon. glyph and colour are the ready-made one it has if that does not work. */
+  make?: boolean;
+  /** The picture is Kriya's drawing; `iconAt` names it, so that the page asks for it once. */
+  made?: boolean;
+  iconAt?: string;
+  /** The drawing that was looked at last (its hash), used or not. */
+  svg?: string;
+  /** Why it has not the icon it should have. */
+  iconNote?: string | null;
+  /** The worker that draws another icon for the finished app. */
+  drawing?: string | null;
   createdAt: string;
 }
 
@@ -107,6 +121,7 @@ function all(): Rec[] {
     if (r.state === 'checking') void check(r);
     else if (r.state === 'waiting') void begin(r);
     else if (r.state === 'building' && !workerOf(r)) fail(r, 'The worker is gone. Try again.');
+    if (r.drawing && !drawerOf(r)) set(r, { drawing: null, iconNote: 'Kriya ended before the new icon was drawn.' });
   }
   return list!;
 }
@@ -120,6 +135,7 @@ const find = (id: unknown): Rec => {
   return r;
 };
 const workerOf = (r: Rec): Worker | null => (r.workerId && store.state.workers.find((w) => w.id === r.workerId)) || null;
+const drawerOf = (r: Rec): Worker | null => (r.drawing && store.state.workers.find((w) => w.id === r.drawing)) || null;
 const folderOf = (r: Rec) => path.join(r.tool ? paths.userTools : paths.workspaces, r.slug);
 function set(r: Rec, p: Partial<Rec>) {
   Object.assign(r, p);
@@ -137,13 +153,9 @@ const plainError = (e: unknown, otherwise: string) => {
 
 // ---------------------------------------------------------------- begin
 
-function create(b: any): Rec {
-  if (!KINDS.includes(b?.kind)) throw new NewAppError(400, 'bad_request', 'Pick one of the three kinds.');
-  const kind = b.kind as Kind;
-  const name = cleanName(b.name);
-  const want = cleanWant(b.want);
-  const icon = b.icon ?? {};
-  if (!GLYPHS.includes(icon.glyph) || !COLOURS.includes(icon.colour)) throw new NewAppError(400, 'icon', 'Pick an icon.');
+/** A ready-made icon, as the page sends it: its shape, its colour, and the picture of it. */
+function pickedIcon(icon: any): { glyph: string; colour: string; png: Buffer } {
+  if (!GLYPHS.includes(icon?.glyph) || !COLOURS.includes(icon?.colour)) throw new NewAppError(400, 'icon', 'Pick an icon.');
   const m = typeof icon.png === 'string' ? icon.png.match(/^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/) : null;
   if (!m) throw new NewAppError(400, 'icon', 'The icon is not a picture Kriya can use.');
   const png = Buffer.from(m[1]!, 'base64');
@@ -152,6 +164,15 @@ function create(b: any): Rec {
   } catch (e) {
     throw new NewAppError(400, 'icon', (e as Error).message);
   }
+  return { glyph: icon.glyph, colour: icon.colour, png };
+}
+
+function create(b: any): Rec {
+  if (!KINDS.includes(b?.kind)) throw new NewAppError(400, 'bad_request', 'Pick one of the three kinds.');
+  const kind = b.kind as Kind;
+  const name = cleanName(b.name);
+  const want = cleanWant(b.want);
+  const icon = pickedIcon(b.icon);
   if (kind === 'native') {
     const p = deps.parts().list()[0]!;
     if (p.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(deps.parts().platform)} apps is not available yet.`);
@@ -163,14 +184,120 @@ function create(b: any): Rec {
   const taken = (s: string) => l.some((x) => x.slug === s) || !!publish.getApp(s) || !!getTool(s) || fs.existsSync(path.join(paths.workspaces, s)) || fs.existsSync(path.join(paths.userTools, s));
   const r: Rec = {
     id: `na${crypto.randomBytes(5).toString('hex')}`, kind, name, want, slug: slugOf(name, taken), glyph: icon.glyph, colour: icon.colour, state: 'waiting', why: null, workerId: null, itemId: null,
-    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}),
+    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}), ...(b.icon.make === true ? { make: true } : {}),
   };
-  fs.mkdirSync(path.dirname(iconFile(r)), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(iconFile(r), png, { mode: 0o600 });
+  keepPicture(r, icon.png);
   l.push(r);
   save();
   if (chosen) ai.remember(chosen, ai.engines());
   return r;
+}
+
+function keepPicture(r: Rec, png: Buffer) {
+  fs.mkdirSync(path.dirname(iconFile(r)), { recursive: true, mode: 0o700 });
+  const tmp = `${iconFile(r)}.new`;
+  fs.writeFileSync(tmp, png, { mode: 0o600 });
+  fs.renameSync(tmp, iconFile(r));
+  r.iconAt = crypto.randomBytes(5).toString('hex');
+}
+
+// ---------------------------------------------------------------- the icon a worker draws
+
+const ICON_FILE = 'icon.svg';
+/** What a drawing must be, for the builder and for whoever draws another one. osnewappsvg.ts holds it to that. */
+const ICON = `The app's icon: draw it as ${ICON_FILE} at the top of the app's folder. Kriya checks the drawing, puts it on its own tile (rounded corners, light, shadow) and makes every size from it.
+- <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">, ${SVG_MAX / 1024} KB at most.
+- First <rect width="64" height="64" fill="…"/> with the tile's colour: one strong colour, or a gradient from a lighter one at the top left to a darker one. No rounded corners, frame or shadow of your own.
+- On it one clear symbol for what the app does, solid and friendly, between 11 and 53 both ways, with a strong contrast to the tile. It must still be clear at 16 pixels: two to five large shapes, no thin lines (4 or more wide), no small details.
+- No letters or words. Not a brand's logo, and not a copy of another app's icon.
+- Only these: g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop; the fill, stroke, opacity and transform attributes; colours as #rrggbb. No style, class, filter, mask, clipPath, use, image, text, links or scripts: one of them and Kriya can't use the drawing.`;
+
+const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+const drawn = (r: Rec): string | null => publish.readTextInside(folderOf(r), ICON_FILE, SVG_MAX);
+/** The worker's drawing as a picture, or an error that says why it can't be used. */
+function pictureOf(r: Rec): Picture {
+  let svg: string | null;
+  try {
+    svg = drawn(r);
+  } catch {
+    throw new NewAppError(422, 'icon', `The drawing can’t be used: it is too large, or not a plain file.`);
+  }
+  if (svg === null) throw new NewAppError(422, 'icon', 'No icon was drawn.');
+  if (r.made && r.svg === hash(svg)) throw new NewAppError(422, 'icon', 'No new icon was drawn.');
+  r.svg = hash(svg);
+  return drawIcon(svg, TILE);
+}
+const TILE = ['#8E9AB3', '#2B3243'] as const;
+
+/** While the app is looked at after its build: the drawing takes the place of the ready-made icon, or Kriya says why not. */
+function firstIcon(r: Rec) {
+  if (!r.make) return;
+  try {
+    if (r.made && r.svg === hash(drawn(r) ?? '')) return; // built once more, the icon is the same
+    keepPicture(r, writePng(pictureOf(r)));
+    set(r, { made: true, iconNote: null });
+  } catch (e) {
+    if (r.made) return; // the one from before stays
+    set(r, { iconNote: `${plainError(e, 'The drawing can’t be used.')} It has a ready-made icon.` });
+  }
+}
+
+const newDrawing = (r: Rec) => {
+  try {
+    const s = drawn(r);
+    return s !== null && hash(s) !== r.svg;
+  } catch {
+    return false;
+  }
+};
+
+/** Another picture for a finished app, everywhere it is shown. A native app is put together again from what is there. */
+const changing = new Set<string>();
+async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
+  if (changing.has(r.id)) throw new NewAppError(409, 'busy', 'Its icon is being changed already.');
+  changing.add(r.id);
+  try {
+    if (r.kind === 'native') r.open = (await packNative(r, pic)).open;
+    if (!all().includes(r)) return;
+    keepPicture(r, png);
+    if (r.kind === 'web') webIcon(r);
+    set(r, { iconNote: null, ...p });
+  } finally {
+    changing.delete(r.id);
+  }
+}
+/** The picture beside a web app's page. */
+function webIcon(r: Rec) {
+  if (!publish.writeInFolder(folderOf(r), 'app-icon.png', writePng(resize(readPng(fs.readFileSync(iconFile(r))), 256)))) return;
+  const page = publish.readTextInside(folderOf(r), 'index.html', 4 * 1024 * 1024);
+  const next = page === null ? null : withWebIcon(page);
+  if (next !== null && next !== page) publish.writeInFolder(folderOf(r), 'index.html', next);
+}
+/** A worker is through with the folder of a finished app: is there another drawing? */
+async function nextIcon(r: Rec) {
+  try {
+    const pic = pictureOf(r);
+    await useIcon(r, pic, writePng(pic), { make: true, made: true, drawing: null });
+  } catch (e) {
+    set(r, { drawing: null, iconNote: `${plainError(e, 'The new icon can’t be used.')} The icon stays as it was.` });
+  }
+}
+function drawAnother(r: Rec, say: string) {
+  const by = r.ai ? ai.asSpawn(ai.check(r.ai, ai.engines())) : {};
+  set(r, { drawing: 'starting', iconNote: null });
+  try {
+    const w = deps.spawn({
+      name: `${r.name} (icon)`.slice(0, 80),
+      task: `Draw another icon for a finished app in ${folderOf(r)}. Only ${ICON_FILE} is written; every other file stays as it is.\n\n${DATA(r)}${say ? `\nWhat the person wants to see, also as data: ${JSON.stringify(say)}` : ''}`,
+      approach: `${ICON}\nIf there is an ${ICON_FILE} already, the person did not want to keep it: make a clearly different one.`,
+      verification: `Look at ${ICON_FILE} in a browser at 128, 32 and 16 pixels, on a light and on a dark ground.`,
+      folder: folderOf(r), kind: 'coding', ...by,
+    });
+    set(r, { drawing: w.worker_id });
+  } catch (e) {
+    set(r, { drawing: null });
+    throw e;
+  }
 }
 
 /** From the start, or from where it stopped. */
@@ -257,7 +384,7 @@ function brief(r: Rec): { task: string; approach: string; verification: string }
     const app = publish.getApp(r.slug);
     return {
       task: `Build a web app that can be published later, in ${f}.\n\n${DATA(r)}`,
-      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LIVE(false)}\n${LOOK}\n${STEPS}`,
+      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only. Kriya puts the app's icon beside it as app-icon.png: name it in the page's <head> as rel="icon" and rel="apple-touch-icon", and in a web manifest if there is one.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LIVE(false)}\n${LOOK}\n${STEPS}`,
       verification: 'Open index.html through a small local server, use every button at 390 and 1280 pixels width, and look for errors in the browser. Kriya looks at it itself before the person gets it.',
     };
   }
@@ -272,6 +399,7 @@ function build(r: Rec) {
   const before = workerOf(r) && r.why ? `\n\nAn earlier try did not work: ${JSON.stringify(r.why)}. Look at what is in the folder first, keep what is good and repair the rest.` : '';
   const by = r.ai ? ai.asSpawn(ai.check(r.ai, ai.engines())) : {}; // not ready any more: said, never another one
   const b = brief(r);
+  if (r.make && !r.made) b.approach += `\n${ICON}`;
   const folder = folderOf(r);
   fs.mkdirSync(folder, { recursive: true });
   const w = deps.spawn({ name: `${r.name} (new app)`.slice(0, 80), task: b.task + before, approach: b.approach, verification: b.verification, folder, kind: 'coding', ...by });
@@ -290,10 +418,26 @@ workerHooks.folderAi = (folder) => {
   }
 };
 
+workerHooks.folderNote = (folder) => {
+  const r = all().find((x) => x.state === 'ready' && !x.drawing && folder === folderOf(x));
+  return r ? `About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}` : null;
+};
+
 /** The worker's report comes here, not to the main Kriya: nothing is left for it to do. */
 workerHooks.end.push((w, how, detail) => {
+  const icon = all().find((x) => x.drawing === w.id);
+  if (icon) {
+    if (how === 'finished' && w.result?.status === 'done') void nextIcon(icon);
+    else set(icon, { drawing: null, iconNote: 'The new icon could not be drawn. The icon stays as it was.' });
+    return true;
+  }
   const r = all().find((x) => x.workerId === w.id && x.state === 'building');
-  if (!r) return false;
+  if (!r) {
+    // Someone else's worker changed a finished app. If it drew an icon, that was asked for.
+    const app = all().find((x) => x.state === 'ready' && !x.drawing && w.folder === folderOf(x));
+    if (app && how === 'finished' && w.result?.status === 'done' && newDrawing(app)) void nextIcon(app);
+    return false;
+  }
   if (how === 'stalled') fail(r, `The worker stopped: ${detail}`);
   else if (w.result?.status === 'done') void check(r);
   else {
@@ -329,11 +473,29 @@ async function sentBack(r: Rec, url: string, still: () => boolean): Promise<bool
   return true;
 }
 
+/** The program, from the web files, the list and the icon. */
+async function packNative(r: Rec, icon: Picture) {
+  const f = folderOf(r);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(path.join(f, 'native.json'), 'utf8'));
+  } catch {
+    throw new NewAppError(422, 'check', 'The app’s list of what it uses (native.json) is missing or can’t be read.');
+  }
+  const app = readAppFile(raw, { name: r.name, slug: r.slug });
+  if (fs.lstatSync(path.join(f, 'web'), { throwIfNoEntry: false })?.isDirectory() !== true) throw new NewAppError(422, 'check', 'The app has no web files.');
+  const files = readWebFiles(path.join(f, 'web'));
+  const p = deps.parts();
+  if (!p.have()) throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
+  return deps.pack({ system: p.system, shell: await p.file(), app, files, icon });
+}
+
 /** Kriya's own look at what was built. */
 async function check(r: Rec) {
   set(r, { state: 'checking', why: null });
   const still = () => all().includes(r) && r.state === 'checking';
   try {
+    firstIcon(r);
     if (r.tool) {
       giveWindow(r);
       await guardTools('new app');
@@ -344,6 +506,7 @@ async function check(r: Rec) {
       if (await sentBack(r, `/tools/${r.slug}/app/`, still)) return;
     } else if (r.kind === 'web') {
       if (!fs.existsSync(path.join(folderOf(r), 'index.html'))) throw new NewAppError(422, 'check', 'The app has no first page (index.html).');
+      webIcon(r);
       const shown = (await canvas.showPageChecked({ title: r.name, folder: folderOf(r), focus: false, lifecycle: 'permanent', quiet: true })) as { item_id: string; app?: { ok: boolean; error?: string } };
       if (shown.app && !shown.app.ok) {
         canvas.closeItem(shown.item_id);
@@ -352,23 +515,11 @@ async function check(r: Rec) {
       if (await sentBack(r, canvas.itemUrl(canvas.getItem(shown.item_id)), still)) return void canvas.closeItem(shown.item_id);
       r.itemId = shown.item_id;
     } else {
-      const f = folderOf(r);
-      let raw: unknown;
-      try {
-        raw = JSON.parse(fs.readFileSync(path.join(f, 'native.json'), 'utf8'));
-      } catch {
-        throw new NewAppError(422, 'check', 'The app’s list of what it uses (native.json) is missing or can’t be read.');
-      }
-      const app = readAppFile(raw, { name: r.name, slug: r.slug });
-      if (fs.lstatSync(path.join(f, 'web'), { throwIfNoEntry: false })?.isDirectory() !== true) throw new NewAppError(422, 'check', 'The app has no web files.');
-      const files = readWebFiles(path.join(f, 'web'));
-      const p = deps.parts();
-      const made = await deps.pack({ system: p.system, shell: await p.file(), app, files, icon: readPng(fs.readFileSync(iconFile(r))) });
-      r.open = made.open;
+      r.open = (await packNative(r, readPng(fs.readFileSync(iconFile(r))))).open;
     }
     if (!still()) return;
     set(r, { state: 'ready' });
-    store.postChat('event', `${r.name} is ready. Its icon is on the desktop.`, { kind: 'newapp', app: r.id });
+    store.postChat('event', `${r.name} is ready. Its icon is on the desktop.${r.iconNote ? ` ${r.iconNote}` : ''}`, { kind: 'newapp', app: r.id });
   } catch (e) {
     if (still()) fail(r, plainError(e, `Kriya could not finish it: ${(e as Error).message}`));
   }
@@ -391,6 +542,7 @@ export function fill(state: State, notes: string[], download: number): number {
 function view(r: Rec) {
   const w = workerOf(r);
   if (r.state === 'building' && w?.status === 'stopped') set(r, { state: 'stopped', why: 'You stopped it.' });
+  if (r.drawing && drawerOf(r)?.status === 'stopped') set(r, { drawing: null, iconNote: 'You stopped it. The icon stays as it was.' });
   const base = r.kind === 'native' ? deps.parts().list()[0]! : null;
   const notes = r.state === 'building' && w ? w.progress.map((p) => p.text) : [];
   const last = notes.at(-1)?.replace(/^\s*[1-4]\s*\/\s*4\s*[:.,-]?\s*/, '');
@@ -402,6 +554,8 @@ function view(r: Rec) {
   return {
     id: r.id, kind: r.kind, name: r.name, ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
     fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null,
+    // made: ask for its picture (icon/get), `at` names it. waits: none yet, the page shows a neutral one.
+    icon: { made: r.made ? r.iconAt! : null, waits: !!r.make && !r.made && r.state !== 'ready', drawing: r.drawing ? { worker: r.drawing } : null, note: r.iconNote ?? null },
     tool: r.tool ? r.slug : null,
     // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
     open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
@@ -427,6 +581,25 @@ const CALLS: Record<string, (b: any) => unknown> = {
     void begin(r);
     return { app: view(r) };
   },
+  /** The picture of an icon Kriya made, for the page. */
+  'icon/get': (b) => {
+    const r = find(b?.id);
+    if (!r.made) throw new NewAppError(404, 'not_found', 'It has a ready-made icon.');
+    return { at: r.iconAt, png: `data:image/png;base64,${writePng(resize(readPng(fs.readFileSync(iconFile(r))), 192)).toString('base64')}` };
+  },
+  /** A finished app gets a ready-made icon. */
+  'icon/pick': async (b) => {
+    const r = finished(b?.id);
+    const icon = pickedIcon(b.icon);
+    await useIcon(r, readPng(icon.png), icon.png, { glyph: icon.glyph, colour: icon.colour, make: false, made: false });
+    return { app: view(r) };
+  },
+  /** … or a new one of its own. */
+  'icon/make': (b) => {
+    const r = finished(b?.id);
+    drawAnother(r, iconSay(b.say));
+    return { app: view(r) };
+  },
   /** The answer to "this needs more": without that part, or not at all. */
   answer: (b) => {
     const r = find(b?.id);
@@ -449,7 +622,7 @@ const CALLS: Record<string, (b: any) => unknown> = {
   /** Takes the icon away. A finished app itself stays where it is. */
   remove: async (b) => {
     const r = find(b?.id);
-    const w = r.state === 'building' ? workerOf(r) : null;
+    const w = r.state === 'building' ? workerOf(r) : drawerOf(r);
     if (r.state === 'asking') closeWizard(r);
     fs.rmSync(iconFile(r), { force: true });
     list = all().filter((x) => x !== r);
@@ -477,6 +650,12 @@ const CALLS: Record<string, (b: any) => unknown> = {
     return { parts: deps.parts().list() };
   },
 };
+function finished(id: unknown): Rec {
+  const r = find(id);
+  if (r.state !== 'ready') throw new NewAppError(409, 'not_ready', 'Its icon can be changed when the app is ready.');
+  if (r.drawing || changing.has(r.id)) throw new NewAppError(409, 'busy', 'Its icon is being changed already.');
+  return r;
+}
 function closeWizard(r: Rec) {
   try {
     if (r.itemId) canvas.closeItem(r.itemId);
@@ -498,7 +677,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const call = req.method === 'POST' && Object.hasOwn(CALLS, name) ? CALLS[name]! : null;
     if (!call) throw new NewAppError(404, 'not_found', 'not found');
     // Only the icon's picture is large.
-    json(res, 200, await call(await readJson(req, name === 'create' ? 4 * 1024 * 1024 : 16 * 1024)));
+    json(res, 200, await call(await readJson(req, name === 'create' || name === 'icon/pick' ? 4 * 1024 * 1024 : 16 * 1024)));
   } catch (e) {
     const c = e as NewAppError & { status?: number };
     const status = typeof c.status === 'number' ? c.status : 500;

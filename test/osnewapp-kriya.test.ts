@@ -66,6 +66,25 @@ test('a Kriya desktop app, made by a real Kriya One with a stand-in engine', { s
     await f.getByRole('button', { name: 'Add' }).click();
     await f.locator('li', { hasText: 'Blue mug' }).waitFor();
     if (process.env.NEWAPP_SHOTS) await p.screenshot({ path: path.join(process.env.NEWAPP_SHOTS, 'real-kriya-app.png') });
+
+    // Another icon, made by Kriya: from the icon's own menu; then on the desktop, in the open window and in the dock.
+    await p.evaluate(() => (window as any).desk?.showDesktop?.(true));
+    await p.keyboard.press('Escape');
+    const min = win.getByRole('button', { name: 'Minimise Packing list' });
+    if (await min.isVisible()) await min.click();
+    await icon.click({ button: 'right' });
+    await p.getByRole('menuitem', { name: 'Change icon' }).click();
+    await p.getByRole('button', { name: 'Let Kriya make one' }).click();
+    await p.getByRole('button', { name: 'Make it', exact: true }).click();
+    await p.waitForFunction(() => document.querySelector('.d-ico[title="Packing list"] img')?.getAttribute('src')?.startsWith('data:image/png'), null, { timeout: 40_000 });
+    const made = await icon.locator('img').getAttribute('src');
+    assert.equal(await p.locator('.win header img.app-ic').evaluateAll((l, src) => l.some((i) => i.getAttribute('src') === src), made), true, 'in its window');
+    await icon.click();
+    await win.waitFor();
+    assert.equal(await win.locator('header img').first().getAttribute('src'), made);
+    assert.equal(await p.locator('#dock button[data-id="tool:packing-list"] img').getAttribute('src'), made, 'in the dock');
+    assert.equal(await f.locator('li', { hasText: 'Blue mug' }).count(), 1, 'the app was not built again');
+    if (process.env.NEWAPP_SHOTS) await p.screenshot({ path: path.join(process.env.NEWAPP_SHOTS, 'made-icon-os.png') });
     assert.deepEqual(k.errors, []);
   } finally {
     await k.close();

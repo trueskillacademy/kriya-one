@@ -238,7 +238,7 @@ export function makeDesktop(desk, el, page) {
     }
     if (ic) {
       const a = list().find((k) => k.id === ic.dataset.id);
-      return desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      return desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...(a.kind === 'newapp' && a.state === 'ready' ? [{ label: 'Change icon', icon: 'image', run: async () => (await newApps()).changeIcon(desk, a.id) }] : []), ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
     }
     desk.menu(x, y, deskItems());
   }

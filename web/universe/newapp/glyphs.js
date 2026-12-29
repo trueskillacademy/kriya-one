@@ -26,6 +26,9 @@ export const GLYPHS = {
 /** The icon as an address for an <img>. */
 export const appIcon = (glyph, colour) => tile(COLOURS[colour] ?? COLOURS.sea, `<g filter="url(#s)">${GLYPHS[glyph] ?? GLYPHS.box}</g>`);
 
+/** Until Kriya has drawn the app's own icon. */
+export const waitingIcon = tile(['#B4BED3', '#66728E'], '<rect x="14" y="14" width="36" height="36" rx="10" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-dasharray="6.500 5" stroke-linecap="round"/><path d="M32 20.500c1.200 7.200 4.300 10.300 11.500 11.500-7.200 1.200-10.300 4.300-11.500 11.500-1.200-7.200-4.300-10.300-11.500-11.500 7.200-1.200 10.300-4.300 11.500-11.500z" fill="url(#p)"/>');
+
 /** The same as a PNG, for a program of its own. */
 export async function appIconPng(glyph, colour, size = 512) {
   const img = new Image();

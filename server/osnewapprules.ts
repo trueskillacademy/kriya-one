@@ -42,6 +42,21 @@ export function cleanWant(v: unknown): string {
   return s;
 }
 
+/** What a new icon should show, in the person's words. Empty: Kriya decides. */
+export function iconSay(v: unknown): string {
+  const s = typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').replace(HIDDEN, '').trim() : '';
+  if (s.length > 300) throw bad('That is too long: 300 characters at most.', 'say');
+  return s;
+}
+
+/** A web app's page with Kriya's picture as its icon, in place of any other. A page without a <head> stays as it is. */
+export function withWebIcon(html: string): string {
+  const ours = '<link rel="icon" type="image/png" href="app-icon.png"><link rel="apple-touch-icon" href="app-icon.png">';
+  if (html.includes(ours) || !/<head(\s[^>]*)?>/i.test(html)) return html;
+  const icon = /[ \t]*<link\b[^>]*\brel\s*=\s*["']?(?:shortcut\s+)?(?:icon|apple-touch-icon(?:-precomposed)?|mask-icon)["'\s/>][^>]*>?[ \t]*\n?/gi;
+  return html.replace(icon, '').replace(/<head(\s[^>]*)?>/i, (h) => `${h}\n${ours}`);
+}
+
 /** Lower-case letters, digits and dashes, from any name; one with none of them (another script, an emoji) gets a short code. */
 export function slugOf(name: string, taken: (slug: string) => boolean = () => false): string {
   const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^[-0-9]+|-+$/g, '').slice(0, 32).replace(/-+$/, '');

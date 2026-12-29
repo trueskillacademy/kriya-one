@@ -10,6 +10,12 @@ if (process.argv[1]?.endsWith(path.join('server', 'main.ts'))) {
   // Its first try forgets that an app has to be live both ways: Kriya sends it back, and the second has it.
   const work = `if (tools.includes('finish')) {
       const dir = process.cwd(), slug = path.basename(dir), again = fs.existsSync('index.html');
+      // The app is finished: this worker is asked for another icon.
+      if (again && fs.readFileSync('app.js', 'utf8').includes('UPA.onData')) {
+        fs.writeFileSync('icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9D6C"/><stop offset="1" stop-color="#C2371B"/></linearGradient></defs><rect width="64" height="64" fill="url(#t)"/><path d="M13 27h38l-4 23H17z" fill="#ffffff"/><path d="M22 27a10 11 0 0 1 20 0" fill="none" stroke="#ffffff" stroke-width="5"/><path d="M24 38l6 6 11-11" fill="none" stroke="#C2371B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+        await call('finish', { status: 'done', summary: 'A basket with a tick.', verification: 'Looked at it.' });
+        return 'Done.';
+      }
       await call('progress', { text: '1/4 One list is enough' });
       fs.writeFileSync('manifest.json', JSON.stringify({ slug, name: 'Packing list', description: 'What goes in the box.', summary: 'What goes in the box.', app: { start: 'start.mjs' }, secrets: [], workers: false }));
       fs.writeFileSync('index.html', '<!doctype html><meta charset="utf-8"><title>Packing list</title><h1>Packing list</h1><form><input aria-label="Item"><button>Add</button></form><ul></ul><script src="app.js"></script>');

@@ -3,6 +3,7 @@
 //                    workforce, browser, music, settings, hum, homeaudio, studio3d, lesson, narration, temps, instagram,
 //                    mail, code, phone, download;
 //                    'new:<shape>:<colour>' (NEW_GLYPH, NEW_COL: what a person can pick for a new app);
+//                    'making': the app's own icon is still being drawn; a PNG as data: (the icon Kriya drew) is itself;
 //                    'app:<letter>:<colour>'; any other name: the plain tile with its first letter.
 //   toolIcon(slug, name)   the name for an installed tool
 //   glyph(name)      a small line icon, as markup (web/icons.js, and a few of the desktop's own)
@@ -46,6 +47,8 @@ const ART = {
   phone: tile(['#9BE870', '#12795A'], `<g filter="url(#s)"><rect x="19" y="8" width="26" height="48" rx="6" fill="#10283A"/></g><rect x="21.500" y="13" width="21" height="36.500" rx="2" fill="url(#p)"/><path d="M29.500 10.500h5M28.500 52.800h7" stroke="#6E8A9C" stroke-width="1.600" stroke-linecap="round"/><g><rect x="24.500" y="17" width="6.500" height="6.500" rx="1.800" fill="#1B5FDC"/><rect x="33" y="17" width="6.500" height="6.500" rx="1.800" fill="#F5A524"/><rect x="24.500" y="25.500" width="6.500" height="6.500" rx="1.800" fill="#E2397C"/><rect x="33" y="25.500" width="6.500" height="6.500" rx="1.800" fill="#16784F"/></g><path d="M25.500 44.500h13" stroke="#8FA3CF" stroke-width="2.400" stroke-linecap="round"/>`),
   download: tile(['#5FE0C8', '#0B5C8A'], `<g filter="url(#s)"><path d="M13 37v9a5 5 0 0 0 5 5h28a5 5 0 0 0 5-5v-9" fill="none" stroke="url(#p)" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round"/></g><g filter="url(#s)"><path d="M28 13.500a2.500 2.500 0 0 1 2.500-2.500h3a2.500 2.500 0 0 1 2.500 2.500V26h5.500a2 2 0 0 1 1.500 3.300l-9.500 10.500a2 2 0 0 1-3 0L21 29.300a2 2 0 0 1 1.500-3.300H28z" fill="url(#a)"/></g>`),
 };
+// Kriya is still drawing the app's own icon: neutral, as in newapp/glyphs.js.
+ART.making = tile(['#B4BED3', '#66728E'], '<rect x="14" y="14" width="36" height="36" rx="10" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-dasharray="6.500 5" stroke-linecap="round"/><path d="M32 20.500c1.200 7.200 4.300 10.300 11.500 11.500-7.200 1.200-10.300 4.300-11.500 11.500-1.200-7.200-4.300-10.300-11.500-11.500 7.200-1.200 10.300-4.300 11.500-11.500z" fill="url(#p)"/>');
 // Icons a person can pick for a new app: six shapes, six colours.
 export const NEW_COL = { sea: ['#6CCBFF', '#1B5FDC'], leaf: ['#8BE58B', '#157A4A'], sun: ['#FFE27A', '#EE8E05'], rose: ['#FF9DB8', '#B8174F'], plum: ['#C6A3FF', '#4E20B8'], slate: ['#8E9AB3', '#2B3243'] };
 export const NEW_GLYPH = {
@@ -68,6 +71,7 @@ const made = new Map(); // name → address, of those drawn on demand
 /** An app picture's address (data:), by its name. */
 export function iconSrc(name) {
   const n = String(name ?? '');
+  if (n.startsWith('data:') && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(n)) return n;
   const own = Object.hasOwn(ALSO, n) ? ALSO[n] : n;
   if (Object.hasOwn(ART, own)) return ART[own];
   if (!made.has(n)) {

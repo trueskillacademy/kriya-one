@@ -70,6 +70,13 @@
 .na-pick i { display: block; width: 26px; height: 26px; border-radius: 50%; }
 .na .na-pick .col { border-radius: 50%; }
 .na-pick [aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ts-focus); }
+.na .na-make { gap: 8px; margin-top: 2px; }
+.na-make svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.na .na-make[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ts-focus); }
+.na-form .na-make-note { margin: 7px 0 0; font-size: 13px; }
+.na-form .na-note { margin-bottom: 14px; padding-left: 10px; border-left: 3px solid var(--ts-amber-600, #C27803); overflow-wrap: anywhere; }
+.na-form [data-say] { margin-top: 14px; }
+.na-form [data-say] small { font-size: 13px; font-weight: 400; }
 .na-look { display: grid; place-content: center; justify-items: center; gap: 10px; min-width: 0; padding: 14px; border-radius: 18px; background: linear-gradient(160deg, #6FA6F5, #FFDCC2); color: #0B1433; font-weight: 600; text-align: center; }
 .na-look img { width: 108px; border-radius: 25%; filter: drop-shadow(0 10px 18px rgb(8 12 40 / .4)); }
 .na-look span { max-width: 100%; overflow-wrap: anywhere; }

@@ -582,12 +582,23 @@ export function readJsonInside(folder: string, name: string): any {
   }
 }
 
+/** A text file of the agent's folder, read as readInside does. null: it isn't there. Too large, a link, not a file: refused. */
+export function readTextInside(folder: string, name: string, max: number): string | null {
+  const f = path.join(folder, name);
+  const st = fs.lstatSync(f, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (!st.isFile() || st.size > max) throw new PublishError(`Refused: "${name}" is ${st.isFile() ? 'too large' : 'not a regular file'}.`, 403);
+  const b = readInside(f, realOr(folder));
+  if (b.length > max) throw new PublishError(`Refused: "${name}" is too large.`, 403);
+  return b.toString('utf8');
+}
+
 /**
  * dev.6 review (P4): write <folder>/<name> as the server through a fresh temp file of a random name (O_EXCL, no
  * link followed, checked to be in that very folder), then rename. Before: `<name>.<pid>.tmp`, a name the agent could
  * plant a link at, and writeFileSync followed it onto any file of the server's.
  */
-export function writeInFolder(folder: string, name: string, text: string): boolean {
+export function writeInFolder(folder: string, name: string, text: string | Buffer): boolean {
   const real = realOr(folder);
   if (!isAllowedFolder(real)) return false;
   const tmp = path.join(real, `.${name}.${crypto.randomBytes(8).toString('hex')}.tmp`);
@@ -596,7 +607,7 @@ export function writeInFolder(folder: string, name: string, text: string): boole
   try {
     const where = fdPath(fd);
     if (where !== null && path.dirname(where) !== real) throw new PublishError('The app folder moved while Kriya wrote to it: refused.', 409);
-    fs.writeSync(fd, text);
+    fs.writeFileSync(fd, text);
     ok = true;
   } finally {
     fs.closeSync(fd);

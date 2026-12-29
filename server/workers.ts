@@ -55,7 +55,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
  * report over: the master gets no "worker finished / stalled" item for that worker.
  */
-export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void>; /** osnewapp.ts: the AI chosen for the app in this folder. */ folderAi?: (folder: string) => FolderAi | null } = { end: [] };
+export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void>; /** osnewapp.ts: the AI chosen for the app in this folder. */ folderAi?: (folder: string) => FolderAi | null; /** osnewapp.ts: what a worker in an app's folder should know about it. */ folderNote?: (folder: string) => string | null } = { end: [] };
 const claimed = (w: Worker, how: 'finished' | 'stalled', detail: string) => workerHooks.end.some((h) => h(w, how, detail));
 
 const TERMINAL: Worker['status'][] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -395,6 +395,8 @@ export type FolderAi = Pick<SpawnArgs, 'harness' | 'engine' | 'model' | 'effort'
 export function spawnWorker(a: SpawnArgs) {
   // The person chose the AI for the app in this folder: it goes on with that, unless an engine is named here. A model or an
   // effort alone does not count (it may mean nothing to that engine): the result says which AI it is.
+  const about = a.folder ? workerHooks.folderNote?.(path.resolve(a.folder)) : null;
+  if (about) a = { ...a, approach: [a.approach, about].filter(Boolean).join('\n\n') };
   const chosen = a.harness || a.engine || !a.folder ? null : (workerHooks.folderAi?.(path.resolve(a.folder)) ?? null);
   if (!chosen) return spawnNamed(a);
   const { note, ...ai } = chosen;
