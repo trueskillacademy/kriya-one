@@ -55,6 +55,21 @@ test('serverArgs: a clean, headless, isolated test browser over a pipe, loopback
   assert.ok(chrome.some((x) => x.startsWith('--proxy-server=')), 'non-loopback traffic goes to a dead proxy');
   assert.ok(chrome.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
   assert.ok(!chrome.some((x) => /remote-debugging-port|user-data-dir/.test(x)), 'no debugging port, no profile chosen from outside');
+  // DT-MEM1: bounded memory and process count for low-RAM / SwiftShader WebGL sessions.
+  assert.ok(chrome.some((x) => /^--js-flags=--max-old-space-size=\d+$/.test(x)), 'V8 heap cap set');
+  assert.ok(chrome.some((x) => /^--renderer-process-limit=\d+$/.test(x)), 'renderer process limit set');
+  assert.ok(chrome.some((x) => /^--force-gpu-mem-available-mb=\d+$/.test(x)), 'GPU/SwiftShader memory cap set');
+  assert.ok(chrome.some((x) => /^--disk-cache-size=\d+$/.test(x)), 'disk cache cap set');
+  for (const f of ['--disable-background-networking', '--disable-component-update', '--disable-extensions', '--disable-sync'])
+    assert.ok(chrome.includes(f), f);
+});
+
+test('DT-MEM1: worker notes warn about pausing continuous WebGL loops before screenshots', async () => {
+  const notesMd = fs.readFileSync(path.join(TOOL, 'notes.md'), 'utf8');
+  assert.match(notesMd, /WebGL/i, 'notes.md mentions WebGL');
+  assert.match(notesMd, /pause|stop/i, 'notes.md advises pausing continuous WebGL loops');
+  const mcpMod = await import(path.join(TOOL, 'mcp.mjs'));
+  assert.match(mcpMod.NOTES, /WebGL/i, 'mcp.mjs NOTES mentions WebGL');
 });
 
 test('serverEnv: no update check, no config discovery, no telemetry; HOME and TMPDIR its own; nothing of the caller', () => {

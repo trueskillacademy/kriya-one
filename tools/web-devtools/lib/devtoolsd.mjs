@@ -6,7 +6,7 @@
 // caller but the session key. Without that user (a dev checkout) it runs as the caller, in its temp folder.
 //
 //   node lib/devtoolsd.mjs <session key>
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,6 +198,85 @@ async function sweep(root) {
   }
 }
 
+/** Find PIDs belonging ONLY to this session's unique tmp folder or child tree (by PID/PGID, never by process name). */
+export function findSessionPids(tmpDir, rootPid = 0) {
+  const selfPid = process.pid;
+  const all = new Map();
+  if (process.platform === 'linux') {
+    for (const name of fs.readdirSync('/proc').catch?.(() => []) ?? (() => { try { return fs.readdirSync('/proc'); } catch { return []; } })()) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      if (pid === selfPid) continue;
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const rp = stat.lastIndexOf(')');
+        const fields = stat.slice(rp + 2).split(' ');
+        const ppid = Number(fields[1]);
+        const pgrp = Number(fields[2]);
+        const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+        const env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8');
+        all.set(pid, { pid, ppid, pgrp, cmd, env });
+      } catch {}
+    }
+  } else if (process.platform !== 'win32') {
+    const r = spawnSync('ps', ['-eo', 'pid=,ppid=,pgid=,args='], { encoding: 'utf8' });
+    for (const line of (r.stdout || '').split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (pid === selfPid) continue;
+      all.set(pid, { pid, ppid: Number(m[2]), pgrp: Number(m[3]), cmd: m[4], env: '' });
+    }
+  }
+  const matched = new Set();
+  const pgrps = new Set();
+  if (rootPid > 0 && all.has(rootPid)) {
+    matched.add(rootPid);
+    const rp = all.get(rootPid);
+    if (rp.pgrp === rootPid) pgrps.add(rp.pgrp);
+  }
+  for (const p of all.values()) {
+    if ((tmpDir && (p.cmd.includes(tmpDir) || p.env.includes(tmpDir)))) {
+      matched.add(p.pid);
+      if (p.pgrp === p.pid) pgrps.add(p.pgrp);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const p of all.values()) {
+      if (!matched.has(p.pid) && (matched.has(p.ppid) || pgrps.has(p.pgrp))) {
+        matched.add(p.pid);
+        changed = true;
+      }
+    }
+  }
+  return [...matched];
+}
+
+function signalPids(pids, sig) {
+  for (const pid of pids) {
+    try { process.kill(pid, sig); } catch {}
+  }
+}
+
+async function reapSession(tmpDir, childPid) {
+  if (process.platform === 'win32') {
+    if (childPid > 0) spawnSync('taskkill', ['/pid', String(childPid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
+  const first = findSessionPids(tmpDir, childPid);
+  if (!first.length) return;
+  signalPids(first, 'SIGTERM');
+  const deadline = Date.now() + 1500;
+  while (Date.now() < deadline) {
+    if (!findSessionPids(tmpDir, childPid).length) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const stuck = findSessionPids(tmpDir, childPid);
+  if (stuck.length) signalPids(stuck, 'SIGKILL');
+}
+
 function main() {
   const die = (m) => {
     process.stderr.write(`web-devtools: ${m}\n`);
@@ -243,16 +322,40 @@ function main() {
     stdio: 'inherit',
     cwd: files,
     env: serverEnv({ home, tmp, base: process.env }),
+    detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  const done = (code) => {
+  let closing = false;
+  const finish = async (code) => {
+    if (closing) return;
+    closing = true;
+    clearInterval(parentWatch);
+    await reapSession(tmp, child.pid ?? 0);
     // The throwaway profile goes with the browser (--isolated); what's left of tmp and home goes now, files stay a day.
-    for (const d of [tmp, home]) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [tmp, home]) {
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+    }
     process.exit(code ?? 0);
   };
-  child.on('exit', (code, sig) => done(code ?? (sig ? 1 : 0)));
+  const shutdown = (sig, code = 0) => {
+    if (closing) return;
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      try { process.kill(child.pid, sig); } catch {}
+      setTimeout(() => void finish(code), 3000).unref();
+    } else {
+      void finish(code);
+    }
+  };
+  // If parent (mcp.mjs) is SIGKILL'd, our PPID changes (reparented to PID 1 / subreaper): tear down immediately.
+  const parentPid = process.ppid;
+  const parentWatch = setInterval(() => {
+    if (process.platform !== 'win32' && parentPid > 1 && process.ppid !== parentPid) shutdown('SIGTERM', 1);
+  }, 500);
+  parentWatch.unref();
+
+  child.on('exit', (code, sig) => void finish(code ?? (sig ? 1 : 0)));
   child.on('error', (e) => die(e.message));
-  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill(s));
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => shutdown(s, 0));
 }
 
 const isMain = () => {
