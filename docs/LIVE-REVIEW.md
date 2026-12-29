@@ -26,7 +26,8 @@ The AI is Claude Code or a local model. Other engines bring a shell that can't b
 ## What keeps the copy apart
 
 - **Server side**: Kriya's native guard with `offline`: a network of its own (Linux `--unshare-net`, macOS a Seatbelt rule), reached
-  by Kriya through a Unix socket. It sees only the copy's folders. It gets no settings, keys, tokens of Kriya or its address. Before
+  by Kriya through a Unix socket. Sockets of system services that would do its errands (the resolver, the Nix daemon, the user's
+  session bus) are not in there. Without a user session bus there is no Live review: the limits around a copy need it. It sees only the copy's folders. It gets no settings, keys, tokens of Kriya or its address. Before
   the first copy opens after a start of Kriya, `proof()` tries it: a program in the box must reach itself and nothing outside. If
   that fails, Live review is not offered.
 - **Page**: an opaque origin as for every app; `frame-src 'self'` around it, so it can't lead itself to another site; a CSP without

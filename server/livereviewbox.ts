@@ -102,9 +102,11 @@ const own = await new Promise((ok) => { const s = net.createServer().listen(Numb
 const out = await to(port, '127.0.0.1');
 const lan = process.env.TRY_LAN ? await to(port, process.env.TRY_LAN) : false;
 await new Promise((ok) => { const s = dgram.createSocket('udp4'); s.on('error', ok); s.send('x', Number(udp), '127.0.0.1', () => (s.close(), ok())); });
-const bus = process.env.TRY_BUS ? await new Promise((ok) => { const c = net.connect(process.env.TRY_BUS, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); }) : false;
+const sock = (p) => p ? new Promise((ok) => { const c = net.connect(p, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); }) : false;
+const bus = await sock(process.env.TRY_BUS);
+const names = await sock(process.env.TRY_BUS && '/run/systemd/resolve/io.systemd.Resolve');
 let read = false; try { fs.readFileSync(secret); read = true; } catch {}
-console.log(JSON.stringify({ own, out, lan, bus, read }));
+console.log(JSON.stringify({ own, out, lan, bus, names, read }));
 process.exit(0);
 `;
 
@@ -153,7 +155,7 @@ async function prove(): Promise<Proof> {
       child.on('error', () => (clearTimeout(t), ok()));
     });
     removeSeatbeltProfileFile(command.profilePath);
-    let r: { own?: boolean; out?: boolean; lan?: boolean; bus?: boolean; read?: boolean } = {};
+    let r: { own?: boolean; out?: boolean; lan?: boolean; bus?: boolean; names?: boolean; read?: boolean } = {};
     try {
       r = JSON.parse(out.trim().split('\n').at(-1) ?? '');
     } catch {
@@ -161,7 +163,7 @@ async function prove(): Promise<Proof> {
       return { ok: false, why: 'Kriya’s guard could not start a copy on this computer. Kriya’s log has the details.', detail: err.trim().split('\n').at(-1)?.slice(0, 300) };
     }
     if (!r.own) return { ok: false, why: 'The guard here lets a copy’s server not even reach itself.' };
-    if (r.out || r.lan || came) return { ok: false, why: 'The guard here does not keep a program off the network.' };
+    if (r.out || r.lan || r.names || came) return { ok: false, why: 'The guard here does not keep a program off the network.' };
     if (r.bus) return { ok: false, why: 'The guard here does not keep a program away from your sign-in session.' };
     if (r.read) return { ok: false, why: 'The guard here does not keep a program out of Kriya’s folders.' };
     return { ok: true, why: '' };

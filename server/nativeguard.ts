@@ -251,6 +251,8 @@ export const KEY_FILES_WIN32: string[] = [
 /** Sensitive host system files masked even inside read-only /etc binds. */
 export const SENSITIVE_SYSTEM_PATHS: string[] = ['/etc/shadow', '/etc/gshadow', '/etc/sudoers', '/etc/sudoers.d'];
 
+/** Folders under those below with sockets of system services: not for a program that has no network (offline). */
+const SERVICE_SOCKETS = ['/run/systemd/resolve', '/nix/var/nix/daemon-socket'];
 const LINUX_SYSTEM_RO = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/snap', '/nix', '/run/systemd/resolve'];
 export const SANDBOX_EXEC_BIN = '/usr/bin/sandbox-exec';
 
@@ -758,7 +760,8 @@ function rootLinks(raw: string[], ro: string[], blocked: string[]): [string, str
  * Pure/deterministic for a given filesystem state so unit tests verify every bind, mask, and symlink.
  */
 export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: number): string[] {
-  const ro = liveAllowed(plan.ro, plan.blocked);
+  // Without a network, a socket of a system service is still a way out: the resolver answers names, the Nix daemon downloads.
+  const ro = liveAllowed(plan.ro, plan.blocked).filter((p) => !(plan.offline && SERVICE_SOCKETS.some((s) => within(p, s))));
   const rw = liveAllowed(plan.rw, plan.blocked);
   const args: string[] = ['--die-with-parent', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try'];
   // S12: a guarded shell gets its own session (setsid): no controlling terminal to inject keystrokes into (TIOCSTI on
@@ -791,6 +794,8 @@ export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: num
   for (const p of plan.runtimeRw) {
     args.push('--bind-try', p, p);
   }
+
+  if (plan.offline) for (const s of SERVICE_SOCKETS) if (underAny(s, ro) && fs.existsSync(s)) args.push('--tmpfs', s);
 
   // Strictly mask any blocked path that sits under any bound tree.
   const bound = [...rw, ...ro, ...plan.runtimeRo, ...plan.runtimeRw];

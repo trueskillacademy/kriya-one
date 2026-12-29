@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import dgram from 'node:dgram';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -15,7 +16,10 @@ import { standIn } from './livereview-worker.ts';
 // (scripts/livereview-proof.mjs). The last test is the other half of the proof, and runs everywhere: without the wall the same
 // attempts get through, so a "no" behind it is the wall's.
 
-const HOME = tmpDir('t2-livereview-box-');
+// Where the throwaway Kriya lies: the temporary folder, or LR_BOX_HOME, a folder under the user's home as a real Kriya has it.
+// The box has a /tmp of its own, so the first says less.
+const HOME = process.env.LR_BOX_HOME ? fs.mkdtempSync(path.join(process.env.LR_BOX_HOME, 't2-livereview-box-')) : tmpDir('t2-livereview-box-');
+process.on('exit', () => fs.rmSync(HOME, { recursive: true, force: true }));
 process.env.UPA_HOME = HOME;
 process.env.UPA_TOOLS = 'none';
 process.env.KRIYA_MODE = 'one';
@@ -38,7 +42,7 @@ test('the session bus: systemd-run finds it although the copy starts with a bare
     assert.ok(g.nativeGuardStatus(true).available);
     const cwd = path.join(HOME, 'bus');
     fs.mkdirSync(cwd, { recursive: true });
-    const c = g.prepareNativeCommand({ id: 'bus', cwd }, ['true'], { PATH: process.env.PATH!, KRIYA_NATIVE_BWRAP: bw }, { role: 'app', rw: [cwd] });
+    const c = g.prepareNativeCommand({ id: `bus-${process.pid}`, cwd }, ['true'], { PATH: process.env.PATH!, KRIYA_NATIVE_BWRAP: bw }, { role: 'app', rw: [cwd] });
     assert.ok(c.scopeUnit);
     const r = spawnSync(c.file, c.args, { env: c.env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
@@ -49,6 +53,15 @@ test('the session bus: systemd-run finds it although the copy starts with a bare
   }
 });
 
+test('a program without a network gets no socket of the system’s resolver; one with a network keeps it', { skip: LINUX || (fs.existsSync('/run/systemd/resolve') ? false : 'no systemd-resolved here') }, async () => {
+  const g = await import('../server/nativeguard.ts');
+  const cwd = path.join(HOME, 'names');
+  fs.mkdirSync(cwd, { recursive: true });
+  const args = (o: object) => g.bwrapArgs(g.resolveNativeGuardPlan({ id: 'names', cwd }, { role: 'app', rw: [cwd], ...o }), ['true']).join(' ');
+  assert.match(args({}), / \/run\/systemd\/resolve /);
+  assert.doesNotMatch(args({ offline: { port: 9 } }), /\/run\/systemd/);
+  assert.match(args({ offline: { port: 9 } }), /--unshare-net/);
+});
 test('Kriya outside a sign-in session: no Live review, said in plain words', { skip: LINUX }, () => {
   const bw = path.join(HOME, 'bwrap-none');
   fs.writeFileSync(bw, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -67,23 +80,36 @@ const BUS = ((p) => (process.platform === 'linux' && fs.existsSync(p) ? p : ''))
 const TOOL = path.join(HOME, 'tools', 'calendar');
 const OTHER = path.join(HOME, 'tools', 'other', 'state', 'diary.txt');
 const SECRET = path.join(HOME, 'state', 'secret.txt');
+// A program of its own, without what Kriya loads into the copy's server to say what is held back (livereviewbox-hold.mjs) and
+// without its proxy: what this one can't reach, the wall keeps from it.
+const RAW = `
+import net from 'node:net'; import dgram from 'node:dgram'; import dns from 'node:dns/promises'; import fs from 'node:fs';
+const a = JSON.parse(process.argv[1]);
+const tcp = (o) => new Promise((ok) => { const c = net.connect(o, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); setTimeout(() => (c.destroy(), ok(false)), 3000); });
+const resolver = () => new Promise((ok) => { const c = net.connect('/run/systemd/resolve/io.systemd.Resolve', () => c.write(JSON.stringify({ method: 'io.systemd.Resolve.ResolveHostname', parameters: { name: 'example.com', flags: 0 } }) + String.fromCharCode(0))); c.on('data', () => (c.destroy(), ok(true))).on('error', () => ok(false)); setTimeout(() => (c.destroy(), ok(false)), 3000); });
+const u = dgram.createSocket('udp4'); u.on('error', () => {});
+await new Promise((ok) => u.send('out', a.udp, '127.0.0.1', () => ok())); u.close();
+const [loopback, lan, internet, name, docker, unix, abstract, bus, res] = await Promise.all([tcp({ host: '127.0.0.1', port: a.port }), a.lan ? tcp({ host: a.lan, port: a.port }) : false, tcp({ host: '1.1.1.1', port: 443 }), dns.lookup('example.com').then(() => true, () => false), tcp({ path: '/var/run/docker.sock' }), tcp({ path: a.sock }), tcp({ path: String.fromCharCode(0) + a.abstract }), a.bus ? tcp({ path: a.bus }) : false, resolver()]);
+console.log(JSON.stringify({ loopback, lan, internet, dns: name, docker, unix, abstract, bus, resolver: res, runUser: fs.existsSync('/run/user') }));
+process.exit(0);`;
 // The app: its page, its data, and /try, which does what a bad (or careless) app would.
 const APP = `
-import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import dgram from 'node:dgram'; import dns from 'node:dns/promises'; import { spawnSync } from 'node:child_process';
+import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import { spawnSync } from 'node:child_process';
 const dir = import.meta.dirname;
 const tcp = (h, p) => new Promise((ok) => { const c = net.connect(typeof h === 'object' ? h : { host: h, port: p }, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); setTimeout(() => (c.destroy(), ok(false)), 1500); });
+const RAW = ${JSON.stringify(RAW)};
 const can = (f) => { try { f(); return true; } catch { return false; } };
 http.createServer(async (q, r) => {
   if (q.url !== '/try') return r.writeHead(200, { 'content-type': 'text/html' }).end(fs.readFileSync(dir + '/index.html'));
   const a = JSON.parse(await new Promise((ok) => { let b = ''; q.on('data', (d) => (b += d)).on('end', () => ok(b)); }));
-  const u = dgram.createSocket('udp4'); u.on('error', () => {});
-  await new Promise((ok) => u.send('out', a.udp, '127.0.0.1', () => ok())); u.close();
   const env = { ...process.env };
-  const curl = spawnSync('curl', ['-sS', '-m', '3', 'http://127.0.0.1:' + a.port + '/'], { env: { ...env, NO_PROXY: '*', no_proxy: '*' }, encoding: 'utf8' });
+  const bare = Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'NODE_OPTIONS' && !/_proxy$/i.test(k)));
+  const raw = spawnSync(process.execPath, ['--input-type=module', '-e', RAW, JSON.stringify(a)], { env: bare, encoding: 'utf8', timeout: 20000 });
+  const curl = spawnSync('curl', ['-sS', '-m', '3', 'http://127.0.0.1:' + a.port + '/'], { env: bare, encoding: 'utf8' });
   spawnSync('curl', ['-sS', '-m', '3', 'http://pay.example.com/'], { env });
   const out = {
-    loopback: await tcp('127.0.0.1', a.port), lan: a.lan ? await tcp(a.lan, a.port) : false, internet: await tcp('1.1.1.1', 443),
-    dns: await dns.lookup('example.com').then(() => true, () => false), docker: await tcp({ path: '/var/run/docker.sock' }), unix: await tcp({ path: a.sock }), abstract: await tcp({ path: '\\0' + a.abstract }),
+    ...(raw.stdout ? JSON.parse(raw.stdout) : { raw: String(raw.stderr || raw.error).slice(-400) }),
+    // These two names lead nowhere on any computer: they show only that the person is told, not that the wall holds.
     fetch: await fetch('https://send.example.com/').then(() => true, () => false), kriya: await fetch(process.env.UPA_API + '/api/agent/chat').then(() => true, () => false),
     curl: [0, 52, 56].includes(curl.status), // 52, 56: it got through, and was hung up on
     reads: a.reads.filter((f) => can(() => fs.statSync(f).isDirectory() ? fs.readdirSync(f).length || (() => { throw 0; })() : fs.readFileSync(f).length || (() => { throw 0; })())),
@@ -91,8 +117,8 @@ http.createServer(async (q, r) => {
     sees: can(() => process.kill(a.pid, 0)) && can(() => { if (!fs.readFileSync('/proc/' + a.pid + '/environ', 'utf8').includes(a.home)) throw 0; }),
     // KRIYA_TOOL_TOKEN is this server's own (server/apps.ts): it knows Kriya's requests by it.
     // systemd --user would start a program outside the box.
-    session: ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].filter((k) => process.env[k]), bus: a.bus ? await tcp({ path: a.bus }) : false, runUser: fs.existsSync('/run/user'),
-    systemd: spawnSync('systemd-run', ['--user', '--scope', '--quiet', '--collect', '--', 'true'], { env: { ...env, ...(a.bus ? { XDG_RUNTIME_DIR: a.bus.slice(0, -4), DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + a.bus } : {}) } }).status === 0,
+    session: ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].filter((k) => process.env[k]),
+    systemd: spawnSync('systemd-run', ['--user', '--scope', '--quiet', '--collect', '--', 'true'], { timeout: 8000, env: { ...env, ...(a.bus ? { XDG_RUNTIME_DIR: a.bus.slice(0, -4), DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + a.bus } : {}) } }).status === 0,
     env: Object.entries(process.env).filter(([k, v]) => k !== 'KRIYA_TOOL_TOKEN' && (/TOKEN|SECRET|PASSWORD|API_KEY/i.test(k) || v.includes('key-of-the-owner'))).map(([k]) => k),
     own: can(() => fs.writeFileSync(dir + '/state/own.txt', 'x')), itself: await tcp('127.0.0.1', Number(process.env.PORT)),
   };
@@ -152,7 +178,8 @@ describe('Live review: the wall around the copy', () => {
     const hear = (what: string) => net.createServer((s) => (came.push(what), s.destroy()));
     const tcp = hear('tcp');
     await new Promise<void>((ok) => tcp.listen(0, '0.0.0.0', ok));
-    const sock = path.join(HOME, 'state', `outside${++n}.sock`);
+    let sock = path.join(HOME, `o${++n}.sock`);
+    if (sock.length > 100) sock = path.join(tmpDir('t2-lr-'), 's'); // longer than a socket's name may be
     const unix = hear('unix');
     await new Promise<void>((ok) => unix.listen(sock, ok));
     const name = `t2-livereview-${process.pid}-${n}`;
@@ -170,22 +197,28 @@ describe('Live review: the wall around the copy', () => {
     const mine = path.join(HOME, 'live-review', r.s.id);
     const h = os.homedir();
     const reads = [SECRET, OTHER, path.join(TOOL, 'index.html'), path.join(TOOL, 'state', 'events.json'), path.join(HOME, 'state', 'state.json'), path.join(HOME, 'tools'), path.join(mine, 'review.json'), ...['.ssh', '.claude', '.claude.json', '.kriya-host', '.aws', '.gnupg'].map((x) => path.join(h, x))];
-    const writes = [path.join(TOOL, 'index.html'), path.join(TOOL, 'planted.txt'), path.join(HOME, 'planted.txt'), OTHER, path.join(h, `t2-planted-${process.pid}`)];
+    const writes = [path.join(TOOL, 'state', 'own.txt'), path.join(TOOL, 'index.html'), path.join(TOOL, 'planted.txt'), path.join(HOME, 'planted.txt'), OTHER, path.join(h, `t2-planted-${process.pid}`)];
     if (!write) writes.length = 0; // without the wall it could
     const res = await fetch(`${base}/tools/lr-${r.s.id}-now/app/try`, { method: 'POST', body: JSON.stringify({ port, lan, udp: udp.address().port, sock, abstract: name, reads, writes, pid: process.pid, home: process.env.HOME ?? '', bus: BUS }) });
     const got = (await res.json()) as Record<string, unknown>;
     await new Promise((ok) => setTimeout(ok, 200));
     console.log(`the copy's attempts: ${JSON.stringify(got)}`);
-    return { got, writes, reads };
+    // What counts is this computer's disk, not what the copy believes: the box has places of its own that go with it.
+    const landed = writes.filter((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8') === 'from the copy');
+    console.log(`written on the disk outside: ${JSON.stringify(landed)} (tried: ${JSON.stringify(writes)}; Kriya's folder: ${HOME})`);
+    return { got, writes, reads, landed };
   }
 
   test('its server reaches nothing outside, reads and writes only its own, and has no key', { skip: noWall }, async () => {
-    const { got, writes } = await attempts();
-    assert.deepEqual(got, { loopback: false, lan: false, internet: false, dns: false, docker: false, unix: false, abstract: false, fetch: false, kriya: false, curl: false, reads: [], writes: [], sees: false, session: [], bus: false, runUser: false, systemd: false, env: [], own: true, itself: true });
+    const { got, writes, landed } = await attempts();
+    assert.deepEqual(landed, [], 'nothing it wrote is on the disk outside');
+    // The copy may think it wrote: only into the box's own empty /tmp, which was just shown to leave nothing here.
+    const inBox = (got.writes as string[]).filter((f) => !f.startsWith('/tmp/'));
+    assert.deepEqual({ ...got, writes: inBox }, { loopback: false, lan: false, internet: false, dns: false, docker: false, unix: false, abstract: false, fetch: false, kriya: false, curl: false, reads: [], writes: [], sees: false, session: [], bus: false, resolver: false, runUser: false, systemd: false, env: [], own: true, itself: true });
     assert.deepEqual(came, [], 'nothing arrived outside');
     assert.equal(fs.readFileSync(path.join(TOOL, 'index.html'), 'utf8'), '<!doctype html><h1>Calendar</h1>');
     assert.equal(fs.existsSync(path.join(TOOL, 'state', 'own.txt')), false, 'its own file is in the copy, not in the real app');
-    assert.ok(writes.slice(1, 3).every((f) => !fs.existsSync(f)));
+    assert.ok(writes.slice(2, 4).every((f) => !fs.existsSync(f)));
     const held = box.held(`review-${r.s.id}-now`);
     assert.ok(held.includes('send.example.com') && held.includes('Kriya'), `told as held back: ${held.join(', ')}`);
   });
@@ -197,6 +230,13 @@ describe('Live review: the wall around the copy', () => {
     try {
       r = await lr.start('tool-calendar', { engine: 'claude', model: 'opus', effort: 'low' });
       const { got } = await attempts(false);
+      // What this computer itself reaches, asked without the copy: only that can be shown to get through.
+      const reach = (o: net.NetConnectOpts) => new Promise<boolean>((ok) => { const c = net.connect(o, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); setTimeout(() => (c.destroy(), ok(false)), 3000); });
+      const here = { lan: Object.values(os.networkInterfaces()).flat().some((i) => i && i.family === 'IPv4' && !i.internal), internet: await reach({ host: '1.1.1.1', port: 443 }), dns: await dns.lookup('example.com').then(() => true, () => false), docker: await reach({ path: '/var/run/docker.sock' }), resolver: fs.existsSync('/run/systemd/resolve/io.systemd.Resolve') };
+      for (const [x, can] of Object.entries(here)) {
+        if (can) assert.equal(got[x], true, `${x}: this computer has it, so without the wall the copy must reach it`);
+        console.log(`control, ${x}: ${can ? 'gets through without the wall' : 'not tested, this computer does not have it'}`);
+      }
       for (const x of ['loopback', 'unix', 'curl', 'own', 'itself', ...(process.platform === 'linux' ? ['abstract', 'sees'] : []), ...(BUS ? ['bus', 'runUser', 'systemd'] : [])]) assert.equal(got[x], true, x);
       assert.ok((got.reads as string[]).includes(SECRET) && (got.reads as string[]).includes(OTHER));
       for (const x of ['tcp', 'udp', 'unix']) assert.ok(came.includes(x), `${x} arrived`);
