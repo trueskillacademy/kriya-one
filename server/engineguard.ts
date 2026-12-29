@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config, paths, readSecretsFile } from './config.ts';
-import { jailRw } from './jail.ts';
+import { jailRw, userToolGrant } from './jail.ts';
 import { nativeGuardStatus, requireNativeGuard, resolveNativeGuardPlan, ensurePlanDirs, type NativeGuardPlan, type NativeGuardPolicy } from './nativeguard.ts';
 import { isNative } from './runtime.ts';
 import { commandSecrets, savedSecretNames } from './secretpass.ts';
@@ -50,6 +50,8 @@ export interface EngineGuardContext {
   shellToken?: boolean;
   /** LIVEREV1: only its own folder, not the shared one. */
   alone?: boolean;
+  /** WORKERTOOL1: the tools the user added that this worker was given (slugs): jail.ts userToolGrant. */
+  userTools?: string[];
 }
 
 export interface EngineGuard {
@@ -193,6 +195,8 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
   fs.mkdirSync(confDir, { recursive: true, mode: 0o750 });
   const { shellPlan, enginePlan } = sessionGuardPlans(ctx, env);
   ensurePlanDirs(shellPlan);
+  // WORKERTOOL1: only a folder that is there can be opened. userToolGrant (in the plans above) refused a link.
+  if (toolsInGuard(ctx, env)) for (const g of toolGrants(ctx, env)) fs.mkdirSync(g.state, { recursive: true });
   const shellPlanFile = path.join(confDir, 'native-guard.json');
   atomicWrite(shellPlanFile, JSON.stringify(shellPlan, null, 2) + '\n', 0o640);
   const { node, shell } = nodeAndShell();
@@ -225,6 +229,25 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
   };
 }
 
+/** WORKERTOOL1: do this session's own tools start inside the guard: its engine is wrapped, or its commands start them? */
+const toolsInGuard = (ctx: EngineGuardContext, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) => engineWrapWanted(ctx.engine, platform, env) || !!ctx.shellToken;
+
+/**
+ * WORKERTOOL1: what the guard opens for them. A tool that can't be given stops the start, except where it runs outside the
+ * guard (Claude Code on macOS): there it works as it always did, and the guard opens nothing for it.
+ */
+function toolGrants(ctx: EngineGuardContext, env: NodeJS.ProcessEnv, platform?: NodeJS.Platform): ReturnType<typeof userToolGrant>[] {
+  const strict = toolsInGuard(ctx, env, platform);
+  return (ctx.userTools ?? []).flatMap((slug) => {
+    try {
+      return [userToolGrant(slug)];
+    } catch (e) {
+      if (strict) throw e;
+      return [];
+    }
+  });
+}
+
 /** Where sessionGuardPlans builds for (the invariant test builds every platform's plans on one machine). */
 export interface GuardPlanTarget {
   platform?: NodeJS.Platform;
@@ -254,7 +277,13 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
   // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
   const master = ctx.master ?? pm.resolve(ctx.cwd) === pm.resolve(masterDir);
   const shellRw = (t.shellRw ?? [...jailRw({ cwd: ctx.cwd, addDirs: ctx.addDirs }), ...shared]).filter((d) => pm.resolve(d) !== pm.resolve(ctx.cwd));
-  const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy, ...(ctx.shellToken ? { passSessionToken: true } : {}) }, env, gp, t.agentHome);
+  // WORKERTOOL1: the engine starts the worker's tools; its commands do only with a "shell" toolset (kriya-tool). The
+  // notes are for both: some engines read files with a command.
+  const grants = toolGrants(ctx, env, platform);
+  const notes = grants.flatMap((g) => (g.note ? [g.note] : []));
+  const toolRo = [...grants.map((g) => g.dir), ...notes];
+  const toolRw = grants.flatMap((g) => (g.data ? [g.state, g.data] : [g.state]));
+  const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: ctx.shellToken ? [...shellRw, ...toolRw] : shellRw, ro: ctx.shellToken ? toolRo : notes, cwdReadOnly: master, ...envPolicy, ...(ctx.shellToken ? { passSessionToken: true } : {}) }, env, gp, t.agentHome);
   if (!engineWrapWanted(ctx.engine, platform, env)) return { shellPlan, enginePlan: null };
   // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.
   const allow = engineAllowlist(ctx.engine, t.home ?? homeDir(), env, platform);
@@ -269,7 +298,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
           return false;
         }
       }));
-  const engineRw = [...new Set([...ctx.addDirs, ...shared])];
+  const engineRw = [...new Set([...ctx.addDirs, ...shared, ...toolRw])];
   const enginePlan = resolveNativeGuardPlan(
     {
       id: `${ctx.name}-engine`,
@@ -278,7 +307,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
       progs: ctx.bin ? [ctx.bin] : [],
       runtimeRw: existing([ctx.stateDir, t.agentHome ? pm.join(t.agentHome, 'logs') : paths.logs, ...(ctx.engineDirs ?? []), ...allow.rw]),
     },
-    { role: 'engine', rw: engineRw, allowSecrets: allow.secrets, keychain: allow.keychain, ...envPolicy },
+    { role: 'engine', rw: engineRw, ro: toolRo, allowSecrets: allow.secrets, keychain: allow.keychain, ...envPolicy },
     env,
     gp,
     t.agentHome,

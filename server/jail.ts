@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { paths } from './config.ts';
@@ -63,4 +64,39 @@ export function userToolJail(tool: { slug: string; dir: string }): { rw: string[
   const d = path.resolve(tool.dir);
   if (!d.startsWith(path.resolve(paths.userTools) + path.sep)) return undefined;
   return { rw: [d], own: [path.join(paths.home, 'tool-data', tool.slug)] };
+}
+
+/** WORKERTOOL1: a tool the user added that a worker can't get: why, in plain words for the master. */
+export class ToolFolderError extends Error {}
+
+/**
+ * WORKERTOOL1 · What the guard opens for one tool the user added (agent/tools/<slug>) that was given to a worker: its folder
+ * and its note (reference/tools/<slug>.md) to read, its own `state/` to write, and its `data/` when it has one (never
+ * made here; null without). Links are resolved: a tool folder, or its state/ or data/, that points somewhere else is
+ * refused. The state/ may not be there yet (engineGuard makes it).
+ */
+export function userToolGrant(slug: string): { dir: string; state: string; data: string | null; note: string | null } {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new ToolFolderError(`"${slug}" is not a tool`);
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return null;
+    }
+  };
+  const root = real(paths.userTools);
+  const at = path.join(paths.userTools, slug);
+  const dir = real(at);
+  if (!root || !dir) throw new ToolFolderError(`the tool "${slug}" can't start: its folder ${at} is missing`);
+  if (dir !== path.join(root, slug)) throw new ToolFolderError(`the tool "${slug}" can't be given to a worker: its folder ${at} is a link to another place. Put the tool itself in that folder.`);
+  const state = path.join(dir, 'state');
+  const st = fs.lstatSync(state, { throwIfNoEntry: false });
+  if (st && !st.isDirectory()) throw new ToolFolderError(`the tool "${slug}" can't be given to a worker: its state folder ${path.join(at, 'state')} is a link or a file, not a folder`);
+  const data = path.join(dir, 'data');
+  const dt = fs.lstatSync(data, { throwIfNoEntry: false });
+  if (dt?.isSymbolicLink()) throw new ToolFolderError(`the tool "${slug}" can't be given to a worker: its data folder ${path.join(at, 'data')} is a link, not a folder`);
+  const notes = path.join(paths.master, 'reference', 'tools');
+  const master = real(paths.master);
+  const note = real(path.join(notes, `${slug}.md`));
+  return { dir, state, data: dt?.isDirectory() ? data : null, note: note && master && note === path.join(master, 'reference', 'tools', `${slug}.md`) ? note : null };
 }
