@@ -16,7 +16,7 @@ The AI is Claude Code or a local model. Other engines bring a shell that can't b
 
 - `server/livereview.ts`: one review: the copy, the queue of changes, the worker, undo, Freeze, going back. Its calls are
   `/api/os/live/…`; its data is `<home>/live-review/<id>/` (`review.json`, `work/` what the worker edits, `run/` the running copy with
-  its data, `before/` the app as it was, `history/` the versions).
+  its data, `before/` the app as it was, `history.git/` the versions).
 - `server/livereviewcopy.ts`: which files are code and which are data, the versions (a git folder the worker can't reach), and the
   change of the real app in one step.
 - `server/livereviewbox.ts` with `livereviewbox-run.mjs` and `livereviewbox-hold.mjs`: where the copy's server runs.
