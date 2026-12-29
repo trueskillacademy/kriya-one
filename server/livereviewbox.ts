@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { appLogTail, checkApp, ensureApp, stopApp, type AppCheck } from './apps.ts';
+import { appLogTail, checkApp, ensureApp, stopAppNow, type AppCheck } from './apps.ts';
 import { paths } from './config.ts';
 import { nativeGuardStatus, spawnNativeGuarded, removeSeatbeltProfileFile } from './nativeguard.ts';
 
@@ -15,14 +15,18 @@ import { nativeGuardStatus, spawnNativeGuarded, removeSeatbeltProfileFile } from
 const RUN = path.join(import.meta.dirname, 'livereviewbox-run.mjs');
 /** Its address of Kriya leads nowhere; an attempt is told as "Kriya". */
 const NOWHERE = 'http://kriya.invalid';
+/** Tests only, where no guard runs: a copy without the wall around it. Nothing in Kriya sets it. */
+export const _test = { open: false };
 
 export interface Box {
   key: string;
-  /** Laid out as a home of Kriya: tools/<slug>, tool-data/<slug>, shared/<slug>. */
+  /** The only folder it sees, laid out as a home of Kriya. */
   home: string;
-  slug: string;
+  /** The app's folder in it. */
+  dir: string;
   start: string;
-  base: string;
+  /** What tells this kind of app where it is. */
+  env: Record<string, string>;
 }
 const doors = new Map<string, string>(); // key → the folder of its socket: a socket's path may only be short
 
@@ -31,20 +35,20 @@ function door(key: string): string {
   if (!d || !fs.existsSync(d)) doors.set(key, (d = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'kriya-lr-'))));
   return d;
 }
-const boxEnv = (b: Pick<Box, 'home' | 'slug' | 'base'>, d: string): Record<string, string> => {
+const boxEnv = (b: Box, d: string): Record<string, string> => {
   const shared = path.join(b.home, 'shared');
-  return { UPA_TOOL_DIR: path.join(b.home, 'tools', b.slug), UPA_BASE: b.base, UPA_HOME: b.home, UPA_API: NOWHERE, UPA_SHARED: shared, UPA_SHARED_DIR: shared, KRIYA_SHARED_ROOT: shared, KRIYA_REVIEW_COPY: '1', KRIYA_HELD_FILE: path.join(d, 'held') };
+  return { ...b.env, UPA_HOME: b.home, UPA_API: NOWHERE, UPA_SHARED: shared, UPA_SHARED_DIR: shared, KRIYA_SHARED_ROOT: shared, KRIYA_REVIEW_COPY: '1', KRIYA_HELD_FILE: path.join(d, 'held') };
 };
 
 /** Its port, started when it is not running. */
 export function start(b: Box): Promise<number> {
   const d = door(b.key);
   const sock = path.join(d, 's');
-  return ensureApp(b.key, path.join(b.home, 'tools', b.slug, b.start), boxEnv(b, d), {}, { rw: [b.home, d], closed: { run: RUN, sock } });
+  return ensureApp(b.key, path.join(b.dir, b.start), boxEnv(b, d), {}, { rw: [b.home, d], closed: { run: RUN, sock, open: _test.open } });
 }
 export const check = (b: Box): Promise<AppCheck> => checkApp(b.key, () => start(b));
 export async function stop(key: string) {
-  stopApp(key);
+  await stopAppNow(key);
   const d = doors.get(key);
   if (d) fs.rmSync(d, { recursive: true, force: true });
   doors.delete(key);
@@ -53,8 +57,7 @@ export async function stop(key: string) {
 /** One program of the copy, to its end (a change of its data). Null: it went well, else why not. */
 export async function once(b: Box, script: string, ms: number): Promise<string | null> {
   const d = door(b.key);
-  const dir = path.join(b.home, 'tools', b.slug);
-  const { child } = spawnNativeGuarded({ id: b.key, cwd: dir }, [process.execPath, path.join(dir, script)], { PATH: process.env.PATH ?? '', ...boxEnv(b, d) }, { role: 'app', rw: [b.home, d], offline: { port: 9 } }, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const { child } = spawnNativeGuarded({ id: b.key, cwd: b.dir }, [process.execPath, path.join(b.dir, script)], { PATH: process.env.PATH ?? '', ...boxEnv(b, d) }, { role: 'app', rw: [b.home, d], ...(_test.open ? { mode: 'unguarded' as const } : { offline: { port: 9 } }) }, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   for (const s of [child.stdout, child.stderr]) s?.on('data', (x) => (out = (out + x).slice(-2000)));
   const code = await new Promise<number | string>((ok) => {
@@ -111,7 +114,7 @@ export interface Proof {
 let proven: Promise<Proof> | null = null;
 export const _reset = () => void (proven = null);
 /** Tried once per start of Kriya: a program in the box reaches itself, and nothing outside. */
-export const proof = (): Promise<Proof> => (proven ??= prove().catch((e) => ({ ok: false, why: `This computer can’t keep a copy to itself: ${(e as Error).message}` })).then((p) => (p.ok || (console.error(`livereview: not offered: ${p.why}`), (proven = null)), p)));
+export const proof = (): Promise<Proof> => (_test.open ? Promise.resolve({ ok: true, why: '' }) : proven ??= prove().catch((e) => ({ ok: false, why: `This computer can’t keep a copy to itself: ${(e as Error).message}` })).then((p) => (p.ok || (console.error(`livereview: not offered: ${p.why}`), (proven = null)), p)));
 
 async function prove(): Promise<Proof> {
   if (process.env.KRIYA_NATIVE_GUARD === 'unguarded') return { ok: false, why: 'Kriya’s guard is switched off here, so a copy could not be kept to itself.' };

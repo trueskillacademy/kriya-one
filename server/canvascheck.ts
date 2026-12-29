@@ -51,6 +51,26 @@ export async function liveOf(url: string): Promise<Live | null> {
   return lookLive({ ...self(), url });
 }
 
+/** LIVEREV1: what goes wrong when a page of this server is opened: script errors, or nothing on it. null: no browser here. */
+export async function wrongWith(url: string): Promise<string[] | null> {
+  if (!chromium() || !self) return null;
+  const s = self();
+  const ctx = await (await getBrowser()).newContext({ viewport: { width: 1100, height: 760 } });
+  const out: string[] = [];
+  try {
+    if (s.cookie) await ctx.addCookies([{ name: s.cookie.name, value: s.cookie.value, url: s.origin }]);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => out.push(String(e.message ?? e).slice(0, 200)));
+    const r = await page.goto(new URL(url, s.origin).href, { waitUntil: 'load', timeout: 20_000 });
+    if (r && r.status() >= 400) out.push(`The page answers ${r.status()}.`);
+    await page.waitForTimeout(500);
+    if (!(await page.evaluate(() => !!(document.body?.innerText ?? '').trim() || !!document.querySelector('img,canvas,svg,video,input,button')))) out.push('The page is empty.');
+    return out;
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 const IGNORE = /\/favicon\.ico(\?|$)/;
 
 /** Look at item `id` (default: the focused one) as the user sees it. */

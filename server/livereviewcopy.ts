@@ -140,13 +140,21 @@ export class History {
 // ---------------------------------------------------------------- the copy
 
 export interface Source {
+  kind: 'tool' | 'web';
+  /** A tool's slug; of a web app its item on the canvas. */
   slug: string;
   /** The app's folder. */
   root: string;
-  kind: 'tool' | 'web';
 }
+/** Where the app's folder is in the home of a copy. */
+export const place = (s: Source) => (s.kind === 'tool' ? path.join('tools', s.slug) : 'app');
+/** Its data that is not in its folder: here → in the home of a copy. */
 const besides = (s: Source): [string, string][] =>
-  s.kind !== 'tool' ? [] : [[path.join(paths.home, 'tool-data', s.slug), path.join('tool-data', s.slug)], ...(config.sharedDir ? [[path.join(config.sharedDir, s.slug), path.join('shared', s.slug)] as [string, string]] : [])];
+  s.kind === 'web'
+    ? [[path.join(paths.home, 'app-data', s.slug), 'app-data']]
+    : [[path.join(paths.home, 'tool-data', s.slug), path.join('tool-data', s.slug)], ...(config.sharedDir ? [[path.join(config.sharedDir, s.slug), path.join('shared', s.slug)] as [string, string]] : [])];
+/** The folders that hold only data: the real one, and the same in the home of a copy. */
+export const dataFolders = (s: Source, home: string) => [...(s.kind === 'tool' ? (['state', 'data'].map((d) => [path.join(s.root, d), path.join(place(s), d)]) as [string, string][]) : []), ...besides(s)].map(([at, rel]) => ({ at, from: path.join(home, rel) }));
 
 /** Every link in it has to stay in it: a copy must not lead to the real files. Null: fine. */
 function strayLink(root: string): string | null {
@@ -190,7 +198,7 @@ export function whyNoCopy(s: Source): string | null {
 
 /** All of the app but its code, as it is this moment, into a home of a copy. The databases whole (toolguard.ts). */
 export async function copyData(h: History, s: Source, home: string, tmp: string) {
-  const to = path.join(home, 'tools', s.slug);
+  const to = path.join(home, place(s));
   fs.mkdirSync(to, { recursive: true });
   if (s.kind === 'tool') {
     const tool = { slug: s.slug, dir: s.root, data: 'sqlite' } as Tool;
@@ -269,6 +277,8 @@ export const guarded = (dir: string) => Object.fromEntries(['manifest.json', 'ap
 
 interface Journal {
   root: string;
+  /** For whoever mends: what else has to go back (a web app's version on the canvas). */
+  note?: unknown;
   backup: string;
   /** Files as they were are in backup/code; `added`: there was none. */
   files: string[];
@@ -323,13 +333,16 @@ export interface Put {
   data?: { at: string; from: string }[];
   backup: string;
   journal: string;
+  note?: unknown;
   /** The app's own check with the new version in place; what is wrong, or null. */
   check: () => Promise<string | null>;
+  /** What else goes back when it is put back (mend). */
+  back?: (note: any) => void;
 }
 /** The new version is in and works, or the one before is there as it was, and this throws. */
 export async function put(p: Put) {
   const files = p.files.map((f) => f.file);
-  const j: Journal = { root: p.root, backup: p.backup, files, added: [], data: p.data ?? [] };
+  const j: Journal = { root: p.root, backup: p.backup, files, added: [], data: p.data ?? [], note: p.note };
   for (const { file } of p.files) {
     const real = safe(p.root, file);
     if (!exists(real)) j.added.push(file);
@@ -359,18 +372,18 @@ export async function put(p: Put) {
     wrong = await p.check();
     step('checked');
   } catch (e) {
-    mend(p.journal);
+    mend(p.journal, p.back);
     throw e;
   }
   if (wrong) {
-    mend(p.journal);
+    mend(p.journal, p.back);
     throw new CopyError(wrong);
   }
   fs.rmSync(p.journal, { force: true });
   sync(path.dirname(p.journal));
 }
 /** Puts the version before back when a step was cut off. True: there was something to mend. May itself be cut off and done again. */
-export function mend(journal: string): boolean {
+export function mend(journal: string, more?: (note: any) => void): boolean {
   fs.rmSync(`${journal}.part`, { force: true });
   if (!exists(journal)) return false;
   const j = JSON.parse(fs.readFileSync(journal, 'utf8')) as Journal;
@@ -387,6 +400,7 @@ export function mend(journal: string): boolean {
     else write(path.join(j.backup, 'code', f), real);
   }
   sync(j.root);
+  more?.(j.note);
   fs.rmSync(journal, { force: true });
   return true;
 }

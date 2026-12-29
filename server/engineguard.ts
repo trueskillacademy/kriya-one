@@ -48,6 +48,8 @@ export interface EngineGuardContext {
   master?: boolean;
   /** NAT-SHELL1: a "shell" toolset: its commands keep the session's UPA_TOKEN for kriya-tool / kriya. */
   shellToken?: boolean;
+  /** LIVEREV1: only its own folder, not the shared one. */
+  alone?: boolean;
 }
 
 export interface EngineGuard {
@@ -237,7 +239,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
   const gp = (platform === 'win32' || platform === 'darwin' || platform === 'linux' ? platform : 'other') as NativeGuardPlan['platform'];
   const pm = platform === 'win32' ? path.win32 : path;
   const envPolicy = commandEnvPolicy();
-  const shared = config.sharedDir ? [config.sharedDir] : [];
+  const shared = config.sharedDir && !ctx.alone ? [config.sharedDir] : [];
   const masterDir = t.masterDir ?? paths.master;
   // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
   const master = ctx.master ?? pm.resolve(ctx.cwd) === pm.resolve(masterDir);

@@ -117,7 +117,7 @@ export function allows(scope: Scope, p: string, method: string): boolean {
   const read = method === 'GET' || method === 'HEAD';
   if (scope.kind === 'universe') return read && /^\/(ui|brand)\//.test(p);
   if (STATIC.test(p) || p === '/_upa/ping' || p === '/_upa/storage' || p === '/_upa/events') return true;
-  if (p === '/files') return read;
+  if (p === '/files') return read && !(scope.kind === 'tool' && scope.slug.startsWith('lr-')); // a review copy (livereview.ts) has its own files only
   const item = scope.item;
   if (item) {
     if (p === `/api/canvas/${item}`) return read;

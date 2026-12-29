@@ -336,6 +336,13 @@ export function guardTools(why: string): Promise<{ slug: string; result: string 
   return run;
 }
 
+/** Something else that changes a tool's files, never while the guard looks at them. */
+export function alone<T>(f: () => Promise<T>): Promise<T> {
+  const run = chain.then(f);
+  chain = run.catch(() => {});
+  return run;
+}
+
 async function guardOnce(why: string) {
   loadTools();
   const results: { slug: string; result: string }[] = [];

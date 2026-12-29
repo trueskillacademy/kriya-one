@@ -38,6 +38,8 @@ export type UpaEvent =
   | { type: 'help'; link: string }
   // PUB1: per-app publish choices/status changed (publish.ts): refresh the per-app Publish / Status panel.
   | { type: 'publish' }
+  // A Live review changed (livereview.ts): its window asks for it again. frozen: the real app has another version now.
+  | { type: 'livereview'; id: string; app: string; frozen?: boolean }
   // The assistant is using this computer now, or stopped (desktopdriver.ts; web/desktopstop.js).
   | { type: 'desktop'; driving: boolean; op?: string }
   // Companion (Beta) was turned on or off (companion.ts): its menu and tray entries come and go.

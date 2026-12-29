@@ -63,7 +63,12 @@ export interface SessionSpec {
   // The worker of an app of the Kriya SDK (sdkworker.ts), with noTools: which tools the app has (a digest: another list
   // starts the program again). None of the user's own Claude Code settings, CLAUDE.md files, skills or saved secrets.
   app?: string;
+  // The worker of a Live review (livereview.ts), with `app`: it reads and edits files, nothing else, and only below its cwd.
+  files?: boolean;
 }
+
+/** The built-in tools of a session with `files`. */
+export const FILE_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
 
 export interface StatusFile {
   session_id?: string;
@@ -322,7 +327,7 @@ export const askedForFolder = (folder: string) => `Claude Code asks if it may us
 export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
   const restrictSources = Boolean(o.jailed) && o.name !== 'master';
   // NAT-SHELL1: `--tools Bash[,Read]` (Read only as the image viewer, for a model that sees images); no skills plugin.
-  const tools = spec.noTools ? '' : spec.toolset ? claudeToolsArg(spec.toolset) : null;
+  const tools = spec.noTools ? '' : spec.files ? FILE_TOOLS.join(',') : spec.toolset ? claudeToolsArg(spec.toolset) : null;
   const pluginDir = tools !== null ? null : o.pluginDir;
   return [
     config.claudeBin,
@@ -537,6 +542,7 @@ export class Session {
       engineDirs: this.configDir ? [this.configDir] : [],
       bin: args[0],
       shellToken: slim(spec.toolset),
+      alone: spec.files,
     });
     let nativeEnv: Record<string, string> = guard.env;
     // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.

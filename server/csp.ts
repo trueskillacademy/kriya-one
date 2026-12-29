@@ -33,6 +33,9 @@ export function outsideOrigins(l: unknown): string[] {
   });
 }
 
+/** A review copy (livereview.ts): nothing outside this server whatever a manifest or UPA_CSP_ALLOW says, no popup, no frame of another place. */
+export const REVIEW_CSP = `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; style-src 'self' 'unsafe-inline' data: blob:; form-action 'self'; base-uri 'self'; sandbox allow-scripts allow-forms allow-modals allow-downloads`;
+
 export function canvasCsp(extra: CspAllow = {}, sandbox = true, outside: string[] = []): string {
   const env = clean((process.env.UPA_CSP_ALLOW ?? '').split(/\s+/).filter(Boolean));
   const src = (k: keyof CspAllow) => ["'self'", 'data:', 'blob:', ...clean(extra[k]), ...env].join(' ');

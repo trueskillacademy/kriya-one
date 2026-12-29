@@ -474,7 +474,7 @@ export class AppWorker {
   }
 }
 
-async function endProgram(s: HarnessSession) {
+export async function endProgram(s: HarnessSession) {
   try {
     await killBelow((await paneInfo(s.tmuxName))?.pid);
   } catch {
@@ -483,7 +483,7 @@ async function endProgram(s: HarnessSession) {
   await s.kill().catch(() => {});
 }
 
-function failure(r: TurnResult): string {
+export function failure(r: TurnResult): string {
   if (r.reason === 'timeout') return 'It took too long and was ended.';
   if (r.reason === 'exited') return 'The AI provider’s program ended by itself. Send it again.';
   if (r.reason === 'signed-out') return 'The AI provider is not signed in. Sign in in Kriya’s Settings.';
@@ -501,7 +501,7 @@ export function forToken(token: string | undefined): AppWorker | null {
   return null;
 }
 
-export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, body: unknown, w: AppWorker) {
+export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, body: unknown, w: Pick<AppWorker, 'list' | 'call'>) {
   const server = new Server({ name: 'app', version: '1' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: w.list() }));
   server.setRequestHandler(CallToolRequestSchema, async (q) => {

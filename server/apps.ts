@@ -150,7 +150,7 @@ export interface AppJail {
    * LIVEREV1 (livereviewbox.ts): a review copy. No network, no setting, secret or address of Kriya's; `run` starts it there and
    * lets this server in through `sock`. Without a guard that keeps it so, it does not start.
    */
-  closed?: { run: string; sock: string };
+  closed?: { run: string; sock: string; /** Tests only (livereviewbox.ts _test). */ open?: boolean };
 }
 
 /**
@@ -209,7 +209,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
       throw new AppError((e as Error).message, '');
     }
   }
-  if (closed && !nativeGuarded) throw new AppError('this computer has no guard that keeps a review copy to itself', '');
+  if (closed && !nativeGuarded && !closed.open) throw new AppError('this computer has no guard that keeps a review copy to itself', '');
   for (const d of (nativeGuarded && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
   let profilePath: string | undefined;
@@ -302,6 +302,17 @@ export function stopApp(key: string) {
   }
   if (a?.scopeUnit) void reapNativeScope(a.scopeUnit).catch(() => {});
   apps.delete(key);
+}
+
+/** The same, and its program is gone when this is: what it was still writing is written. */
+export async function stopAppNow(key: string, ms = 5000) {
+  const a = apps.get(key);
+  stopApp(key);
+  if (!a || a.exited || a.proc.exitCode !== null || a.proc.signalCode !== null) return;
+  await new Promise<void>((ok) => {
+    const t = setTimeout(() => (killTree(a.proc.pid, 'SIGKILL'), ok()), ms);
+    a.proc.once('exit', () => (clearTimeout(t), ok()));
+  });
 }
 
 export function stopAllApps() {

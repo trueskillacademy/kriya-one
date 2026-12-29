@@ -2,6 +2,7 @@
 // lets Kriya in through a Unix socket once the server listens, and writes down what the copy tried to reach outside.
 //   node livereviewbox-run.mjs <socket> <program> <script>
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -33,6 +34,7 @@ const there = () => new Promise((ok) => {
   c.on('error', () => ok(false));
 });
 while (!(await there())) await new Promise((r) => setTimeout(r, 25));
+fs.rmSync(sock, { force: true }); // left by a start before this one
 net.createServer((a) => {
   const b = net.connect(port, '127.0.0.1');
   a.pipe(b).pipe(a);

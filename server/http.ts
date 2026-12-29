@@ -24,7 +24,7 @@ import * as deletes from './deletes.ts';
 import * as publish from './publish.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { setSelfLoad } from './canvascheck.ts';
-import { canvasCsp } from './csp.ts';
+import { canvasCsp, REVIEW_CSP } from './csp.ts';
 import { appRootStale, config, paths, REPO } from './config.ts';
 import { localWork } from './localwork.ts';
 import { refreshVocab, vocabTerms } from './vocab.ts';
@@ -34,6 +34,7 @@ import * as coach from './coach.ts';
 import * as companion from './companion.ts';
 import * as sdk from './sdk.ts';
 import * as sdkWorker from './sdkworker.ts';
+import * as liveReview from './livereview.ts';
 import * as os from './os.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
@@ -444,7 +445,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p === '/mcp' || p.startsWith('/api/agent/')) {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
     // The worker of an SDK app: its app's own tools here, and nothing anywhere else (sdkworker.ts).
-    const appWorker = p === '/mcp' && method === 'POST' ? sdkWorker.forToken(token) : null;
+    const appWorker = p === '/mcp' && method === 'POST' ? (sdkWorker.forToken(token) ?? liveReview.forToken(token)) : null; // (and a Live review's: livereview.ts)
     if (appWorker) return sdkWorker.handleMcp(req, res, await readJson(req), appWorker);
     const caller = callerForToken(token);
     if (!caller) return json(res, 401, { error: 'unknown session token' });
@@ -638,6 +639,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (!f) throw new HttpError(404, 'not found');
     // The bundled pdf.js (web/pdfview/pdfjs-<version>/) never changes under its versioned path.
     // An app of the OS view runs in this page only: cut off from the panel, however it is opened (docs/PROMPT-INJECTION.md).
+    if (p === '/ui/universe/live/stage.html') res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'" + panelAuth.frameAncestors());
     if (p === '/ui/universe/frame.html') res.setHeader('content-security-policy', canvasOrigin.UNIVERSE_CSP);
     return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
   }
@@ -673,6 +675,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // No remote loads but the version's own outside_origins; opaque on the panel's port (csp.ts).
     res.setHeader('content-security-policy', canvasCsp({}, side === 'panel', v?.outside));
     if (!v) throw new HttpError(404, 'no such canvas version');
+    if (v.source) await liveReview.pass(`canvas-${m[1]}`, req, res); // waits while Freeze changes it over
     if (v.backend) {
       // SB1: an app that doesn't start shows why on the canvas (its log), not a blank page or raw JSON; its own HTML
       // pages get the bridge (root-relative URLs stay under its token); an error it answers a page with shows its log.
@@ -708,6 +711,21 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Tool apps: /tools/<slug>/app/<file>
   m = p.match(/^\/tools\/([\w-]+)\/app(\/.*)?$/);
   if (m) {
+    const copy = liveReview.at(m[1]);
+    if (copy) {
+      // The copy of an app in a Live review: the owner's alone, shut off from everything outside.
+      if (who?.role !== 'owner' && who?.role !== 'password' && who?.role !== 'admin') throw new HttpError(403, 'a review copy is its owner’s');
+      if (!m[2]) return void res.writeHead(301, { location: `${entered ? canvasOrigin.PREFIX + entered.token : ''}${p}/${url.search}` }).end();
+      const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
+      if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
+      res.setHeader('content-security-policy', REVIEW_CSP);
+      const t = entered?.token;
+      return copy.review.serve(copy.which, req, res, m[2] + url.search, (h) => (t ? canvasOrigin.rewriteHtml(injectBridge(h), t) : injectBridge(h)), (root, rel) => {
+        const f = inside(root, decodeURIComponent(rel.split('?')[0]!));
+        if (!f) throw new HttpError(404, 'not found');
+        return sendFile(req, res, f, { bridge: true, token: t });
+      });
+    }
     const tool = getTool(m[1]);
     if (!tool?.app) throw new HttpError(404, 'no such tool app');
     if (!m[2]) return void res.writeHead(301, { location: `${entered ? canvasOrigin.PREFIX + entered.token : ''}${p}/${url.search}` }).end();
@@ -717,6 +735,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // VS Code (code-server, vscode.ts): started on demand, its WebSockets through attachUpgrades.
     // On the panel's own port (the canvas origin didn't answer the panel) it can't start: a page that says so.
     if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res, url.searchParams.get('kriya-why')) : vscode.serve(req, res, m[2] + url.search);
+    if (tool.source === 'user') await liveReview.pass(`tool-${tool.slug}`, req, res); // waits while Freeze changes it over
     if (tool.app.start) {
       const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` }, {}, userToolJail(tool));
       // (Kriya's own tools say themselves what changed.)
