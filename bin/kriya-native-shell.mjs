@@ -16,6 +16,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import {
+  bashArgsWithoutUserStartFiles,
   buildSeatbeltProfile,
   buildSeccompFilter,
   bwrapArgs,
@@ -111,6 +112,8 @@ function innerArgv() {
     }
     return execArgv;
   }
+  // MACGUARD1: on macOS a command's shell doesn't load ~/.profile and the like (the guard refuses them).
+  if (role === 'shell' && plan.platform === 'darwin') return ['/bin/bash', ...bashArgsWithoutUserStartFiles(shellArgs)];
   return [isWin ? defaultWindowsShell(process.env) : '/bin/bash', ...shellArgs];
 }
 

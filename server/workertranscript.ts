@@ -16,7 +16,33 @@ export type Counts = { tools: number; results: number; denied: number; errors: n
 const SUMMARY_CHARS = 400;
 const FULL_CHARS = 8000;
 // What Claude Code's permission rules, the jail (EACCES, EPERM) and the sandbox answer when they refuse.
-export const DENIED = /denied by your permission settings|permission to use .* (has been|was) denied|permission denied|operation not permitted|EACCES|EPERM|not allowed|refused by the jail|kriya-jail: (blocked|refused)|blocked by (the )?(guard|jail)|isn't available to a worker/i;
+const DENIED = /denied by your permission settings|permission to use .* (has been|was) denied|permission denied|operation not permitted|EACCES|EPERM|not allowed|refused by the jail|kriya-jail: (blocked|refused)|blocked by (the )?(guard|jail)|isn't available to a worker/i;
+
+// MACGUARD1: until the guard gave Claude Code a temp folder of its own, a Mac worker's commands printed these two about
+// the guard's surroundings, not about the command: the login shell's start file, and Claude Code's note of the folder the
+// command ended in. That note is written only after a command that worked, and its failure made the exit code 1.
+const START_FILE = /^\S*bash: \S*\/\.(profile|bash_profile|bash_login|bashrc): (Operation not permitted|Permission denied)$/;
+const CWD_NOTE = /^\S*bash: (line \d+: )?(\/private)?\/tmp\/claude-\w+-cwd: (Operation not permitted|Permission denied)$/;
+// A line that says the system or the guard refused: "cat: x: Operation not permitted", "[Errno 13] Permission denied: 'x'".
+// Not ssh's "Permission denied (publickey)": another machine said that.
+const REFUSED_LINE = /(^|[:\]-] ?)(operation not permitted|permission denied)( \((EPERM|EACCES|os error \d+)\))?(: .*|, .*)?[.'"]*$|\b(EPERM|EACCES): |refused by the jail|kriya-jail: (blocked|refused)|blocked by (the )?(guard|jail)/i;
+const NODE_REFUSED = /\n\s+code: 'E(PERM|ACCES)'[^]*\nNode\.js v[\d.]+$/;
+
+/** An error result without the two lines above. */
+export const withoutGuardNoise = (text: string) => text.split('\n').filter((l) => !START_FILE.test(l.trim()) && !CWD_NOTE.test(l.trim())).join('\n');
+
+/**
+ * What an error result is. A command that ran ("Exit code N") is denied only when what ended it was a refusal: its last
+ * line says so. The words elsewhere in its output (a log, an earlier part it went on after) don't count. Anything else (a
+ * refused tool call, another tool's error) is told by its text.
+ */
+export function errorStatus(text: string): 'ok' | 'denied' | 'failed' {
+  const code = text.match(/^Exit code (\d+)(\n|$)/)?.[1];
+  if (!code) return DENIED.test(text) ? 'denied' : 'failed';
+  if (code === '1' && text.split('\n').some((l) => CWD_NOTE.test(l.trim()))) return 'ok';
+  const out = withoutGuardNoise(text).trimEnd();
+  return REFUSED_LINE.test(out.slice(out.lastIndexOf('\n') + 1)) || NODE_REFUSED.test(out) ? 'denied' : 'failed';
+}
 
 // Secrets by their shape: API keys, tokens and private keys that need no context to be recognised, then a value after
 // a secret-named key (password=…, "token": "…", Authorization: Bearer …).
@@ -93,7 +119,8 @@ export function parse(lines: string[]): Entry[] {
         if (c?.type === 'tool_result') {
           const text = textOf(c.content);
           const name = prettyToolName(names.get(c.tool_use_id) ?? 'tool');
-          push({ ts, kind: c.is_error ? (DENIED.test(text) ? 'denied' : 'error') : 'result', id: c.tool_use_id, name, text, ...side });
+          const st = c.is_error ? errorStatus(text) : 'ok';
+          push({ ts, kind: st === 'ok' ? 'result' : st === 'denied' ? 'denied' : 'error', id: c.tool_use_id, name, text, ...side });
         } else if (c?.type === 'text' && String(c.text ?? '').trim()) push({ ts, kind: 'user', text: c.text, ...side });
       }
     }
