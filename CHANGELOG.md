@@ -16,8 +16,20 @@
   window in front, not Kriya. Meeting Coach shows over the full screen; its window can't be full screen itself there. After the red
   button, ⌘Tab brings the window back.
 
+- **Kriya's chat in full screen** (OSFULL1): a button at the top of Kriya's window lets the chat fill the whole Kriya window. The
+  same button or Esc brings the window back at its earlier size and place. Typed words, files, the place you were reading, a
+  running reply and listening stay. When you or Kriya open an app, the chat makes room for it. Kriya remembers the choice.
+
 ### Apps
 
+- **Choose the AI for a new app** (NEWAPP-AI1): Add New App shows which AI builds it, and **Change** offers every AI that is
+  ready, with its models and effort. What is not ready says why. The choice counts for another try and for later changes too. It
+  is never switched without telling you.
+- **Speak what a new app should do** (NEWAPP-VOICE1): press **Speak** and talk as long as you like, with pauses, until you press
+  **Stop**. The words are added to what is in the box. The text may now be 20,000 characters long (it was 400).
+- **Let Kriya make the icon** (NEWAPP-ICON1): beside the ready-made shapes and colours. If the drawing can't be used, the app is
+  ready all the same, with a ready-made icon. Right-click an app's icon → **Change icon** for another one, without building
+  the app again. A web app now has its icon in the browser's tab as well.
 - **An app you installed can use the microphone in the desktop app** (MIC-APP1), for example Live Captions. Kriya asks you once
   for each app: **Allow** or **Not now**. While it listens, a sign at the top names the app and has **Stop**. Only sound: never the
   camera, the screen or your location. Take it back in Settings → **Sign-ins** → **Connected apps** → **Microphone**.

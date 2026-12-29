@@ -168,6 +168,24 @@ and on every device at once, in the OS view and in Classic, also minimised or be
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
   anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
 
+## Add New App: the AI, the voice and the icon
+
+`web/universe/newapp/` is the page, `server/osnewapp.ts` keeps every app and its state.
+
+- **AI** (`server/osnewappai.ts`, `newapp/ai.js`): engine, model and effort from the same list as everywhere (`<kriya-start>`),
+  checked on the server. Kept with the app: `workerHooks.folderAi` gives it to any later worker in the app's folder.
+- **Voice** (`newapp/speak.js`, `newapp/spoken.js`): one listener for the whole page. The form borrows the microphone from
+  Kriya's window (`lend` / `giveBack` in `kriya/talk.js`), and each part is put where it belongs when it is written down.
+- **Icon** (`newapp/icon.js`, `server/osnewappsvg.ts`): the worker leaves `icon.svg` at the top of the app's folder. It is not
+  trusted: a strict list of elements and attributes, 24 KB, nothing that points outside. Kriya draws it itself, in plain Node,
+  on its own tile, and only that PNG goes on: to the desktop (`icon/get`), into a web app as `app-icon.png`, and into the
+  native package. Whatever is wrong with a drawing leaves the icon the app has, with the reason in `icon.note`. `icon/pick`
+  and `icon/make` change it later; a native app is then packed again from the files that are there. A worker the main Kriya sends
+  into the folder is told the rules (`workerHooks.folderNote`), and a new `icon.svg` is taken when it is done.
+
+Kriya's window in full screen is one more form of the same element (`full` in `kriya/window.js`): nothing is moved or loaded again.
+The desk calls `makeRoom()` before an app comes to the front.
+
 ## The microphone for an installed app (desktop app)
 
 `web/app/appmic.js` (both views), `web/bridge.js` (in the app's page), `server/appmic.ts` (who has a yes, `.one/appmic.json`).
