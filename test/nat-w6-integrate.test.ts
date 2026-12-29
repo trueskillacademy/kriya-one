@@ -22,7 +22,7 @@ test('a Codex session gets the file store in config.toml and SSL_CERT_FILE in it
   // Both land in the same turn: the config is written, then the guard's env (with engineTlsEnv) joins the session env.
   const codex = SRC('codex.ts');
   const run = codex.slice(codex.indexOf('async runTurn('));
-  const written = run.indexOf('this.writeConfig(spec)');
+  const written = run.indexOf('this.writeConfig(spec, lock)');
   const guarded = run.indexOf('Object.assign(sessionEnv, guard.env)');
   assert.ok(written > 0 && guarded > written, 'writeConfig, then the guarded env, in CodexSession.runTurn');
   assert.match(codex, /private writeConfig[\s\S]*?configToml\(/);

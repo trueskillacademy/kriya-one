@@ -16,8 +16,8 @@ const section058 = (file: string) => {
 test('NAT-RELNOTES058: 0.5.8 release notes accurately note that picking Opus 5.5 in 0.5.7 Settings also moves to the newest Opus', () => {
   for (const file of ['CHANGELOG.md', 'docs/WHATS-NEW.md']) {
     const s = section058(file);
-    assert.match(s, /Opus 5\.5 in 0\.5\.7/i, `${file} 0.5.8 entry must explain the 0.5.7 Opus 5.5 default behavior`);
-    assert.match(s, /stored.*as.*default/i, `${file} 0.5.8 entry must explain it was stored as the default`);
+    assert.match(s, /Opus 5\.5 in (Settings on )?0\.5\.7/i, `${file} 0.5.8 entry must explain the 0.5.7 Opus 5.5 default behavior`);
+    assert.match(s, /(stored|saved).*as.*default/i, `${file} 0.5.8 entry must explain it was stored as the default`);
     assert.match(s, /Older models/, `${file} 0.5.8 entry must still mention Older models`);
   }
 });

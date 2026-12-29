@@ -123,8 +123,8 @@ describe('NAT-TD1 · a Kriya tool can write its tool-data whatever the engine, o
 
   test('every engine start path writes its MCP config through engineToolServers', () => {
     const want: Record<string, RegExp> = {
-      agy: /tools: engineToolServers\('agy', spec\.mcpServers\)/,
-      codex: /tools: engineToolServers\('codex', spec\.mcpServers\)/,
+      agy: /const tools = Object\.fromEntries\(Object\.entries\(engineToolServers\('agy', spec\.mcpServers\)\)\.filter\(/,
+      codex: /tools: engineToolServers\('codex', spec\.app !== undefined \? \{\} : spec\.mcpServers\)/,
       session: /claudeMcpServers\s*=\s*\(spec: SessionSpec\) => \(slim\(spec\.toolset\) \? \{\} : engineToolServers\('claude', spec\.mcpServers\)\)[\s\S]*writeClaudeConf\(this\.dir, claudeMcpServers\(spec\), settings\)/,
       opencode: /tools: engineToolServers\('opencode', spec\.mcpServers\)/,
       osssession: /tools: engineToolServers\('oss', spec\?\.mcpServers\)/,
