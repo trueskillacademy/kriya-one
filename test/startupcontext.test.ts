@@ -18,6 +18,7 @@ store.load();
 const { paths } = await import('../server/config.ts');
 const { loadTools } = await import('../server/tools.ts');
 const { Session } = await import('../server/session.ts');
+const phones = await import('../server/onephones.ts');
 const master = await import('../server/master.ts');
 loadTools();
 
@@ -25,6 +26,11 @@ const settingsOf = (spec: any, name = 'master') => {
   const s = new Session(name) as any;
   s.writeConfig(spec, {});
   return JSON.parse(fs.readFileSync(path.join(paths.session(name), 'conf', 'settings.json'), 'utf8'));
+};
+const pair = (devices: unknown[]) => {
+  fs.mkdirSync(path.join(paths.home, '.one'), { recursive: true });
+  fs.writeFileSync(path.join(paths.home, '.one', 'phones.json'), JSON.stringify({ address: 'https://one.example', devices }));
+  phones._reset();
 };
 
 test('the master: the built-in tools it has its own of are denied by bare name, and Claude Code’s own skills are off', () => {
@@ -45,5 +51,16 @@ test('a worker keeps its tools and Claude Code’s skills', () => {
   const s = settingsOf({ label: 'w', cwd: HOME, model: 'sonnet', effort: 'low', mcpServers: {}, allowTools: [], addDirs: [], autoMemory: false }, 'w-x');
   for (const t of ['Artifact', 'Workflow', 'ReportFindings', 'ListAgents', 'ScheduleWakeup']) assert.ok(!s.permissions.deny.includes(t), t);
   assert.ok(!('disableBundledSkills' in s));
+});
+
+test('a phone, computer control and Gmail that are not set up start no tool server; a paired phone brings its own back', () => {
+  pair([]);
+  const names = () => Object.keys(master.masterSpec().mcpServers);
+  for (const t of ['android-device', 'desktop', 'gmail']) assert.ok(!names().includes(t), t);
+  assert.ok(names().includes('web-browser') && names().includes('file-search'));
+  pair([{ id: 'd1', name: 'Pixel', hash: 'sha256:' + 'b'.repeat(64), createdAt: new Date().toISOString(), revokedAt: null, claimedAt: new Date().toISOString(), lastSeen: null }]);
+  assert.ok(names().includes('android-device'));
+  assert.ok(!names().includes('gmail'));
+  pair([]);
 });
 

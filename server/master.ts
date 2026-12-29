@@ -40,7 +40,7 @@ import * as memlog from './memlog.ts';
 import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
 import { pairedName } from './telegram.ts';
-import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
+import { appliedServers, changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
 import { toolsView } from './progtools.ts';
 import { onSetupChanged, setupChanged } from './setupevents.ts';
 
@@ -101,7 +101,7 @@ export function masterSpec(): SessionSpec {
     cwd: paths.master,
     model: masterModel(),
     effort: masterEffort(),
-    mcpServers: mcpServersFor(masterSession.token, 'all'),
+    mcpServers: appliedServers(mcpServersFor(masterSession.token, 'all'), setupNow()),
     allowTools: [],
     // The assistant is for everything on this machine, so it may read and write anywhere under the home folder
     // (UPA_ADD_DIRS narrows that, e.g. to the folders mounted into an agent container).
