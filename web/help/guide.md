@@ -713,7 +713,8 @@ restart**, **Shared folders**, **Backup**).
   again also updates (see [getkriya.in](https://getkriya.in)).
 - **Roll back to** *the previous version*: before every update Kriya takes a light backup of what matters (memory,
   skills, settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or
-  caches). After an update, this button puts back the previous version and that backup. Your data as it was is moved
+  caches). It stops at 1 GB: what matters comes first, and drafts and other big folders are left out if there is no room.
+  The update's log names them. After an update, this button puts back the previous version and that backup. Your data as it was is moved
   aside into `update-backups` in Kriya's folder, never deleted. From a terminal: `install.sh --rollback` (Mac app:
   `install-app.sh --rollback`; Windows: `install-app.ps1 -Rollback`).
 - **Programming tools** (Advanced: System & diagnostics → **Programming tools**): Node.js, Python (with `uv`) and Git
@@ -958,7 +959,10 @@ on the right. Your work and your conversation are the same in both.
   and say what to change; **Review** collects several such notes. Apps that have a window of their own are not shown here.
 - **When Kriya shows you a page**, the Whiteboard comes to the front with it. While you type or talk it waits until you have
   finished. Automations and background jobs only show a note: press **Open** to see the page.
-- **AI Workforce:** every worker on the left. Click one to see its task and its last steps. **Stop** asks first.
+- **See what Kriya is doing:** press the state in Kriya's window ("Ready", "Working", with a small eye). AI Workforce opens at
+  **Kriya**, its first row: its last steps and its screen now. It is only for looking: you talk to Kriya, and stop it, in
+  Kriya's own window.
+- **AI Workforce:** Kriya first, then every worker. Click one to see its task and its last steps. **Stop** asks first.
 - **The row of workers** stands above the message box on a phone, and when Kriya's window is at the left or right. Press a worker
   to open it; point at it, or hold it on a phone, for its details. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or

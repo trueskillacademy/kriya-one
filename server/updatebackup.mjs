@@ -7,11 +7,14 @@
 //   service configs, sign-ins) · agent/state (chat, sessions' state, automations, approvals, secrets.env) ·
 //   agent/tools (the user's own tools' configs)
 // and never canvas history, workspaces, uploads, public, caches, logs, node_modules, .git or engine transcripts.
+// It stops at 1 GB (MAX_TOTAL_BYTES). What matters is copied first (copyOrder: memory, settings and sign-ins, chats,
+// automations and approvals, skills, tools and app data), drafts and other big folders of the assistant last, so that on
+// a large install only those are left out; the log says what (leftOut).
 // Megabytes, seconds. It goes to <instance>/update-backups/<UTC time>-<from version>/ (0700): files/ and manifest.json;
 // the last 3 are kept (KRIYA_UPDATE_BACKUPS_KEEP). A restore puts back exactly the backed-up set: each light file as it
 // was, and a light file the newer version added is moved aside (update-backups/<id>/replaced-<time>/), never deleted.
 // Plain Node.js, no dependencies, no TypeScript: it runs on the Node.js of the version being replaced (22 or 24).
-//   node server/updatebackup.mjs create  --inst DIR --from-version X [--to-version Y] [--from-app DIR] [--reason T] [--keep N] [--json]
+//   node server/updatebackup.mjs create  --inst DIR --from-version X [--to-version Y] [--from-app DIR] [--reason T] [--keep N] [--max-bytes N] [--json]
 //   node server/updatebackup.mjs list    --inst DIR [--json]
 //   node server/updatebackup.mjs latest  --inst DIR [--field NAME] [--json]      (exit 3: none)
 //   node server/updatebackup.mjs restore --inst DIR [--id ID|latest] [--dry-run] [--json]
@@ -78,6 +81,27 @@ export function walkLight(instDir) {
   };
   for (const r of ROOTS) visit(r);
   return { files, links };
+}
+
+/** 0 memory … 5 tools and app data: what matters. LAST: drafts, workspaces and whatever else lies in the assistant's folder. */
+const LAST = 9;
+export function rankOf(rel) {
+  const [, root, sub, below] = rel.split('/');
+  if (root !== 'master') return { '.one': 1, state: 2, skills: 4, tools: 5 }[root] ?? 0; // no root: kriya-one.env
+  if (sub === 'memory') return 0;
+  return below === undefined || sub === 'workflows' || sub.startsWith('.') ? 3 : LAST; // its own files, its settings
+}
+/** The files in the order they are copied until the limit: by rank, then small folders before big ones, each folder together. */
+export function copyOrder(files) {
+  const folder = (f) => f.path.split('/').slice(0, 3).join('/') + (f.path.split('/').length > 3 ? '/' : '');
+  const direct = (f) => (f.path.split('/').length > 3 ? 1 : 0);
+  const size = new Map();
+  for (const f of files) size.set(folder(f), (size.get(folder(f)) ?? 0) + f.size);
+  const key = new Map(files.map((f) => [f, [rankOf(f.path), direct(f), direct(f) ? size.get(folder(f)) : 0]]));
+  return files.map((f, i) => [f, i]).sort(([a, i], [b, j]) => {
+    const [x, y] = [key.get(a), key.get(b)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || (folder(a) < folder(b) ? -1 : folder(a) > folder(b) ? 1 : i - j);
+  }).map(([f]) => f);
 }
 
 function checkRel(rel) {
@@ -168,7 +192,7 @@ export function createBackup(opts) {
   const copied = [];
   const skipped = [];
   let bytes = 0;
-  for (const f of files) {
+  for (const f of copyOrder(files)) {
     if (f.size > maxFile) {
       skipped.push({ path: f.path, size: f.size, why: 'too large' });
       continue;
@@ -299,6 +323,28 @@ export function restoreBackup(opts) {
   };
 }
 
+/** What was left out, for the log: by folder and short, with a warning when something that matters is among it; '' when nothing was. */
+export function leftOut(skipped, maxTotal = MAX_TOTAL_BYTES, maxFile = MAX_FILE_BYTES) {
+  const list = (of) => {
+    const by = new Map();
+    for (const s of of) {
+      const at = s.path.split('/').slice(0, 3).join('/');
+      const was = by.get(at) ?? { n: 0, size: 0 };
+      by.set(at, { n: was.n + 1, size: was.size + s.size });
+    }
+    const all = [...by].sort((a, b) => b[1].size - a[1].size);
+    const more = all.length > 8 ? ` and ${all.length - 8} more` : '';
+    return all.slice(0, 8).map(([at, x]) => `${at} (${x.n} ${x.n === 1 ? 'file' : 'files'}, ${human(x.size)})`).join(', ') + more;
+  };
+  const over = skipped.filter((s) => s.why === 'over the total limit');
+  const large = skipped.filter((s) => s.why !== 'over the total limit');
+  return [
+    over.length ? `Left out, because the backup stops at ${human(maxTotal)}: ${list(over)}. They stay where they are, and going back does not change them.` : '',
+    over.some((s) => rankOf(s.path) < LAST) ? 'WARNING: memory, settings, chats or app data are among them. Make your own copy of Kriya’s folder before you update.' : '',
+    large.length ? `Left out, because a single file is over ${human(maxFile)}: ${large.length > 8 ? list(large) : large.map((s) => s.path).join(', ')}.` : '',
+  ].filter(Boolean).join('\n');
+}
+
 const human = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`);
 
 function cli(argv) {
@@ -314,9 +360,10 @@ function cli(argv) {
   const print = (v, text) => process.stdout.write(o.json ? JSON.stringify(v, null, 1) + '\n' : text + '\n');
   switch (cmd) {
     case 'create': {
-      const m = createBackup({ instDir: o.inst, fromVersion: o['from-version'], toVersion: o['to-version'], fromApp: o['from-app'], reason: o.reason, keep: o.keep ? Number(o.keep) : undefined });
+      const maxTotalBytes = Number(o['max-bytes']) > 0 ? Number(o['max-bytes']) : MAX_TOTAL_BYTES;
+      const m = createBackup({ maxTotalBytes, instDir: o.inst, fromVersion: o['from-version'], toVersion: o['to-version'], fromApp: o['from-app'], reason: o.reason, keep: o.keep ? Number(o.keep) : undefined });
       const name = m.instance;
-      print({ ...m, files: m.files.length, links: m.links.length }, `Kriya One: light backup of "${name}" before ${m.fromVersion || '?'} → ${m.toVersion || '?'}: ${m.files.length} files, ${human(m.bytes)} in ${(m.ms / 1000).toFixed(1)} s (${m.dir})${m.skipped.length ? `; ${m.skipped.length} large file(s) left out: ${m.skipped.map((s) => s.path).join(', ')}` : ''}`);
+      print({ ...m, files: m.files.length, links: m.links.length }, `Kriya One: light backup of "${name}" before ${m.fromVersion || '?'} → ${m.toVersion || '?'}: ${m.files.length} files, ${human(m.bytes)} in ${(m.ms / 1000).toFixed(1)} s (${m.dir})${m.skipped.length ? `\n${leftOut(m.skipped, maxTotalBytes)}` : ''}`);
       return 0;
     }
     case 'list': {

@@ -24,6 +24,11 @@ export type BackupManifest = {
 export type BackupEntry = BackupManifest & { dir: string; fileCount: number };
 
 export function walkLight(instDir: string): { files: { path: string; size: number; mode: number; mtimeMs: number }[]; links: { path: string; link: string }[] };
+/** The order the files are copied in until the limit: what matters first, drafts and other big folders last. */
+export function copyOrder<T extends { path: string; size: number }>(files: T[]): T[];
+export function rankOf(rel: string): number;
+/** What was left out, for the log; '' when nothing was. */
+export function leftOut(skipped: BackupManifest['skipped'], maxTotal?: number, maxFile?: number): string;
 export function listBackups(instDir: string): BackupEntry[];
 export function latestBackup(instDir: string): BackupEntry | null;
 export function pruneBackups(instDir: string, keep?: number): string[];
@@ -37,7 +42,7 @@ export function createBackup(opts: {
   now?: Date;
   maxFileBytes?: number;
   maxTotalBytes?: number;
-}): BackupManifest & { dir: string; files: unknown[]; links: unknown[] };
+}): BackupManifest & { dir: string; files: { path: string; size: number; mode: number; mtimeMs: number }[]; links: unknown[] };
 export function restoreBackup(opts: { instDir: string; id?: string; dryRun?: boolean }): {
   ok: boolean;
   dryRun: boolean;

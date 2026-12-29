@@ -878,7 +878,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       // NAT-UPDBACKUP1: the light backup before anything is swapped; no backup, no update.
       if (process.env.KRIYA_UPDATE_BACKUP !== '0') {
         try {
-          updateBackup.createBackup({ instDir, fromVersion: chk.current, toVersion: chk.latest!, fromApp: `${paths.appRoot}.prev`, reason: 'in-place update' });
+          const made = updateBackup.createBackup({ instDir, fromVersion: chk.current, toVersion: chk.latest!, fromApp: `${paths.appRoot}.prev`, reason: 'in-place update' });
+          const out = updateBackup.leftOut(made.skipped);
+          if (out) console.log(`update backup ${made.id}: ${out}`);
         } catch (e) {
           throw new UpdaterError(`the light backup of your data before the update failed: nothing was changed (${(e as Error).message})`, 500, 'backup_failed');
         }
