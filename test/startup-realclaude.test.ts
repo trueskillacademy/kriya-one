@@ -107,4 +107,8 @@ test('the real Claude Code program: the assistant starts with the smaller contex
   assert.ok(JSON.stringify(seen.at(-1).messages).includes('superseded_by'), 'the reference file was read');
   assert.equal(fs.readFileSync(index, 'utf8'), text, 'the index is as it was written');
   assert.equal((await owner('/api/one/startup')).measured?.tokens, 20_010, 'the count of the first answer');
+  // Kept for the next conversation's estimate: what the engine brought itself.
+  const last = Object.values(JSON.parse(fs.readFileSync(path.join(AGENT, 'state', 'startup-engine.json'), 'utf8'))) as { tokens: number }[];
+  assert.equal(last.length, 1);
+  assert.ok(last[0]!.tokens > 0 && last[0]!.tokens < 20_010, JSON.stringify(last));
 });

@@ -414,6 +414,16 @@ test('What it reads at the start (MEMCAP1): the count and the estimates, the lim
   // The first answer of the assistant's conversation, as Claude Code writes it.
   const master = path.join(AGENT, 'master');
   assert.equal((await call('/api/one/startup')).measured, null, 'no answer yet: an estimate'); // (and the session has its id)
+  await setMode('advanced');
+  for (const [name, o] of Object.entries({ 'desktop-light': {}, 'phone-light': { width: 390, height: 844, phone: true }, 'phone-dark': { width: 390, height: 844, phone: true, dark: true } })) {
+    const { p } = await signedIn(o);
+    await go(p, '#settings/assistant/startup');
+    const said = await p.locator('[data-startup="total"]').innerText();
+    assert.match(said, /^About [\d,]+00 tokens, an estimate\. It becomes exact after the first answer\.$/);
+    assert.ok(Number(said.replace(/\D/g, '')) > 24_000, said); // 27,798 were counted once
+    assert.match(await p.locator('.startup-card tr[data-key="engine"]').innerText(), /usual value/);
+    await p.locator('.startup-card').screenshot({ path: path.join(SHOTS, `startup-before-${name}.png`) });
+  }
   const sessionId = () => JSON.parse(fs.readFileSync(path.join(AGENT, 'state', 'state.json'), 'utf8')).sessions?.master?.sessionId;
   for (let i = 0; i < 50 && !sessionId(); i++) await new Promise((r) => setTimeout(r, 100));
   const id = sessionId();

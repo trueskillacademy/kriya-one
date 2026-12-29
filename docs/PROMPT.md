@@ -89,7 +89,9 @@ removed: the file followed within 1 to 8 s and the next turn got the note and us
   could move to `memory/MEMORY-ARCHIVE.md`. Kriya never changes the file (server/memcap.ts).
 - **Claude Code's own tools and skills** the main assistant doesn't need are off (`MASTER_OFF` in server/master.ts). Keep
   Workflow off while the built-in skills are off: with them off, its own description grows fourfold (seen in 2.1.358).
-- Settings → Your assistant → What it reads at the start shows each part.
+- Settings → Your assistant → What it reads at the start shows each part. Before the first answer the engine's line is
+  what the last counted conversation on that model left (`state/startup-engine.json`), else a usual value for Claude Code
+  (`ENGINE_USUAL_TOKENS` in server/startupsize.ts); the other engines get no number there.
 
 ## The start-up gate
 

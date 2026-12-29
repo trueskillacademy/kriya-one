@@ -4,7 +4,13 @@ import { api } from '../core.js';
 import { busy, h, live, msg, say } from '../ui.js';
 
 const n0 = (n) => Math.round(n).toLocaleString();
-const HOW = { estimated: 'estimate', rest: 'the rest of the count', usual: 'usual value' };
+const HOW = { estimated: 'estimate', rest: 'the rest of the count', last: 'estimate: what it was the last time', usual: 'estimate: the usual value', unknown: 'Kriya can’t count this engine’s own part' };
+/** After the number: what kind of number it is. */
+const total = (d) => {
+  if (d.measured) return ' counted by the model at the first answer of this conversation.';
+  if (d.parts.some((p) => p.tokens === null)) return ' of Kriya’s own texts. The engine adds its own part, which Kriya can’t count.';
+  return ', an estimate. It becomes exact after the first answer.';
+};
 
 export function startupCard() {
   const $m = msg();
@@ -15,12 +21,10 @@ export function startupCard() {
   let saved = '';
   const draw = (d) => {
     $body.replaceChildren(
-      h('p', { 'data-startup': 'total' },
-        h('b', {}, d.measured ? `${n0(d.measured.tokens)} tokens` : `About ${n0(d.about)} tokens`),
-        d.measured ? ' counted by the model at the first answer of this conversation.' : ' (estimate). The model’s own count comes with the first answer on Claude Code.'),
+      h('p', { 'data-startup': 'total' }, h('b', {}, d.measured ? `${n0(d.measured.tokens)} tokens` : `About ${n0(d.about < 1000 ? d.about : Math.round(d.about / 100) * 100)} tokens`), total(d)),
       h('table', { class: 'gx-savings', 'aria-label': 'What the assistant reads at the start, by part' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', { class: 'num' }, 'Tokens, about'))),
-        h('tbody', {}, d.parts.map((p) => h('tr', { 'data-key': p.id }, h('td', {}, p.title, h('div', { class: 'muted small' }, HOW[p.how])), h('td', { class: 'num' }, n0(p.tokens)))))),
+        h('tbody', {}, d.parts.map((p) => h('tr', { 'data-key': p.id }, h('td', {}, p.title, h('div', { class: 'muted small' }, HOW[p.how])), h('td', { class: 'num' }, p.tokens === null ? '–' : n0(p.tokens)))))),
     );
     const i = d.index;
     $index.textContent = `Now about ${n0(i.tokens)} tokens${i.level === 'over' ? ': over the limit. Ask your assistant to tidy it; old lines move to the archive, which it still searches.' : i.level === 'near' ? ': close to the limit.' : '.'}`;

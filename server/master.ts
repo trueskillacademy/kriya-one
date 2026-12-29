@@ -37,7 +37,7 @@ import * as modelSwitch from './modelswitch.ts';
 import { listSkills, onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
 import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
 import * as memcap from './memcap.ts';
-import { firstUsage, startupSize } from './startupsize.ts';
+import { firstUsage, lastEngine, noteEngine, startupSize } from './startupsize.ts';
 import * as memlog from './memlog.ts';
 import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
@@ -130,8 +130,8 @@ export function agentsMd(): string {
   });
 }
 
-/** MEMCAP1: what this conversation started with, per part (Settings → Your assistant → What it reads at the start). */
-export function startupView() {
+/** MEMCAP1: the characters of Kriya's own texts that a conversation starts with. */
+function startupTexts() {
   const size = (f: string) => {
     try {
       return fs.readFileSync(path.join(paths.master, f), 'utf8').length;
@@ -139,14 +139,31 @@ export function startupView() {
       return 0;
     }
   };
-  const lists = listsSkills(masterHarness);
-  const skills = lists ? listSkills().filter((s) => s.enabled && s.ok).reduce((n, s) => n + `- kriya:${s.name}: ${s.description}\n`.length, 0) : null;
+  const skills = listsSkills(masterHarness) ? listSkills().filter((s) => s.enabled && s.ok).reduce((n, s) => n + `- kriya:${s.name}: ${s.description}\n`.length, 0) : null;
+  return { instructions: claudeMd().length, own: size('INSTRUCTIONS.md'), memory: memcap.check().chars, skills };
+}
+/** The first answer's count, from Claude Code's transcript; the other engines have none. */
+const firstCount = () => (masterHarness === 'claude' && masterSession instanceof Session ? firstUsage(masterSession.transcriptFile(paths.master)) : null);
+
+/** MEMCAP1: what this conversation started with, per part (Settings → Your assistant → What it reads at the start). */
+export function startupView() {
   const m = memcap.check();
   return {
-    // Only Claude Code's transcript has the count; the other engines' lines are all estimates.
-    ...startupSize({ instructions: claudeMd().length, own: size('INSTRUCTIONS.md'), memory: m.chars, skills, measured: masterHarness === 'claude' && masterSession instanceof Session ? firstUsage(masterSession.transcriptFile(paths.master)) : null }),
+    ...startupSize({ ...startupTexts(), claude: masterHarness === 'claude', last: lastEngine(masterModel()), measured: firstCount() }),
     index: { level: m.level, tokens: m.tokens, limit: m.limit, long: m.long.length },
   };
+}
+/** After a turn: the first one of a conversation tells how much the engine brings itself; kept for the next one's estimate. */
+let countedIn = '';
+function noteStart(since: number, said: string) {
+  const id = masterSession.record.sessionId;
+  if (masterHarness !== 'claude' || countedIn === id) return;
+  countedIn = id;
+  try {
+    noteEngine({ model: masterModel(), first: firstCount(), since, texts: startupTexts(), said: said.length });
+  } catch (e) {
+    console.error(`master: the start-up count: ${(e as Error).message}`);
+  }
 }
 
 /** `## Shared folder` when the launchpad mounts its shared folder (UPA_SHARED_DIR); empty otherwise. */
@@ -879,6 +896,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   // The "stay free" guard counts this turn's tool calls (not housekeeping's).
   delegateGuard.turnStart();
   const nudgeAt = opts.quiet ? 0 : nudgeAfter();
+  const begun = Date.now();
   const r0 = await masterSession.runTurn(masterSpec(), prompt, {
     timeoutMs: 60 * 60_000,
     onEvent: (e) => {
@@ -899,6 +917,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   });
   const r = notSignedInExit(r0, masterHarness);
   if (r.ok) {
+    noteStart(begun, prompt ?? '');
     setupTold?.commit();
     indexTold?.commit();
     const settled = opts.items ? settleTurn(opts.items, r.text) : { silent: false, text: r.text };
