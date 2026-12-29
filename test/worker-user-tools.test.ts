@@ -325,6 +325,31 @@ describe('WORKERTOOL1 · a broken tool nobody named by hand is left out, and the
       assert.match(item.text, /All fine[\s\S]*"nofile2".*mcp\.mjs.*missing/);
       await auto.deleteAutomation(a.id);
     });
+
+  test('an automation whose worker finished before a restart and its report did not go out: told once, with what was left out', async () => {
+    tool('nofile2', { workers: true }, {});
+    toolsMod.loadTools();
+    const a = auto.createAutomation({ name: `t2 auto ${++n}`, when: 'Every weekday 10:00 IST', task: 'x', tools: ['sample', 'nofile2'] } as Parameters<typeof auto.createAutomation>[0]);
+    await auto.runNow(a.id);
+    const run = () => auto.history(a.id)[0]!;
+    const w = workers.getWorker(run().workerId!);
+    await workers.stopWorker(w.id);
+    // As saved by a server that ended between its finish and the end of its turn.
+    store.update(() => Object.assign(w, { status: 'done', pending: [], result: { status: 'done', summary: 'Before the restart', verification: '', outputs: [] }, report: { at: new Date().toISOString(), learned: '' } }));
+    for (const x of store.state.workers) if (x.id !== w.id && x.status !== 'stopped') await workers.stopWorker(x.id);
+    auto.startAutomations(); // before resumeWorkers, as main.ts does
+    try {
+      workers.resumeWorkers();
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      auto.stopAutomations();
+    }
+    assert.equal(run().status, 'done');
+    const items = store.state.inbox.filter((x) => /Before the restart/.test(x.text));
+    assert.equal(items.length, 1, JSON.stringify(items));
+    assert.match(items[0]!.text, /Ran without: .*"nofile2".*mcp\.mjs.*missing/);
+    await auto.deleteAutomation(a.id);
+  });
 });
 
 test('WORKERTOOL1 · every engine passes the worker\'s tools to its guard', () => {

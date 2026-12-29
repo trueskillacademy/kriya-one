@@ -781,7 +781,13 @@ async function pump(id: string, resume = false) {
       const turnStartedAt = Date.now();
       let sawEvent = false;
       // WORKERTOOL1: a tool that broke since the worker was made: the master gets the reason, not a worker without it.
-      const broken = toolProblem(w.tools, harnessOf(w));
+      // Not a turn that went on over a restart: it has its tools already. Its reason is told, and the next turn waits for it.
+      const why = toolProblem(w.tools, harnessOf(w));
+      if (why && wasResume) {
+        progress(id, `Its turn goes on, but ${why}`);
+        enqueue(`worker "${w.name}" (${w.id}) · tool broken`, `Its turn goes on after the restart, but ${why}. Repair it (then reload_tools): its next turn can't start without it.`);
+      }
+      const broken = wasResume ? null : why;
       const r: Awaited<ReturnType<HarnessSession['runTurn']>> = broken ? { ok: false, sent: false, text: '', reason: 'error', error: broken } : await s.runTurn(spec(w), prompt, {
         timeoutMs: 4 * 60 * 60_000,
         onReached: () => arrived(w),

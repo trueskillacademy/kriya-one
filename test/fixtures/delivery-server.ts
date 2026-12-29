@@ -6,6 +6,10 @@ import { store } from '../../server/store.ts';
 store.load();
 const workers = await import('../../server/workers.ts');
 const watchdog = await import('../../server/watchdog.ts');
+const tools = await import('../../server/tools.ts');
+const registry = await import('../../server/engineregistry.ts');
+registry.init({ read: () => null, write: () => {}, models: () => [] });
+tools.loadTools();
 workers.resumeWorkers();
 
 const fns: Record<string, (...a: any[]) => unknown> = {
@@ -14,6 +18,8 @@ const fns: Record<string, (...a: any[]) => unknown> = {
   finish: (id, summary) => workers.finish(id, { status: 'done', summary, verification: 'checked' }),
   stop: (id) => workers.stopWorker(id),
   view: (id) => workers.workerView(workers.getWorker(id)),
+  reloadTools: () => void tools.loadTools(),
+  taskTools: (mechanical: string[]) => void registry.setSettings({ workerTools: { mechanical } }),
   inbox: () => store.state.inbox,
   snapshot: (inMs) => watchdog.snapshot(Date.now() + inMs),
   urgent: (inMs) => watchdog.urgentLook(Date.now() + inMs),
