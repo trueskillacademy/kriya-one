@@ -93,6 +93,42 @@ test('DT-MEM1: createMemoryWatch triggers only after sustained RSS above limit a
   assert.equal(w.sample(limit + 100), false);
 });
 
+test('DT-MEM1: above 6 GB the watch triggers at the first look, not after 3 s', async () => {
+  const { createMemoryWatch } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
+  const GB = 1024 ** 3;
+  let t = 1000;
+  const w = createMemoryWatch({ now: () => t });
+  assert.equal(w.sample(6 * GB + 1), true, 'the first look');
+  t += 1000;
+  assert.equal(w.sample(5 * GB), false, 'between 4 and 6 GB: only when it stays there');
+  t += 1000;
+  assert.equal(w.sample(6 * GB), false);
+  t += 500;
+  assert.equal(w.sample(7 * GB), true, 'it grew past 6 GB meanwhile');
+  t += 1000;
+  assert.equal(w.sample(5 * GB), false, 'and the 3 s start again');
+  t += 3000;
+  assert.equal(w.sample(5 * GB), true);
+});
+
+test('DT-MEM1: an answer of our own is written only between whole lines of the server\'s output', async () => {
+  const { lineGate } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
+  const out: Buffer[] = [];
+  const g = lineGate((b: Buffer) => out.push(Buffer.from(b)));
+  const text = () => Buffer.concat(out).toString();
+  g.own('{"own":1}');
+  assert.equal(text(), '{"own":1}\n', 'nothing is half written: at once');
+  const shot = Buffer.from(`{"shot":"${'é'.repeat(50)}"}\n{"next":1}\n{"half":`);
+  g.pass(shot.subarray(0, 20)); // in the middle of a character
+  g.own('{"own":2}');
+  g.own('{"own":3}');
+  assert.doesNotMatch(text(), /own":2/, 'waits');
+  g.pass(shot.subarray(20));
+  g.pass(Buffer.from('2}\n'));
+  assert.deepEqual(text().trim().split('\n').map((l) => Object.keys(JSON.parse(l))[0]), ['own', 'shot', 'own', 'own', 'next', 'half']);
+  assert.match(text(), /é{50}/);
+});
+
 test('DT-MEM1: worker notes warn about pausing continuous WebGL loops before screenshots', async () => {
   const notesMd = fs.readFileSync(path.join(TOOL, 'notes.md'), 'utf8');
   assert.match(notesMd, /WebGL/i, 'notes.md mentions WebGL');

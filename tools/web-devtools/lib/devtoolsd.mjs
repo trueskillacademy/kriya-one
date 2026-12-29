@@ -18,6 +18,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ISOLATED_ROOT = '/var/lib/kriya-devtools';
 export const HEADLESS_SHELL = '/usr/local/bin/chromium-headless-shell';
 export const SESSION_MEM_LIMIT_GB = 4;
+/** A page can grow by about 1 GB a second: above this it is not given the 3 s. */
+const SESSION_MEM_HARD_GB = 6;
 const SESSION_MEM_SUSTAIN_MS = 3_000;
 const SESSION_MEM_SAMPLE_MS = 1_000;
 const KEEP_FILES_MS = 24 * 3600_000;
@@ -26,11 +28,15 @@ export function memoryLimitMessage(limitGb = SESSION_MEM_LIMIT_GB) {
   return `the page used more than ${limitGb} GB; pause its animation loop or make the scene smaller`;
 }
 
-/** Triggers only when RSS stays continuously above limitBytes for sustainMs. */
-export function createMemoryWatch({ limitBytes = SESSION_MEM_LIMIT_GB * 1024 ** 3, sustainMs = SESSION_MEM_SUSTAIN_MS, now = () => Date.now() } = {}) {
+/** Triggers when RSS stays continuously above limitBytes for sustainMs, or is above hardBytes at one look. */
+export function createMemoryWatch({ limitBytes = SESSION_MEM_LIMIT_GB * 1024 ** 3, hardBytes = SESSION_MEM_HARD_GB * 1024 ** 3, sustainMs = SESSION_MEM_SUSTAIN_MS, now = () => Date.now() } = {}) {
   let overSince = 0;
   return {
     sample(bytes) {
+      if (bytes > hardBytes) {
+        overSince = 0;
+        return true;
+      }
       if (bytes > limitBytes) {
         const t = now();
         if (!overSince) {
@@ -48,6 +54,30 @@ export function createMemoryWatch({ limitBytes = SESSION_MEM_LIMIT_GB * 1024 ** 
     },
     reset() {
       overSince = 0;
+    },
+  };
+}
+
+/**
+ * The server's output passes through as it comes (pass); a line of our own (own) waits for the end of a line that is
+ * only half written, such as a large screenshot.
+ */
+export function lineGate(write) {
+  let whole = true;
+  const waiting = [];
+  const flush = () => {
+    for (const l of waiting.splice(0)) write(Buffer.from(l + '\n'));
+  };
+  return {
+    pass(chunk) {
+      const end = waiting.length ? chunk.indexOf(10) + 1 : 0;
+      if (end) write(chunk.subarray(0, end)), flush();
+      if (end < chunk.length) write(chunk.subarray(end));
+      whole = chunk.length ? chunk[chunk.length - 1] === 10 : whole;
+    },
+    own(line) {
+      waiting.push(line);
+      if (whole) flush();
     },
   };
 }
@@ -432,7 +462,13 @@ function main() {
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  child.stdout.pipe(process.stdout);
+  let room = true;
+  const gate = lineGate((b) => (room = process.stdout.write(b)));
+  child.stdout.on('data', (d) => {
+    gate.pass(d);
+    if (!room) child.stdout.pause();
+  });
+  process.stdout.on('drain', () => child.stdout.resume());
   let pendingMemError = null;
   let reapingBrowser = false;
   readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
@@ -442,7 +478,7 @@ function main() {
         if (m?.method === 'tools/call' && m.id != null) {
           const msg = pendingMemError;
           pendingMemError = null;
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: msg }], isError: true } }) + '\n');
+          gate.own(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: msg }], isError: true } }));
           return;
         }
       } catch {}
