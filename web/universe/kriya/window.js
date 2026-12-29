@@ -7,6 +7,7 @@ import { fileLink, h, md } from '/ui/app/dom.js';
 import { opLabel } from '/ui/app/housekeeping.js';
 import { patchActivity } from '/ui/app/steps.js';
 import { icon } from '/ui/icons.js';
+import { isSpeaking, stopSpeaking, voice } from '/ui/voice.js';
 import { followScroll } from '/ui/kit/live.js';
 import { trusted } from '/ui/panelauth.js';
 import { failedNodes } from '/ui/voicefailed.js';
@@ -27,6 +28,11 @@ const FORM_ICON = {
   float: '<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5"/><rect width="10" height="8" x="12" y="12" rx="2"/>',
   mini: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5c.4 2.8 1.7 4.1 4.5 4.5-2.8.4-4.1 1.7-4.5 4.5-.4-2.8-1.7-4.1-4.5-4.5 2.8-.4 4.1-1.7 4.5-4.5z"/>',
 };
+// Esc leaves the full-screen chat last. What else is open or running takes that press for itself, some of it before this window
+// hears it: so it is looked at before anyone has acted on it.
+const TAKES_ESC = 'dialog[open], [role="menu"]:not([hidden]), .kw-pop, :popover-open';
+let escTaken = false;
+addEventListener('keydown', (e) => e.key === 'Escape' && (escTaken = e.isComposing || voice.state === 'rec' || !!document.querySelector(TAKES_ESC)), true);
 const drawing = (paths) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
@@ -187,7 +193,7 @@ function parts(desk, talk, phone = false) {
   const box = h('div', { class: 'k-below' });
   function belowOf() {
     const s = talk.S;
-    return below(s, desk.front(), seenJob === s?.job?.id);
+    return below(s, L.full ? null : desk.front(), seenJob === s?.job?.id); // full screen: the app in front is not seen, so “Show me” is there
   }
   function drawBelow(b = belowOf(), small = false) {
     if (b?.kind === 'work' && !b.acts.length && !(b.next.length && !small)) b = null;
@@ -269,7 +275,9 @@ function parts(desk, talk, phone = false) {
     o.setAttribute('aria-label', label);
     o.title = label;
   }
-  return { log, logBox, follow, look, box, orb, stateLine, drawLog, drawBelow, belowOf, drawLook, drawOrb, orbInside, showMe, DO, button, dropButton };
+  const idOf = (el) => [...drawn].find(([, d]) => d.el === el)?.[0];
+  const elOf = (id) => drawn.get(id)?.el;
+  return { idOf, elOf, log, logBox, follow, look, box, orb, stateLine, drawLog, drawBelow, belowOf, drawLook, drawOrb, orbInside, showMe, DO, button, dropButton };
 }
 
 // ================= on a computer =================
@@ -287,10 +295,12 @@ export function mountKriya(el, desk) {
     }
   })();
   const formWas = desk.osPrefs?.get().form ?? mem.form; // the form is kept by Kriya, the place on this screen by the browser
-  const st = { form: FORMS.some(([f]) => f === formWas) ? formWas : 'float', big: mem.big ?? 'float', at: { float: mem.float ?? null, mini: mem.mini ?? null }, open: false };
+  const st = { form: FORMS.some(([f]) => f === formWas) ? formWas : 'float', big: mem.big ?? 'float', at: { float: mem.float ?? null, mini: mem.mini ?? null }, open: false, full: false };
+  /** How it is drawn: st.form, or over everything (full), which goes back to st.form. A phone’s chat fills the screen anyway. */
+  const shape = () => (st.full && !desk.phone ? 'full' : st.form);
   const keep = () => {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ form: st.form, big: st.big, float: st.at.float, mini: st.at.mini }));
+      localStorage.setItem(KEY, JSON.stringify({ form: st.form, big: st.big, float: st.at.float, mini: st.at.mini, full: st.full }));
     } catch {}
   };
 
@@ -300,7 +310,8 @@ export function mountKriya(el, desk) {
   const orb = P.orb();
   const C = createComposer(talk, el, { tools: [tools.gear, tools.compact, tools.clear], orb, here: !desk.phone });
   const forms = h('div', { class: 'k-forms', role: 'group', 'aria-label': 'Kriya’s window' }, FORMS.map(([f, label]) => h('button', { type: 'button', 'data-form': f, 'aria-label': label, title: label, onclick: () => (setForm(f), focusForm()) }, drawing(FORM_ICON[f]))));
-  const top = h('div', { class: 'k-top' }, mark(), tools.chip, h('span', { class: 'k-sp' }), forms);
+  const fullBtn = h('button', { type: 'button', class: 'k-ib k-full-btn', onclick: () => setFull(!st.full) });
+  const top = h('div', { class: 'k-top' }, mark(), tools.chip, h('span', { class: 'k-sp' }), forms, fullBtn);
   const miniOrb = P.orb();
   miniOrb.append(mark());
   const badge = h('span', { class: 'k-badge', 'aria-hidden': 'true' });
@@ -332,6 +343,8 @@ export function mountKriya(el, desk) {
   function place() {
     const a = area();
     if (!a.w) return;
+    // Over everything: the desk keeps what it was told last, so the open apps stay as they are underneath.
+    if (shape() === 'full') return void (el.style.translate = 'none');
     let at = null;
     if (st.form === 'float' || st.form === 'mini') {
       const size = st.form === 'float' ? { w: FLOAT, h: el.offsetHeight } : { w: MINI, h: MINI };
@@ -353,7 +366,7 @@ export function mountKriya(el, desk) {
   let drag = null;
   function draggable(handle, form) {
     handle.addEventListener('pointerdown', (e) => {
-      if (st.form !== form || e.button || !e.isPrimary || (form === 'float' && e.target.closest('.k-forms'))) return;
+      if (shape() !== form || e.button || !e.isPrimary || (form === 'float' && e.target.closest('.k-forms, .k-full-btn'))) return;
       const o = el.parentElement.getBoundingClientRect();
       const r = el.getBoundingClientRect();
       const from = { x: e.clientX, y: e.clientY, l: r.x - o.x, t: r.y - o.y };
@@ -404,14 +417,53 @@ export function mountKriya(el, desk) {
     const a = el.getBoundingClientRect();
     if (st.form !== 'mini') st.big = st.form;
     st.form = f;
-    st.open = false;
+    st.open = st.full = false;
     keep();
     desk.osPrefs?.keep('form', f);
     draw();
     P.follow.toBottom();
+    grown(a);
+  }
+  /** From where it was to where it is. */
+  function grown(a) {
     const b = el.getBoundingClientRect();
     if (!calm.matches && a.width && b.width) el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${Math.min(3, a.height / b.height)})`, transformOrigin: '0 0', opacity: 0.5 }, { transform: 'none', transformOrigin: '0 0', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }
+  /** The first message in view and where it stands: the same place in the conversation when the window is another size. */
+  let read = null;
+  function reading() {
+    if (P.follow.following) return null;
+    const edge = P.log.getBoundingClientRect().top;
+    const c = [...P.log.children].find((x) => x.getBoundingClientRect().bottom > edge);
+    return c && { id: P.idOf(c), by: c.getBoundingClientRect().top - edge, last: P.log.last };
+  }
+  function readOn(at) {
+    const c = at && at.last === P.log.last && P.elOf(at.id);
+    if (!c) return P.follow.toBottom();
+    P.log.scrollTop += c.getBoundingClientRect().top - P.log.getBoundingClientRect().top - at.by;
+  }
+  /** The chat over the whole of Kriya's window, and back to the size and place it had. Nothing in it is made anew. */
+  function setFull(on) {
+    if (on === st.full || (on && st.form === 'mini')) return;
+    const a = el.getBoundingClientRect();
+    const all = P.log.childElementCount && shape() !== 'float'; // the small window has only the last words
+    const at = all ? reading() : read;
+    st.full = on;
+    keep();
+    draw();
+    if (on || st.form !== 'float') readOn(at);
+    else (read = at), P.follow.toBottom();
+    grown(a);
+    if (document.activeElement === document.body) P.log.focus({ preventScroll: true });
+  }
+  const onEsc = (e) => {
+    if (e.key !== 'Escape' || escTaken || e.defaultPrevented || e.repeat || e.ctrlKey || e.altKey || e.metaKey || shape() !== 'full') return;
+    e.preventDefault(); // and the computer's own full screen stays
+    e.stopImmediatePropagation();
+    if (isSpeaking()) return stopSpeaking();
+    setFull(false);
+  };
+  addEventListener('keydown', onEsc);
   const focusForm = () => (st.form === 'mini' ? miniOrb : forms.querySelector(`[data-form="${st.form}"]`))?.focus({ preventScroll: true });
   // The icon opens its small box when it is used; it has a line to type in.
   miniOrb.addEventListener('click', () => {
@@ -430,10 +482,18 @@ export function mountKriya(el, desk) {
   function draw() {
     const v = talk.view();
     const S = talk.S;
-    el.dataset.form = st.form;
+    const form = shape();
+    L.full = form === 'full';
+    el.dataset.form = form;
     el.dataset.voice = v.state;
+    // What is covered takes no key and no click, and a screen reader does not read it.
+    for (const x of document.querySelectorAll('#area, .dock')) if (x.inert !== L.full) x.inert = L.full;
+    redraw(fullBtn, L.full, () => icon(L.full ? 'minimize' : 'maximize'));
+    fullBtn.setAttribute('aria-label', L.full ? 'Leave full screen' : 'Chat in full screen');
+    fullBtn.title = L.full ? 'Leave full screen (Esc)' : 'Chat in full screen';
+    forms.hidden = L.full;
     for (const b of forms.children) b.setAttribute('aria-pressed', String(b.dataset.form === st.form));
-    const float = st.form === 'float';
+    const float = form === 'float';
     const b = P.belowOf();
     // A question, and what is said with only the icon there, open its box by themselves; a result does not.
     if (st.form === 'mini' && ((S?.ask && asked !== S.ask.id) || L.take)) st.open = true;
@@ -446,12 +506,12 @@ export function mountKriya(el, desk) {
     tools.draw();
     C.draw();
     P.drawLog(float || st.form === 'mini');
-    P.drawBelow(b, st.form !== 'left' && st.form !== 'right');
+    P.drawBelow(b, float || form === 'mini');
     // One conversation, one set of buttons: in the icon's box while that is what is open.
     const inBub = st.form === 'mini';
     if (inBub && P.logBox.parentElement !== bubLog) bubLog.append(P.logBox), bubBelow.append(P.box), bubLook.before(tools.chip), bub.append(C.el);
     else if (!inBub && P.logBox.parentElement !== el) el.insertBefore(P.logBox, below), below.append(P.box), top.children[0].after(tools.chip), below.after(C.el);
-    if (!desk.phone) strip(talk.feed, hasStrip(st.form) ? C.el : null);
+    if (!desk.phone) strip(talk.feed, hasStrip(form) ? C.el : null);
     P.drawOrb(miniOrb, v.state, false);
     redraw(badge, v.state, () => P.orbInside(v.state));
     bub.hidden = !(inBub && st.open);
@@ -460,15 +520,18 @@ export function mountKriya(el, desk) {
     text(bubWord, v.state === 'ready' && b?.title ? '' : [v.title, v.state === 'recording' ? endHint(L) : v.sub].filter(Boolean).join(': ')); // the words themselves are in the conversation: told once, not at every word
     place();
   }
-  const offs = [talk.on(draw), ...['front', 'room', 'theme', 'apps'].map((t) => desk.on(t, draw))];
+  const offs = [talk.on(draw), ...['front', 'room', 'theme', 'apps', 'phone'].map((t) => desk.on(t, draw)), () => removeEventListener('keydown', onEsc)];
   const size = new ResizeObserver(() => place());
   size.observe(el.parentElement);
   size.observe(el);
-  draw();
+  draw(); // first in its own form: the desk is told that place
+  if (mem.full && st.form !== 'mini') (st.full = true), draw(), P.follow.toBottom();
 
   return {
     form: () => st.form,
     setForm,
+    /** An app is to be seen, whoever opened it: the full-screen chat goes back to its window. */
+    makeRoom: () => setFull(false),
     focusInput() {
       if (st.form === 'mini') (st.open = true), draw();
       C.focus();

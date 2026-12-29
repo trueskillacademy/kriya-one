@@ -51,6 +51,7 @@ let leaving = false;
 let desktop = null; // desktop.js and phone.js, made once the `desk` object is there
 let phone = null;
 let kWin = null; // Kriya's window
+let settled = false; // the apps that were open are back: what opens from now on is news
 
 // Who has the desk: one window at a time (server/universebridge.ts). This page takes it from another one only when the person
 // opened it or pressed "Use it here": not when the browser loads the tab again by itself (the entry in its history has our
@@ -671,6 +672,7 @@ function leaveFront(id) {
 function show(id, { focus = true } = {}) {
   const app = apps.get(id);
   if (!app || app.status === 'coming') return;
+  if (settled) kWin?.makeRoom?.(); // over a full-screen chat nobody would see it
   const w = win(id);
   const first = !w.on || (!desk.phone && w.min);
   if (!w.on && !desk.phone) {
@@ -741,6 +743,7 @@ const canvasNews = canvasFront({
 desk.canvasNews = (e) => leaving || canvasNews.heard(e);
 /** Everything off the screen, and back to the same places. Nothing is closed. */
 function showDesktop(on = front !== null) {
+  if (settled) kWin?.makeRoom?.();
   if (on) {
     if (!front) return;
     away = recent.filter(visible);
@@ -773,6 +776,7 @@ function go(id, lead) {
     const to = follows({ front, kAt }, id);
     kAt = id;
     if (to) return show(id, { focus: false });
+    if (front === id) kWin?.makeRoom?.(); // Kriya works in what is in front, behind the full-screen chat
   }
   if (!w.on) {
     w.on = w.min = true;
@@ -969,6 +973,7 @@ async function load() {
     if (path) void w.ready.then(() => w.call?.(crypto.randomUUID(), 'open', { path, name: path.split(/[\\/]/).at(-1) })).then(() => tellView(true)).catch((e) => desk.toast(e.message));
   }
   tellRoom();
+  settled = true;
   remember({ again: null });
 }
 

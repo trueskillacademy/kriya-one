@@ -337,7 +337,7 @@ function createTalk(desk) {
   // While it records, its talk button (and F8) sends what was said, as in Classic. Enter in the message box is Send, and Esc is
   // the listener above: a menu that is open has it first.
   initClicker({
-    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), cancel: () => cancel() || void stop(),
+    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
     repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), changes: () => {}, dictating: () => false,
     keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });

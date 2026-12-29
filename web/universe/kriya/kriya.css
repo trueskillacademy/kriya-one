@@ -34,6 +34,18 @@
 .kw:is([data-form="float"], [data-form="mini"]) { transition: translate .2s var(--k-soft); }
 .kw.drag { transition: none; }
 
+/* Over everything but the top line, and under menus and messages: one column, no wider than one reads well. */
+.kw[data-form="full"] { --k-col: max(18px, calc((100% - 760px) / 2)); z-index: 960; top: var(--k-top, 34px); bottom: 0; left: 0; right: 0; background: var(--ts-surface); }
+.kw[data-form="full"] .k-top { height: 48px; padding: 0 14px; border-bottom: 1px solid var(--k-hair); }
+.kw[data-form="full"] .k-talk { min-height: 34px; padding-inline: var(--k-col); }
+.kw[data-form="full"] .k-log { padding: 12px var(--k-col) 14px; gap: 14px; font-size: 15px; line-height: 1.55; }
+.kw[data-form="full"] :is(.k-slot, .kw-ws, .k-ask) { width: min(760px, 100% - 36px); margin-inline: auto; }
+.kw[data-form="full"] .k-slot .k-below { margin-inline: 0; }
+.kw[data-form="full"] .k-kri { line-height: 1.55; } .kw[data-form="full"] .k-you { max-width: 80%; }
+.kw[data-form="full"] .k-ask { margin-bottom: 16px; padding: 5px; } .kw[data-form="full"] .k-ask textarea { font-size: 15px; max-height: 212px; }
+.kw[data-form="float"] .k-forms button { width: 26px; } .kw[data-form="float"] .k-top { gap: 5px; }
+.kw .k-full-btn { width: 28px; height: 30px; } .kw .k-full-btn svg { width: 16px; height: 16px; } .kw[data-form="full"] .k-full-btn { width: 36px; height: 36px; } .kw[data-form="full"] .k-full-btn svg { width: 18px; height: 18px; }
+
 .k-top { display: flex; align-items: center; gap: 7px; height: 42px; padding: 0 8px 0 13px; flex: none; }
 .k-mark { width: 22px; height: 22px; } .k-sp { flex: 1; }
 .kw[data-form="float"] .k-top { height: 39px; cursor: grab; touch-action: none; user-select: none; } .kw.drag .k-top { cursor: grabbing; }
