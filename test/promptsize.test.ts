@@ -79,10 +79,14 @@ test('config-driven: phone, computer control, Gmail, machines, vault and board a
   }
 });
 
-test('AGENTS.md (Codex) and GEMINI.md (Antigravity) carry the same text, the memory index inlined', () => {
+test('AGENTS.md (Codex) and GEMINI.md (Antigravity) carry the same text with the skills’ list, the memory index inlined', () => {
   for (const f of Object.keys(LIMITS)) {
     const r = out[f]!;
     assert.doesNotMatch(r.agents, /^@memory\/MEMORY\.md$/m);
-    assert.equal(r.agents.replace(/\n# Memory index[\s\S]*$/, ''), r.claude.replace(/\n@memory\/MEMORY\.md\n$/, ''), f);
+    // The skills part differs: Claude Code lists the skills itself, the others have only the list here (MEMCAP1).
+    const rest = (md: string) => md.split(/\n(?=## )/).filter((c) => !c.startsWith('## Memory and skills')).join('\n');
+    assert.equal(rest(r.agents).replace(/\n# Memory index[\s\S]*$/, ''), rest(r.claude).replace(/\n@memory\/MEMORY\.md\n$/, ''), f);
+    assert.match(r.agents, /Your skills:\n- /);
+    assert.doesNotMatch(r.claude, /Your skills:\n- /);
   }
 });

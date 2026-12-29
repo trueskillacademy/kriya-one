@@ -6,8 +6,9 @@ Code reads `$UPA_HOME/master/CLAUDE.md`; Codex gets the same text as AGENTS.md a
 files past its per-file limit), with the `@`-includes (the memory index, the owner's INSTRUCTIONS.md) inlined
 (`agentsMd()`).
 
-Since 0.4.8 (N17) the text is kept short: about 19k characters on a fresh Kriya One, 21k with one joined machine and the
-engines signed in, 24k with everything set up (it was about 50k; Claude Code warns over 40k). Three rules keep it so.
+The text is kept short: about 18k characters on a fresh Kriya One, 20k with one joined machine and the engines signed
+in, 23k with everything set up (Claude Code warns over 40k). Rules stay in it; how-tos are in reference/. Three rules
+keep it so.
 
 ## 1. Only what applies (server/promptsetup.ts)
 
@@ -24,7 +25,9 @@ In Kriya One, `setup()` reads what is set up (cheap file reads, every turn) and 
 | `## Other agents` list (else two lines) | another Kriya One is added |
 
 A tool that is not set up is named on one line ("Not set up yet, so not listed: … (needs …)") so the assistant can tell
-the user the step. Its MCP server still runs: only the text changes. The safety rules are always in: approvals before
+the user the step. For the main assistant its MCP server is not started either, so its tools' names are not in the
+context; it is back once the tool is set up and the session starts anew. Workers keep the tools they are given. Only
+engines that work now have a line; the others are named in one ("Not ready: …"). The safety rules are always in: approvals before
 anything outward-facing, untrusted content, never a password or a code through the chat, hand-offs. Under a launchpad
 (multi) `setup()` is null and every part is in, as before.
 
@@ -43,6 +46,9 @@ Long how-tos are files the assistant reads when it needs them; the text keeps on
 | `reference/housekeeping.md` | compact, clear, `switch_model`, auto-compact |
 | `reference/skills.md` | the skill format (with the `write-a-skill` skill) |
 | `reference/automations.md` | triggers, runs, approvals inside a run |
+| `reference/workers.md` | the brief's fields, looking into a worker, learnings |
+| `reference/memory.md` | the memory files' format, the archive, history, the log and undo |
+| `reference/services.md` | adding and testing speech, local model, embedding and image services |
 | `reference/engines.md` | handing work to an engine on a joined machine, what each engine is good for |
 
 They are written with CLAUDE.md (only when changed); a file that no longer applies is removed. MCP verb details stay
@@ -74,10 +80,27 @@ again next time); a compaction, a clear, a model switch or a restart starts a se
 (`setupToldNow`). Checked live on a throwaway Kriya One (Codex): a machine joined and removed, a phone paired and
 removed: the file followed within 1 to 8 s and the next turn got the note and used it.
 
+## What else is in the context at the start
+
+- **Skills**: Claude Code lists the plugin's skills itself, so only AGENTS.md and GEMINI.md carry the list. Descriptions
+  are one or two lines (docs/SKILLS.md).
+- **The memory index** (`memory/MEMORY.md`): about 5,000 tokens at most (`memory.indexTokens`). Kriya looks at it before
+  every turn and after a Write or Edit; near or over the limit the assistant is told which lines are too long and which
+  could move to `memory/MEMORY-ARCHIVE.md`. Kriya never changes the file (server/memcap.ts).
+- **Claude Code's own tools and skills** the main assistant doesn't need are off (`MASTER_OFF` in server/master.ts). Keep
+  Workflow off while the built-in skills are off: with them off, its own description grows fourfold (seen in 2.1.358).
+- Settings → Your assistant → What it reads at the start shows each part.
+
+## The start-up gate
+
+`scripts/startup-gate/gate.mjs` compares two checkouts side by side on a throwaway Kriya: the exact size of each part, real
+tokens and an accuracy set (`cases.mjs`). The last two need a signed-in Claude Code; `--stub` only proves the scripts.
+Run it before a change to this text is released: a case that got worse puts the text back.
+
 ## The size gate
 
 `node scripts/prompt-size.mjs` renders the text for three setups (`test/promptrender.ts`: fresh, professional-like,
 everything) and prints a table per section and per tool line; `--file <CLAUDE.md>` prints it for a copy of an
-instance's file. `test/promptsize.test.ts` (part of `npm test` and `ci:local`) fails over 22k / 28k / 34k characters,
+instance's file. `test/promptsize.test.ts` (part of `npm test` and `ci:local`) fails over 20.5k / 22k / 25k characters,
 checks the safety rules are in every setup, that the gated parts appear exactly when they apply, and that every
 `reference/…` file the text names is written; `test/promptsetup.test.ts` checks the note and the rewrite.

@@ -200,9 +200,12 @@ test('service_add of a port the container\'s firewall still closes (this machine
 
 test('the master’s CLAUDE.md (Kriya One): how to add a service by voice, the settings verbs, and the local model when there is one', async () => {
   let t = models.localModelsSection();
-  assert.match(t, /service_add\(\{url, kind\?\}\)/);
+  assert.match(t, /service_add\(\{url\}\)`, reference\/services\.md/);
   assert.match(t, /settings_change/);
-  assert.match(t, /ask before\s+calling `restart_kriya`/);
+  assert.match(t, /Ask before `restart_kriya`; never restart on your own/);
+  // In full in reference/services.md (MEMCAP1).
+  assert.match(models.servicesReference(), /service_add\(\{url, kind\?\}\)/);
+  assert.match(models.servicesReference(), /ask before\s+calling `restart_kriya`/);
   assert.doesNotMatch(t, /harness: "local"/, 'no local model yet');
   const llm = http.createServer((req, res) => {
     req.resume();

@@ -1,10 +1,9 @@
 ---
 name: put-it-online
-description: "Put an app online on Firebase / GCP: per-app app.json & Publish panel, Accounts sign-in, Spark/Blaze, rules, preview → approval → live."
-when_to_use: "put this app online; publish my app; deploy to Firebase; host this site on the web; share my app with a public link; add Google sign-in and Firestore to my app; set up Firebase Hosting; roll back a deployment"
+description: "Puts an app or site online on Firebase or Google Cloud, with approval before it goes live. Use to publish, deploy, host or share an app by a public link, add Google sign-in to it, or roll back."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-09T00:00:00.000Z"
+  kriya-updated: "2026-12-29T00:00:00.000Z"
 ---
 # Put an app online (per-app publishing)
 

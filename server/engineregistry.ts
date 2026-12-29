@@ -541,8 +541,11 @@ const state = (r: EngineRecord) =>
  *  long form of rule 1, a host machine's engines, is reference/engines.md, enginesReference). */
 export function enginesSection(running: { id: EngineId; label: string; model: string }): string {
   if (config.mode !== 'one') return '';
+  // Only the engines that work now have a line; the rest are named in one, so the assistant can offer the sign-in.
+  const works = records.filter((r) => r.id === running.id || (r.available && r.signedIn !== false));
+  const others = records.filter((r) => !works.includes(r)).map((r) => `${r.label} (${state(r)})`);
   const lines = records.length
-    ? records
+    ? works
         .map((r) => {
           const bits = [`**${r.label}** (\`harness: "${r.id}"\`): ${state(r)}${r.id === running.id ? '; you run on it' : ''}.`];
           if (r.available && r.signedIn && r.models.length) bits.push(`Models: ${r.models.slice(0, 6).map((m) => (m.id ? `\`${m.id}\`` : m.label)).join(', ')}${r.models.length > 6 ? ', …' : ''}.`);
@@ -568,7 +571,7 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
 
 Engines on this computer (Settings → Assistant → Engines; last checked ${records[0]?.checkedAt?.slice(11, 16) ?? '—'} UTC):
 
-${lines}
+${lines}${others.length ? `\nNot ready: ${others.join(', ')}.` : ''}
 ${ossLines ? `\n${ossLines}` : ''}${machines.length ? `\nOn the machines joined with Kriya Host:\n\n${mLines.join('\n')}\n` : ''}
 ${defaults.length ? `Workers use by default (when you pass no \`harness\`; give \`kind\`: coding, research, images or mechanical): ${defaults.join('; ')}.
 Other kinds run on your own engine.` : `Workers run on your own engine unless you pass \`harness\` (the user can set a default per \`kind\` of task: coding,

@@ -1,9 +1,9 @@
 ---
 name: 3d-studio
-description: "Designs parts to print, cut or build as 3D models, with STL, STEP and 3MF files. Not for weapons."
+description: "Designs parts to print, cut or build as 3D models (STL, STEP, 3MF). Use when the user wants a 3D model, or a bracket, case or other part to 3D print. Not for weapons."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-23T00:00:00.000Z"
+  kriya-updated: "2026-12-29T00:00:00.000Z"
 ---
 # 3D Studio
 

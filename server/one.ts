@@ -40,6 +40,7 @@ import * as appMic from './appmic.ts';
 import * as osDesk from './osdesk.ts';
 import * as universe from './universe.ts';
 import * as universeFiles from './universefiles.ts';
+import * as memcap from './memcap.ts';
 import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
@@ -500,6 +501,7 @@ export function init() {
   applyName();
   hooks.init({ read: readOwn, write: writeOwn });
   oneSkills.init({ read: readOwn, write: writeOwn });
+  memcap.init({ read: readOwn, write: writeOwn }); // the memory index's limit: .one/memory.json
   // PUB1 ("Put it online", publish.ts): Firebase & GCP sign-in (server-only in .one/publish*), tier wizard, deployed sites.
   publish.init({ read: readOwn, write: writeOwn, dir });
   https.init({ read: readOwn, write: writeOwn, dir });
@@ -2379,6 +2381,15 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/prefs' && method === 'POST') return ctx.json(res, 200, setPrefs(await ctx.readJson(req))), true;
     if (p === '/api/one/instructions' && method === 'GET') return ctx.json(res, 200, readInstructions()), true;
     if (p === '/api/one/instructions' && method === 'POST') return ctx.json(res, 200, writeInstructions(await ctx.readJson(req))), true;
+    if (p === '/api/one/startup' && method === 'GET') return ctx.json(res, 200, (await import('./master.ts')).startupView()), true;
+    if (p === '/api/one/startup' && method === 'POST') {
+      try {
+        memcap.setLimit((await ctx.readJson(req)).indexTokens);
+      } catch (err) {
+        throw new OneError((err as Error).message, 400);
+      }
+      return ctx.json(res, 200, (await import('./master.ts')).startupView()), true;
+    }
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;

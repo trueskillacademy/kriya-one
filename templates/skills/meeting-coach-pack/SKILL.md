@@ -1,10 +1,9 @@
 ---
 name: meeting-coach-pack
-description: "Make or change a Meeting Coach context pack with the user: one Markdown document that tells the coach what a meeting is about (meeting type, the user's role and company, who they meet, goals, talking points and techniques, things to avoid, background). Use when the user says \"I'm meeting client X, make a context pack\", \"prepare the coach for my interview / pitch / negotiation\", \"update my pack\", \"freeze it\", or asks which packs there are or to delete one. Also for what the Meeting Coach's cards show: \"in my meeting app, make the right card show what I should avoid\"."
-when_to_use: "I'm meeting a client tomorrow, this is my company, make a context pack; prep the meeting coach for my sales pitch; a pack for my interview; change the negotiation pack; freeze it; save the pack; delete that pack; which context packs do I have; make the right card in my meeting app show what I should avoid; add a fourth card; use my sales layout"
+description: "Makes or changes a Meeting Coach context pack, and what the coach's cards show. Use when the user prepares for a meeting, interview, pitch or negotiation, or asks about their packs."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-24T00:00:00.000Z"
+  kriya-updated: "2026-12-29T00:00:00.000Z"
 ---
 # Meeting Coach context packs
 

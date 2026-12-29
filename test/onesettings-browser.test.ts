@@ -543,14 +543,15 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
     else await (await q.$('#skills'))!.screenshot({ path: path.join(SHOTS, `settings-skills-${tag}.png`) });
   }
 
-  // Off: out of the plugin folder and out of CLAUDE.md's list; on again: back. (Written by hand like the master
+  // Off: out of the plugin folder, which is where Claude Code lists the skills from (CLAUDE.md has no list of its own); on
+  // again: back. (Written by hand like the master
   // does, it is linked at the next sync: the master's next turn, skill_check, or a change here.)
   await p.click(`${row} input[type=checkbox]`);
   await p.waitForSelector(`${row} .pill:has-text("off")`);
   await settles(() => (assert.ok(!linked().includes('video-maker')), assert.doesNotMatch(claudeMd(), /video-maker/)));
   await p.click(`${row} input[type=checkbox]`);
   await p.waitForFunction((s) => !document.querySelector(`${s} .pill:nth-of-type(2)`), row);
-  await settles(() => (assert.ok(linked().includes('video-maker')), assert.match(claudeMd(), /^- video-maker: Makes a Bright Path Academy/m)));
+  await settles(() => assert.ok(linked().includes('video-maker')));
 
   // Learning off and on.
   await p.click('input[name=skills-autolearn]');

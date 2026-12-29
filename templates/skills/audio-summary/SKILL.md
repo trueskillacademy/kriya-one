@@ -1,10 +1,9 @@
 ---
 name: audio-summary
-description: "Turns content into an audio file the user can play and download (MP3 by default; M4A, WAV, Ogg): a chat thread, a file, a web page or a canvas item, read in full or as a spoken summary. Use when the user says \"make this an audio summary\", \"turn this into a podcast\", \"make an mp3 of this\", \"read this to me as a file\", \"I want to listen to this later\", or asks for an audio version of something."
-when_to_use: "make this whole thing an audio summary for me; turn this into a podcast/mp3/m4a; read this to me as a file; an audio version of this report; something to listen to on my walk"
+description: "Turns a chat, file, web page or canvas item into an audio file (MP3), in full or as a spoken summary. Use for an audio version, a podcast, an mp3 or something to listen to later."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-11-30T00:00:00.000Z"
+  kriya-updated: "2026-12-29T00:00:00.000Z"
 ---
 # Audio summary (an audio file of content)
 

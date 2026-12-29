@@ -58,6 +58,9 @@ export interface SessionSpec {
   // Companion's own session (companion.ts): every shell command is checked first (deleting needs the user's click), and
   // a turn stopped while it starts sends nothing any more. Absent for every other session: nothing changes there.
   companion?: boolean;
+  // MEMCAP1: Claude Code's own skills off for this session (the master). Only together with Workflow denied: without them
+  // its tool definition carries its whole guide (24k characters instead of 6k, seen in 2.1.358).
+  noBundledSkills?: boolean;
   // The OS view (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
   quick?: boolean;
   // The worker of an app of the Kriya SDK (sdkworker.ts), with noTools: which tools the app has (a digest: another list
@@ -356,6 +359,11 @@ const APP_ENV = { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', CLAUDE_CODE_DISABLE_EN
 /** NAT-SHELL1: the environment a Claude Code session adds for its toolset (the slim env when not full). */
 export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (spec.app ? { ...CLAUDE_SLIM_ENV, ...APP_ENV } : slim(spec.toolset) ? { ...CLAUDE_SLIM_ENV } : {});
 
+/** Characters Claude Code's skill list may take: enough for every description, whatever the model's context (by itself 1% of it). */
+const SKILL_LIST_CHARS = '40000';
+/** What a session's kind adds to Claude Code's environment (its toolset; the master's skill list). */
+export const claudeEnvOf = (spec: SessionSpec): Record<string, string> => ({ ...claudeToolsetEnv(spec), ...(spec.noBundledSkills ? { SLASH_COMMAND_TOOL_CHAR_BUDGET: SKILL_LIST_CHARS } : {}) });
+
 /** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
 export function claudeAllow(spec: SessionSpec): string[] {
   if (slim(spec.toolset)) return [...claudeToolNames(spec.toolset!), ...claudeEssentialAllow()];
@@ -472,6 +480,7 @@ export class Session {
         additionalDirectories: spec.addDirs,
       },
       ...(spec.autoMemory === false ? { autoMemoryEnabled: false } : {}),
+      ...(spec.noBundledSkills ? { disableBundledSkills: true } : {}),
       statusLine: { type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['statusline']), padding: 0 },
       hooks: {
         Stop: [{ hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['stop']), timeout: 5 }] }],
@@ -571,7 +580,7 @@ export class Session {
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
-      ...claudeToolsetEnv(spec),
+      ...claudeEnvOf(spec),
       ...extra,
     };
     const host = getSessionHost();

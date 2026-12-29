@@ -65,6 +65,9 @@ export const SETUP_TOOLS: Record<string, { ok: (s: Setup) => boolean; how: strin
 /** True when the tool applies to this setup (always outside Kriya One, and for tools that need nothing). */
 export const toolApplies = (slug: string, s: Setup | null) => !s || !SETUP_TOOLS[slug] || SETUP_TOOLS[slug].ok(s);
 
+/** The master's tool servers without those that aren't set up: no server, no names in the context. They come back when set up (the config changes, so the session restarts and continues before its next turn). */
+export const appliedServers = <T,>(servers: Record<string, T>, s: Setup | null): Record<string, T> => Object.fromEntries(Object.entries(servers).filter(([slug]) => toolApplies(slug, s)));
+
 /** A stable string of what the instructions depend on: a change means the running session should hear of it. */
 export const fingerprint = (s: Setup | null) =>
   s ? JSON.stringify({ ...s, cards: s.cards > 0, vault: s.vault > 0 }) : '';
