@@ -188,6 +188,11 @@ export interface Worker {
   engine?: string;
   // It handles untrusted content (guard.ts): it may only read and report.
   untrusted?: boolean;
+  // WORKERTOOL1: which of its tools nobody named by hand (the defaults for its task, or an automation's): a broken one
+  // is left out, not a reason to stop. Which were left out, and why; and whether an automation started it (its run says so).
+  optionalTools?: string[];
+  toolsLeftOut?: string[];
+  automation?: boolean;
   // LRN1 (0.4.15): the kind of task (given, or guessed from the brief), and the learnings put into its brief.
   kind?: 'coding' | 'research' | 'images' | 'mechanical';
   learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];

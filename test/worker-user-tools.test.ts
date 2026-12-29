@@ -61,6 +61,8 @@ const ng = await import('../server/nativeguard.ts');
 const workers = await import('../server/workers.ts');
 const { store } = await import('../server/store.ts');
 const toolsMod = await import('../server/tools.ts');
+const reg = await import('../server/engineregistry.ts');
+const auto = await import('../server/automations.ts');
 store.load();
 toolsMod.loadTools();
 fs.rmSync(path.join(TOOLS, 'gone'), { recursive: true });
@@ -237,6 +239,92 @@ describe('WORKERTOOL1 · what the master is told', () => {
     const t = spawn(['safe', 'sample']);
     assert.deepEqual(await plan(t), { ro: [path.join(NOTES, 'safe.md'), path.join(NOTES, 'sample.md'), path.join(TOOLS, 'safe'), path.join(TOOLS, 'sample')], rw: [path.join(TOOLS, 'safe', 'data'), path.join(TOOLS, 'safe', 'state'), path.join(TOOLS, 'sample', 'state')] });
   });
+});
+
+describe('WORKERTOOL1 · a broken tool nobody named by hand is left out, and the master is told', () => {
+  const job = (more: object = {}) => workers.spawnWorker({ name: `t2-${++n}`, task: 'x', kind: 'mechanical', folder: FOLDER, harness: 'claude', ...more } as Parameters<typeof workers.spawnWorker>[0]) as { worker_id: string; tools: string[]; tools_left_out?: string[] };
+  const until = async (what: string, f: () => unknown) => {
+    for (let i = 0; i < 100; i++) {
+      if (f()) return;
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    assert.fail(what);
+  };
+  const files = new Map<string, unknown>();
+  before(() => {
+    reg.init({ read: <T>(k: string) => (files.get(k) as T) ?? null, write: (k, d) => void files.set(k, d), models: () => [] });
+    workers.workerHooks.end.push(auto.onWorkerEnd);
+    tool('later', { workers: true });
+    toolsMod.loadTools();
+  });
+  const defaults = (slugs: string[]) => {
+    reg.setSettings({ workerTools: { mechanical: slugs } });
+  };
+
+  test('from the defaults for the task: the worker starts without it, nothing of it is opened, the result says which and why', async () => {
+    defaults(['sample', 'nofile', 'badmanifest', 'linkeddata']);
+    const r = job();
+    const planFile = path.join(AGENT, 'state', 'sessions', `w-${r.worker_id}`, 'conf', 'native-guard-engine.json');
+    if (linuxGuard) await until('its guard is written', () => fs.existsSync(planFile));
+    await workers.stopWorker(r.worker_id);
+    const bad = linuxGuard ? ['nofile', 'badmanifest', 'linkeddata'] : ['nofile', 'badmanifest'];
+    assert.deepEqual(r.tools, ['sample', 'nofile', 'badmanifest', 'linkeddata'].filter((s) => !bad.includes(s)));
+    assert.equal(r.tools_left_out?.length, bad.length, JSON.stringify(r));
+    for (const s of bad) assert.ok(r.tools_left_out!.some((x) => x.includes(`"${s}"`)), s);
+    assert.match(r.tools_left_out!.join('\n'), /"nofile".*mcp\.mjs.*missing/);
+    assert.deepEqual((workers.workerView(workers.getWorker(r.worker_id)) as { toolsLeftOut?: string[] }).toolsLeftOut, r.tools_left_out);
+    if (linuxGuard) {
+      const p = JSON.parse(fs.readFileSync(planFile, 'utf8')) as { ro: string[]; rw: string[] };
+      assert.deepEqual([...p.ro, ...p.rw].filter((x) => bad.some((s) => x.includes(`/${s}`)) || x.startsWith(path.join(TOOLS, 'other'))), []);
+      assert.ok(p.ro.includes(path.join(TOOLS, 'sample')));
+    }
+    // The same tool, named by hand: still refused.
+    assert.throws(() => job({ tools: ['sample', 'nofile'] }), /"nofile".*missing/);
+    // Nothing broken: nothing said.
+    const ok = job({ tools: ['sample'] });
+    await workers.stopWorker(ok.worker_id);
+    assert.equal('tools_left_out' in ok, false);
+  });
+
+  test('it breaks after the start: the worker goes on without it, and the master hears it', async () => {
+    defaults(['sample', 'later']);
+    const r = job();
+    assert.deepEqual(r.tools, ['sample', 'later']);
+    await workers.stopWorker(r.worker_id);
+    fs.rmSync(path.join(TOOLS, 'later', 'mcp.mjs'));
+    store.update(() => (workers.getWorker(r.worker_id).status = 'idle'));
+    await until('left out', () => {
+      if (!workers.getWorker(r.worker_id).tools.includes('later')) return true;
+      workers.messageWorker(r.worker_id, 'go on');
+      return false;
+    });
+    await workers.stopWorker(r.worker_id);
+    const said = store.state.inbox.filter((x) => x.from.includes(r.worker_id) && /without/.test(x.text));
+    assert.equal(said.length, 1, JSON.stringify(said));
+    assert.match(said[0]!.text, /"later".*mcp\.mjs.*missing/);
+    tool('later', { workers: true });
+    toolsMod.loadTools();
+  });
+
+  for (const [how, brief] of [['every worker tool', undefined], ['the tools of its own brief', ['later', 'nofile2']]] as const)
+    test(`an automation with ${how}: the run is not stopped, and its result says what was left out`, async () => {
+      tool('nofile2', { workers: true }, {});
+      toolsMod.loadTools();
+      const a = auto.createAutomation({ name: `t2 auto ${++n}`, when: 'Every weekday 10:00 IST', task: 'x', ...(brief ? { tools: [...brief] } : {}) } as Parameters<typeof auto.createAutomation>[0]);
+      await auto.runNow(a.id);
+      const run = () => auto.history(a.id)[0]! as ReturnType<typeof auto.history>[0] & { toolsLeftOut?: string[] };
+      assert.equal(run().status, 'running', JSON.stringify(run()));
+      const w = workers.getWorker(run().workerId!);
+      assert.ok(w.tools.includes('later') && !w.tools.includes('nofile2'), JSON.stringify(w.tools));
+      workers.finish(w.id, { status: 'done', summary: 'All fine' });
+      await workers.stopWorker(w.id); // the report goes out when its turn ends
+      await until('the run ends', () => run().status === 'done');
+      assert.equal(run().summary, 'All fine');
+      assert.ok(run().toolsLeftOut?.some((x) => /"nofile2".*mcp\.mjs.*missing/.test(x)), JSON.stringify(run()));
+      const item = store.state.inbox.findLast((x) => x.from.includes(a.name))!;
+      assert.match(item.text, /All fine[\s\S]*"nofile2".*mcp\.mjs.*missing/);
+      await auto.deleteAutomation(a.id);
+    });
 });
 
 test('WORKERTOOL1 · every engine passes the worker\'s tools to its guard', () => {

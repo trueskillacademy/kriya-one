@@ -132,6 +132,7 @@ export function workerView(w: Worker, redact: (s: string) => string = knownRedac
     effort: w.effort,
     folder: w.folder,
     tools: w.tools,
+    ...(w.toolsLeftOut ? { toolsLeftOut: w.toolsLeftOut } : {}),
     toolset: w.toolset ?? 'full',
     toolsShown: shown,
     ...(note ? { toolsetNote: note } : {}),
@@ -387,6 +388,8 @@ export interface SpawnArgs {
   shell_soft?: boolean;
   shellSoft?: boolean;
   untrusted?: boolean;
+  /** Kriya's own code only (automations.ts): started for an automation's run, so none of its tools counts as named by hand. */
+  automation?: boolean;
   /** Kriya's own code only: the llm service a `local` worker runs on (osnewappai.ts). */
   llmService?: string;
 }
@@ -463,7 +466,7 @@ function spawnNamed(a: SpawnArgs) {
   // NAT-SHELL1: keep w.tools populated on slim toolsets so `kriya-tool` (via kriya_tool_servers + toolbroker) reaches
   // the worker's authorized tools with the same approvals/guard, while spec(w) still omits them from the model's MCP config.
   const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
-  requireTools(codeGraphOnlyInSelected(wanted, folder), harness);
+  const given = startTools(codeGraphOnlyInSelected(wanted, folder), harness, a);
   const cg = codeGraphNote(wanted, folder);
   const w: Worker = {
     id,
@@ -475,7 +478,7 @@ function spawnNamed(a: SpawnArgs) {
     // Codex, Antigravity: their own default model unless one is named.
     model: model || (harness === 'claude' ? config.workerModel : ownModel || (harness === 'local' ? llm!.model : '')),
     effort: a.effort || config.workerEffort,
-    tools: codeGraphOnlyInSelected(wanted, folder),
+    ...given,
     ...(savedTs ? { toolset: savedTs } : {}),
     vision,
     toolsShown: shown,
@@ -512,7 +515,7 @@ function spawnNamed(a: SpawnArgs) {
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, ...(w.harness ? { harness: w.harness } : {}) });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.toolsLeftOut ? { tools_left_out: w.toolsLeftOut } : {}), ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 /**
@@ -532,10 +535,37 @@ function toolProblem(tools: string[], h: HarnessName): string | null {
   return null;
 }
 
-/** At the start the master hears it at once, instead of a worker without its tool. */
-function requireTools(tools: string[], h: HarnessName) {
-  const p = toolProblem(tools, h);
-  if (p) throw new WorkerError(`${p}. Repair it (then reload_tools), or give the worker other \`tools\`.`);
+/**
+ * At the start: a broken tool the master named by hand is refused at once. One nobody named (the defaults for the task,
+ * an automation's) is left out, with the reason for the master: one broken tool must not stop the work.
+ */
+function startTools(tools: string[], h: HarnessName, a: SpawnArgs): Pick<Worker, 'tools' | 'optionalTools' | 'toolsLeftOut' | 'automation'> {
+  const named = (t: string) => !a.automation && !!a.tools?.includes(t);
+  const leftOut: string[] = [];
+  const kept = tools.filter((t) => {
+    const p = toolProblem([t], h);
+    if (p && named(t)) throw new WorkerError(`${p}. Repair it (then reload_tools), or give the worker other \`tools\`.`);
+    if (p) leftOut.push(p);
+    return !p;
+  });
+  const optional = kept.filter((t) => !named(t));
+  return { tools: kept, ...(optional.length ? { optionalTools: optional } : {}), ...(leftOut.length ? { toolsLeftOut: leftOut } : {}), ...(a.automation ? { automation: true } : {}) };
+}
+
+/** Before a turn: a tool nobody named that broke since is left out too. An automation's run says so in its result. */
+function leaveOutBroken(w: Worker) {
+  const out = (w.optionalTools ?? []).flatMap((t) => {
+    const why = w.tools.includes(t) ? toolProblem([t], harnessOf(w)) : null;
+    return why ? [{ t, why }] : [];
+  });
+  if (!out.length) return;
+  const why = out.map((o) => o.why);
+  store.update(() => {
+    w.tools = w.tools.filter((t) => !out.some((o) => o.t === t));
+    w.toolsLeftOut = [...(w.toolsLeftOut ?? []), ...why];
+  });
+  progress(w.id, `Goes on without: ${why.join('; ')}`);
+  if (!w.automation) enqueue(`worker "${w.name}" (${w.id}) · tool left out`, `It goes on without: ${why.join('; ')}.`);
 }
 
 /**
@@ -579,7 +609,8 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
   const cg = codeGraphNote(tools, folder);
   tools = codeGraphOnlyInSelected(tools, folder);
-  requireTools(tools, harness);
+  const given = startTools(tools, harness, a);
+  tools = given.tools;
   const w: Worker = {
     id,
     name: a.name,
@@ -589,7 +620,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
     folder,
     model: r.modelId,
     effort: e.effort || a.effort || config.workerEffort,
-    tools,
+    ...given,
     ...(savedTs ? { toolset: savedTs } : {}),
     vision: r.vision,
     toolsShown: shown,
@@ -629,7 +660,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
+  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, ...(w.toolsLeftOut ? { tools_left_out: w.toolsLeftOut } : {}), ...(savedTs ? { toolset: savedTs } : {}), tools_given: shown, ...(resolvedTs.note ? { toolset_note: resolvedTs.note } : {}), ...(savedSoft ? { shell_soft: true } : {}), harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;
@@ -701,6 +732,7 @@ async function pump(id: string, resume = false) {
       resume = false;
       finishedThisTurn.delete(id);
       setStatus(w, 'working');
+      leaveOutBroken(w);
       // Between two turns: a full context is compacted first (a summary turn, a fresh session, brief + summary ahead
       // of the prompt). The brief itself starts a session, so never then.
       if (prompt !== null && !isBrief) {

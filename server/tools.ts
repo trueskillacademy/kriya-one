@@ -205,9 +205,10 @@ export function mcpServersFor(token: string, which: 'all' | string[], worker?: {
 /**
  * Every tool marked for workers (manifest "workers": true). Until JAIL3 (c) every worker got all of them; now a worker's
  * default is its kind of task's list (engineregistry.ts kindTools). Automations still use this when their brief
- * names no tools (a mail triage set up before needs gmail).
+ * names no tools (a mail triage set up before needs gmail). WORKERTOOL1: with the user's tools whose manifest can't be read
+ * (it can't say whether it is for workers): workers.ts leaves them out and says so.
  */
-export const workerDefaultTools = () => tools.filter((t) => !t.error && t.workers && t.mcp).map((t) => t.slug);
+export const workerDefaultTools = () => tools.filter((t) => (t.error ? t.source === 'user' : t.workers && t.mcp)).map((t) => t.slug);
 
 /** The slugs of a list that are installed here as a tool with an MCP server (others are skipped), in the list's order. */
 export const installedOf = (slugs: string[]) => slugs.filter((s, i) => slugs.indexOf(s) === i && tools.some((t) => t.slug === s && !t.error && t.mcp));
@@ -239,6 +240,9 @@ export function userToolProblem(slug: string, guarded: boolean): string | null {
   }
   return null;
 }
+
+/** WORKERTOOL1: of these slugs, the user's tools whose manifest can't be read (installedOf drops them without a word). */
+export const unreadableOf = (slugs: string[]) => tools.filter((t) => t.error && t.source === 'user' && slugs.includes(t.slug)).map((t) => t.slug);
 
 export function toolSummary(t: Tool) {
   const secrets = readSecrets();

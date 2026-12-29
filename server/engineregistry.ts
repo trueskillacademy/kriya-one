@@ -11,7 +11,7 @@ import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
-import { installedOf, listTools } from './tools.ts';
+import { installedOf, listTools, unreadableOf } from './tools.ts';
 import { parseToolset, savedToolset, softShellSupported, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
@@ -316,10 +316,13 @@ export function workerDefault(kind: TaskKind | undefined, text: string): { engin
 /** JAIL3 (c): the tools a worker of this kind gets when the master names none (the user's list, else KIND_TOOLS). */
 export const kindTools = (kind: TaskKind): string[] => conf.workerTools[kind] ?? KIND_TOOLS[kind];
 
-/** A worker's default tools for its kind (given, or guessed from the brief): those of the list installed here. */
+/**
+ * A worker's default tools for its kind (given, or guessed from the brief): those of the list installed here, and
+ * (WORKERTOOL1) those that can't be read, which workers.ts leaves out and names to the master.
+ */
 export function defaultWorkerTools(kind: TaskKind | undefined, text: string): string[] {
   const k = kind && TASK_KINDS.includes(kind) ? kind : guessKind(text);
-  return installedOf(kindTools(k));
+  return [...installedOf(kindTools(k)), ...unreadableOf(kindTools(k))];
 }
 
 /** What Settings shows: the built-in lists, the user's, what each kind gets now, and the tools a worker can have. */
