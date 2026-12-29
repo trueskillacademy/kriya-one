@@ -162,11 +162,14 @@ and on every device at once, in the OS view and in Classic, also minimised or be
 - **After a lost connection** every open app is told once (`again: true`).
 - **What it shows**: `canvas_set_state` / `canvas_get_state` with `item_id`, or `tool` with a tool's slug. A window opened
   from the dock has no canvas item; it takes one when Kriya asks (`{upa: 'adopt'}`), without being loaded again.
+- **Every state comes back** to the page that sent it. `web/bridge.js` sends nothing that changes nothing, shows a page its
+  own newest change until that is back, and stops a page that goes round between the same few states (each as an answer
+  more than three times, without the person doing anything) on what was chosen last, with one console warning.
 - **Kriya's own apps**: Files hears of the folder on the screen and Presentation, Sheets and Document of their file over
   the desk's own socket (`folder`, `file`; the panel stream carries no paths); an office file is loaded again only when
   nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
-  anything. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
+  anything (the page's state neither), and give it two quick states: one that keeps answering them fails. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.
 
 ## Add New App: the AI, the voice and the icon
 
