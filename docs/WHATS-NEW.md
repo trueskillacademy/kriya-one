@@ -40,6 +40,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 - **Kriya Host updates pick the right one**: an update always updates the Kriya Host that is connected, also when a computer has several. If it stops, Settings → Devices → Machines shows the real reason.
 - **Joining can't replace another Kriya's connection by mistake**: Kriya Host stops and tells you how to do it on purpose.
+- **Known limits**: on Windows and on Macs with an Intel processor this version was built and checked automatically, but nobody has tried it on a real Windows PC or Intel Mac. Kriya Host's new install and update script for Windows was not tried on a real Windows computer. Installing from the OS view and keeping the screen on were not tried on a real phone. If the room gets louder after Kriya measured it, a recording may not end by itself: press Send, then Re-calibrate.
 
 ## 0.5.9 (2026-12-27)
 
@@ -69,6 +70,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Desktop control is now a part of Companion**: if you had it on, it keeps working. If you had switched it off, Companion asks first.
 - **The browser check really starts the browser**: when something is missing on Debian or Ubuntu, Setup shows the command to install it.
 - **Known limits in some older apps (in the OS view and on the canvas)**: a change Kriya makes within about a quarter of a second of your own save shows only with the next change, or when you open the app again. Nothing is lost. Letters you type in the instant such an app refreshes can be lost.
+- **Known limit in Safari**: in a few older apps, the cursor can leave an empty field when Kriya refreshes the app. Click the field again before you type.
 
 ### Install
 
@@ -86,9 +88,13 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Workers & engines
 
 - **Claude's newest models show by themselves**: the model menus list what your Claude Code offers, so Opus 5.6, Sonnet 5.6 and later ones appear without a Kriya update. Codex's own models are in the header's menu and in setup too.
-- **The default is the newest Opus**: if you never picked a model — or picked Opus 5.5 in 0.5.7's Settings, which stored it as the default — the assistant moves to Opus 5.6; other models you picked stay, and earlier ones are under Older models.
+- **The default model is now the newest Opus**: if you never picked a model, or if you picked Opus 5.5 in Settings on 0.5.7 (0.5.7 saved that pick as the default), you move to the newest Opus. To stay on Opus 5.5, pick it under Older models. Other models you picked stay.
 - **Joined machines too**: each machine joined with Kriya Host reports the models its own Claude Code offers.
 - **Works at once on a new Linux computer**: when Kriya installs Claude Code itself, the assistant now starts on it.
+
+### Install
+
+- **Blocked by IT? Install offline**: on the download page each OS (Mac, Windows, Linux) has an offline installer: save it, the app file and SHA256SUMS with your browser, then run it; it checks the SHA-256 and never connects to the internet.
 
 ## 0.5.7 (2026-12-18)
 
@@ -112,6 +118,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Clearer update steps on Linux**: an install made with the one-line installer is told to run it again to update.
 - **Stop and uninstall are complete**: they also end a Kriya that restarted itself.
 - **Installs where .sh or .ps1 files are blocked**: use the `.txt` copies of the installers from getkriya.in.
+- **Blocked by IT? Install offline**: on the download page each OS (Mac, Windows, Linux) has an offline installer: save it, the app file and SHA256SUMS with your browser, then run it; it checks the SHA-256 and never connects to the internet.
 
 ### Security
 
