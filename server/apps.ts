@@ -433,7 +433,7 @@ export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port:
  * Forward a WebSocket upgrade to the app at `port` (`upstreamPath` as its path; the Host header kept, see proxy): the
  * app's answer goes back as it is, and on a 101 both sockets are piped into each other until either closes.
  */
-export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, port: number, upstreamPath: string) {
+export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, port: number, upstreamPath: string, /** Called when the app accepted it. */ accepted?: () => void) {
   const up = http.request({ ...dial(port), method: req.method, path: upstreamPath, headers: upstreamHeaders(req.headers, appAt(port)?.token) });
   const rawHead = (status: number, msg: string, raw: string[]) => {
     let s = `HTTP/1.1 ${status} ${msg}\r\n`;
@@ -442,6 +442,7 @@ export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Bu
   };
   up.on('upgrade', (r, upSocket, upHead) => {
     track(port, socket);
+    accepted?.();
     socket.write(rawHead(101, r.statusMessage || 'Switching Protocols', r.rawHeaders));
     if (upHead.length) socket.write(upHead);
     if (head.length) upSocket.write(head);

@@ -7,6 +7,7 @@ import { getBrowser } from './review.ts';
 import { hasChromium } from './runtime.ts';
 import { newId, store } from './store.ts';
 import { getTool } from './tools.ts';
+import * as vscode from './vscode.ts';
 
 // SB1 (0.4.16): the assistant can't see its own canvas (it's behind the Kriya sign-in) and couldn't read a canvas
 // app's log, so every try needed the user to look and report back (a user's CRM app, Dec 2026). canvas_check loads an item
@@ -87,6 +88,7 @@ export async function checkItem(a: { item_id?: string; screenshot?: boolean; dar
     const blocked = v?.frameBlocked;
     return { ...out, ok: !blocked, ...(blocked ? { problem: `the site refuses to be framed (${blocked}): the canvas shows a card; use the web-browser tool to show it` } : { note: 'an outside URL: shown in the frame as it is' }) };
   }
+  if (item.kind === 'tool' && item.tool === vscode.SLUG && getTool(item.tool)?.source === 'builtin') return { ...out, ...(await vscode.look(item)) };
   if (v?.backend) {
     out.app = await checkCanvasApp(item.id, n);
     out.log = out.app.log;

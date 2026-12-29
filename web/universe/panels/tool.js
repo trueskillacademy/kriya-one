@@ -30,12 +30,29 @@ export function mount(el, desk, opts = {}) {
 
   let own = false;
   const mic = (el) => micFrame(el, { slug, name: () => title, url: urlOf });
+  // VS Code's folder is in its item's address (server/canvas.ts itemUrl), as on Classic's canvas: without it VS Code opens
+  // on no folder, or the one it had last, and never takes what code_open has for this one.
+  const folderOf = (id) => {
+    const url = slug === 'vscode' && id && live?.state.canvas.items.find((i) => i.id === id)?.url;
+    return url ? new URL(url, location.origin).searchParams.get('folder') : null;
+  };
+  let folder = null; // the one the page was loaded with
   const urlOf = () => {
-    const q = new URLSearchParams({ ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}) }).toString();
+    const f = folderOf(itemId) ?? folder;
+    const q = new URLSearchParams({ ...(f ? { folder: f } : {}), ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}) }).toString();
     return `/tools/${encodeURIComponent(slug)}/app/${q && `?${q}`}`;
   };
+  /** Its page from the start, at its address as it is now. */
+  function anew() {
+    const s = slug;
+    slug = null;
+    void open(s);
+  }
   function adopt(id) {
-    if (!frame || !id || id === itemId) return;
+    if (!frame) return;
+    const to = folderOf(id || itemId);
+    if (to && to !== folder) return anew(); // another folder is another page
+    if (!id || id === itemId) return;
     itemId = id;
     void rescope(frame, urlOf(), id).catch((e) => console.warn('the app did not take its item', e));
   }
@@ -53,7 +70,7 @@ export function mount(el, desk, opts = {}) {
       slug = null;
       tools = null;
       void open(s);
-    } else if (what === 'again') tellData(frame, { why: 'again' });
+    } else if (what === 'again') tellData(frame, { why: 'again' }), adopt(null); // VS Code may have got another folder meanwhile
     else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
     else if (what === 'canvas.state') {
       if (e.from === 'agent') adopt(mine(e.itemId));
@@ -96,12 +113,14 @@ export function mount(el, desk, opts = {}) {
     itemId = item?.id ?? null;
     own = t.source === 'builtin';
     // os=1: Kriya's own tools leave their name out, the window has it. A tool the person made is loaded as it is.
-    frame = make('iframe', { className: 'tool-frame', title: t.name, allow: FRAME_ALLOW });
+    const el = (frame = make('iframe', { className: 'tool-frame', title: t.name, allow: FRAME_ALLOW }));
+    folder = folderOf(itemId) ?? folder;
     await appMicReady;
-    mic(frame);
-    loadFrame(frame, urlOf());
-    frame.addEventListener('load', () => greet(frame));
-    root.replaceChildren(frame);
+    if (frame !== el) return; // it became another page meanwhile
+    mic(el);
+    loadFrame(el, urlOf());
+    el.addEventListener('load', () => greet(el));
+    root.replaceChildren(el);
   }
 
   const ready = (async () => {
@@ -110,11 +129,9 @@ export function mount(el, desk, opts = {}) {
     await open(opts.tab);
   })().catch((e) => none(e?.message || 'The app did not open.'));
   // The canvas origin came after the first load: load the page there.
-  onCanvasOrigin(() => {
-    if (!frame || frame.src.includes('/_c/')) return;
-    const s = slug;
-    slug = null;
-    void open(s);
+  onCanvasOrigin((at) => {
+    // (On this port its address has /_c/ too: canvasframe.js loadFrame.)
+    if (frame?.src && !frame.src.startsWith(`${at}/`)) anew();
   });
 
   return {

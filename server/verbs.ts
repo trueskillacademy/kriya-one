@@ -255,7 +255,7 @@ export const VERBS: Record<string, Verb> = {
   canvas_check: {
     description:
       'Look at a canvas item the way the user sees it (the server\'s own browser, signed in): ok, the page\'s text, blank or not, script errors, failed requests, a screenshot (a PNG path; dark: also a dark-mode one) and, for an app (start.sh), whether it runs and the last lines of its log (app.log). ' +
-      'Use it after canvas_show and before telling the user it is done, and whenever the user says the canvas is blank or broken. item_id: default the focused item.',
+      'VS Code: what the one on the user\'s screen says, no screenshot. Use it after canvas_show and before telling the user it is done, and whenever the user says the canvas is blank or broken. item_id: default the focused item.',
     input: { item_id: z.string().optional(), screenshot: z.boolean().optional().describe('default true'), dark: z.boolean().optional().describe('also a dark-mode screenshot') },
     roles: everyone,
     run: async (a) => {
@@ -892,7 +892,7 @@ export const VERBS: Record<string, Verb> = {
     description:
       'Open VS Code on the canvas (in front) on a folder, and optionally a file at a line: "show me the source code of <micro app>" → its folder; ' +
       '"open X at line N" → file + line. folder or file (absolute; a folder the assistant can see: /shared, your drafts, the micro apps in /agent/tools, canvas pages, workers\' folders). ' +
-      'With only file, VS Code opens its repository (or the folder VS Code already has, when the file is in it). One VS Code item: a new folder reloads it there. ' +
+      'With only file, VS Code opens its repository (or the folder VS Code already has, when the file is in it). One VS Code item: a new folder reloads it there (unsaved: edits the old folder keeps; tell the user). ' +
       'The first time on a native install VS Code is downloaded (the answer says so; it shows on the canvas by itself when ready). When it can\'t be, the error offers the user\'s own VS Code: ask them, then desktop: true opens it there.',
     input: {
       folder: z.string().max(4000).optional().describe('Absolute path of the folder to open'),
@@ -926,7 +926,7 @@ export const VERBS: Record<string, Verb> = {
     input: {},
     roles: masterOnly,
     enabled: vscode.available,
-    run: () => vscode.codeFocus(),
+    run: () => vscode.codeFocused(),
   },
   code_run: {
     description:

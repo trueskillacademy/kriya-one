@@ -83,7 +83,7 @@ folder picker); the assistant opens it with `code_open`, `code_diff` and `code_f
 |---|---|
 | `code_open({folder?, file?, line?, column?})` | VS Code in front on the canvas with the folder open; a file at a line. With only `file`: the folder VS Code has open when the file is in it, else the file's repository, else its folder. |
 | `code_diff({folder? \| file?, base?})` | VS Code's diff view (one file: the side-by-side diff; several: the multi-file changes view). |
-| `code_focus()` | VS Code in front again. |
+| `code_focus()` | VS Code in front again; `on_screen` says whether an open page really shows it. |
 | `code_run({command, args?})` | Any VS Code command in it (`vscode.commands.executeCommand`), checked against a denylist first; its result as JSON plus `now` (the active file:line, where the debugger stopped). VS Code in front (opened again when closed). |
 | `code_state()` | What it shows: folders, the active editor (file, language, cursor, selection up to 4 KB), visible editors, tabs, a diff showing, the active file's diagnostics, the debug session (stopped at file:line), breakpoints, terminals. Not in front. |
 
@@ -101,6 +101,19 @@ Folders: only those the assistant can see (`server/vscode.ts roots`): the shared
 A canvas page's version folder (`$UPA_HOME/canvas/<item>/v<n>`, not a git repository) is compared with its previous
 version (or `base: "v2"`). Any other folder without git: refused with a plain message (409), which the assistant
 passes on.
+
+## In the OS view, and on another folder
+
+- VS Code has a window of its own in the OS view (`web/universe/panels/tool.js`). It loads the folder of the canvas item,
+  as Classic does, loads again when that folder changes, and moves to the canvas origin when that answers late.
+  `code_open`, `code_diff` and `code_focus` open the window when it was closed; `code_run` does when no page shows VS Code.
+- The server knows which VS Code pages are on a screen from their WebSockets (`server/vscode.ts pageLoaded`,
+  `pageConnected`): `code_open` with a folder, `code_focus`, `code_state` and `canvas_check` answer from that.
+  `canvas_check` asks the VS Code on the screen and does not open a second one, so it has no screenshot.
+- Another folder is another page. Before it changes, the extension (`leave`) waits until what was just typed is written
+  down: in the file with auto save (on by default), else in VS Code's backup, which comes back when that folder is
+  opened again. That takes at most about 2.5 s, and no time when nothing is unsaved. What is not saved is named in the
+  answer (`unsaved`).
 
 ## code_run and code_state (VSC2)
 
@@ -133,7 +146,7 @@ Every `code_run`, allowed or refused, goes into the audit log (`state/guard-audi
 view): kind `verb`, tool `vscode`, action `code_run <command>`, the arguments (300 characters), the reason when refused.
 
 A `code_run` / `code_state` command goes to one window only: the newest that has the folder open and polled in the
-last 45 s (a tab closed or reloaded leaves an older one behind). One no window took within the wait is cancelled,
+last 45 s (a tab closed or reloaded leaves an older one behind; one whose page has no connection left gets no command). One no window took within the wait is cancelled,
 never run late. In the extension, a command that waits for the user (a pick, a prompt) is reported as still running
 after 15 s (35 s for the debug helpers) and the channel goes on. Without VS Code on the canvas: `code_open({folder})`
 first, said plainly (409); closed on the canvas: opened again.

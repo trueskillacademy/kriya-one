@@ -8,6 +8,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 // VS Code on the canvas behind a TLS-terminating front, as the founder reaches the panel (fix/0411-vscode-blank): the
 // panel at https://<host>:F and the canvas origin at https://<host>:F+1 (offset 1, as tailscale serve maps 18814/18914
@@ -100,6 +101,7 @@ before(async () => {
     KRIYA_CODE_SERVER_DIR: CS, KRIYA_VSCODE_DATA: path.join(ROOT, 'vscode-data'), HOME: path.join(ROOT, 'home'), UPA_VSCODE_WAIT_MS: '45000',
   });
   fs.mkdirSync(env.HOME!, { recursive: true });
+  chooseClassic(HOME); // / is Classic, whose canvas this looks at
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {

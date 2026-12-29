@@ -492,6 +492,18 @@ const poke = () => {
   for (const f of [...wake]) f();
 };
 
+/** The next change here (a command, a report, a page that comes or goes), or `ms`. */
+const woken = (ms: number) =>
+  new Promise<void>((r) => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      wake.delete(done);
+      r();
+    }
+    wake.add(done);
+  });
+
 /** Queue a command for the VS Code window that has `folder` open. */
 export function enqueue(folder: string, body: Record<string, unknown>, now = Date.now(), once = false): Cmd {
   for (let i = cmds.length - 1; i >= 0; i--) if (now - cmds[i]!.at > CMD_TTL_MS) cmds.splice(i, 1);
@@ -534,9 +546,57 @@ const LIVE_MS = 45_000;
 export function newestWindow(folder: string, now = Date.now()): string | null {
   let best: string | null = null;
   let first = -1;
-  for (const [w, x] of windows) if (x.folder === folder && now - x.last <= LIVE_MS && x.first > first) (best = w), (first = x.first);
+  for (const [w, x] of windows) if (x.folder === folder && now - x.last <= LIVE_MS && x.first > first && !unseen(w)) (best = w), (first = x.first);
   return best;
 }
+
+/**
+ * The VS Code pages that were loaded (serve), by their canvas token: the folder in their address, and their connections
+ * to code-server now (upgrade). One without any is on nobody's screen: its window was closed, or it lost its network. Its
+ * extension goes on for a while all the same, and must not take a command that a page on screen is waiting for.
+ */
+const pages = new Map<string, { folder: string; loaded: number; sockets: number }>();
+const realOr = (folder: string) => real(folder) ?? folder;
+export function pageLoaded(token: string, folder: string | null, now = Date.now()) {
+  for (const [t, p] of pages) if (pages.size >= 200 && !p.sockets) pages.delete(t);
+  pages.set(token, { folder: folder ? realOr(folder) : '', loaded: now, sockets: pages.get(token)?.sockets ?? 0 });
+}
+/** A connection of that page is there; call the answer when it is gone. */
+export function pageConnected(token: string): () => void {
+  const p = pages.get(token);
+  if (p) p.sockets++;
+  poke();
+  let on = !!p;
+  return () => {
+    const now = on && pages.get(token);
+    on = false;
+    if (now && now.sockets) now.sockets--;
+    poke();
+  };
+}
+/** Is VS Code on somebody's screen with this folder? */
+export const onScreen = (folder: string) => [...pages.values()].some((p) => p.sockets > 0 && p.folder === realOr(folder));
+/** Is this window's page (the last one loaded with its folder before it first asked) on nobody's screen? */
+function unseen(win: string): boolean {
+  const w = windows.get(win);
+  const all = w ? [...pages.values()].filter((p) => p.folder === w.folder) : [];
+  const own = all.filter((p) => p.loaded <= w!.first).sort((a, b) => b.loaded - a.loaded)[0];
+  return !!all.length && !own?.sockets;
+}
+/** Waits up to `ms` for VS Code to be on screen with this folder. */
+async function shownWithin(folder: string, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; !onScreen(folder); ) {
+    if (Date.now() >= end) return false;
+    await woken(Math.min(end - Date.now(), 1000));
+  }
+  return true;
+}
+/** Why VS Code isn't there with this folder, as far as this server can tell. */
+function notShown(folder: string) {
+  const other = [...pages.values()].filter((p) => p.sockets > 0).at(-1);
+  return other ? `VS Code is on screen with ${other.folder || 'no folder'} open, not with ${folder}` : 'no open Kriya page has VS Code on screen';
+}
+
 const seen = (win: string, folder: string, now: number) => {
   const w = windows.get(win);
   if (w && w.folder === folder) w.last = now;
@@ -551,22 +611,14 @@ export async function poll(folder: string, ms = 25_000, applied: string | null =
     const now = Date.now();
     seen(win, f, now);
     const newest = newestWindow(f, now);
-    const mine = cmds.filter((c) => !c.result && !c.to.has(win) && c.folder === f && now - c.at <= CMD_TTL_MS && (!c.once || (!c.taken && newest === win)));
+    const mine = unseen(win) ? [] : cmds.filter((c) => !c.result && !c.to.has(win) && c.folder === f && now - c.at <= CMD_TTL_MS && (!c.once || (!c.taken && newest === win)));
     if (mine.length) {
       for (const c of mine) (c.taken ??= now), c.to.add(win);
       poke();
       return { commands: mine.map((c) => ({ id: c.id, ...c.body })), theme };
     }
     if (now >= end || applied !== theme) return { commands: [], theme };
-    await new Promise<void>((r) => {
-      const t = setTimeout(done, Math.min(end - now, 5000));
-      function done() {
-        clearTimeout(t);
-        wake.delete(done);
-        r();
-      }
-      wake.add(done);
-    });
+    await woken(Math.min(end - now, 5000));
   }
 }
 
@@ -583,15 +635,7 @@ export function report(id: unknown, result: Record<string, unknown>) {
 export async function outcome(c: Cmd, ms: number): Promise<{ state: 'done' | 'taken' | 'queued'; result?: Record<string, unknown> }> {
   const end = Date.now() + ms;
   while (!c.result && Date.now() < end) {
-    await new Promise<void>((r) => {
-      const t = setTimeout(done, Math.min(end - Date.now(), 1000));
-      function done() {
-        clearTimeout(t);
-        wake.delete(done);
-        r();
-      }
-      wake.add(done);
-    });
+    await woken(Math.min(end - Date.now(), 1000));
   }
   return c.result ? { state: 'done', result: c.result } : { state: c.taken ? 'taken' : 'queued' };
 }
@@ -600,6 +644,7 @@ export async function outcome(c: Cmd, ms: number): Promise<{ state: 'done' | 'ta
 export function _reset() {
   cmds.length = 0;
   windows.clear();
+  pages.clear();
   theme = 'system';
   bridge = null;
 }
@@ -627,7 +672,32 @@ export function openItem(folder: string, focus = true) {
   if (needsFetch()) void startFetch();
   const item = currentItem();
   const title = `VS Code · ${path.basename(folder) || folder}`;
-  return canvas.openTool({ tool: SLUG, title, ...(item ? { item_id: item.id } : {}), state: { folder }, focus });
+  return canvas.openTool({ tool: SLUG, title, ...(item ? { item_id: item.id } : {}), state: { folder }, focus, front: focus });
+}
+
+/**
+ * openItem, when VS Code may be on screen with another folder: that page goes, so it first gets the time to write down what
+ * was just typed (the extension's `leave`; at once when nothing is unsaved). → the item, and what to say about it.
+ */
+async function openFolder(folder: string) {
+  const others = [...new Set([...pages.values()].filter((p) => p.sockets > 0 && p.folder && p.folder !== realOr(folder)).map((p) => p.folder))];
+  const unsaved: string[] = [];
+  let unknown = false;
+  await Promise.all(others.map(async (from) => {
+    const c = enqueue(from, { type: 'leave' }, Date.now(), true);
+    const o = await outcome(c, 10_000);
+    cancel(c);
+    if (o.state !== 'done' || o.result?.ok === false) unknown = true;
+    else if (Array.isArray(o.result?.unsaved)) unsaved.push(...(o.result.unsaved as string[]));
+  }));
+  const shown = openItem(folder);
+  return {
+    shown,
+    left: {
+      ...(unsaved.length ? { unsaved, unsaved_note: 'Not saved in the folder VS Code had open before: VS Code kept these edits and shows them again when that folder is opened. Tell the user.' } : {}),
+      ...(unknown ? { unsaved_unknown: 'VS Code did not say whether the folder it had open before had unsaved edits. Tell the user to look there.' } : {}),
+    },
+  };
 }
 
 /** The folder a file opens in: the one VS Code has open when the file is in it, else its repository's top, else its own. */
@@ -640,14 +710,14 @@ function folderFor(file: string): string {
 }
 
 const WAIT_MS = () => Number(process.env.UPA_VSCODE_WAIT_MS) || 20_000;
-const deliveryNote = (o: { state: string; result?: Record<string, unknown> }) =>
+const deliveryNote = (o: { state: string; result?: Record<string, unknown> }, folder: string) =>
   o.state === 'done'
     ? o.result?.ok === false
       ? `VS Code could not do it: ${o.result.error}`
       : 'done in VS Code'
     : o.state === 'taken'
       ? 'VS Code has it (still working on it)'
-      : 'queued: VS Code does it as soon as it has loaded in a panel (no panel showed it within the wait)';
+      : `queued, not done yet: ${onScreen(folder) ? 'VS Code is on screen but has not answered' : notShown(folder)}. It is done if VS Code opens there within ten minutes`;
 
 // ---------------------------------------------------------------- the verbs
 
@@ -673,35 +743,46 @@ export async function codeOpen(a: { folder?: string; file?: string; line?: numbe
     };
   }
   await fetchOrOffer();
-  const shown = openItem(folder);
+  const { shown, left } = await openFolder(folder);
   const fetching = fetchNote();
-  if (!file) return { item_id: shown.item_id, folder, shown: 'VS Code is in front on the canvas with the folder open', ...(fetching ?? {}) };
+  if (!file) return { item_id: shown.item_id, folder, ...left, ...(fetching ? { shown: 'The canvas shows the download of VS Code', ...fetching } : await inFront(folder, ' with the folder open')) };
   const c = enqueue(folder, { type: 'open', file, ...(a.line ? { line: a.line } : {}), ...(a.column ? { column: a.column } : {}) });
-  if (fetching) return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: 'queued', ...fetching };
+  if (fetching) return { item_id: shown.item_id, folder, ...left, file, line: a.line ?? null, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
-  return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o) };
+  return { item_id: shown.item_id, folder, ...left, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o, folder) };
 }
 
 export async function codeDiff(a: { folder?: string; file?: string; base?: string }): Promise<Record<string, any>> {
   const plan = diffPlan(a);
   const folder = a.file && itemFolder(currentItem()) && within(allowedFile(a.file) ?? '', itemFolder(currentItem())!) ? itemFolder(currentItem())! : plan.folder;
   await fetchOrOffer();
-  const shown = openItem(folder);
+  const { shown, left } = await openFolder(folder);
   const fetching = fetchNote();
   const files = plan.pairs.map((p) => `${p.status} ${p.path}`);
-  if (!plan.pairs.length) return { item_id: shown.item_id, folder, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)`, ...(fetching ? { installing: fetching.installing } : {}) };
+  if (!plan.pairs.length) return { item_id: shown.item_id, folder, ...left, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)`, ...(fetching ? { installing: fetching.installing } : {}) };
   const c = enqueue(folder, { type: 'diff', title: plan.title, pairs: plan.pairs.map((p) => ({ original: p.original, modified: p.modified })) });
-  if (fetching) return { item_id: shown.item_id, folder, base: plan.base, files, delivery: 'queued', ...fetching };
+  if (fetching) return { item_id: shown.item_id, folder, ...left, base: plan.base, files, delivery: 'queued', ...fetching };
   const o = await outcome(c, WAIT_MS());
-  return { item_id: shown.item_id, folder, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o) };
+  return { item_id: shown.item_id, folder, ...left, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o, folder) };
+}
+
+/** What to say once VS Code was brought to the front: whether a page really has it. */
+async function inFront(folder: string, more = '') {
+  const on = await shownWithin(folder, Math.min(WAIT_MS(), 5000)); // it is there in two or three seconds, or nobody looks
+  return { on_screen: on, shown: on ? `VS Code is in front on the canvas${more}` : `VS Code is not on screen yet: ${notShown(folder)}` };
 }
 
 export function codeFocus() {
   const item = currentItem();
   const folder = itemFolder(item);
   if (!item || !folder) throw new VsCodeError('VS Code is not on the canvas yet: code_open({folder}) first');
-  const r = canvas.openTool({ tool: SLUG, item_id: item.id, focus: true });
-  return { item_id: r.item_id, folder, shown: 'VS Code is in front on the canvas' };
+  const r = canvas.openTool({ tool: SLUG, item_id: item.id, focus: true, front: true });
+  return { item_id: r.item_id, folder };
+}
+/** The verb: brought to the front, and whether a page has it. */
+export async function codeFocused() {
+  const r = codeFocus();
+  return { ...r, ...(await inFront(r.folder)) };
 }
 
 // ---------------------------------------------------------------- code_run / code_state (VSC2)
@@ -776,16 +857,17 @@ function shownFolder(front: boolean): { item_id: string; folder: string; reopene
   const folder = itemFolder(item) ? allowedFolder(itemFolder(item)) : null;
   if (!item || !folder) throw new VsCodeError('VS Code is not open on the canvas: code_open({folder}) first (the folder its commands work in), then code_run / code_state.', 409);
   if (item.closed) return { item_id: openItem(folder, true).item_id, folder, reopened: true };
-  if (front && store.state.canvas.focus !== item.id) canvas.openTool({ tool: SLUG, item_id: item.id, focus: true });
+  // Kriya's focused item may have no window: the OS view's was closed, or Kriya was opened again.
+  if (front && (store.state.canvas.focus !== item.id || !onScreen(folder))) canvas.openTool({ tool: SLUG, item_id: item.id, focus: true, front: true });
   return { item_id: item.id, folder, reopened: false };
 }
 
-const notAnswered = (o: { state: string }, reopened: boolean) =>
+const notAnswered = (o: { state: string }, reopened: boolean, folder: string) =>
   o.state === 'taken'
     ? 'VS Code has it and is still working on it'
     : reopened
       ? 'VS Code was closed: it is open again on the canvas but had not loaded within the wait; ask again in a moment'
-      : 'no VS Code window answered within the wait (VS Code is on the canvas but no panel has it loaded): nothing was done';
+      : `no VS Code window answered within the wait (${onScreen(folder) ? 'VS Code is on screen, but it may still be loading' : `${notShown(folder)}; code_focus shows it`}): nothing was done`;
 
 export async function codeRun(a: { command?: string; args?: unknown[] }) {
   const command = String(a.command ?? '');
@@ -798,7 +880,7 @@ export async function codeRun(a: { command?: string; args?: unknown[] }) {
   // The debug helpers wait for the debugger to stop (up to 30 s in the extension).
   const o = await outcome(c, /^kriya\.(debug|waitForStop)$/.test(command) ? Math.max(WAIT_MS(), 40_000) : WAIT_MS());
   if (o.state === 'queued') cancel(c);
-  if (o.state !== 'done') return { item_id: shown.item_id, command, delivery: o.state, note: notAnswered(o, shown.reopened) };
+  if (o.state !== 'done') return { item_id: shown.item_id, command, delivery: o.state, note: notAnswered(o, shown.reopened, shown.folder) };
   if (o.result?.ok === false) throw new VsCodeError(`VS Code could not run ${command}: ${o.result.error}`, 422);
   const { ok: _ok, ...rest } = o.result ?? {};
   return { command, ...rest };
@@ -809,9 +891,28 @@ export async function codeState() {
   const c = enqueue(shown.folder, { type: 'state' }, Date.now(), true);
   const o = await outcome(c, WAIT_MS());
   if (o.state === 'queued') cancel(c);
-  if (o.state !== 'done') return { item_id: shown.item_id, folder: shown.folder, running: false, delivery: o.state, note: notAnswered(o, shown.reopened) };
+  if (o.state !== 'done') return { item_id: shown.item_id, folder: shown.folder, running: false, delivery: o.state, note: notAnswered(o, shown.reopened, shown.folder) };
   if (o.result?.ok === false) throw new VsCodeError(`VS Code could not say: ${o.result.error}`, 422);
   return { item_id: shown.item_id, running: true, ...((o.result?.state as Record<string, unknown>) ?? {}) };
+}
+
+/**
+ * canvas_check on VS Code: what the one on the person's screen says. It is not opened a second time to look at it: that
+ * would be another window on the same folder, and later commands could go to it instead of the one the person sees.
+ */
+export async function look(item: CanvasItem): Promise<{ ok: boolean; problem?: string; text?: string; note: string }> {
+  const note = 'VS Code is not opened a second time for a check, so there is no screenshot: this is what the VS Code on the person’s screen says.';
+  const folder = itemFolder(item);
+  const fetching = fetchNote();
+  if (fetching) return { ok: false, problem: fetching.note, note };
+  if (!folder) return { ok: false, problem: 'VS Code has no folder open: code_open({folder}) first.', note };
+  if (item.closed || !onScreen(folder)) return { ok: false, problem: `${item.closed ? 'VS Code was closed on the canvas' : notShown(folder)}: code_focus shows it.`, note };
+  const c = enqueue(folder, { type: 'state' }, Date.now(), true);
+  const o = await outcome(c, WAIT_MS());
+  if (o.state === 'queued') cancel(c);
+  if (o.state !== 'done' || o.result?.ok === false) return { ok: false, problem: `VS Code is on screen with ${folder} open but did not answer${o.result?.error ? `: ${o.result.error}` : ' (it may still be loading)'}.`, note };
+  const st = (o.result?.state ?? {}) as { active_editor?: { file?: string; line?: number } | null };
+  return { ok: true, text: `VS Code is on screen with ${folder} open${st.active_editor?.file ? `, at ${st.active_editor.file}:${st.active_editor.line}` : ', no file in front'}.`, note };
 }
 
 // ---------------------------------------------------------------- serving it
@@ -844,8 +945,10 @@ export function withoutOurCookie(req: http.IncomingMessage) {
 }
 
 /** An HTTP request for the app (http.ts, after the canvas token and the CSP): to code-server, the Host header kept. */
-export async function serve(req: http.IncomingMessage, res: http.ServerResponse, upstreamPath: string) {
+export async function serve(req: http.IncomingMessage, res: http.ServerResponse, upstreamPath: string, token?: string) {
   if (needsFetch()) return settingUp(res, upstreamPath);
+  const at = new URL(upstreamPath, 'http://local');
+  if (token && req.method === 'GET' && at.pathname === '/') pageLoaded(token, at.searchParams.get('folder'));
   const port = await ensure();
   withoutOurCookie(req);
   return proxy(req, res, port, upstreamPath, true);
@@ -859,8 +962,9 @@ export async function serve(req: http.IncomingMessage, res: http.ServerResponse,
  * - token: the canvas token was refused: the panel page is from before Kriya restarted (panel tokens live in memory);
  * - insecure: the panel is on plain http at an address other than this computer (no secure context, no panel token);
  * - origin (or anything else): the canvas origin doesn't answer from the browser.
+ * os: in a window of the OS view, which has no Reload of its own.
  */
-export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null) {
+export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null, os = false) {
   const offset = config.canvasPort ? config.canvasPort - config.port : 0;
   const where = config.canvasUrl
     ? `the canvas origin, ${config.canvasUrl.replace(/[<>&"]/g, '')}`
@@ -869,9 +973,9 @@ export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null)
       : 'the canvas origin, which is turned off on this server (UPA_CANVAS_PORT=0)';
   const kind = why === 'token' || why === 'insecure' ? why : 'origin';
   const say = {
-    token: ['VS Code can\'t open: Kriya restarted', '<p>This panel page is from before Kriya restarted, so the server no longer knows it and refused to open VS Code for it. Nothing is wrong with the network.</p><p><b>Reload the panel</b> (F5, or Reload in the banner at the top) to reconnect VS Code.</p>'],
+    token: ['VS Code can\'t open: Kriya restarted', `<p>This panel page is from before Kriya restarted, so the server no longer knows it and refused to open VS Code for it. Nothing is wrong with the network.</p><p><b>Reload the panel</b> (F5${os ? '' : ', or Reload in the banner at the top'}) to reconnect VS Code.</p>`],
     insecure: ['VS Code can\'t open on this address', '<p>This panel is open over plain http on an address other than this computer (a LAN address such as http://192.168.x.x). Browsers don\'t give such a page what VS Code needs (a secure context), and the panel can\'t start VS Code for it.</p><p>Open Kriya through its <b>HTTPS</b> address (the tailnet one, https://&lt;machine&gt;.ts.net:&lt;port&gt;), or on this computer through http://localhost.</p>'],
-    origin: ['VS Code can\'t open on this address', `<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p><p>The panel keeps trying: press Reload above. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p>`],
+    origin: ['VS Code can\'t open on this address', `<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p><p>The panel keeps trying${os ? ', and VS Code opens here by itself when it answers' : ': press Reload above'}. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p>`],
   }[kind];
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': NOTICE_CSP });
   res.end(`<!doctype html><meta charset="utf-8"><title>VS Code</title>
@@ -938,7 +1042,11 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
       const keep = setInterval(() => canvasOrigin.lookup(m[1]!), 60_000);
       socket.once('close', () => clearInterval(keep));
       withoutOurCookie(req);
-      proxyUpgrade(req, socket, head, port, (m[2] || '/') + (m[3] ?? ''));
+      proxyUpgrade(req, socket, head, port, (m[2] || '/') + (m[3] ?? ''), () => {
+        const gone = pageConnected(m[1]!);
+        if (socket.destroyed) gone();
+        else socket.once('end', gone).once('close', gone); // (end: the page left; code-server may take a while to let go)
+      });
     },
     (e) => refuseUpgrade(socket, 503, (e as Error).message),
   );
@@ -968,7 +1076,7 @@ export async function extRoute(req: http.IncomingMessage, res: http.ServerRespon
       for (const c of cmds)
         if (r.commands.some((x) => x.id === c.id)) {
           c.to.delete(win);
-          if (c.once) c.taken = null;
+          if (!c.to.size) c.taken = null;
         }
     return (json(res, 200, r), true);
   }
@@ -1038,7 +1146,8 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
       const b = await readJson(req);
       const folder = allowedFolder(b?.folder);
       if (!folder) throw new VsCodeError(`${b?.folder} is not a folder the assistant can see. ${whereTo()}`, 403);
-      return (json(res, 200, { ...openItem(folder), folder }), true);
+      const { shown, left } = await openFolder(folder);
+      return (json(res, 200, { ...shown, folder, ...left }), true);
     }
   } catch (e) {
     if (e instanceof VsCodeError) return (json(res, e.status, { error: e.message }), true);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, FrameLocator, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { chooseClassic } from './welcome.ts';
 
 // code_run / code_state end to end (VSC2: server/vscode.ts, tools/vscode/kriya-control): a real code-server through
 // the canvas origin, in a Kriya One panel. The assistant opens a folder; code_state shows the active file; code_run
@@ -105,6 +106,7 @@ before(async () => {
     KRIYA_CODE_SERVER_DIR: CS, KRIYA_VSCODE_DATA: path.join(ROOT, 'vscode-data'), HOME: path.join(ROOT, 'home'), UPA_VSCODE_WAIT_MS: '60000',
   });
   fs.mkdirSync(env.HOME!, { recursive: true });
+  chooseClassic(HOME); // / is Classic, whose canvas this looks at
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {
