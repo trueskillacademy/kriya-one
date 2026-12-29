@@ -290,6 +290,10 @@ class Review {
   }
   async make() {
     fs.mkdirSync(this.at(), { recursive: true, mode: 0o700 });
+    // Kriya keeps every tool in git and adds a .gitignore for that (toolguard.ts), soon after it first sees one. Before the copy
+    // is made, so that Freeze does not take it for a change somebody made meanwhile.
+    const src = this.s.source;
+    if (src.kind === 'tool') await alone(async () => (await ensureRepo(src.root)) && commitAll(src.root, `Add ${src.slug} (Live review)`)).catch((e) => console.error(`livereview: ${src.slug}: ${(e as Error).message}`));
     this.s.base = this.s.first = await copyCode(this.h, this.s.source, this.work);
     for (const w of ['before', 'now'] as const) await this.fresh(w, this.s.first);
     const wrong = await this.check('now');
