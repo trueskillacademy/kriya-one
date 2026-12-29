@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser } from 'playwright-core';
 import { freePort, tmpDir } from '../harness.ts';
+import { chooseClassic } from '../welcome.ts';
 
 // Red team, 0.4.11 (redteam-0411, finding M2): code-server ran with workspace trust disabled
 // (--disable-workspace-trust, security.workspace.trust.enabled false), so every folder was trusted: code_open on a
@@ -61,6 +62,7 @@ before(async () => {
     KRIYA_CODE_SERVER_DIR: CS, KRIYA_VSCODE_DATA: DATA, HOME: path.join(ROOT, 'home'), UPA_VSCODE_WAIT_MS: '45000',
   });
   fs.mkdirSync(env.HOME!, { recursive: true });
+  chooseClassic(HOME); // / is Classic, whose canvas this looks at
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {
