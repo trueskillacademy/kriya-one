@@ -246,7 +246,7 @@ test('the bundled audio-summary skill: valid, says when to use it and what to do
   assert.ok(c.ok, c.errors.join('; '));
   const s = skills.readSkill('audio-summary')!;
   assert.equal(s.source, 'bundled');
-  assert.match(s.description, /audio summary.*podcast.*mp3.*read this to me as a file/s);
+  assert.match(s.description, /spoken summary.*audio version.*podcast.*mp3.*listen to later/s);
   const md = fs.readFileSync(path.join(HOME, 'skills', 'audio-summary', 'SKILL.md'), 'utf8');
   for (const step of [/## 1\. Gather the content/, /## 2\. Summary or full text/, /## 3\. Render it/, /## 4\. Hand it back/, /`render_audio`/, /`mp3` unless/, /no markdown/, /spelled out/, /player and the download link/]) assert.match(md, step);
   assert.doesNotMatch(md, /Academy/i);
