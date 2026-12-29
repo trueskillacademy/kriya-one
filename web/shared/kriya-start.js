@@ -9,7 +9,7 @@
 //     start(choice): Promise<void>,     // connected when it resolves; an Error's message is shown
 //   }
 // Attributes: app-name, seconds (3), start-label ("Start"), soon-line ("Starting in": what happens by itself; the number
-// follows), wait (no countdown: the source may set it while engines() runs). Events: kriya-started { choice }, kriya-cancelled (the countdown
+// follows), no-auto (nothing here ever starts by itself: no tick for it), wait (no countdown: the source may set it while engines() runs). Events: kriya-started { choice }, kriya-cancelled (the countdown
 // was ended), kriya-changed { choice } (something else was picked). Methods: open({ wait }) shows it again (wait: without a
 // countdown), hold() ends the countdown, pick(engine) chooses an engine. Property: choice.
 // last.auto: true counts down; false waits; missing: chosen already, never started from here, so it waits.
@@ -447,7 +447,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const off = ready && mode === 'none' ? this.#items('engine').map((x) => `${x.label}: ${x.why}`) : [];
     u.none.replaceChildren(...(ready && mode === 'none' ? [...off, 'Set one up in Kriya’s settings, under AI engines.'] : []).map((t) => make('li', { text: t })));
     u.none.hidden = !u.none.childElementCount;
-    u.autoRow.hidden = !pickable;
+    u.autoRow.hidden = !pickable || this.hasAttribute('no-auto');
     u.auto.checked = this.#at.auto;
     this.#drawList();
     const acts = this.#actions();

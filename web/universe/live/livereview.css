@@ -1,0 +1,67 @@
+/* The window of a Live review (../panels/livereview.js), on the panels' look (panels/panels.css). */
+.lr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--ts-surface-sunken); }
+.lr-bar { display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 7px 12px; }
+.lr-bar > .sp { flex: 1 0 0; }
+.lr-bar > .btn, .lr-bar > .ib { flex: none; }
+.lr-badge { padding: 3px 10px; border-radius: 99px; background: #f5a524; color: #1c1300; font-size: 13px; white-space: nowrap; }
+.osp .lr-held { flex: 0 1 260px; min-width: 60px; min-height: 30px; padding: 0 8px; overflow: hidden; border-radius: 8px; color: var(--ts-text-muted); font-size: 13px; text-align: left; text-decoration: underline; text-overflow: ellipsis; white-space: nowrap; }
+.lr .btn[aria-pressed="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); }
+.lr .btn:disabled { opacity: .55; }
+.lr-cmp { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.lr-view { position: relative; flex: 1; min-height: 0; margin: 0 12px calc(var(--dock, 0px) + 12px); overflow: hidden; border: 3px solid #f5a524; border-radius: 12px; background: var(--ts-surface); }
+.lr-view.before { border-style: dashed; }
+.lr-stage { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.lr-wait { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 20px; color: var(--ts-text-muted); text-align: center; pointer-events: none; }
+.lr-side { width: 340px; flex: none; display: flex; flex-direction: column; min-height: 0; padding-right: var(--room, 0px); box-sizing: content-box; border-left: 1px solid var(--ts-border); }
+.osp .lr-fold { display: none; }
+.lr-said { margin: 10px 14px 0 !important; padding: 8px 12px; border-left: 3px solid #c27803; font-size: 13px; }
+.lr-list { flex: 1; min-height: 0; margin: 0; padding: 10px 14px; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+.lr-none { color: var(--ts-text-muted); }
+.lr-c { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--ts-border); }
+.lr-c:last-child { border-bottom: 0; }
+.lr-sign { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--well); }
+.lr-sign .icon { width: 14px !important; height: 14px !important; }
+[data-state="done"] > .lr-sign { background: #137a43; color: #fff; }
+[data-state="failed"] > .lr-sign { background: var(--ts-danger); color: #fff; }
+[data-state="asking"] > .lr-sign { background: #f5a524; color: #1c1300; }
+[data-state="working"] > .lr-sign .icon { animation: lr-turn 1s linear infinite; }
+@keyframes lr-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { [data-state="working"] > .lr-sign .icon { animation: none; } }
+.lr-t { flex: 1; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.lr-text { font-weight: 500; }
+[data-state="undone"] .lr-text { color: var(--ts-text-muted); text-decoration: line-through; }
+.lr-note { color: var(--ts-text-muted); font-size: 13px; }
+.lr-q { font-weight: 600; }
+.lr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lr-row .sp { flex: 1; }
+.lr-row input[type="text"] { flex: 1 1 140px; min-width: 0; }
+.lr-say { display: grid; gap: 8px; padding: 10px 14px calc(var(--dock, 0px) + 14px); border-top: 1px solid var(--ts-border); }
+.lr-say textarea, .lr-row input[type="text"] { width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--ts-border-strong); border-radius: 10px; background: var(--ts-surface); color: var(--ts-text); font: inherit; resize: none; }
+.lr-ai { color: var(--ts-text-muted); font-size: 13px; }
+.lr-err:empty { display: none; }
+.lr-err { color: var(--ts-danger-text, var(--ts-danger)); font-size: 13px; }
+.lr-pin { display: flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: 8px; background: var(--well); font-size: 13px; }
+.lr-pin[hidden] { display: none; }
+.lr-pin span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-voice { display: flex; align-items: center; gap: 6px; min-height: 30px; font-size: 13px; cursor: pointer; }
+.lr-voice input { width: 16px; height: 16px; margin: 0; accent-color: var(--ts-primary); }
+.lr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.lr-start { display: grid; align-content: center; gap: 14px; width: min(460px, 100%); margin: 0 auto; padding: 24px 20px calc(var(--dock, 0px) + 24px); overflow-y: auto; }
+.lr-ask { display: grid; gap: 12px; max-width: 520px; font: 14px/1.5 var(--ts-font-sans); }
+.lr-ask p, .lr-ask ul { margin: 0; overflow-wrap: anywhere; }
+.lr-ask ul { max-height: 34vh; padding-left: 20px; overflow-y: auto; }
+.lr-ask .lr-warn { padding: 8px 12px; border-left: 3px solid #c27803; background: color-mix(in srgb, #f5a524 12%, transparent); }
+.lr-ask .btn.go { border-color: transparent; background: var(--ts-primary); color: var(--ts-text-on-brand); }
+.lr-ask .btn.danger { border-color: transparent; background: #b3261e; color: #fff; }
+
+/* A narrow window and a phone: the copy above; below it the last change, the whole list on request, and the text box. */
+.lr.slim, [data-phone] .lr { flex-direction: column; }
+:is(.lr.slim, [data-phone] .lr) .lr-view { margin: 0 8px 8px; }
+:is(.lr.slim, [data-phone] .lr) .lr-side { width: auto; max-height: 62%; padding-right: 0; border-top: 1px solid var(--ts-border); border-left: 0; }
+.osp:is(.lr.slim, [data-phone] .lr) .lr-fold { display: block; min-height: 44px; padding: 0 14px; overflow: hidden; font-size: 14px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+:is(.lr.slim, [data-phone] .lr):not(.open) .lr-list { display: none; }
+[data-phone] .lr .btn.sm, [data-phone] .lr-voice, [data-phone] .lr-ask .btn { min-height: 44px; }
+[data-phone] .lr-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+[data-phone] .lr-bar .btn.sm { padding: 0 10px; }
+[data-phone] .lr-say textarea, [data-phone] .lr-row input[type="text"] { font-size: 16px; }
+@media (forced-colors: active) { .lr-badge, .lr-sign { border: 1px solid; } }

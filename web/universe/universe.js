@@ -17,6 +17,7 @@ import { wake, wireWake } from '../app/wake.js';
 import { mountConversation, mountKriya, mountTalk } from './kriya/window.js';
 import { talkFor, typing } from './kriya/talk.js';
 import { canvasFront, typingWatch } from './canvasfront.js';
+import { liveReview } from './live/index.js';
 import { clockText, dayText } from './widgets.js';
 import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
 import { addGrips, pull } from './windowhands.js';
@@ -146,7 +147,7 @@ let away = []; // the apps that Show desktop put away, the front one first: once
 const nameOf = (id) => apps.get(id)?.name ?? id;
 // What every part gets (desk.js).
 const D = makeDesk({
-  apps: () => [...apps.values()].filter((a) => a.status !== 'coming').map((a) => ({ id: a.id, name: a.name, icon: a.icon, kind: a.kind, front: front === a.id, open: !!wins.get(a.id)?.on, working: busy(a.id) })),
+  apps: () => [...apps.values()].filter((a) => a.status !== 'coming').map((a) => ({ id: a.id, name: a.name, icon: a.icon, kind: a.kind, ...(a.passing ? { passing: true } : {}), front: front === a.id, open: !!wins.get(a.id)?.on, working: busy(a.id) })),
   open: (id, { path, tab, last } = {}) => openAt(id, path, tab, { last }),
   close: (id) => closeWin(id),
   desktop: (on) => showDesktop(on),
@@ -156,6 +157,11 @@ const D = makeDesk({
   tab: (to) => phone.go(to === 'desktop' ? 'desk' : 'kriya'),
 });
 const { desk } = D;
+// Live review (live/index.js): its windows come and go with the reviews.
+desk.liveReview = liveReview(desk, {
+  add: (a) => (apps.set(a.id, { kind: 'panel', status: 'ready', about: '', ...a }), drawDock(), D.news()),
+  drop: (id) => (void closeWin(id), drop(id), apps.delete(id), drawDock(), D.news()),
+});
 const first = await desk.api('/api/os/desk/state').catch(() => null); // what the server keeps of the desktop
 filled = first?.layout?.fill ?? {};
 kept = first?.layout?.wins ?? {};
@@ -809,7 +815,7 @@ function step(by) {
 const busy = (id) => !!S?.working?.includes(id); // Kriya, or a worker that was given the app
 const dockBtn = (id) => $('dock').querySelector(`[data-id="${id}"]`);
 // In the bar: Kriya's own apps, Web Browser and Music, then what else is open, and Show desktop.
-const inDock = (a) => !a.tool || a.icon === 'browser' || a.icon === 'music';
+const inDock = (a) => (!a.tool && !a.passing) || a.icon === 'browser' || a.icon === 'music';
 let dockKey = '';
 let waiting = 0; // workers that wait for the person
 function buildDock() {

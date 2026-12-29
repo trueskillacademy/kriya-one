@@ -1,0 +1,9 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+iframe.behind { visibility: hidden; }
+#marks { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+#marks i { position: absolute; border: 2px solid #f5a524; border-radius: 8px; box-shadow: 0 0 0 3px rgb(245 165 36 / .3); animation: gone 2.4s forwards; }
+@keyframes gone { 60% { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #marks i { animation-timing-function: step-end; } }
+#pick { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: manipulation; }
+#pick[hidden] { display: none; }

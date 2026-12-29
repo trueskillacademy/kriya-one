@@ -51,7 +51,7 @@ export function makeDesktop(desk, el, page) {
   // A finished new app is one of Kriya's tools too: its own icon stands for both.
   const list = () => {
     const own = desk.icons();
-    return [...desk.apps().filter((a) => !own.some((i) => i.tool && a.id === `tool:${i.tool}`)), ...own];
+    return [...desk.apps().filter((a) => !a.passing && !own.some((i) => i.tool && a.id === `tool:${i.tool}`)), ...own];
   };
   const newApps = () => import('./newapp/newapp.js');
   const launch = async (id) => (desk.icons().some((i) => i.id === id && i.kind === 'newapp') ? (await newApps()).openIcon(desk, id) : desk.openApp(id));
@@ -238,7 +238,8 @@ export function makeDesktop(desk, el, page) {
     }
     if (ic) {
       const a = list().find((k) => k.id === ic.dataset.id);
-      return desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      const its = (more) => desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...more, ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      return void desk.liveReview.items(a.id).then(its, () => its([]));
     }
     desk.menu(x, y, deskItems());
   }

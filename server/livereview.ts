@@ -176,7 +176,7 @@ export async function offer(app: string) {
   const r = openFor(app);
   const f = frozenFor(app);
   const why = 'why' in t ? t.why : whyNoCopy(t.source) ?? ((p) => (p.ok ? null : p.why))(await box.proof());
-  return { app, ok: !why, ...(why ? { why } : {}), ...('name' in t ? { name: t.name } : {}), review: r ? { id: r.s.id, waiting: r.waiting } : null, back: f && !('why' in t) ? { at: f.s.frozen!.at, changes: f.s.changes.filter((c) => c.state === 'done' && c.rev).length } : null };
+  return { app, ok: !why, ...(why ? { why } : {}), ...('name' in t ? { name: t.name } : {}), review: r ? { id: r.s.id, waiting: r.waiting } : null, back: f && !('why' in t) ? { at: f.s.frozen!.at, data: f.s.frozen!.data, changes: f.s.changes.filter((c) => c.state === 'done' && c.rev).length } : null };
 }
 
 // ---------------------------------------------------------------- the worker's rules
@@ -342,15 +342,16 @@ class Review {
     this.tell();
   }
 
-  async serve(w: Which, req: http.IncomingMessage, res: http.ServerResponse, rest: string, html: (h: string) => string, file: (root: string, rel: string) => void) {
+  async serve(w: Which, req: http.IncomingMessage, res: http.ServerResponse, rest: string, html: (h: string) => string, file: (root: string, rel: string, html: (h: string) => string) => void) {
     if (w === 'now') await this.swap;
     const b = this.box(w);
     if (this.gone || !fs.existsSync(b.dir)) throw no('This copy is gone.', 'gone', 404);
-    if (!b.start) return file(startOf(this.s.source, b.dir).pages, rest);
+    const all = (h: string) => html(h).replace(/<script src="[^"]*\/_upa\/bridge\.js"><\/script>/, (t) => t + t.replace('/_upa/bridge.js', '/ui/universe/live/copy.js'));
+    if (!b.start) return file(startOf(this.s.source, b.dir).pages, rest, all);
     const port = await box.start(b);
     stopWhenIdle(b.key, sleepMs());
     res.once('close', () => w === 'now' && !this.gone && this.heldNow());
-    return proxy(req, res, port, rest, false, { html });
+    return proxy(req, res, port, rest, false, { html: all });
   }
 
   // ---- the worker

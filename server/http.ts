@@ -720,10 +720,12 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
       res.setHeader('content-security-policy', REVIEW_CSP);
       const t = entered?.token;
-      return copy.review.serve(copy.which, req, res, m[2] + url.search, (h) => (t ? canvasOrigin.rewriteHtml(injectBridge(h), t) : injectBridge(h)), (root, rel) => {
-        const f = inside(root, decodeURIComponent(rel.split('?')[0]!));
-        if (!f) throw new HttpError(404, 'not found');
-        return sendFile(req, res, f, { bridge: true, token: t });
+      return copy.review.serve(copy.which, req, res, m[2] + url.search, (h) => (t ? canvasOrigin.rewriteHtml(injectBridge(h), t) : injectBridge(h)), (root, rel, html) => {
+        let f = inside(root, decodeURIComponent(rel.split('?')[0]!));
+        if (f && fs.statSync(f, { throwIfNoEntry: false })?.isDirectory()) f = path.join(f, 'index.html');
+        if (!f || !fs.existsSync(f)) throw new HttpError(404, 'not found');
+        if (!/\.html?$/i.test(f)) return sendFile(req, res, f);
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html(fs.readFileSync(f, 'utf8')));
       });
     }
     const tool = getTool(m[1]);

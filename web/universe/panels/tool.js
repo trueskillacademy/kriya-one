@@ -43,7 +43,12 @@ export function mount(el, desk, opts = {}) {
     if (what === 'settings') void appMicChanged();
     if (!frame) return;
     const mine = (id) => live?.state.canvas.items.find((i) => i.id === id && i.kind === 'tool' && i.tool === slug)?.id;
-    if (what === 'again') tellData(frame, { why: 'again' });
+    if (what === 'livereview' && e.frozen && e.app === `tool-${slug}`) {
+      const s = slug; // it has another version now (Live review)
+      slug = null;
+      tools = null;
+      void open(s);
+    } else if (what === 'again') tellData(frame, { why: 'again' });
     else if (what === 'app.data') (e.tool === slug || (e.itemId && e.itemId === itemId)) && tellData(frame, e);
     else if (what === 'canvas.state') {
       if (e.from === 'agent') adopt(mine(e.itemId));

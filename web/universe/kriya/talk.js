@@ -166,6 +166,7 @@ function createTalk(desk) {
     else {
       const r = await approvalFromChat(said).catch((e) => String(e.message ?? e));
       if (r) note(r);
+      else if (desk.sayTo?.(said)) note('That went to the review in front.');
       else return spoken(said, take);
     }
     return '';

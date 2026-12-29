@@ -14,7 +14,7 @@ import { chooseClassic } from './welcome.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const worker = (id: string, name: string, o: object) => ({ id, name, task: 'x', approach: '', verification: '', folder: '/tmp', model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'ok', verification: 'ok', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: '2026-12-01T10:00:00.000Z', finishedAt: '2026-12-01T11:00:00.000Z', ...o });
 
-export async function kriyaOne({ fresh = false, engine = false, pace = 1, testApps = true, tools = 'none', prepare }: { /** Which bundled tools it has (UPA_TOOLS). */ tools?: string; fresh?: boolean; /** Puts something into its home before it starts. */ prepare?: (home: string) => void; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number; testApps?: boolean } = {}) {
+export async function kriyaOne({ fresh = false, engine = false, pace = 1, testApps = true, tools = 'none', prepare, main = path.join(REPO, 'server', 'main.ts') }: { /** Which bundled tools it has (UPA_TOOLS). */ tools?: string; fresh?: boolean; /** What is started instead of server/main.ts: that, with something put in its place first. */ main?: string; /** Puts something into its home before it starts. */ prepare?: (home: string) => void; /** Claude Code, played by fixtures/fake-claude-universe.mjs. */ engine?: boolean; pace?: number; testApps?: boolean } = {}) {
   const home = tmpDir('universe-panel');
   const port = await freePort(2);
   const base = `http://localhost:${port}`;
@@ -51,7 +51,7 @@ export async function kriyaOne({ fresh = false, engine = false, pace = 1, testAp
   let server!: ChildProcess;
   const start = async () => {
     let now = '';
-    server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    server = spawn('node', [main], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     server.stderr!.on('data', (d) => ((out += d), (now += d)));
     await new Promise<void>((ok, no) => {
       server.stdout!.on('data', (d) => ((out += d), (now += d), now.includes('upa: http') && ok()));
