@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Days</title></head>
+<body>
+<button id="prev">Previous</button> <output id="day">0</output> <button id="next">Next</button>
+<input id="slide" type="range" min="0" max="100" value="0"> <input id="words">
+<script>
+  const HOW = 'right'; // the test writes: right, answers (the calendar's fault), around (the longer way) or late (answers after a while)
+  const $ = (id) => document.getElementById(id);
+  let day = 0;
+  window.drawn = [];
+  window.told = [];
+  const draw = () => (($('day').textContent = day), window.drawn.push(day));
+  const tell = () => UPA.setState({ day }).catch(() => {});
+  const keep = () => fetch('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ day }) });
+  const load = async () => {
+    const kept = await (await fetch('api/settings')).json();
+    if (HOW === 'right') return void (document.title = `Days ${kept.day}`); // its data is one thing, what it shows another
+    day = kept.day;
+    draw();
+    tell();
+  };
+  const go = (n) => ((day += n), draw(), HOW === 'around' && keep(), tell());
+  $('next').onclick = () => go(1);
+  $('prev').onclick = () => go(-1);
+  $('slide').oninput = (e) => UPA.setState({ slide: Number(e.target.value) });
+  $('words').oninput = (e) => UPA.setState({ words: e.target.value });
+  UPA.onState((s) => {
+    window.told.push(s.day);
+    if (s.day === undefined || (s.day === day && HOW !== 'late')) return;
+    day = s.day;
+    draw();
+    if (HOW === 'answers') tell();
+    if (HOW === 'around') keep();
+    if (HOW === 'late') setTimeout((was) => UPA.setState({ day: was }), 400, day);
+  });
+  if (HOW === 'right' || HOW === 'around') UPA.onData(load);
+  if (HOW === 'right') load();
+  tell();
+</script>
+</body>
+</html>

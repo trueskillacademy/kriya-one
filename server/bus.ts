@@ -12,7 +12,7 @@ export type UpaEvent =
   | { type: 'master'; status: SessionView }
   | { type: 'activity'; who: string; text: string; tool?: string }
   | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown; opened?: string; shown?: CanvasShown }
-  | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui' }
+  | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui'; /** The person chose it just now, in one of the windows (web/bridge.js). */ picked?: true }
   // An app's data changed (livedata.ts); page: the page whose own request did it.
   | { type: 'app.data'; tool?: string; itemId?: string; page?: string }
   // Something in Settings was saved, here or anywhere: what, the page asks for itself.

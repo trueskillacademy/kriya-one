@@ -163,7 +163,7 @@ function connect() {
         dataChanged(e);
         break;
       case 'canvas.state':
-        postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
+        postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from, picked: e.picked });
         break;
       case 'workers':
       case 'host-workers':
