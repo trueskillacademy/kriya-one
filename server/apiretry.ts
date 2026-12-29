@@ -86,13 +86,15 @@ export function apiErrorDigest(v: ReturnType<typeof apiErrorView> | undefined | 
 
 /** Put ahead of the messages that came after the worker called finish but before its turn ended. */
 export const HELD_NOTE =
-  '[upa] These messages arrived after you called finish but before your turn ended, so your finish report was held back (the master has not seen it). Handle them, then call finish again with the complete report.';
+  '[upa] These messages arrived before the turn in which you called finish ended. The master has that report. Handle them, then call finish again with the complete report.';
+/** Said in a finish report that goes out while messages for the worker wait. */
+export const waitingNote = (n: number) => (n ? `\n(${n} message${n === 1 ? '' : 's'} you sent it ${n === 1 ? 'waits' : 'wait'}: it takes ${n === 1 ? 'it' : 'them'} next and reports again.)` : '');
 
 export type Delivery = 'now' | 'next-turn' | 'resumed' | 'waiting-for-reset' | 'typed-in';
 
 export const DELIVERY_NOTE: Record<Delivery, string> = {
   now: 'Delivered: it starts a new turn with this message now.',
-  'next-turn': 'Queued: the worker is in a turn; it gets this as its next prompt when the turn ends, and will not report finished before handling it.',
+  'next-turn': 'Queued: the worker is in a turn; it gets this as its next prompt when the turn ends. A report it has already finished still reaches you first; it reports again after this message.',
   resumed: 'The worker had already ended (its report, if any, was sent before this message): it is resumed with this message and will report again.',
   'waiting-for-reset': "Queued: the worker waits for the Claude plan's limit reset; it gets this message then.",
   'typed-in': 'Delivered: typed into its running session; it reads it at its next step (or as its next prompt if the turn ends first).',

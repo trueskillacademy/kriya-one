@@ -152,6 +152,7 @@ before(async () => {
     KRIYA_HOST_DIST: DIST,
     LP_STALE_BUSY_MS: '1000',
     LP_READY_WAIT_MS: '6000',
+    UPA_PROMPT_LOST_MS: '2000',
     LP_HOST_MIN_FREE_MB: '100000000',
   };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_BUSINESS_BRAND_DIR', 'UPA_AGENT_NAME', 'UPA_LAUNCHPAD_URL', 'UPA_HOST_WORKERS', 'LP_ROOT', 'KRIYA_DATA', 'LP_SHARED_DIR', 'LP_CLUSTER_JSON']) delete env[k];
@@ -317,6 +318,31 @@ describe('Kriya One: machines with Kriya Host', () => {
     await until('a second report', () => reports().length === 2 || null);
     assert.match(reports()[1]!.text, /answer was: again/);
     assert.equal((await verb('get_host_worker', { host_worker_id: id })).body.status, 'done');
+  });
+
+  test('COMPACT-STUCK1: a prompt the session lost is sent again; stopped with a message it never got, it is resumed with it', needBin, async () => {
+    needWorkers();
+    const r = await verb('spawn_host_worker', { name: 'lossy', task: 'scenario:ask loses:1', model: 'haiku', effort: 'low' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const id = r.body.host_worker_id;
+    const log = () => fs.readFileSync(path.join(MACHINE_BASE, 'jobs', id, 'fake.log'), 'utf8');
+    await inboxHas(/host worker "lossy" .* asks/);
+    assert.equal(log().match(/^lost: /gm)?.length, 1, log());
+
+    // Every prompt is lost from here on: the message is not in the session when the worker is stopped.
+    const lose = path.join(MACHINE_BASE, 'jobs', id, 'lose');
+    fs.writeFileSync(lose, '');
+    await verb('message_host_worker', { host_worker_id: id, text: 'port 9123' });
+    await until('the message is lost', () => /lost: .*port 9123/.test(log()));
+    const s = await verb('stop_host_worker', { host_worker_id: id });
+    assert.equal(s.body.queued, 1, JSON.stringify(s.body));
+    fs.rmSync(lose);
+    const m = await verb('message_host_worker', { host_worker_id: id, text: 'go on' });
+    assert.equal(m.body.delivery, 'resumed', JSON.stringify(m.body));
+    const done = await inboxHas(/host worker "lossy" .* finished: done/);
+    assert.match(done.text, /answer was: .*go on/);
+    assert.match(log(), /prompt: \[master\] port 9123/);
+    await verb('stop_host_worker', { host_worker_id: id });
   });
 
   // 0.4.14: a message to a busy host worker (5 Dec, hotfix-04121): between the launchpad's turns the session was

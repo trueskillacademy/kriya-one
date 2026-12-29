@@ -282,6 +282,7 @@ async function start(b: any) {
     // Another engine can't read this one's conversation: a new one, with what was said lately.
     if (halt('closed', true)) await ending;
     await session().reset();
+    store.update(() => (w!.carryOver = null)); // what was said lately goes along instead
     f.notes = [...recap(), ...f.notes];
     fresh = true;
   }
@@ -470,9 +471,12 @@ async function run(x: Item) {
   const onEvent = (ev: TranscriptEvent) => e === epoch && step(w, ev);
   let r: Awaited<ReturnType<HarnessSession['runTurn']>>;
   try {
-    const c = await compactWorkerIfDue(w, { status: () => s.status(), runTurn: (p) => s.runTurn(spec(), p, { timeoutMs: 30 * 60_000 }), reset: () => s.reset() }, INSTRUCTIONS);
+    const c = await compactWorkerIfDue(w, { status: () => s.status(), runTurn: (p) => s.runTurn(spec(), p, { timeoutMs: 30 * 60_000 }), reset: () => s.reset() }, INSTRUCTIONS, { keep: (carry) => store.update(() => (w.carryOver = carry)) });
     if (e !== epoch) return void (ending = ending.then(() => endProgram(s)));
-    r = await s.runTurn(spec(), c ? `${c.carry}\n\n${prompt}` : prompt, { timeoutMs: TURN_MS, onEvent });
+    // The summary goes with the next request that arrives, also when one was stopped before it did.
+    const carry = c?.carry ?? w.carryOver;
+    r = await s.runTurn(spec(), carry ? `${carry}\n\n${prompt}` : prompt, { timeoutMs: TURN_MS, onEvent, onReached: () => carry && store.update(() => (w.carryOver = null)) });
+    if (r.sent && r.ok && carry) store.update(() => (w.carryOver = null));
   } catch (err) {
     r = { ok: false, sent: false, text: '', reason: 'error', error: (err as Error).message };
   }

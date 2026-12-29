@@ -27,7 +27,7 @@ import * as delegateGuard from './delegateguard.ts';
 import { NOT_SIGNED_IN } from './screen.ts';
 /** A local model needs no sign-in: Claude Code saying "log in" there means the endpoint refused its key. */
 const LOCAL_REFUSED = 'The local model refused the request (Claude Code asked to log in): check its address and API key in Settings → Models & services, then Test it. No Claude sign-in is needed on a local model';
-import { Session, type SessionSpec } from './session.ts';
+import { PROMPT_LOST, Session, type SessionSpec } from './session.ts';
 import { restartForNewBuild } from './buildrestart.ts';
 import { atomicWrite, store, type InboxItem } from './store.ts';
 import { listTools, mcpServersFor } from './tools.ts';
@@ -714,6 +714,8 @@ onSetupChanged(() => {
 
 let running = false;
 let warm = false;
+// The last prompt never arrived and was tried again (COMPACT-STUCK1): once in a row.
+let lostOnce = false;
 let lastView = '';
 // Housekeeping asked for from the UI, run by the loop between turns.
 let pendingOp: 'compact' | 'clear' | null = null;
@@ -820,9 +822,15 @@ async function loop() {
         startProblem = problem;
         if (!r.sent) {
           requeue(items);
-          // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
+          // Don't spin on a session that won't start; the next inbox item (or Restart) tries again. A prompt that was
+          // lost on its way in gets one more try by itself, in a session started afresh.
+          if (r.error === PROMPT_LOST && !lostOnce) {
+            lostOnce = true;
+            continue;
+          }
           break;
         }
+        lostOnce = false;
         if (carry) store.update((s) => (s.carryOver = null));
         continue;
       }
@@ -957,10 +965,11 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
     store.postChat('event', `The chat could not be archived before compacting (${(e as Error).message}); the summary is kept.`, { error: true });
   }
   memlog.scan('assistant (compaction)');
+  // Saved first: a server that ends during the reset still has the summary.
+  store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
   await masterSession.reset();
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
-  store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
   const marker = store.makeChat('event', 'Conversation compacted · memory saved', { kind: 'compact', summary: r.text.trim(), removed: all.length - kept.length });
   store.resetChat([marker, ...kept]);
   return 'compacted';

@@ -58,6 +58,14 @@ let running = false;
 const queued = [];
 const takeQueued = () => queued.splice(0).join('\n\n');
 function submit(prompt) {
+  // COMPACT-STUCK1: a prompt that is lost on its way in shows nowhere: a brief with "loses:1" the first time, and
+  // everything while the file `lose` is there.
+  const once = path.join(state, 'lost-once');
+  if (fs.existsSync(path.join(state, 'lose')) || (/loses:1/.test(prompt) && !fs.existsSync(once))) {
+    fs.writeFileSync(once, '');
+    log(`lost: ${prompt.slice(-80).replace(/\n/g, ' ')}`);
+    return;
+  }
   if (running) {
     queued.push(prompt);
     log(`queued: ${prompt.slice(0, 80).replace(/\n/g, ' ')}`);

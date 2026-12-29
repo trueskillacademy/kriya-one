@@ -32,7 +32,8 @@ export interface SessionRecord {
   token: string;
   configHash: string | null;
   // The turn in flight: the server resumes waiting for it after a restart.
-  turn: { sentAt: number; transcriptOffset: number } | null;
+  // head: how its prompt begins (screen.ts promptHead), to see after a restart whether it ever arrived.
+  turn: { sentAt: number; transcriptOffset: number; head?: string } | null;
   // Codex (codex.ts): the thread the next turn resumes; Antigravity (agy.ts): its conversation id. None before the
   // first turn and after a compaction.
   threadId?: string | null;
@@ -178,6 +179,12 @@ export interface Worker {
   askedAt?: string;
   // When its session was last auto-compacted (autocompact.ts).
   autoCompactedAt?: string | null;
+  // What it was given last and is not known to have reached its session yet: put back when it doesn't (COMPACT-STUCK1).
+  inflight?: { brief: boolean; messages: string[] } | null;
+  // Its summary turn before a compaction runs (a server restart finishes the compaction, not the work).
+  compacting?: boolean;
+  // Compacted: brief + summary, ahead of the next prompt until one reached the fresh session.
+  carryOver?: string | null;
   // Waiting for the Claude plan's reset (limits.ts): its turn hit the usage limit, or new turns are held at 95%.
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // What it runs on (harness.ts); absent = claude.

@@ -5,7 +5,7 @@ import { CodexSession } from './codex.ts';
 import { LocalSession } from './local.ts';
 import { OpenCodeSession } from './opencode.ts';
 import { HeadlessSession } from './osssession.ts';
-import { Session, type SessionSpec, type StatusFile, type TurnResult } from './session.ts';
+import { Session, type SessionSpec, type StatusFile, type TurnOpts, type TurnResult } from './session.ts';
 import type { SessionRecord } from './store.ts';
 import type { TranscriptEvent } from './transcript.ts';
 
@@ -26,7 +26,9 @@ export interface HarnessSession {
   readonly record: SessionRecord;
   readonly isBusy: boolean;
   /** Start if needed, send the prompt (null: re-attach to the turn in flight after a restart), wait for turn-done. */
-  runTurn(spec: SessionSpec, prompt: string | null, opts?: { onEvent?: (e: TranscriptEvent) => void; timeoutMs?: number }): Promise<TurnResult>;
+  runTurn(spec: SessionSpec, prompt: string | null, opts?: TurnOpts): Promise<TurnResult>;
+  /** Since when its screen shows an idle prompt (Claude Code only: the others have no screen that waits). */
+  promptIdleSince?(): Promise<number | null>;
   /** Context and usage as the harness reports them; a field it lacks is absent (unknown). */
   status(): StatusFile | null;
   /** JAIL3 (d): its Claude Code transcript file (Claude Code and the local model only; other harnesses keep their own). */

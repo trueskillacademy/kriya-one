@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ApiErrors, apiErrorView, DELIVERY_NOTE, HELD_NOTE, type Delivery } from './apiretry.ts';
-import { compactWorkerIfDue, note as autoNote } from './autocompact.ts';
+import { ApiErrors, apiErrorView, DELIVERY_NOTE, HELD_NOTE, waitingNote, type Delivery } from './apiretry.ts';
+import { compactWorkerIfDue, finishCompaction, note as autoNote } from './autocompact.ts';
 import { bus } from './bus.ts';
 import { codexSignedIn } from './codex.ts';
 import { NOT_SIGNED_IN as CODEX_NOT_SIGNED_IN } from './codexproto.ts';
@@ -50,6 +50,24 @@ const awaitingAnswer = new Set<string>();
 const apiErrors = new ApiErrors();
 const heldReports = new Map<string, () => void>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Stopped so many times: a loop that was running at the stop ends, also when the worker was resumed meanwhile.
+const stops = new Map<string, number>();
+
+/** What it was given last is in its session now. */
+function arrived(w: Worker) {
+  if (w.inflight) store.update(() => (w.inflight = null));
+}
+
+/** What it was given last never got there: first in its queue again (the brief: sent again). */
+function putBack(w: Worker) {
+  const f = w.inflight;
+  if (!f) return;
+  store.update(() => {
+    if (f.brief) w.briefSent = false;
+    w.pending.unshift(...f.messages);
+    w.inflight = null;
+  });
+}
 
 /**
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
@@ -646,6 +664,8 @@ async function pump(id: string, resume = false) {
   // Nor is the Companion worker (companion.ts).
   if (store.state.workers.find((w) => w.id === id && (w.coach || w.companion || w.universe))) return;
   pumping.add(id);
+  const stop = stops.get(id) ?? 0;
+  const stopped = () => getWorker(id).status === 'stopped' || (stops.get(id) ?? 0) !== stop;
   try {
     const ix = indexing.get(id);
     if (ix) {
@@ -656,8 +676,19 @@ async function pump(id: string, resume = false) {
     }
     while (true) {
       const w = getWorker(id);
-      if (w.status === 'stopped') break;
+      if (stopped()) break;
       const s = session(w);
+      if (!(resume && s.record.turn)) {
+        // Left by a server that ended before the prompt went in.
+        putBack(w);
+        if (w.compacting) store.update(() => (w.compacting = false));
+      } else if (w.compacting) {
+        // The server restarted during the summary turn: the compaction is finished first, then the queue goes on.
+        resume = false;
+        setStatus(w, 'working');
+        await finishCompaction(await s.runTurn(spec(w), null, { timeoutMs: 30 * 60_000 }), s, briefText(w), (c) => store.update(() => (w.carryOver = c)));
+        continue;
+      }
       // Waiting for the plan's reset: its timer pumps again. At 95% of the 5-hour window, new turns wait for it.
       if (w.limitWait) break;
       if (!(resume && s.record.turn) && (!w.briefSent || w.pending.length)) {
@@ -675,34 +706,45 @@ async function pump(id: string, resume = false) {
         prompt = briefText(w);
         isBrief = true;
         // Marked before the turn so a turn resumed after a restart doesn't send the brief again.
-        store.update(() => (w.briefSent = true));
-      } else if (w.pending.length) prompt = store.update(() => w.pending.splice(0).join('\n\n'));
-      else break;
+        store.update(() => ((w.briefSent = true), (w.inflight = { brief: true, messages: [] }), (w.carryOver = null)));
+      } else if (w.pending.length) {
+        // Out of the queue, but kept (inflight) until it has reached the session.
+        const messages = store.update(() => (w.inflight = { brief: false, messages: w.pending.splice(0) })).messages;
+        prompt = messages.join('\n\n');
+      } else break;
       resume = false;
       finishedThisTurn.delete(id);
       setStatus(w, 'working');
       // Between two turns: a full context is compacted first (a summary turn, a fresh session, brief + summary ahead
       // of the prompt). The brief itself starts a session, so never then.
       if (prompt !== null && !isBrief) {
-        const c = await compactWorkerIfDue(w, { status: () => s.status(), runTurn: (p) => s.runTurn(spec(w), p, { timeoutMs: 30 * 60_000 }), reset: () => s.reset() }, briefText(w));
-        if (getWorker(id).status === 'stopped') break;
-        if (c) {
-          prompt = `${c.carry}\n\n${prompt}`;
-          progress(id, autoNote(c.pct, c.threshold));
-        }
+        const c = await compactWorkerIfDue(w, { status: () => s.status(), runTurn: (p) => s.runTurn(spec(w), p, { timeoutMs: 30 * 60_000 }), reset: () => s.reset() }, briefText(w), {
+          keep: (carry) => store.update(() => (w.carryOver = carry)),
+          running: (on) => store.update(() => (w.compacting = on)),
+        });
+        if (stopped()) break;
+        if (c) progress(id, autoNote(c.pct, c.threshold));
+        // Also one whose first prompt didn't arrive before (a stop, a restart, a session that didn't start).
+        if (w.carryOver) prompt = `${w.carryOver}\n\n${prompt}`;
       }
       const turnStartedAt = Date.now();
       let sawEvent = false;
       const r = await s.runTurn(spec(w), prompt, {
         timeoutMs: 4 * 60 * 60_000,
+        onReached: () => arrived(w),
         onEvent: (e) => {
           sawEvent = true;
+          arrived(w);
           if (e.kind === 'tool') bus.publish({ type: 'activity', who: `worker:${w.name}`, text: e.summary, tool: e.name });
         },
       });
       store.update(() => (w.costUsd = s.status()?.cost?.total_cost_usd ?? w.costUsd));
       releaseShellAsk(w);
-      if (getWorker(id).status === 'stopped') break;
+      if (stopped()) break;
+      if (r.sent) {
+        arrived(w);
+        if (w.carryOver) store.update(() => (w.carryOver = null));
+      } else putBack(w);
       // WK-START1: post-restart / startup race where the worker session exits immediately with zero output and no events.
       // Do 1 bounded clean automatic retry without stalling or spamming duplicate completions.
       if (isStartupEmptyExit(r, { isBrief, wasResume, sawEvent, elapsedMs: Date.now() - turnStartedAt, alreadyRetried: startupRetried.has(id) })) {
@@ -713,7 +755,7 @@ async function pump(id: string, resume = false) {
         await s.kill().catch(() => {});
         const delay = startupRetryMs();
         if (delay > 0) await sleep(delay);
-        if (getWorker(id).status === 'stopped') break;
+        if (stopped()) break;
         store.update(() => {
           if (isBrief || (wasResume && !w.progress.length)) w.briefSent = false;
           else if (wasResume && !w.pending.length) w.pending.unshift('Continue your task after the server restart.');
@@ -723,8 +765,6 @@ async function pump(id: string, resume = false) {
       // A local model has no plan, so no plan limit.
       const hit = finishedThisTurn.has(id) || harnessOf(w) === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), userTz());
       if (hit) {
-        if (!r.sent && isBrief) store.update(() => (w.briefSent = false));
-        else if (!r.sent && prompt) store.update(() => w.pending.unshift(prompt!));
         // Another harness's limit message, plainly (Claude's own shows as the wait alone).
         if (harnessOf(w) !== 'claude') progress(id, (r.error || r.text).replace(/\|\d{10}\b/, '').slice(0, 300));
         waitForReset(w, limits.limitUntil(hit, planLimits(w)), 'limit');
@@ -736,14 +776,12 @@ async function pump(id: string, resume = false) {
         bus.publish({ type: 'activity', who: `worker:${w.name}`, text: `API error; automatic continue ${api.n} of ${api.max} in ${Math.round(api.delayMs / 1000)} s` });
         publish();
         await sleep(api.delayMs);
-        if (getWorker(id).status === 'stopped') break;
+        if (stopped()) break;
         store.update(() => w.pending.unshift(api.prompt));
         continue;
       }
       if (!r.ok) {
-        // Not delivered: send the same prompt again when the master retries.
-        if (!r.sent && isBrief) store.update(() => (w.briefSent = false));
-        else if (!r.sent && prompt) store.update(() => w.pending.unshift(prompt!));
+        // Not delivered: the same prompt goes again when the master retries (putBack above).
         if (!w.result) store.update(() => (w.result = endedWithoutReportResult(r.text, api ? `API error: ${r.error}` : r.error ?? r.reason)));
         setStatus(w, 'stalled');
         const why = api ? `its turn stopped on an API error (${r.error}) again after ${api.max} automatic "continue" retries` : `the session failed: ${r.error ?? r.reason}`;
@@ -752,9 +790,14 @@ async function pump(id: string, resume = false) {
         break;
       }
       if (finishedThisTurn.has(id)) {
-        // Messages came before the turn ended (item 93 b): its report is held back and it handles them first.
+        // Its report goes out now, also when messages wait (COMPACT-STUCK1): what comes before its next report (a
+        // compaction, a fresh session) can take long or fail. Then it handles them, and reports again.
+        const report = heldReports.get(id);
+        heldReports.delete(id);
+        report?.();
+        if (stopped()) break;
         if (w.pending.length) {
-          if (heldReports.delete(id)) store.update(() => w.pending.unshift(HELD_NOTE));
+          if (report) store.update(() => w.pending.unshift(HELD_NOTE));
           continue;
         }
         break;
@@ -786,6 +829,8 @@ async function pump(id: string, resume = false) {
     heldReports.delete(id);
     pumping.delete(id);
     publish();
+    // Resumed while the stopped loop was still ending.
+    if ((stops.get(id) ?? 0) !== stop && getWorker(id).status !== 'stopped' && getWorker(id).pending.length) void pump(id);
   }
 }
 
@@ -890,7 +935,7 @@ export function finish(id: string, a: { status: 'done' | 'failed' | 'blocked'; s
     if (claimed(w, 'finished', a.summary)) return;
     const outputs = (a.outputs ?? []).length ? `\nOutputs:\n${a.outputs!.map((o) => `- ${o}`).join('\n')}` : '';
     const learned = kept ? `\nLearnings: ${kept.stored} new, ${kept.merged} seen before${kept.dropped ? `, ${kept.dropped} dropped by the guard` : ''}${w.untrusted ? ' (untrusted worker: kept quarantined, never injected)' : ''}` : '';
-    const report = `Summary: ${a.summary}\nVerification: ${a.verification || '(none given)'}${outputs}${learned}\nFolder: ${w.folder}`;
+    const report = `Summary: ${a.summary}\nVerification: ${a.verification || '(none given)'}${outputs}${learned}\nFolder: ${w.folder}${waitingNote(w.pending.length)}`;
     // An untrusted worker's report carries what it read: data for the master, wrapped like the content itself.
     enqueue(`worker "${w.name}" (${w.id}) finished: ${a.status}`, w.untrusted ? wrapForInbox(`untrusted worker "${w.name}"`, report) : report);
   };
@@ -912,7 +957,9 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
   const w = getWorker(idOrName);
   if (w.universe) throw new WorkerError('The workers of the OS view take work only from its own window');
   if (w.companion) throw new WorkerError('Companion takes requests only from the user, in its own window');
-  if (w.status === 'stopped') throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
+  // Stopped with messages it never got: resumed with them and this one (COMPACT-STUCK1).
+  const revived = w.status === 'stopped' && w.pending.length > 0;
+  if (w.status === 'stopped' && !revived) throw new WorkerError(`worker ${w.id} was stopped; spawn a new one`);
   awaitingAnswer.delete(w.id);
   // NAT-SHELL1: its shell waits for this (`kriya ask`): it gets it there, now, not as a new prompt.
   const asked = shellAsks.get(w.id);
@@ -922,11 +969,12 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
     return { ok: true, delivery: 'now' as Delivery, note: 'It was waiting for an answer in its shell (kriya ask): it has this now, in the same turn.' };
   }
   // What happens to it (item 93 b): the master is told, not left with a bare queue count.
-  const delivery: Delivery = w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
+  const delivery: Delivery = revived ? 'resumed' : w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
   store.update(() => {
     w.pending.push(`[${from}] ${text}`);
     w.nudges = 0;
     if (delivery === 'resumed') apiErrors.ok(w.id);
+    if (revived) Object.assign(w, { status: 'idle', finishedAt: null });
   });
   const queued = w.pending.length;
   void pump(w.id);
@@ -938,15 +986,33 @@ export async function stopWorker(idOrName: string) {
   if (w.universe && workerHooks.universeStop) return await workerHooks.universeStop(), { ok: true };
   if (w.companion && workerHooks.companionStop) return await workerHooks.companionStop(), { ok: true };
   startupRetried.delete(w.id);
+  stops.set(w.id, (stops.get(w.id) ?? 0) + 1);
   store.update(() => (w.limitWait = null));
+  // What it was given but never got stays in its queue.
+  putBack(w);
   armWake(w);
   setStatus(w, 'stopped');
   await session(w).kill();
-  return { ok: true };
+  const queued = w.pending.length;
+  return { ok: true, ...(queued ? { queued, note: `${queued} message${queued === 1 ? '' : 's'} it never got ${queued === 1 ? 'is' : 'are'} kept: message_worker resumes it with ${queued === 1 ? 'it' : 'them'}.` } : {}) };
 }
 
 export async function workerScreen(idOrName: string) {
   return session(getWorker(idOrName)).screen();
+}
+
+// The engines without a screen that waits: since when nothing has run for a worker that counts as working.
+const quietSince = new Map<string, number>();
+
+/** COMPACT-STUCK1: since when a worker that is "working" shows an idle prompt (or runs nothing); null when it does work. */
+export async function idleWhileWorking(w: Worker, at = Date.now()): Promise<number | null> {
+  // An API error's backoff and the turns other modules drive are no idle prompt of its own.
+  if (w.status !== 'working' || w.coach || w.companion || w.universe || apiErrorView(apiErrors.get(w.id))?.retrying) return quietSince.delete(w.id), null;
+  const s = session(w);
+  if (s.promptIdleSince) return s.promptIdleSince().catch(() => null);
+  if ((await s.view().catch(() => null))?.status !== 'idle') return quietSince.delete(w.id), null;
+  if (!quietSince.has(w.id)) quietSince.set(w.id, at);
+  return quietSince.get(w.id)!;
 }
 
 /** The worker a session token belongs to. */
