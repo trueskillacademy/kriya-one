@@ -121,6 +121,16 @@ function silentWav(secs = 20, rate = 16000) {
 async function masterAs(p: Page, patch: Record<string, unknown> | null) {
   await p.unroute('**/api/state').catch(() => {});
   const route: string[] = [];
+  // The live stream starts with what the real master is doing (UI5): not in a page that is shown another state.
+  await p.addInitScript((on) => {
+    const Real = window.EventSource;
+    window.EventSource = class extends Real {
+      constructor(u: string | URL, o?: EventSourceInit) {
+        super(u, o);
+        this.addEventListener('message', (ev) => on && JSON.parse(ev.data).first && ev.stopImmediatePropagation());
+      }
+    } as typeof EventSource;
+  }, !!patch);
   if (patch)
     await p.route('**/api/state', async (r) => {
       route.push('asked');

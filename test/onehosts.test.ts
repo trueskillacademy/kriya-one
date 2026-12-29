@@ -153,6 +153,7 @@ before(async () => {
     LP_STALE_BUSY_MS: '1000',
     LP_READY_WAIT_MS: '6000',
     UPA_PROMPT_LOST_MS: '2000',
+    HOSTS_STALE_BUSY_MS: '6000',
     LP_HOST_MIN_FREE_MB: '100000000',
   };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_BUSINESS_BRAND_DIR', 'UPA_AGENT_NAME', 'UPA_LAUNCHPAD_URL', 'UPA_HOST_WORKERS', 'LP_ROOT', 'KRIYA_DATA', 'LP_SHARED_DIR', 'LP_CLUSTER_JSON']) delete env[k];
@@ -342,6 +343,16 @@ describe('Kriya One: machines with Kriya Host', () => {
     const done = await inboxHas(/host worker "lossy" .* finished: done/);
     assert.match(done.text, /answer was: .*go on/);
     assert.match(log(), /prompt: \[master\] port 9123/);
+    await verb('stop_host_worker', { host_worker_id: id });
+  });
+
+  test('UI5: a turn whose Stop hook never fires is over once its screen is quiet: the worker gets its reminder', needBin, async () => {
+    needWorkers();
+    const r = await verb('spawn_host_worker', { name: 'nohook', task: 'scenario:nohook', model: 'haiku', effort: 'low' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const id = r.body.host_worker_id;
+    const log = path.join(MACHINE_BASE, 'jobs', id, 'fake.log');
+    await until('the reminder', () => fs.existsSync(log) && (fs.readFileSync(log, 'utf8').match(/^prompt: /gm)?.length ?? 0) >= 2, 45_000);
     await verb('stop_host_worker', { host_worker_id: id });
   });
 

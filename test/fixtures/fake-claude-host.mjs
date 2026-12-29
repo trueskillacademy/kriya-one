@@ -122,6 +122,8 @@ async function turn(prompt) {
       draw([`> ${prompt.split('\n')[0].slice(0, 60)}`, '  ⎿  Login reached its time limit · Please run /login']);
       return;
     }
+    // UI5: the turn ends (idle), and its Stop hook never fires.
+    if (scenario === 'nohook') return draw([`> ${prompt.split('\n')[0].slice(0, 60)}`, '● did a part']);
     // Item 93: the turn ends on an API error (after Claude Code's own retries): idle, no Stop hook.
     if (scenario === 'apierror' || scenario === 'apidead') return apiError(prompt);
     // Item 93 b: finish, then the turn goes on a while (until `go`): a message sent meanwhile must not be lost.

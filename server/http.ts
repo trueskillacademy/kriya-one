@@ -773,6 +773,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     res.write('retry: 2000\n\n');
     const send = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
     bus.on('event', send);
+    // UI5: what the assistant is doing now, first: later events come only when it changes, and what the page last heard
+    // (before a restart) may be over. Not if a newer one was sent meanwhile.
+    let told = false;
+    const heard = (e: { type?: string }) => void (told ||= e.type === 'master');
+    bus.on('event', heard);
+    void masterView()
+      .then((status) => !told && !res.writableEnded && send({ type: 'master', status, first: true }))
+      .catch(() => {})
+      .finally(() => bus.off('event', heard));
     const unwatch = hostWorkers.watchHostPanel();
     const tab = (url.searchParams.get('tab') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
     // Its address (Tailscale serve's x-forwarded-for: the machine's tailnet address): a Kriya Host clicker on that same

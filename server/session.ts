@@ -117,6 +117,19 @@ const STARTING_MS = 10_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // A transcript line of the conversation itself (a session that starts writes others).
 const TALK_LINE = /"type":\s*"(?:user|assistant)"/;
+// UI5: someone pressed Esc in the session's terminal: Claude Code writes this as a message, and fires no Stop hook.
+const INTERRUPTED_MS = 3000;
+function interruptLine(line: string): boolean {
+  if (!line.includes('[Request interrupted by user')) return false;
+  try {
+    const { type, isSidechain, message } = JSON.parse(line);
+    const c = message?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x: any) => x?.type === 'text')?.text : '';
+    return type === 'user' && !isSidechain && String(text ?? '').startsWith('[Request interrupted by user');
+  } catch {
+    return false;
+  }
+}
 
 function shQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -781,6 +794,9 @@ export class Session {
       };
       let pastedAt = Date.now();
       let pastes = 0;
+      // UI5: a turn that is over without its Stop hook: when the transcript last grew, and whether it was interrupted.
+      let lastLine = Date.now();
+      let interrupted = false;
       this.open = !this.cancelled;
       while (true) {
         // A resumed conversation may continue in a new transcript file; the status line knows which.
@@ -788,7 +804,11 @@ export class Session {
         if (live && live !== tail.file && !fileExists(tail.file!)) tail = new Tail(live, 0);
         for (const line of await tail.read()) {
           this.taken(line);
-          if (!reached && TALK_LINE.test(line)) reach();
+          lastLine = Date.now();
+          if (TALK_LINE.test(line)) {
+            reach();
+            interrupted = interruptLine(line);
+          }
           for (const e of parser.feed(line)) opts.onEvent?.(e);
         }
         const s = this.stopFile();
@@ -825,6 +845,18 @@ export class Session {
             break;
           }
           if (now.status === 'working') reach();
+          // An idle prompt, and nothing new on the screen or in the transcript: over, with what it said last.
+          if (reached && now.status === 'idle' && !now.apiError) {
+            const quiet = Math.min(now.unchangedMs ?? 0, Date.now() - lastLine);
+            if (interrupted && quiet >= INTERRUPTED_MS) {
+              reason = 'cancelled';
+              break;
+            }
+            if (quiet >= config.staleBusyMs) {
+              console.warn(`upa: ${this.name}: the turn ended without its Stop hook (an idle prompt for ${Math.round(quiet / 1000)} s)`);
+              break;
+            }
+          }
           if (!reached && now.status === 'idle' && Math.min(now.unchangedMs ?? 0, Date.now() - pastedAt) >= promptLostMs()) {
             const where = promptOnScreen(now.text ?? '', head);
             if (where === 'sent') reach();

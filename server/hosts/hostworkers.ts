@@ -1028,6 +1028,10 @@ async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Pro
           }
         }
         if (reached) arrived(w);
+        // UI5: an idle prompt on a screen that no longer changes, and no Stop hook (Esc in its terminal, a lost hook): over.
+        if (reached && pane.status === 'idle' && !pane.apiError && look && Math.min(look.unchangedMs, Date.now() - pastedAt) >= config.staleBusyMs && !(await stopFile(w))) {
+          return { ok: true, sent, text: '', reason: 'done' };
+        }
       }
       if (Date.now() > sentAt + TURN_TIMEOUT_MS) {
         await tmux(w, ['send-keys', '-t', `=${name}:`, 'Escape']);
