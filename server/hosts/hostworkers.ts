@@ -5,9 +5,9 @@ import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { ApiErrors, apiErrorView, DELIVERY_NOTE, graceMs as apiErrorGraceMs, HELD_NOTE, isApiErrorText, type Delivery } from '../apiretry.ts';
+import { ApiErrors, apiErrorView, DELIVERY_NOTE, graceMs as apiErrorGraceMs, HELD_NOTE, waitingNote, isApiErrorText, type Delivery } from '../apiretry.ts';
 import * as limits from '../limits.ts';
-import { LOGIN_EXPIRED_TEXT, promptStillPending, readScreen, ScreenAge, unstick, type ScreenRead } from '../screen.ts';
+import { LOGIN_EXPIRED_TEXT, promptHead, promptLostMs, promptOnScreen, PROMPT_TRIES, promptStillPending, readScreen, ScreenAge, unstick, type ScreenRead } from '../screen.ts';
 import { rateLimits } from '../usage.ts';
 import { emit } from './bus.ts';
 import * as users from './users.ts';
@@ -132,14 +132,19 @@ export type HostWorker = {
   progress: { ts: string; text: string }[];
   result: { status: string; summary: string; verification: string; outputs: string[] } | null;
   pending: string[];
+  // What it was given last and is not known to have reached its session yet: put back when it doesn't (COMPACT-STUCK1).
+  inflight?: { brief: boolean; messages: string[] } | null;
   briefSent: boolean;
   nudges: number;
   awaitingAnswer: boolean;
   // The open question from ask_master (cleared by the answer).
   question?: string | null;
   finishedThisTurn: boolean;
+  // NOTIF1: its finish report is not on its way yet (the folder is being copied back); sent again after a restart.
+  reportDue?: { status: string; text: string; at: string } | null;
   // The turn in flight (sentAt in ms): resumed after a launchpad restart. `delivered`: messages pasted into it mid-turn.
-  turn: { sentAt: number; delivered?: number } | null;
+  // `head`: how its prompt begins, to see after a restart whether it ever arrived.
+  turn: { sentAt: number; delivered?: number; head?: string } | null;
   // Waiting for the Claude plan's reset (server/limits.ts): its turn hit the usage limit, or new turns are held at 95%.
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // Codex (codexhost.ts) or Antigravity (agyhost.ts) instead of Claude Code, and the thread / conversation its next
@@ -375,6 +380,10 @@ export function view(w: HostWorker, full = true) {
     result: w.result,
     awaitingAnswer: w.awaitingAnswer,
     queued: w.pending.length,
+    // NOTIF1: it finished, and the report has not reached the agent since then.
+    ...(reportSince(w) ? { reportSince: reportSince(w) } : {}),
+    // COMPACT-STUCK1: it counts as working, but its session shows an idle prompt since then (the watchdog flags it).
+    ...(w.status === 'working' && w.turn && looks.get(w.id)?.idleAt ? { idleSince: new Date(looks.get(w.id)!.idleAt!).toISOString() } : {}),
     ...(w.status === 'queued' ? { queuedBecause: w.queuedBecause ?? null } : {}),
     apiError: apiErrorView(apiErrors.get(w.id)),
     question: w.awaitingAnswer ? (w.question ?? null) : null,
@@ -390,6 +399,8 @@ export function view(w: HostWorker, full = true) {
     finishedAt: w.finishedAt,
   };
 }
+
+const reportSince = (w: HostWorker) => w.reportDue?.at ?? state.relays.find((r) => r.worker === w.id && ['done', 'failed', 'blocked'].includes(r.status))?.ts ?? null;
 
 export const list = (agent?: string) =>
   state.workers
@@ -546,14 +557,17 @@ async function readPane(w: HostWorker): Promise<ScreenRead & { exists: boolean }
 }
 
 const ages = new Map<string, ScreenAge>();
+// The screen as last read, how long it has not changed, and since when it shows an idle prompt (null: it doesn't).
+const looks = new Map<string, { text: string; unchangedMs: number; idleAt: number | null }>();
 
 /** The safety net for a misread (screen.ts unstick): working on a screen unchanged for a while, after the Stop hook, is idle. */
 async function settle(w: HostWorker, text: string, r: ScreenRead): Promise<ScreenRead> {
   let age = ages.get(w.id);
   if (!age) ages.set(w.id, (age = new ScreenAge()));
   const unchanged = age.unchangedFor(text);
-  if (r.status !== 'working' || unchanged < config.staleBusyMs) return r;
-  return unstick(r, unchanged, !!(await stopFile(w).catch(() => null)), config.staleBusyMs);
+  if (r.status === 'working' && unchanged >= config.staleBusyMs) r = unstick(r, unchanged, !!(await stopFile(w).catch(() => null)), config.staleBusyMs);
+  looks.set(w.id, { text, unchangedMs: unchanged, idleAt: r.status === 'idle' ? (looks.get(w.id)?.idleAt ?? Date.now()) : null });
+  return r;
 }
 
 /**
@@ -946,10 +960,12 @@ async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Pro
   const name = tmuxName(w);
   const remote = !!remoteOf(w) || !!joinedOf(w);
   let sent = false;
+  let head = '';
   try {
     let sentAt: number;
     if (prompt === null && w.turn) {
       sentAt = w.turn.sentAt;
+      head = w.turn.head ?? '';
       sent = true;
     } else {
       if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
@@ -961,8 +977,10 @@ async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Pro
       if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
       await clearStop(w);
       sentAt = Date.now();
-      update(() => (w.turn = { sentAt }));
+      head = promptHead(prompt);
+      update(() => (w.turn = { sentAt, head }));
       sent = true;
+      looks.delete(w.id);
       await pasteAndSubmit(w, prompt);
       await sleep(1500);
       if (promptStillPending(await capture(w, 60))) await tmux(w, ['send-keys', '-t', `=${name}:`, 'Enter']);
@@ -970,16 +988,21 @@ async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Pro
     let lastCheck = 0;
     // Item 93: an API error on an idle screen, no Stop hook: the turn is over once it has stayed there a moment.
     let apiSince = 0;
+    // COMPACT-STUCK1: whether the prompt arrived. One that shows nowhere on an idle screen is pasted again.
+    let reached = false;
+    let pastedAt = Date.now();
+    let pastes = 0;
     while (true) {
       let s = await stopFile(w);
       if (s && s.mtimeMs >= sentAt - 500) {
+        arrived(w);
         if (w.turn?.delivered) s = await followUp(w, s, sentAt);
         const text = String(s.data?.last_assistant_message ?? '').trim();
         if (isApiErrorText(text)) return { ok: false, sent, text, reason: 'api-error', error: text };
         return { ok: true, sent, text, reason: 'done' };
       }
       if (find(w.id)?.status === 'stopped') return { ok: false, sent, text: '', reason: 'stopped' };
-      if (Date.now() - lastCheck > (apiSince ? 1000 : remote ? 10_000 : 5000)) {
+      if (Date.now() - lastCheck > (apiSince ? 1000 : remote ? (reached ? 10_000 : 4000) : reached ? 5000 : 1000)) {
         lastCheck = Date.now();
         const pane = await readPane(w);
         if (pane.status === 'exited') return { ok: false, sent, text: (await capture(w, 30)).trim().slice(-1500), reason: 'exited', error: 'claude exited' };
@@ -987,6 +1010,28 @@ async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Pro
         if (pane.loginExpired) return { ok: false, sent, text: '', reason: 'login-expired', error: LOGIN_EXPIRED_TEXT };
         apiSince = pane.apiError ? apiSince || Date.now() : 0;
         if (pane.apiError && Date.now() - apiSince >= apiErrorGraceMs()) return { ok: false, sent, text: pane.apiError, reason: 'api-error', error: pane.apiError };
+        const look = looks.get(w.id);
+        if (!reached && (pane.status === 'working' || w.turn?.delivered)) reached = true;
+        else if (!reached && pane.status === 'idle' && !pane.apiError && look && Math.min(look.unchangedMs, Date.now() - pastedAt) >= promptLostMs()) {
+          const where = promptOnScreen(look.text, head);
+          if (where === 'sent') reached = true;
+          else if (prompt !== null && pastes < PROMPT_TRIES) {
+            pastes++;
+            console.warn(`host worker ${w.id}: the prompt did not arrive (${where === 'input' ? 'still in the input box' : 'an empty prompt'}); sending it again (${pastes} of ${PROMPT_TRIES})`);
+            if (where === 'input') await tmux(w, ['send-keys', '-t', `=${name}:`, 'Enter']);
+            else await pasteAndSubmit(w, prompt);
+            pastedAt = Date.now();
+          } else {
+            // Never taken in: not sent, so the message is kept. The session starts afresh for the next try.
+            await tmux(w, ['kill-session', '-t', `=${name}`]);
+            return { ok: false, sent: false, text: '', reason: 'error', error: 'Claude Code did not take the message in' };
+          }
+        }
+        if (reached) arrived(w);
+        // UI5: an idle prompt on a screen that no longer changes, and no Stop hook (Esc in its terminal, a lost hook): over.
+        if (reached && pane.status === 'idle' && !pane.apiError && look && Math.min(look.unchangedMs, Date.now() - pastedAt) >= config.staleBusyMs && !(await stopFile(w))) {
+          return { ok: true, sent, text: '', reason: 'done' };
+        }
       }
       if (Date.now() > sentAt + TURN_TIMEOUT_MS) {
         await tmux(w, ['send-keys', '-t', `=${name}:`, 'Escape']);
@@ -1078,16 +1123,39 @@ export const waitingUntils = (agent?: string) => state.workers.filter((w) => w.l
 
 const NUDGE = `Reminder from the launchpad: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;
 
+// Stopped so many times: a loop that was running at the stop ends, also when the worker was resumed meanwhile.
+const stops = new Map<string, number>();
+
+/** What it was given last is in its session now. */
+function arrived(w: HostWorker) {
+  if (w.inflight) update(() => (w.inflight = null));
+}
+
+/** What it was given last never got there: first in its queue again (the brief: sent again). */
+function putBack(w: HostWorker) {
+  const f = w.inflight;
+  if (!f) return;
+  update(() => {
+    if (f.brief) w.briefSent = false;
+    w.pending.unshift(...f.messages);
+    w.inflight = null;
+  });
+}
+
 /** Feed the worker its next prompt (brief, messages, nudges) until there's nothing left to send. */
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
   pumping.add(id);
+  const stop = stops.get(id) ?? 0;
+  const stopped = () => find(id)?.status === 'stopped' || (stops.get(id) ?? 0) !== stop;
   try {
     const t = find(id);
     if (t && isTask(t)) return await runTask(t);
     while (true) {
       const w = find(id);
-      if (!w || w.status === 'stopped') break;
+      if (!w || stopped()) break;
+      // Left by a launchpad that ended before the prompt went in.
+      if (!(resume && w.turn)) putBack(w);
       // Waiting for the plan's reset: its timer pumps again. At 95% of the 5-hour window, new turns wait for it.
       if (w.limitWait) break;
       if (!(resume && w.turn) && (!w.briefSent || w.pending.length)) {
@@ -1103,29 +1171,32 @@ async function pump(id: string, resume = false) {
       else if (!w.briefSent) {
         prompt = briefText(w);
         isBrief = true;
-        update(() => (w.briefSent = true));
-      } else if (w.pending.length) prompt = update(() => w.pending.splice(0).join('\n\n'));
-      else break;
+        update(() => ((w.briefSent = true), (w.inflight = { brief: true, messages: [] })));
+      } else if (w.pending.length) {
+        // Out of the queue, but kept (inflight) until it has reached the session.
+        const messages = update(() => (w.inflight = { brief: false, messages: w.pending.splice(0) })).messages;
+        prompt = messages.join('\n\n');
+      } else break;
       resume = false;
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
       const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt, prompt === NUDGE);
       releaseShellAsk(w);
-      if (find(id)?.status === 'stopped') break;
+      if (stopped()) break;
+      if (r.sent || (r.ok && prompt === NUDGE)) arrived(w);
+      else putBack(w);
       // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
       if (w.finishedThisTurn && !w.pending.length) break;
       // A local model has no plan, so no plan limit.
       const hit = w.finishedThisTurn || w.harness === 'local' || hostlink.endpointOnly(w.harness ?? '') || w.endpoint ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
       if (hit) {
-        if (!r.sent && isBrief) update(() => (w.briefSent = false));
-        else if (!r.sent && prompt) update(() => w.pending.unshift(prompt!));
         // Codex's or Antigravity's limit message, plainly (Claude's own shows as the wait alone).
         if (w.harness === 'codex' || w.harness === 'agy') callTool(w, 'progress', { text: (r.error || r.text).replace(/\|\d{10}\b/, '').slice(0, 300) });
         waitForReset(w, limits.limitUntil(hit, planLimits(w)), 'limit');
         break;
       }
       if (r.reason === 'login-expired') {
-        await loginExpired(w, isBrief, prompt);
+        await loginExpired(w, isBrief, r.sent ? prompt : null);
         break;
       }
       // Item 93: ended on an API error: "continue" after a backoff, a few times (messages meanwhile go with it).
@@ -1135,13 +1206,11 @@ async function pump(id: string, resume = false) {
         console.log(`host worker ${id}: API error (${(r.error ?? '').slice(0, 200)}); automatic continue ${api.n} of ${api.max} in ${Math.round(api.delayMs / 1000)} s`);
         publish();
         await sleep(api.delayMs);
-        if (find(id)?.status === 'stopped') break;
+        if (stopped()) break;
         update(() => w.pending.unshift(api.prompt));
         continue;
       }
       if (!r.ok) {
-        if (!r.sent && isBrief) update(() => (w.briefSent = false));
-        else if (!r.sent && prompt) update(() => w.pending.unshift(prompt!));
         if (!w.result) update(() => (w.result = endedWithoutReportResult(r.text, api ? `API error: ${r.error}` : r.error ?? r.reason)));
         setStatus(w, 'stalled');
         const why = api ? `turn stopped on an API error (${r.error}) again after ${api.max} automatic "continue" retries.` : `session failed: ${r.error ?? r.reason}. Last words: ${r.text.slice(0, 1500) || '(none)'}`;
@@ -1149,9 +1218,12 @@ async function pump(id: string, resume = false) {
         break;
       }
       if (w.finishedThisTurn) {
-        // Messages came before the turn ended (item 93 b): its report is held back and it handles them first.
+        // Messages came before the turn ended: its report goes out now all the same (COMPACT-STUCK1), then it handles
+        // them and reports again.
         if (w.pending.length) {
-          if (heldReports.delete(id)) update(() => w.pending.unshift(HELD_NOTE));
+          heldReports.delete(id);
+          finishNow(w);
+          update(() => ((w.finishedThisTurn = false), w.pending.unshift(HELD_NOTE)));
           continue;
         }
         break;
@@ -1181,9 +1253,11 @@ async function pump(id: string, resume = false) {
     // launchpad restart mid-turn (the turn resumed, finishedThisTurn kept). Not when stopped or stalled meanwhile.
     heldReports.delete(id);
     const w = find(id);
-    if (w?.finishedThisTurn && w.result && !TERMINAL.includes(w.status) && !isTask(w)) finishNow(w);
+    if (w?.finishedThisTurn && w.result && !TERMINAL.includes(w.status) && !isTask(w) && (stops.get(id) ?? 0) === stop) finishNow(w);
     pumping.delete(id);
     publish();
+    // Resumed while the stopped loop was still ending.
+    if (w && (stops.get(id) ?? 0) !== stop && w.status !== 'stopped' && w.pending.length) void pump(id);
   }
 }
 
@@ -1872,7 +1946,7 @@ export function message(id: string, agent: string, text: unknown, from?: unknown
   const w = need(id, agent);
   const t = String(text ?? '').trim();
   if (!t) throw new HostError('text is required');
-  if (w.status === 'stopped') throw new HostError(`host worker ${w.id} was stopped; ask for a new one`, 409);
+  if (w.status === 'stopped' && !revivable(w)) throw new HostError(`host worker ${w.id} was stopped; ask for a new one`, 409);
   if (isTask(w)) throw new HostError(`host worker ${w.id} is a task job (a fixed script): it takes no messages`, 409);
   const line = `[${from === 'user' ? 'user' : 'master'}] ${t.slice(0, 50_000)}`;
   const r = (delivering.get(w.id) ?? Promise.resolve()).then(() => deliver(w, line));
@@ -1882,6 +1956,9 @@ export function message(id: string, agent: string, text: unknown, from?: unknown
   delivering.set(w.id, tail);
   return r;
 }
+
+/** Stopped with messages it never got: a message resumes it with them (COMPACT-STUCK1). */
+const revivable = (w: HostWorker) => w.status === 'stopped' && w.briefSent && w.pending.length > 0;
 
 async function deliver(w: HostWorker, line: string): Promise<{ ok: true; delivered: true; delivery: Delivery; note: string } | { ok: true; queued?: number; delivery: Delivery; note: string }> {
   update(() => {
@@ -1912,9 +1989,10 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
   // What happens to it (item 93 b): the agent is told, not left with a bare queue count. A session busy on a turn of
   // its own (0.4.14: nothing sent by the launchpad) gets it when that turn ends.
   const busyAlone = !turn && !pumping.has(w.id) && !w.limitWait && !TERMINAL.includes(w.status) && tuiHarness(w) && (await readPane(w).catch(() => null))?.status === 'working';
-  const delivery: Delivery = w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) || busyAlone ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
+  const delivery: Delivery = w.status === 'stopped' ? 'resumed' : w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) || busyAlone ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
   if (delivery === 'resumed') apiErrors.ok(w.id);
   const queued = update(() => w.pending.push(line));
+  if (w.status === 'stopped') setStatus(w, 'idle');
   void pump(w.id);
   return { ok: true, delivery, ...(delivery === 'next-turn' || delivery === 'waiting-for-reset' ? { queued } : {}), note: DELIVERY_NOTE[delivery] };
 }
@@ -1951,7 +2029,10 @@ export async function stop(id: string, by: { agent?: string; user?: boolean }) {
   const w = need(id, by.agent);
   const wasQueued = w.status === 'queued';
   if (w.status !== 'stopped') {
+    stops.set(w.id, (stops.get(w.id) ?? 0) + 1);
     update(() => (w.limitWait = null));
+    // What it was given but never got stays in its queue.
+    putBack(w);
     armWake(w);
     setStatus(w, 'stopped');
     update(() => (w.awaitingAnswer = false));
@@ -1962,7 +2043,8 @@ export async function stop(id: string, by: { agent?: string; user?: boolean }) {
   const j = joinedOf(w);
   if ((isTask(w) || isEngine(w)) && j) await joinedCall(j, 'jobkill', { job: w.id }).catch(() => null);
   else await tmux(w, ['kill-session', '-t', `=${tmuxName(w)}`]);
-  return { ok: true, status: w.status };
+  const queued = w.pending.length;
+  return { ok: true, status: w.status, ...(queued ? { queued, note: `${queued} message${queued === 1 ? '' : 's'} it never got ${queued === 1 ? 'is' : 'are'} kept: message_host_worker resumes it with ${queued === 1 ? 'it' : 'them'}.` } : {}) };
 }
 
 export async function screen(id: string, agent?: string, lines = 60) {
@@ -2331,12 +2413,27 @@ function finishNow(w: HostWorker) {
   const result = w.result!;
   setStatus(w, result.status as HostWorkerStatus);
   const out = result.outputs.length ? `\nOutputs:\n${result.outputs.map((o: string) => `- ${o}`).join('\n')}` : '';
-  const text = `Summary: ${w.noSandbox ? `(${NO_SANDBOX_NOTE}) ` : ''}${result.summary}\nVerification: ${result.verification || '(none given)'}${out}`;
+  const text = `Summary: ${w.noSandbox ? `(${NO_SANDBOX_NOTE}) ` : ''}${result.summary}\nVerification: ${result.verification || '(none given)'}${out}${waitingNote(w.pending.length)}`;
   reportFinish(w, result.status, text);
 }
 
+/** After a restart: a joined machine is not connected yet, so its folder waits for it (2 minutes at most). */
+async function reportAgain(w: HostWorker) {
+  const due = w.reportDue!;
+  const j = joinedOf(w);
+  for (const until = Date.now() + 120_000; j && !hostlink.online(j.id) && Date.now() < until; ) await sleep(1000);
+  if (w.reportDue === due) reportFinish(w, due.status, due.text, due.at);
+}
+
 /** The finish report to the agent, with the folder copied back first where it isn't shared. */
-function reportFinish(w: HostWorker, status: string, text: string) {
+function reportFinish(w: HostWorker, status: string, text: string, at = now()) {
+  const due = { status, text, at };
+  update(() => (w.reportDue = due));
+  // The report on its way and no longer due, in one save. (A newer one may be due by now: that stays.)
+  const send = (line: string) => {
+    if (w.reportDue === due) w.reportDue = null;
+    relay(w, status, line);
+  };
   const m = remoteOf(w);
   const j = joinedOf(w);
   if (j) {
@@ -2345,14 +2442,14 @@ function reportFinish(w: HostWorker, status: string, text: string) {
       .syncOut(j.id, w.id, w.folder, w.remoteFolder!)
       .then((r: any) => `copied back to ${containerFolder(w)} (${r?.files ?? 0} files${r?.unchanged ? `, ${r.unchanged} unchanged` : ''}${r?.skipped?.length ? `; NOT copied: ${r.skipped.length}: ${r.skipped.slice(0, 5).join('; ')}${r.skipped.length > 5 ? '; …' : ''}` : ''})`)
       .catch((e: Error) => `NOT copied back (${e.message}); it is on ${j.label} only`)
-      .then((synced: string) => relay(w, status, `${text}\nFolder (on ${j.label}): ${w.remoteFolder}, ${synced}`));
-  } else if (!m) relay(w, status, `${text}\nFolder (on the host): ${w.folder}`);
-  else if (m.share !== 'rsync') relay(w, status, `${text}\nFolder (on ${m.label}, shared with the host): ${w.folder}`);
+      .then((synced: string) => send(`${text}\nFolder (on ${j.label}): ${w.remoteFolder}, ${synced}`));
+  } else if (!m) send(`${text}\nFolder (on the host): ${w.folder}`);
+  else if (m.share !== 'rsync') send(`${text}\nFolder (on ${m.label}, shared with the host): ${w.folder}`);
   else {
     // Not shared: copy the folder back first (rsync --update, no delete), so the outputs are on the host too.
     void machines.rsync(m, w.folder, 'pull').then((r) => {
       const synced = r.code === 0 ? `copied back to the host at the same path` : `NOT copied back (${r.stderr.trim().split('\n').pop() || `rsync exit ${r.code}`}); it is on ${m.label} only`;
-      relay(w, status, `${text}\nFolder (on ${m.label}): ${w.folder}, ${synced}`);
+      send(`${text}\nFolder (on ${m.label}): ${w.folder}, ${synced}`);
     });
   }
 }
@@ -2472,13 +2569,15 @@ export function init() {
     },
   });
   for (const w of state.workers) {
+    // It finished, and the launchpad ended before the report was on its way.
+    if (w.reportDue) void reportAgain(w);
     if (w.status === 'stopped' || w.status === 'queued') continue;
     if (w.limitWait) {
       armWake(w);
       continue;
     }
     if (TERMINAL.includes(w.status) && !w.pending.length && !w.turn) continue;
-    if (!TERMINAL.includes(w.status) && w.status !== 'idle' && w.briefSent && !w.turn && !w.pending.length) {
+    if (!TERMINAL.includes(w.status) && w.status !== 'idle' && w.briefSent && !w.turn && !w.pending.length && !w.inflight) {
       // The launchpad went down between starting a turn and sending it: nothing to wait for.
       setStatus(w, 'stalled');
       relay(w, 'stalled', 'The launchpad restarted while this host worker was starting a turn, so that prompt was lost. Use message_host_worker to continue, or stop_host_worker.');

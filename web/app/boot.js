@@ -116,6 +116,15 @@ function staleBanner(vscode) {
 }
 onCanvasTokenRefused((why) => void renewIfStale(why));
 
+// UI5: the server has been away this long: what the assistant was doing is no longer known ("Connecting", no thinking
+// strip). The stream's first event says it again.
+const AWAY_MS = 8000;
+let awayT = null;
+function away(on) {
+  if (!on) awayT = void clearTimeout(awayT);
+  else awayT ??= setTimeout(() => ((S.master = null), invalidate('master')), AWAY_MS);
+}
+
 let es = null;
 function connect() {
   // ?tab: while this stream is open the server counts the tab as there (a result it waits for is read here).
@@ -143,7 +152,7 @@ function connect() {
       case 'master': {
         const was = S.master?.status;
         S.master = e.status;
-        if (e.status?.status === 'working' && was !== 'working') turnStarted();
+        if (e.status?.status === 'working' && was !== 'working' && !e.first) turnStarted();
         invalidate('master');
         break;
       }
@@ -223,9 +232,11 @@ function connect() {
   // Every (re)connect: the server learns again whether this tab is in view (it forgets on a restart); then where each
   // machine's clicker goes, which says whether this browser is on a machine whose clicker can't hold its presenter
   // (web/clicker.js localDup, KB7).
+  src.addEventListener('open', () => away(false));
   src.addEventListener('open', () => void reportActive(true)?.then(() => refreshHostClicker()));
   src.onerror = () => {
     if (src !== es) return;
+    away(true);
     // Failed while offline: the browser gives up on the stream. Start a new one (it refetches everything).
     if (src.readyState === EventSource.CLOSED) return void setTimeout(() => src === es && load().then(connect, () => setTimeout(connect, 3000)), 2000);
     // The browser reconnects by itself; refetch everything once it's back (and a new panel token if the server restarted).

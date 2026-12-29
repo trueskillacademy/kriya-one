@@ -173,7 +173,9 @@ plays after the thinking cue.
 ## How a turn is matched to its reply
 
 The transcript is queued with `enqueue('you (spoken)', text)` like the panel's voice messages, so the master answers
-with a `SAY:` line (its CLAUDE.md asks for that). The master loop emits `turnEvents` `start`/`end` (`server/inbox.ts`)
+with a `SAY:` line (its CLAUDE.md asks for that). Only that line is spoken; it goes on in the next line only when it was
+broken in the middle of its sentence, never past a blank line or into a list, table or code (`splitSay`,
+`server/voice.ts`). The master loop emits `turnEvents` `start`/`end` (`server/inbox.ts`)
 with the inbox items each turn carried; the session waits for the turn that contains its item. If other items were
 drained into the same turn, the one reply answers them all. If the prompt never reached Claude (`sent: false`), the
 items go back to the inbox and the session keeps waiting. Progress notes (`say`) and new approvals seen on the bus

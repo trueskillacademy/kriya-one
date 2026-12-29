@@ -211,15 +211,26 @@ export async function compactWorkerIfDue(
   w: { autoCompactedAt?: string | null },
   s: WorkerSessionLike,
   brief: string,
-  opts: { threshold?: number; now?: number } = {},
+  // keep: called with the carry-over before the session is reset, to save it (a crash or a stop right after loses nothing).
+  // running: the summary turn starts (true) and is over (false).
+  opts: { threshold?: number; now?: number; keep?: (carry: string) => void; running?: (on: boolean) => void } = {},
 ): Promise<{ carry: string; pct: number; threshold: number } | null> {
   const now = opts.now ?? Date.now();
   const last = Date.parse(w.autoCompactedAt ?? '');
   const d = decide({ pct: usedPct(s.status()), threshold: opts.threshold ?? thresholds().worker, busy: false, hold: null, lastAt: Number.isNaN(last) ? null : last, now });
   if (!d.due) return null;
   store.update(() => (w.autoCompactedAt = new Date(now).toISOString()));
-  const r = await s.runTurn(WORKER_COMPACT_PROMPT);
+  opts.running?.(true);
+  const r = await s.runTurn(WORKER_COMPACT_PROMPT).finally(() => opts.running?.(false));
+  const carry = await finishCompaction(r, s, brief, opts.keep);
+  return carry ? { carry, pct: d.pct, threshold: d.threshold } : null;
+}
+
+/** The summary turn is over: the carry-over saved, then a fresh session. Null when there is no summary (nothing is reset). */
+export async function finishCompaction(r: TurnResult, s: Pick<WorkerSessionLike, 'reset'>, brief: string, keep?: (carry: string) => void): Promise<string | null> {
   if (!r.ok || !r.text.trim()) return null;
+  const carry = workerCarryOver(brief, r.text);
+  keep?.(carry);
   await s.reset();
-  return { carry: workerCarryOver(brief, r.text), pct: d.pct, threshold: d.threshold };
+  return carry;
 }

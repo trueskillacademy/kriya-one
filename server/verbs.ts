@@ -505,13 +505,13 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => anyWorkerTranscript(a.worker_id, a),
   },
   message_worker: {
-    description: "Send a worker an answer or a follow-up instruction. The result's `delivery` says what happens: now (a new turn starts with it), next-turn (it is in a turn: the message is its next prompt, and it won't report finished before handling it), resumed (it had ended: it picks the work up again and reports again) or waiting-for-reset.",
+    description: "Send a worker an answer or a follow-up instruction. The result's `delivery` says what happens: now (a new turn starts with it), next-turn (it is in a turn: the message is its next prompt; a report it already finished comes first), resumed (it had ended, or was stopped with messages waiting: it picks the work up and reports again) or waiting-for-reset.",
     input: { worker_id: z.string(), text: z.string() },
     roles: masterOnly,
     run: (a) => workers.messageWorker(a.worker_id, a.text),
   },
   stop_worker: {
-    description: "End a worker's session.",
+    description: "End a worker's session. Messages it never got are kept (`queued`): message_worker resumes it with them.",
     input: { worker_id: z.string() },
     roles: masterOnly,
     run: (a) => workers.stopWorker(a.worker_id),

@@ -32,7 +32,8 @@ export interface SessionRecord {
   token: string;
   configHash: string | null;
   // The turn in flight: the server resumes waiting for it after a restart.
-  turn: { sentAt: number; transcriptOffset: number } | null;
+  // head: how its prompt begins (screen.ts promptHead), to see after a restart whether it ever arrived.
+  turn: { sentAt: number; transcriptOffset: number; head?: string } | null;
   // Codex (codex.ts): the thread the next turn resumes; Antigravity (agy.ts): its conversation id. None before the
   // first turn and after a compaction.
   threadId?: string | null;
@@ -167,6 +168,9 @@ export interface Worker {
   progress: { ts: string; text: string }[];
   // learnings (LRN1): what it reported for later workers, as it sent them (the store keeps the guarded copies).
   result: { status: string; summary: string; verification: string; outputs: string[]; learnings?: { text: string; tags: string[] }[] } | null;
+  // NOTIF1: it called finish and the report is not in the inbox yet (it goes out when the turn ends); saved, so a server
+  // that ends meanwhile sends it when it starts again.
+  report?: { at: string; learned: string } | null;
   // Messages waiting to be pasted into the worker's session (answers from the master, follow-ups).
   pending: string[];
   briefSent: boolean;
@@ -178,6 +182,12 @@ export interface Worker {
   askedAt?: string;
   // When its session was last auto-compacted (autocompact.ts).
   autoCompactedAt?: string | null;
+  // What it was given last and is not known to have reached its session yet: put back when it doesn't (COMPACT-STUCK1).
+  inflight?: { brief: boolean; messages: string[] } | null;
+  // Its summary turn before a compaction runs (a server restart finishes the compaction, not the work).
+  compacting?: boolean;
+  // Compacted: brief + summary, ahead of the next prompt until one reached the fresh session.
+  carryOver?: string | null;
   // Waiting for the Claude plan's reset (limits.ts): its turn hit the usage limit, or new turns are held at 95%.
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // What it runs on (harness.ts); absent = claude.
@@ -222,6 +232,8 @@ export interface ReviewModeState {
 export interface State {
   sessions: Record<string, SessionRecord>;
   inbox: InboxItem[];
+  // NOTIF1: what the assistant took out of the inbox for the prompt it is on; back in the inbox if that never went in.
+  inTurn?: InboxItem[];
   // review: the panels' Review mode (the focused item full screen), shared by every panel of this agent.
   canvas: { items: CanvasItem[]; focus: string | null; review?: ReviewModeState };
   approvals: Approval[];

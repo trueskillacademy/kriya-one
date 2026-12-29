@@ -14,7 +14,7 @@ import { engineGuard, engineToolServers } from './engineguard.ts';
 import { nativeGuardStatus } from './nativeguard.ts';
 import { findOnPath, isNative } from './runtime.ts';
 import { userSecrets } from './safeenv.ts';
-import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
+import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptHead, promptLostMs, promptOnScreen, PROMPT_TRIES, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -104,9 +104,34 @@ export interface TurnResult {
   error?: string;
 }
 
+/** The turn's error when its prompt never arrived, however often it was pasted. */
+export const PROMPT_LOST = 'Claude Code did not take the message in';
+
+/** What a caller of runTurn hears. onReached: the prompt is in the session for sure (it shows there, or Claude Code works on it). */
+export interface TurnOpts {
+  onEvent?: (e: TranscriptEvent) => void;
+  onReached?: () => void;
+  timeoutMs?: number;
+}
+
 /** How long after a start a pane without Claude counts as still starting, not exited. */
 const STARTING_MS = 10_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// A transcript line of the conversation itself (a session that starts writes others).
+const TALK_LINE = /"type":\s*"(?:user|assistant)"/;
+// UI5: someone pressed Esc in the session's terminal: Claude Code writes this as a message, and fires no Stop hook.
+const INTERRUPTED_MS = 3000;
+function interruptLine(line: string): boolean {
+  if (!line.includes('[Request interrupted by user')) return false;
+  try {
+    const { type, isSidechain, message } = JSON.parse(line);
+    const c = message?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x: any) => x?.type === 'text')?.text : '';
+    return type === 'user' && !isSidechain && String(text ?? '').startsWith('[Request interrupted by user');
+  } catch {
+    return false;
+  }
+}
 
 function shQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -387,6 +412,8 @@ export class Session {
   // When ensure() last started Claude: until it is up, the pane shows only the shell (read as "exited").
   private startedAt = 0;
   private age = new ScreenAge();
+  // Since when every look has shown an idle prompt (ms); null while it works.
+  private idleAt: number | null = null;
   // NAT-UPG1: the tmux server was ended once already because this session's pane started in a deleted folder.
   private staleCwdRetried = false;
   // Companion (steer): the turn takes messages now, those Claude Code has not taken in yet, and since when a message
@@ -444,12 +471,21 @@ export class Session {
     return readJson<StopFile>(path.join(this.dir, 'stop.json'));
   }
 
-  async read(): Promise<ScreenRead & { exists: boolean }> {
-    if (!(await hasSession(this.tmuxName))) return { exists: false, status: 'exited', waitingFor: null, activity: null };
+  async read(): Promise<ScreenRead & { exists: boolean; text?: string; unchangedMs?: number }> {
+    if (!(await hasSession(this.tmuxName))) return (this.idleAt = null), { exists: false, status: 'exited', waitingFor: null, activity: null };
     const [text, running] = await Promise.all([capturePane(this.tmuxName, 120), claudeRunning(this.tmuxName)]);
     // stop.json is removed when a prompt is sent: present means the Stop hook fired since.
     const stopFired = fs.existsSync(path.join(this.dir, 'stop.json'));
-    return { exists: true, ...unstick(readScreen(text, running), this.age.unchangedFor(text), stopFired, config.staleBusyMs) };
+    const unchangedMs = this.age.unchangedFor(text);
+    const r = unstick(readScreen(text, running), unchangedMs, stopFired, config.staleBusyMs);
+    this.idleAt = r.status === 'idle' ? (this.idleAt ?? Date.now()) : null;
+    return { exists: true, ...r, text, unchangedMs };
+  }
+
+  /** Since when its screen shows an idle prompt (ms), null when it doesn't (watchdog.ts). */
+  async promptIdleSince(): Promise<number | null> {
+    await this.read();
+    return this.idleAt;
   }
 
   async view(): Promise<SessionView> {
@@ -665,7 +701,7 @@ export class Session {
   async runTurn(
     spec: SessionSpec,
     prompt: string | null,
-    opts: { onEvent?: (e: TranscriptEvent) => void; timeoutMs?: number } = {},
+    opts: TurnOpts = {},
   ): Promise<TurnResult> {
     if (this.busy) return { ok: false, sent: false, text: '', reason: 'error', error: 'session busy' };
     this.busy = true;
@@ -675,11 +711,13 @@ export class Session {
     this.stopAfter = 0;
     const rec = this.record;
     let sent = false;
+    let head = '';
     try {
       let sentAt: number;
       let tail: Tail;
       if (prompt === null && rec.turn) {
         sentAt = rec.turn.sentAt;
+        head = rec.turn.head ?? '';
         sent = true;
         tail = new Tail(transcriptPath(spec.cwd, rec.sessionId, this.configDir), rec.turn.transcriptOffset);
       } else {
@@ -723,9 +761,11 @@ export class Session {
         tail = new Tail(file, offset);
         fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
         sentAt = Date.now();
-        store.update(() => (rec.turn = { sentAt, transcriptOffset: offset }));
+        head = promptHead(prompt);
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: offset, head }));
         store.flush();
         sent = true;
+        this.idleAt = null;
         await pasteAndSubmit(this.tmuxName, prompt);
         // Stopped while the prompt was on its way in: that Escape came too early for it.
         if (this.cancelled) await sendKeys(this.tmuxName, 'Escape').catch(() => {});
@@ -748,6 +788,18 @@ export class Session {
       let apiSince = 0;
       let apiError = '';
       let idleSince = 0;
+      // COMPACT-STUCK1: whether the prompt arrived. One that shows nowhere on an idle screen is pasted again.
+      let reached = false;
+      const reach = () => {
+        if (reached) return;
+        reached = true;
+        opts.onReached?.();
+      };
+      let pastedAt = Date.now();
+      let pastes = 0;
+      // UI5: a turn that is over without its Stop hook: when the transcript last grew, and whether it was interrupted.
+      let lastLine = Date.now();
+      let interrupted = false;
       this.open = !this.cancelled;
       while (true) {
         // A resumed conversation may continue in a new transcript file; the status line knows which.
@@ -755,10 +807,16 @@ export class Session {
         if (live && live !== tail.file && !fileExists(tail.file!)) tail = new Tail(live, 0);
         for (const line of await tail.read()) {
           this.taken(line);
+          lastLine = Date.now();
+          if (TALK_LINE.test(line)) {
+            reach();
+            interrupted = interruptLine(line);
+          }
           for (const e of parser.feed(line)) opts.onEvent?.(e);
         }
         const s = this.stopFile();
         if (s && s.mtimeMs >= sentAt - 500) {
+          reach();
           stop = s.data;
           // A message still owed, or taken as a turn of its own: Claude Code goes on by itself, so this isn't the end.
           if (!this.owed.length && s.mtimeMs >= this.stopAfter) break;
@@ -768,7 +826,7 @@ export class Session {
           reason = 'cancelled';
           break;
         }
-        if (Date.now() - lastCheck > (apiSince ? 1000 : 5000)) {
+        if (Date.now() - lastCheck > (apiSince || !reached ? 1000 : 5000)) {
           lastCheck = Date.now();
           const now = await this.read();
           apiSince = now.apiError ? apiSince || Date.now() : 0;
@@ -788,6 +846,34 @@ export class Session {
             reason = 'signed-out';
             expired = !!now.loginExpired;
             break;
+          }
+          if (now.status === 'working') reach();
+          // An idle prompt, and nothing new on the screen or in the transcript: over, with what it said last.
+          if (reached && now.status === 'idle' && !now.apiError) {
+            const quiet = Math.min(now.unchangedMs ?? 0, Date.now() - lastLine);
+            if (interrupted && quiet >= INTERRUPTED_MS) {
+              reason = 'cancelled';
+              break;
+            }
+            if (quiet >= config.staleBusyMs) {
+              console.warn(`upa: ${this.name}: the turn ended without its Stop hook (an idle prompt for ${Math.round(quiet / 1000)} s)`);
+              break;
+            }
+          }
+          if (!reached && now.status === 'idle' && Math.min(now.unchangedMs ?? 0, Date.now() - pastedAt) >= promptLostMs()) {
+            const where = promptOnScreen(now.text ?? '', head);
+            if (where === 'sent') reach();
+            else if (prompt !== null && pastes < PROMPT_TRIES) {
+              pastes++;
+              console.warn(`upa: ${this.name}: the prompt did not arrive (${where === 'input' ? 'still in the input box' : 'an empty prompt'}); sending it again (${pastes} of ${PROMPT_TRIES})`);
+              if (where === 'input') await sendKeys(this.tmuxName, 'Enter');
+              else await pasteAndSubmit(this.tmuxName, prompt);
+              pastedAt = Date.now();
+            } else {
+              // Never taken in: not sent, so the caller keeps the message. The session starts afresh for the next try.
+              await killSession(this.tmuxName);
+              return { ok: false, sent: false, text: '', reason: 'error', error: PROMPT_LOST };
+            }
           }
         }
         if (Date.now() > deadline) {

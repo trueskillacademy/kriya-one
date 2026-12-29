@@ -31,6 +31,10 @@ const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !
 const stallMin = () => Math.max(1, num(process.env.UPA_WATCHDOG_STALL_MIN, 30));
 /** A worker's question to the master unanswered for this long is flagged. */
 const ASK_MIN = 10;
+/** "Working" on an idle prompt for this long is flagged, and not only at the next check (COMPACT-STUCK1). */
+const IDLE_MIN = 2;
+/** NOTIF1: a finished worker whose report is not in the inbox after this long is flagged, the same way. */
+const REPORT_MIN = 2;
 /** A tool job whose state file hasn't changed for this long is flagged. */
 const TOOL_MIN = 30;
 
@@ -178,6 +182,7 @@ export interface ActiveItem {
   detail?: string;
   flags: string[]; // why it may be stuck
   info?: string[]; // worth knowing, not stuck (e.g. recovered from an API error)
+  urgent?: string; // told now, once, instead of at the next check
 }
 
 export interface WaitingItem {
@@ -206,9 +211,18 @@ const readJson = (f: string): any => {
 };
 const latest = (...ts: (number | null)[]) => ts.reduce<number | null>((a, b) => (b !== null && (a === null || b > a) ? b : a), null);
 
-function localWorkers(at: number): ActiveItem[] {
+const idleFlag = (since: number, at: number) => `it counts as working, but its session has shown an empty prompt for ${ago(since, at)}: send it a message, or stop it (its queue is kept)`;
+
+const reportFlag = (status: string, since: number, at: number) => `it finished (${status}) ${ago(since, at)} ago, but its report has not reached you: read its result now (get_worker / get_host_worker)`;
+
+async function localWorkers(at: number): Promise<ActiveItem[]> {
   const out: ActiveItem[] = [];
   for (const w of store.state.workers) {
+    const due = ms(w.report?.at);
+    if (due !== null && at - due >= REPORT_MIN * MIN) {
+      out.push({ kind: 'worker', urgent: `report:${w.id}`, label: `worker "${w.name}" (${w.id})`, status: w.status, since: ms(w.createdAt), last: due, flags: [reportFlag(w.result?.status ?? w.status, due, at)] });
+      continue;
+    }
     if ((w.companion || w.universe) && w.status !== 'working') continue; // it stands by: nothing in flight
     const stalled = w.status === 'stalled' && at - (ms(w.finishedAt) ?? at) < DAY;
     if (!['starting', 'working', 'idle'].includes(w.status) && !stalled) continue;
@@ -225,8 +239,12 @@ function localWorkers(at: number): ActiveItem[] {
     } else if (!w.coach && !w.companion && !w.universe && last !== null && at - last > stallMin() * MIN) flags.push(`no progress for ${ago(last, at)} (> ${stallMin()} min)`);
     const x = digestExtras(v);
     flags.push(...x.flags);
+    const idle = v.awaitingAnswer || v.waitingLabel ? null : await workers.idleWhileWorking(w, at);
+    const stuck = idle !== null && at - idle >= IDLE_MIN * MIN;
+    if (stuck) flags.push(idleFlag(idle, at));
     out.push({
       kind: 'worker',
+      ...(stuck ? { urgent: `idle:${w.id}` } : {}),
       ...(x.info.length ? { info: x.info } : {}),
       label: `worker "${w.name}" (${w.id})`,
       status: v.waitingLabel ?? (v.awaitingAnswer ? 'asking you' : w.status),
@@ -250,6 +268,11 @@ async function hostItems(at: number, notes: string[]): Promise<ActiveItem[]> {
   }
   const out: ActiveItem[] = [];
   for (const w of list) {
+    const due = ms(w.reportSince);
+    if (due !== null && at - due >= REPORT_MIN * MIN) {
+      out.push({ kind: 'host-worker', urgent: `report:${w.id}`, label: `host worker "${w.name}" (${w.id})`, status: String(w.status), since: ms(w.createdAt), last: due, flags: [reportFlag(w.result?.status ?? String(w.status), due, at)] });
+      continue;
+    }
     const stalled = w.status === 'stalled' && at - (ms(w.finishedAt) ?? at) < DAY;
     if (!['starting', 'working', 'idle'].includes(w.status) && !stalled) continue;
     const lastProgress = ms(w.progress?.at?.(-1)?.ts);
@@ -263,8 +286,12 @@ async function hostItems(at: number, notes: string[]): Promise<ActiveItem[]> {
     } else if (last !== null && at - last > stallMin() * MIN) flags.push(`no progress for ${ago(last, at)} (> ${stallMin()} min)`);
     const x = digestExtras(w);
     flags.push(...x.flags);
+    const idle = w.awaitingAnswer || w.waitingLabel ? null : ms(w.idleSince);
+    const stuck = idle !== null && at - idle >= IDLE_MIN * MIN;
+    if (stuck) flags.push(idleFlag(idle, at));
     out.push({
       kind: 'host-worker',
+      ...(stuck ? { urgent: `idle:${w.id}` } : {}),
       ...(x.info.length ? { info: x.info } : {}),
       label: `host worker "${w.name}" (${w.id})${w.machine && w.machine !== 'master' ? ` on ${w.machine}` : ''}`,
       status: w.waitingLabel ?? (w.awaitingAnswer ? 'asking you' : String(w.status)),
@@ -356,7 +383,7 @@ export async function snapshot(at = Date.now(), drop = false): Promise<Snapshot>
   const notes: string[] = [];
   const waiting: WaitingItem[] = [];
   const expired: Watch[] = [];
-  const active = [...localWorkers(at), ...(await hostItems(at, notes)), ...toolJobs(at, waiting), ...watchItems(at, expired)];
+  const active = [...(await localWorkers(at)), ...(await hostItems(at, notes)), ...toolJobs(at, waiting), ...watchItems(at, expired)];
   for (const a of store.state.approvals.filter((x) => x.status === 'pending')) waiting.unshift({ label: `approval ${a.id} "${a.title}"`, since: ms(a.createdAt) });
   if (drop && expired.length) store.update(() => (wd().watches = wd().watches.filter((w) => !expired.includes(w))));
   return { active, waiting, notes };
@@ -420,6 +447,7 @@ export async function check(at = Date.now(), opts: { force?: boolean } = {}): Pr
   }
   const text = digest(s, at);
   store.update(() => (wd().lastCheck = ts));
+  for (const a of s.active) if (a.urgent) told.add(a.urgent);
   const waiting = pendingItem();
   if (waiting) {
     // The master hasn't picked up the last one (down, or restarting): one item, with the newest digest.
@@ -430,11 +458,23 @@ export async function check(at = Date.now(), opts: { force?: boolean } = {}): Pr
   return done({ ts, result: 'injected', items: s.active.length });
 }
 
+// What was told between two checks and is still so.
+const told = new Set<string>();
+
+/** Between two checks: a worker that is stuck for sure is told at once (not again while it stays so). */
+export async function urgentLook(at = Date.now()): Promise<Tick | null> {
+  if (!watchdogSettings().on) return null;
+  const now = [...(await localWorkers(at)), ...(await hostItems(at, []))].map((a) => a.urgent).filter((k): k is string => !!k);
+  for (const k of told) if (!now.includes(k)) told.delete(k);
+  if (now.every((k) => told.has(k))) return null;
+  return check(at, { force: true });
+}
+
 /** Start the schedule. `busy`: the master is in a turn right now. */
 export function startWatchdog(busy: () => boolean) {
   busyFn = busy;
   if (timer) return;
-  timer = setInterval(() => void check().catch((e) => console.error('watchdog:', e)), POLL_MS);
+  timer = setInterval(() => void check().then(() => urgentLook()).catch((e) => console.error('watchdog:', e)), POLL_MS);
   timer.unref();
 }
 

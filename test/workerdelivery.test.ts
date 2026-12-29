@@ -8,8 +8,9 @@ import { after, test } from 'node:test';
 // (a) a turn that ends on an API error (Claude Code shows "API Error: …", goes idle, fires no Stop hook) is continued
 //     automatically after a backoff, a bounded number of times, with the messages that came meanwhile; the watchdog
 //     digest says so; after the last retry the worker is reported stalled.
-// (b) a message sent while the worker is in its last turn (it already called finish) is not lost and no "finished"
-//     report goes out while it is pending: the worker gets it as its next prompt; message_worker says what happened.
+// (b) a message sent while the worker is in its last turn (it already called finish) is not lost: the worker gets it as
+//     its next prompt; message_worker says what happened. Its report goes out when that turn ends, not later
+//     (COMPACT-STUCK1), and says that the message waits.
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-delivery-'));
 const promptsFile = path.join(tmp, 'prompts.jsonl');
@@ -153,7 +154,7 @@ const modes = (id: string, ...m: string[]) => fs.writeFileSync(path.join(modesDi
 const release = (id: string) => fs.writeFileSync(path.join(paths.session(`w-${id}`), 'release'), '');
 const done = (id: string, summary = 'all done') => workers.finish(id, { status: 'done', summary, verification: 'checked' });
 
-test('(b) a message sent after finish but before the turn ends is delivered; no finished report while it is pending', { timeout: 120_000 }, async () => {
+test('(b) a message sent after finish but before the turn ends is delivered; the report goes out when the turn ends', { timeout: 120_000 }, async () => {
   const { worker_id: id } = workers.spawnWorker({ name: 'late-msg', task: 'Write a report.', folder: path.join(tmp, 'b1') });
   modes(id, 'hold', 'hold');
   await until('the brief turn runs', () => prompts(id).length === 1 && view(id).status === 'working');
@@ -164,24 +165,25 @@ test('(b) a message sent after finish but before the turn ends is delivered; no 
   assert.equal(r.delivery, 'next-turn', JSON.stringify(r));
   assert.match(r.note, /next prompt when the turn ends/);
   await sleep(300);
-  assert.deepEqual(finishedItems(id), [], 'no finished report while a message is pending');
+  assert.deepEqual(finishedItems(id), [], 'no report before the turn has ended');
 
   release(id);
   await until('the message arrives as the next prompt', () => prompts(id).length === 2);
   assert.match(prompts(id)[1], /\[master\] Also add a chart\./);
-  assert.match(prompts(id)[1], /finish report was held back/);
-  await sleep(300);
-  assert.deepEqual(finishedItems(id), [], 'the held-back report is dropped, not sent late');
+  assert.match(prompts(id)[1], /The master has that report/);
+  assert.equal(finishedItems(id).length, 1, 'the report did not wait for the message');
+  assert.match(finishedItems(id)[0].text, /first report[\s\S]*1 message you sent it waits/);
   assert.equal(view(id).status, 'working');
 
-  // It finishes again, its turn ends with nothing pending: exactly one finished report, the new one.
+  // It finishes again, its turn ends with nothing pending: exactly one more report.
   done(id, 'second report with chart');
   release(id);
-  await until('the finished report', () => finishedItems(id).length === 1);
-  assert.match(finishedItems(id)[0].text, /second report with chart/);
+  await until('the second report', () => finishedItems(id).length === 2);
+  assert.match(finishedItems(id)[1].text, /second report with chart/);
+  assert.doesNotMatch(finishedItems(id)[1].text, /waits/);
   assert.equal(view(id).status, 'done');
   await sleep(500);
-  assert.equal(finishedItems(id).length, 1);
+  assert.equal(finishedItems(id).length, 2);
   assert.equal(prompts(id).length, 2, 'no reminder after a finished turn');
 
   // A message after the report: it resumes, and says so.

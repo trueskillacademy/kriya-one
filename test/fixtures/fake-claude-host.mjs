@@ -58,6 +58,14 @@ let running = false;
 const queued = [];
 const takeQueued = () => queued.splice(0).join('\n\n');
 function submit(prompt) {
+  // COMPACT-STUCK1: a prompt that is lost on its way in shows nowhere: a brief with "loses:1" the first time, and
+  // everything while the file `lose` is there.
+  const once = path.join(state, 'lost-once');
+  if (fs.existsSync(path.join(state, 'lose')) || (/loses:1/.test(prompt) && !fs.existsSync(once))) {
+    fs.writeFileSync(once, '');
+    log(`lost: ${prompt.slice(-80).replace(/\n/g, ' ')}`);
+    return;
+  }
   if (running) {
     queued.push(prompt);
     log(`queued: ${prompt.slice(0, 80).replace(/\n/g, ' ')}`);
@@ -114,6 +122,8 @@ async function turn(prompt) {
       draw([`> ${prompt.split('\n')[0].slice(0, 60)}`, '  ⎿  Login reached its time limit · Please run /login']);
       return;
     }
+    // UI5: the turn ends (idle), and its Stop hook never fires.
+    if (scenario === 'nohook') return draw([`> ${prompt.split('\n')[0].slice(0, 60)}`, '● did a part']);
     // Item 93: the turn ends on an API error (after Claude Code's own retries): idle, no Stop hook.
     if (scenario === 'apierror' || scenario === 'apidead') return apiError(prompt);
     // Item 93 b: finish, then the turn goes on a while (until `go`): a message sent meanwhile must not be lost.

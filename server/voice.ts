@@ -836,12 +836,30 @@ async function ttsIt(text: string, voice: string | undefined, opts: TtsOptions):
   return { audio: r.audio, type: r.type, part: Math.max(0, part), parts: n, ttsMs: Date.now() - t0, encodeMs: null };
 }
 
+// VOX1: a SAY line that was broken in the middle of its sentence goes on in the next line; everything else after the line
+// is the chat's. Unsure means no: the rest of a reply is never read aloud.
+const SENTENCE_END = /[.!?…:。！？।][\s"'”’»)\]*_]*$/;
+const GOES_ON = /(?:[,;–—]|\s(?:the|a|an|and|or|but|of|to|for|with|from|your|my|our|its|their|because|than))$/;
+const MARKDOWN_BLOCK = /^\s*(?:[-*+•]\s|\d+[.)]\s|#{1,6}\s|[>|]|```|~~~|(?:[-*_]\s*){3,}$)/;
+const WRAPPED_AT = 40; // a line shorter than this was not wrapped for its length
+const SAY_MORE_LINES = 4;
+function sayGoesOn(line: string, next: string | undefined): boolean {
+  if (!next?.trim() || MARKDOWN_BLOCK.test(next) || SENTENCE_END.test(line)) return false;
+  return GOES_ON.test(line) || (line.length >= WRAPPED_AT && /^\s*\p{Ll}/u.test(next));
+}
+
 /** A reply to something spoken starts with "SAY: …": the line to read aloud, and the rest shown in the chat. */
 export function splitSay(text: string): { say: string | null; body: string } {
   const m = text.match(/^\s*SAY:\s*(.+?)\s*(?:\n|$)/);
   if (!m) return { say: null, body: text };
-  const body = text.slice(m[0].length).trim();
-  return { say: m[1].trim(), body: body || m[1].trim() };
+  let say = m[1].trim();
+  let last = say;
+  const rest = text.slice(m[0].length).split('\n');
+  // m also takes the blank lines after the line: past one of those nothing is spoken.
+  const blank = m[0].slice(m[0].lastIndexOf(m[1]) + m[1].length).split('\n').length > 2;
+  for (let i = 0; !blank && i < SAY_MORE_LINES && sayGoesOn(last, rest[0]); i++) say += ` ${(last = rest.shift()!.trim())}`;
+  const body = rest.join('\n').trim();
+  return { say, body: body || say };
 }
 
 /**

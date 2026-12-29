@@ -17,6 +17,7 @@ import { loadApps, NAME, plain, shown, smallThing, type App } from './universeap
 import { createBridge, UniverseError, type Method } from './universebridge.ts';
 import { FIRST, handNote, HOW, onScreen, type Seen } from './universerules.ts';
 import { config } from './config.ts';
+import { splitSay } from './voice.ts';
 
 // The OS view: a full screen of small web apps that the main Kriya works in (web/universe/, desktop/universewin.mjs).
 // This file is Kriya's side of it: the requests, the calls app_open, app_look, app_do and app_show, Stop and Undo, the
@@ -371,7 +372,7 @@ function ended(e: TurnEnd) {
 }
 /** What a reply says in one or two sentences: its line to read aloud, else its beginning. */
 function words(text: string) {
-  const said = text.match(/^\s*SAY:\s*(.+?)\s*(?:\n|$)/)?.[1];
+  const said = splitSay(text).say;
   return short((said ?? text).replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim() || 'Done.', 400);
 }
 /** People in the room, no request: nothing is on show for it, and the chat says so in plain words. */

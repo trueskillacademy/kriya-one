@@ -168,6 +168,28 @@ export function promptStillPending(text: string): boolean {
   return lines[box].replace(INPUT, '').trim().length > 0;
 }
 
+/** How a prompt begins, as the screen shows it. */
+export const promptHead = (text: string) => (text.split('\n').find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+/**
+ * COMPACT-STUCK1: where a pasted prompt is. 'input': still in the input box (Enter didn't submit it); 'sent': in the
+ * conversation above it; 'nowhere': the paste was lost (a session that had only just started may not take it).
+ */
+export function promptOnScreen(text: string, head: string): 'input' | 'sent' | 'nowhere' {
+  const lines = text.split('\n').map((l) => l.trimEnd());
+  const box = lastInputBox(lines);
+  const flat = (ls: string[]) => ls.join('\n').replace(/\s+/g, ' ');
+  const has = (s: string) => /\[Pasted text/.test(s) || (!!head && s.includes(head));
+  if (box === -1) return has(flat(lines)) ? 'sent' : 'nowhere';
+  if (has(flat(lines.slice(box)))) return 'input';
+  return has(flat(lines.slice(0, box))) ? 'sent' : 'nowhere';
+}
+
+/** A prompt that shows nowhere on an unchanged, idle screen for this long never arrived (UPA_PROMPT_LOST_MS). */
+export const promptLostMs = () => Math.max(500, Number(process.env.UPA_PROMPT_LOST_MS) || 15_000);
+/** It is pasted again this many times before the turn is given up as not sent. */
+export const PROMPT_TRIES = 2;
+
 // Safety net for a misread: a live spinner's clock changes the screen every second, so "working" on a screen that
 // hasn't changed for this long, with the Stop hook fired since the last prompt was sent, is idle.
 export const STALE_BUSY_MS = 2 * 60_000;

@@ -27,7 +27,7 @@ import * as delegateGuard from './delegateguard.ts';
 import { NOT_SIGNED_IN } from './screen.ts';
 /** A local model needs no sign-in: Claude Code saying "log in" there means the endpoint refused its key. */
 const LOCAL_REFUSED = 'The local model refused the request (Claude Code asked to log in): check its address and API key in Settings → Models & services, then Test it. No Claude sign-in is needed on a local model';
-import { Session, type SessionSpec } from './session.ts';
+import { PROMPT_LOST, Session, type SessionSpec } from './session.ts';
 import { restartForNewBuild } from './buildrestart.ts';
 import { atomicWrite, store, type InboxItem } from './store.ts';
 import { listTools, mcpServersFor } from './tools.ts';
@@ -731,6 +731,8 @@ onSetupChanged(() => {
 
 let running = false;
 let warm = false;
+// The last prompt never arrived and was tried again (COMPACT-STUCK1): once in a row.
+let lostOnce = false;
 let lastView = '';
 // Housekeeping asked for from the UI, run by the loop between turns.
 let pendingOp: 'compact' | 'clear' | null = null;
@@ -757,18 +759,33 @@ const buildLog = (l: string) => {
   if (/once it is idle/.test(l)) buildWaitSaid = true;
 };
 
+/** The turn that was in flight when the server ended, on the engine it ran on. */
+const lastTurn = () => masterSession.record.turn;
+
+function takenBack() {
+  const items = store.state.inTurn ?? [];
+  store.update((s) => (s.inTurn = []));
+  if (items.length) requeue(items);
+}
+
 async function loop() {
   if (running) return;
   running = true;
   try {
+    // NOTIF1: taken out of the inbox for a prompt the server ended before: it comes again. (A turn in flight has it.)
+    if (!lastTurn()) takenBack();
     // NAT-SW1: the engine changed (the server restarted onto it): the old engine's turn in flight ends there first.
     if (harnessSwitch) await runHarnessSwitch();
     // A turn in flight when the server stopped: wait for it to end. NAT-UPD2: on a new build, say first that the
     // session restarts once it is idle (the look below, after the turn, does it; it was never said mid-turn).
     if (masterSession.record.turn) {
       if (buildLook && agentsOn() && masterSession instanceof Session && (await restartForNewBuild(masterSession, config.build, buildLog)) !== 'wait') buildLook = false;
-      await runTurn(null);
+      const r = await runTurn(null);
+      // It had never gone in: again. Else the summary that went ahead of it is in too.
+      if (!r.sent) takenBack();
+      else store.update((s) => (s.carryOver = null));
     }
+    store.update((s) => (s.inTurn = []));
     for (;;) {
       // The engine changed while the master ran: between turns.
       if (harnessSwitch) {
@@ -819,10 +836,13 @@ async function loop() {
       }
       if (store.state.inbox.length && agentsOn()) {
         const items = drain();
+        // Saved with the drain: they are in one place or the other, whenever the server ends.
+        store.update((s) => (s.inTurn = items));
         // The first prompt after a compaction carries the summary and the last messages.
         const carry = store.state.carryOver;
         turnEvents.emit('start', items);
         const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { items });
+        store.update((s) => (s.inTurn = []));
         turnEvents.emit('end', { items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
         // What the turn changed in memory/ (a harness without the guard hook, or a write the hook missed): logged as the assistant's.
         try {
@@ -837,9 +857,15 @@ async function loop() {
         startProblem = problem;
         if (!r.sent) {
           requeue(items);
-          // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
+          // Don't spin on a session that won't start; the next inbox item (or Restart) tries again. A prompt that was
+          // lost on its way in gets one more try by itself, in a session started afresh.
+          if (r.error === PROMPT_LOST && !lostOnce) {
+            lostOnce = true;
+            continue;
+          }
           break;
         }
+        lostOnce = false;
         if (carry) store.update((s) => (s.carryOver = null));
         continue;
       }
@@ -976,10 +1002,11 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
     store.postChat('event', `The chat could not be archived before compacting (${(e as Error).message}); the summary is kept.`, { error: true });
   }
   memlog.scan('assistant (compaction)');
+  // Saved first: a server that ends during the reset still has the summary.
+  store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
   await masterSession.reset();
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
-  store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
   const marker = store.makeChat('event', 'Conversation compacted · memory saved', { kind: 'compact', summary: r.text.trim(), removed: all.length - kept.length });
   store.resetChat([marker, ...kept]);
   return 'compacted';
