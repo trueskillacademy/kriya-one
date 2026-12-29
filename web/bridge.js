@@ -1,6 +1,7 @@
 // upa bridge for canvas pages and tool apps. Loaded as /_upa/bridge.js (injected into HTML pages automatically).
 //
-//   UPA.onState((state, item) => render(state))   called on load and whenever the state changes
+//   UPA.onState((state, item) => render(state))   called on load and whenever the state changes (also when it did while the
+//                                                  device slept or the connection was lost: once, when the page is back)
 //   UPA.setState({ device: 'mobile' })             merge into the item's state (the assistant can read it). It comes
 //                                                  back through onState, here and in other windows: never call it from there
 //   UPA.onData(() => load())                       the app's data changed (the assistant, another window or device) or may
@@ -371,8 +372,11 @@
   let item = null;
   let unsent = null; // what a tool's page said of itself before it had an item
 
+  let shown = null; // what the page was last told, or said itself: only what differs from it is news after a sleep
+  const sign = (s) => canon([s, item?.approval?.id, item?.approval?.status]);
   const emit = () => {
     if (listeners.length) toldAt = performance.now();
+    shown = { state: plain(state), sign: sign(state) };
     emitting++;
     for (const f of listeners) {
       try {
@@ -477,6 +481,17 @@
       emit();
     }, Math.max(0, Math.min(300, settleBy - now)));
   }
+  /** The page shows this already: it said so. */
+  const says = (c) => {
+    const s = put(shown?.state ?? {}, c);
+    shown = { state: s, sign: sign(s) };
+  };
+  // Not sent, for there was no connection: { patch, replace, picked, at, base: what the server had then }. Sent when it is back.
+  let unsaved = null;
+  function keepFor(c) {
+    const was = unsaved && !c.replace ? unsaved : null;
+    unsaved = { patch: { ...was?.patch, ...c.patch }, replace: !!(c.replace || was?.replace), picked: c.picked || was?.picked, at: Date.now(), base: was?.base ?? plain(known) };
+  }
   async function transmit({ patch, replace, picked }) {
     const c = { patch, replace };
     under.push(c);
@@ -488,9 +503,12 @@
     } catch (e) {
       under = under.filter((x) => x !== c);
       if (known) refresh();
+      if (offline(e)) keepFor({ patch, replace, picked });
       throw e;
     }
     pushes++;
+    if (unsaved) for (const k of Object.keys(patch)) delete unsaved.patch[k]; // this is newer
+    if (unsaved && (replace || (!unsaved.replace && !Object.keys(unsaved.patch).length))) unsaved = null;
     if (under.includes(c)) {
       known = j.state;
       // Its echo should be here any moment; should it never come, this answer was the news.
@@ -531,10 +549,12 @@
     if (chosen && !same(view(), chosen) && (stopped || (i < 0 && !theirs && overtaken(sum) && performance.now() - chosen.at < ANSWER))) settle();
   }
 
-  async function call(path, body) {
-    const r = await nativeFetch(withToken(path), { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  /** No answer of the server's about it: the connection, a restart, or this page's token (the panel makes it good again). */
+  const offline = (e) => e?.status === undefined || e.status === 401 || e.status >= 500;
+  async function call(path, body, signal) {
+    const r = await nativeFetch(withToken(path), { signal, method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
     return j;
   }
 
@@ -556,6 +576,69 @@
     item = j;
     if (push === pushes) (known = j.state || {}), refresh();
     emit();
+  }
+
+  // ---- back after a sleep, a lost connection or the browser's cache ----
+  // What was said meanwhile did not come here and nobody says it again. So the page asks what the state is now, and is told
+  // once, only when that is not what it shows. What the person chose here without a connection is sent first, unless
+  // Kriya or another device changed the same thing later. While they type, it waits.
+  let catching = false;
+  let more = false; // asked for again meanwhile
+  async function catchUp() {
+    if (!itemId || trial) return;
+    if (catching) return void (more = true);
+    catching = true;
+    for (let n = 0; n < 6; n++) {
+      more = false;
+      try {
+        await askNow();
+        if (!more) break;
+      } catch (e) {
+        if (!offline(e)) break; // the item is gone
+        await wait(Math.min(500 * 2 ** n, 8000));
+      }
+    }
+    catching = false;
+    tellNews();
+  }
+  async function askNow() {
+    const [id, ask, push] = [itemId, ++asks, pushes];
+    const j = await call(`/api/canvas/${id}`, undefined, AbortSignal.timeout(8000));
+    if (id !== itemId || ask !== asks) return void (more = true); // overtaken by another ask
+    item = j;
+    if (push === pushes) {
+      const now = j.state || {};
+      if (canon(now) !== canon(known) && !under.length && !(chosen && same(now, chosen))) chosen = null; // something new since
+      (known = now), saw(sumOf(canon(now)));
+      refresh();
+    }
+    const c = unsaved;
+    if (!c) return;
+    unsaved = null;
+    const later = Date.parse(j.updatedAt) > c.at;
+    const taken = (k) => later && canon(known[k]) !== canon(c.base[k]);
+    if (c.replace ? later && canon(known) !== canon(c.base) : false) return;
+    const patch = c.replace ? c.patch : Object.fromEntries(Object.entries(c.patch).filter(([k]) => !taken(k)));
+    if (same(view(), { patch, replace: c.replace })) return;
+    try {
+      await transmit({ patch, replace: c.replace, picked: c.picked });
+    } catch (e) {
+      if (unsaved) (unsaved.at = c.at), (unsaved.base = c.base);
+      throw e;
+    }
+  }
+  let telling = null;
+  function tellNews() {
+    if (telling || unsaved || !shown || sign(state) === shown.sign) return; // (unsaved: still no connection, what is chosen here stays)
+    if (!inHand()) return emit();
+    telling = setTimeout(() => ((telling = null), tellNews()), 400);
+  }
+  /** Is the person in the middle of something a new state could take away: a finger down, or words not kept yet? */
+  function inHand() {
+    if (writing || down) return true;
+    const f = focused();
+    if (typing(f) && f.tagName !== 'SELECT' && (Date.now() - pressedAt < 1500 || !!(f.value ?? f.textContent))) return true;
+    return busyWords((x) => x.form || x.tagName === 'TEXTAREA' || x.isContentEditable);
   }
 
   // ---- Point & say ----
@@ -829,11 +912,11 @@
   // Opened on its own (not inside the control panel): follow its item's own event stream (canvasorigin.ts).
   if (!embedded && token && (itemId || /^\/tools\//.test(pagePath))) {
     const had = follows;
-    const es = new EventSource(`/_c/${token}/_upa/events`);
+    let es = new EventSource(`/_c/${token}/_upa/events`);
     follows = had; // this one is the bridge's
     let first = true;
-    es.onopen = () => (first ? (first = false) : dataNews({ why: 'again' }));
-    es.onmessage = (ev) => {
+    const onopen = () => (first ? (first = false) : dataNews({ why: 'again' }));
+    const onmessage = (ev) => {
       const e = JSON.parse(ev.data);
       if (e.type === 'app.data') return dataNews(e);
       if (!itemId) return;
@@ -841,6 +924,16 @@
         pushed(e.state, e.from, e.picked);
       } else if (e.type === 'canvas' || e.type === 'approval') load().catch(() => {});
     };
+    Object.assign(es, { onopen, onmessage });
+    const back = () => {
+      if (faking || document.visibilityState !== 'visible') return;
+      if (es.readyState !== EventSource.CLOSED) return dataNews({ why: 'again' });
+      const f = follows;
+      es = Object.assign(new EventSource(`/_c/${token}/_upa/events`), { onopen, onmessage });
+      follows = f;
+    };
+    document.addEventListener('visibilitychange', back);
+    addEventListener('pageshow', (e) => e.persisted && back());
   }
 
   /** The assistant reached this tool's page: from now on it is this item, with the state both have. */
@@ -883,14 +976,18 @@
   addEventListener('keydown', () => (pressedAt = Date.now()), true);
   addEventListener('pointerdown', () => (down = true), true);
   for (const t of ['pointerup', 'pointercancel', 'dragend']) addEventListener(t, () => (down = false), true);
-  const seen = (el) => !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-  function busy() {
-    if (writing || down || document.fullscreenElement) return true;
+  /** Something typed and not kept, in one of the fields `of`? */
+  function busyWords(of) {
     for (const [f, was] of typed) {
       const now = f.value ?? f.textContent;
       if (!f.isConnected || (was !== null && (now === was || !now))) typed.delete(f);
-      else return true;
+      else if (of(f)) return true;
     }
+    return false;
+  }
+  const seen = (el) => !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+  function busy() {
+    if (writing || down || document.fullscreenElement || busyWords(() => true)) return true;
     const a = focused();
     if (typing(a) && (Date.now() - pressedAt < 1500 || (a.tagName !== 'SELECT' && !!(a.value ?? a.textContent)))) return true;
     if ([...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')].some(seen)) return true;
@@ -923,14 +1020,17 @@
   let later = null;
   let looking = null;
   let once = false; // again when this look is over
+  let faking = false; // the page is told as if it came back: it did not
   async function look() {
     if (looking) return void (once = true);
     looking = (async () => {
       const list = await different(false);
       if (!list.length) return;
       if (busy()) return void (later ??= setInterval(() => busy() || (clearInterval(later), (later = null), void look()), 400));
+      faking = true;
       window.dispatchEvent(new Event('focus'));
       document.dispatchEvent(new Event('visibilitychange'));
+      faking = false;
       const loaded = () => list.every((x) => (reads.get(x.url)?.n ?? 0) > x.n);
       for (const end = Date.now() + 500; !loaded() && Date.now() < end;) await wait(40);
       if (loaded()) return;
@@ -961,6 +1061,7 @@
     if (k.focus) document.querySelector(k.focus)?.focus({ preventScroll: true });
   }
   function dataNews(d) {
+    if (d.why === 'again') void catchUp();
     const own = d.page === pageId;
     if (dataListeners.length) {
       toldAt = performance.now();
@@ -1030,6 +1131,7 @@
       }
       if (!itemId) throw new Error('not a canvas item');
       const c = { patch: plain(patch), replace: !!opts.replace };
+      says(c);
       // Nothing would change: not sent. (Before the first answer it isn't known.)
       if (known && same(view(), c)) {
         if (hand && !emitting) (pickedAt = touchedAt), choose(c, sumOf(canon(view())));

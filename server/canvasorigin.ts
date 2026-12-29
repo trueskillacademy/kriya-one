@@ -79,9 +79,15 @@ export function scopeOf(u: string): Scope | null {
   return null;
 }
 
-/** A new token for the scope; `chosen`: the panel's own (it puts it in the frame's URL at once), if well-formed and new. */
+/**
+ * A new token for the scope; `chosen`: the panel's own (it puts it in the frame's URL at once), if well-formed and new.
+ * Or one it chose before for the same scope and viewer: an open page's, which goes on being good, also when it had run
+ * out while the device slept (web/canvasframe.js renew).
+ */
 export function mint<V>(scope: Scope, viewer: V, now = Date.now(), chosen?: unknown): string {
   sweep(now);
+  const had = typeof chosen === 'string' ? tokens.get(chosen) : undefined;
+  if (had && JSON.stringify([had.scope, had.viewer]) === JSON.stringify([scope, viewer])) return (had.used = now), chosen as string;
   while (tokens.size >= MAX_TOKENS) tokens.delete(tokens.keys().next().value!);
   const t = typeof chosen === 'string' && TOKEN_RE.test(chosen) && !tokens.has(chosen) ? chosen : crypto.randomBytes(24).toString('base64url');
   tokens.set(t, { scope, viewer, created: now, used: now });

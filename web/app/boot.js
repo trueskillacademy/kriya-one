@@ -3,7 +3,7 @@
 import { announcePanelUpdate } from '/ui/appupdate.js';
 import { onAudioJob } from '/ui/audiorender.js';
 import { initBrowserHandoffs, onBrowserHandoff } from '/ui/browserhandoff.js';
-import { onCanvasTokenRefused, setCanvasConfig } from '/ui/canvasframe.js';
+import { onAwake, onCanvasTokenRefused, setCanvasConfig } from '/ui/canvasframe.js';
 import { clickerFromHost, refreshHostClicker } from '/ui/clicker.js';
 import { mountComposerMic } from '/ui/composermic.js';
 import { isDesk, onDeskAction } from '/ui/desk.js';
@@ -117,6 +117,7 @@ function staleBanner(vscode) {
 onCanvasTokenRefused((why) => void renewIfStale(why));
 
 let es = null;
+let connected = false; // it was, once: every later stream comes after a break
 function connect() {
   // ?tab: while this stream is open the server counts the tab as there (a result it waits for is read here).
   // ?desk=1 in the UPA Desk shell (window.UPADesk): the server sends this tab its desk actions.
@@ -223,13 +224,17 @@ function connect() {
   // Every (re)connect: the server learns again whether this tab is in view (it forgets on a restart); then where each
   // machine's clicker goes, which says whether this browser is on a machine whose clicker can't hold its presenter
   // (web/clicker.js localDup, KB7).
-  src.addEventListener('open', () => void reportActive(true)?.then(() => refreshHostClicker()));
+  src.addEventListener('open', () => {
+    void reportActive(true)?.then(() => refreshHostClicker());
+    if (connected) dataChanged({ why: 'again' }); // the open apps: what they missed
+    connected = true;
+  });
   src.onerror = () => {
     if (src !== es) return;
     // Failed while offline: the browser gives up on the stream. Start a new one (it refetches everything).
     if (src.readyState === EventSource.CLOSED) return void setTimeout(() => src === es && load().then(connect, () => setTimeout(connect, 3000)), 2000);
     // The browser reconnects by itself; refetch everything once it's back (and a new panel token if the server restarted).
-    src.addEventListener('open', () => (load().catch(() => {}), renewIfStale(), dataChanged({ why: 'again' })), { once: true });
+    src.addEventListener('open', () => (load().catch(() => {}), renewIfStale()), { once: true });
   };
 }
 
@@ -247,6 +252,8 @@ function resumed() {
     load().then(connect, () => setTimeout(connect, 3000));
   }
 }
+/** The open apps too: what was said to a sleeping page may be lost, also on a stream that looks open. (A new one tells them itself.) */
+const appsAwake = () => es?.readyState === EventSource.OPEN && dataChanged({ why: 'again' });
 
 // Kriya One (not inside a launchpad): the engine and quota chips and the full-screen button in the header, and "Open
 // full screen" (web/onechrome.js).
@@ -296,6 +303,7 @@ export function boot() {
   document.addEventListener('visibilitychange', resumed);
   document.addEventListener('resume', resumed);
   addEventListener('pageshow', (e) => e.persisted && resumed());
+  onAwake(appsAwake);
   // A help link in a message ([Memory](/help#memory), the help_lookup verb) opens the Help panel there.
   $messages.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[href]');
