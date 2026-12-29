@@ -55,10 +55,15 @@ export function makeDesk(page, host = document.body) {
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('role', 'menuitem');
-      b.disabled = !!it.off;
+      if (it.note && it.off) b.setAttribute('aria-disabled', 'true'); // it can be read, and says why
+      else b.disabled = !!it.off;
       if (it.icon) b.innerHTML = glyph(it.icon);
-      b.append(it.label);
-      b.onclick = () => (close(true), it.run());
+      if (it.note) {
+        const t = document.createElement('span');
+        t.append(it.label, Object.assign(document.createElement('small'), { textContent: it.note }));
+        b.append(t);
+      } else b.append(it.label);
+      b.onclick = () => it.off || (close(true), it.run());
       el.append(b);
     }
     const away = (e) => !el.contains(e.target) && close(false);

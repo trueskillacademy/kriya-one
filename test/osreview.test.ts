@@ -77,3 +77,16 @@ describe('the endpoint', () => {
     assert.ok(inbox()[0].text.includes(path.join(k.root, 'agent', 'tools', 'lamp')));
   });
 });
+
+test('a place in the person’s words: no tag, id or path', async () => {
+  const { plainName } = await import('../web/pointlib.js' as string);
+  const el = (tag: string, text: string, attrs = {}) => ({ tag, id: 'new', classes: ['go'], path: '#new', text, attrs });
+  assert.equal(plainName(el('button', 'New event')), '“New event” button');
+  assert.equal(plainName(el('b', '12')), '“12”');
+  assert.equal(plainName(el('input', '', { type: 'text', placeholder: 'What' })), '“What” text field');
+  assert.equal(plainName(el('div', 'Save', { role: 'button' })), '“Save” button');
+  assert.equal(plainName(el('button', '', {})), 'A button');
+  assert.equal(plainName(el('div', '')), 'This part');
+  assert.equal(plainName(el('table', 'Mon Tue Wed Thu')), 'A table');
+  assert.equal(plainName(null), '');
+});

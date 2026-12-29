@@ -2,8 +2,7 @@
 // panels/livereview.js; the server's side is server/livereview.ts.
 //   desk.liveReview.offer(appId)      → { ok, why?, name, review: { id, waiting } | null, back: { at, changes } | null }
 //   desk.liveReview.open(appId)       opens the review window of an app: its start, or where it was left
-//   desk.liveReview.items(appId)      → menu entries for the app's icon (until the title bar's Review button offers them)
-//   desk.liveReview.usePicker(p)      another way to point at a spot: p.pick(stage) → { x, y, el } | null; el as web/bridge.js `probe` gives it
+//   desk.liveReview.items(appId)      → menu entries for the app's icon ; the title bar's Review button offers the same (pointnotes.js)
 //   desk.sayTo                        set by the window in front: what is said to Kriya goes there (kriya/talk.js)
 // appId: an app's id on the desktop ("tool:<slug>", "newapp:…", or { item } for a web app on the canvas).
 
@@ -19,7 +18,6 @@ export function css() {
 }
 
 export function liveReview(desk, { add, drop }) {
-  const plugs = { picker: null };
   /** The server's name of an app: tool-<slug> or canvas-<item>; anything else is one of Kriya's own. */
   const keyOf = (id) => {
     if (id?.item) return `canvas-${id.item}`;
@@ -80,5 +78,5 @@ export function liveReview(desk, { add, drop }) {
       ...(o.back ? [{ label: 'Go back to the old version', icon: 'rotate-ccw', run: () => ask(id, { first: true, data: o.back.data }) }] : []),
     ];
   }
-  return { offer, open, items, back: (id) => ask(id, { first: true }), keyOf, plugs, usePicker: (p) => void (plugs.picker = p), closed: (key) => drop(windowId(key)) };
+  return { offer, open, items, back: (id, data = false) => ask(id, { first: true, data }), keyOf, closed: (key) => drop(windowId(key)) };
 }

@@ -206,7 +206,11 @@
 /* the menu, a note, a dialog (desk.js) */
 .os-menu { position: absolute; z-index: 1200; min-width: 222px; padding: 6px; border-radius: 14px; background: var(--glass-2); box-shadow: var(--drop), 0 0 0 1px var(--edge), inset 0 0 0 1px var(--rim); }
 .os-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 11px; border: 0; border-radius: 9px; background: none; font-weight: 500; text-align: left; }
-.os-menu .icon { width: 17px; height: 17px; }
+.os-menu .icon { flex: none; width: 17px; height: 17px; }
+.os-menu button:has(small) { max-width: 330px; padding-block: 7px; }
+.os-menu small { display: block; font-size: 13px; font-weight: 400; opacity: .85; }
+.os-menu [aria-disabled] { color: var(--ts-text-muted); cursor: default; }
+.os-menu [aria-disabled]:is(:hover, :focus) { background: var(--well); color: inherit; }
 .os-menu button:is(:hover, :focus) { outline: 0; background: var(--ts-primary); color: var(--ts-text-on-brand); }
 .os-menu hr { height: 1px; margin: 5px 8px; border: 0; background: var(--hair); }
 .os-toast { position: absolute; z-index: 1100; left: 50%; bottom: calc(var(--dock) + 14px); translate: -50% 0; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100% - 24px)); padding: 10px 16px; border-radius: 14px; background: var(--glass-2); box-shadow: var(--drop), 0 0 0 1px var(--edge); font-weight: 500; }

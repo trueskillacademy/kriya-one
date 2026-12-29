@@ -42,6 +42,7 @@ for (const dark of [false, true]) test(`tap, scroll with a finger, send (${dark 
   }
   await k.shot(p, `phone-${tone}-button`);
   await btn.tap();
+  await p.getByRole('menuitem', { name: /^Send notes/ }).tap();
   await w.locator('.pn-bar').waitFor();
   await p.waitForTimeout(300);
   const day = (await f.locator('#d12').boundingBox())!;

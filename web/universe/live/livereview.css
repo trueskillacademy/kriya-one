@@ -40,9 +40,6 @@
 .lr-ai { color: var(--ts-text-muted); font-size: 13px; }
 .lr-err:empty { display: none; }
 .lr-err { color: var(--ts-danger-text, var(--ts-danger)); font-size: 13px; }
-.lr-pin { display: flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: 8px; background: var(--well); font-size: 13px; }
-.lr-pin[hidden] { display: none; }
-.lr-pin span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lr-voice { display: flex; align-items: center; gap: 6px; min-height: 30px; font-size: 13px; cursor: pointer; }
 .lr-voice input { width: 16px; height: 16px; margin: 0; accent-color: var(--ts-primary); }
 .lr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

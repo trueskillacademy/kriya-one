@@ -144,6 +144,8 @@ test('with the keyboard alone', { skip, timeout: 60_000 }, async () => {
   const w = p.locator('#win-tool-calendar');
   await w.locator('[data-win="point"]').focus();
   await p.keyboard.press('Enter');
+  await p.getByRole('menuitem', { name: /^Send notes/ }).waitFor();
+  await p.keyboard.press('Enter'); // the first of the two ways
   await w.locator('.pn-bar').waitFor();
   await p.waitForTimeout(300);
   for (const key of ['ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowUp']) await p.keyboard.press(key);

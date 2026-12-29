@@ -5,6 +5,7 @@ import { panelFetch } from '/ui/panelauth.js';
 import { talkNow } from '../kriya/talknow.js';
 import { css } from '../live/index.js';
 import { aiLine } from '../newapp/ai.js';
+import { pointWindow } from '../pointlayer.js';
 import { watch } from './live.js';
 import { button, ic, make } from './ui.js';
 
@@ -31,7 +32,6 @@ export async function mount(el, desk, opts = {}) {
   let stage = null;
   let shown = 0; // the version in the frame
   let live = null;
-  let pin = null;
   let over = false;
   let say0 = null; // the dictation ends with the window
   let say = null; // { box, text, note … } once the review is on screen
@@ -130,6 +130,7 @@ export async function mount(el, desk, opts = {}) {
   let downAt = 0;
   async function compare(on) {
     if (was === on || !stage) return;
+    if (on) points?.end(); // the pins belong to the copy
     was = on;
     U.cmp.setAttribute('aria-pressed', String(on));
     U.badge.textContent = on ? 'As it was before' : 'Review copy';
@@ -144,26 +145,35 @@ export async function mount(el, desk, opts = {}) {
     tell(on ? 'You see the app as it was before the changes.' : 'You see the copy with the changes.');
   }
 
-  // ---- a spot
-  function setPin(p) {
-    pin = p;
-    say.pin.hidden = !p;
-    say.pinText.textContent = p ? `Here: ${p.el?.text?.slice(0, 50) || p.el?.attrs?.['aria-label'] || p.el?.tag || 'this spot'}` : '';
-  }
-  async function spot() {
-    const other = desk.liveReview.plugs.picker;
+  // ---- a spot: the same pins and comment boxes as everywhere (../pointlayer.js); each comment goes to the AI as soon as it is written
+  let points = null;
+  function spot() {
+    if (points) return void points.back();
+    void compare(false);
     void act('wake');
-    if (other) {
-      const p = await other.pick(U.view.querySelector('.lr-stage'));
-      if (p) setPin(p), say.box.focus();
-      return;
-    }
-    const on = U.spot.getAttribute('aria-pressed') !== 'true';
-    U.spot.setAttribute('aria-pressed', String(on));
-    stage.pick(on ? (p) => (stop(), setPin(p), say.box.focus()) : null);
-    if (on) tell('Tap the spot in the copy, then say what should change there. Escape ends it.');
+    const w = { el: el.closest('.win'), body: el, panel: { point: () => ({ el: U.view.querySelector('.lr-stage') }) } };
+    points = pointWindow(desk, {
+      w, id, name: `the copy of ${V.name}`, only: true,
+      visible: () => desk.front()?.id === id,
+      onComment({ note, x, y, el: at, where }) {
+        void call('say', { text: note, pin: { x, y, el: at, where } }).then(take, (e) => (say.err(says(e)), (say.box.value ||= note)));
+        return true;
+      },
+      onEnd() {
+        points = null;
+        U.spot.setAttribute('aria-pressed', 'false');
+      },
+    });
+    U.spot.setAttribute('aria-pressed', 'true');
   }
-  const stop = () => (stage?.pick(null), U.spot.setAttribute('aria-pressed', 'false'));
+  const esc = (e) => {
+    if (e.key !== 'Escape' || !points || e.defaultPrevented || desk.front()?.id !== id || document.querySelector('dialog[open], .os-menu')) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && !points.el.contains(a)) return;
+    e.preventDefault();
+    points.back();
+  };
+  addEventListener('keydown', esc);
 
   // ---------------------------------------------------------------- drawing
 
@@ -204,8 +214,6 @@ export async function mount(el, desk, opts = {}) {
     U.view.append(U.wait);
     const box = make('textarea', { rows: 2, placeholder: 'Say or type what should be different', attrs: { 'aria-label': 'What should be different?', enterkeyhint: 'send' } });
     const err = make('p', { className: 'lr-err', attrs: { role: 'alert' } });
-    const pinText = make('span');
-    const pinEl = make('p', { className: 'lr-pin', hidden: true }, pinText, button('', () => setPin(null), { cls: 'ib', icon: 'x', attrs: { 'aria-label': 'Take the spot away' } }));
     const voice = make('input', { type: 'checkbox', checked: true });
     async function send(text = box.value) {
       if (text === box.value && mic?.on) {
@@ -214,12 +222,9 @@ export async function mount(el, desk, opts = {}) {
       }
       if (!text.trim()) return box.focus();
       err.textContent = '';
-      const p = pin;
       if (text === box.value) box.value = '';
-      setPin(null);
-      if (await act('say', { text, pin: p })) return true;
+      if (await act('say', { text })) return true;
       if (!box.value) box.value = text;
-      setPin(p);
       return false;
     }
     let woke = 0;
@@ -234,14 +239,11 @@ export async function mount(el, desk, opts = {}) {
     void import('../newapp/speak.js').then((m) => (over ? null : (mic = m.speakInto(box, { button: speak, line: heard, name: 'Live review' }))), () => (speak.hidden = true));
     box.addEventListener('spoken', () => box.oninput());
     say0 = () => mic?.close();
-    say = { box, err: (t) => (err.textContent = t), pin: pinEl, pinText, voice, send };
-    root.onkeydown = (e) => {
-      if (e.key === 'Escape' && U.spot.getAttribute('aria-pressed') === 'true') e.stopPropagation(), stop(), U.spot.focus();
-    };
+    say = { box, err: (t) => (err.textContent = t), voice, send };
     root.replaceChildren(
       make('section', { className: 'lr-main', attrs: { 'aria-label': 'The copy' } }, make('div', { className: 'lr-bar' }, U.badge, U.held, make('span', { className: 'sp' }), U.spot, U.cmp, U.freeze, U.more), U.view),
       make('section', { className: 'lr-side', attrs: { 'aria-label': 'What you asked for' } }, U.fold, U.said, U.list,
-        make('div', { className: 'lr-say na' }, U.state, err, pinEl, box, heard, make('div', { className: 'lr-row' }, make('label', { className: 'lr-voice' }, voice, make('span', { textContent: 'What I say goes here' })), make('span', { className: 'sp' }), speak, go))),
+        make('div', { className: 'lr-say na' }, U.state, err, box, heard, make('div', { className: 'lr-row' }, make('label', { className: 'lr-voice' }, voice, make('span', { textContent: 'What I say goes here' })), make('span', { className: 'sp' }), speak, go))),
       U.live);
   }
   let folded = true;
@@ -393,16 +395,17 @@ export async function mount(el, desk, opts = {}) {
   }
   /** The review is over: its window goes. */
   function done() {
+    if (over) return; // told by the server already
+    points?.end();
     over = true;
-    void desk.closeApp(id);
-    desk.liveReview.closed(key);
+    void desk.liveReview.closed(key);
   }
 
   // ---------------------------------------------------------------- what is said to Kriya while this window is in front
 
   const toHere = (said) => {
     if (over || !V || V.state !== 'open' || desk.front()?.id !== id || talkNow()?.L.full || !say?.voice.checked) return false;
-    void say.send(said);
+    if (!points?.say(said)) void say.send(said); // with a comment box open it is that comment
     return true;
   };
   desk.sayTo = toHere;
@@ -427,10 +430,14 @@ export async function mount(el, desk, opts = {}) {
       if (on) desk.sayTo = toHere;
     },
     go() {},
+    /** The title bar's Review button in this window: tapping, once there is a copy. */
+    tap: () => (stage && !over ? (spot(), true) : true),
     title: () => '',
     focus: () => (say ? say.box.focus({ preventScroll: true }) : root.querySelector('kriya-start')?.focus()),
     close() {
       if (V && !over) void call('rest').catch(() => {}); // kept, to continue later
+      removeEventListener('keydown', esc);
+      points?.end();
       over = true;
       say0?.();
       if (desk.sayTo === toHere) desk.sayTo = null;

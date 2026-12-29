@@ -60,6 +60,7 @@ export async function pointKriya() {
     /** Review mode on, its page asked. */
     async start(w: Locator) {
       await w.locator('[data-win="point"]').click();
+      await w.page().getByRole('menuitem', { name: /^Send notes/ }).click();
       await w.locator('.pn-bar').waitFor();
       await w.page().waitForTimeout(300);
     },

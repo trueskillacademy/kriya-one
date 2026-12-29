@@ -55,6 +55,16 @@ describe('Live review: the window', { skip: needsChromium }, () => {
     return p;
   };
   const icon = (p: Page) => p.locator('.d-ico', { hasText: 'Calendar' }).first();
+  /** The button in the title bar of the app's own window. */
+  const viaButton = async (p: Page, what: RegExp) => {
+    await icon(p).dblclick();
+    const w = p.locator('#win-tool-calendar');
+    await w.locator('iframe').contentFrame().getByRole('heading').first().waitFor();
+    await w.locator('[data-win="point"]').click();
+    await p.getByRole('menuitem', { name: /^Send notes/ }).waitFor();
+    await shot(p, '0-ways');
+    await p.getByRole('menuitem', { name: what }).click();
+  };
   const viaMenu = async (p: Page, what: string) => {
     await icon(p).click({ button: 'right' });
     await p.getByRole('menuitem', { name: what }).click();
@@ -70,7 +80,7 @@ describe('Live review: the window', { skip: needsChromium }, () => {
 
   step('from the icon to the copy; changes one after the other, on the same screen', async () => {
     const p = await desk();
-    await viaMenu(p, 'Live review');
+    await viaButton(p, /^Live review/);
     await p.getByRole('heading', { name: 'Live review of Calendar' }).waitFor();
     await p.getByText('Claude · Opus 5.6').waitFor();
     await shot(p, '1-start');
@@ -99,12 +109,40 @@ describe('Live review: the window', { skip: needsChromium }, () => {
 
   step('a tapped spot goes along; what the copy wants outside is held back and told', async () => {
     const p = k.ctx.pages().at(-1)!;
+    // While a change is being made: two spots, one after the other, nothing waits for anything.
+    const w = p.locator('.win.front');
+    const tap = async (what: string, x = 10) => {
+      const at = (await copy(p).locator(what).boundingBox())!;
+      await p.mouse.click(at.x + x, at.y + 10);
+      await p.locator('.pn-text:visible').waitFor();
+    };
+    await say(p, 'slow 1500 then replace app.js | // the calendar | // our calendar or else write c.txt | 1');
     await p.getByRole('button', { name: 'Tap a spot' }).click();
-    const at = await copy(p).locator('h1').boundingBox();
-    await p.mouse.click(at!.x + 10, at!.y + 10);
-    await p.getByText('Here: My days').waitFor();
-    await say(p, 'write a.txt | 1');
-    await done(p, 'write a.txt');
+    await w.locator('.pn-bar').waitFor();
+    await tap('h1');
+    await p.locator('.pn-under', { hasText: /^“My days” heading$/ }).waitFor();
+    await shot(p, '4a-tap');
+    await p.keyboard.type('write a.txt | 1');
+    await p.keyboard.press('Enter');
+    await change(p, 'write a.txt').waitFor();
+    assert.equal(await w.locator('.pn-pin').count(), 0, 'it was taken');
+    const version = await p.locator('.lr-view').getAttribute('data-version');
+    await tap('#to-list, button:has-text("List")');
+    await p.locator('.pn-under', { hasText: /^“List” button$/ }).waitFor();
+    await p.keyboard.type('write d.txt');
+    await p.waitForFunction((v) => document.querySelector('.lr-view')!.getAttribute('data-version') !== v, version);
+    await p.keyboard.type(' | 1');
+    assert.equal(await p.locator('.pn-text').inputValue(), 'write d.txt | 1', 'the copy changed under the open comment, which stays');
+    await p.keyboard.press('Enter');
+    await done(p, 'write d.txt');
+    // The rest of the window works meanwhile.
+    await change(p, 'write d.txt').getByRole('button', { name: /^Undo/ }).click();
+    await done(p, 'write d.txt', 'undone');
+    await w.locator('.pn-bar').getByRole('button', { name: 'Done' }).click();
+    await w.locator('.pn-bar').waitFor({ state: 'detached' });
+    const saved = JSON.parse(fs.readFileSync(path.join(k.home, 'live-review', fs.readdirSync(path.join(k.home, 'live-review')).find((d) => /^[0-9a-f]+$/.test(d))!, 'review.json'), 'utf8'));
+    const pin = saved.changes.find((c: any) => c.text === 'write a.txt | 1').pin;
+    assert.deepEqual([pin.el.tag, pin.el.text], ['h1', 'My days'], 'the AI is told what was tapped');
     const r = await copy(p).locator('body').evaluate(async () => {
       const out: Record<string, unknown> = {};
       out.fetch = await fetch('https://api.example.com/x').then(() => 'went', () => 'held');
@@ -159,7 +197,7 @@ describe('Live review: the window', { skip: needsChromium }, () => {
     await p.getByRole('button', { name: /^Take back/ }).click();
     await done(p, 'font-size: 22px', 'undone');
     await copy(p).locator('h1').waitFor();
-    await p.waitForFunction(() => document.querySelectorAll('.lr-c[data-state="undone"]').length === 2);
+    await p.waitForFunction(() => document.querySelectorAll('.lr-c[data-state="undone"]').length === 3);
   });
 
   step('closed and Kriya started again: it goes on where it was', async () => {
@@ -170,7 +208,7 @@ describe('Live review: the window', { skip: needsChromium }, () => {
     p = await desk();
     await viaMenu(p, 'Continue Live review');
     await copy(p).getByRole('heading', { name: 'My days' }).waitFor();
-    assert.equal(await p.locator('.lr-c[data-state="undone"]').count(), 2);
+    assert.equal(await p.locator('.lr-c[data-state="undone"]').count(), 3);
     await say(p, 'write start.mjs | throw new Error("no")');
     await done(p, 'throw new Error', 'failed');
     await copy(p).getByRole('heading', { name: 'My days' }).waitFor();
@@ -220,8 +258,15 @@ describe('Live review: the window', { skip: needsChromium }, () => {
 
   step('one of Kriya’s own apps has no Live review, and says why', async () => {
     const p = k.ctx.pages().at(-1)!;
-    const o = (await p.evaluate("import('/ui/panelauth.js').then((m) => m.panelFetch('/api/os/live/offer?app=settings')).then((r) => r.json())")) as any;
-    assert.equal(o.ok, false);
-    assert.match(o.why, /came with Kriya/);
+    await p.locator('#dock [data-id="files"]').click();
+    await p.locator('#win-files [data-win="point"]').click();
+    const live = p.getByRole('menuitem', { name: /^Live review/ });
+    await live.waitFor();
+    assert.equal(await live.getAttribute('aria-disabled'), 'true');
+    assert.match((await live.textContent())!, /came with Kriya.*use Send notes/);
+    await shot(p, '12-own-app');
+    await p.getByRole('menuitem', { name: /^Send notes/ }).click();
+    await p.locator('#win-files .pn-bar').waitFor();
+    assert.deepEqual(k.errors, []);
   });
 });

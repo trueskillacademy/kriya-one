@@ -49,6 +49,7 @@ interface Pin {
   x: number;
   y: number;
   el: Record<string, unknown> | null;
+  where?: string;
 }
 interface Change {
   id: string;
@@ -209,7 +210,7 @@ function pinOf(p: any): Pin | null {
   const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
   const e = p.el && typeof p.el === 'object' ? p.el : null;
   const attrs = e?.attrs && typeof e.attrs === 'object' ? Object.fromEntries(Object.entries(e.attrs).slice(0, 8).map(([k, v]) => [line(k, 40), line(v, 120)])) : {};
-  return { x: n(p.x), y: n(p.y), el: e ? { tag: line(e.tag, 40), id: line(e.id, 80), classes: (Array.isArray(e.classes) ? e.classes : []).slice(0, 4).map((c: unknown) => line(c, 60)), path: line(e.path, 300), text: line(e.text, 140), ...(Object.keys(attrs).length ? { attrs } : {}) } : null };
+  return { x: n(p.x), y: n(p.y), el: e ? { tag: line(e.tag, 40), id: line(e.id, 80), classes: (Array.isArray(e.classes) ? e.classes : []).slice(0, 4).map((c: unknown) => line(c, 60)), path: line(e.path, 300), text: line(e.text, 140), ...(Object.keys(attrs).length ? { attrs } : {}) } : null, ...(p.where ? { where: line(p.where, 120) } : {}) };
 }
 
 // ---------------------------------------------------------------- one review

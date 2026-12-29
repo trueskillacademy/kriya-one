@@ -13,9 +13,27 @@ export function makePointNotes(desk, page) {
   const on = new Map(); // window id → its review
   styles();
 
-  // What the button in the title bar does. There is one way now; a second one goes in here, and `begin` asks which.
-  const WAYS = [{ id: 'notes', name: 'Send notes', start: sendNotes }];
-  const begin = (id) => WAYS[0].start(id);
+  // What the button in the title bar offers. `live`: what the server says about a Live review of this app (live/index.js offer).
+  const WAYS = [
+    { id: 'notes', name: () => 'Send notes', note: () => 'Tap places, comment, and send it all to Kriya at once.', start: notes },
+    { id: 'live', name: (live) => (live?.review ? 'Continue Live review' : 'Live review'), note: (live) => (live?.ok || live?.review ? 'Change a copy while you talk, and see it at once.' : live?.why ?? 'Kriya didn’t answer. Try again.'), off: (live) => !live?.ok && !live?.review, start: (id) => void desk.liveReview.open(appOf(id)) },
+  ];
+  /** The app in a window, as Live review names it: on the Whiteboard it is the page in front. */
+  const appOf = (id) => {
+    const c = page.win(id)?.panel?.point?.()?.canvas;
+    return c ? { item: c.id } : id;
+  };
+  async function ask(id) {
+    const w = page.win(id);
+    const live = await desk.liveReview.offer(appOf(id)).catch(() => null);
+    if (page.win(id) !== w || !page.visible(id) || on.has(id)) return;
+    const r = w.el.querySelector('[data-win="point"]').getBoundingClientRect();
+    desk.menu(r.left, r.bottom + 6, [...WAYS.map((x) => ({ label: x.name(live), note: x.note(live), icon: x.id === 'live' ? 'eye' : 'crosshair', off: x.off?.(live), run: () => x.start(id) })), ...(live?.back ? [null, { label: 'Go back to the old version', icon: 'rotate-ccw', run: () => desk.liveReview.back(appOf(id), live.back.data) }] : [])]);
+  }
+  function notes(id) {
+    if (page.busy(id)) return void desk.toast(`Kriya is working in ${page.name(id)}. Point and comment when it is done, or stop the work first.`);
+    if (!on.has(id) && page.visible(id)) on.set(id, sendNotes(id));
+  }
 
   /** Comments first, then all of them to Kriya as one message. → what pointWindow gives */
   function sendNotes(id) {
@@ -87,9 +105,10 @@ export function makePointNotes(desk, page) {
   function toggle(id) {
     if (on.has(id)) return void on.get(id).leave();
     const w = page.win(id);
-    if (page.busy(id)) return void desk.toast(`Kriya is working in ${page.name(id)}. Point and comment when it is done, or stop the work first.`);
     void Promise.resolve(w.ready).then(() => {
-      if (!on.has(id) && page.win(id) === w && page.visible(id)) on.set(id, begin(id));
+      if (on.has(id) || page.win(id) !== w || !page.visible(id)) return;
+      if (w.panel?.tap?.()) return; // a review copy: its window takes the taps itself (panels/livereview.js)
+      void ask(id);
     }, () => {});
   }
 

@@ -62,6 +62,19 @@ describe('Live review: talking', { skip: needsChromium }, () => {
     assert.deepEqual(sent, [], 'nothing went to the chat');
   });
 
+  test('tapped, then said: it is the comment on that spot', async () => {
+    await p.getByRole('button', { name: 'Tap a spot' }).click();
+    await p.locator('.win.front .pn-bar').waitFor();
+    const at = (await p.frameLocator('iframe.lr-stage').frameLocator('iframe:not(.behind)').getByRole('heading').first().boundingBox())!;
+    await p.mouse.click(at.x + 10, at.y + 10);
+    await p.locator('.pn-under', { hasText: '“Calendar” heading' }).waitFor();
+    await say('write tapped.txt | 1');
+    await p.locator('.lr-c[data-state="done"]', { hasText: 'tapped.txt' }).waitFor();
+    await p.locator('.pn-note:visible').waitFor({ state: 'detached' });
+    await p.locator('.win.front .pn-bar').getByRole('button', { name: 'Done' }).click();
+    assert.deepEqual(sent, [], 'nothing went to the chat');
+  });
+
   test('Speak writes into the box until Stop; Send takes the last words along', async () => {
     await p.locator('.lr .na-speak').click();
     await p.locator('.lr .na-said', { hasText: 'Listening' }).waitFor();

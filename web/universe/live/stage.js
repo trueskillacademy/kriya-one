@@ -3,11 +3,9 @@
 // along. The window reaches in here (same origin) and the copy can't: it runs in an origin of its own.
 const SANDBOX = 'allow-scripts allow-forms allow-modals allow-downloads';
 const marks = document.getElementById('marks');
-const pickEl = document.getElementById('pick');
 const frames = { now: null, before: null };
 const loads = new Map(); // frame → how many pages it had: only its first is told anything
 let onHeld = () => {};
-let onPick = null;
 let n = 0;
 
 function ask(f, m, ms = 2500) {
@@ -49,19 +47,20 @@ async function make(url, title, how) {
 }
 const drop = (f) => (loads.delete(f), f?.remove());
 
+// What the pins ask the page (../pointlayer.js): handed on to the copy, and its answer back. Only questions about how it looks.
+const ASKS = ['probe', 'locate', 'scroll', 'show', 'keep', 'back'];
+addEventListener('message', (e) => {
+  const d = e.data;
+  const copy = frames.now?.contentWindow;
+  if (typeof d?.id !== 'string' || !copy) return;
+  if (e.source === parent && e.origin === location.origin && ASKS.includes(d.upa)) copy.postMessage(d, '*');
+  else if (e.source === copy && ASKS.some((a) => d.upa === `${a}:result`)) parent.postMessage(d, location.origin);
+});
 addEventListener('message', (e) => {
   if (e.data?.upa === 'held' && typeof e.data.what === 'string' && Object.values(frames).some((f) => f?.contentWindow === e.source)) onHeld(e.data.what.slice(0, 80), e.source === frames.now?.contentWindow);
   // Another page of the app asked to be loaded again with its place (web/bridge.js): done as after a change.
   else if (e.data?.upa === 'reload' && e.data.keep && e.source === frames.now?.contentWindow) window.stage.again?.();
 });
-pickEl.addEventListener('click', async (e) => {
-  const f = frames.now;
-  const to = onPick;
-  if (!f || !to) return;
-  const r = await ask(f, { upa: 'probe', points: [{ x: e.clientX, y: e.clientY }] });
-  to({ x: e.clientX, y: e.clientY, el: r?.results?.[0]?.el ?? null });
-});
-
 window.stage = {
   again: null, // set by the window: load the copy once more
   set held(f) {
@@ -106,11 +105,6 @@ window.stage = {
   get hasBefore() {
     return !!frames.before;
   },
-  pick(f) {
-    onPick = f;
-    pickEl.hidden = !f;
-  },
-  /** For the keyboard: what is at the middle, or has the focus in the copy. */
   focus: () => frames.now?.focus(),
   close() {
     for (const f of Object.values(frames)) drop(f);

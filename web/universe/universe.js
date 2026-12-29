@@ -162,7 +162,13 @@ const { desk } = D;
 // Live review (live/index.js): its windows come and go with the reviews.
 desk.liveReview = liveReview(desk, {
   add: (a) => (apps.set(a.id, { kind: 'panel', status: 'ready', about: '', ...a }), drawDock(), D.news()),
-  drop: (id) => (void closeWin(id), drop(id), apps.delete(id), drawDock(), D.news()),
+  drop: async (id) => {
+    await closeWin(id);
+    drop(id);
+    apps.delete(id);
+    drawDock();
+    D.news();
+  },
 });
 const first = await desk.api('/api/os/desk/state').catch(() => null); // what the server keeps of the desktop
 filled = first?.layout?.fill ?? {};
@@ -198,9 +204,9 @@ function win(id) {
   el.id = `win-${id.replace(':', '-')}`;
   el.setAttribute('aria-label', app.name);
   el.inert = true;
-  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button><button type="button" class="win-menu" data-win="menu" aria-haspopup="menu">${iconHtml(app.icon)}</button><b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn" data-win="point" title="Point and comment" aria-pressed="false">${glyph('crosshair')}</button><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="min" title="Minimise">${glyph('minus')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
+  el.innerHTML = `<header class="win-top"><button type="button" class="p-home ph-only" data-win="home">${icon('chevron-left').outerHTML}Home</button><button type="button" class="win-menu" data-win="menu" aria-haspopup="menu">${iconHtml(app.icon)}</button><b class="win-name"></b>${app.readonly ? `<span class="view-only">${icon('eye').outerHTML}View only. Tell Kriya what to change.</span>` : ''}<span class="busy-tag">Kriya is working<span class="more"> here</span></span><span class="sp"></span><button type="button" class="icon-btn" data-win="point" title="Review" aria-pressed="false">${glyph('crosshair')}</button><button type="button" class="icon-btn ph-only" data-apps><span class="n-apps"></span></button><button type="button" class="icon-btn" data-win="min" title="Minimise">${glyph('minus')}</button><button type="button" class="icon-btn" data-win="own" title="Back to the app’s own size" hidden>${glyph('rotate-ccw')}</button><button type="button" class="icon-btn" data-win="fill"></button><button type="button" class="icon-btn" data-win="close" title="Close">${glyph('x')}</button></header><div class="win-body"></div>`;
   el.querySelector('[data-win="home"]').onclick = () => showDesktop(true);
-  el.querySelector('[data-win="point"]').setAttribute('aria-label', `Point at places in ${app.name} and comment`);
+  el.querySelector('[data-win="point"]').setAttribute('aria-label', `Review ${app.name}`);
   el.querySelector('[data-win="point"]').onclick = () => notes.toggle(id);
   el.querySelector('[data-win="min"]').setAttribute('aria-label', `Minimise ${app.name}`);
   el.querySelector('[data-win="min"]').onclick = () => minimise(id);
@@ -255,7 +261,7 @@ async function panel(w) {
   const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
   const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
-  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), hold: (on) => p.hold?.(on), close: () => p.close() };
+  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), hold: (on) => p.hold?.(on), tap: () => p.tap?.(), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
   w.panel.shown(visible(w.app.id));
 }
@@ -544,7 +550,7 @@ function handsOn(id, el) {
       { label: r.fills ? 'Back to its own size' : 'Fill the desktop', icon: r.fills ? 'minimize' : 'maximize', off: !r.can, run: () => fillWin(id) },
       { label: 'The app’s own size', icon: 'rotate-ccw', off: r.fills || !isSized(apps.get(id), kept[id]), run: () => ownWin(id) },
       null,
-      { label: notes.has(id) ? 'Leave the comments' : 'Point and comment', icon: 'crosshair', run: () => notes.toggle(id) },
+      { label: notes.has(id) ? 'Leave the comments' : 'Review', icon: 'crosshair', run: () => notes.toggle(id) },
       { label: 'Minimise', icon: 'minus', run: () => minimise(id) },
       { label: 'Close', icon: 'x', run: () => void closeWin(id) },
     ]);

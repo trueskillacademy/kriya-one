@@ -3,7 +3,7 @@
 // sends them to Kriya). It is Point & say (web/review.js) for a window: the same questions to the page (web/bridge.js;
 // web/pointpage.js where there is no bridge). Nothing reaches the app, and nothing of its own isolation changes: a page that
 // can't be asked gets its pins by position only.
-import { boxCss, boxOf, elShort, frameAsk, h, isDrag, short } from '../pointlib.js';
+import { boxCss, boxOf, frameAsk, h, isDrag, plainName, short } from '../pointlib.js';
 import { pointPage } from '../pointpage.js';
 import { micAvailable, onVoice, startListening, stopListening, voice } from '../voice.js';
 import { glyph } from './icons.js';
@@ -44,17 +44,21 @@ const question = (desk, n, name) => new Promise((ok) => {
  *
  *   w         the window's record (universe.js) · id, name · visible(): is it on the screen
  *   send      { label(n), doing, run(places, tools) }: the button at the end of the bar. run() does what is to be done
- *             with the comments; when it is through the review ends, when it throws the comments stay
- *   onComment(place)  a comment was written or changed (its box was closed), before anything is sent; not needed
+ *             with the comments; when it is through the review ends, when it throws the comments stay. Left out: every
+ *             comment goes to onComment at once, and the bar has only Done
+ *   onComment(place)  a comment was written or changed (its box was closed), before anything is sent; not needed.
+ *             true: it was taken, and its pin goes
+ *   only      the rest of the window can be used meanwhile (Live review: its list and its text box)
  *   onEnd()   it is over, however it ended
  *
- * → { places(), leave() → may it go? (asks when there are comments), end(), back(): Escape, stand(): all in its place }
+ * → { places(), leave() → may it go? (asks when there are comments), end(), back(): Escape, stand(): all in its place,
+ *   say(text): said aloud, it is the comment of the open box, which closes; false: none is open }
  *
  * A place: { key, n, note, spoken, x, y, box: {x,y,w,h} | null, el: what is under it (tag, id, classes, path, text, rect,
  * attrs) | null, inside: [el…], where: the app's own words for it ("slide 2 (s2)"), seen: on the screen now }; px in the page.
  * tools: { spot, readable(), ask(op, body), follow(), size(), view(viewport) }: questions to the page and what it said.
  */
-export function pointWindow(desk, { w, id, name, visible, send: does, onComment = () => {}, onEnd = () => {} }) {
+export function pointWindow(desk, { w, id, name, visible, send: does = null, onComment = () => {}, onEnd = () => {}, only = false }) {
   styles();
   const spot = w.panel?.point?.() ?? null; // { el, item? } a tool's page, { el, canvas: { id, version } } one on the Whiteboard
   const el = spot?.el ?? w.frame ?? w.body;
@@ -97,9 +101,9 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
   const says = h('span', { class: 'pn-says', role: 'status' });
   const chips = h('span', { class: 'pn-chips', role: 'group', 'aria-label': 'Comments' });
   const turner = h('span', { class: 'pn-turn', role: 'group', hidden: true });
-  const cancel = h('button', { type: 'button', class: 'btn pn-cancel', onclick: () => void leave() }, 'Cancel');
+  const cancel = h('button', { type: 'button', class: 'btn pn-cancel', onclick: () => void (does ? leave() : (shut(), leave())) }, does ? 'Cancel' : 'Done');
   const send = h('button', { type: 'button', class: 'btn pn-send', onclick: () => void sendAll() });
-  const bar = h('div', { class: 'pn-bar', role: 'group', 'aria-label': `Comments on ${name}` }, h('div', { class: 'pn-row' }, chips, says, turner), h('div', { class: 'pn-go' }, cancel, send));
+  const bar = h('div', { class: 'pn-bar', role: 'group', 'aria-label': `Comments on ${name}` }, h('div', { class: 'pn-row' }, chips, says, turner), h('div', { class: 'pn-go' }, cancel, does && send));
   const box = h('div', { class: 'pn-note', role: 'dialog', hidden: true });
   cover.append(box);
 
@@ -198,7 +202,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
     hush();
     open = null;
     if (!p.note.trim()) remove(p, false);
-    else if (p.note !== p.told) (p.told = p.note), onComment(place(p));
+    else if (p.note !== p.told) (p.told = p.note), onComment(place(p)) === true && (remove(p, false), focus && (focus = null, layer.focus({ preventScroll: true })));
     draw();
     if (focus) (marks.querySelector(`[data-key="${p.key}"]`) ?? layer).focus({ preventScroll: true });
   }
@@ -279,7 +283,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
       bare = now;
       marks.replaceChildren(...pins.flatMap((p, i) => {
         if (!p.seen) return [];
-        const b = h('button', { type: 'button', class: `pn-pin${p === open ? ' active' : ''}`, 'data-key': p.key, 'aria-label': `Comment ${i + 1}${p.el || p.where ? ` on ${p.where || elShort(p.el)}` : ''}: ${p.note || 'empty'}`, 'aria-describedby': pinHelp.id, title: p === open ? null : short(p.note, 200) || null }, String(i + 1));
+        const b = h('button', { type: 'button', class: `pn-pin${p === open ? ' active' : ''}`, 'data-key': p.key, 'aria-label': `Comment ${i + 1}${p.el || p.where ? ` on ${p.where || plainName(p.el)}` : ''}: ${p.note || 'empty'}`, 'aria-describedby': pinHelp.id, title: p === open ? null : short(p.note, 200) || null }, String(i + 1));
         Object.assign(b.style, { left: `${p.x}px`, top: `${p.y}px` });
         const frame = p.box && h('div', { class: 'pn-box' });
         if (frame) Object.assign(frame.style, boxCss(p.box));
@@ -287,7 +291,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
       }));
       if (had) marks.querySelector(`[data-key="${had}"]`)?.focus({ preventScroll: true });
     }
-    const under = open ? open.where || (open.el ? elShort(open.el) : '') : '';
+    const under = open ? open.where || plainName(open.el) : '';
     const u = box.querySelector('.pn-under');
     if (u && u.textContent !== under) u.textContent = under;
     if (!open) box.hidden = true;
@@ -304,9 +308,11 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
       chips.replaceChildren(...pins.map((p, i) => h('button', { type: 'button', class: `pn-chip${p === open ? ' active' : ''}${p.seen ? '' : ' away'}`, 'data-key': p.key, 'aria-label': `Comment ${i + 1}${p.seen ? '' : ', out of view: shows it'}`, onclick: () => void reach(p) }, String(i + 1))));
       if (had) chips.querySelector(`[data-key="${had}"]`)?.focus({ preventScroll: true });
     }
-    send.disabled = !n || sending;
-    const label = sending ? does.doing : does.label(n);
-    if (send.textContent !== label) send.textContent = label;
+    if (does) {
+      send.disabled = !n || sending;
+      const label = sending ? does.doing : does.label(n);
+      if (send.textContent !== label) send.textContent = label;
+    }
     cancel.disabled = sending;
     turner.hidden = !turns;
     if (turns && !turner.children.length) for (const [by, ic, t] of [[-1, 'chevron-left', 'Previous'], [1, 'chevron-right', 'Next']]) turner.append(h('button', { type: 'button', class: 'icon-btn', title: `${t} ${turns}`, 'aria-label': `${t} ${turns}`, onclick: () => void turn(by) }, sign(ic)));
@@ -323,7 +329,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
     if (over || !el.isConnected) return;
     const o = w.el.getBoundingClientRect();
     const put = (x, r, from) => Object.assign(x.style, { left: `${r.left - from.left}px`, top: `${r.top - from.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-    const b = w.body.getBoundingClientRect();
+    const b = (only ? el : w.body).getBoundingClientRect();
     put(cover, b, o);
     const f = el.getBoundingClientRect();
     put(layer, f, b);
@@ -443,7 +449,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
       clearTimeout(cross.t);
       cross.t = setTimeout(async () => {
         const r = (await ask('probe', { points: [{ x: at.x, y: at.y }] }))?.results?.[0];
-        if (r && !over && !open) say(r.where || elShort(r.el));
+        if (r && !over && !open) say(r.where || plainName(r.el));
       }, 250);
     } else if (e.key === 'Enter') add(at ?? { x: W / 2, y: H / 2 });
     else if (e.key === 'PageDown' || e.key === 'PageUp') scroll(at?.x ?? W / 2, at?.y ?? H / 2, 0, (e.key === 'PageDown' ? 0.8 : -0.8) * H);
@@ -484,7 +490,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
   /** What is not under the layer's page is out of reach too; a page in a frame stays askable, but the keyboard is kept out. */
   function still() {
     if (el.tagName !== 'IFRAME') quiet = [el];
-    else for (let x = el; x !== w.body && x.parentElement; x = x.parentElement) quiet.push(...[...x.parentElement.children].filter((y) => y !== x && !y.inert));
+    else if (!only) for (let x = el; x !== w.body && x.parentElement; x = x.parentElement) quiet.push(...[...x.parentElement.children].filter((y) => y !== x && !y.inert));
     quiet.forEach((x) => (x.inert = true));
     if (el.tagName === 'IFRAME') el.tabIndex = -1, document.activeElement === el && el.blur();
   }
@@ -547,7 +553,7 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
   const timer = setInterval(() => visible() && !document.hidden && !sending && (stand(), pins.length && void follow()), 500);
   // Hands-free would take a spoken comment for something said to Kriya.
   const L = talkFor(desk).L;
-  if (L.way === 'hands' && !L.muted) (muted = true), talkFor(desk).mute(true);
+  if (does && L.way === 'hands' && !L.muted) (muted = true), talkFor(desk).mute(true);
   draw();
   layer.focus({ preventScroll: true });
   void ask('probe', { points: [] }).then((r) => {
@@ -563,5 +569,12 @@ export function pointWindow(desk, { w, id, name, visible, send: does, onComment 
     back: () => (open ? shut(true) : void leave()),
     el: w.el,
     stand,
+    say(text) {
+      if (!open) return false;
+      open.note = [open.note.trim(), text].filter(Boolean).join(' ');
+      open.spoken = true;
+      shut(true);
+      return true;
+    },
   };
 }
