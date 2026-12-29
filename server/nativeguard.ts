@@ -1388,6 +1388,47 @@ function seatbeltGitConfigLiterals(homeDir: string, blocked: string[]): string[]
 }
 
 /**
+ * MACGUARD1: the browser builds Playwright downloads (~/Library/Caches/ms-playwright/<browser>-<revision>), so a guarded
+ * worker can check a web page in a headless browser. Read-only, and only these folders: whatever else is there (a tool's
+ * browser profile such as mcp-chrome-*, with cookies and sign-ins) stays denied, and so does the listing of the folder.
+ */
+export const SEATBELT_BROWSER_BUILD = /^(chromium|chromium_headless_shell|firefox|webkit|ffmpeg)-\d+$/;
+
+function seatbeltBrowserBuilds(homeDir: string, blocked: string[]): string[] {
+  const root = path.join(homeDir, 'Library', 'Caches', 'ms-playwright');
+  try {
+    // Real folders only (a Dirent of a symlink is not a directory): a link could lead anywhere.
+    const builds = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && SEATBELT_BROWSER_BUILD.test(e.name));
+    return dedupeSorted(liveAllowed(builds.map((e) => realPathSafe(path.join(root, e.name))), blocked).flatMap(darwinCanonicalVariants));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * MACGUARD1 · The arguments of a guarded /bin/bash on macOS without the user's start files. Engines start their shell as
+ * a login shell (`-c -l <command>`), which reads ~/.profile: the guard refuses that (it can hold keys), so every command
+ * printed "~/.profile: Operation not permitted". A login shell still gets the system's /etc/profile (PATH: path_helper).
+ */
+export function bashArgsWithoutUserStartFiles(args: string[]): string[] {
+  const clean = ['--noprofile', '--norc'];
+  const rest: string[] = [];
+  let login = false;
+  let i = 0;
+  for (; i < args.length && /^[-+]./.test(args[i]!) && args[i] !== '--'; i++) {
+    const a = args[i]!;
+    if (a === '--login') login = true;
+    else if (/^-[a-zA-Z]*l[a-zA-Z]*$/.test(a)) {
+      login = true;
+      if (a !== '-l') rest.push(a.replace('l', ''));
+    } else rest.push(a);
+    if (/^[-+][a-zA-Z]*[oO]$/.test(a) && i + 1 < args.length) rest.push(args[++i]!); // -o / -O take a name
+  }
+  const plain = [...clean, ...rest, ...args.slice(i)];
+  return login ? [...clean, '-c', '[ -r /etc/profile ] && . /etc/profile; exec /bin/bash "$@"', 'bash', ...plain] : plain;
+}
+
+/**
  * Generate a macOS Seatbelt SBPL `(version 1)` profile enforcing:
  *   - `(deny default)` + explicit `(deny file-write*)`
  *   - read-only access on system directories and approved RO shares
@@ -1471,6 +1512,8 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   // NAT-SEATBELT1: read-only, exact files: the user's git config (before the blocked denies, which still win).
   const gitConfig = seatbeltGitConfigLiterals(homeDir, blocked);
   if (gitConfig.length) lines.push(`(allow file-read* ${gitConfig.map((p) => `(literal ${sbplQuote(p)})`).join(' ')})`);
+  // MACGUARD1: read-only, the downloaded browser builds (never a profile folder beside them).
+  for (const p of seatbeltBrowserBuilds(homeDir, blocked)) lines.push(`(allow file-read* (subpath ${sbplQuote(p)}))`);
   // In SBPL, the last matching rule wins: deny all key files & Kriya secrets after general allow rules.
   for (const p of blocked) {
     lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);
@@ -1486,6 +1529,14 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   for (const p of blocked) {
     if (underAny(p, lateAllowed)) {
       lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);
+    }
+  }
+  // MACGUARD1: with CLAUDE_CODE_TMPDIR (engineguard.ts), Claude Code, which runs outside this sandbox, keeps files it trusts
+  // (its git config for commands, CA bundles) in claude-host-<uid> here, beside claude-<uid>, the commands' own. Commands
+  // read those, never write them (as in /tmp before), and can't move the tmp folder away to put another in its place.
+  if (tmpDir) {
+    for (const p of darwinCanonicalVariants(tmpDir)) {
+      lines.push(`(deny file-write* (subpath ${sbplQuote(path.join(p, `claude-host-${process.getuid?.() ?? 0}`))}))`, `(deny file-write-unlink (literal ${sbplQuote(p)}))`);
     }
   }
   // Open network (matching Kriya Host 9 Dec 2026 model), blocking unix sockets under blocked key/session paths.

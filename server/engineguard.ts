@@ -55,7 +55,7 @@ export interface EngineGuardContext {
 export interface EngineGuard {
   /** 'off': not native (the container's kriya-jail applies). 'unguarded': explicit opt-in. 'guard': both plans active. */
   mode: 'off' | 'unguarded' | 'guard';
-  /** Env to add to the session's environment (SHELL / CLAUDE_CODE_SHELL / KRIYA_NATIVE_PLAN). */
+  /** Env to add to the session's environment (SHELL / CLAUDE_CODE_SHELL / KRIYA_NATIVE_PLAN / CLAUDE_CODE_TMPDIR). */
   env: Record<string, string>;
   /** Wrap an engine argv so the engine process runs in its guard (identity when not wrapped). */
   wrapArgv(argv: string[]): string[];
@@ -151,6 +151,15 @@ export function engineTlsEnv(engine: EngineId, platform: NodeJS.Platform = proce
   return exists(DARWIN_CA_FILE) ? { SSL_CERT_FILE: DARWIN_CA_FILE } : {};
 }
 
+/**
+ * MACGUARD1 · Claude Code's own temp files (each command's claude-XXXX-cwd, the session's scratchpad) go to /tmp on macOS
+ * whatever TMPDIR says; its commands may not write there, so each one ended with exit code 1. CLAUDE_CODE_TMPDIR moves
+ * them into the worker's private tmp folder. macOS only: on Linux /tmp is the sandbox's own, Windows uses %TEMP%.
+ */
+export function engineTmpEnv(engine: EngineId, tmpDir: string, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  return platform === 'darwin' && engine === 'claude' ? { CLAUDE_CODE_TMPDIR: tmpDir } : {};
+}
+
 /** S13: which env names commands keep (the admin's + the user's "Commands may use this") and which are scrubbed. */
 export function commandEnvPolicy(): Pick<NativeGuardPolicy, 'passEnv' | 'scrubEnv'> {
   let pass: string[] = [];
@@ -193,6 +202,7 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
   const shellEnv = process.platform === 'win32' ? shell : paths.nativeShellBash;
   const guardEnv: Record<string, string> = { SHELL: shellEnv, CLAUDE_CODE_SHELL: shellEnv, KRIYA_NATIVE_PLAN: shellPlanFile };
   if (process.platform !== 'win32') guardEnv.KRIYA_NATIVE_NODE = node;
+  Object.assign(guardEnv, engineTmpEnv(ctx.engine, fs.realpathSync(shellPlan.tmpDir)));
 
   if (!enginePlan) {
     return { mode: 'guard', env: guardEnv, wrapArgv: (a) => a, wrapCmd: (c) => c, engineWrapped: false, shellPlan, shellPlanFile };

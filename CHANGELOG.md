@@ -47,6 +47,13 @@
 - **Live Captions** says what to do when the microphone does not start, and keeps its captions after a restart. On Kriya's canvas it
   no longer sends the same news over and over.
 
+### Workers on a Mac
+
+- **No more false failures** (MACGUARD1): a guarded Claude Code worker's commands that worked no longer end with exit code 1, and
+  its scratchpad works. Its temp files are in its own private folder, and its shell no longer tries your start files (`~/.profile`).
+- **"Denied"** is shown only for what the guard stopped. A command that failed for another reason says "failed".
+- Workers may read the test browsers Playwright downloaded (`~/Library/Caches/ms-playwright`): only those, never a browser profile there.
+
 ## 0.5.10 (2026-12-28)
 
 Hands-free sends sooner after your last word. In the OS view, Send and Mute finish what you are saying, the row of workers is

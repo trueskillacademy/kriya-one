@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DENIED } from './workertranscript.ts';
+import { errorStatus, withoutGuardNoise } from './workertranscript.ts';
 
 // WT1 (founder, 7 Dec): "How it was done". A worker's Claude Code session (the same .jsonl the Transcript reads,
 // workertranscript.ts) summarised as a high-level timeline: worker started, read this file, wrote this file, ran the
@@ -602,9 +602,10 @@ export function summarize(lines: string[], o: { folder: string; redact: (s: stri
         if (c?.type !== 'tool_result') continue;
         const r = byId.get(String(c.tool_use_id));
         if (!r) continue;
-        const text = textOf(c.content);
+        const raw = textOf(c.content);
+        const text = c.is_error ? withoutGuardNoise(raw) : raw;
         r.end = ts;
-        r.status = c.is_error ? (DENIED.test(text) ? 'denied' : 'failed') : 'ok';
+        r.status = c.is_error ? errorStatus(raw) : 'ok';
         if (r.status !== 'ok') {
           r.reason = reasonOf(text);
           // WT1b: an MCP call refused for its input (a wrong action, a missing field) says so, not the schema dump.
