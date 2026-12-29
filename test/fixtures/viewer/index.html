@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Viewer</title>
+<style>:root { color-scheme: light dark; } body { margin: 0; padding: 12px; font: 16px sans-serif; background: Canvas; color: CanvasText; } button, input { font: inherit; }</style></head>
+<body>
+<h1 id="model">No model</h1>
+<p>View: <output id="view">front</output></p>
+<button id="plan">Plan</button> <input id="note" aria-label="Note">
+<script>
+  // A viewer of 3D models, as Forma 3D is made: what it shows changes only when a state arrives (UPA.onState). It has no
+  // data of its own to ask for again.
+  const $ = (id) => document.getElementById(id);
+  window.draws = 0;
+  UPA.onState((s) => {
+    window.draws++;
+    $('model').textContent = s.model ?? 'No model';
+    $('view').textContent = s.view ?? 'front';
+    if (s.note !== undefined) $('note').value = s.note;
+  });
+  $('plan').onclick = () => (($('view').textContent = 'plan'), UPA.setState({ view: 'plan' }).catch(() => {}));
+</script>
+</body>
+</html>
