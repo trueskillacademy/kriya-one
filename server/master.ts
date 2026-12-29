@@ -742,18 +742,33 @@ const buildLog = (l: string) => {
   if (/once it is idle/.test(l)) buildWaitSaid = true;
 };
 
+/** The turn that was in flight when the server ended, on the engine it ran on. */
+const lastTurn = () => masterSession.record.turn;
+
+function takenBack() {
+  const items = store.state.inTurn ?? [];
+  store.update((s) => (s.inTurn = []));
+  if (items.length) requeue(items);
+}
+
 async function loop() {
   if (running) return;
   running = true;
   try {
+    // NOTIF1: taken out of the inbox for a prompt the server ended before: it comes again. (A turn in flight has it.)
+    if (!lastTurn()) takenBack();
     // NAT-SW1: the engine changed (the server restarted onto it): the old engine's turn in flight ends there first.
     if (harnessSwitch) await runHarnessSwitch();
     // A turn in flight when the server stopped: wait for it to end. NAT-UPD2: on a new build, say first that the
     // session restarts once it is idle (the look below, after the turn, does it; it was never said mid-turn).
     if (masterSession.record.turn) {
       if (buildLook && agentsOn() && masterSession instanceof Session && (await restartForNewBuild(masterSession, config.build, buildLog)) !== 'wait') buildLook = false;
-      await runTurn(null);
+      const r = await runTurn(null);
+      // It had never gone in: again. Else the summary that went ahead of it is in too.
+      if (!r.sent) takenBack();
+      else store.update((s) => (s.carryOver = null));
     }
+    store.update((s) => (s.inTurn = []));
     for (;;) {
       // The engine changed while the master ran: between turns.
       if (harnessSwitch) {
@@ -804,10 +819,13 @@ async function loop() {
       }
       if (store.state.inbox.length && agentsOn()) {
         const items = drain();
+        // Saved with the drain: they are in one place or the other, whenever the server ends.
+        store.update((s) => (s.inTurn = items));
         // The first prompt after a compaction carries the summary and the last messages.
         const carry = store.state.carryOver;
         turnEvents.emit('start', items);
         const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { items });
+        store.update((s) => (s.inTurn = []));
         turnEvents.emit('end', { items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
         // What the turn changed in memory/ (a harness without the guard hook, or a write the hook missed): logged as the assistant's.
         try {

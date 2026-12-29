@@ -168,6 +168,9 @@ export interface Worker {
   progress: { ts: string; text: string }[];
   // learnings (LRN1): what it reported for later workers, as it sent them (the store keeps the guarded copies).
   result: { status: string; summary: string; verification: string; outputs: string[]; learnings?: { text: string; tags: string[] }[] } | null;
+  // NOTIF1: it called finish and the report is not in the inbox yet (it goes out when the turn ends); saved, so a server
+  // that ends meanwhile sends it when it starts again.
+  report?: { at: string; learned: string } | null;
   // Messages waiting to be pasted into the worker's session (answers from the master, follow-ups).
   pending: string[];
   briefSent: boolean;
@@ -224,6 +227,8 @@ export interface ReviewModeState {
 export interface State {
   sessions: Record<string, SessionRecord>;
   inbox: InboxItem[];
+  // NOTIF1: what the assistant took out of the inbox for the prompt it is on; back in the inbox if that never went in.
+  inTurn?: InboxItem[];
   // review: the panels' Review mode (the focused item full screen), shared by every panel of this agent.
   canvas: { items: CanvasItem[]; focus: string | null; review?: ReviewModeState };
   approvals: Approval[];

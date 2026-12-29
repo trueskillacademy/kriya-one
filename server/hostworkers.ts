@@ -522,7 +522,9 @@ export function receiveRelay(raw: unknown) {
   const dup = list.find((s) => s.id === r.id);
   if (dup) return { ok: true, inbox_id: dup.inbox_id, duplicate: true };
   if (!['asks'].includes(r.status)) store.postChat('event', r.from.replace(/^host worker/, 'Host worker'), { kind: 'host-worker', hostWorkerId: r.worker_id, status: r.status });
-  const item = enqueue(r.from, r.text);
+  // NOTIF1: on disk before it is noted as seen (and the sender forgets it). A crash between the two: found in the inbox.
+  const item = store.state.inbox.find((i) => i.from === r.from && i.text === r.text) ?? enqueue(r.from, r.text);
+  store.flush();
   list.push({ id: r.id, inbox_id: item.id });
   if (list.length > 500) list.splice(0, list.length - 500);
   atomicWrite(seenFile(), JSON.stringify(list));

@@ -918,7 +918,7 @@ export function startAutomations() {
     if ((r.status !== 'running' && r.status !== 'awaiting-approval') || !r.workerId) continue;
     const w = store.state.workers.find((x) => x.id === r.workerId);
     if (!w || w.status === 'stopped') end(r, 'failed', 'the worker was gone after a restart', []);
-    else if (w.status !== 'working' && w.status !== 'starting' && w.status !== 'idle') onWorkerEnd(w, w.result ? 'finished' : 'stalled', 'it ended while the server was down');
+    else if (w.status !== 'working' && w.status !== 'starting' && w.status !== 'idle' && onWorkerEnd(w, w.result ? 'finished' : 'stalled', 'it ended while the server was down')) workers.reportTaken(w.id);
   }
   void tick();
   timer = setInterval(() => void tick().catch((e) => console.error('automations:', e)), TICK_MS);

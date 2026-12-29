@@ -140,6 +140,8 @@ export type HostWorker = {
   // The open question from ask_master (cleared by the answer).
   question?: string | null;
   finishedThisTurn: boolean;
+  // NOTIF1: its finish report is not on its way yet (the folder is being copied back); sent again after a restart.
+  reportDue?: { status: string; text: string; at: string } | null;
   // The turn in flight (sentAt in ms): resumed after a launchpad restart. `delivered`: messages pasted into it mid-turn.
   // `head`: how its prompt begins, to see after a restart whether it ever arrived.
   turn: { sentAt: number; delivered?: number; head?: string } | null;
@@ -378,6 +380,8 @@ export function view(w: HostWorker, full = true) {
     result: w.result,
     awaitingAnswer: w.awaitingAnswer,
     queued: w.pending.length,
+    // NOTIF1: it finished, and the report has not reached the agent since then.
+    ...(reportSince(w) ? { reportSince: reportSince(w) } : {}),
     // COMPACT-STUCK1: it counts as working, but its session shows an idle prompt since then (the watchdog flags it).
     ...(w.status === 'working' && w.turn && looks.get(w.id)?.idleAt ? { idleSince: new Date(looks.get(w.id)!.idleAt!).toISOString() } : {}),
     ...(w.status === 'queued' ? { queuedBecause: w.queuedBecause ?? null } : {}),
@@ -395,6 +399,8 @@ export function view(w: HostWorker, full = true) {
     finishedAt: w.finishedAt,
   };
 }
+
+const reportSince = (w: HostWorker) => w.reportDue?.at ?? state.relays.find((r) => r.worker === w.id && ['done', 'failed', 'blocked'].includes(r.status))?.ts ?? null;
 
 export const list = (agent?: string) =>
   state.workers
@@ -2407,8 +2413,23 @@ function finishNow(w: HostWorker) {
   reportFinish(w, result.status, text);
 }
 
+/** After a restart: a joined machine is not connected yet, so its folder waits for it (2 minutes at most). */
+async function reportAgain(w: HostWorker) {
+  const due = w.reportDue!;
+  const j = joinedOf(w);
+  for (const until = Date.now() + 120_000; j && !hostlink.online(j.id) && Date.now() < until; ) await sleep(1000);
+  if (w.reportDue === due) reportFinish(w, due.status, due.text, due.at);
+}
+
 /** The finish report to the agent, with the folder copied back first where it isn't shared. */
-function reportFinish(w: HostWorker, status: string, text: string) {
+function reportFinish(w: HostWorker, status: string, text: string, at = now()) {
+  const due = { status, text, at };
+  update(() => (w.reportDue = due));
+  // The report on its way and no longer due, in one save. (A newer one may be due by now: that stays.)
+  const send = (line: string) => {
+    if (w.reportDue === due) w.reportDue = null;
+    relay(w, status, line);
+  };
   const m = remoteOf(w);
   const j = joinedOf(w);
   if (j) {
@@ -2417,14 +2438,14 @@ function reportFinish(w: HostWorker, status: string, text: string) {
       .syncOut(j.id, w.id, w.folder, w.remoteFolder!)
       .then((r: any) => `copied back to ${containerFolder(w)} (${r?.files ?? 0} files${r?.unchanged ? `, ${r.unchanged} unchanged` : ''}${r?.skipped?.length ? `; NOT copied: ${r.skipped.length}: ${r.skipped.slice(0, 5).join('; ')}${r.skipped.length > 5 ? '; …' : ''}` : ''})`)
       .catch((e: Error) => `NOT copied back (${e.message}); it is on ${j.label} only`)
-      .then((synced: string) => relay(w, status, `${text}\nFolder (on ${j.label}): ${w.remoteFolder}, ${synced}`));
-  } else if (!m) relay(w, status, `${text}\nFolder (on the host): ${w.folder}`);
-  else if (m.share !== 'rsync') relay(w, status, `${text}\nFolder (on ${m.label}, shared with the host): ${w.folder}`);
+      .then((synced: string) => send(`${text}\nFolder (on ${j.label}): ${w.remoteFolder}, ${synced}`));
+  } else if (!m) send(`${text}\nFolder (on the host): ${w.folder}`);
+  else if (m.share !== 'rsync') send(`${text}\nFolder (on ${m.label}, shared with the host): ${w.folder}`);
   else {
     // Not shared: copy the folder back first (rsync --update, no delete), so the outputs are on the host too.
     void machines.rsync(m, w.folder, 'pull').then((r) => {
       const synced = r.code === 0 ? `copied back to the host at the same path` : `NOT copied back (${r.stderr.trim().split('\n').pop() || `rsync exit ${r.code}`}); it is on ${m.label} only`;
-      relay(w, status, `${text}\nFolder (on ${m.label}): ${w.folder}, ${synced}`);
+      send(`${text}\nFolder (on ${m.label}): ${w.folder}, ${synced}`);
     });
   }
 }
@@ -2544,6 +2565,8 @@ export function init() {
     },
   });
   for (const w of state.workers) {
+    // It finished, and the launchpad ended before the report was on its way.
+    if (w.reportDue) void reportAgain(w);
     if (w.status === 'stopped' || w.status === 'queued') continue;
     if (w.limitWait) {
       armWake(w);

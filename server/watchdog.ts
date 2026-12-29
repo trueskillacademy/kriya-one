@@ -33,6 +33,8 @@ const stallMin = () => Math.max(1, num(process.env.UPA_WATCHDOG_STALL_MIN, 30));
 const ASK_MIN = 10;
 /** "Working" on an idle prompt for this long is flagged, and not only at the next check (COMPACT-STUCK1). */
 const IDLE_MIN = 2;
+/** NOTIF1: a finished worker whose report is not in the inbox after this long is flagged, the same way. */
+const REPORT_MIN = 2;
 /** A tool job whose state file hasn't changed for this long is flagged. */
 const TOOL_MIN = 30;
 
@@ -211,9 +213,16 @@ const latest = (...ts: (number | null)[]) => ts.reduce<number | null>((a, b) => 
 
 const idleFlag = (since: number, at: number) => `it counts as working, but its session has shown an empty prompt for ${ago(since, at)}: send it a message, or stop it (its queue is kept)`;
 
+const reportFlag = (status: string, since: number, at: number) => `it finished (${status}) ${ago(since, at)} ago, but its report has not reached you: read its result now (get_worker / get_host_worker)`;
+
 async function localWorkers(at: number): Promise<ActiveItem[]> {
   const out: ActiveItem[] = [];
   for (const w of store.state.workers) {
+    const due = ms(w.report?.at);
+    if (due !== null && at - due >= REPORT_MIN * MIN) {
+      out.push({ kind: 'worker', urgent: `report:${w.id}`, label: `worker "${w.name}" (${w.id})`, status: w.status, since: ms(w.createdAt), last: due, flags: [reportFlag(w.result?.status ?? w.status, due, at)] });
+      continue;
+    }
     if ((w.companion || w.universe) && w.status !== 'working') continue; // it stands by: nothing in flight
     const stalled = w.status === 'stalled' && at - (ms(w.finishedAt) ?? at) < DAY;
     if (!['starting', 'working', 'idle'].includes(w.status) && !stalled) continue;
@@ -259,6 +268,11 @@ async function hostItems(at: number, notes: string[]): Promise<ActiveItem[]> {
   }
   const out: ActiveItem[] = [];
   for (const w of list) {
+    const due = ms(w.reportSince);
+    if (due !== null && at - due >= REPORT_MIN * MIN) {
+      out.push({ kind: 'host-worker', urgent: `report:${w.id}`, label: `host worker "${w.name}" (${w.id})`, status: String(w.status), since: ms(w.createdAt), last: due, flags: [reportFlag(w.result?.status ?? String(w.status), due, at)] });
+      continue;
+    }
     const stalled = w.status === 'stalled' && at - (ms(w.finishedAt) ?? at) < DAY;
     if (!['starting', 'working', 'idle'].includes(w.status) && !stalled) continue;
     const lastProgress = ms(w.progress?.at?.(-1)?.ts);

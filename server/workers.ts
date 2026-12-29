@@ -46,9 +46,8 @@ const pumping = new Set<string>();
 // Per-turn flags; not persisted (a server restart in the middle of a turn just loses the nudge accounting).
 const finishedThisTurn = new Set<string>();
 const awaitingAnswer = new Set<string>();
-// Item 93: turns that ended on an API error (apiretry.ts), and finish reports held until their turn ends.
+// Item 93: turns that ended on an API error (apiretry.ts).
 const apiErrors = new ApiErrors();
-const heldReports = new Map<string, () => void>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Stopped so many times: a loop that was running at the stop ends, also when the worker was resumed meanwhile.
 const stops = new Map<string, number>();
@@ -792,9 +791,7 @@ async function pump(id: string, resume = false) {
       if (finishedThisTurn.has(id)) {
         // Its report goes out now, also when messages wait (COMPACT-STUCK1): what comes before its next report (a
         // compaction, a fresh session) can take long or fail. Then it handles them, and reports again.
-        const report = heldReports.get(id);
-        heldReports.delete(id);
-        report?.();
+        const report = sendReport(w);
         if (stopped()) break;
         if (w.pending.length) {
           if (report) store.update(() => w.pending.unshift(HELD_NOTE));
@@ -825,8 +822,8 @@ async function pump(id: string, resume = false) {
     console.error(`worker ${id}:`, e);
   } finally {
     // A finish report held for the end of the turn goes out now (nothing came in meanwhile).
-    heldReports.get(id)?.();
-    heldReports.delete(id);
+    const ended = store.state.workers.find((w) => w.id === id);
+    if (ended) sendReport(ended);
     pumping.delete(id);
     publish();
     // Resumed while the stopped loop was still ending.
@@ -928,21 +925,35 @@ export function finish(id: string, a: { status: 'done' | 'failed' | 'blocked'; s
   store.update(() => {
     w.result = { status: a.status, summary: a.summary, verification: a.verification ?? '', outputs: a.outputs ?? [], ...(reported.length ? { learnings: reported } : {}) };
     w.nudges = 0;
+    w.inflight = null; // it answers what it was given
+    w.report = { at: now(), learned: kept ? `\nLearnings: ${kept.stored} new, ${kept.merged} seen before${kept.dropped ? `, ${kept.dropped} dropped by the guard` : ''}${w.untrusted ? ' (untrusted worker: kept quarantined, never injected)' : ''}` : '' };
   });
   setStatus(w, a.status);
-  const send = () => {
-    store.postChat('event', `Worker "${w.name}" ${a.status}`, { kind: 'worker', workerId: w.id, status: a.status });
-    if (claimed(w, 'finished', a.summary)) return;
-    const outputs = (a.outputs ?? []).length ? `\nOutputs:\n${a.outputs!.map((o) => `- ${o}`).join('\n')}` : '';
-    const learned = kept ? `\nLearnings: ${kept.stored} new, ${kept.merged} seen before${kept.dropped ? `, ${kept.dropped} dropped by the guard` : ''}${w.untrusted ? ' (untrusted worker: kept quarantined, never injected)' : ''}` : '';
-    const report = `Summary: ${a.summary}\nVerification: ${a.verification || '(none given)'}${outputs}${learned}\nFolder: ${w.folder}${waitingNote(w.pending.length)}`;
-    // An untrusted worker's report carries what it read: data for the master, wrapped like the content itself.
-    enqueue(`worker "${w.name}" (${w.id}) finished: ${a.status}`, w.untrusted ? wrapForInbox(`untrusted worker "${w.name}"`, report) : report);
-  };
-  // In a turn (item 93 b): sent when the turn ends, unless a message comes first (then the worker handles it).
-  if (pumping.has(id)) heldReports.set(id, send);
-  else send();
+  // In a turn: sent when the turn ends (pump). On disk now, before the worker is told it was reported.
+  if (!pumping.has(id)) sendReport(w);
+  store.flush();
   return { ok: true, note: 'Reported to the master. End your turn now.', ...(kept ? { learnings: { stored: kept.stored, merged: kept.merged, dropped: kept.dropped } } : {}) };
+}
+
+/** A finished worker's report into the inbox, once: taken off the worker in the same save as it is put there. */
+function sendReport(w: Worker): boolean {
+  const r = w.result;
+  const due = w.report;
+  if (!due || !r) return false;
+  store.update(() => (w.report = null));
+  store.postChat('event', `Worker "${w.name}" ${r.status}`, { kind: 'worker', workerId: w.id, status: r.status });
+  if (claimed(w, 'finished', r.summary)) return true;
+  const outputs = r.outputs.length ? `\nOutputs:\n${r.outputs.map((o) => `- ${o}`).join('\n')}` : '';
+  const report = `Summary: ${r.summary}\nVerification: ${r.verification || '(none given)'}${outputs}${due.learned}\nFolder: ${w.folder}${waitingNote(w.pending.length)}`;
+  // An untrusted worker's report carries what it read: data for the master, wrapped like the content itself.
+  enqueue(`worker "${w.name}" (${w.id}) finished: ${r.status}`, w.untrusted ? wrapForInbox(`untrusted worker "${w.name}"`, report) : report);
+  return true;
+}
+
+/** Whoever the worker works for has its result already (automations.ts, at start-up): no report of its own. */
+export function reportTaken(id: string) {
+  const w = store.state.workers.find((x) => x.id === id);
+  if (w?.report) store.update(() => (w.report = null));
 }
 
 /** The worker waits for an answer it asked for elsewhere (an automation run's approval): no nudges meanwhile. */
@@ -1024,6 +1035,8 @@ export function workerForSession(name: string) {
 export function resumeWorkers() {
   for (const w of store.state.workers) {
     if (w.coach || w.companion || w.universe) continue; // MC1: coach.ts ends them at start-up; companion.ts restore()
+    // NOTIF1: it finished, and the server ended before the report went out.
+    sendReport(w);
     if (TERMINAL.includes(w.status) && !w.pending.length) continue;
     if (w.status === 'stopped') continue;
     if (w.limitWait) {
