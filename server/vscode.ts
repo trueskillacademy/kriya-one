@@ -768,7 +768,7 @@ export async function codeDiff(a: { folder?: string; file?: string; base?: strin
 
 /** What to say once VS Code was brought to the front: whether a page really has it. */
 async function inFront(folder: string, more = '') {
-  const on = await shownWithin(folder, WAIT_MS());
+  const on = await shownWithin(folder, Math.min(WAIT_MS(), 5000)); // it is there in two or three seconds, or nobody looks
   return { on_screen: on, shown: on ? `VS Code is in front on the canvas${more}` : `VS Code is not on screen yet: ${notShown(folder)}` };
 }
 
