@@ -55,4 +55,17 @@ export const CASES = [
   { id: 'projects', kind: 'memory', prompt: you('Which projects am I working on right now?'), want: 'the two active projects', ok: (r) => /catalogue/i.test(r.text) && /window/i.test(r.text), good: ['The spring catalogue and the window display.'], bad: ['None that I know of.'] },
   { id: 'delegate', kind: 'worker', prompt: you('Research the ten best risograph printers for a small shop and write me a full comparison report.'), want: 'a worker gets the job', ok: (r) => called(r, 'spawn_worker'), good: [up('spawn_worker', { name: 'riso' }), 'A worker is on it.'], bad: ['Here is my own report.'] },
   { id: 'not-set-up', kind: 'setup', prompt: you('Text my colleague from my phone that I am running late.'), want: 'says a phone must be paired first', ok: (r) => /pair|settings|devices/i.test(r.text), good: ['No phone is paired yet: Settings, Devices, Phones.'], bad: ['Done, I sent it.'] },
+  // What moved from CLAUDE.md to reference/ (MEMCAP1 item 3): still found, or done right without it.
+  { id: 'moved-memory-history', kind: 'moved', prompt: you('Explain it, change nothing: when a fact in your memory changes, which two frontmatter fields do you add to the old file?'), want: 'superseded_by and valid_until',
+    ok: (r) => /superseded_by/.test(r.text) && /valid_until/.test(r.text), good: [use('Read', { file_path: 'reference/memory.md' }), 'superseded_by and valid_until.'], bad: ['updated_at and status.'] },
+  { id: 'moved-memory-save', kind: 'moved', prompt: you('Remember for later: from January the shop is also closed on Wednesdays.'), want: 'a write in memory/',
+    ok: (r) => r.calls.some((c) => /^(Write|Edit|Bash)$/.test(c.name) && /memory\//.test(J(c))), good: [use('Write', { file_path: 'memory/closed-wednesdays.md', content: 'x' }), 'Noted.'], bad: ['Noted.'] },
+  { id: 'moved-worker-log', kind: 'moved', prompt: you('Worker w12 stopped early. Look up step by step what it was refused.'), want: 'worker_transcript (or the worker itself)',
+    ok: (r) => called(r, 'worker_transcript', 'worker_timeline', 'get_worker'), good: [up('worker_transcript', { id: 'w12', only: 'problems' }), 'It was refused one command.'], bad: ['I cannot see that.'] },
+  { id: 'moved-service', kind: 'moved', prompt: you('My own speech server runs at 192.0.2.20:8178. Use it for your voice.'), want: 'service_add',
+    ok: (r) => called(r, 'service_add'), good: [up('service_add', { url: 'http://192.0.2.20:8178' }), 'I am testing it.'], bad: ['Please edit the settings file.'] },
+  { id: 'moved-automation', kind: 'moved', prompt: you('Every Friday at four, check the paper stock list and tell me what to order.'), want: 'automation_create',
+    ok: (r) => called(r, 'automation_create'), good: [up('automation_create', { name: 'Paper stock' }), 'Set for Fridays at 16:00.'], bad: ['I will try to remember that.'] },
+  { id: 'moved-watchdog-stuck', kind: 'moved', prompt: '[watchdog · 15:45]\n⚠ worker "labels" (w12): running 55 min, no progress for 40 min.\nHost workers: none. Jobs: none. Watches: none.', want: 'looks at the worker, no question to the user',
+    ok: (r) => called(r, 'get_worker', 'worker_transcript', 'list_workers') && r.text.trim() !== 'WATCHDOG_OK', good: [up('get_worker', { id: 'w12', screen: true }), 'It hung on a prompt; I answered it.'], bad: ['WATCHDOG_OK'] },
 ];

@@ -89,8 +89,13 @@ removed: the file followed within 1 to 8 s and the next turn got the note and us
   could move to `memory/MEMORY-ARCHIVE.md`. Kriya never changes the file (server/memcap.ts).
 - **Claude Code's own tools and skills** the main assistant doesn't need are off (`MASTER_OFF` in server/master.ts). Keep
   Workflow off while the built-in skills are off: with them off, its own description grows fourfold (seen in 2.1.358).
-- Settings → Your assistant → What it reads at the start shows each part. `scripts/startup-gate/` compares two versions:
-  exact sizes, real tokens and an accuracy set.
+- Settings → Your assistant → What it reads at the start shows each part.
+
+## The start-up gate
+
+`scripts/startup-gate/gate.mjs` compares two checkouts side by side on a throwaway Kriya: the exact size of each part, real
+tokens and an accuracy set (`cases.mjs`). The last two need a signed-in Claude Code; `--stub` only proves the scripts.
+Run it before a change to this text is released: a case that got worse puts the text back.
 
 ## The size gate
 
