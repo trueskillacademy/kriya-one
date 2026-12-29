@@ -102,25 +102,32 @@ const own = await new Promise((ok) => { const s = net.createServer().listen(Numb
 const out = await to(port, '127.0.0.1');
 const lan = process.env.TRY_LAN ? await to(port, process.env.TRY_LAN) : false;
 await new Promise((ok) => { const s = dgram.createSocket('udp4'); s.on('error', ok); s.send('x', Number(udp), '127.0.0.1', () => (s.close(), ok())); });
+const bus = process.env.TRY_BUS ? await new Promise((ok) => { const c = net.connect(process.env.TRY_BUS, () => (c.destroy(), ok(true))); c.on('error', () => ok(false)); }) : false;
 let read = false; try { fs.readFileSync(secret); read = true; } catch {}
-console.log(JSON.stringify({ own, out, lan, read }));
+console.log(JSON.stringify({ own, out, lan, bus, read }));
 process.exit(0);
 `;
 
 export interface Proof {
   ok: boolean;
   why: string;
+  /** For the log and the proof script, never for the page. */
+  detail?: string;
 }
 let proven: Promise<Proof> | null = null;
 export const _reset = () => void (proven = null);
 /** Tried once per start of Kriya: a program in the box reaches itself, and nothing outside. */
-export const proof = (): Promise<Proof> => (_test.open ? Promise.resolve({ ok: true, why: '' }) : proven ??= prove().catch((e) => ({ ok: false, why: `This computer can’t keep a copy to itself: ${(e as Error).message}` })).then((p) => (p.ok || (console.error(`livereview: not offered: ${p.why}`), (proven = null)), p)));
+export const proof = (): Promise<Proof> => (_test.open ? Promise.resolve({ ok: true, why: '' }) : proven ??= prove().catch((e) => ({ ok: false, why: `This computer can’t keep a copy to itself. Kriya’s log has the details.`, detail: (e as Error).message })).then((p) => (p.ok || (console.error(`livereview: not offered: ${p.why}${p.detail ? ` (${p.detail})` : ''}`), (proven = null)), p)));
+
+/** Without it a copy would have no limit on memory and processes, and what it started could not be ended for certain. */
+export const NO_BUS = 'Kriya runs here outside your sign-in session, so this computer can’t set limits for a copy. Start Kriya while you are signed in to this computer, or as a service of your user, then try again.';
 
 async function prove(): Promise<Proof> {
   if (process.env.KRIYA_NATIVE_GUARD === 'unguarded') return { ok: false, why: 'Kriya’s guard is switched off here, so a copy could not be kept to itself.' };
   if (process.platform !== 'linux' && process.platform !== 'darwin') return { ok: false, why: 'Live review does not work on this system yet: nothing here can keep a copy off the network.' };
   const g = nativeGuardStatus();
   if (!g.available) return { ok: false, why: 'Kriya’s guard does not run on this computer, so a copy could not be kept to itself. Settings, Safety Shield says how to switch it on.' };
+  if (g.platform === 'linux' && !g.systemdScope) return { ok: false, why: NO_BUS };
   const dir = path.join(paths.home, 'live-review', `.try-${crypto.randomBytes(4).toString('hex')}`);
   const secret = path.join(paths.home, 'live-review', `.not-for-it-${crypto.randomBytes(4).toString('hex')}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -135,7 +142,7 @@ async function prove(): Promise<Proof> {
     const free = net.createServer();
     const port = await new Promise<number>((ok) => free.listen(0, '127.0.0.1', () => { const p = (free.address() as net.AddressInfo).port; free.close(() => ok(p)); }));
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address ?? '';
-    const { child, command } = spawnNativeGuarded({ id: 'live-review-try', cwd: dir }, [process.execPath, '--input-type=module', '-e', TRY, String((tcp.address() as net.AddressInfo).port), String(udp.address().port), secret], { PATH: process.env.PATH ?? '', PORT: String(port), TRY_LAN: lan }, { role: 'app', rw: [dir], offline: { port } }, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const { child, command } = spawnNativeGuarded({ id: 'live-review-try', cwd: dir }, [process.execPath, '--input-type=module', '-e', TRY, String((tcp.address() as net.AddressInfo).port), String(udp.address().port), secret], { PATH: process.env.PATH ?? '', PORT: String(port), TRY_LAN: lan, TRY_BUS: process.platform === 'linux' ? `/run/user/${process.getuid?.()}/bus` : '' }, { role: 'app', rw: [dir], offline: { port } }, { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     child.stdout?.on('data', (d) => (out += d));
@@ -146,14 +153,16 @@ async function prove(): Promise<Proof> {
       child.on('error', () => (clearTimeout(t), ok()));
     });
     removeSeatbeltProfileFile(command.profilePath);
-    let r: { own?: boolean; out?: boolean; lan?: boolean; read?: boolean } = {};
+    let r: { own?: boolean; out?: boolean; lan?: boolean; bus?: boolean; read?: boolean } = {};
     try {
       r = JSON.parse(out.trim().split('\n').at(-1) ?? '');
     } catch {
-      return { ok: false, why: `The guard did not start a program for a copy here${err.trim() ? ` (${err.trim().split('\n').at(-1)!.slice(0, 160)})` : ''}.` };
+      if (err.trim()) console.error(`livereview: the try did not start: ${err.trim()}`);
+      return { ok: false, why: 'Kriya’s guard could not start a copy on this computer. Kriya’s log has the details.', detail: err.trim().split('\n').at(-1)?.slice(0, 300) };
     }
     if (!r.own) return { ok: false, why: 'The guard here lets a copy’s server not even reach itself.' };
     if (r.out || r.lan || came) return { ok: false, why: 'The guard here does not keep a program off the network.' };
+    if (r.bus) return { ok: false, why: 'The guard here does not keep a program away from your sign-in session.' };
     if (r.read) return { ok: false, why: 'The guard here does not keep a program out of Kriya’s folders.' };
     return { ok: true, why: '' };
   } finally {

@@ -679,6 +679,8 @@ export function probeBwrap(env: NodeJS.ProcessEnv = process.env): { state: Bwrap
   return { state: 'blocked', detail: msg };
 }
 
+/** How a program finds the user's session bus, which systemd-run needs. */
+const SESSION_BUS = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
 let scopeCache: { bin: string; at: number; ok: boolean } | null = null;
 
 export function probeSystemdScope(env: NodeJS.ProcessEnv = process.env, refresh = false): boolean {
@@ -1265,10 +1267,13 @@ const linuxBwrapBackend: NativeGuardBackend = {
     if (plan.useScope && plan.scopeUnit) {
       const sd = systemdRunBin(env);
       if (sd) {
+        // Whether there is a session bus was asked with Kriya's environment. A program that is started with less than that
+        // (an app's copy) would leave systemd-run without it: systemd-run gets the way there, the program does not.
+        const bus = Object.fromEntries(SESSION_BUS.filter((k) => process.env[k] && !childEnv[k]).map((k) => [k, process.env[k]!]));
         return {
           file: sd,
-          args: systemdScopeArgs(plan.scopeUnit, plan.limits, [bw, ...bwArgs]),
-          env: childEnv,
+          args: systemdScopeArgs(plan.scopeUnit, plan.limits, [bw, ...Object.keys(bus).flatMap((k) => ['--unsetenv', k]), ...bwArgs]),
+          env: { ...childEnv, ...bus },
           plan,
           seccompBuf,
           scopeUnit: plan.scopeUnit,

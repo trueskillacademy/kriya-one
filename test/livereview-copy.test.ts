@@ -168,7 +168,11 @@ test('put: cut off at any step, the old app is there again, whole; else the new 
     if (!e) break;
     assert.equal(e, cut);
     assert.ok(during);
-    c.mend(journal);
+    const back = c.mend(journal);
+    if (steps[i] === 'done') { // all of it is there, and nothing is to be put back
+      assert.equal(back, false);
+      break;
+    }
     assert.deepEqual(all(root), old, `after ${steps[i]}`);
     void kept;
   }

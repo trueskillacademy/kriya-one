@@ -269,7 +269,12 @@ test('Freeze: changed meanwhile is never overwritten silently; cut off it is the
 
   p = await r.prepare();
   const late = post('calendar', '/api/events', { title: 'While it froze', day: 21 });
+  let cut: Record<string, string> = {};
+  copy._test.step = (s) => {
+    if (s === 'done') cut = Object.fromEntries(['review.json', 'next.json'].map((f) => [f, fs.readFileSync(r.at(f), 'utf8')]));
+  };
   await r.confirm(p.token, false);
+  copy._test.step = null;
   await late;
   await post('calendar', '/api/events', { title: 'After', day: 22 });
   assert.match(await page('calendar'), /My days/);
@@ -279,6 +284,16 @@ test('Freeze: changed meanwhile is never overwritten silently; cut off it is the
   assert.equal(r.s.state, 'frozen');
   assert.equal(fs.existsSync(r.at('run')), false);
   assert.throws(() => r.say('more', null), /over/);
+
+  // Kriya ended between the new app and the note of it: the next start knows, and going back is offered.
+  assert.equal(JSON.parse(cut['review.json']!).state, 'open');
+  const { now, was } = r.s.frozen!;
+  for (const [f, t] of Object.entries(cut)) fs.writeFileSync(r.at(f), t);
+  await lr.init();
+  const again = lr._all.get(r.s.id)!;
+  assert.equal(again.s.state, 'frozen');
+  assert.deepEqual([again.s.frozen!.now, again.s.frozen!.was], [now, was]);
+  assert.equal(fs.existsSync(again.at('next.json')), false);
 });
 
 test('go back: the old design with the data of now; says so when the app changed since', async () => {

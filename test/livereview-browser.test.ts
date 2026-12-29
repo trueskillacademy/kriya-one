@@ -76,7 +76,8 @@ describe('Live review: the window', { skip: needsChromium }, () => {
   };
   const change = (p: Page, t: string) => p.locator('.lr-c', { hasText: t }).first();
   const done = (p: Page, t: string, state = 'done') => p.locator(`.lr-c[data-state="${state}"]`, { hasText: t }).first().waitFor();
-  const fits = async (p: Page) => assert.ok(await p.evaluate(() => [...document.querySelectorAll('.lr, .lr-side, .lr-bar, dialog')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1)), 'nothing sticks out sideways');
+  /** Also right after the window became narrow: the parts move a moment later. */
+  const fits = (p: Page) => p.waitForFunction(() => [...document.querySelectorAll('.lr, .lr-side, .lr-bar, dialog')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1), null, { timeout: 5000 }).catch(() => assert.fail('something sticks out sideways'));
 
   step('from the icon to the copy; changes one after the other, on the same screen', async () => {
     const p = await desk();

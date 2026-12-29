@@ -278,13 +278,23 @@ function webIcon(r: Rec) {
 /** A worker is through with the folder of a finished app: is there another drawing? */
 async function nextIcon(r: Rec) {
   try {
+    if (!newDrawing(r) && drawn(r) !== null) throw new NewAppError(422, 'icon', 'No new icon was drawn.');
     const pic = pictureOf(r);
     await useIcon(r, pic, writePng(pic), { make: true, made: true, drawing: null });
   } catch (e) {
     set(r, { drawing: null, iconNote: `${plainError(e, 'The new icon can’t be used.')} The icon stays as it was.` });
   }
 }
+/** A worker starts in the folder: a drawing that lies there already, which was never the icon, is not its work. */
+function seen(r: Rec) {
+  if (r.made) return;
+  try {
+    const s = drawn(r);
+    if (s !== null && r.svg !== hash(s)) set(r, { svg: hash(s) });
+  } catch {} // not a file that can be read: pictureOf says so
+}
 function drawAnother(r: Rec, say: string) {
+  seen(r);
   const by = r.ai ? ai.asSpawn(ai.check(r.ai, ai.engines())) : {};
   set(r, { drawing: 'starting', iconNote: null });
   try {
@@ -422,6 +432,7 @@ workerHooks.folderAi = (folder) => {
 
 workerHooks.folderNote = (folder) => {
   const r = all().find((x) => x.state === 'ready' && !x.drawing && folder === folderOf(x));
+  if (r) seen(r);
   return r ? `About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}` : null;
 };
 

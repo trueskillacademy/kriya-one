@@ -736,13 +736,14 @@ class Review {
             if (bad) throw no(`The app’s data could not be put into its new form, so nothing was changed: ${line(bad, 200)}`, 'data');
             data = dataFolders(this.s.source, this.home('try')).filter((d) => fs.existsSync(d.from));
           }
-          await this.into(files, this.work, data, backup);
+          await this.into(files, this.work, data, backup, () => ({ at: new Date().toISOString(), was: rev, now: '', data: p.data }));
           await this.endTry();
         });
         const now = await this.h.treeOf(this.s.source.root);
         this.s.frozen = { at: new Date().toISOString(), was: rev, now, data: p.data };
         this.s.state = 'frozen';
         this.save();
+        fs.rmSync(this.at('next.json'), { force: true });
         await this.over();
         this.tell(true);
         prune(this.s.app);
@@ -755,7 +756,8 @@ class Review {
     });
   }
   /** Files (and data) into the real app: it runs with them, or everything is as it was. The app's requests wait (hold). */
-  private async into(files: { file: string; gone: boolean }[], from: string, data: { at: string; from: string }[], backup: string) {
+  private async into(files: { file: string; gone: boolean }[], from: string, data: { at: string; from: string }[], backup: string, then: () => NonNullable<Saved['frozen']>) {
+    const next = this.at('next.json');
     const src = this.s.source;
     const note = src.kind === 'web' ? { item: src.slug, n: itemOf(src.slug)?.current } : null;
     const check = async (): Promise<string | null> => {
@@ -769,8 +771,15 @@ class Review {
       return r.app && !r.app.ok ? (r.app.error ?? 'It did not start.') : null;
     };
     try {
-      await put({ root: src.root, from, files, data, backup: path.join(backup, 'put'), journal: this.at('journal.json'), note, check, back: putBack });
+      await put({ root: src.root, from, files, data, backup: path.join(backup, 'put'), journal: this.at('journal.json'), note, back: putBack,
+        // Said before the journal goes: Kriya ended right after it still knows which version is in the app.
+        check: async () => {
+          const wrong = await check();
+          if (!wrong) fs.writeFileSync(next, JSON.stringify(then()));
+          return wrong;
+        } });
     } catch (e) {
+      fs.rmSync(next, { force: true });
       if (src.kind === 'tool') loadTools();
       if (e instanceof CopyError) throw no(`The real app did not start with this, so it is as it was before. ${line(e.message.split('\n')[0], 200)}`, 'not_started', 422);
       throw e;
@@ -802,10 +811,11 @@ class Review {
             await fs.promises.cp(this.at('backup', 'home'), home, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
             data = dataFolders(this.s.source, home).filter((d) => fs.existsSync(d.from));
           }
-          await this.into(files, old, data, newer);
+          await this.into(files, old, data, newer, () => ({ ...f, back: new Date().toISOString() }));
         });
         f.back = new Date().toISOString();
         this.save();
+        fs.rmSync(this.at('next.json'), { force: true });
         this.tell(true);
         return { done: true, data: f.data, ...(f.data ? { newer: path.join(newer, 'home') } : {}) };
       } finally {
@@ -861,10 +871,21 @@ class Review {
   /** After a start of Kriya: what was cut off is put right. */
   async mended() {
     const j = this.at('journal.json');
+    const next = this.at('next.json');
     if (mend(j, putBack)) {
+      fs.rmSync(next, { force: true });
       this.s.said = this.s.state === 'open' ? 'Freeze was interrupted. The real app is as it was before; you can freeze again.' : 'Going back was interrupted. The app is as it was before that.';
       console.log(`livereview: ${this.s.app}: an interrupted Freeze was put back`);
       this.save();
+    } else if (fs.existsSync(next)) {
+      // The app was changed over completely; only the note of it was cut off.
+      const f = JSON.parse(fs.readFileSync(next, 'utf8')) as NonNullable<Saved['frozen']>;
+      f.now ||= await this.h.treeOf(this.s.source.root);
+      this.s.frozen = f;
+      this.s.state = 'frozen';
+      this.save();
+      fs.rmSync(next, { force: true });
+      await this.over();
     }
     for (const c of this.s.changes) {
       if (c.state === 'working') c.state = 'waiting';

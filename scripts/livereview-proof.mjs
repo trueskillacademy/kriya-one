@@ -80,6 +80,10 @@ async function computer() {
     // As Kriya uses it: its own processes, its own network.
     const t = spawnSync(bin, ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-pid', '--unshare-net', 'true'], { encoding: 'utf8', timeout: 10_000 });
     must('bwrap works for this user, also without a network', t.status === 0, t.status === 0 ? '' : `${(t.stderr || t.error?.message || '').trim().slice(-300)}. This computer does not let a normal user make a sandbox; Live review stays closed here. Nothing was changed.`);
+    // The limits around a copy are set by the user's own systemd, which is found over the session bus.
+    const s = spawnSync('systemd-run', ['--user', '--scope', '--quiet', '--collect', '--', 'true'], { encoding: 'utf8', timeout: 10_000 });
+    const dir = `/run/user/${process.getuid()}`;
+    must('The user session bus is there', s.status === 0, s.status === 0 ? '' : `${(s.stderr || s.error?.message || '').trim().slice(-200)}. XDG_RUNTIME_DIR is ${process.env.XDG_RUNTIME_DIR || 'not set'}, DBUS_SESSION_BUS_ADDRESS is ${process.env.DBUS_SESSION_BUS_ADDRESS || 'not set'}. ${fs.existsSync(`${dir}/bus`) ? `The bus itself is there: run again with XDG_RUNTIME_DIR=${dir} DBUS_SESSION_BUS_ADDRESS=unix:path=${dir}/bus` : `There is no bus at ${dir}/bus: this user is not signed in to this computer (or has no lingering session)`}. Live review stays closed without it. Nothing was tried yet and nothing was changed.`);
     const g = nativeGuardStatus();
     must('Kriya’s guard runs', g.available, g.available ? `${g.backend}, seccomp ${g.seccomp ? 'yes' : 'no'}` : g.reason);
     const c = spawnSync('claude', ['--version'], { encoding: 'utf8', timeout: 20_000 });
@@ -96,7 +100,11 @@ function wall() {
   const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', 'test/livereview-box.test.ts'], { cwd: REPO, env, encoding: 'utf8', timeout: 120_000 });
   const text = `${r.stdout}${r.stderr}`;
   R.attempts = text.split('\n').filter((l) => l.startsWith('the copy\'s attempts')).join('\n');
-  if (r.status !== 0) R.wallLog = text.slice(-6000);
+  if (r.status !== 0) {
+    R.wallLog = text;
+    // Every failed test with its whole error.
+    R.failed = (text.split('failing tests:')[1] ?? '').split(/\n(?=test at )/).slice(1).map((x) => x.trim());
+  }
   step('A copy can’t get out: network, other files, keys, processes', r.status === 0, r.status === 0 ? 'and the same attempts got through without the wall' : 'see wallLog in the .json');
   return r.status === 0;
 }

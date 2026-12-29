@@ -381,6 +381,7 @@ export async function put(p: Put) {
   }
   fs.rmSync(p.journal, { force: true });
   sync(path.dirname(p.journal));
+  step('done');
 }
 /** Puts the version before back when a step was cut off. True: there was something to mend. May itself be cut off and done again. */
 export function mend(journal: string, more?: (note: any) => void): boolean {
