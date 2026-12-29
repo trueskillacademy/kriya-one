@@ -402,3 +402,22 @@ test('3d-studio: bundled occt.js passes by exact SHA-256 only; modified or user 
   assert.equal(userFlagged.ok, false);
   assert.match(userFlagged.errors.join('\n'), /occt\.js line 76: looks like a password/);
 });
+
+test('skill_check asks for a short description (what and when); a long one still works', () => {
+  write('skills/wordy/SKILL.md', skillMd('wordy', `Makes the report. ${'Use when asked. '.repeat(30)}`));
+  const c = skills.checkSkill('wordy');
+  assert.equal(c.ok, true, 'a warning, never an error: the user’s own skills go on working');
+  assert.match(c.warnings.join('\n'), /characters, and every session loads them/);
+  write('skills/split/SKILL.md', skillMd('split', 'Makes the report for the team. Use on Fridays.', `when_to_use: "${'the weekly report; '.repeat(20)}"\n`));
+  assert.match(skills.checkSkill('split').warnings.join('\n'), /when_to_use are \d+ characters/);
+});
+
+test('every skill Kriya ships has a short description: what it does and when', () => {
+  for (const n of fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills'))) {
+    const p = skills.parseSkillMd(fs.readFileSync(path.join(REPO_ROOT, 'templates', 'skills', n, 'SKILL.md'), 'utf8'));
+    assert.ok(!('error' in p), n);
+    const d = (p as any).data;
+    assert.ok(String(d.description).length + String(d.when_to_use ?? '').length <= 200, `${n}: ${String(d.description).length}`);
+    assert.match(d.description, /\bUse (?:when|for|to)\b/, n);
+  }
+});

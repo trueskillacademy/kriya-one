@@ -22,8 +22,7 @@ settings), the verbs `skill_list` / `skill_check` (`server/verbs.ts`).
 ```markdown
 ---
 name: weekly-report            # lowercase letters, digits, hyphens; ≤ 64; the folder's name
-description: "What it does AND when to use it (≤ 1024 characters): all the model sees until it opens the skill."
-when_to_use: "optional: more trigger phrases"
+description: "What it does. Use when … (one or two lines, 300 characters at most: every session loads it; the hard limit is 1024)"
 allowed-tools: "optional, e.g. Bash(${CLAUDE_SKILL_DIR}/scripts/numbers.sh *)"
 metadata:
   kriya-tools: [gmail, file-downloader]   # Kriya tools it needs
@@ -49,7 +48,9 @@ runs, under the usual guard and approval rules.
 - **Codex** (0.154 here) reads skills natively from `$CODEX_HOME/skills` and `<cwd>/.agents/skills`, links included
   (seen in `codex debug prompt-input`): Kriya links the enabled skills into the master's `.agents/skills`. Claude Code
   doesn't read that folder, so nothing shows twice.
-- **Every engine** (Antigravity too) gets the list in the master's CLAUDE.md / AGENTS.md, section "Memory and skills":
+- **Codex and Antigravity** get the list in the master's AGENTS.md / GEMINI.md, section "Memory and skills" (Claude Code
+  lists the plugin's skills itself, so CLAUDE.md doesn't repeat them; a skill made while a session runs is told in its
+  next `[setup changed · …]` note):
   one line per enabled skill (`- <name>: <description>`; the file is `skills/<name>/SKILL.md`) and "read its SKILL.md and follow
   it". The section also says how to write one, or, with learning off, "use skills; don't write new ones unless the
   user asks".

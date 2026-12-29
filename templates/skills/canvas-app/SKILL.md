@@ -1,10 +1,9 @@
 ---
 name: canvas-app
-description: "Build an app or tool: analyse the description, run app_wizard (browser / Firestore / Postgres), build and check it."
-when_to_use: "build me an app; make a tracker / calorie counter / calculator / shared expense list / inventory / CRM / dashboard / tool; build an app with a backend and show it on the canvas; a web front end that saves data; the canvas is blank; the app on the canvas doesn't work; show my dev server on the canvas"
+description: "Builds an app or tool with app_wizard and checks it. Use for a tracker, calculator, CRM, dashboard or any app that saves data, and when an app on the canvas is blank or doesn't work."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-26T00:00:00.000Z"
+  kriya-updated: "2026-12-29T00:00:00.000Z"
 ---
 # Building an app or tool
 
