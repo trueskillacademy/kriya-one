@@ -176,9 +176,12 @@ async function pool(jobs, n) {
   return out;
 }
 
+/** The value after --name. Given twice, the last one counts: a wrapper's own can be changed by adding another. */
+export const option = (argv, name, or) => (argv.includes(`--${name}`) ? argv[argv.lastIndexOf(`--${name}`) + 1] : or);
+
 async function main() {
   const argv = process.argv.slice(2);
-  const opt = (n, d) => (argv.includes(`--${n}`) ? argv[argv.indexOf(`--${n}`) + 1] : d);
+  const opt = (n, d) => option(argv, n, d);
   const stubbed = argv.includes('--stub');
   const mode = opt('mode', 'all');
   const work = path.resolve(opt('work', 't2-0512-gate'));

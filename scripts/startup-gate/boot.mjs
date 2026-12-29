@@ -44,6 +44,8 @@ export async function boot(repo, root, { model, firstPort = 19800, fixture = tru
   const hash = crypto.scryptSync(crypto.randomBytes(24).toString('hex'), salt, 32, { N, r: 8, p: 1 }).toString('base64url');
   fs.writeFileSync(path.join(root, 'agent/.one/one.json'), JSON.stringify({ setupDone: true, name: 't2-0512-gate', password: { scrypt: { salt, N, hash } }, engine: { id: 'claude', model, effort: 'medium' } }), { mode: 0o600 });
   if (fixture) seed(path.join(root, 'agent'));
+  // The list the user's stock skill reads.
+  if (fixture) fs.writeFileSync(path.join(root, 'shared/stock.csv'), 'paper,in_stock,minimum\nOyster White 300 g,120,200\nRecycled Grey 120 g,800,300\nKraft 250 g,90,150\nBright White 90 g,2500,1000\nCream Laid 100 g,400,400\n');
   // Nothing inherited: no KRIYA_*, UPA_* or CLAUDE* variable of the session that runs this.
   const env = {
     PATH: `${path.dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, LANG: 'C.UTF-8', TZ: 'UTC',
