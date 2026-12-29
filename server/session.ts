@@ -58,6 +58,9 @@ export interface SessionSpec {
   // Companion's own session (companion.ts): every shell command is checked first (deleting needs the user's click), and
   // a turn stopped while it starts sends nothing any more. Absent for every other session: nothing changes there.
   companion?: boolean;
+  // MEMCAP1: Claude Code's own skills off for this session (the master). Only together with Workflow denied: without them
+  // its tool definition carries its whole guide (24k characters instead of 6k, seen in 2.1.358).
+  noBundledSkills?: boolean;
   // The OS view (universe.ts): a turn is followed from the moment it is sent, not after a fixed wait.
   quick?: boolean;
   // The worker of an app of the Kriya SDK (sdkworker.ts), with noTools: which tools the app has (a digest: another list
@@ -472,6 +475,7 @@ export class Session {
         additionalDirectories: spec.addDirs,
       },
       ...(spec.autoMemory === false ? { autoMemoryEnabled: false } : {}),
+      ...(spec.noBundledSkills ? { disableBundledSkills: true } : {}),
       statusLine: { type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['statusline']), padding: 0 },
       hooks: {
         Stop: [{ hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['stop']), timeout: 5 }] }],

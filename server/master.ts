@@ -88,6 +88,13 @@ export function masterModel(): string {
 
 export const masterEffort = () => (masterHarness === 'claude' ? claudeModel().effort : masterHarness === 'agy' ? agyRunEffort(config.masterHarnessModel, config.masterEffort) : config.masterEffort);
 
+/**
+ * MEMCAP1: Claude Code's built-in tools the master has its own of, off by bare name, which takes them out of its context
+ * (RESEARCH in docs/PROMPT.md): the canvas (Artifact), workers (Workflow, ListAgents), automations and watches
+ * (ScheduleWakeup), Point & say reviews (ReportFindings). Workers keep them.
+ */
+const MASTER_OFF = ['Artifact', 'Workflow', 'ReportFindings', 'ListAgents', 'ScheduleWakeup'];
+
 export function masterSpec(): SessionSpec {
   return {
     label: 'assistant',
@@ -104,6 +111,7 @@ export function masterSpec(): SessionSpec {
     ...(masterHarness === 'codex' || masterHarness === 'agy' ? { appendSystemPrompt: agentsMd() } : {}),
     // Kriya One: the "stay free" reminder (delegateguard.ts) goes in through a PostToolUse hook (Claude Code, local).
     ...(config.mode === 'one' && (masterHarness === 'claude' || masterHarness === 'local') ? { nudgeHook: true } : {}),
+    ...(masterHarness === 'claude' || masterHarness === 'local' ? { deny: MASTER_OFF, noBundledSkills: true } : {}),
   };
 }
 
