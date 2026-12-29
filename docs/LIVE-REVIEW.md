@@ -52,5 +52,6 @@ A tool's own MCP server that is already running in a session keeps the old code 
 ## Proof
 
 `test/livereview*.test.ts` use a stand-in for the AI, and no wall, because not every computer can have one.
-`test/livereview-box.test.ts` tries the real wall where the guard runs. `node scripts/livereview-proof.mjs` does that and one real
-run with Claude, on throwaways it removes.
+`test/livereview-box.test.ts` tries the real wall where the guard runs. `test/livereview-limits.test.ts` lets the real
+Claude Code, with a script in the model's place, really try to get out of the copy. `node scripts/livereview-proof.mjs` (Linux and
+macOS) does both and one real run with Claude, on throwaways it removes; `--no-claude` leaves that run out.
