@@ -94,6 +94,8 @@ export const masterEffort = () => (masterHarness === 'claude' ? claudeModel().ef
  * (ScheduleWakeup), Point & say reviews (ReportFindings). Workers keep them.
  */
 const MASTER_OFF = ['Artifact', 'Workflow', 'ReportFindings', 'ListAgents', 'ScheduleWakeup'];
+/** Claude Code lists the plugin's skills itself; Codex and Antigravity have only the list in their instructions. */
+const listsSkills = (h: MasterHarness) => h === 'claude' || h === 'local';
 
 export function masterSpec(): SessionSpec {
   return {
@@ -117,7 +119,7 @@ export function masterSpec(): SessionSpec {
 
 /** CLAUDE.md for Codex and Antigravity: `@file` lines (memory index, the owner's instructions) replaced by the files themselves. */
 export function agentsMd(): string {
-  return claudeMd().replace(/^@(\S+)$/gm, (line, rel: string) => {
+  return claudeMd(true).replace(/^@(\S+)$/gm, (line, rel: string) => {
     try {
       return fs.readFileSync(path.join(paths.master, rel), 'utf8').trim();
     } catch {
@@ -333,8 +335,8 @@ function vscodeLine() {
 `;
 }
 
-/** The instructions as named parts (the size gate measures them; the order is the file's). */
-function claudeMd() {
+/** The instructions as named parts (the size gate measures them; the order is the file's). `skillList`: with the skills' list. */
+function claudeMd(skillList = !listsSkills(masterHarness)) {
   const setup = setupNow();
   return `# Unified Personal Assistant (upa)
 
@@ -412,7 +414,7 @@ ${config.mode === 'one' ? codeToolsSection() : ''}
 \`clear_conversation\` (compacts, then empties the chat; only when the user asks) run right after your turn ends, so
 finish your reply first.${modelSwitchLine()}${autoCompactLevel() ? ` The server also compacts by itself at ${autoCompactLevel()}% context.` : ''} Details: reference/housekeeping.md.
 
-${skillsSection(MEMORY_TEXT)}
+${skillsSection(MEMORY_TEXT, skillList)}
 ## Voice and hands-free use
 
 The user often talks instead of typing, sometimes hands-free with a presentation clicker, listening rather than
@@ -611,7 +613,7 @@ function writeTold(setup: Setup | null, parts: Record<string, string>) {
 
 /** The session starts (or restarts) now and reads the instructions as they are: nothing to tell it. */
 export function setupToldNow() {
-  writeTold(setupNow(), setupParts(claudeMd()));
+  writeTold(setupNow(), setupParts(claudeMd(true))); // with the list: a skill made later is told
 }
 
 /**
@@ -621,7 +623,7 @@ export function setupToldNow() {
  */
 export function pendingSetupNote(now = new Date()): { note: string; commit: () => void } {
   const setup = setupNow();
-  const parts = setupParts(claudeMd());
+  const parts = setupParts(claudeMd(true));
   const told = readTold();
   const commit = () => writeTold(setup, parts);
   if (!told) return { note: '', commit };

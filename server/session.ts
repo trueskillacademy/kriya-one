@@ -359,6 +359,11 @@ const APP_ENV = { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', CLAUDE_CODE_DISABLE_EN
 /** NAT-SHELL1: the environment a Claude Code session adds for its toolset (the slim env when not full). */
 export const claudeToolsetEnv = (spec: SessionSpec): Record<string, string> => (spec.app ? { ...CLAUDE_SLIM_ENV, ...APP_ENV } : slim(spec.toolset) ? { ...CLAUDE_SLIM_ENV } : {});
 
+/** Characters Claude Code's skill list may take: enough for every description, whatever the model's context (by itself 1% of it). */
+const SKILL_LIST_CHARS = '40000';
+/** What a session's kind adds to Claude Code's environment (its toolset; the master's skill list). */
+export const claudeEnvOf = (spec: SessionSpec): Record<string, string> => ({ ...claudeToolsetEnv(spec), ...(spec.noBundledSkills ? { SLASH_COMMAND_TOOL_CHAR_BUDGET: SKILL_LIST_CHARS } : {}) });
+
 /** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
 export function claudeAllow(spec: SessionSpec): string[] {
   if (slim(spec.toolset)) return [...claudeToolNames(spec.toolset!), ...claudeEssentialAllow()];
@@ -575,7 +580,7 @@ export class Session {
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
-      ...claudeToolsetEnv(spec),
+      ...claudeEnvOf(spec),
       ...extra,
     };
     const host = getSessionHost();

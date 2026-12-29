@@ -17,7 +17,7 @@ const { store } = await import('../server/store.ts');
 store.load();
 const { paths } = await import('../server/config.ts');
 const { loadTools } = await import('../server/tools.ts');
-const { Session } = await import('../server/session.ts');
+const { Session, claudeEnvOf } = await import('../server/session.ts');
 const phones = await import('../server/onephones.ts');
 const master = await import('../server/master.ts');
 loadTools();
@@ -64,3 +64,26 @@ test('a phone, computer control and Gmail that are not set up start no tool serv
   pair([]);
 });
 
+test('the skills are listed once: by Claude Code for itself, in the instructions for the engines without a skill list', () => {
+  master.writeMasterFiles();
+  const claude = fs.readFileSync(path.join(paths.master, 'CLAUDE.md'), 'utf8');
+  assert.doesNotMatch(claude, /^- audio-summary: /m);
+  assert.match(claude, /kriya:<name>/);
+  assert.match(claude, /Before starting a task/);
+  assert.match(master.agentsMd(), /^- audio-summary: /m);
+});
+
+test('Claude Code’s skill list has room for every description', () => {
+  assert.equal(claudeEnvOf(master.masterSpec()).SLASH_COMMAND_TOOL_CHAR_BUDGET, '40000');
+});
+
+test('a skill made while the session runs is told with the full list', () => {
+  master.setupToldNow();
+  const d = path.join(paths.skills, 'new-one');
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'SKILL.md'), '---\nname: new-one\ndescription: Does the new thing. Use when the user asks for it.\n---\n\nx\n');
+  const note = master.setupNote();
+  assert.match(note, /your skills changed/);
+  assert.match(note, /^- new-one: Does the new thing/m);
+  assert.equal(master.setupNote(), '');
+});

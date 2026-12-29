@@ -9,7 +9,7 @@ import { freePort, tmpDir } from './harness.ts';
 // Kriya One → Settings → Work → Skills (server/oneskills.ts): the real server (KRIYA_MODE=one) on a fresh home with a
 // workflow from an older install. On start it is migrated (skills/<name>/SKILL.md, the original in .migrated/) next to
 // the bundled skills; GET /api/one/skills lists them; enable/disable, delete and autolearn need the page's panel
-// token; turning a skill off takes it out of the plugin folder and out of CLAUDE.md's list. Then in process: the
+// token; turning a skill off takes it out of the plugin folder (Claude Code's list). Then in process: the
 // settings skills.autolearn and skills.enabled through the shared registry (server/onesettingsreg.ts).
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -79,7 +79,7 @@ after(async () => {
 const claudeMd = () => fs.readFileSync(path.join(HOME, 'master', 'CLAUDE.md'), 'utf8');
 const linked = () => fs.readdirSync(path.join(HOME, 'skills-plugin', 'skills')).sort();
 
-test('on start: the workflow is a skill now, next to the bundled ones; CLAUDE.md lists them', async () => {
+test('on start: the workflow is a skill now, next to the bundled ones, in the plugin folder Claude Code lists from', async () => {
   const md = fs.readFileSync(path.join(HOME, 'skills', 'weekly-report', 'SKILL.md'), 'utf8');
   console.log('skills/weekly-report/SKILL.md:\n' + md);
   assert.match(md, /^---\nname: weekly-report\ndescription: "Trigger: Fridays, or \\"send the weekly report\\"\. Weekly report: Collect the week's numbers and write the report\."\n/);
@@ -88,7 +88,7 @@ test('on start: the workflow is a skill now, next to the bundled ones; CLAUDE.md
   assert.ok(!fs.existsSync(path.join(HOME, 'master', 'workflows', 'weekly-report.md')));
   assert.match(out, /skills: workflow weekly-report\.md → skills\/weekly-report\/SKILL\.md/);
   assert.deepEqual(linked(), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'office-files', 'put-it-online', 'weekly-report', 'write-a-skill']);
-  assert.match(claudeMd(), /^- weekly-report: Trigger: Fridays.*$/m);
+  assert.doesNotMatch(claudeMd(), /^- weekly-report: /m, 'listed once: by Claude Code, not in CLAUDE.md too (MEMCAP1)');
   assert.match(claudeMd(), /^## Memory and skills$/m);
   assert.doesNotMatch(claudeMd(), /## Memory and workflows/);
 });
@@ -124,7 +124,7 @@ test('changes need the panel token', async () => {
   assert.equal((await ok('GET', '/api/one/skills')).autolearn, true);
 });
 
-test('off and on again: out of the plugin folder and the CLAUDE.md list, then back', async () => {
+test('off and on again: out of the plugin folder, then back', async () => {
   const r = await ok('POST', '/api/one/skills/weekly-report/disable', {});
   assert.equal(r.skills.find((s: any) => s.name === 'weekly-report').enabled, false);
   assert.deepEqual(linked(), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'office-files', 'put-it-online', 'write-a-skill']);
@@ -133,7 +133,6 @@ test('off and on again: out of the plugin folder and the CLAUDE.md list, then ba
   assert.equal(fs.statSync(path.join(HOME, '.one', 'skills.json')).mode & 0o777, 0o600, "the server's own file");
   await ok('POST', '/api/one/skills/weekly-report/enable', {});
   assert.deepEqual(linked(), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'office-files', 'put-it-online', 'weekly-report', 'write-a-skill']);
-  assert.match(claudeMd(), /^- weekly-report: /m);
   assert.equal((await call('POST', '/api/one/skills/nope/disable', {})).status, 404);
   assert.equal((await call('POST', '/api/one/skills/..%2Fmaster/disable', {})).status, 404);
 });
