@@ -9,7 +9,7 @@
 //     asClassic: hands-free measures the room as Classic's does: every time the microphone opens, and nobody talks meanwhile
 //     (without it, Companion's: once, and what is said meanwhile is kept, web/handsfree.js keepHeard),
 //     keepFailed: a sentence that could not be written down or sent stays on this device (web/voicefailed.js: Resend) }
-import { askVoice, handsFree, handsFreeState, hushListening, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, TAB, voice } from '../voice.js';
+import { askVoice, handsFree, handsFreeState, hushListening, listensFor, micError, micTrack, onHandsFree, onListenChunk, onTake, onVoice, recalibrateHandsFree, releaseMic, setHandsFree, startListening, stopListening, TAB, voice } from '../voice.js';
 import { keepDrop } from '../voicekeep.js';
 import { createEar, silenceWatch } from './companionlib.js';
 
@@ -25,6 +25,12 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   let began = 0; // when the sentence being heard began
   let ending = null; // it was ended; the last bit of it is still being recorded (TAIL_MS)
   let sending = false; // the microphone goes off, and what was said until then still goes out (ways.mute)
+  /**
+   * Something else of this page has the microphone: a text box that is being dictated into (web/universe/newapp/speak.js). Its
+   * recording is not dropped and its microphone not shut from here.
+   */
+  const borrowed = () => (voice.state !== 'idle' && !!voice.target && voice.target.kind !== kind) || (handsFree() && !listensFor(startTake));
+  const letMicGo = () => borrowed() || releaseMic();
   const mic = {
     async open({ calibrate }) {
       await setHandsFree(true, startTake, asClassic ? { calibrate: true, shortWords: true } : { calibrate, keepHeard: true });
@@ -34,6 +40,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
     shut() {
       clearTimeout(ending);
       ending = null;
+      if (borrowed()) return;
       if (voice.state === 'rec' || (voice.state === 'busy' && !sending)) void stopListening(false);
       releaseMic();
     },
@@ -106,7 +113,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
     paint();
   });
   onTake((what, info) => {
-    if (what !== 'failed') return;
+    if (what !== 'failed' || (info?.target && info.target.kind !== kind)) return;
     if (keepFailed) return note('That was not sent. Your recording is kept: press Resend.');
     if (info?.id) void keepDrop(info.id);
     note('I couldn’t write that down. Say it again.');
@@ -119,7 +126,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
     for (const [k, until] of heardOthers) if (until < Date.now()) heardOthers.delete(k);
     const on = heardOthers.size > 0;
     // Kriya began while a sentence was being recorded: it would be in it, so that sentence is dropped.
-    if (on && voice.state === 'rec') void stopListening(false), note('Kriya spoke in another window just then. Say it again.');
+    if (on && voice.state === 'rec' && !borrowed()) void stopListening(false), note('Kriya spoke in another window just then. Say it again.');
     hushListening(on);
   }
   others.onmessage = (e) => {
@@ -171,7 +178,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
     L.take = false;
     L.mic = 'off';
     // After what called this: the recorder is stopped there first, so that its last part is in the sentence.
-    queueMicrotask(() => L.take || way === 'hands' || releaseMic());
+    queueMicrotask(() => L.take || way === 'hands' || letMicGo());
     paint();
   }
   /** Why the microphone did not start, in createEar's words. */
@@ -207,12 +214,12 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       void startListening({ label, kind, deliver: sentence, nothing, untilEnd: true }).then(async () => {
         if (voice.state !== 'rec') {
           // Let go while the microphone was still opening: it opened after that, for nobody. It goes off now.
-          if (!L.take && way !== 'hands') releaseMic();
+          if (!L.take && way !== 'hands') letMicGo();
           if (!L.failed) return;
           L.failed = false;
           L.mic = await whyNot();
           paint();
-        } else if (!L.take) ending || (void stopListening(false), releaseMic());
+        } else if (!L.take) ending || (void stopListening(false), letMicGo());
         else (L.mic = 'listening'), paint(), watchTrack();
       });
       paint();
@@ -231,7 +238,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       ending = setTimeout(() => {
         ending = null;
         void stopListening(true); // reads the last part first, then the microphone goes off
-        queueMicrotask(() => L.take || way === 'hands' || releaseMic());
+        queueMicrotask(() => L.take || way === 'hands' || letMicGo());
       }, TAIL_MS);
       paint();
       return true;
@@ -252,7 +259,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       ending = null;
       void stopListening(true);
       if (L.take) letGo();
-      else if (way !== 'hands') queueMicrotask(releaseMic);
+      else if (way !== 'hands') queueMicrotask(letMicGo);
       return true;
     },
     /** Throws away what is being recorded, in every way of talking. False: nothing was. */
@@ -275,7 +282,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
    * before it may be nothing but the room, and it would never end; the room is only heard between takes. False: not now.
    */
   function recalibrate() {
-    if (way !== 'hands' || ear.state !== 'open' || !handsFree()) return false;
+    if (way !== 'hands' || ear.state !== 'open' || !handsFree() || borrowed()) return false;
     if (voice.state === 'rec') void stopListening(false);
     silence.reset();
     if (L.mic === 'silent') L.mic = 'calibrating';

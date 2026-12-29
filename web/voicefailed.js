@@ -51,7 +51,7 @@ export function initVoiceFailed(o) {
   onKept(() => void refresh());
   // A failed take from this page: its target is remembered, so a resend delivers where it was said to.
   onTake((what, info) => {
-    if (what !== 'failed' || !info?.id) return;
+    if (what !== 'failed' || !info?.id || info.target?.kind === 'box') return;
     if (info.target) targets.set(info.id, info.target);
     void refresh().then(probe);
   });
@@ -61,7 +61,7 @@ export function initVoiceFailed(o) {
 
 async function refresh() {
   try {
-    items = (await keptTakes()).filter((r) => r.status === 'failed' || sending.has(r.id));
+    items = (await keptTakes()).filter((r) => r.kind !== 'box' && (r.status === 'failed' || sending.has(r.id))); // 'box': said into a text box of Kriya's (universe/newapp/speak.js), never for the chat
   } catch {
     items = []; // no IndexedDB here (a private window): nothing kept, nothing to show
   }

@@ -2,19 +2,16 @@
 // phone the copy above, the list and the box below). The server does the work (server/livereview.ts, /api/os/live/…);
 // the copy itself stands in ../live/stage.html. What came from the app or the worker is only ever text here.
 import { panelFetch } from '/ui/panelauth.js';
-import '/ui/shared/kriya-start.js';
+import { talkNow } from '../kriya/talknow.js';
+import { css } from '../live/index.js';
+import { aiLine } from '../newapp/ai.js';
 import { watch } from './live.js';
-import { button, ic, make, styles } from './ui.js';
+import { button, ic, make } from './ui.js';
 
 const STATES = { waiting: 'Waiting', working: 'Working on it', asking: 'Needs an answer', done: 'Done', failed: 'Not done', undone: 'Taken back' };
 const SIGNS = { waiting: 'clock', working: 'loader', asking: 'help', done: 'check', failed: 'x', undone: 'rotate-ccw' };
 const HELD = 'This copy can’t send, publish, pay or use your accounts. The real app still can.';
 
-function css() {
-  styles();
-  if (document.querySelector('link[data-live-review]')) return;
-  document.head.append(make('link', { rel: 'stylesheet', href: new URL('../live/livereview.css', import.meta.url).href, attrs: { 'data-live-review': '' } }));
-}
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 /** A page of the copy under a token of its own, on this address and in an opaque origin. */
 async function under(url) {
@@ -36,6 +33,7 @@ export async function mount(el, desk, opts = {}) {
   let live = null;
   let pin = null;
   let over = false;
+  let say0 = null; // the dictation ends with the window
   let say = null; // { box, text, note … } once the review is on screen
   const call = (what, body = {}) => desk.api(`/api/os/live/r/${V.id}/${what}`, { method: 'POST', body });
   const says = (e) => e?.error ?? e?.message ?? 'Kriya didn’t answer. Try again.';
@@ -53,21 +51,29 @@ export async function mount(el, desk, opts = {}) {
   // ---------------------------------------------------------------- the start
 
   function begin(o) {
-    const start = make('kriya-start', { attrs: { 'app-name': 'Live review', 'start-label': 'Open the copy', wait: true, 'no-auto': true } });
-    const box = make('div', { className: 'lr-start' },
+    const which = make('div');
+    const err = make('p', { className: 'lr-err', attrs: { role: 'alert' } });
+    const go = button('Open the copy', async () => {
+      err.textContent = '';
+      if (ai.none()) return void (err.textContent = 'No AI is ready for this. Set one up in Kriya’s settings, under AI engines.');
+      go.disabled = true;
+      go.textContent = 'The copy is made…';
+      try {
+        const v = await desk.api('/api/os/live/start', { method: 'POST', body: { app: key, ...ai.choice() } });
+        if (!over) await open(v);
+      } catch (e) {
+        err.textContent = says(e);
+        go.disabled = false;
+        go.textContent = 'Open the copy';
+      }
+    }, { cls: 'btn go' });
+    const box = make('div', { className: 'lr-start na' },
       make('h2', { textContent: `Live review of ${o.name}` }),
       make('p', { textContent: 'A copy of the app opens with a copy of its data. Say what should be different and watch it change. The real app keeps working and stays as it is until you press Freeze.' }),
-      start);
+      which, err, make('div', { className: 'lr-row' }, go));
     root.replaceChildren(box);
-    start.source = {
-      engines: () => desk.api('/api/os/live/engines'),
-      save: async () => {},
-      start: async (choice) => {
-        const v = await desk.api('/api/os/live/start', { method: 'POST', body: { app: key, engine: choice.engine, model: choice.model, effort: choice.effort } }).catch((e) => Promise.reject(new Error(says(e))));
-        if (!over) await open(v);
-      },
-    };
-    start.focus?.();
+    const ai = aiLine(desk, which, null, '/api/os/live/engines');
+    go.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- the copy
@@ -202,6 +208,10 @@ export async function mount(el, desk, opts = {}) {
     const pinEl = make('p', { className: 'lr-pin', hidden: true }, pinText, button('', () => setPin(null), { cls: 'ib', icon: 'x', attrs: { 'aria-label': 'Take the spot away' } }));
     const voice = make('input', { type: 'checkbox', checked: true });
     async function send(text = box.value) {
+      if (text === box.value && mic?.on) {
+        if (!(await mic.finish())) return; // the line under the box says what was not written down
+        text = box.value;
+      }
       if (!text.trim()) return box.focus();
       err.textContent = '';
       const p = pin;
@@ -216,7 +226,14 @@ export async function mount(el, desk, opts = {}) {
     box.oninput = () => Date.now() - woke > 60_000 && ((woke = Date.now()), void act('wake'));
     box.onkeydown = (e) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.preventDefault(), void send());
     const go = button('Send', () => void send(), { cls: 'btn go sm' });
-    const mic = desk.liveReview.plugs.dictation?.(box, { send }) ?? null;
+    // Long dictation, as in Add New App: it goes on until Stop, and the words come into the box.
+    const speak = make('button', { type: 'button', className: 'na-btn na-speak' });
+    const heard = make('div', { className: 'na-said', id: `lr-said-${V.id}` });
+    box.setAttribute('aria-describedby', heard.id);
+    let mic = null;
+    void import('../newapp/speak.js').then((m) => (over ? null : (mic = m.speakInto(box, { button: speak, line: heard, name: 'Live review' }))), () => (speak.hidden = true));
+    box.addEventListener('spoken', () => box.oninput());
+    say0 = () => mic?.close();
     say = { box, err: (t) => (err.textContent = t), pin: pinEl, pinText, voice, send };
     root.onkeydown = (e) => {
       if (e.key === 'Escape' && U.spot.getAttribute('aria-pressed') === 'true') e.stopPropagation(), stop(), U.spot.focus();
@@ -224,7 +241,7 @@ export async function mount(el, desk, opts = {}) {
     root.replaceChildren(
       make('section', { className: 'lr-main', attrs: { 'aria-label': 'The copy' } }, make('div', { className: 'lr-bar' }, U.badge, U.held, make('span', { className: 'sp' }), U.spot, U.cmp, U.freeze, U.more), U.view),
       make('section', { className: 'lr-side', attrs: { 'aria-label': 'What you asked for' } }, U.fold, U.said, U.list,
-        make('div', { className: 'lr-say' }, U.state, err, pinEl, box, make('div', { className: 'lr-row' }, make('label', { className: 'lr-voice' }, voice, make('span', { textContent: 'What I say goes here' })), make('span', { className: 'sp' }), mic, go))),
+        make('div', { className: 'lr-say na' }, U.state, err, pinEl, box, heard, make('div', { className: 'lr-row' }, make('label', { className: 'lr-voice' }, voice, make('span', { textContent: 'What I say goes here' })), make('span', { className: 'sp' }), speak, go))),
       U.live);
   }
   let folded = true;
@@ -340,9 +357,9 @@ export async function mount(el, desk, opts = {}) {
     dialog('Discard this copy?', [text('The copy and its changes are deleted. The real app is not touched.')], [['Discard', async () => (await call('discard'), done()), 'danger'], ['Keep it']]);
   }
   function other() {
-    const start = make('kriya-start', { attrs: { 'app-name': 'Live review', 'start-label': 'Use this one', wait: true, 'no-auto': true, bare: true } });
-    const close = desk.dialog(make('div', { className: 'lr-ask' }, start), { title: 'Choose another AI' });
-    start.source = { engines: async () => ({ ...(await desk.api('/api/os/live/engines')), last: { ...V.choice, auto: false } }), save: async () => {}, start: async (c) => (take(await call('engine', c).catch((e) => Promise.reject(new Error(says(e))))), close()) };
+    const which = make('div');
+    const ai = aiLine(desk, which, null, `/api/os/live/engines?review=${V.id}`);
+    dialog('Choose another AI', [make('div', { className: 'na' }, which)], [['Use this one', async () => take(await call('engine', ai.choice())), 'go'], ['Cancel']]);
   }
   async function freeze() {
     say.err('');
@@ -384,7 +401,7 @@ export async function mount(el, desk, opts = {}) {
   // ---------------------------------------------------------------- what is said to Kriya while this window is in front
 
   const toHere = (said) => {
-    if (over || !V || V.state !== 'open' || desk.front()?.id !== id || !say?.voice.checked) return false;
+    if (over || !V || V.state !== 'open' || desk.front()?.id !== id || talkNow()?.L.full || !say?.voice.checked) return false;
     void say.send(said);
     return true;
   };
@@ -415,6 +432,7 @@ export async function mount(el, desk, opts = {}) {
     close() {
       if (V && !over) void call('rest').catch(() => {}); // kept, to continue later
       over = true;
+      say0?.();
       if (desk.sayTo === toHere) desk.sayTo = null;
       stage?.close();
       live?.stop();

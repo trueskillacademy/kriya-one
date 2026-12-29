@@ -4,12 +4,22 @@
 //   desk.liveReview.open(appId)       opens the review window of an app: its start, or where it was left
 //   desk.liveReview.items(appId)      → menu entries for the app's icon (until the title bar's Review button offers them)
 //   desk.liveReview.usePicker(p)      another way to point at a spot: p.pick(stage) → { x, y, el } | null; el as web/bridge.js `probe` gives it
-//   desk.liveReview.useDictation(f)   f(textarea, { send }) → an element beside the text box (a microphone), or null
 //   desk.sayTo                        set by the window in front: what is said to Kriya goes there (kriya/talk.js)
 // appId: an app's id on the desktop ("tool:<slug>", "newapp:…", or { item } for a web app on the canvas).
 
+import { styles } from '../panels/ui.js';
+
+/** The styles of the window and of its questions. */
+export function css() {
+  styles();
+  for (const f of ['../newapp/newapp.css', './livereview.css']) {
+    const href = new URL(f, import.meta.url).href;
+    if (![...document.styleSheets].some((s) => s.href === href) && !document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  }
+}
+
 export function liveReview(desk, { add, drop }) {
-  const plugs = { picker: null, dictation: null };
+  const plugs = { picker: null };
   /** The server's name of an app: tool-<slug> or canvas-<item>; anything else is one of Kriya's own. */
   const keyOf = (id) => {
     if (id?.item) return `canvas-${id.item}`;
@@ -46,6 +56,7 @@ export function liveReview(desk, { add, drop }) {
   }
   /** It says what is lost before anything is. */
   function ask(id, { changed, first, data }) {
+    css();
     const el = document.createElement('div');
     el.className = 'lr-ask';
     const p = document.createElement('p');
@@ -69,5 +80,5 @@ export function liveReview(desk, { add, drop }) {
       ...(o.back ? [{ label: 'Go back to the old version', icon: 'rotate-ccw', run: () => ask(id, { first: true, data: o.back.data }) }] : []),
     ];
   }
-  return { offer, open, items, back: (id) => ask(id, { first: true }), keyOf, plugs, usePicker: (p) => void (plugs.picker = p), useDictation: (f) => void (plugs.dictation = f), closed: (key) => drop(windowId(key)) };
+  return { offer, open, items, back: (id) => ask(id, { first: true }), keyOf, plugs, usePicker: (p) => void (plugs.picker = p), closed: (key) => drop(windowId(key)) };
 }

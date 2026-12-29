@@ -17,6 +17,7 @@ import { copyCode, copyData, CopyError, dataFolders, guarded, History, mend, MIG
 import { pick, whyNot, type Picked } from './sdk.ts';
 import { endProgram, failure, quoted } from './sdkworker.ts';
 import type { SessionSpec, TurnResult } from './session.ts';
+import * as newAppAi from './osnewappai.ts';
 import { atomicWrite, store } from './store.ts';
 import { withoutThinking } from './thinktext.ts';
 import { alone, commitAll, ensureRepo, startCheck } from './toolguard.ts';
@@ -126,15 +127,16 @@ export const _setDeps = (d: Partial<Deps>) => void Object.assign(deps, d);
 /** Claude Code's program does only what its tool list says. The others bring a shell that can't be held to one folder yet. */
 const FITS = ['claude', 'local'];
 const whyNotHere = (e: EngineRecord) => (FITS.includes(e.id) ? whyNot(e) : `${e.label} can’t be limited to a review copy yet. Choose Claude or a local model.`);
-export async function engineList() {
-  const last = [...all.values()].sort((a, b) => b.s.createdAt.localeCompare(a.s.createdAt))[0]?.s.choice;
-  return {
-    engines: (await deps.engines(3000)).map((e) => {
-      const why = whyNotHere(e);
-      return { id: e.id as string, label: e.label, ready: !why, ...(why ? { why } : {}), models: e.models.map(({ id, label }) => ({ id, label })), efforts: [...e.efforts] };
-    }),
-    last: last ? { engine: last.engine, model: last.model, effort: last.effort, auto: false } : null,
-  };
+export async function engineList(review?: string | null) {
+  const last = (review ? all.get(review) : [...all.values()].sort((a, b) => b.s.createdAt.localeCompare(a.s.createdAt))[0])?.s.choice;
+  const engines = (await deps.engines(3000)).map((e) => {
+    const why = whyNotHere(e);
+    return { id: e.id as string, label: e.label, ready: !why, ...(why ? { why } : {}), models: why ? [] : e.models.map(({ id, label }) => ({ id, label })), efforts: why ? [] : [...e.efforts] };
+  });
+  // Chosen first: what the last review ran on, else what a new app would be built with (osnewappai.ts), if it can be used here.
+  const had = last && engines.find((e) => e.id === last.engine && e.ready && (!e.models.length || e.models.some((m) => m.id === last.model)));
+  const first = newAppAi.view(engines);
+  return { ...first, ...(had ? { choice: { engine: last.engine, model: last.model, effort: last.effort }, note: '' } : {}) };
 }
 
 interface Target {
@@ -997,7 +999,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   const get = req.method === 'GET';
   const b = req.method === 'POST' ? await readJson(req, 64 * 1024) : {};
   const ok = (v: unknown) => (json(res, 200, v), true);
-  if (get && p === 'engines') return ok(await engineList());
+  if (get && p === 'engines') return ok(await engineList(url.searchParams.get('review')));
   if (get && p === 'offer') return ok(await offer(url.searchParams.get('app') ?? ''));
   if (get && p === 'list') return ok({ reviews: [...all.values()].filter((r) => r.s.state === 'open').map((r) => ({ id: r.s.id, app: r.s.app, name: r.s.name, createdAt: r.s.createdAt, waiting: r.waiting })) });
   if (!get && p === 'start') return ok((await start(String(b?.app ?? ''), b)).view());

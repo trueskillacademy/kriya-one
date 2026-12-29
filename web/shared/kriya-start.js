@@ -9,7 +9,8 @@
 //     start(choice): Promise<void>,     // connected when it resolves; an Error's message is shown
 //   }
 // Attributes: app-name, seconds (3), start-label ("Start"), soon-line ("Starting in": what happens by itself; the number
-// follows), no-auto (nothing here ever starts by itself: no tick for it), wait (no countdown: the source may set it while engines() runs). Events: kriya-started { choice }, kriya-cancelled (the countdown
+// follows), wait (no countdown: the source may set it while engines() runs), choose (only the choice, inside a form that has a
+// button of its own: no countdown, no Start, no "by itself"; the form reads `choice`). Events: kriya-started { choice }, kriya-cancelled (the countdown
 // was ended), kriya-changed { choice } (something else was picked). Methods: open({ wait }) shows it again (wait: without a
 // countdown), hold() ends the countdown, pick(engine) chooses an engine. Property: choice.
 // last.auto: true counts down; false waits; missing: chosen already, never started from here, so it waits.
@@ -104,7 +105,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .picks { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 10px; }
 .wide, .list { grid-column: 1 / -1; }
 .pick { display: grid; gap: 4px; font-size: 13px; }
-.pick button { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--strong); border-radius: 6px; background: var(--surface); font-size: 14px; text-align: left; }
+.pick button { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: var(--kriya-pick, 36px); padding: 0 8px; border: 1px solid var(--strong); border-radius: 6px; background: var(--surface); font-size: 14px; text-align: left; }
 .pick button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick button::after { content: ''; flex: none; width: 7px; height: 7px; margin: -3px 3px 0; border: solid currentColor; border-width: 0 2px 2px 0; rotate: 45deg; }
 .pick button[aria-expanded="true"]::after { margin-top: 3px; rotate: 225deg; }
@@ -184,7 +185,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const want = why ? this.choice : null; // a start that failed: the choice stays
     this.#step = 'loading';
     this.#early = false;
-    if (!wait) for (const n of ['pointerdown', 'keydown']) window.addEventListener(n, this.#stopper, true);
+    if (!wait && !this.hasAttribute('choose')) for (const n of ['pointerdown', 'keydown']) window.addEventListener(n, this.#stopper, true);
     this.#why = '';
     this.#open = null;
     this.hidden = false;
@@ -209,7 +210,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     this.#at = beginWith(want ? { engines: this.#data.engines, last: { ...want, auto: undefined } } : this.#data);
     if (want && this.#at.mode !== 'none') Object.assign(this.#at, { mode: 'hold', auto: want.auto, why });
     this.#endCount();
-    if ((wait || this.#early || this.hasAttribute('wait')) && this.#at.mode === 'soon') this.#at.mode = 'hold';
+    if ((wait || this.#early || this.hasAttribute('wait') || this.hasAttribute('choose')) && this.#at.mode === 'soon') this.#at.mode = 'hold';
     this.#step = 'ready';
     if (this.#at.mode === 'soon') this.#startCount();
     this.#paint();
@@ -414,6 +415,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     if (this.#step === 'failed') return again;
     if (this.#step !== 'ready') return [];
     if (this.#at.mode === 'none') return again;
+    if (this.hasAttribute('choose')) return [];
     const start = this.getAttribute('start-label') || 'Start';
     return this.#at.mode === 'soon' ? [['start', this.hasAttribute('start-label') ? start : 'Start now', 'go'], ['wait', 'Change', '']] : [['start', start, 'go']];
   }
@@ -432,10 +434,12 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const ready = this.#step === 'ready';
     const app = this.getAttribute('app-name') || '';
     const pickable = ready && mode !== 'none';
-    u.root.querySelector('.box').setAttribute('aria-label', app ? `Start ${app}` : 'Start');
-    const line = this.#step === 'loading' ? 'Looking for the AI models…' : this.#step === 'starting' ? 'Starting…' : this.#step === 'failed' ? `${app || 'It'} can’t start` : !ready ? ''
-      : mode === 'none' ? 'No AI model is ready.' : mode === 'soon' ? `${this.getAttribute('soon-line') || 'Starting in'} ${this.#left}` : mode === 'gone' ? 'Choose another one to go on.' : mode === 'first' && app ? `Choose the AI for ${app}.` : 'Ready when you are.';
+    const only = this.hasAttribute('choose');
+    u.root.querySelector('.box').setAttribute('aria-label', only ? 'Which AI' : app ? `Start ${app}` : 'Start');
+    const line = this.#step === 'loading' ? 'Looking for the AI models…' : this.#step === 'starting' ? 'Starting…' : this.#step === 'failed' ? (only ? 'The AI models can’t be shown' : `${app || 'It'} can’t start`) : !ready ? ''
+      : mode === 'none' ? 'No AI model is ready.' : only ? '' : mode === 'soon' ? `${this.getAttribute('soon-line') || 'Starting in'} ${this.#left}` : mode === 'gone' ? 'Choose another one to go on.' : mode === 'first' && app ? `Choose the AI for ${app}.` : 'Ready when you are.';
     put(u.line, line);
+    u.line.hidden = !line;
     const why = this.#step === 'failed' ? this.#why : ready ? this.#at.why : '';
     put(u.why, why);
     u.why.hidden = !why;
@@ -447,7 +451,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     const off = ready && mode === 'none' ? this.#items('engine').map((x) => `${x.label}: ${x.why}`) : [];
     u.none.replaceChildren(...(ready && mode === 'none' ? [...off, 'Set one up in Kriya’s settings, under AI engines.'] : []).map((t) => make('li', { text: t })));
     u.none.hidden = !u.none.childElementCount;
-    u.autoRow.hidden = !pickable || this.hasAttribute('no-auto');
+    u.autoRow.hidden = !pickable || only;
     u.auto.checked = this.#at.auto;
     this.#drawList();
     const acts = this.#actions();
@@ -462,7 +466,7 @@ export class KriyaStart extends (globalThis.HTMLElement ?? class {}) {
     }
     // A screen reader: one line per change, the countdown once.
     const chosen = [this.#label('engine'), this.#label('model'), this.#at.effort && `effort ${cap(this.#at.effort)}`].filter(Boolean).join(', ');
-    const said = [why, mode === 'soon' && ready ? `${this.getAttribute('soon-line') || 'Starting by itself in'} ${this.#left} seconds. ${chosen}. Any key stops it.` : line].filter(Boolean).join(' ');
+    const said = only && ready && mode !== 'none' ? why : [why, mode === 'soon' && ready ? `${this.getAttribute('soon-line') || 'Starting by itself in'} ${this.#left} seconds. ${chosen}. Any key stops it.` : line].filter(Boolean).join(' ');
     const k = mode === 'soon' && ready ? 'soon' : said;
     if (k !== this.#said) (this.#said = k), put(u.say, said);
   }

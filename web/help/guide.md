@@ -908,6 +908,9 @@ on the right. Your work and your conversation are the same in both.
   files; you can also paste or drop them. While Kriya thinks or works, **Stop** is in the message box. The line "3 steps"
   shows what Kriya did; press it to open it. The percentage beside Compact shows how full the conversation is: **Compact**
   keeps a summary, **Clear** starts afresh.
+- **The chat in full screen:** press the button with the four corners at the top of Kriya's window. The chat fills the whole
+  Kriya window; press the button again, or Esc, and it is back at its earlier size and place. What you typed, a running
+  reply and listening go on. When you or Kriya open an app, the chat becomes small again so that you see it.
 - **Your voice:** the gear holds the voice settings: Hands-free, Hold, or Tap to start and tap to send, and whether replies are
   read aloud. Green: Kriya is listening. Red: it is recording what you say. Grey with a crossed-out microphone: muted.
   When you choose Hands-free in the gear, that row opens: a bar shows how far Kriya is with measuring the room's noise (1–2
@@ -947,6 +950,16 @@ on the right. Your work and your conversation are the same in both.
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
+- **Say what the app should do:** press **Speak** beside "What should it do?" and talk as long as you like; pauses are fine. Your
+  words appear in the box, after what is there already. It goes on until you press **Stop**. You can correct the text before
+  you press **Build it**. If a part could not be written down, press **Try again**: what you said is not lost. Hands-free
+  waits meanwhile and comes back afterwards.
+- **Which AI builds it:** the line **AI** in the form shows it. **Change** opens the choice of AI, model and effort. What is not
+  ready is grey, with the reason. The app keeps your choice for another try and for later changes, and the next new app
+  starts with it.
+- **Its icon:** pick a shape and a colour, or press **Let Kriya make one**. Until it is drawn you see a grey one with a star. If
+  the drawing can't be used, the app gets a ready-made icon and Kriya says so. To change it later, right-click the icon (hold
+  it on a phone) → **Change icon**. The app is not built again. An app that is online shows the new icon after you publish again.
 - **Settings** is the same page as in Classic. Its last section, **OS view**, has Kriya's window, the way to talk and the wallpaper.
 
 ### Open Kriya from other devices

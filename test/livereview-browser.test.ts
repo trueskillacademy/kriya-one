@@ -72,7 +72,11 @@ describe('Live review: the window', { skip: needsChromium }, () => {
     const p = await desk();
     await viaMenu(p, 'Live review');
     await p.getByRole('heading', { name: 'Live review of Calendar' }).waitFor();
+    await p.getByText('Claude · Opus 5.6').waitFor();
     await shot(p, '1-start');
+    await p.getByText('Change', { exact: true }).click();
+    await shot(p, '1b-start-ai');
+    assert.equal(await p.getByRole('button', { name: 'Speak instead of typing' }).count(), 0);
     await p.getByRole('button', { name: 'Open the copy' }).click();
     await copy(p).getByText('Dentist').first().waitFor();
     assert.equal(await p.locator('.lr-badge').textContent(), 'Review copy');

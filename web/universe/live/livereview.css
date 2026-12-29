@@ -60,7 +60,7 @@
 :is(.lr.slim, [data-phone] .lr) .lr-side { width: auto; max-height: 62%; padding-right: 0; border-top: 1px solid var(--ts-border); border-left: 0; }
 .osp:is(.lr.slim, [data-phone] .lr) .lr-fold { display: block; min-height: 44px; padding: 0 14px; overflow: hidden; font-size: 14px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 :is(.lr.slim, [data-phone] .lr):not(.open) .lr-list { display: none; }
-[data-phone] .lr .btn.sm, [data-phone] .lr-voice, [data-phone] .lr-ask .btn { min-height: 44px; }
+[data-phone] .lr .btn.sm, [data-phone] .lr .na-speak, [data-phone] .lr-voice, [data-phone] .lr-ask .btn { min-height: 44px; }
 [data-phone] .lr-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
 [data-phone] .lr-bar .btn.sm { padding: 0 10px; }
 [data-phone] .lr-say textarea, [data-phone] .lr-row input[type="text"] { font-size: 16px; }

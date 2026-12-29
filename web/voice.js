@@ -835,6 +835,18 @@ function closePre(pre) {
   }
 }
 export const handsFree = () => listen.on;
+/** Is the open listener the one that was turned on with this `start` (setHandsFree)? One listener at a time: another's is not shut. */
+export const listensFor = (start) => listen.on && listen.start === start;
+/**
+ * What was begun while the sentence before is still being written down (shortWords, listen.next), as a recording of its own, and
+ * forgotten here: for a listener that is about to be turned off and must lose nothing. null: nothing was.
+ */
+export function pendingAudio() {
+  if (!listen.next) return null;
+  const wav = encodeWav(prerollChunks(listen.next.at), listen.next.rate);
+  dropNext();
+  return wav;
+}
 
 /** Re-calibrate room background noise for 1–2 s, then resume listening. */
 export function recalibrateHandsFree() {

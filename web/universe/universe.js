@@ -52,6 +52,7 @@ let leaving = false;
 let desktop = null; // desktop.js and phone.js, made once the `desk` object is there
 let phone = null;
 let kWin = null; // Kriya's window
+let settled = false; // the apps that were open are back: what opens from now on is news
 
 // Who has the desk: one window at a time (server/universebridge.ts). This page takes it from another one only when the person
 // opened it or pressed "Use it here": not when the browser loads the tab again by itself (the entry in its history has our
@@ -677,6 +678,7 @@ function leaveFront(id) {
 function show(id, { focus = true } = {}) {
   const app = apps.get(id);
   if (!app || app.status === 'coming') return;
+  if (settled) kWin?.makeRoom?.(); // over a full-screen chat nobody would see it
   const w = win(id);
   const first = !w.on || (!desk.phone && w.min);
   if (!w.on && !desk.phone) {
@@ -747,6 +749,7 @@ const canvasNews = canvasFront({
 desk.canvasNews = (e) => leaving || canvasNews.heard(e);
 /** Everything off the screen, and back to the same places. Nothing is closed. */
 function showDesktop(on = front !== null) {
+  if (settled) kWin?.makeRoom?.();
   if (on) {
     if (!front) return;
     away = recent.filter(visible);
@@ -779,6 +782,7 @@ function go(id, lead) {
     const to = follows({ front, kAt }, id);
     kAt = id;
     if (to) return show(id, { focus: false });
+    if (front === id) kWin?.makeRoom?.(); // Kriya works in what is in front, behind the full-screen chat
   }
   if (!w.on) {
     w.on = w.min = true;
@@ -821,7 +825,7 @@ let waiting = 0; // workers that wait for the person
 function buildDock() {
   const usable = [...apps.values()].filter((a) => a.status !== 'coming');
   const list = [...usable.filter(inDock), null, ...usable.filter((a) => !inDock(a) && wins.get(a.id)?.on), { id: 'desk' }];
-  const key = JSON.stringify(list.map((a) => a?.id));
+  const key = JSON.stringify(list.map((a) => a && [a.id, a.icon]));
   if (key === dockKey) return;
   dockKey = key;
   const had = document.activeElement?.closest?.('#dock button')?.dataset.id;
@@ -907,6 +911,15 @@ function setTools({ tools: now }) {
   tellRoom();
   D.news();
 }
+/** An app got another icon: in the dock and at the top of its window too. */
+function newIcons() {
+  drawDock();
+  for (const w of wins.values()) {
+    const had = w.el.querySelector('.win-menu .app-ic');
+    const pic = appIcon(w.app.icon);
+    if (had && had.getAttribute('src') !== pic.getAttribute('src')) had.replaceWith(pic);
+  }
+}
 const newTools = () => desk.api('/api/os/desk/state').then(setTools).catch(() => {});
 /** Where a window's body stands once it is there: its own rectangle is another one while the window flies in. */
 function restAt(w) {
@@ -945,6 +958,7 @@ async function setUpDesktop() {
   talkFor(desk).on(() => (recording() && hands.done(), canvasNews.waits && canvasNews.look()));
   if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();
   for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
+  desk.on('apps', newIcons);
   desk.on('phone', () => swap(front, front)); // a wide screen shows them all, a narrow one the one in front
   desk.on('room', () => tellRoom(performance.now() - resizedAt < 500 && !$('kriya').classList.contains('drag'))); // with the page's size hers moves too, a moment later
   addEventListener('pointerup', () => setTimeout(() => tellRoom(false))); // her window was let go: it told its place before
@@ -975,6 +989,7 @@ async function load() {
     if (path) void w.ready.then(() => w.call?.(crypto.randomUUID(), 'open', { path, name: path.split(/[\\/]/).at(-1) })).then(() => tellView(true)).catch((e) => desk.toast(e.message));
   }
   tellRoom();
+  settled = true;
   remember({ again: null });
 }
 

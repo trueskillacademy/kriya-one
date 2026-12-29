@@ -220,7 +220,7 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     await p.getByRole('button', { name: /Kriya desktop app/ }).click();
     await fits(p);
     await shot(p, 'form-phone');
-    for (const s of ['.na-btn', '.na-pick button']) for (const x of await p.locator(s).all()) assert.ok((await x.boundingBox())!.height >= 44, `${s} is large enough for a finger`);
+    for (const s of ['.na-btn:visible', '.na-pick button']) for (const x of await p.locator(s).all()) assert.ok((await x.boundingBox())!.height >= 44, `${s} is large enough for a finger`);
     await tell(p, 'Pocket list', 'A short list.');
     await state(p, 'Pocket list', 'building');
     f.job.good();

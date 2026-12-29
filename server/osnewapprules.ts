@@ -21,8 +21,8 @@ export type Kind = (typeof KINDS)[number];
 export const GLYPHS = ['box', 'check', 'leaf', 'star', 'pin', 'bell'];
 export const COLOURS = ['sea', 'leaf', 'sun', 'rose', 'plum', 'slate'];
 export const NAME_MAX = 40;
-/** What the wizard's own description takes (publishverbs.ts app_wizard). */
-export const WANT_MAX = 400;
+/** What it should do can be spoken for minutes (web/universe/newapp/speak.js): about twenty minutes of speech fit. */
+export const WANT_MAX = 20_000;
 
 /** Characters that are not seen, or turn the reading direction: a name must be what it looks like. */
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/gu;
@@ -38,8 +38,23 @@ export function cleanName(v: unknown): string {
 export function cleanWant(v: unknown): string {
   const s = typeof v === 'string' ? v.normalize('NFC').replace(/\r\n?/g, '\n').replace(/[^\n\P{Cc}]/gu, '').trim() : '';
   if (s.length < 3) throw bad('Say in a few words what the app should do.', 'want');
-  if (s.length > WANT_MAX) throw bad(`That is too long: ${WANT_MAX} characters at most. You can tell Kriya the rest later.`, 'want');
+  if (s.length > WANT_MAX) throw bad(`That is too long: ${s.length.toLocaleString('en')} characters, and ${WANT_MAX.toLocaleString('en')} is the most. Make it a little shorter. You can tell Kriya the rest later.`, 'want');
   return s;
+}
+
+/** What a new icon should show, in the person's words. Empty: Kriya decides. */
+export function iconSay(v: unknown): string {
+  const s = typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').replace(HIDDEN, '').trim() : '';
+  if (s.length > 300) throw bad('That is too long: 300 characters at most.', 'say');
+  return s;
+}
+
+/** A web app's page with Kriya's picture as its icon, in place of any other. A page without a <head> stays as it is. */
+export function withWebIcon(html: string): string {
+  const ours = '<link rel="icon" type="image/png" href="app-icon.png"><link rel="apple-touch-icon" href="app-icon.png">';
+  if (html.includes(ours) || !/<head(\s[^>]*)?>/i.test(html)) return html;
+  const icon = /[ \t]*<link\b[^>]*\brel\s*=\s*["']?(?:shortcut\s+)?(?:icon|apple-touch-icon(?:-precomposed)?|mask-icon)["'\s/>][^>]*>?[ \t]*\n?/gi;
+  return html.replace(icon, '').replace(/<head(\s[^>]*)?>/i, (h) => `${h}\n${ours}`);
 }
 
 /** Lower-case letters, digits and dashes, from any name; one with none of them (another script, an emoji) gets a short code. */

@@ -13,6 +13,7 @@ import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, set
 import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
+import { talkIs, talkNow } from './talknow.js';
 import { DISCARD, isBusy, readsAloud, voiceView } from './rules.js';
 
 const KEY = 'kriya-os-talk';
@@ -21,9 +22,8 @@ const shell = window.kriyaUniverse ?? null; // the desktop app around the page; 
 /** Is the keyboard in something that takes text? Then Space is a space. */
 export const typing = (a = document.activeElement) => !!a && (a.matches('textarea, select, iframe, [role="textbox"]') || a.isContentEditable || (a.matches('input') && !['button', 'checkbox', 'radio', 'range', 'submit'].includes(a.type)));
 
-let one = null;
 export function talkFor(desk) {
-  return (one ??= createTalk(desk));
+  return talkNow() ?? talkIs(createTalk(desk));
 }
 
 function createTalk(desk) {
@@ -203,7 +203,7 @@ function createTalk(desk) {
 
   // ---- reading a reply aloud
   let early = '';
-  const canRead = () => L.aloud && !L.other && document.visibilityState !== 'hidden';
+  const canRead = () => L.aloud && !L.other && !lent && document.visibilityState !== 'hidden';
   feed.on((what, x) => {
     if (what === 'early' && canRead() && S?.job?.state === 'running' && readsAloud({ role: 'assistant', text: x.say, meta: x.meta }, S)) (early = x.say), void speak(x.say);
     if (what === 'new' && x.role === 'user') L.draft = L.live;
@@ -338,7 +338,7 @@ function createTalk(desk) {
   // While it records, its talk button (and F8) sends what was said, as in Classic. Enter in the message box is Send, and Esc is
   // the listener above: a menu that is open has it first.
   initClicker({
-    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), cancel: () => cancel() || void stop(),
+    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
     repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), changes: () => {}, dictating: () => false,
     keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });
@@ -365,27 +365,53 @@ function createTalk(desk) {
   }
   painters.add(() => outside && !L.take && !L.gotIt && setTimeout(() => outside && !L.take && !L.gotIt && outsideDone(), 0));
   // An installed app has the microphone (web/app/appmic.js): this doesn't listen, or both would take the same words.
-  onAppMic((name) => {
-    L.app = name;
-    if (name) ways.cancel();
-    ear.set('app', !!name);
+  // So does a text box of Kriya's own that is being dictated into (lend, below): it is stopped when anything else needs the
+  // microphone, before that is told that the microphone is free.
+  let appName = null;
+  let lent = null; // { name, stop(why) }
+  function appHasMic() {
+    L.app = lent?.name ?? appName;
+    if (L.app) ways.cancel();
+    ear.set('app', !!L.app);
     paint();
+  }
+  onAppMic((name) => {
+    appName = name;
+    if (name) lent?.stop('app');
+    appHasMic();
   });
+  /** Why nobody may listen here now: 'meeting', 'dictation', 'locked', 'other', 'hidden', the name of an app, or null. */
+  const micTaken = () => (L.hold ? (L.hold === 'meeting' ? 'meeting' : 'dictation') : L.away ? 'locked' : L.other ? 'other' : L.closing ? 'hidden' : appName);
+  /** The microphone is lent to o until giveBack(o): hands-free is off, and comes back then if it was on. Resolves when it is free. */
+  async function lend(o) {
+    // What was said to Kriya and is just being written down still goes to Kriya.
+    for (const end = Date.now() + 15_000; voice.state === 'busy' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 40));
+    lent = o;
+    stopSpeaking();
+    appHasMic();
+    while (ear.state === 'opening') await new Promise((r) => setTimeout(r, 30));
+  }
+  function giveBack(o) {
+    if (lent !== o) return;
+    lent = null;
+    appHasMic();
+  }
   shell?.onEvent((m) => {
     if (m.type === 'talk') m.hidden ? talkOutside() : toggle();
     if (m.type === 'hold') {
       L.hold = m.who ?? null;
       ear.set('hold', !!m.who);
-      if (m.who) ways.cancel(), void shell.call('mic-closed'); // the meeting or the dictation waits for this
+      if (m.who) lent?.stop(m.who === 'meeting' ? 'meeting' : 'dictation'), ways.cancel(), void shell.call('mic-closed'); // the meeting or the dictation waits for this
       paint();
     }
-    if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), paint();
+    if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), m.why && lent?.stop('locked'), paint();
     if (m.type === 'shown') {
       if (outside) (outside = false), L.muted && ear.set('muted', true), ways.set(L.way);
       // Not seen: Classic listens now, or nobody. Never both.
       if (!m.on) ways.cancel();
       ear.set('closing', !m.on);
       L.closing = !m.on;
+      if (!m.on) lent?.stop('hidden');
       paint();
     }
   });
@@ -409,13 +435,13 @@ function createTalk(desk) {
   })();
 
   return {
-    L, feed, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
+    L, feed, lend, giveBack, micTaken, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
     get S() {
       return S;
     },
     busy: () => isBusy(S, L, master()),
     /** Kriya works on something that was said here: the screen stays awake for the answer. */
-    answering: () => one !== null && (!!L.sending || (S?.phase === 'working' && !!S.job?.here && S.job.via === 'voice')),
+    answering: () => talkNow() !== null && (!!L.sending || (S?.phase === 'working' && !!S.job?.here && S.job.via === 'voice')),
     staged: (o) => void boxes.push(o),
     setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
     view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, master()?.status === 'working' && !['working', 'asking'].includes(S?.phase)),
@@ -423,12 +449,13 @@ function createTalk(desk) {
     close() {
       ways.cancel();
       ear.set('closing', true);
+      lent?.stop('hidden');
       stopSpeaking();
       feed.close();
       off?.();
       offPhone?.();
       painters.clear();
-      one = null;
+      talkIs(null);
     },
   };
 }

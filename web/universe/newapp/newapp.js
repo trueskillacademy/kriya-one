@@ -3,19 +3,21 @@
 // state; this page only shows it.
 //   openNewApp(desk)      from the desktop's menu
 //   watchNewApps(desk)    once, when the desk starts: the icons of the apps made here, and those still being built
+//   changeIcon(desk, id)  another icon for a finished app
 //   openIcon(desk, id)    a click on one of those icons (its kind is 'newapp')
 
-import { appIcon, appIconPng, COLOURS, GLYPHS, PICTURES } from './glyphs.js';
+import { aiLine } from './ai.js';
+import { appIconPng, PICTURES } from './glyphs.js';
+import { iconOf, iconPicker, srcOf, wireIcon } from './icon.js';
 
 const KINDS = {
   desk: { name: 'Kriya desktop app', line: 'Lives here on your desktop. Only you use it.', ex: 'A packing list that checks itself', ask: 'A list for each order: what goes in the box, and a tick when it is packed.', pick: ['check', 'leaf'] },
   web: { name: 'Publishable web app', line: 'Gets its own web address. Anyone with the link can use it.', ex: 'A sign-up page for a workshop', ask: 'People pick a date, leave their name, and get a short answer.', pick: ['pin', 'rose'] },
   native: { name: 'Native OS app', line: 'Installs on your computer, like any other program.', ex: 'A timer that also works offline', ask: 'A large timer for glue and paint. It rings when a part is dry.', pick: ['bell', 'plum'] },
 };
-const GLYPH_NAMES = { box: 'Box', check: 'Tick', leaf: 'Leaf', star: 'Star', pin: 'Pin', bell: 'Bell' };
-const COLOUR_NAMES = { sea: 'Blue', leaf: 'Green', sun: 'Yellow', rose: 'Pink', plum: 'Purple', slate: 'Grey' };
 const MOVING = ['waiting', 'building', 'checking'];
 const API = '/api/os/newapp/';
+const NO_AI = 'No AI is ready to build it. Set one up in Settings, under AI engines.';
 const HOST = 'the computer Kriya runs on';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -27,7 +29,7 @@ const says = (e) => String(e?.error || e?.message || 'That did not work. Try aga
 const states = new WeakMap();
 function stateOf(desk) {
   let s = states.get(desk);
-  if (!s) states.set(desk, (s = { data: null, seen: new Map(), timer: 0, close: null, live: null }));
+  if (!s) states.set(desk, (s = { data: null, seen: new Map(), timer: 0, close: null, live: null, leave: null, last: null, drafts: {}, pics: new Map(), names: new Map() }));
   return s;
 }
 const get = (desk) => desk.api(`${API}list`);
@@ -44,16 +46,27 @@ function css() {
 function show(desk, title, html) {
   const s = stateOf(desk);
   css();
+  leave(s);
   s.close?.();
   s.live = null;
   const el = document.createElement('div');
   el.className = `na${desk.phone ? ' na-phone' : ''}`;
   el.innerHTML = html;
   s.close = desk.dialog(el, { title });
+  // Closed in any way: ×, Esc, a click beside it, the next step.
+  el.closest('dialog')?.addEventListener('close', () => s.el === el && leave(s));
+  s.el = el;
   return el;
+}
+/** What the dialog that goes away must still do: the microphone goes off. */
+function leave(s) {
+  const f = s.leave;
+  s.leave = null;
+  f?.();
 }
 function shut(desk) {
   const s = stateOf(desk);
+  leave(s);
   s.close?.();
   s.close = s.live = null;
 }
@@ -80,10 +93,13 @@ function draw(desk) {
   for (const a of s.data.apps) {
     there.add(a.id);
     const was = s.seen.get(a.id);
-    const icon = { id: iconId(a.id), name: a.name, icon: `new:${a.glyph}:${a.colour}`, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
+    const pic = iconOf(desk, s, a, () => draw(desk));
+    const icon = { id: iconId(a.id), name: a.name, icon: pic, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : a.icon.drawing ? 'Gets a new icon' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
     if (!was) desk.addIcon(icon);
-    else if (was.state !== a.state || was.fill !== a.fill || was.step !== a.step) desk.updateIcon(icon.id, icon);
+    else if (was.state !== a.state || was.fill !== a.fill || was.step !== a.step || !was.icon.drawing !== !a.icon.drawing || s.names.get(a.id) !== pic) desk.updateIcon(icon.id, icon);
+    s.names.set(a.id, pic);
     if (was && was.state !== a.state) turned(desk, a);
+    else if (was?.icon.drawing && !a.icon.drawing) desk.toast(a.icon.note ? `${a.name}: ${a.icon.note}` : `${a.name} has its new icon.${a.kind === 'web' ? ' Online it changes when you publish again.' : ''}`);
     s.seen.set(a.id, a);
   }
   for (const id of [...s.seen.keys()]) if (!there.has(id)) s.seen.delete(id), desk.removeIcon(iconId(id));
@@ -92,8 +108,9 @@ function draw(desk) {
 /** It is ready, or it did not work. Nobody is pulled out of the app they are in: it opens by itself only on the free desktop. */
 function turned(desk, a) {
   if (a.state === 'ready') {
-    if (!desk.front() && !dialogOpen(desk)) void open(desk, a);
-    else desk.toast(`${a.name} is ready.`, { action: { label: 'Open', run: () => open(desk, a) } });
+    const note = a.icon.note ? ` ${a.icon.note}` : '';
+    if (!desk.front() && !dialogOpen(desk)) void open(desk, a), note && desk.toast(`${a.name}:${note}`);
+    else desk.toast(`${a.name} is ready.${note}`, { action: { label: 'Open', run: () => open(desk, a) } });
   } else if (a.state === 'failed') desk.toast(`${a.name} is not ready.`, { action: { label: 'See why', run: () => openIcon(desk, iconId(a.id)) } });
   else if (a.state === 'question' || a.state === 'asking') desk.toast(`${a.name}: Kriya has a question.`, { action: { label: 'Answer', run: () => openIcon(desk, iconId(a.id)) } });
 }
@@ -108,7 +125,7 @@ async function refresh(desk) {
   } catch (e) {
     if (!s.data) throw e;
   }
-  const busy = s.data.apps.some((a) => MOVING.includes(a.state) || a.state === 'asking') || base(s).state === 'loading';
+  const busy = s.data.apps.some((a) => MOVING.includes(a.state) || a.state === 'asking' || a.icon.drawing) || base(s).state === 'loading';
   clearTimeout(s.timer);
   if (busy) s.timer = setTimeout(() => void refresh(desk).catch(() => {}), 1000);
 }
@@ -163,39 +180,86 @@ const loadHtml = (p) => (p.state === 'have' ? '<span class="ok">Downloaded</span
 
 // ---------------------------------------------------------------- what it should do, name, icon
 
-function form(desk, kind, had = {}) {
+function form(desk, kind) {
   const s = stateOf(desk);
+  const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
   const K = KINDS[kind];
-  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1] };
+  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><label for="na-want">What should it do?</label><textarea id="na-want" rows="3" maxlength="400" placeholder="${esc(K.ask)}">${esc(had.want)}</textarea><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}"><span class="lb">Icon</span><div class="na-pick" role="group" aria-label="Icon">${Object.keys(GLYPHS).map((g) => `<button type="button" data-glyph="${g}" aria-label="${GLYPH_NAMES[g]}"><img alt=""></button>`).join('')}</div><div class="na-pick" role="group" aria-label="Colour">${Object.entries(COLOURS).map(([c, [a, b]]) => `<button type="button" class="col" data-colour="${c}" aria-label="${COLOUR_NAMES[c]}"><i style="background:linear-gradient(145deg,${a},${b})"></i></button>`).join('')}</div></div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
-  const look = () => {
-    el.querySelectorAll('[data-glyph]').forEach((b) => (b.setAttribute('aria-pressed', b.dataset.glyph === pick.glyph), (b.firstChild.src = appIcon(b.dataset.glyph, pick.colour))));
-    el.querySelectorAll('[data-colour]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.colour === pick.colour));
-    el.querySelector('.na-look img').src = appIcon(pick.glyph, pick.colour);
-    el.querySelector('.na-look span').textContent = name.value.trim() || 'New app';
+  want.value = had.want ?? '';
+  want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
+  // Long is fine; too long is said, and nothing is ever cut off.
+  const max = s.data.wantMax;
+  const long = el.querySelector('.na-long');
+  const count = () => {
+    const n = want.value.trim().length;
+    long.hidden = n < max * 0.9;
+    long.toggleAttribute('data-bad', n > max);
+    const t = long.hidden ? '' : n > max ? `This is too long: ${n.toLocaleString('en')} of ${max.toLocaleString('en')} characters. Make it shorter before you build. Nothing was cut off.` : `${n.toLocaleString('en')} of ${max.toLocaleString('en')} characters`;
+    if (long.textContent !== t) long.textContent = t;
   };
-  look();
+  count();
+  const [button, line] = ['.na-speak', '.na-said'].map((q) => el.querySelector(q));
+  let mic = null;
+  button.hidden = true;
+  const listens = import('./speak.js').then((m) => {
+    if (!el.isConnected) return;
+    mic = m.speakInto(want, { button, line });
+    button.hidden = false;
+  });
+  listens.catch(() => {}); // it can’t be loaded: typing works
+  const draft = () => (s.drafts[kind] = { ...pick, want: want.value, name: name.value });
+  let sent = false;
+  void s.last?.then(() => {
+    const w = s.drafts[kind]?.want ?? ''; // the form was opened again before they were there
+    if (el.isConnected && w.length > want.value.length && w.startsWith(want.value)) (want.value = w), want.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  s.leave = () => {
+    const over = mic?.close();
+    if (sent) return;
+    draft();
+    s.last = over?.then(() => void (s.drafts[kind] && draft())); // the last words come a moment later
+  };
+  // Esc while it listens stops that, and does not close the form.
+  el.addEventListener('keydown', (e) => e.key === 'Escape' && !e.defaultPrevented && mic?.on && (e.preventDefault(), e.stopPropagation(), void mic.stop()));
+  el.addEventListener('spoken', () => (count(), want.removeAttribute('aria-invalid'), (el.querySelector('.na-err').textContent = '')));
+  const look = () => void (el.querySelector('.na-look span').textContent = name.value.trim() || 'New app');
+  wireIcon(el, pick, look);
+  const ai = aiLine(desk, el.querySelector('[data-ai]'));
   el.oninput = (e) => {
     look();
+    count();
     e.target.removeAttribute('aria-invalid');
     el.querySelector('.na-err').textContent = '';
   };
-  el.querySelectorAll('.na-pick button').forEach((b) => (b.onclick = () => (Object.assign(pick, b.dataset), look())));
   el.querySelector('[data-back]').onclick = () => openNewApp(desk);
   if (loading) (s.live = () => (el.querySelector('.na-ld').innerHTML = loadHtml(base(s))))();
-  el.querySelector('form').onsubmit = (e) => {
+  let warned = false;
+  el.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
     const go = el.querySelector('[type=submit]');
+    if (go.disabled) return;
+    if (mic) {
+      go.disabled = true;
+      const all = await mic.finish();
+      go.disabled = false;
+      if (!el.isConnected) return;
+      if (!all && !warned) return (warned = true), void (el.querySelector('.na-err').textContent = 'Some of what you said is not in the box. Try again above, or press Build it once more to go on without it.');
+    }
     for (const [f, text] of [[want, 'Say in a few words what it should do.'], [name, 'Give it a name.']]) {
       const empty = !f.value.trim();
       f.setAttribute('aria-invalid', empty);
       if (empty) return f.focus(), void (el.querySelector('.na-err').textContent = text);
     }
+    if (want.value.trim().length > max) return want.setAttribute('aria-invalid', true), want.focus(), count();
+    if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png } });
+      await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png }, ai: ai.choice() });
+      sent = true;
+      delete s.drafts[kind];
       shut(desk);
       await refresh(desk);
       if (desk.front()) desk.showDesktop(true);
@@ -219,7 +283,7 @@ export async function openIcon(desk, id) {
   if (a.state === 'asking') return void desk.openApp('whiteboard', { tab: a.open.tab });
   if (a.state === 'question') return question(desk, a);
   if (a.state === 'failed' || a.state === 'stopped') return failed(desk, a);
-  const el = one(desk, a, a.name, '<p data-step></p><div class="na-ld"><span class="bar"><i></i></span></div><div></div>', `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span>${a.workerId ? '<button type="button" class="na-btn go" data-work>See the work</button>' : ''}`);
+  const el = one(desk, a, a.name, `<p data-step></p>${a.ai ? `<p class="na-by">Built by ${esc(a.ai.words)}</p>` : '<p hidden></p>'}<div class="na-ld"><span class="bar"><i></i></span></div>`, `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span>${a.workerId ? '<button type="button" class="na-btn go" data-work>See the work</button>' : ''}`);
   const w = el.querySelector('[data-work]');
   if (w) w.onclick = () => (shut(desk), desk.openApp('workforce', { tab: a.workerId }));
   (s.live = () => {
@@ -230,16 +294,20 @@ export async function openIcon(desk, id) {
   })();
 }
 /** The picture, a text and buttons; `data-do` is a call of the server about this app. */
-function one(desk, a, title, html, buttons) {
-  const el = show(desk, title, `<div class="na-one"><img src="${appIcon(a.glyph, a.colour)}" alt="">${html}<div class="na-row">${buttons}</div></div>`);
+function one(desk, a, title, html, buttons, more = () => ({})) {
+  const el = show(desk, title, `<div class="na-one"><img src="${srcOf(stateOf(desk), a)}" alt="">${html}<div class="na-row">${buttons}</div></div>`);
   el.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => work(el, b, async () => {
-    await post(desk, b.dataset.do, { id: a.id, how: b.dataset.how });
+    await post(desk, b.dataset.do, { id: a.id, how: b.dataset.how, ...more(b.dataset.do) });
     shut(desk);
     await refresh(desk);
   }).then((e) => e?.code === 'no_parts' && ready(desk))));
   return el;
 }
-const failed = (desk, a) => one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="retry">Try again</button>');
+function failed(desk, a) {
+  let ai = null;
+  const el = one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div data-ai></div>`, '<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="retry">Try again</button>', (call) => (call === 'retry' ? { ai: ai?.choice() } : {}));
+  ai = aiLine(desk, el.querySelector('[data-ai]'), a.ai);
+}
 
 /** It needs more than the ready-made program can do. The large tools are offered only once Kriya can really get them. */
 function question(desk, a) {
@@ -248,4 +316,37 @@ function question(desk, a) {
   const can = t.state !== 'unavailable';
   one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. For that Kriya needs the ${esc(t.name.replace(/^E/, 'e'))}${can && t.size ? `, ${size(t.size)}` : ''}.</p><p>${can ? 'May Kriya download them?' : 'Kriya can’t get them yet. It can make the app without that part today.'}</p><div></div>`,
     `<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p>${can ? '<button type="button" class="na-btn" data-do="answer" data-how="without">Without that part</button><button type="button" class="na-btn go" data-do="answer" data-how="tools">Download</button>' : '<button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>'}`);
+}
+
+// ---------------------------------------------------------------- another icon
+
+export async function changeIcon(desk, id) {
+  const s = stateOf(desk);
+  await refresh(desk).catch(() => {});
+  const a = s.data?.apps.find((x) => iconId(x.id) === id);
+  if (!a || a.state !== 'ready') return;
+  if (a.icon.drawing) {
+    const el = one(desk, a, `Icon of ${a.name}`, '<p>Kriya is drawing a new icon. The one it has stays until then.</p>', '<p class="na-err" role="alert"></p><span class="sp"></span><button type="button" class="na-btn go" data-work>See the work</button>');
+    el.querySelector('[data-work]').onclick = () => (shut(desk), desk.openApp('workforce', { tab: a.icon.drawing.worker }));
+    return void (s.live = () => s.data.apps.find((x) => x.id === a.id)?.icon.drawing || shut(desk));
+  }
+  const pick = { glyph: a.glyph, colour: a.colour, make: !!a.icon.made };
+  const el = show(desk, `Icon of ${a.name}`, `<form class="na-form" novalidate><div>${a.icon.note ? `<p class="na-note">${esc(a.icon.note)}</p>` : ''}${iconPicker('Kriya draws a new one. The app itself is not built again.')}<div data-say><label for="na-say">What should it show? <small>(optional)</small></label><input id="na-say" type="text" maxlength="300" autocomplete="off"></div></div><div class="na-look"><img alt=""><span>${esc(a.name)}</span><small>${KINDS[a.kind].name}</small></div><div class="na-row"><button type="button" class="na-btn" data-no>Cancel</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go"></button></div></form>`);
+  const go = el.querySelector('[type=submit]');
+  wireIcon(el, pick, () => {
+    el.querySelector('[data-say]').hidden = !pick.make;
+    go.textContent = pick.make ? (a.icon.made ? 'Make another one' : 'Make it') : 'Use this icon';
+  }, a.icon.made ? srcOf(s, a) : undefined);
+  el.querySelector('[data-no]').onclick = () => shut(desk);
+  el.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    if (!go.disabled) void work(el, go, async () => {
+      if (pick.make) await post(desk, 'icon/make', { id: a.id, say: el.querySelector('#na-say').value });
+      else await post(desk, 'icon/pick', { id: a.id, icon: { glyph: pick.glyph, colour: pick.colour, png: await appIconPng(pick.glyph, pick.colour) } });
+      shut(desk);
+      await refresh(desk);
+      if (!pick.make) desk.toast(`${a.name} has its new icon.${a.kind === 'web' ? ' Online it changes when you publish again.' : ''}`);
+    }).then((x) => x?.code === 'no_parts' && ready(desk));
+  };
+  el.querySelector('[aria-pressed="true"]')?.focus();
 }
