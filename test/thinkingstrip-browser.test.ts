@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
-import { freePort, tmpDir } from './harness.ts';
+import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // UI5: the "Thinking" strip in the panel (headless Chromium, the real server without agents) after the server went away
 // in the middle of a turn, and after it came back. STRIP_SHOTS=<dir> saves screenshots.
@@ -21,7 +21,7 @@ let browser: Browser;
 let page: Page;
 
 async function up() {
-  server = spawn(process.execPath, ['server/main.ts'], { cwd: REPO, stdio: 'ignore', env: { ...process.env, UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_APP_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_WATCHDOG_MIN: '0' } });
+  server = spawn(process.execPath, ['server/main.ts'], { cwd: REPO, stdio: 'ignore', env: { ...process.env, UPA_HOME: HOME, ...agentPorts(PORT), UPA_NO_AGENTS: '1', UPA_WATCHDOG_MIN: '0' } });
   for (let i = 0; i < 200; i++, await new Promise((r) => setTimeout(r, 100))) if (await fetch(`${BASE}/api/state`).then((r) => r.ok, () => false)) return;
   assert.fail('the server did not start');
 }
