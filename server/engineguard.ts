@@ -282,7 +282,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
   const grants = toolGrants(ctx, env, platform);
   const notes = grants.flatMap((g) => (g.note ? [g.note] : []));
   const toolRo = [...grants.map((g) => g.dir), ...notes];
-  const toolRw = grants.map((g) => g.state);
+  const toolRw = grants.flatMap((g) => (g.data ? [g.state, g.data] : [g.state]));
   const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: ctx.shellToken ? [...shellRw, ...toolRw] : shellRw, ro: ctx.shellToken ? toolRo : notes, cwdReadOnly: master, ...envPolicy, ...(ctx.shellToken ? { passSessionToken: true } : {}) }, env, gp, t.agentHome);
   if (!engineWrapWanted(ctx.engine, platform, env)) return { shellPlan, enginePlan: null };
   // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.

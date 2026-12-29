@@ -37,6 +37,11 @@ tool('gone');
 tool('linkedstate');
 put(path.join(OUTSIDE, 'private.txt'), 'outside');
 fs.symlinkSync(OUTSIDE, path.join(TOOLS, 'linkedstate', 'state'));
+tool('withdata');
+put(path.join(TOOLS, 'withdata', 'data', 'old.txt'), 'old');
+put(path.join(TOOLS, 'other', 'data', 'd.txt'), 'other-data');
+tool('linkeddata');
+fs.symlinkSync(path.join(TOOLS, 'other', 'data'), path.join(TOOLS, 'linkeddata', 'data'));
 tool('linkedfile', {}, {});
 put(path.join(OUTSIDE, 'mcp.mjs'), '');
 fs.symlinkSync(path.join(OUTSIDE, 'mcp.mjs'), path.join(TOOLS, 'linkedfile', 'mcp.mjs'));
@@ -45,6 +50,7 @@ put(path.join(OUTSIDE, 'linked', 'mcp.mjs'), '');
 fs.symlinkSync(path.join(OUTSIDE, 'linked'), path.join(TOOLS, 'linked'));
 put(path.join(TOOLS, 'badmanifest', 'manifest.json'), '{ not json');
 tool('safe', { untrustedSafe: true });
+fs.mkdirSync(path.join(TOOLS, 'safe', 'data'));
 put(path.join(AGENT, 'state', 'secrets.env'), 'GH_TOKEN=secret-nbtools\n');
 put(path.join(AGENT, 'tool-data', 'sample', 'x.txt'), 'hidden');
 const FOLDER = path.join(AGENT, 'workspaces', 'job');
@@ -102,6 +108,20 @@ console.log(JSON.stringify(out));`;
     assert.equal(probe(g, [note], [], 'shell')[note], 'note of sample\n');
   });
 
+  test('its data/ is writable when it is there, and never made', () => {
+    const D = path.join(TOOLS, 'withdata');
+    const g = eg.engineGuard(ctx(['withdata', 'sample']));
+    const inData = path.join(D, 'data', 'new.txt');
+    const got = probe(g, [path.join(D, 'data', 'old.txt'), path.join(TOOLS, 'other', 'data', 'd.txt')], [inData, path.join(D, 'new.mjs'), path.join(S, 'data', 'x.txt'), path.join(TOOLS, 'other', 'data', 'x.txt')]);
+    assert.equal(got[path.join(D, 'data', 'old.txt')], 'old');
+    assert.equal(got[inData], 'wrote');
+    assert.equal(got[path.join(D, 'new.mjs')], 'EROFS');
+    assert.equal(got[path.join(TOOLS, 'other', 'data', 'd.txt')], 'ENOENT');
+    for (const f of [path.join(S, 'data', 'x.txt'), path.join(TOOLS, 'other', 'data', 'x.txt')]) assert.notEqual(got[f], 'wrote', f);
+    assert.equal(fs.existsSync(path.join(S, 'data')), false, 'a tool without data/ gets none');
+    assert.notEqual(probe(g, [], [inData], 'shell')[inData], 'wrote', 'its commands: nothing of it');
+  });
+
   test('refused: the tool\'s code, another tool, its state and its note, tool-data, secrets.env, the rest of the master\'s folder', () => {
     put(path.join(AGENT, 'master', 'CLAUDE.md'), 'master');
     const g = eg.engineGuard(ctx(['sample']));
@@ -140,19 +160,21 @@ console.log(JSON.stringify(out));`;
 });
 
 describe('WORKERTOOL1 · a folder that points somewhere else is never opened', () => {
-  for (const [slug, why] of [['linked', /linked.*link/], ['linkedstate', /state.*link/], ['gone', /gone.*missing/], ['../state', /not a tool/]] as const)
+  for (const [slug, why] of [['linked', /linked.*link/], ['linkedstate', /state.*link/], ['linkeddata', /data.*link/], ['gone', /gone.*missing/], ['../state', /not a tool/]] as const)
     test(slug, () => assert.throws(() => eg.engineGuard(ctx([slug])), why));
 });
 
 test('WORKERTOOL1 · the macOS profile (its text; not run on a Mac): code read only, state/ writable, nothing of another tool', () => {
   fs.mkdirSync(path.join(TOOLS, 'sample', 'state'), { recursive: true });
-  const { enginePlan, shellPlan } = eg.sessionGuardPlans(ctx(['sample'], { engine: 'codex' }), process.env, { platform: 'darwin' });
+  const { enginePlan, shellPlan } = eg.sessionGuardPlans(ctx(['sample', 'withdata'], { engine: 'codex' }), process.env, { platform: 'darwin' });
   const text = ng.buildSeatbeltProfile(enginePlan!);
   const S = path.join(fs.realpathSync(TOOLS), 'sample');
   const note = path.join(fs.realpathSync(NOTES), 'sample.md');
   const lines = text.split('\n');
   assert.ok(lines.includes(`(allow file-read* (subpath "${S}"))`), text);
   assert.ok(lines.includes(`(allow file-read* file-write* (subpath "${S}/state"))`));
+  assert.ok(lines.includes(`(allow file-read* file-write* (subpath "${path.dirname(S)}/withdata/data"))`));
+  assert.ok(!text.includes(`"${S}/data"`), 'not there: not opened');
   assert.ok(lines.includes(`(allow file-read* (subpath "${note}"))`));
   assert.ok(!lines.some((l) => l.includes('file-write*') && l.startsWith('(allow') && (l.includes(`"${S}"`) || l.includes(`"${path.dirname(S)}"`))));
   assert.ok(!lines.some((l) => l.startsWith('(allow') && (l.includes(`${path.dirname(S)}/other`) || l.includes(`"${path.dirname(S)}"`))));
@@ -179,6 +201,7 @@ describe('WORKERTOOL1 · what the master is told', () => {
     if (linuxGuard) {
       assert.throws(() => spawn(['linked']), /"linked".*link/);
       assert.throws(() => spawn(['linkedstate']), /"linkedstate".*link/);
+      assert.throws(() => spawn(['linkeddata']), /"linkeddata".*link/);
       assert.throws(() => spawn(['linkedfile']), /"linkedfile".*mcp\.mjs.*outside/);
     }
     assert.equal(store.state.workers.length, before);
@@ -212,7 +235,7 @@ describe('WORKERTOOL1 · what the master is told', () => {
     assert.deepEqual(u.tools, ['safe']);
     assert.deepEqual(await plan(u), { ro: [], rw: [] });
     const t = spawn(['safe', 'sample']);
-    assert.deepEqual(await plan(t), { ro: [path.join(NOTES, 'safe.md'), path.join(NOTES, 'sample.md'), path.join(TOOLS, 'safe'), path.join(TOOLS, 'sample')], rw: [path.join(TOOLS, 'safe', 'state'), path.join(TOOLS, 'sample', 'state')] });
+    assert.deepEqual(await plan(t), { ro: [path.join(NOTES, 'safe.md'), path.join(NOTES, 'sample.md'), path.join(TOOLS, 'safe'), path.join(TOOLS, 'sample')], rw: [path.join(TOOLS, 'safe', 'data'), path.join(TOOLS, 'safe', 'state'), path.join(TOOLS, 'sample', 'state')] });
   });
 });
 
