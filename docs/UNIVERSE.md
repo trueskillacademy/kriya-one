@@ -171,7 +171,7 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   more than three times, without the person doing anything) on what was chosen last, with one console warning.
 - **Kriya's own apps**: Files hears of the folder on the screen and Presentation, Sheets and Document of their file over
   the desk's own socket (`folder`, `file`; the panel stream carries no paths); an office file is loaded again only when
-  nothing in it is unsaved. Settings hears `settings`, Gmail `app.data` after a mail verb.
+  nothing in it is unsaved. Settings hears `settings`, Mail `app.data` after a mail verb.
 - **Checked** (`server/livecheck.ts`): `canvas_check` and Add New App look whether an app is live, without writing
   anything (the page's state neither), and give it two quick states: one that keeps answering them fails. Data that
   answers late is waited for, 10 seconds at most; an app that never draws it fails. A tool or canvas app made since 0.5.9 has to be (`liveTools`, `item.live` in the state); an older one gets a note.

@@ -52,7 +52,7 @@ Canvas pages and tool apps no longer share the panel's origin. `server/canvasori
   at `/_c/<token>/canvas/…`; the token also goes to the bridge by `postMessage`. It expires 30 minutes after its last
   use (the bridge pings while the page is open), a day at most. Under it a page reaches its own files and backend,
   its item's state and messages, `/files` to read, the bridge and the brand, and the few panel routes its tool needs
-  (the Gmail app's `/api/mail/*`, the web browser's hand-off "Done"); nothing else: not other items, approvals, the
+  (the mail app's `/api/mail/*`, the web browser's hand-off "Done"); nothing else: not other items, approvals, the
   chat, the state, the event stream, the memory, or another token. Without a token the canvas origin serves only the
   bridge and the brand, and never reads the cookie.
 - **The cookie from elsewhere is refused.** Cookies are per host, not per port, so the browser sends the panel's
@@ -106,7 +106,7 @@ the master make them; a canvas page can't reach `/dl/` or `/api/file-links`. Tes
 An outward tool (it sends, publishes, uploads) calls `outward_check` with the approval id before it acts:
 
 ```js
-await upa('outward_check', { approval_id, action: 'mail.send', tool: 'gmail', recipients: ['a@example.test'], target: threadId });
+await upa('outward_check', { approval_id, action: 'mail.send', tool: 'mail', recipients: ['a@example.test'], target: threadId });
 ```
 
 A refusal is an HTTP 4xx with the reason; pass it on. A tool that reads outside content calls `untrusted_wrap({source,

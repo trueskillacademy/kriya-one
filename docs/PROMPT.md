@@ -18,7 +18,7 @@ In Kriya One, `setup()` reads what is set up (cheap file reads, every turn) and 
 |---|---|
 | `android-device` tool, the phone app's `phone_action` | a phone is paired and has connected (Kriya app or phone bridge) |
 | `desktop` tool | computer control is on for a joined machine |
-| `gmail` tool | a Gmail app password is in the vault (or `UPA_IMAP_USER` / `UPA_IMAP_PASSWORD`) |
+| `mail` tool | a mail account is there: one added in Settings → Sign-ins → Email, a Gmail app password in the vault, or `UPA_IMAP_USER` / `UPA_IMAP_PASSWORD` |
 | `## Host workers` (else a two-line `## Machines`) | a machine is joined with Kriya Host |
 | `## Vault and one-time codes` (else `## Vault`: the rules only) | the vault has entries or one-time codes are on |
 | `## Your task board and vocabulary` (else three lines) | the board has cards |

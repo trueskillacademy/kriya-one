@@ -501,7 +501,7 @@ export function enginesCard() {
       ...rows,
       h('div', { 'data-worker-tools': '', style: 'display:grid;gap:10px' },
         h('h3', {}, 'Tools workers get'),
-        h('p', { class: 'muted small' }, 'The tools a worker gets when the assistant doesn’t name them, per kind of task: only what the job needs. Gmail, the phone and the desktop are best left off: the assistant names them for the one worker that needs them. A list the assistant passes is used as it is.'),
+        h('p', { class: 'muted small' }, 'The tools a worker gets when the assistant doesn’t name them, per kind of task: only what the job needs. Mail, the phone and the desktop are best left off: the assistant names them for the one worker that needs them. A list the assistant passes is used as it is.'),
         h('div', { class: 'wt-grid' }, toolRows)),
       h('h3', {}, 'In the worker engine picker'),
       h('p', { class: 'muted small' }, 'What the assistant (spawn_worker, list_engines) can pick from: every signed-in engine and every open-source engine with “Use for workers” on. Not ready ones are listed with why.'),

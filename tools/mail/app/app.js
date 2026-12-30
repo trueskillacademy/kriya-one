@@ -1,6 +1,6 @@
-// Gmail app on the canvas. The mailbox comes from the agent server (POST /api/mail/<op>, as the signed-in owner; it
+// Mail app on the canvas. The mailbox comes from the agent server (POST /api/mail/<op>, as the signed-in owner; it
 // cannot send). State syncs both ways through the canvas item (UPA.onState / UPA.setState), like the music player:
-//   {folder, query, page, selected, compose: {draft_id?, to?, cc?, subject?, body?, reply_to?} | null, nonce}
+//   {account ('' = the first), folder, query, page, selected, compose: {draft_id?, to?, cc?, subject?, body?, reply_to?} | null, nonce}
 // so the assistant sees what the user opened and can drive it (mail_show). Send asks the assistant (UPA.send), which
 // asks the user to approve before mail_send. Remote images are never loaded: the body is a sandboxed iframe without
 // scripts whose CSP allows only data: images; links open in a new tab.
@@ -18,7 +18,7 @@ const FOLDERS = [
   ['trash', 'Bin', 'i-bin'],
 ];
 
-let S = { folder: 'inbox', query: '', page: 1, selected: null, compose: null };
+let S = { account: '', folder: 'inbox', query: '', page: 1, selected: null, compose: null };
 let listKey = '';
 let shownId = null;
 let composeKey = '';
@@ -26,10 +26,13 @@ let rows = [];
 let current = null; // {id, row, msg}
 let labels = [];
 let started = false;
-let account = '';
+let account = ''; // its address
+let accountId = '';
+let accounts = []; // with several
 
 async function api(op, body = {}) {
-  const r = await fetch(`/api/mail/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const at = S.account || accountId || undefined;
+  const r = await fetch(`/api/mail/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account: at, ...body }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
@@ -61,11 +64,35 @@ function go(patch) {
 // ---------------------------------------------------------------- the rail
 
 async function loadFolders() {
-  const r = await api('folders');
+  const asked = S.account;
+  let r;
+  try {
+    r = await api('folders', { account: asked || undefined });
+  } catch (e) {
+    // The account was removed in Settings: back to the first.
+    if (asked && S.account === asked && /^no mail account/.test(e.message)) return switchTo('');
+    throw e;
+  }
+  if (S.account !== asked) return;
   account = r.account;
+  accountId = r.account_id;
+  accounts = r.accounts ?? [];
   $('account').textContent = account;
+  $('account').hidden = accounts.length > 1;
+  $('accounts').hidden = accounts.length < 2;
+  $('accounts').replaceChildren(...accounts.map((a) => Object.assign(el('option', '', a.address || a.id), { value: a.id, selected: a.id === accountId })));
+  $('labelsHead').textContent = r.gmail === false ? 'Folders' : 'Labels';
+  render();
   labels = r.folders.filter((f) => !f.role && f.path.toUpperCase() !== 'INBOX');
   renderRail();
+}
+
+/** Another account: its inbox. */
+function switchTo(id) {
+  accountId = '';
+  labels = [];
+  go({ account: id, folder: 'inbox', query: '', page: 1, selected: null, compose: null });
+  return loadFolders().catch(fail);
 }
 
 function renderRail() {
@@ -89,10 +116,13 @@ const closeRail = () => (document.body.classList.remove('rail-open'), $('menuBtn
 
 // ---------------------------------------------------------------- the list
 
+/** An Outlook draft's id ends in what it holds (~…): the same message all the same. */
+const same = (a, b) => String(a ?? '').replace(/~[0-9a-f]{20}$/, '') === String(b ?? '').replace(/~[0-9a-f]{20}$/, '');
+
 const titleOf = () => (S.query ? `Search: ${S.query}` : FOLDERS.find(([k]) => k === S.folder)?.[1] ?? labels.find((l) => l.path === S.folder)?.name ?? S.folder);
 
 async function loadList(force = false) {
-  const key = JSON.stringify([S.folder, S.query, S.page]);
+  const key = JSON.stringify([S.account, S.folder, S.query, S.page]);
   if (key === listKey && !force) return renderList();
   listKey = key;
   $('listTitle').textContent = titleOf();
@@ -121,7 +151,7 @@ function renderList() {
       const li = el('li', `row${r.unread ? ' unread' : ''}`);
       li.dataset.id = r.id;
       li.setAttribute('role', 'option');
-      li.setAttribute('aria-selected', String(r.id === S.selected));
+      li.setAttribute('aria-selected', String(same(r.id, S.selected)));
       li.tabIndex = 0;
       const star = el('button', `star-t${r.starred ? ' on' : ''}`);
       star.innerHTML = svg(r.starred ? 'i-star-on' : 'i-star');
@@ -284,12 +314,14 @@ function reply() {
   });
 }
 
+let sender = ''; // the address an approval has to name (with several accounts)
 async function saveDraft() {
   const raw = buildMessage({ to: $('cTo').value, cc: $('cCc').value, subject: $('cSubject').value, body: $('cBody').value, inReplyTo: compose?.inReplyTo ?? S.compose?.inReplyTo, references: compose?.references ?? S.compose?.references });
   const bytes = new TextEncoder().encode(raw);
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);
   const r = await api('draft', { raw: btoa(bin), replace_id: compose?.draft_id ?? undefined });
+  sender = r.say_account ? r.account : '';
   compose = { ...compose, draft_id: r.id };
   const next = { draft_id: r.id };
   composeKey = JSON.stringify(next);
@@ -303,9 +335,9 @@ async function send() {
   try {
     const id = await saveDraft();
     const m = parseMessage(new TextEncoder().encode(buildMessage({ to: $('cTo').value, cc: $('cCc').value, subject: $('cSubject').value, body: $('cBody').value })));
-    const ap = approvalFor(id, m, $('cBody').value);
+    const ap = approvalFor(id, m, $('cBody').value, sender);
     const to = addressLine([...m.to, ...m.cc]);
-    await UPA.send(`Please send my draft "${m.subject || '(no subject)'}" to ${to} (draft ${id}). Ask me to approve it first, then mail_send.`, { data: { gmail_send: { draft_id: id, request_approval: ap } } });
+    await UPA.send(`Please send my draft "${m.subject || '(no subject)'}" to ${to}${sender ? ` from ${sender}` : ''} (draft ${id}). Ask me to approve it first, then mail_send.`, { data: { gmail_send: { draft_id: id, request_approval: ap } } });
     $('cStatus').textContent = 'Asked your assistant to send it. Approve it when asked.';
     toast('Asked your assistant to send it: approve it when asked');
   } catch (e) {
@@ -320,11 +352,13 @@ async function send() {
 function render() {
   const composing = !!S.compose;
   $('compose').hidden = !composing;
+  $('cFromRow').hidden = accounts.length < 2;
+  $('cFrom').textContent = account;
   $('reader').hidden = composing || !S.selected || !current || current.id !== S.selected;
   $('placeholder').hidden = composing || !!S.selected;
   document.body.classList.toggle('reading', composing || !!S.selected);
   if ($('q') !== document.activeElement) $('q').value = S.query ?? '';
-  for (const li of $('list').children) li.setAttribute('aria-selected', String(li.dataset.id === S.selected));
+  for (const li of $('list').children) li.setAttribute('aria-selected', String(same(li.dataset.id, S.selected)));
 }
 
 async function apply() {
@@ -340,11 +374,13 @@ async function apply() {
 }
 
 UPA.onState?.((state) => {
-  const next = { folder: 'inbox', query: '', page: 1, selected: null, compose: null, ...(state ?? {}) };
+  const next = { account: '', folder: 'inbox', query: '', page: 1, selected: null, compose: null, ...(state ?? {}) };
   const fresh = next.nonce !== S.nonce; // the assistant asked again (mail_show): reload even the same view
-  const changed = !started || fresh || ['folder', 'query', 'page', 'selected'].some((k) => next[k] !== S[k]) || JSON.stringify(next.compose) !== JSON.stringify(S.compose);
+  const changed = !started || fresh || ['account', 'folder', 'query', 'page', 'selected'].some((k) => next[k] !== S[k]) || JSON.stringify(next.compose) !== JSON.stringify(S.compose);
   started = true;
+  const moved = next.account !== S.account;
   S = next;
+  if (moved) (accountId = ''), void loadFolders().catch(fail);
   if (fresh) listKey = shownId = composeKey = '';
   if (changed) apply();
 });
@@ -356,6 +392,7 @@ UPA.onData?.(({ own }) => {
   void loadFolders().catch(() => {});
 });
 
+$('accounts').onchange = (ev) => switchTo(ev.target.value);
 $('menuBtn').onclick = () => (document.body.classList.contains('rail-open') ? closeRail() : openRail());
 $('scrim').onclick = closeRail;
 $('searchForm').onsubmit = (ev) => {
