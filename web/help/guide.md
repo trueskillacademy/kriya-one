@@ -1017,7 +1017,7 @@ on the right. Your work and your conversation are the same in both.
   ones as in Classic, in this browser.
 - **With a clicker:** a double press talks about the page or app on the screen; the volume buttons change the open music
   player. For a password, say **secure dictation** or use its button: what you say then goes only into the password field,
-  never to the chat.
+  never to the chat. It does not open while a text box is listening, or when the page was hidden or locked meanwhile.
 - **Silence before sending**, in the same row, is how long Kriya waits after your last word: 1 second, or what you choose
   from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
   Kriya writes down what you said before. The same setting is in Settings → Voice.

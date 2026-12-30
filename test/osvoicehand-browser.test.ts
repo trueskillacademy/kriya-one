@@ -183,18 +183,106 @@ describe('what a clicker does in the OS view', () => {
     await p.locator('#kriya .k-you', { hasText: 'hello again' }).waitFor();
   });
 
-  test('a text box that is spoken into ends before the dialog opens: the secret is not written there', async () => {
-    await vault();
+  test('a text box is being spoken into: secure dictation does not open, says why, and leaves the box alone', async () => {
+    const asked = await vault();
     const r = await talk<string[]>(`async (t) => {
       const log = [];
-      const box = { name: 'A box', stop: (why) => (log.push('stop ' + why), setTimeout(() => (log.push('ended'), t.giveBack(box)), 200)) };
+      const box = (window.__box = { name: 'A box', stop: (why) => log.push('stop ' + why) });
       await t.lend(box);
       const { openDictation } = await import('/ui/dictate.js');
+      const at = performance.now();
       await openDictation();
-      log.push(document.querySelector('.dx-card') ? 'open' : 'no dialog', t.L.app);
+      log.push(document.querySelector('.dx-card') ? 'open' : 'no dialog', t.L.app, t.L.note, performance.now() - at < 2000 ? 'at once' : 'late');
       return log;
     }`);
-    assert.deepEqual(r, ['stop dictation', 'ended', 'open', 'Secure dictation']);
+    assert.deepEqual([r[0], r[1], r[3]], ['no dialog', 'A box', 'at once'], r.join(' | '));
+    assert.match(r[2]!, /text box is listening/);
+    assert.deepEqual(asked, [], 'the server is not asked for it');
+    // The box is done: it opens.
+    await talk('async (t) => { t.giveBack(window.__box); await (await import("/ui/dictate.js")).openDictation(); }');
+    await p.locator('.dx-card').waitFor();
+    assert.equal(await talk('(t) => t.L.app'), 'Secure dictation');
+    assert.equal(await talk('(t) => t.micTaken()'), 'Secure dictation', 'and no text box begins meanwhile');
+    await p.keyboard.press('Escape');
+    await p.locator('.dx-card').waitFor({ state: 'detached' });
+  });
+
+  test('a text box that waits for its turn counts too; one that gives up while it waits does not keep the microphone', async () => {
+    await vault();
+    const r = await talk<unknown[]>(`async (t) => {
+      const { voice } = await import('/ui/voice.js');
+      const { openDictation } = await import('/ui/dictate.js');
+      const box = { name: 'A box', stop: () => {} };
+      voice.state = 'busy'; // what was said to Kriya is still being written down
+      const lent = t.lend(box);
+      const opened = openDictation();
+      await new Promise((r) => setTimeout(r, 120));
+      voice.state = 'idle';
+      await Promise.all([lent, opened]);
+      const first = [!!document.querySelector('.dx-card'), t.L.app];
+      t.giveBack(box);
+      voice.state = 'busy';
+      const again = t.lend(box);
+      t.giveBack(box);
+      voice.state = 'idle';
+      await again;
+      return [...first, t.L.app];
+    }`);
+    assert.deepEqual(r, [false, 'A box', null]);
+  });
+
+  /** Opened, and held at the server's answer to `at` while `meanwhile` happens. */
+  const heldAt = async (q: Page, at: string, meanwhile: () => Promise<unknown>) => {
+    const asked: string[] = [];
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    await q.route('**/api/dictate/**', async (r) => {
+      const what = new URL(r.request().url()).pathname.replace('/api/dictate/', '');
+      asked.push(what);
+      if (what === at) await gate;
+      await r.fulfill({ json: what === 'start' ? { id: 'd9', kind: 'password', host: 'bank.example' } : { focus: { kind: 'password' }, host: 'bank.example' } });
+    });
+    await q.evaluate(async () => void (await import('/ui/dictate.js' as any)).openDictation());
+    await k.until(() => asked.includes(at), `asked for ${at}`);
+    await meanwhile();
+    go();
+    await k.until(() => q.evaluate(async () => !(await import('/ui/dictate.js' as any)).dictationHas()), 'over');
+    assert.equal(await q.locator('.dx-card').count(), 0, `${at}: it did not open`);
+    assert.equal(await q.evaluate(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow().L.app), null, 'the microphone is given back');
+    await q.unroute('**/api/dictate/**');
+    return asked;
+  };
+
+  test('the page is hidden while secure dictation is still opening: it does not open afterwards', async () => {
+    const hide = (on: boolean) => p.evaluate((h) => {
+      for (const [n, v] of [['hidden', h], ['visibilityState', h ? 'hidden' : 'visible']] as const) Object.defineProperty(document, n, { configurable: true, get: () => v });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, on);
+    await p.unroute('**/api/dictate/**');
+    try {
+      assert.ok(!(await heldAt(p, 'status', () => hide(true))).includes('start'), 'not even begun at the server');
+      await hide(false);
+      // Back again before it was ready: still not. What the server had begun is ended.
+      const asked = await heldAt(p, 'start', async () => (await hide(true), await hide(false)));
+      await k.until(() => asked.includes('d9/cancel'), 'ended at the server');
+    } finally {
+      await hide(false);
+    }
+  });
+
+  test('the desktop app locks or hides its window while secure dictation is still opening: the same', async () => {
+    const q = await k.ctx.newPage();
+    await q.addInitScript(() => {
+      const w = window as any;
+      w.kriyaUniverse = { onEvent: (f: any) => (w.shell = f), call: async (n: string) => (n === 'info' ? { platform: 'linux', hold: null, away: null } : undefined) };
+    });
+    await q.goto(`${k.base}/universe`);
+    await k.until(() => q.evaluate(async () => !!(window as any).shell && !!(await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded), 'the OS view is there', 15_000);
+    const tell = (m: object) => q.evaluate((x) => (window as any).shell(x), m);
+    await tell({ type: 'shown', on: true });
+    await heldAt(q, 'start', async () => (await tell({ type: 'away', why: 'locked' }), await tell({ type: 'away', why: null })));
+    await heldAt(q, 'status', async () => (await tell({ type: 'shown', on: false }), await tell({ type: 'shown', on: true })));
+    await q.close();
   });
 
   test('asked about a password field only while a browser is on the screen: not a request while idle', async () => {

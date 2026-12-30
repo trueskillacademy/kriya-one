@@ -529,6 +529,7 @@ function createTalk(desk) {
   // microphone, before that is told that the microphone is free.
   let appName = null;
   let lent = null; // { name, stop(why) }
+  let lending = null; // the one that gets it next, as soon as what was said to Kriya is written down
   function appHasMic() {
     L.app = lent?.name ?? appName;
     if (L.app) ways.cancel();
@@ -541,17 +542,21 @@ function createTalk(desk) {
     appHasMic();
   });
   /** Why nobody may listen here now: 'meeting', 'dictation', 'locked', 'other', 'hidden', the name of an app, or null. */
-  const micTaken = () => (L.hold ? (L.hold === 'meeting' ? 'meeting' : 'dictation') : L.away ? 'locked' : L.other ? 'other' : L.closing ? 'hidden' : appName);
+  const micTaken = () => (L.hold ? (L.hold === 'meeting' ? 'meeting' : 'dictation') : L.away ? 'locked' : L.other ? 'other' : L.closing ? 'hidden' : appName ?? (dictationHas() ? secret.name : null));
   /** The microphone is lent to o until giveBack(o): hands-free is off, and comes back then if it was on. Resolves when it is free. */
   async function lend(o) {
+    lending = o;
     // What was said to Kriya and is just being written down still goes to Kriya.
     for (const end = Date.now() + 15_000; voice.state === 'busy' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 40));
+    if (lending !== o) return; // given back before it had it
+    lending = null;
     lent = o;
     stopSpeaking();
     appHasMic();
     while (ear.state === 'opening') await new Promise((r) => setTimeout(r, 30));
   }
   function giveBack(o) {
+    if (lending === o) lending = null;
     if (lent !== o) return;
     lent = null;
     appHasMic();
@@ -560,13 +565,16 @@ function createTalk(desk) {
   // meanwhile, so what is said for it is no sentence for Kriya, and nothing of it is shown or kept.
   const secret = { name: 'Secure dictation', stop: (why) => stopDictating({ close: why === 'hidden' || why === 'locked' }) };
   async function lendSecret() {
-    // A text box that is being spoken into: it ends first, or the secret would be written into it.
-    if (lent && lent !== secret) lent.stop('dictation');
-    for (const end = Date.now() + 5000; lent && lent !== secret && Date.now() < end; ) await new Promise((r) => setTimeout(r, 40));
+    // A text box is being spoken into: the secret could be written into it. That one is left alone, and this doesn't open.
+    if ([lent, lending].some((o) => o && o !== secret)) throw new Error('not opened. A text box is listening, and your secret could land in it. Stop it there first, then open this again.');
+    if (L.closing || L.away) throw new Error('not opened, because this page is hidden or locked.');
     await lend(secret);
   }
   initDictate({ focusedItem: () => feed.canvas.items.find((i) => i.id === desk.canvasItem?.()), toast: note, onlyLive: true, lend: lendSecret, giveBack: () => giveBack(secret) });
   heardOf.push(desk.on('touched', watchLive), desk.on('apps', watchLive), desk.on('front', watchLive), feed.on((what) => what === 'all' && watchLive()));
+
+  /** Nobody is there any more: who has the microphone stops, and secure dictation that is only opening doesn't open. */
+  const noMic = (why) => (lent?.stop(why), secret.stop(why));
 
   // A TV: its computer's clicker helper gives the presses (web/clicker.js), as with Classic's TV layout. One stored choice.
   const tv = () => tvParam() ?? tvSaved();
@@ -582,14 +590,14 @@ function createTalk(desk) {
       if (m.who) lent?.stop(m.who === 'meeting' ? 'meeting' : 'dictation'), ways.cancel(), void shell.call('mic-closed'); // the meeting or the dictation waits for this
       paint();
     }
-    if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), m.why && lent?.stop('locked'), paint();
+    if (m.type === 'away') (L.away = m.why ?? null), m.why && ways.cancel(), ear.set('away', !!m.why), m.why && noMic('locked'), paint();
     if (m.type === 'shown') {
       if (outside) (outside = false), L.muted && ear.set('muted', true), ways.set(L.way);
       // Not seen: Classic listens now, or nobody. Never both.
       if (!m.on) ways.cancel();
       ear.set('closing', !m.on);
       L.closing = !m.on;
-      if (!m.on) lent?.stop('hidden');
+      if (!m.on) noMic('hidden');
       report();
       paint();
     }
@@ -636,7 +644,7 @@ function createTalk(desk) {
     close() {
       ways.cancel();
       ear.set('closing', true);
-      lent?.stop('hidden');
+      noMic('hidden');
       updates.close();
       stopSpeaking();
       feed.close();

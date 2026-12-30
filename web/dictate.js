@@ -14,7 +14,7 @@ import { handoffWaiting } from '/ui/browserhandoff.js';
 import { panelFetch } from '/ui/panelauth.js';
 import { encodeWav } from '/ui/voice.js';
 
-const S = { ctx: null, d: null, el: null, fab: null, rec: null, busy: false, status: null, session: 'main', opening: false, poll: null, revealT: 0 };
+const S = { ctx: null, d: null, el: null, fab: null, rec: null, busy: false, status: null, session: 'main', opening: null, poll: null, revealT: 0 };
 
 function esc(t) {
   return String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -293,11 +293,23 @@ function close(tell = true) {
 /** Open secure dictation for a browser session (the live view on screen, else main). */
 export async function openDictation(session = liveSession() || 'main') {
   if (S.d || S.opening) return;
-  S.opening = true;
+  const turn = (S.opening = { stopped: false });
+  // Hidden or locked meanwhile: it must not open for whoever sits there next, also when the page is back before it is ready.
+  const stillWanted = () => {
+    if (turn.stopped || document.hidden) throw new Error('not opened, because this page was hidden or locked. Open it again when you need it.');
+  };
   try {
     await S.ctx?.lend?.();
+    stillWanted();
     const status = await call(`/api/dictate/status?session=${encodeURIComponent(session)}`);
+    stillWanted();
     const d = await call('/api/dictate/start', { session });
+    try {
+      stillWanted();
+    } catch (e) {
+      void call(`/api/dictate/${d.id}/cancel`, {}).catch(() => {});
+      throw e;
+    }
     S.d = { ...d, session, status, length: 0, message: '', save: false, phone: null };
     render();
     S.el.querySelector('[name=dx-speak]')?.focus();
@@ -305,7 +317,7 @@ export async function openDictation(session = liveSession() || 'main') {
     S.ctx?.giveBack?.();
     S.ctx?.toast?.(`Secure dictation: ${e.message}`);
   } finally {
-    S.opening = false;
+    S.opening = null;
   }
 }
 
@@ -338,6 +350,7 @@ export function watchLive() {
 
 /** Something else needs the microphone, or the page goes away: what is being said is thrown away; close: the dialog too. */
 export function stopDictating({ close: shut = false } = {}) {
+  if (shut && S.opening) S.opening.stopped = true; // it is still opening: it doesn't
   if (!S.d) return;
   if (shut) return close();
   if (S.rec) void stopRec(false).then(() => say('Stopped: something else uses the microphone. Press Speak again after that.'));
@@ -345,13 +358,16 @@ export function stopDictating({ close: shut = false } = {}) {
 
 /**
  * ctx: { focusedItem(), toast(text), onlyLive?, lend?(): Promise, giveBack?(): who else listens in this page stops before the dialog
- * opens, and goes on when it is closed }
+ * opens, and goes on when it is closed; lend throws, with the reason, when it may not open now }
  */
 export function initDictate(ctx) {
   addEventListener('kriya:browser-handoff', () => renderFab());
   S.ctx = ctx;
   watchLive();
-  document.addEventListener('visibilitychange', () => !document.hidden && void pollOnce());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void pollOnce();
+    else if (S.opening) S.opening.stopped = true;
+  });
   addEventListener('keydown', (e) => {
     if (!S.d) return;
     if (e.key === 'Escape') (e.preventDefault(), close());
