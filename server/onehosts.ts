@@ -566,6 +566,21 @@ export async function updateHost(id: string, b?: any) {
   }
 }
 
+/** HY1: what old workers left on a machine (hosts/leftovers.ts): look; move the approved lines to the trash; put back or delete. */
+export async function leftovers(id: string, b: any) {
+  await need();
+  const l = await import('./hosts/leftovers.ts');
+  const owner = { id: USER_ID, login: 'owner' } as any;
+  try {
+    if (b?.action === 'list') return await l.list(id);
+    if (b?.action === 'remove') return await l.remove(owner, id, b);
+    if (b?.action === 'restore' || b?.action === 'purge') return await l.trash(owner, id, b.action, b);
+  } catch (e) {
+    apiError(e);
+  }
+  throw new OneHostsError('action is list, remove, restore or purge', 400);
+}
+
 /** KH1: resume the automatic updates after a failure paused them. */
 export async function resumeUpdates() {
   const m = await need();

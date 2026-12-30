@@ -67,6 +67,7 @@ export const CARDS = {
   devterm: { title: 'Terminal', words: 'developer terminal shell console bash command line apt install sudo gh gcloud aws developer power user' },
   version: { title: 'Version and updates', words: 'version update updates upgrade check new release changelog update now apply rollback go back previous about', express: { title: 'Updates', words: 'update updates version up to date check' } },
   progtools: { title: 'Programming tools', words: 'programming tools node nodejs npm npx python python3 uv git portable mingit dugite xcode swift java compilers path install remove' },
+  disk: { title: 'Disk', words: 'disk space free storage leftovers old workers job folders clean up cleanup delete trash' },
   logs: { title: 'Logs', words: 'logs console server log errors output debug diagnostics troubleshoot stdout stderr' },
   restart: { title: 'Restart Kriya', words: 'restart reboot start again stuck reload server' },
   shares: { title: 'Shared folders', words: 'shared folders share documents read-only ro rw add folder remove stop sharing', express: { title: 'Shared folders', words: 'shared folders documents open edit add remove' } },
@@ -208,6 +209,7 @@ export const SECTIONS = [
     subs: [
       { key: 'version', title: 'Version', cards: ['version', 'restart'], only: 'advanced', near: 'updates/version' },
       { key: 'tools', title: 'Programming tools', cards: ['progtools'], only: 'advanced', near: 'updates/version' },
+      { key: 'disk', title: 'Disk', cards: ['disk'], only: 'advanced', near: 'updates/version' },
       { key: 'diagnostics', title: 'Logs & restart', cards: ['logs', 'restart'], only: 'advanced', near: 'updates/version' },
       { key: 'shares', title: 'Shared folders', cards: ['shares'], only: 'advanced', near: 'files/shares' },
       { key: 'backup', title: 'Backup', cards: ['backup'], only: 'advanced', near: 'updates/backup' },

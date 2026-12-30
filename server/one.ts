@@ -2874,6 +2874,17 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
+    // HY1: Settings → System → Disk, what old workers left on a machine. Only the signed-in user on that page.
+    const lo = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/leftovers$/);
+    if (lo && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+      } catch (e) {
+        throw new OneError((e as Error).message, 403);
+      }
+      return ctx.json(res, 200, await oneHosts.leftovers(lo[1]!, await ctx.readJson(req))), true;
+    }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
     // SET2 "Restart Kriya" (Settings → System, Updates) and f94e10e's native restart: in the container (its restart

@@ -226,7 +226,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	for _, n := range []string{"turn.exit", "turn.jsonl", "turn.err"} {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := makeJobFolder(c, job, folder); err != nil {
 		return nil, fmt.Errorf("can't create %s: %v", folder, err)
 	}
 	if _, err := inRoot(c, folder); err != nil {

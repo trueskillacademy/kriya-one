@@ -126,6 +126,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opDesktop(a)
 	case "desktop_setup": // desk_remote.go: Kriya One's Computer control switch (off always; on unless off locally)
 		return opDesktopSetup(a)
+	case "leftovers": // leftovers.go: what old workers left on the disk; removed only as the owner approved it (HY1)
+		return opLeftovers(c, a)
 	case "limits": // limits.go: HW-CAP per-machine TasksMax / MemoryMax overrides
 		return opLimits(c, a)
 	}
@@ -474,7 +476,7 @@ func opPrepare(c *Config, a map[string]any) (any, error) {
 			return nil, err
 		}
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := makeJobFolder(c, job, folder); err != nil {
 		return nil, fmt.Errorf("can't create %s: %v", folder, err)
 	}
 	if _, err := inRoot(c, folder); err != nil {

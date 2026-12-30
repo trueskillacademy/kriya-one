@@ -1960,6 +1960,28 @@ export function message(id: string, agent: string, text: unknown, from?: unknown
 /** Stopped with messages it never got: a message resumes it with them (COMPACT-STUCK1). */
 const revivable = (w: HostWorker) => w.status === 'stopped' && w.briefSent && w.pending.length > 0;
 
+/**
+ * HY1 (leftovers.ts): the workers of a machine as the clean-up there must see them. ended: over, and no message brings it
+ * back (a task job, or one that was stopped). resumable: a message continues it, in its folder and session. due: its
+ * report, or the copy of its folder, is not through yet. nocopy: the copy in the shared folder is gone, so the machine
+ * may have the only one.
+ */
+export type LeftoverWorker = { job: string; name: string; folder: string; state: 'running' | 'resumable' | 'due' | 'nocopy' | 'ended'; endedAt: string | null };
+export function leftoverWorkers(machineId: string): LeftoverWorker[] {
+  const stateOf = (w: HostWorker): LeftoverWorker['state'] => {
+    if (!TERMINAL.includes(w.status) || pumping.has(w.id) || delivering.has(w.id)) return 'running';
+    if (w.reportDue || state.relays.some((r) => r.worker === w.id && r.status !== 'stopped')) return 'due';
+    if (w.status === 'stopped' ? revivable(w) : !isTask(w)) return 'resumable';
+    try {
+      if (!fs.readdirSync(w.folder).length) return 'nocopy';
+    } catch {
+      return 'nocopy';
+    }
+    return 'ended';
+  };
+  return state.workers.filter((w) => (w.machine ?? '') === machineId).map((w) => ({ job: w.id, name: w.name, folder: w.remoteFolder ?? '', state: stateOf(w), endedAt: w.finishedAt }));
+}
+
 async function deliver(w: HostWorker, line: string): Promise<{ ok: true; delivered: true; delivery: Delivery; note: string } | { ok: true; queued?: number; delivery: Delivery; note: string }> {
   update(() => {
     w.awaitingAnswer = false;

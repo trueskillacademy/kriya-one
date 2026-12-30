@@ -60,6 +60,32 @@ no SSH, no open port on the machine, nothing to configure on its firewall. It on
    a wrapper the owner set up works too), `--url` (Kriya's address; the script already has it).
    Run the same command without `--join` to update the binary and restart the service.
 
+### Cleaning up (HY1)
+
+Settings → System → Disk. `POST /api/one/machines/<id>/leftovers` (the signed-in user on the page only; the assistant has
+no tool for it) → `server/hosts/leftovers.ts` → op `leftovers` (`host/leftovers.go`), actions list, remove, restore, purge.
+
+- **What is offered**: a job folder Kriya Host made (it writes `<Kriya Host folder>/folders/folder-<hash>.json` with the
+  folder's device and inode when it makes one); `jobs/<job>` of an ended job; a harness version that `installed.json` and
+  the program link no longer name; `.dl-*` of an install that broke off. All unused for a day; a job this Kriya One
+  doesn't list, for 14 days. Kriya Host makes no git worktrees and records no scratch renders, so those are not listed on
+  their own; a worktree inside a job folder is checked with the folder.
+- **What is kept**: anything of a worker that runs, can be continued (a finished AI worker, until it is stopped), or whose
+  report or copy is not through; a folder not copied back whole, or with any change (mtime or ctime) since the last copy
+  began; git work not committed, not pushed, stashed, or hidden from `git status`; a worktree elsewhere that needs it; a
+  folder with an open file or a program in it, a mount, or an unreadable part; a folder another Kriya Host used.
+- git is asked with no global settings, and only when every key in the repository's own config is on a list of harmless
+  ones: a worker could have written one that runs a program.
+- **Removing**: only ids of the list that was shown, once, within 30 minutes. The machine gets the workers as they are
+  now, checks everything again and compares a fingerprint (names, sizes, dates, inode). It renames the folder into
+  `<job root>/.kriya-trash/` or `<Kriya Host folder>/trash/files/`, reads it once more there, and puts it back if anything
+  differs. No rename possible (another disk): it stays. Links are never followed.
+- After 7 days Kriya Host deletes what is in its own trash records, nothing else in those folders. Audit:
+  `host.leftovers.approved`, `.trashed`, `.restore`, `.purge`.
+- Symlinks are not part of the copy to Kriya One, so a link in a job folder is lost with it (what it points at is not).
+- Windows: a folder in use can't be renamed, which is the check there; a file rewritten in place with its old date set
+  back is not noticed.
+
 ### Updates (KH1, 0.4.15)
 
 Kriya One keeps Kriya Host on its machines at its own version (`server/hosts/hostupdate.ts`; Settings → Devices →
