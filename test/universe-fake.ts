@@ -79,6 +79,7 @@ export async function fakeDesk(script: Script, port = 0) {
         const { saveUpload } = await import('../server/files.ts');
         return json(res, 200, await saveUpload(String(req.headers['x-filename']), req, 1e8));
       }
+      if (p === '/api/panel/active') return json(res, 200, { ok: true }); // the window says when it is in view
       if (p === '/api/panel') return json(res, 200, { panel: panelAuth.fromPanel(req) });
       if (p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream' }).write('retry: 200\n\n');

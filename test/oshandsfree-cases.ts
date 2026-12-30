@@ -144,7 +144,7 @@ export function handsFreeCases(phone: boolean) {
       await p.evaluate(() => {
         const w = window as any;
         w.__told = [];
-        new MutationObserver(() => { const t = document.querySelector('.kw-pop [role="status"]')?.textContent; if (t && t !== w.__told.at(-1)) w.__told.push(t); }).observe(document.body, { childList: true, characterData: true, subtree: true });
+        new MutationObserver(() => { const t = document.querySelector('.kw-pop .k-say[role="status"]')?.textContent; if (t && t !== w.__told.at(-1)) w.__told.push(t); }).observe(document.body, { childList: true, characterData: true, subtree: true });
       });
       await chooseHands();
       await until(async () => /^Calibrating background noise… Stay quiet for a moment$/.test(await line()), 'it says that it measures', 3000);
@@ -276,7 +276,7 @@ export function handsFreeCases(phone: boolean) {
       await $('.k-gear').click();
       const part = p.locator('.kw-pop .k-hands');
       assert.equal(await part.locator('.k-cal b').textContent(), 'Ready');
-      assert.equal(await p.locator('.kw-pop [role="status"]').textContent(), '', 'nothing new is told');
+      assert.equal(await p.locator('.kw-pop .k-say[role="status"]').textContent(), '', 'nothing new is told');
       await p.waitForTimeout(500);
       assert.deepEqual(await phases(), [], 'not measured again');
       await p.click('.kw-pop [data-way="hold"]');

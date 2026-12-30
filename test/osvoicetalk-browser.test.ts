@@ -10,8 +10,8 @@ describe('what the OS view says aloud', () => {
   before(async () => void (k = await voiceKriya({ replyWindow: 0 }))); // what comes later is no longer the conversation
   after(async () => void (await k?.close()));
   beforeEach(async () => {
-    k.said.length = 0;
     for (const p of k.ctx.pages()) await p.close();
+    k.said.length = 0; // after that: a page may still ask for a line while it closes
   });
   const LATER = 'Started it, I will tell you when it is done.';
 
@@ -74,13 +74,17 @@ describe('what the OS view says aloud', () => {
 
   test('typed: a result that comes later is not said', async () => {
     const p = await k.os();
+    // Older updates still wait from the tests before, and one is read after a quiet moment in focus: that is not what is meant here.
+    const readUpdates = (on: boolean) => p.evaluate(async (o) => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow().updates.setAloud(o), on);
+    await readUpdates(false);
     await p.fill('#kriya textarea', 'watch job4'), await p.press('#kriya textarea', 'Enter');
     await p.locator('#kriya .k-kri', { hasText: 'Watching job4' }).waitFor();
     await sleep(400);
     await k.unasked('unwatch job4');
     await p.locator('#kriya .k-kri', { hasText: 'reports job4' }).waitFor();
-    await sleep(800);
+    await sleep(2500);
     assert.deepEqual(k.texts(), []);
+    await readUpdates(true);
   });
 
   test('a question that waits is said where it was asked by voice, and not in Classic beside it', async () => {
