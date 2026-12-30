@@ -2055,9 +2055,10 @@ export async function stop(id: string, by: { agent?: string; user?: boolean }) {
     update(() => (w.limitWait = null));
     // What it was given but never got stays in its queue.
     putBack(w);
+    update(() => (w.awaitingAnswer = false));
+    releaseShellAsk(w); // an answer its shell never took waits with the rest (WORKERSTOP1)
     armWake(w);
     setStatus(w, 'stopped');
-    update(() => (w.awaitingAnswer = false));
     // Told only when the user stopped it; the agent knows when it did it itself.
     if (by.user) relay(w, 'stopped', 'The user stopped this host worker from the launchpad.');
   }

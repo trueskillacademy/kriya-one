@@ -910,6 +910,7 @@ export function progress(id: string, text: string) {
 
 export function askMaster(id: string, question: string) {
   const w = getWorker(id);
+  if (w.status === 'stopped') throw new WorkerError('this worker was stopped');
   awaitingAnswer.add(id);
   store.update(() => (w.askedAt = now()));
   enqueue(`worker "${w.name}" (${w.id}) asks`, `${question}\n(Answer with message_worker.)`);
@@ -1065,6 +1066,9 @@ export async function stopWorker(idOrName: string) {
   store.update(() => (w.limitWait = null));
   // What it was given but never got stays in its queue.
   putBack(w);
+  // Its question is over (WORKERSTOP1); an answer its shell never took waits with the rest.
+  awaitingAnswer.delete(w.id);
+  releaseShellAsk(w);
   armWake(w);
   setStatus(w, 'stopped');
   try {
