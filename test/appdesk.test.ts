@@ -106,6 +106,27 @@ describe('added when a web app is published', () => {
     assert.deepEqual(JSON.parse(of(l, '/manifest.json')!.toString()), { name: 'Mine', start_url: './', icons: [] });
     assert.equal(of(l, '/app.webmanifest'), undefined);
   });
+  test('what is added is part of what the user approves: another icon is another checksum, and each added file is in it', async () => {
+    await made('web', 'Signup');
+    const folder = f.publish.getApp('signup')!.folder;
+    const scan = () => f.publish.scanDeployFolder(folder);
+    const one = scan();
+    const added = one.files.filter((e: any) => /^\/app[.-]/.test(e.webPath) || e.webPath === '/index.html');
+    assert.ok(added.length >= 5, 'the manifest, three icons, the page: ' + added.map((e: any) => e.webPath));
+    assert.equal(scan().fingerprint, one.fingerprint, 'the same again');
+    const own = f.publish.deployHooks.files;
+    try {
+      const change = (webPath: string) => (at: string, l: any[]) => own!(at, l).map((e) => (e.webPath === webPath ? { ...e, data: Buffer.concat([e.data!, Buffer.from(' ')]) } : e));
+      for (const e of added) {
+        f.publish.deployHooks.files = change(e.webPath);
+        assert.notEqual(scan().fingerprint, one.fingerprint, `${e.webPath} changed after the approval`);
+      }
+      f.publish.deployHooks.files = undefined;
+      assert.notEqual(scan().fingerprint, one.fingerprint, 'nothing added');
+    } finally {
+      f.publish.deployHooks.files = own;
+    }
+  });
 });
 
 describe('with real apps', () => {

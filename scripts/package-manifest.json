@@ -6,7 +6,20 @@
   },
   "app": {
     "$comment": "Files the installed app folder must hold (relative to it).",
-    "files": ["server/main.ts", "server/updatebackup.mjs", "server/vendor-winres/index.js", "web/universe/index.html", "web/universe/apps/sheet/app.js", "web/universe/apps/document/app.js", "web/universe/apps/presentation/app.js", "web/vendor/ooxml-sheet/LICENSES.txt", "web/vendor/ooxml-office/LICENSES.txt", "web/vendor/ooxml-make/LICENSES.txt", "THIRD_PARTY_LICENSES.md", "NOTICE", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
+    "files": ["server/main.ts", "server/updatebackup.mjs",
+      "server/workerreads.ts",
+      "server/mailaccounts.ts",
+      "server/appdesk.ts",
+      "server/designmd.ts",
+      "server/hosts/leftovers.ts",
+      "bin/kriya-tool-run.mjs",
+      "bin/kriya-tool-relay.mjs",
+      "tools/mail/mcp.mjs",
+      "brands/kriya/DESIGN.md",
+      "web/appwindow.js",
+      "web/one/lists.js",
+      "web/one/cards/mail.js",
+      "web/one/cards/disk.js", "server/vendor-winres/index.js", "web/universe/index.html", "web/universe/apps/sheet/app.js", "web/universe/apps/document/app.js", "web/universe/apps/presentation/app.js", "web/vendor/ooxml-sheet/LICENSES.txt", "web/vendor/ooxml-office/LICENSES.txt", "web/vendor/ooxml-make/LICENSES.txt", "THIRD_PARTY_LICENSES.md", "NOTICE", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
   },
   "bundle": {
     "$comment": "NAT-NOTMUX1: what the Mac and Linux desktop apps bundle beyond the source (package-check.mjs --bundle, which the packagers pass): tmux 3.5a (scripts/build-tmux.sh), which must run on the machine that built it. Not in the one-line source install (it uses a system tmux, else Claude Code on a pseudo-terminal).",

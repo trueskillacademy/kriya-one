@@ -25,7 +25,7 @@ const TEMPLATES = path.resolve(import.meta.dirname, '..', 'templates', 'skills')
 fs.mkdirSync(JOB, { recursive: true });
 put(path.join(AGENT, 'tools', 'mine', 'manifest.json'), JSON.stringify({ name: 'mine', description: 'The user’s own words', mcp: { command: 'node', args: ['mcp.mjs'] } }));
 put(path.join(AGENT, 'tools', 'mine', 'mcp.mjs'), '');
-for (const f of ['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md', 'tools/mine.md', 'own-note.md', 'data.json']) put(path.join(REF, f), `text of ${f}`);
+for (const f of ['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md', 'tools/mail.md', 'tools/mine.md', 'own-note.md', 'data.json']) put(path.join(REF, f), `text of ${f}`);
 fs.cpSync(path.join(TEMPLATES, 'write-a-skill'), path.join(SKILLS, 'write-a-skill'), { recursive: true });
 skill('learned');
 put(path.join(SKILLS, 'learned', 'scripts', 'run.sh'), 'echo hi');
@@ -50,7 +50,7 @@ put(path.join(ROOT, 'elsewhere', 'SKILL.md'), '---\nname: linked\ndescription: W
 fs.symlinkSync(path.join(ROOT, 'elsewhere'), path.join(SKILLS, 'linked'));
 put(path.join(AGENT, 'state', 'skills.json'), JSON.stringify({ disabled: ['off'] }));
 
-const OPEN = [...['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md'].map((f) => path.join(REF, f)), path.join(SKILLS, 'write-a-skill', 'SKILL.md'), path.join(SKILLS, 'learned', 'SKILL.md'), path.join(SKILLS, 'learned', 'scripts', 'run.sh')];
+const OPEN = [...['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md', 'tools/mail.md'].map((f) => path.join(REF, f)), path.join(SKILLS, 'write-a-skill', 'SKILL.md'), path.join(SKILLS, 'learned', 'SKILL.md'), path.join(SKILLS, 'learned', 'scripts', 'run.sh')];
 const LEFT_OUT = [...['tools/mine.md', 'own-note.md', 'data.json'].map((f) => path.join(REF, f)), ...['secret', 'secretbeside', 'withstate', 'withenv', 'withlink', 'toobig', 'personal', 'phone', 'saved', 'off', 'linked', '.updates/canvas-app'].map((n) => path.join(SKILLS, n, 'SKILL.md'))];
 /** Stays closed: sign-ins, keys, vault, memory, other workers' folders, Kriya's own state. */
 const CLOSED = [
@@ -110,6 +110,18 @@ console.log(JSON.stringify(out));`);
       for (const f of [...LEFT_OUT, ...CLOSED]) assert.ok(['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(String(got[f]!.read)), `${f} read: ${got[f]!.read}`);
       for (const f of [...OPEN, ...LEFT_OUT, ...CLOSED]) for (const w of [got[f]!.write, got[f]!.beside]) assert.ok(['ENOENT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes(String(w)), `${f} written: ${w}`);
     });
+  test('the brand’s colours and fonts (design-tokens.json, DS1) lie beside them: read, never written', () => {
+    const tokens = put(path.join(AGENT, 'design-tokens.json'), '{}');
+    try {
+      for (const where of ['engine', 'shell'] as const) {
+        const got = probe(eg.engineGuard(ctx()), [tokens, ...OPEN], where);
+        for (const f of [tokens, ...OPEN]) assert.equal(got[f]!.read, true, `${where} ${f}: ${got[f]!.read}`);
+        assert.ok(['EACCES', 'EPERM', 'EROFS'].includes(String(got[tokens]!.write)), String(got[tokens]!.write));
+      }
+    } finally {
+      fs.rmSync(tokens);
+    }
+  });
   test('a session that is not a normal worker gets nothing of it', () => {
     for (const where of ['engine', 'shell'] as const) {
       const got = probe(eg.engineGuard(ctx({ howTos: undefined })), OPEN, where);
@@ -134,7 +146,7 @@ console.log(JSON.stringify(out));`);
 
 describe('GUARD-RELAX1 b · what is opened', () => {
   test('exactly the closed list', () => {
-    const want = [...['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md'].map((f) => path.join(REF, f)), path.join(SKILLS, 'learned'), path.join(SKILLS, 'write-a-skill')];
+    const want = [...['canvas.md', 'workers.md', 'making-tools.md', 'tools/web-browser.md', 'tools/mail.md'].map((f) => path.join(REF, f)), path.join(SKILLS, 'learned'), path.join(SKILLS, 'write-a-skill')];
     assert.deepEqual(reads.workerReads().sort(), want.map(real).sort());
   });
   test('a how-to Kriya writes is on the list, or it is decided here that it is not', () => {
