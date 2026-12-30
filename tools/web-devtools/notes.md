@@ -32,9 +32,10 @@ commit you audited. Web guidance: LCP ≤ 2.5 s and CLS ≤ 0.1 are "good".
 
 ### Gotchas
 
-- **Files:** leave `filePath` out. Screenshots come back inline and the trace summary is in the reply. A given
-  `filePath` must be inside the tool's own folder (`/var/lib/kriya-devtools/s-…/files`; the refusal names it). You
-  can read files there for a day. Uploads (`upload_file`) take only files from that folder.
+- **Files:** leave `filePath` out and screenshots come back inline, the trace summary in the reply. To keep one, give a
+  full path in your own job folder: `take_screenshot({filePath: '<job folder>/shots/home.png'})`, a trace's `filePath`
+  (`….json.gz`), or `lighthouse_audit({outputDirPath: '<job folder>/audit'})`. Other places, and links that lead out of
+  your folder, are refused. Uploads (`upload_file`) and heap snapshots don't use your job folder.
 - `take_snapshot` gives element `uid`s for `click`, `fill`, `hover` and `drag`. Take a new one after the page changes.
 - The browser closes after 15 idle minutes. The next call starts a fresh one, so open the page again.
 - **WebGL / 3D pages:** pause continuous `requestAnimationFrame` render loops (or render on demand) before taking screenshots in CPU-only headless Chrome so software rendering does not stall or spike memory.

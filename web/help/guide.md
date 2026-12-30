@@ -703,7 +703,8 @@ Advanced only.
   first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
   answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
-  errors, network, Lighthouse), with no logins and no access to your browser or the vault.
+  errors, network, Lighthouse), with no logins and no access to your browser or the vault. A worker can keep its
+  screenshots, traces and reports in its own work folder, so you and the assistant can open them.
 - **Code graph savings**: what the code graph saved.
 - **VS Code**: what the assistant may do in VS Code (see [VS Code](#vs-code)).
 - **Terminal**: the developer terminal on or off (see [Tools, Agent console and
