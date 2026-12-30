@@ -23,7 +23,7 @@ export interface Pin {
  * whoever publishes them fills in the size and the SHA-256 the build prints.
  */
 export const PINS: Record<string, Pin | null> = {
-  'darwin-arm64': null,
+  'darwin-arm64': { file: 'kriya-app-shell-darwin-arm64', size: 6004416, sha256: '5bf2809ec837cf6ca63093c00469e5972ac424dd6a42459f7ce45668a3a089db' },
   'darwin-x64': null,
   'win32-x64': null,
   'win32-arm64': null,

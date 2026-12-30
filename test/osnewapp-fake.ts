@@ -11,7 +11,7 @@ import path from 'node:path';
 const WEB = path.resolve(import.meta.dirname, '..', 'web');
 export const TOOL_START = `import http from 'node:http';\nhttp.createServer((q, r) => r.setHeader('content-type', 'text/html').end('<!doctype html><h1>Packing list</h1>')).listen(Number(process.env.PORT), '127.0.0.1');\n`;
 
-export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32' | 'linux'; published?: boolean; home?: string } = {}) {
+export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32' | 'linux'; published?: boolean; home?: string; /** A folder with the built program (native-shell/BUILD.md): its real pin and the Mac's real signing. */ real?: string } = {}) {
   const HOME = o.home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'upa-newapp-'));
   const system = o.system ?? 'darwin';
   Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: process.env.KRIYA_NATIVE_GUARD ?? 'off', UPA_TOOLS: 'none', UPA_NO_AGENTS: '1', UPA_TMUX_SOCKET: `upa-test-newapp-${process.pid}` });
@@ -32,7 +32,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
 
   // the download
   const shell = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'tiny.exe'));
-  const body = Buffer.concat([shell, crypto.randomBytes(3 * 1024 * 1024)]);
+  const body = o.real ? fs.readFileSync(path.join(o.real, parts.PINS['darwin-arm64']!.file)) : Buffer.concat([shell, crypto.randomBytes(3 * 1024 * 1024)]);
   const down = { gate: null as Promise<void> | null, status: 200, asked: 0 };
   const files = http.createServer(async (q, r) => {
     down.asked++;
@@ -46,7 +46,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
   });
   await new Promise<void>((ok) => files.listen(0, '127.0.0.1', ok));
   const pin = { file: 'shell', size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') };
-  const p = parts.createParts({ dir: path.join(HOME, '.one', 'app-parts'), platform: system, arch: 'x64', pins: { [`${system}-x64`]: o.published === false ? null : pin }, url: `http://127.0.0.1:${(files.address() as AddressInfo).port}/v`, waitMs: 5 });
+  const p = parts.createParts({ dir: path.join(HOME, '.one', 'app-parts'), platform: system, ...(o.real ? { arch: 'arm64' } : { arch: 'x64', pins: { [`${system}-x64`]: o.published === false ? null : pin } }), url: `http://127.0.0.1:${(files.address() as AddressInfo).port}/v`, waitMs: 5 });
 
   // the worker
   const jobs: { id: string; a: any }[] = [];
@@ -68,7 +68,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
   };
   newapp._setDeps({
     parts: () => p,
-    pack: (a) => pack.packApp({ ...a, places: pack.placesFor(system, path.join(HOME, 'home'), {}), run: async () => ({ ok: true, out: '' }) }),
+    pack: (a) => pack.packApp({ ...a, places: pack.placesFor(system, path.join(HOME, 'home'), {}), ...(o.real ? {} : { run: async () => ({ ok: true, out: '' }) }) }),
     start: (f, a) => void started.push([f, a]),
     spawn: ((a: any) => {
       const id = `wfake${jobs.length + 1}`;
