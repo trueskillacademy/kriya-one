@@ -58,10 +58,14 @@ describe('the parts for native apps', () => {
   });
   test('pinned, but not on the server: not available yet, not a broken download', async () => {
     how = (_, r) => void r.writeHead(404).end();
-    const { p } = make();
+    const { p, dir } = make();
     await assert.rejects(p.get(), { code: 'unavailable' });
     assert.equal(ranges.length, 1, 'no second try');
     assert.match(state(p).note!, /not available yet/);
+    const at = path.join(dir, 'shell-1.0.0', pin.file); // put there by hand meanwhile
+    fs.writeFileSync(at, body);
+    assert.deepEqual([state(p).state, state(p).note], ['have', null]);
+    assert.equal(await p.file(), at);
   });
   test('downloaded, checked, there after a restart, removed', async () => {
     const { p, dir } = make();

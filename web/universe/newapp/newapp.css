@@ -74,7 +74,8 @@
 .na-make svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .na .na-make[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ts-focus); }
 .na-form .na-make-note { margin: 7px 0 0; font-size: 13px; }
-.na-form .na-note { margin-bottom: 14px; padding-left: 10px; border-left: 3px solid var(--ts-amber-600, #C27803); overflow-wrap: anywhere; }
+.na-note { margin-bottom: 14px; padding-left: 10px; border-left: 3px solid var(--ts-amber-600, #C27803); overflow-wrap: anywhere; }
+.na-ready .na-note { margin: 12px 0 0; }
 .na-form [data-say] { margin-top: 14px; }
 .na-form [data-say] small { font-size: 13px; font-weight: 400; }
 .na-look { display: grid; place-content: center; justify-items: center; gap: 10px; min-width: 0; padding: 14px; border-radius: 18px; background: linear-gradient(160deg, #6FA6F5, #FFDCC2); color: #0B1433; font-weight: 600; text-align: center; }

@@ -169,13 +169,14 @@ function ready(desk) {
   const el = show(desk, cannot ? `${sys} apps` : `Get ready to make ${sys} apps`, `${cannot ? '' : `<p class="na-sub">${desk.phone ? `The app is made for ${HOST}, and the download goes there. Not onto this phone.` : 'You do this once. After that, you start right away.'}</p>`}<div class="na-ready"><div class="pic">${PICTURES.native}</div><div>${
     cannot
       ? `<p>Making ${sys} apps is not available yet. It comes with a later version of Kriya.</p><p>A Kriya desktop app or a web app can be made today.</p><div class="na-row"><button type="button" class="na-btn go" data-later>Pick another kind</button></div>`
-      : `<p>Kriya needs a few more parts for this. They did not come with Kriya, so people who never make such an app never have to download them.</p><p class="size">${size(p.size)}</p><p>You can describe your app while they arrive.</p><div class="na-row"><button type="button" class="na-btn go" data-get>Download</button><button type="button" class="na-btn" data-later>Not now</button><p class="na-err" role="alert">${esc(p.note)}</p></div>`
+      : `<p>Kriya needs a few more parts for this. They did not come with Kriya, so people who never make such an app never have to download them.</p><p class="size">${size(p.size)}</p><p>You can describe your app while they arrive.</p>${p.note ? `<p class="na-note">${esc(p.note)}</p>` : ''}<div class="na-row"><button type="button" class="na-btn go" data-get>Download</button><button type="button" class="na-btn" data-later>Not now</button><p class="na-err" role="alert"></p></div>`
   }</div></div>`);
   el.querySelector('[data-later]').onclick = () => openNewApp(desk);
   const g = el.querySelector('[data-get]');
   if (g) g.onclick = () => work(el, g, async () => {
     await post(desk, 'parts/get', { id: 'base' });
     await refresh(desk);
+    if (base(s).state === 'failed') return ready(desk); // at once: said here, before anybody describes an app for nothing
     form(desk, 'native');
   });
 }

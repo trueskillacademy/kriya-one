@@ -206,6 +206,26 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     }
   });
 
+  test('the download is not there yet: said calmly, as a note and not as an error; dark', async () => {
+    await f.call('parts/remove', { id: 'base' });
+    f.down.status = 404;
+    const p = await desk(WIDE, 'dark');
+    await cards(p);
+    await p.getByRole('button', { name: /Native OS app/ }).click();
+    assert.equal(await p.locator('.na-note').count(), 0);
+    await p.getByRole('button', { name: 'Download', exact: true }).click();
+    // It failed at once: said on the same page. A little later: in the form, and on this page when it is opened again.
+    const said = 'The parts are not available yet. Nothing was downloaded.';
+    await p.locator('.na-ld, .na-note', { hasText: said }).waitFor();
+    if (await p.getByRole('button', { name: 'Back' }).isVisible()) await p.getByRole('button', { name: 'Back' }).click(), await p.getByRole('button', { name: /Native OS app/ }).click();
+    await p.waitForFunction(() => document.querySelectorAll('dialog').length === 1); // the one before is gone
+    assert.equal(await p.locator('.na-ready .na-note').textContent({ timeout: 2000 }), said);
+    assert.equal(await p.locator('.na-err').textContent(), '');
+    await fits(p);
+    f.down.status = 200;
+    await p.close();
+  });
+
   test('phone: all three cards, the download goes to the computer, a build to its end', async () => {
     await f.call('parts/remove', { id: 'base' });
     const p = await desk(PHONE);
