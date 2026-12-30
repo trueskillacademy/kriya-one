@@ -90,6 +90,7 @@ html:has(> .cmp-page) { background: transparent; }
 .next span { min-width: 0; overflow-wrap: anywhere; }
 .link { min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--ts-link) !important; font-weight: 600 !important; text-decoration: underline; text-underline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.acts .deny { margin-left: 16px; } /* not right beside the yes */
 .fine { font-size: 13px; line-height: 1.4; }
 
 @media (forced-colors: active) { .cmp { background: Canvas; } .meter i, .stop-sq { background: CanvasText; } }

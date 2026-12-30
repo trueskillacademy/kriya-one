@@ -391,6 +391,9 @@ body.compact-bar .clock { display: none; }
 .card .warnings { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .card .warn { padding: 6px 8px; border-radius: var(--ts-radius-xs); background: var(--ts-warning-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-warning) 40%, transparent); font-size: 12.5px; line-height: 1.4; }
 .approval-bar .warn-flag { color: var(--ts-warning); font-weight: 600; cursor: help; }
+/* AP1: Deny is never right beside the main button: another button stands between, or this gap. */
+.deny + .primary { margin-left: 20px; }
+.card.approval .row input { flex-basis: 100%; } /* the buttons stay in one row below it */
 /* A list approved in one go (vocab_suggest's words, R11): a tick box each; the user unticks the ones to leave out. */
 .card .ticklist { margin: 0 0 10px; padding: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-xs); background: var(--ts-surface); }
 .card .ticklist legend { display: flex; gap: 10px; align-items: center; width: 100%; padding: 6px 8px; border-bottom: 1px solid var(--ts-border); float: left; }
@@ -1261,7 +1264,7 @@ body.tv.tv-chat .layout > .chat {
   .approval-bar .q { max-width: none; flex: 1 1 0; min-width: 0; }
   .approval-bar .flag { font-size: 11px; }
   .approval-bar input { flex: 1 1 100%; min-width: 0; order: 2; }
-  .approval-bar button { order: 3; flex: 1; }
+  .approval-bar button { order: 3; flex: 1 1 auto; white-space: nowrap; }
   .item-bar select { max-width: 130px; }
   .item-bar .open { padding: 0 6px; }
   .item-tabs button { max-width: 180px; min-width: 112px; padding: 0 4px 0 10px; }

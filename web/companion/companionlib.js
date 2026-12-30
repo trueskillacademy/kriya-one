@@ -185,7 +185,7 @@ function workView(s, l) {
     const about = !voice && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}.` : '';
     return {
       icon: 'circle-help', title: s.ask.question, sub: [to.length ? `To ${to.join(', ')}.` : '', about, s.ask.detail].filter(Boolean).join(' '), warnings: s.ask.warnings ?? [], alert: true, asks: true, stop: canStop(s), next,
-      acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'No', '']],
+      acts: [['yes', voice ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'Deny', 'deny']],
       fine: !voice ? 'This needs a click. A spoken yes is not enough.' : l.mic === 'listening' && !l.muted && !l.hold && !l.other ? 'Or say “Yes, send it”.' : '',
     };
   }

@@ -59,7 +59,7 @@ test('what can be done with a request: Undo, Show me only when the change is som
   assert.deepEqual(acts({ phase: 'stopped', job: { ...S().job, state: 'stopped', goOn: true } }, 'sheet'), ['undo', 'go-on']);
   assert.equal(R.below(S({ undo: null }), { id: 'sheet' }), null);
   const q = R.below(S({ phase: 'asking', ask: { id: 'a', question: 'Send it?', detail: '', recipients: ['priya@example.com'], voiceAllowed: true, warnings: ['w'], target: 'priya@example.com' } }), null);
-  assert.deepEqual([q.kind, q.sub, q.acts.map((a: string[]) => a[1]), q.warnings], ['ask', 'To priya@example.com.', ['Yes, send it', 'Not now'], ['w']]);
+  assert.deepEqual([q.kind, q.sub, q.acts.map((a: string[]) => a[1]), q.warnings], ['ask', 'To priya@example.com.', ['Yes, send it', 'Deny'], ['w']]);
 });
 
 test('read aloud: only the answer to something said here; never room talk or a Classic reply', () => {

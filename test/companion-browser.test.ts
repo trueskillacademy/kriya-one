@@ -167,6 +167,11 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await go('asking-send');
     await say(p, 'work-title', /Send the mail/);
     assert.equal(await p.getAttribute('#work', 'data-asks'), '');
+    // AP1: Deny, and not right beside the yes.
+    const [yes, no] = [(await p.locator('[data-do="yes"]').boundingBox())!, (await p.locator('[data-do="no"]').boundingBox())!];
+    assert.equal(await p.textContent('[data-do="no"]'), 'Deny');
+    assert.ok(no.x - yes.x - yes.width >= 20 || no.y >= yes.y + yes.height, JSON.stringify([yes, no]));
+    if (process.env.DENY_SHOTS) for (const mode of ['light', 'dark']) await p.evaluate((m) => (document.documentElement.dataset.theme = m), mode), await p.waitForTimeout(250), await p.screenshot({ path: `${process.env.DENY_SHOTS}/companion-question-${mode}.png` });
     await go('result');
     await p.waitForTimeout(1500);
     assert.match((await p.textContent('#work-title'))!, /the total is 2,450/);

@@ -39,7 +39,7 @@ what you want in plain words (“compact the conversation”, “switch to Sonne
 - **assistant**: its replies. Spoken replies have a small speaker button to play them again.
 - **note**: progress notes it posts while it works.
 - **N steps**: a folded list of what it did (open it to see the steps).
-- **Approval needed**: a card where you approve or ask for changes (see [Approvals](#approvals)).
+- **Approval needed**: a card where you approve, deny or ask for changes (see [Approvals](#approvals)).
 - Worker updates, with a link to the worker in the Workers view.
 - **N updates** (next to the message count): things it said on its own later, for example when a worker finished.
   Press ▶ to hear them or ✕ to dismiss them on every device.
@@ -307,6 +307,7 @@ action. When it needs one:
 To decide:
 
 - Press **Approve** (a comment is optional), or write what should change and press **Request changes**.
+- Press **Deny** to say no. You can write a reason first; you don't have to.
 - Or say it: “approve”, “yes, go ahead”, “looks good”, or “request changes: make it shorter”. With several waiting,
   it asks which one.
 - On a clicker, double-press to answer the item on screen.
@@ -846,7 +847,7 @@ app and in its tray or menu bar icon. Nothing runs, listens or downloads before 
 - **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
   locked screen or sleep, unfinished work waits until you say "carry on". When something fails, the error stays until you press
   **Carry on** or **Leave it**, or ask for something new.
-- **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
+- **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". **Deny** or "no" says no. Paying and deleting always need a
   click.
 - **Deleting:** before Companion runs a command, Kriya checks whether it deletes something. Outside Companion's own
   folder it is held until you click, and one click lets that one command run once. The check can't see everything: a

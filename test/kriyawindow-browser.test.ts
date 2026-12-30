@@ -220,6 +220,11 @@ describe('Kriya’s window', () => {
     await until(() => p.locator('[data-act="no"]').isVisible(), 'asked again');
     await shot('question');
     await p.waitForTimeout(420);
+    // AP1: Deny, and not right beside the yes.
+    const [yes, no] = [(await p.locator('[data-act="yes"]').boundingBox())!, (await p.locator('[data-act="no"]').boundingBox())!];
+    assert.equal(await p.textContent('[data-act="no"]'), 'Deny');
+    assert.ok(no.x - yes.x - yes.width >= 20 || no.y >= yes.y + yes.height, JSON.stringify([yes, no]));
+    if (process.env.DENY_SHOTS) for (const mode of ['light', 'dark']) await p.evaluate((m) => (document.documentElement.dataset.theme = m), mode), await p.waitForTimeout(250), await p.screenshot({ path: `${process.env.DENY_SHOTS}/os-desktop-question-${mode}.png` });
     await p.click('[data-act="no"]');
     await until(async () => !(await p.locator('[data-act="no"]').count()), 'answered');
     assert.equal((await lines()).length, 1);

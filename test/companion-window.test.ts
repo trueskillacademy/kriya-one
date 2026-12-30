@@ -195,6 +195,7 @@ describe('COMPANION1 what is shown', () => {
     const v = cl.view(S({ phase: 'asking', ask: { ...ask, voiceAllowed: false } }), L());
     assert.match(v.work.fine, /needs a click/);
     assert.deepEqual(acts(v), ['yes', 'no']);
+    assert.deepEqual(v.work.acts.map((a: string[]) => a[1]), ['Yes, do it', 'Deny']);
   });
 
   test('nothing is spoken: a result is text, and it stays while the next sentence is heard', () => {

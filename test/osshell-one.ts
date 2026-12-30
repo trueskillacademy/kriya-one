@@ -14,8 +14,8 @@ const job = (id: string, name: string, o: object = {}) => ({ id, name, task: `Do
 const host = (id: string, name: string, o: object = {}) => ({ ...job(id, name), machine: 'build-box', machineLabel: 'Build Box', awaitingAnswer: false, question: null, contextPct: 10, attach: '', allow: [], ...o });
 const page = (t: string) => `<!doctype html><title>${t}</title><h1>${t}</h1><input id="typed">`;
 
-/** workers: false: a Kriya with none at all. */
-export async function shell({ workers = true } = {}) {
+/** workers: false: a Kriya with none at all. asks: Kriya's own session is there, to ask for an approval (k.master). */
+export async function shell({ workers = true, asks = false } = {}) {
   let hosts: any[] = [];
   const hostApi = http.createServer(async (q, r) => {
     for await (const _ of q);
@@ -30,6 +30,7 @@ export async function shell({ workers = true } = {}) {
   const k = await kriyaOne({ testApps: false, prepare: (home: string) => {
     const f = path.join(home, 'state', 'state.json');
     const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (asks) s.sessions.master = { ...s.sessions['w-wtax1'] };
     if (!workers) s.workers = [];
     else s.workers.push(job('w-one', 'site-draft'), job('w-two', 'invoice-list', { harness: 'local', harnessLabel: 'Local · Qwen' }), job('w-three', 'translate', { harness: 'agy' }), job('w-four', 'daily-news', { status: 'done', finishedAt: ago(100), result: { status: 'done', summary: 'Four new items' } }), job('w-five', 'sign-test', { status: 'failed', finishedAt: ago(90), result: { status: 'failed', summary: 'No key' } }));
     fs.writeFileSync(f, JSON.stringify(s));

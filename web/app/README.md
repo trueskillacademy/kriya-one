@@ -37,7 +37,7 @@ api · dom · state · worker-strip-model
 | [timers.js](timers.js) | the usage timers and the break nudge; `activityBeat` | api, dom, state |
 | [cues.js](cues.js) | `sent()` and the cues after a send (`landed`, `turnStarted`), the bell button (`setBeeps`) | dom, timers |
 | [idle.js](idle.js) | input as activity (`markActive`, `watchFrame`), the focus taken back when idle (`focusSink`) | dom, timers |
-| [approvals.js](approvals.js) | `tapDecide()` (a decision on the panel's own card or bar), `pendingApprovals()` | api, cues, state |
+| [approvals.js](approvals.js) | `tapDecide()` (a decision on the panel's own card or bar), `denyButton()` (Deny on each of them), `pendingApprovals()` | api, cues, dom, state |
 | [via.js](via.js) | what pressed a voice button (`viaOf`: mouse, touch, pen, keyboard), for the shortcut tip | – |
 | [composer.js](composer.js) | the message box, Send (it also sends a take being recorded: Settings → Voice), attachments and their uploads, `tryPrompt` | api, cues, dom, layout, state, via |
 | [read-aloud.js](read-aloud.js) | which new messages this tab speaks (`speakNew`), the early SAY line (`speakEarly`) | api, cues, dom, state |

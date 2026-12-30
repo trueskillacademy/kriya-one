@@ -139,7 +139,7 @@ export function below(s, front, seen = false) {
     const told = `${s.ask.question} ${s.ask.detail}`.toLowerCase();
     const to = (s.ask.recipients ?? []).filter((x) => !told.includes(x.toLowerCase()));
     const about = !s.ask.voiceAllowed && s.ask.target && !told.includes(s.ask.target.toLowerCase()) ? `For: ${s.ask.target}. ` : '';
-    return { kind: 'ask', title: s.ask.question, sub: `${to.length ? `To ${to.join(', ')}. ` : ''}${about}${s.ask.detail ?? ''}`.trim(), warnings: s.ask.warnings ?? [], acts: [['yes', s.ask.voiceAllowed ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'Not now', '']], next };
+    return { kind: 'ask', title: s.ask.question, sub: `${to.length ? `To ${to.join(', ')}. ` : ''}${about}${s.ask.detail ?? ''}`.trim(), warnings: s.ask.warnings ?? [], acts: [['yes', s.ask.voiceAllowed ? 'Yes, send it' : 'Yes, do it', 'go'], ['no', 'Deny', 'deny']], next };
   }
   // What it does is in the line at the top and in the steps: only what can be done is here.
   if (working(s)) return { kind: 'work', title: '', sub: '', warnings: [], acts: away(s, front, false), next };
