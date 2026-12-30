@@ -871,7 +871,8 @@ trash…**; Kriya asks once more with exactly that list.
   the folder. Folders made before this version have no such record, so they always stay.
 - A finished worker can be continued with a message, so its files stay. **End for good…** ends that; then look again
   after a day.
-- Links in a folder are not followed: what they point at is never touched.
+- Links in a folder are not followed: what they point at is never touched. They are not copied back to Kriya either; the
+  line says how many there are.
 
 A Kriya Host older than 0.4.13 shows a warning: on Linux machines that guard with bubblewrap (Debian, Fedora, Arch,
 openSUSE) it can't run guarded host workers, so they are refused there with a message until you update it.
