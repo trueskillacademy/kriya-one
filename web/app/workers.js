@@ -7,7 +7,7 @@ import { icon } from '/ui/icons.js';
 import { confirm, copyButton, segmented, skeleton } from '/ui/kit/kit.js';
 import { keyed } from '/ui/kit/live.js';
 import { api } from '/ui/app/api.js';
-import { tapDecide } from '/ui/app/approvals.js';
+import { denyButton, tapDecide } from '/ui/app/approvals.js';
 import { registerView, setView, setViewTimer } from '/ui/app/canvas.js';
 import { fleetEntry } from '/ui/app/fleetmap.js';
 import { $body, fileLink, h, md, time, toast } from '/ui/app/dom.js';
@@ -651,6 +651,7 @@ function approvalPane(e) {
       h('div', { class: 'small muted', style: 'margin-bottom:8px' }, a.title),
       h('div', { class: 'pre' }, a.details)),
     h('form', { class: 'row msg-form', onsubmit: (ev) => (ev.preventDefault(), decide('approve', ev)) }, comment,
+      denyButton(a.id, () => comment.value),
       h('button', { type: 'button', onclick: (ev) => decide('changes', ev) }, 'Request changes'),
       h('button', { class: 'primary' }, 'Approve')));
   return { el, poll: null, back: backBtn };

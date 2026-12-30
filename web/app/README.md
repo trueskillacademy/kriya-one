@@ -37,7 +37,7 @@ api · dom · state · worker-strip-model
 | [timers.js](timers.js) | the usage timers and the break nudge; `activityBeat` | api, dom, state |
 | [cues.js](cues.js) | `sent()` and the cues after a send (`landed`, `turnStarted`), the bell button (`setBeeps`) | dom, timers |
 | [idle.js](idle.js) | input as activity (`markActive`, `watchFrame`), the focus taken back when idle (`focusSink`) | dom, timers |
-| [approvals.js](approvals.js) | `tapDecide()` (a decision on the panel's own card or bar), `pendingApprovals()` | api, cues, state |
+| [approvals.js](approvals.js) | `tapDecide()` (a decision on the panel's own card or bar), `denyButton()` (Deny on each of them), `pendingApprovals()` | api, cues, dom, state |
 | [via.js](via.js) | what pressed a voice button (`viaOf`: mouse, touch, pen, keyboard), for the shortcut tip | – |
 | [composer.js](composer.js) | the message box, Send (it also sends a take being recorded: Settings → Voice), attachments and their uploads, `tryPrompt` | api, cues, dom, layout, state, via |
 | [read-aloud.js](read-aloud.js) | which new messages this tab speaks (`speakNew`), the early SAY line (`speakEarly`) | api, cues, dom, state |
@@ -49,7 +49,7 @@ api · dom · state · worker-strip-model
 | [terminal.js](terminal.js) | the Agent console view (⋯ → Agent console; "Terminal" before 0.4.17); the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
 | [devterm.js](devterm.js) | ⋯ → Terminal, the developer terminal (server/devterm.ts): the first-time warning, then xterm.js over its WebSocket | api, canvas, dom, state, icons, panelauth |
 | [tools.js](tools.js) | the Tools view | canvas, dom, state |
-| [lifecycle.js](lifecycle.js) | CV2: canvas lifecycle pill & one-click selector popover on `.item-bar`, plus the canvas switcher drawer (`#btn-canvases`) with lifecycle filter chips and non-destructive "Close all temporary" | api, canvas, dom, state |
+| [lifecycle.js](lifecycle.js) | CV2: canvas lifecycle pill & one-click selector popover on `.item-bar`, plus the canvas switcher drawer (`#btn-canvases`) with lifecycle filter chips non-destructive "Close all temporary" and CV3's "Recently closed" (`GET /api/canvas/closed`, `POST /api/canvas/<id>/reopen`) | api, canvas, dom, state |
 | [publish.js](publish.js) | PUB1: per-app Publish / Status button on `.item-bar`, `⋯` menu entry, and docked panel ON THE APP for publishable apps (`app.json`); hidden for personal Kriya tools | api, canvas, dom, state |
 | [memory.js](memory.js) | the Memory view | api, canvas, dom, state |
 | [master-status.js](master-status.js) | the top bar's status chips (full and compact), the thinking strip, Compact / Clear / Interrupt / Restart | api, canvas, dom, layout, render, state, status-dot |
@@ -58,9 +58,9 @@ api · dom · state · worker-strip-model
 | [voice-ui.js](voice-ui.js) | the speaker button, desk pause, the listening pill, hands-free, the voice chip and check | api, canvas, dom, state, status-dot, talk, updates |
 | [voice-only.js](voice-only.js) | voice-only mode: one big button (start, send, cancel, Repeat, back to the full panel), `setVoiceOnly`; the bar's switch on a phone | dom, state, talk, wake |
 | [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, fleetmap, render, state, terminal |
-| [worker-strip-model.js](worker-strip-model.js) | NAT-WSTRIP1: pure data normalization, priority sorting, 15-min recent filter, elapsed/relative formatting, and width-based capacity for the worker strip | – |
-| [worker-strip-view.js](worker-strip-view.js) | the worker strip itself: tiles, engine logos, state / host badges, "+N" overflow, native Popover API hover/focus/tap details; `workerStrip({ root, source, selected, open, openAll, tapOpens })`. The OS view's Kriya window has it too (../universe/kriya/strip.js) | worker-strip-model |
-| [worker-strip.js](worker-strip.js) | NAT-WSTRIP1: that strip docked above Classic's composer; a click opens the worker in Workers | canvas, layout, render, state, worker-strip-view, workers |
+| [worker-strip-model.js](worker-strip-model.js) | NAT-WSTRIP1: pure data normalization (also the preview's task, latest note and question), priority sorting, 15-min recent filter, elapsed/relative formatting, and width-based capacity for the worker strip | fleetmodel |
+| [worker-strip-view.js](worker-strip-view.js) | the worker strip itself: tiles, engine logos, state / host badges, "+N" overflow, and the small preview of a worker (hover, click, tap; a sheet on a narrow screen), whose Open details leads on; `workerStrip({ root, source, selected, open, openAll })`. The OS view's Kriya window has it too (../universe/kriya/strip.js) | worker-strip-model |
+| [worker-strip.js](worker-strip.js) | NAT-WSTRIP1: that strip docked above Classic's composer; Open details in its preview opens the worker in Workers | canvas, layout, render, state, worker-strip-view, workers |
 | [fleetmodel.js](fleetmodel.js) | FG1: the Fleet map's data without the DOM: `buildFleet`, `nodesFor` (the > 8 rule), `engineCounts`, `needsUpdate`, `fleetSummary`, `taskOf` | – |
 | [fleetmap.js](fleetmap.js) | FG1: the Fleet map view (`fleet`, ⋯ → Workers → Fleet map) and its button in the Workers view (`fleetEntry`); `GET /api/one/fleet`; the `fleet` painter | canvas, dom, fleetmodel, render, state |
 | [settings-menu.js](settings-menu.js) | the sliders menu, `settings()` (opens the Settings dialog) | api, cues, dom, layout, master-status, state, timers, updates, voice-ui |

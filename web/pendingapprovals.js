@@ -33,3 +33,15 @@ export function collectPending({ items, chat, host, server }) {
 export function pickForReview(pending, itemId) {
   return pending.find((a) => a.itemId === itemId) ?? pending[0] ?? null;
 }
+
+/**
+ * AP1: the Deny button of every approval card. For the server it is a decline like any other ('changes'); the comment says
+ * that it was a plain no, for the assistant and for the card. reason: what the person wrote, if anything.
+ */
+export const denyBody = (reason = '') => ({ decision: 'changes', comment: ['Denied', String(reason ?? '').trim()].filter(Boolean).join(': ') });
+/** A decided one in words: { word: its chip, said: what the person wrote with it, or '' }. */
+export function decidedView(a) {
+  if (a.status !== 'changes') return { word: a.status, said: a.comment ?? '' };
+  const no = /^Denied(?:: ([\s\S]*))?$/.exec(a.comment ?? '');
+  return no || a.list?.length ? { word: 'denied', said: no ? no[1] ?? '' : a.comment ?? '' } : { word: 'changes requested', said: a.comment ?? '' };
+}

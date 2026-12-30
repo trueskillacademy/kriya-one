@@ -5,6 +5,7 @@ import { clickerFromHost, initClicker } from '/ui/clicker.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
+import { denyBody } from '/ui/pendingapprovals.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { onAppMic } from '/ui/app/appmic.js';
@@ -199,7 +200,7 @@ function createTalk(desk) {
   }
   const decide = (yes) => S?.ask && ask('answer', { id: S.ask.id, yes, via: 'click' });
   /** Kriya's other questions (publishing, a worker's), as on their cards in Classic. */
-  const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: { decision: yes ? 'approve' : 'changes', comment: yes ? null : 'No' } }).catch((e) => note(plainError(e)));
+  const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: yes ? { decision: 'approve', comment: null } : denyBody() }).catch((e) => note(plainError(e)));
   initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => {} });
 
   // What could not be written down or sent: at the end of the conversation, with Resend, as in Classic.

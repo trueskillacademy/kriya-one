@@ -2,6 +2,7 @@
 // widget shows widgets.js; both are kept by the server (/api/os/desk/), so the desktop is the same in every browser.
 import { installMenuItem, openInstallDialog } from '../appinstall.js';
 import { trusted } from '../panelauth.js';
+import { denyBody } from '../pendingapprovals.js';
 import { keepTheme } from '../themeprefs.js';
 import { paintWall, SCENES } from './art.js';
 import { boxOf, cellAt, FIRST, gridOf, placeIcons, placeWidgets } from './desklayout.js';
@@ -199,14 +200,14 @@ export function makeDesktop(desk, el, page) {
     if (act === 'off') off(id);
     else if (act === 'size') resize(id);
     else if (act === 'classic') void page.classic();
-    else if (act === 'yes' || act === 'no') void decide(e, b, act === 'yes');
+    else if (['yes', 'no', 'deny'].includes(act)) void decide(e, b, act);
     else void music(act);
   };
   /** Kriya's own call (server/http.ts), for the person's own click only, and not one meant for what stood there before. */
-  async function decide(e, b, yes) {
+  async function decide(e, b, act) {
     if (!trusted(e) || (e.detail > 0 && performance.now() - shownAt < 400)) return;
     for (const x of b.parentElement.children) x.disabled = true;
-    await desk.api(`/api/approvals/${encodeURIComponent(b.dataset.id)}`, { body: { decision: yes ? 'approve' : 'changes', comment: '' } }).catch((x) => desk.toast(x.message));
+    await desk.api(`/api/approvals/${encodeURIComponent(b.dataset.id)}`, { body: act === 'deny' ? denyBody() : { decision: act === 'yes' ? 'approve' : 'changes', comment: '' } }).catch((x) => desk.toast(x.message));
     drawn.get('approvals').html = ''; // its buttons come anew
     await look();
   }

@@ -87,18 +87,19 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     }
   });
 
+  // The stand-in server fills no template: for pictures Kriya's colours are put in here.
+  const colour = (p: Page) => p.evaluate((c) => {
+    document.head.insertAdjacentHTML('beforeend', c);
+    for (const n of [...document.body.childNodes]) if (n.nodeType === 3 && /{{/.test(n.nodeValue!)) n.remove();
+    (document.querySelector('.mark') as HTMLElement).style.visibility = 'hidden';
+  }, `<style>${fs.readFileSync(path.resolve(import.meta.dirname, '..', 'brands/neutral/tokens.css'), 'utf8')}</style>`);
+
   test('pictures: the start screen, counting and choosing', { skip: process.env.SCREENSHOT_DIR ? false : 'SCREENSHOT_DIR' }, async () => {
     await go('idle');
     await fetch(`${base}/api/companion/start`, { method: 'POST', body: JSON.stringify({ model: 'claude/sonnet', effort: 'medium' }) }); // a last choice: it counts
-    // The stand-in server fills no template: Kriya's colours are put in here.
-    const colours = `<style>${fs.readFileSync(path.resolve(import.meta.dirname, '..', 'brands/neutral/tokens.css'), 'utf8')}</style>`;
     for (const scheme of ['light', 'dark'] as const) for (const [name, width] of [['desktop', 382], ['phone', 320]] as const) {
       const p = await open('notready');
-      await p.evaluate((c) => {
-        document.head.insertAdjacentHTML('beforeend', c);
-        for (const n of [...document.body.childNodes]) if (n.nodeType === 3 && /{{/.test(n.nodeValue!)) n.remove();
-        (document.querySelector('.mark') as HTMLElement).style.visibility = 'hidden';
-      }, colours);
+      await colour(p);
       await p.setViewportSize({ width, height: 600 });
       await p.emulateMedia({ colorScheme: scheme });
       await say(p, 's-line', /Starting in/);
@@ -167,6 +168,14 @@ describe('COMPANION1 Companion’s page', { skip: fs.existsSync(FAKE) ? false : 
     await go('asking-send');
     await say(p, 'work-title', /Send the mail/);
     assert.equal(await p.getAttribute('#work', 'data-asks'), '');
+    // AP1: Deny, and not right beside the yes.
+    const [yes, no] = [(await p.locator('[data-do="yes"]').boundingBox())!, (await p.locator('[data-do="no"]').boundingBox())!];
+    assert.equal(await p.textContent('[data-do="no"]'), 'Deny');
+    assert.ok(no.x - yes.x - yes.width >= 20 || no.y >= yes.y + yes.height, JSON.stringify([yes, no]));
+    if (process.env.DENY_SHOTS) {
+      await colour(p);
+      for (const colorScheme of ['light', 'dark'] as const) await p.emulateMedia({ colorScheme }), await p.waitForTimeout(250), await p.screenshot({ path: `${process.env.DENY_SHOTS}/companion-question-${colorScheme}.png` });
+    }
     await go('result');
     await p.waitForTimeout(1500);
     assert.match((await p.textContent('#work-title'))!, /the total is 2,450/);

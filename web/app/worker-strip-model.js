@@ -2,6 +2,8 @@
 // Normalizes S.workers, S.hostWorkers.workers and S.hostWorkers.approvals into sorted strip entries,
 // formats elapsed / last-progress times, and computes visible icon capacity from strip width.
 
+import { taskOf } from './fleetmodel.js';
+
 export const RECENT_WINDOW_MS = 15 * 60_000;
 
 export const ENGINE_META = {
@@ -86,6 +88,14 @@ function formatEngineLine(engine, w) {
   return `${meta.label} (${meta.vendor})`;
 }
 
+const oneLine = (x) => String(x ?? '').replace(/\s+/g, ' ').trim();
+
+/** The latest it said: the report of one that ended, else its last progress note ('' when there is none yet). */
+function noteOf(w, state) {
+  const res = state === 'finished' || state === 'failed' ? oneLine(typeof w?.result === 'string' ? w.result : w?.result?.summary) : '';
+  return (res || oneLine(w?.progress?.at?.(-1)?.text)).slice(0, 240);
+}
+
 function summarizeWorker(w, state) {
   if (state === 'asks' && w?.question) return String(w.question).trim();
   if (w?.waitingLabel) return String(w.waitingLabel).trim();
@@ -129,6 +139,10 @@ export function buildStripItems({ workers = [], hostWorkers = { workers: [], app
       hostIcon: pickHostIcon(machineRaw),
       state: 'asks',
       summary: 'Waiting for your approval',
+      task: taskOf(hw),
+      note: '',
+      question: 'Waiting for your approval',
+      endedAt: null,
       createdAt,
       lastProgressAt: createdAt,
       sortTs: Date.parse(createdAt) || now,
@@ -156,6 +170,10 @@ export function buildStripItems({ workers = [], hostWorkers = { workers: [], app
       hostIcon: isHost ? pickHostIcon(machine) : 'box',
       state,
       summary: summarizeWorker(w, state),
+      task: taskOf(w),
+      note: noteOf(w, state),
+      question: state === 'asks' ? oneLine(w.question) || 'It waits for your answer' : state === 'stalled' ? oneLine(w.waitingLabel) : '',
+      endedAt: state === 'finished' || state === 'failed' ? w.finishedAt ?? null : null,
       createdAt,
       lastProgressAt,
       sortTs: Date.parse(lastProgressAt) || Date.parse(createdAt) || 0,

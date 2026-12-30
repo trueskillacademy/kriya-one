@@ -29,7 +29,7 @@ function makeStrip(desk) {
     box.replaceChildren(...['worker-strip', 'worker-popover', 'worker-overflow-popover'].map((id) => document.adoptNode(page.getElementById(id))));
     hydrateIcons(box);
     view = workerStrip({
-      root: box, source, open, tapOpens: true,
+      root: box, source, open,
       openAll: () => desk.openApp('workforce'),
       selected: (item) => desk.front()?.id === 'workforce' && desk.front().title === item.name,
     });

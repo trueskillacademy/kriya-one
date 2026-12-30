@@ -7,10 +7,11 @@ import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { openTour } from '/ui/kit/tour.js';
 import { trusted } from '/ui/panelauth.js';
+import { decidedView, denyBody } from '/ui/pendingapprovals.js';
 import { syncPhoneKeys } from '/ui/phonekeys.js';
 import { attachReview, detachReview, pointButton } from '/ui/review.js';
 import { api } from '/ui/app/api.js';
-import { tapDecide } from '/ui/app/approvals.js';
+import { denyButton, tapDecide } from '/ui/app/approvals.js';
 import { place } from '/ui/app/canvasplace.js';
 import { h, toast } from '/ui/app/dom.js';
 import { micFrame } from '/ui/app/appmic.js';
@@ -291,10 +292,12 @@ function renderItem(item) {
         h('span', { class: 'q', title: a.title }, a.title),
         a.warnings?.length ? h('span', { class: 'warn-flag', title: a.warnings.join('\n') }, '⚠') : null,
         comment,
+        denyButton(a.id, () => comment.value),
         h('button', { onclick: (e) => decide('changes', e) }, 'Request changes'),
         h('button', { class: 'primary', onclick: (e) => decide('approve', e) }, 'Approve')));
     } else {
-      children.push(h('div', { class: 'approval-bar decided', 'data-approval': a.id }, h('span', { class: `status-chip ${a.status}` }, a.status === 'changes' ? 'changes requested' : a.status), ` ${a.title}`, a.comment ? ` · “${a.comment}”` : ''));
+      const done = decidedView(a);
+      children.push(h('div', { class: 'approval-bar decided', 'data-approval': a.id }, h('span', { class: `status-chip ${a.status}` }, done.word), ` ${a.title}`, done.said ? ` · “${done.said}”` : ''));
     }
   }
   // Replace everything but the iframe node itself, so it isn't reloaded (and the page it replaces, while it loads).
@@ -445,16 +448,20 @@ function confirmDecision(item, a, decision, comment) {
       resolve(r);
     };
     const yes = h('button', { type: 'button', class: 'primary', disabled: true }, decision === 'approve' ? 'Approve' : 'Request changes');
-    yes.addEventListener('click', async (e) => {
-      if (!trusted(e) || yes.disabled) return;
+    const deny = decision === 'approve' ? h('button', { type: 'button', class: 'deny', disabled: true }, 'Deny') : null;
+    const send = (button, body) => async (e) => {
+      if (!trusted(e) || button.disabled) return;
       yes.disabled = true;
+      if (deny) deny.disabled = true;
       try {
-        const r = await place.sent(api(`/api/approvals/${a.id}`, { decision, comment: comment || null }));
+        const r = await place.sent(api(`/api/approvals/${a.id}`, body));
         done({ approval: { id: r.id, status: r.status, comment: r.comment ?? null } });
       } catch (err) {
         done({ error: err.message });
       }
-    });
+    };
+    yes.addEventListener('click', send(yes, { decision, comment: comment || null }));
+    deny?.addEventListener('click', send(deny, denyBody()));
     const no = h('button', { type: 'button', class: 'cancel' }, 'Cancel');
     no.addEventListener('click', (e) => trusted(e) && done({ error: 'the user did not confirm it in the panel' }));
     const el = h('div', { id: 'decide-confirm', class: 'decide-confirm', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'decide-confirm-t' },
@@ -464,10 +471,10 @@ function confirmDecision(item, a, decision, comment) {
         h('div', { class: 'small' }, `The page “${item.title}” asks to ${decision === 'approve' ? 'approve this' : 'request changes'}${comment ? `: “${comment}”` : '.'}`),
         a.warnings?.length ? h('div', { class: 'warnings' }, a.warnings.map((w) => h('div', { class: 'warn' }, w))) : null,
         h('div', { class: 'small muted' }, 'Only you decide it: confirm here, in the panel.'),
-        h('div', { class: 'row' }, no, yes)));
+        h('div', { class: 'row' }, deny, no, yes)));
     confirming = el;
     place.popups.append(el);
-    setTimeout(() => (yes.disabled = false), CONFIRM_ARM_MS);
+    setTimeout(() => ((yes.disabled = false), deny && (deny.disabled = false)), CONFIRM_ARM_MS);
   });
 }
 

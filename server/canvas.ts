@@ -561,7 +561,36 @@ export function closeItem(id: string) {
   const item = getItem(id);
   store.update((s) => {
     item.closed = true;
+    item.closedAt = now();
     if (s.canvas.focus === id) s.canvas.focus = s.canvas.items.filter((i) => !i.closed).at(-1)?.id ?? null;
+  });
+  publishCanvas();
+}
+
+const CLOSED_MAX = 20;
+/** Can a closed item still be shown: an app only while its tool is there. (A deleted item is not in the state at all.) */
+const canReopen = (item: CanvasItem) => item.kind !== 'tool' || !!getTool(item.tool ?? '')?.app;
+
+/**
+ * CV3: "Recently closed": the last closed items, the latest first. Up to 20 pages and 20 apps: the OS view's Whiteboard
+ * shows only those without a window of their own, and the panel cuts what it shows to 20.
+ */
+export function closedView() {
+  const at = (i: CanvasItem) => i.closedAt ?? i.updatedAt;
+  const all = store.state.canvas.items.filter((i) => i.closed && canReopen(i)).reverse().sort((a, b) => at(b).localeCompare(at(a)));
+  const left = { page: CLOSED_MAX, tool: CLOSED_MAX };
+  return all.filter((i) => left[i.kind === 'tool' ? 'tool' : 'page']-- > 0).map((i) => ({
+    id: i.id, title: i.title, kind: i.kind, tool: i.tool ?? null, current: i.current, versions: i.versions.length, closedAt: at(i), lifecycle: resolveItemLifecycle(i).lifecycle,
+  }));
+}
+
+/** CV3: a closed item back on the canvas, in front, at the version it had. */
+export function reopenItem(id: string) {
+  const item = getItem(id);
+  if (!canReopen(item)) throw new CanvasError(`the app of “${item.title}” is not installed any more`);
+  store.update((s) => {
+    item.closed = false;
+    s.canvas.focus = id;
   });
   publishCanvas();
 }
@@ -588,6 +617,7 @@ export function closeTemporaryItems(only: string[] | null = null): { closed: str
       if (item.closed || (only && !only.includes(item.id))) continue;
       if (resolveItemLifecycle(item).lifecycle !== 'temporary') continue;
       item.closed = true;
+      item.closedAt = now();
       closed.push(item.id);
     }
     if (s.canvas.focus && closed.includes(s.canvas.focus)) {

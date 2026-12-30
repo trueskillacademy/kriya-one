@@ -39,7 +39,7 @@ what you want in plain words (“compact the conversation”, “switch to Sonne
 - **assistant**: its replies. Spoken replies have a small speaker button to play them again.
 - **note**: progress notes it posts while it works.
 - **N steps**: a folded list of what it did (open it to see the steps).
-- **Approval needed**: a card where you approve or ask for changes (see [Approvals](#approvals)).
+- **Approval needed**: a card where you approve, deny or ask for changes (see [Approvals](#approvals)).
 - Worker updates, with a link to the worker in the Workers view.
 - **N updates** (next to the message count): things it said on its own later, for example when a worker finished.
   Press ▶ to hear them or ✕ to dismiss them on every device.
@@ -206,7 +206,8 @@ address or an app. Each item has its own tab:
 - A **vN** badge means it has several versions. The item bar above it has a version picker (“v2 · shorter intro”).
   Only the newest 5 versions are kept, plus any you reviewed or approved.
 - A **dot** on a tab means it waits for your approval.
-- **×** closes a tab (its files stay).
+- **×** closes a tab (its files stay). To get it back, open the list of canvases (the layers button at the end of the tabs):
+  **Recently closed** has the last 20. One click opens an item again, at the version it had. Deleted items are not there.
 - The item bar also has **Point** (see below), **Reload** and **Open** (in a new browser tab).
 
 When you ask for a change, the assistant publishes the next version of the same item; it shows by itself.
@@ -311,6 +312,7 @@ action. When it needs one:
 To decide:
 
 - Press **Approve** (a comment is optional), or write what should change and press **Request changes**.
+- Press **Deny** to say no. You can write a reason first; you don't have to.
 - Or say it: “approve”, “yes, go ahead”, “looks good”, or “request changes: make it shorter”. With several waiting,
   it asks which one.
 - On a clicker, double-press to answer the item on screen.
@@ -439,6 +441,13 @@ Try asking:
 For big or long jobs (research, a batch of edits, a build) the assistant starts **workers**: helpers that work in the
 background while it keeps talking with you. You don't start them yourself; ask (“use a worker to …”) or the
 assistant decides. When one finishes, its result arrives in the chat.
+
+### The row of workers above the message box
+
+While workers run, each has a small icon above the message box. Click or tap one for a small preview: its name and state, how
+long it has been running, what it was asked, its latest note, a question it is waiting on, and the computer it runs on. **Open
+details** goes to the full view. Esc, a click outside or a second click closes the preview; the chat stays where it was.
+**+2** shows the rest.
 
 ### The Workers view
 
@@ -850,7 +859,7 @@ app and in its tray or menu bar icon. Nothing runs, listens or downloads before 
 - **Stop:** press **Stop work** or say just "stop". Say "carry on" to take it up again. After a restart of Kriya, a
   locked screen or sleep, unfinished work waits until you say "carry on". When something fails, the error stays until you press
   **Carry on** or **Leave it**, or ask for something new.
-- **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". Paying and deleting always need a
+- **Yes or no:** to let it send something, click, or say "approve" or "yes, send it". **Deny** or "no" says no. Paying and deleting always need a
   click.
 - **Deleting:** before Companion runs a command, Kriya checks whether it deletes something. Outside Companion's own
   folder it is held until you click, and one click lets that one command run once. The check can't see everything: a
@@ -977,7 +986,7 @@ on the right. Your work and your conversation are the same in both.
   other Indian scripts for now. A .csv keeps only values: choose **Save a copy** to keep charts and formulas. Keep a copy
   of important files.
 - **Whiteboard:** what Kriya made, one tab each, as in Classic, with the older versions. **Point** (Point & say) lets you click on a page
-  and say what to change; **Review** collects several such notes. Apps that have a window of their own are not shown here.
+  and say what to change; **Review** collects several such notes. The layers button lists what is open and what was **recently closed**. Apps that have a window of their own are not shown here.
 - **When Kriya shows you a page**, the Whiteboard comes to the front with it. While you type or talk it waits until you have
   finished. Automations and background jobs only show a note: press **Open** to see the page.
 - **See what Kriya is doing:** press the state in Kriya's window ("Ready", "Working", with a small eye). AI Workforce opens at
@@ -985,7 +994,7 @@ on the right. Your work and your conversation are the same in both.
   Kriya's own window.
 - **AI Workforce:** Kriya first, then every worker. Click one to see its task and its last steps. **Stop** asks first.
 - **The row of workers** stands above the message box on a phone, and when Kriya's window is at the left or right. Press a worker
-  to open it; point at it, or hold it on a phone, for its details. **+2** shows the rest.
+  for a small preview; **Open details** in it opens the worker. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it

@@ -32,7 +32,7 @@ export const STEPS = [
   {
     id: 'approvals',
     title: 'Approvals: you decide',
-    text: 'Before it sends, publishes, pays or deletes anything, the assistant asks you. Press Approve, or write what should change and press Request changes. Saying “approve” works too.',
+    text: 'Before it sends, publishes, pays or deletes anything, the assistant asks you. Press Approve or Deny, or write what should change and press Request changes. Saying “approve” works too.',
     prompt: 'Draft a short email to a client moving our meeting to Friday, and ask for my approval before sending it.',
     more: 'approvals',
     alt: 'An approval bar under the newsletter draft with Request changes and Approve buttons, and the approval card in the chat.',

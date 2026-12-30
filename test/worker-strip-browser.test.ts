@@ -60,6 +60,7 @@ const mkHostWorker = (id: string, name: string, status: string, secAgo: number, 
   folder: `/home/u/projects/${name}`,
   extraDirs: [],
   allow: [],
+  taskLine: `Run ${name}`,
   progress: [{ ts: ago(Math.max(5, secAgo - 15)), text: `${name}: building bundle` }],
   result: null,
   awaitingAnswer: false,
@@ -211,6 +212,16 @@ after(async () => {
   spawnSync('tmux', ['-L', SOCKET, 'kill-server']);
 });
 
+/** PANEL_SHOTS=<folder>: pictures, light and dark. */
+async function shot(page: Page, name: string) {
+  if (!process.env.PANEL_SHOTS) return;
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate((m) => (document.documentElement.dataset.theme = m), mode);
+    await sleep(250);
+    await page.screenshot({ path: path.join(process.env.PANEL_SHOTS, `${name}-${mode}.png`) });
+  }
+}
+
 async function openPanel(viewport: { width: number; height: number }, mobile = false) {
   const ctx = await browser.newContext({ viewport, ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
   const page = await ctx.newPage();
@@ -276,7 +287,7 @@ describe('NAT-WSTRIP1 browser', { skip }, () => {
       assert.match(popText, /on Build Linux/);
       assert.match(popText, /asks a question/);
       assert.match(popText, /OK to run the package verification check\?/);
-      assert.match(popText, /Elapsed .* · Last progress /);
+      assert.match(popText, /Running .* · Last progress /);
 
       // Escape closes popover
       await page.keyboard.press('Escape');
@@ -295,10 +306,14 @@ describe('NAT-WSTRIP1 browser', { skip }, () => {
       const ovCount = await page.locator('#ws-ov-list .ws-ov-row').count();
       assert.ok(ovCount >= 2, `expected overflow rows, got ${ovCount}`);
       await page.locator('#ws-ov-list .ws-ov-row').first().click();
+      await until('the preview of that row', () => page.locator('#worker-popover:popover-open').count());
+      assert.equal(await page.locator('#view-chip:not([hidden])').count(), 0, 'nothing opened yet');
+      await page.locator('#ws-pop-open').click();
       await until('workers view opened', () => page.locator('#view-chip:not([hidden])').textContent().then((t) => !!t && t.includes('Workers')));
 
-      // Clicking a strip tile opens that specific worker and marks .is-selected
+      // Its button opens that specific worker and marks .is-selected
       await asksTile.click();
+      await page.locator('#ws-pop-open').click();
       await until('selected ring on hw-asks', () => asksTile.evaluate((el) => el.classList.contains('is-selected')));
 
       // Keyed in-place stability: tag DOM node before a live host-worker progress update and verify same node survives
@@ -344,16 +359,97 @@ describe('NAT-WSTRIP1 browser', { skip }, () => {
     }
   });
 
-  test('phone width (390×844): strip visible in Chat tab, tap pins popover, second tap opens worker on Canvas tab', async () => {
+  test('WORKERPEEK1 desktop: a click shows the preview, the chat stays; second click, Esc and a click outside close it; keyboard; live', async () => {
+    const { ctx, page, errs } = await openPanel({ width: 1440, height: 900 });
+    const pop = page.locator('#worker-popover:popover-open');
+    const gone = (why: string) => until(why, async () => (await pop.count()) === 0);
+    const away = () => page.mouse.move(700, 200);
+    try {
+      const tile = page.locator('.ws-item[data-worker-id="hw-mac"]');
+      const before = await page.evaluate(() => document.getElementById('messages')!.scrollTop);
+      await page.locator('#input').fill('half a sentence');
+      await tile.click();
+      await away();
+      await sleep(400);
+      assert.equal(await pop.count(), 1, 'it stays when the pointer leaves');
+      assert.equal(await page.locator('#view-chip:not([hidden])').count(), 0, 'the click opened nothing else');
+      const text = await pop.innerText();
+      assert.match(text, /mac-bundle-check[\s\S]*working[\s\S]*on Dev MacBook/);
+      assert.match(text, /Run mac-bundle-check/, 'what it was asked');
+      assert.equal(await pop.locator('#ws-pop-question').isVisible(), false, 'no question, no box');
+      assert.equal(await tile.getAttribute('aria-expanded'), 'true');
+      // Another worker under the pointer on the way does not take its place.
+      await page.locator('.ws-item[data-worker-id="hw-asks"]').hover();
+      await sleep(250);
+      assert.match(await pop.innerText(), /mac-bundle-check/);
+      // Live.
+      hws = hws.map((w) => (w.id === 'hw-mac' ? { ...w, progress: [...w.progress, { ts: ago(1), text: 'Notarised the bundle' }] } : w));
+      await until('the news', async () => (await pop.innerText()).includes('Notarised the bundle'));
+      await shot(page, 'classic-desktop-preview');
+      await tile.click();
+      await gone('second click');
+      await away();
+      await tile.click();
+      await page.keyboard.press('Escape');
+      await gone('Esc');
+      await away();
+      await tile.click();
+      await page.locator('#messages').click({ position: { x: 20, y: 20 } });
+      await gone('click outside');
+      assert.equal(await page.locator('#input').inputValue(), 'half a sentence');
+      assert.equal(await page.evaluate(() => document.getElementById('messages')!.scrollTop), before);
+
+      // Keyboard: Enter opens it and stands on its button; Esc goes back to the worker; Enter on the button opens the details.
+      await tile.focus();
+      await page.keyboard.press('Enter');
+      await pop.waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'ws-pop-open');
+      assert.equal(await page.evaluate(() => document.getElementById(document.getElementById('worker-popover')!.getAttribute('aria-labelledby')!)?.textContent), 'mac-bundle-check');
+      await page.keyboard.press('Escape');
+      await gone('Esc from inside');
+      assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.workerId), 'hw-mac');
+      await page.keyboard.press('Enter');
+      await pop.waitFor();
+      await page.keyboard.press('Enter');
+      await until('the details', () => tile.evaluate((el) => el.classList.contains('is-selected')));
+      await gone('it opened');
+
+      // A waiting question has its own box.
+      await page.locator('.ws-item[data-worker-id="hw-asks"]').click();
+      assert.match(await pop.locator('#ws-pop-question').innerText(), /OK to run the package verification check\?/);
+      await shot(page, 'classic-desktop-preview-question');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WORKERPEEK1 phone (390×844): a tap shows a sheet at the bottom with 44 px targets; outside closes it, its button opens the worker', async () => {
     const { ctx, page, errs } = await openPanel({ width: 390, height: 844 }, true);
     try {
-      const lblVisible = await page.locator('#ws-all .lbl').isVisible();
-      assert.equal(lblVisible, false, 'Workers label hides on phone width');
+      assert.equal(await page.locator('#ws-all .lbl').isVisible(), false, 'Workers label hides on phone width');
       const tile = page.locator('.ws-item[data-worker-id="hw-asks"]');
+      const pop = page.locator('#worker-popover:popover-open');
       await tile.tap();
-      await until('popover pinned on first tap', () => page.evaluate(() => document.getElementById('worker-popover')?.matches(':popover-open') ?? false));
-      // Second tap opens worker detail and reveals Canvas tab
+      await pop.waitFor();
+      await sleep(300);
+      const b = (await pop.boundingBox())!;
+      assert.ok(b.x <= 1 && b.width >= 388 && Math.abs(b.y + b.height - 844) <= 1, JSON.stringify(b));
+      for (const id of ['#ws-pop-open', '#ws-pop-close']) {
+        const t = (await page.locator(id).boundingBox())!;
+        assert.ok(t.width >= 44 && t.height >= 44, `${id} ${JSON.stringify(t)}`);
+      }
+      assert.equal(await page.evaluate(() => document.body.dataset.mtab ?? 'chat'), 'chat');
+      await shot(page, 'classic-phone-preview');
+      // Right on a button of the page: the tap closes the sheet and presses nothing.
+      const under = (await page.locator('#btn-clear').boundingBox())!;
+      await page.touchscreen.tap(under.x + under.width / 2, under.y + under.height / 2);
+      await until('a tap outside closes it', async () => (await pop.count()) === 0);
+      await sleep(300);
+      assert.equal(await page.locator('dialog[open]').count(), 0, 'nothing below was pressed');
       await tile.tap();
+      await pop.waitFor();
+      await page.locator('#ws-pop-open').tap();
       await until('canvas tab revealed', () => page.evaluate(() => document.body.dataset.mtab === 'canvas'));
       assert.deepEqual(errs, [], `expected clean console on phone, got: ${errs.join('\n')}`);
     } finally {

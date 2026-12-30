@@ -13,6 +13,13 @@ export interface StripItem {
   hostIcon: 'laptop' | 'server' | 'box';
   state: 'working' | 'asks' | 'stalled' | 'failed' | 'finished';
   summary: string;
+  /** What it was asked, in one line. */
+  task: string;
+  /** The latest it said: its report when it ended, else its last progress note. */
+  note: string;
+  /** What it waits for (its question, your approval, a limit), or ''. */
+  question: string;
+  endedAt: string | null;
   createdAt: string;
   lastProgressAt: string;
   sortTs: number;

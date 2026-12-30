@@ -9,7 +9,7 @@ import { isPhoneView, phoneScroll } from '/ui/phonekeys.js';
 import { pointApi, pointButton } from '/ui/review.js';
 import { voice } from '/ui/voice.js';
 import { api } from '/ui/app/api.js';
-import { pendingApprovals, tapDecide } from '/ui/app/approvals.js';
+import { denyButton, pendingApprovals, tapDecide } from '/ui/app/approvals.js';
 import { focusItem, frame, hasVersions, registerReviewUi, renderCanvas, step } from '/ui/app/canvas.js';
 import { place } from '/ui/app/canvasplace.js';
 import { h, toast } from '/ui/app/dom.js';
@@ -167,6 +167,7 @@ function reviewApprovalBar(item) {
     other ? h('button', { type: 'button', class: 'ghost small rc-open', title: `Review “${other.title}”`, onclick: () => focusItem(other.id) }, `on “${other.title}” ›`) : null,
     all.length > 1 ? h('span', { class: 'more', title: all.map((x) => x.title).join('\n') }, `+${all.length - 1} more`) : null,
     comment,
+    denyButton(a.id, () => comment.value, (r) => r && approvalDrafts.delete(a.id)),
     h('button', { type: 'button', onclick: (e) => decide('changes', e) }, 'Request changes'),
     h('button', { type: 'button', class: 'primary', onclick: (e) => decide('approve', e) }, 'Approve'));
   shownBar = { sig, el };

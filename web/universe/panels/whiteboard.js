@@ -70,6 +70,7 @@ async function load(holder) {
     keys: () => page.on && box.closest('.win')?.classList.contains('front') === true,
     frames: page.frames,
     part: true,
+    shows: (item) => !hasWindow(item, desk.apps()),
     listed,
   });
   const mine = (el) => root.contains(el) || over.contains(el);

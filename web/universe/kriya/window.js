@@ -138,7 +138,7 @@ function parts(desk, talk, phone = false) {
     if (r.who === 'ask') {
       const box = h('div', { class: 'k-kri k-q', 'data-approval': r.approval }, h('b', {}, r.text), r.to.length ? h('p', {}, `To ${r.to.join(', ')}`) : null, r.detail ? h('p', {}, r.detail) : null, r.warnings.map((w) => h('p', { class: 'warn' }, icon('triangle-alert'), w)));
       box.changed = performance.now();
-      box.append(h('div', { class: 'k-acts' }, button('a-yes', 'Yes', 'go', () => talk.approve(r.approval, true), box), button('a-no', 'Not now', '', () => talk.approve(r.approval, false), box)));
+      box.append(h('div', { class: 'k-acts' }, button('a-yes', 'Yes', 'go', () => talk.approve(r.approval, true), box), button('a-no', 'Deny', 'deny', () => talk.approve(r.approval, false), box)));
       return box;
     }
     return h('div', { class: `k-line${r.bad ? ' bad' : ''}` }, r.worker ? h('button', { type: 'button', onclick: () => desk.openApp('workforce', { tab: r.worker }) }, r.text) : r.text,

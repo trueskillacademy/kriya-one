@@ -7,7 +7,8 @@ import { speak, stopLine } from '/ui/voice.js';
 import { failedNodes } from '/ui/voicefailed.js';
 import { api } from '/ui/app/api.js';
 import { patchActivity } from '/ui/app/steps.js';
-import { tapDecide } from '/ui/app/approvals.js';
+import { decidedView } from '/ui/pendingapprovals.js';
+import { denyButton, tapDecide } from '/ui/app/approvals.js';
 import { openHandoff } from '/ui/browserhandoff.js';
 import { focusItem } from '/ui/app/canvas.js';
 import { $messages, fileLink, fileUrl, gist, h, isImage, md, time, toast } from '/ui/app/dom.js';
@@ -124,6 +125,7 @@ function approvalCard(m, a) {
   const ticks = a.list?.length && a.status === 'pending' ? tickList(a) : null;
   const decide = (d, e) => tapDecide(e, a.id, { decision: d, comment: comment.value, ...(d === 'approve' && ticks?.unticked().length ? { unticked: ticks.unticked() } : {}) }).catch((err) => alert(err.message));
   const approve = h('button', { class: 'primary', onclick: (e) => decide('approve', e) }, 'Approve');
+  const done = decidedView(a);
   ticks?.onChange((n, of) => {
     approve.textContent = n === of ? `Approve all ${of}` : `Approve ${n} of ${of}`;
     approve.disabled = n === 0;
@@ -137,8 +139,8 @@ function approvalCard(m, a) {
     ticks ?? (a.list?.length ? decidedList(a) : null),
     item ? h('div', { class: 'small', style: 'margin-bottom:8px' }, h('a', { href: '#', onclick: (e) => (e.preventDefault(), focusItem(item.id), reveal('canvas')) }, `Open "${item.title}" v${a.version}`)) : null,
     a.status === 'pending'
-      ? h('div', { class: 'row' }, comment, h('button', { onclick: (e) => decide('changes', e) }, a.list?.length ? 'Reject' : 'Request changes'), approve)
-      : h('div', {}, h('span', { class: `status-chip ${a.status}` }, a.status === 'changes' ? (a.list?.length ? 'rejected' : 'changes requested') : a.status), a.unticked?.length ? h('span', { class: 'muted' }, ` ${a.list.length - a.unticked.length} of ${a.list.length}`) : '', a.comment ? h('span', { class: 'muted' }, ` “${a.comment}”`) : '', a.via ? h('span', { class: 'muted' }, a.via === 'voice-chat' ? ' · by voice in chat' : ' · by voice') : ''),
+      ? h('div', { class: 'row' }, comment, denyButton(a.id, () => comment.value), a.list?.length ? null : h('button', { onclick: (e) => decide('changes', e) }, 'Request changes'), approve)
+      : h('div', {}, h('span', { class: `status-chip ${a.status}` }, done.word), a.unticked?.length ? h('span', { class: 'muted' }, ` ${a.list.length - a.unticked.length} of ${a.list.length}`) : '', done.said ? h('span', { class: 'muted' }, ` “${done.said}”`) : '', a.via ? h('span', { class: 'muted' }, a.via === 'voice-chat' ? ' · by voice in chat' : ' · by voice') : ''),
   );
 }
 

@@ -109,6 +109,31 @@ describe('NAT-WSTRIP1 worker-strip-model', () => {
     assert.equal(ap.summary, 'Waiting for your approval');
   });
 
+  test('WORKERPEEK1: an item says what was asked, the latest note, the open question and when it ended', () => {
+    const items = buildStripItems({
+      now: NOW,
+      workers: [
+        { id: 'w-1', name: 'a', status: 'working', taskLine: 'Draft the page', task: 'not this', createdAt: ago(300), progress: [{ ts: ago(60), text: 'First' }, { ts: ago(15), text: 'Step  2\nof 4' }] },
+        { id: 'w-2', name: 'b', status: 'done', task: '## Read **the** news\nmore', createdAt: ago(400), finishedAt: ago(120), progress: [{ ts: ago(130), text: 'Almost' }], result: { status: 'done', summary: 'Four new items' } },
+        { id: 'w-3', name: 'c', status: 'starting', createdAt: ago(5), progress: [] },
+      ],
+      hostWorkers: {
+        workers: [{ id: 'hw-1', name: 'd', status: 'working', awaitingAnswer: true, question: 'May I go on?', taskLine: 'Check it', machine: 'x', machineLabel: 'Desk Box', createdAt: ago(600), progress: [{ ts: ago(40), text: 'Built it' }] }],
+        approvals: [{ id: 'ap-1', createdAt: ago(30), hostWorker: { name: 'e', task: 'Pack the app', machine: 'y' } }],
+      },
+    });
+    const of = (id: string) => {
+      const { task, note, question, endedAt } = items.find((x) => x.id === id)!;
+      return { task, note, question, endedAt };
+    };
+    assert.deepEqual(of('w-1'), { task: 'Draft the page', note: 'Step 2 of 4', question: '', endedAt: null });
+    assert.deepEqual(of('w-2'), { task: 'Read the news', note: 'Four new items', question: '', endedAt: ago(120) });
+    assert.deepEqual(of('w-3'), { task: '', note: '', question: '', endedAt: null });
+    assert.deepEqual(of('hw-1'), { task: 'Check it', note: 'Built it', question: 'May I go on?', endedAt: null });
+    assert.deepEqual(of('ap-1'), { task: 'Pack the app', note: '', question: 'Waiting for your approval', endedAt: null });
+    assert.equal(formatElapsed(ago(400), Date.parse(ago(120))), '4m 40s', 'how long a finished one took');
+  });
+
   test('stripCapacity computes how many icons fit in the chat strip width', () => {
     assert.equal(stripCapacity(320, false, false), 4);
     assert.equal(stripCapacity(400, false, false), 6);

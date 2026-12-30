@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 // @ts-expect-error: plain JS module of the panel
-import { applyApproval, collectPending, pickForReview } from '../web/pendingapprovals.js';
+import { applyApproval, collectPending, decidedView, denyBody, pickForReview } from '../web/pendingapprovals.js';
 
 // Item 96: the panel's list of approvals still waiting (the review-mode bar, the voice approvals, the status dot).
 // The server's pending list is the truth; chat cards and canvas items only add what it doesn't know yet.
@@ -51,5 +51,22 @@ describe('pickForReview (the review-mode bar)', () => {
     assert.equal(pickForReview([other, loose, onItem], 'c1').id, 'ai1');
     assert.equal(pickForReview([other, loose], 'c9').id, 'ai2');
     assert.equal(pickForReview([], 'c1'), null);
+  });
+});
+
+describe('AP1: Deny', () => {
+  test('a decline like any other for the server; the comment says it was a plain no, with the reason if there is one', () => {
+    assert.deepEqual(denyBody(), { decision: 'changes', comment: 'Denied' });
+    assert.deepEqual(denyBody('  '), { decision: 'changes', comment: 'Denied' });
+    assert.deepEqual(denyBody(' too dear '), { decision: 'changes', comment: 'Denied: too dear' });
+  });
+  test('how a decided card reads', () => {
+    const v = (comment: string | null, more = {}) => decidedView({ status: 'changes', comment, ...more });
+    assert.deepEqual(v('Denied'), { word: 'denied', said: '' });
+    assert.deepEqual(v('Denied: too dear\nreally'), { word: 'denied', said: 'too dear\nreally' });
+    assert.deepEqual(v('make it shorter'), { word: 'changes requested', said: 'make it shorter' });
+    assert.deepEqual(v(null), { word: 'changes requested', said: '' });
+    assert.deepEqual(v(null, { list: [{ label: 'a' }] }), { word: 'denied', said: '' });
+    assert.deepEqual(decidedView({ status: 'approved', comment: 'go' }), { word: 'approved', said: 'go' });
   });
 });
