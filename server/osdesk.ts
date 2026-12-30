@@ -10,7 +10,7 @@ import { masterView } from './master.ts';
 import type { Route } from './os.ts';
 import { type Kept, keptOf, WINDOW_LIMITS, windowOf } from './oswindow.ts';
 import { store } from './store.ts';
-import { listTools } from './tools.ts';
+import { canonicalSlug, listTools } from './tools.ts';
 import * as universe from './universe.ts';
 import { UniverseError } from './universebridge.ts';
 import type { RateLimits } from './usage.ts';
@@ -119,7 +119,13 @@ export function cleanLayout(p: any, was: Layout): Layout {
 /** Every installed tool with an app of its own. */
 export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '', window: windowOf(t.window) }));
 
-export const state = () => ({ view: view(), layout: f.layout, tools: toolApps() });
+/** MAIL1: what stands where, by the names the tools have now (an icon or window kept for "tool:gmail" is Mail's). */
+const newNames = <T,>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.startsWith('tool:') ? `tool:${canonicalSlug(k.slice(5))}` : k, v]));
+
+export const state = () => {
+  f.layout = { ...f.layout, icons: newNames(f.layout.icons), fill: newNames(f.layout.fill), wins: newNames(f.layout.wins) };
+  return { view: view(), layout: f.layout, tools: toolApps() };
+};
 
 /** Kriya sets the size of an app's window: the same record the person makes by dragging, so whoever was last is right. */
 export function setWindow(a: { app: string; width?: number; height?: number; fill?: boolean; own?: boolean }) {

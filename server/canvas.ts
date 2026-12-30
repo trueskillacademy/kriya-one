@@ -12,7 +12,7 @@ import { classifyCanvasLifecycle, isCanvasLifecycle, resolveItemLifecycle, type 
 import { voiceAllowed } from './companionrules.ts';
 import { supersededIds } from './approvalsupersede.ts';
 import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
-import { getTool, readSecrets } from './tools.ts';
+import { canonicalSlug, getTool, readSecrets } from './tools.ts';
 import { checkFrame } from './framecheck.ts';
 import { outsideOrigins } from './csp.ts';
 import { appLogFile, appLogTail, checkApp, ensureApp, type AppCheck } from './apps.ts';
@@ -26,7 +26,7 @@ export class CanvasError extends Error {}
 export function itemUrl(item: CanvasItem, n = item.current): string {
   // VS Code (server/vscode.ts) opens the folder in its state: a new folder is a new URL, so the panel reloads it there.
   if (item.kind === 'tool' && item.tool === 'vscode' && typeof item.state?.folder === 'string') return `/tools/vscode/app/?folder=${encodeURIComponent(item.state.folder)}&item=${item.id}`;
-  if (item.kind === 'tool') return `/tools/${item.tool}/app/?item=${item.id}`;
+  if (item.kind === 'tool') return `/tools/${canonicalSlug(item.tool!)}/app/?item=${item.id}`;
   const v = item.versions.find((x) => x.n === n) ?? item.versions.at(-1)!;
   if (item.kind === 'url') return v.url!;
   return `/canvas/${item.id}/v${v.n}/${v.backend ? '' : encodeURI(v.entry ?? 'index.html')}`;
@@ -39,7 +39,7 @@ export function itemView(item: CanvasItem) {
     id: item.id,
     title: item.title,
     kind: item.kind,
-    tool: item.tool ?? null,
+    tool: item.tool ? canonicalSlug(item.tool) : null,
     current: item.current,
     versions: item.versions.map((v) => ({ n: v.n, createdAt: v.createdAt, note: v.note ?? null, url: itemUrl(item, v.n), frameBlocked: v.frameBlocked ?? null, review: reviewView(v.reviews?.at(-1)) })),
     url: itemUrl(item),
@@ -542,7 +542,8 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
  * then it gets one here, without coming to the front, and the open window takes it as it is (web/universe/panels/tool.js).
  */
 export function toolItem(slug: string, state?: Record<string, unknown>): { item: CanvasItem; made: boolean } {
-  const item = store.state.canvas.items.findLast((i) => !i.closed && i.kind === 'tool' && i.tool === slug);
+  const now = canonicalSlug(slug);
+  const item = store.state.canvas.items.findLast((i) => !i.closed && i.kind === 'tool' && !!i.tool && canonicalSlug(i.tool) === now);
   if (item) return { item, made: false };
   return { item: getItem(openTool({ tool: slug, focus: false, ...(state ? { state } : {}) }).item_id), made: true };
 }

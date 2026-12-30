@@ -11,7 +11,7 @@ import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
-import { installedOf, listTools, unreadableOf } from './tools.ts';
+import { canonicalSlug, installedOf, listTools, unreadableOf } from './tools.ts';
 import { parseToolset, savedToolset, softShellSupported, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
@@ -37,7 +37,7 @@ export type WorkerDefault = { engine: EngineId | string; model: string; effort?:
 const workerEngine = (e: unknown): e is string => engines.isEngine(e) || (typeof e === 'string' && !!oss.get(e));
 /**
  * JAIL3 (c), least privilege: the tools a worker gets when the master names none, per kind of task. The user edits them
- * (Settings → Assistant → Engines → Workers use by default); a kind they never saved uses this. gmail, android-device
+ * (Settings → Assistant → Engines → Workers use by default); a kind they never saved uses this. mail, android-device
  * and desktop are in no kind's list: a worker gets them only when the master names them (or the user adds them).
  * code-graph and web-devtools count only where they are on (installed, a selected repo, the setting).
  */
@@ -48,7 +48,7 @@ export const KIND_TOOLS: Record<TaskKind, string[]> = {
   mechanical: [],
 };
 /** Tools that reach the user's own accounts and devices: never a default, only by name. */
-export const BY_NAME_ONLY = ['gmail', 'android-device', 'desktop'];
+export const BY_NAME_ONLY = ['mail', 'gmail', 'android-device', 'desktop'];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** What a worker on an engine runs with when the master names no model, effort or toolset (Settings → Engines, an engine opened). */
 export type EngineDefault = { model: string; effort: string; toolset?: Toolset; shellSoft?: boolean };
@@ -314,7 +314,9 @@ export function workerDefault(kind: TaskKind | undefined, text: string): { engin
 }
 
 /** JAIL3 (c): the tools a worker of this kind gets when the master names none (the user's list, else KIND_TOOLS). */
-export const kindTools = (kind: TaskKind): string[] => conf.workerTools[kind] ?? KIND_TOOLS[kind];
+export const kindTools = (kind: TaskKind): string[] => conf.workerTools[kind]?.map(canonicalSlug) ?? KIND_TOOLS[kind];
+/** MAIL1: the saved lists by the names the tools have now (a list saved with "gmail" shows mail ticked). */
+export const withNewNames = (saved: Conf['workerTools']): Conf['workerTools'] => Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, [...new Set(v.map(canonicalSlug))]]));
 
 /**
  * A worker's default tools for its kind (given, or guessed from the brief): those of the list installed here, and
@@ -329,7 +331,7 @@ export function defaultWorkerTools(kind: TaskKind | undefined, text: string): st
 export function workerToolsView() {
   return {
     builtin: KIND_TOOLS,
-    saved: conf.workerTools,
+    saved: withNewNames(conf.workerTools),
     effective: Object.fromEntries(TASK_KINDS.map((k) => [k, installedOf(kindTools(k))])) as Record<TaskKind, string[]>,
     byNameOnly: BY_NAME_ONLY,
     available: listTools().filter((t) => !t.error && t.mcp).map((t) => ({ slug: t.slug, name: t.name, workers: !!t.workers, byNameOnly: BY_NAME_ONLY.includes(t.slug) })),
@@ -633,7 +635,7 @@ registerOneSetting({
   key: 'engines.workerTools',
   category: 'assistant',
   title: 'Tools workers get by default (per kind of task)',
-  shape: '{ coding|research|images|mechanical: [tool slugs] | null } (null: the built-in list: coding web-browser, file-search, code-graph, web-devtools; research web-browser; images and mechanical none). gmail, android-device and desktop are best named per worker instead',
+  shape: '{ coding|research|images|mechanical: [tool slugs] | null } (null: the built-in list: coding web-browser, file-search, code-graph, web-devtools; research web-browser; images and mechanical none). mail, android-device and desktop are best named per worker instead',
   approval: 'ask',
   get: () => (deps ? conf.workerTools : undefined),
   set: (v) => (setSettings({ workerTools: v }), { note: 'spawn_worker uses them when no tools are given (a tools list you pass still wins)' }),

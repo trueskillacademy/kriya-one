@@ -10,6 +10,7 @@ import { dataChanged } from './livedata.ts';
 import { SmtpError, sendMail } from './smtp.ts';
 import * as guard from './guard.ts';
 import { waitApproval } from './vault.ts';
+import { canonicalSlug } from './tools.ts';
 import type { Caller } from './verbs.ts';
 
 // The mailbox behind the Gmail tool (tools/gmail): IMAP + SMTP to the owner's Gmail with an app password. The
@@ -537,7 +538,7 @@ export async function mailSend(a: { draft_id: string; approval_id: string }, who
 
 const run = <A>(fn: (a: A, who: Who) => Promise<unknown>) => (a: A, c: Caller) => fn(a, { session: c.session });
 /** One that changes the mailbox: an open Gmail app hears of it. */
-const told = <A>(fn: (a: A, who: Who) => Promise<unknown>) => (a: A, c: Caller) => run(fn)(a, c).then((r) => (dataChanged({ tool: 'gmail' }), r));
+const told = <A>(fn: (a: A, who: Who) => Promise<unknown>) => (a: A, c: Caller) => run(fn)(a, c).then((r) => (dataChanged({ tool: canonicalSlug('gmail') }), r));
 const id = z.string().min(1).max(200);
 
 export const MAIL_VERBS = {
@@ -590,7 +591,7 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
   if (!parsed.success) return reply(400, { error: parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') }), true;
   try {
     reply(200, await op.fn(parsed.data, 'panel'));
-    if (m[1] === 'act' || m[1] === 'draft') dataChanged({ tool: 'gmail' }, req.headers['x-upa-page']);
+    if (m[1] === 'act' || m[1] === 'draft') dataChanged({ tool: canonicalSlug('gmail') }, req.headers['x-upa-page']);
   } catch (e) {
     const status = e instanceof WorkError ? e.status : 500;
     reply(status, { error: (e as Error).message });

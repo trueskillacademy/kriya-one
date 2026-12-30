@@ -60,7 +60,7 @@ import { claimTake } from './takes.ts';
 import { store } from './store.ts';
 import { claimUpdates, clearUpdates, otherClaim, pendingUpdates, releaseClient, releaseUpdates } from './updates.ts';
 import * as toolBroker from './toolbroker.ts';
-import { getTool, listTools, mcpServersFor, toolSecrets, toolServices, toolSummary } from './tools.ts';
+import { canonicalSlug, getTool, listTools, mcpServersFor, toolSecrets, toolServices, toolSummary } from './tools.ts';
 import { callerForToken, callVerb, VerbError } from './verbs.ts';
 import { audioExt, fixText, transcribe, tts, uploadLimit, voiceStatus, VoiceError } from './voice.ts';
 import * as voiceModels from './voicemodels.ts';
@@ -401,7 +401,7 @@ async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResp
     const send = (e: any) => {
       if (e?.type === 'canvas.state' && e.itemId === scope.item) res.write(`data: ${JSON.stringify({ type: e.type, itemId: e.itemId, state: e.state, from: e.from, picked: e.picked })}\n\n`);
       else if (e?.type === 'canvas' || e?.type === 'approval') res.write(`data: ${JSON.stringify({ type: e.type })}\n\n`);
-      else if (e?.type === 'app.data' && (e.itemId ? e.itemId === scope.item : scope.kind === 'tool' && e.tool === scope.slug)) res.write(`data: ${JSON.stringify({ type: e.type, page: e.page })}\n\n`);
+      else if (e?.type === 'app.data' && (e.itemId ? e.itemId === scope.item : scope.kind === 'tool' && e.tool === canonicalSlug(scope.slug))) res.write(`data: ${JSON.stringify({ type: e.type, page: e.page })}\n\n`);
     };
     bus.on('event', send);
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -596,7 +596,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (side === 'panel' && !entered && (await vscode.panelRoute(req, res, url, json, readJson))) return;
   // Browser hand-offs: the list, and "Done, hand back" (browserhandoff.ts).
   if (await browserHandoff.panelRoute(req, res, p, method, url, json, readJson, who.name ?? who.role)) return;
-  // The Gmail tool's app: the owner's mailbox, no sending (mailbox.ts).
+  // The mail tool's app: the owner's mailboxes, no sending (mailbox.ts).
   if (await mailbox.panelRoute(req, res, p, who.role, readJson)) return;
   // Audio files being made (audiorender.ts): a tab claims a job, uploads its parts, the server encodes the file.
   if (side === 'panel' && !entered && (await audioRender.panelRoute(req, res, p, method, { json, readJson, readBody, fromPanel: panelAuth.fromPanel(req) }))) return;
@@ -1210,7 +1210,7 @@ export const toolBrokerResolve: toolBroker.BrokerResolve = (token, slug) => {
   if (!tool || tool.source !== 'builtin') return { status: 404, error: `${slug} is not a tool Kriya ships` };
   const w = caller.workerId ? workers.workerForSession(caller.session) : null;
   if (caller.role !== 'master' && !w) return { status: 401, error: 'unknown session token' };
-  const e = (w ? mcpServersFor(token!, w.tools, { workerFolder: w.folder }) : mcpServersFor(token!, 'all'))[slug];
+  const e = (w ? mcpServersFor(token!, w.tools, { workerFolder: w.folder }) : mcpServersFor(token!, 'all'))[tool.slug];
   if (!e || typeof e.command !== 'string' || !toolBroker.isKriyaToolEntry(e)) return { status: 403, error: `this session has no tool ${slug}` };
   // An untrusted worker's tools are read only (guard.ts untrustedSpec): the same flag here, since the relay carries none.
   const env = { ...((e.env as Record<string, string>) ?? {}), ...(w?.untrusted ? { UPA_UNTRUSTED: '1' } : {}) };

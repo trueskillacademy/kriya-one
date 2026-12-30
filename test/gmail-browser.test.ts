@@ -10,9 +10,9 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { agentPorts, freePort, tmpDir } from './harness.ts';
 // @ts-ignore plain JS test helpers of the Gmail tool
-import { startFakeGmail } from '../tools/gmail/test/fake-gmail.mjs';
+import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
-import { OWNER, seed } from '../tools/gmail/test/fixtures.mjs';
+import { OWNER, seed } from '../tools/mail/test/fixtures.mjs';
 
 // The Gmail app in headless Chromium against the real agent server and a fake Gmail: folders and labels, search,
 // opening a message (marked read; its remote images and links never fetched, "Load images" stays off), the state

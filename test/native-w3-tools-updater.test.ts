@@ -580,7 +580,7 @@ describe('T1–T7: Built-in MCP tools native parity across macOS, Windows, and L
     assert.ok(pdfOut && pdfOut.includes('Hello Pure Node PDF') && pdfOut.includes('Second Line'), `got: ${pdfOut}`);
 
     // 4. gmail native shared path (no hardcoded /shared)
-    const gmailMod = await import(path.join(REPO, 'tools', 'gmail', 'mcp.mjs'));
+    const gmailMod = await import(path.join(REPO, 'tools', 'mail', 'mcp.mjs'));
     assert.equal(
       gmailMod.resolveGmailDownloadsDir({ KRIYA_RUNTIME: 'native', KRIYA_SHARED_ROOT: '/Users/alice/Kriya/assistant/shared' }, 'darwin'),
       '/Users/alice/Kriya/assistant/shared/Downloads',

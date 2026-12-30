@@ -29,9 +29,17 @@ export function resolveGmailDownloadsDir(env = process.env, platform = process.p
   return pm.join(resolveGmailSharedBase(env, platform), 'Downloads');
 }
 
-const SLUG = 'gmail';
+const SLUG = process.env.UPA_TOOL_SLUG || 'mail'; // ("gmail" when the user has a tool of their own called "mail")
 const HOME = process.env.UPA_HOME || path.join(os.homedir(), 'UnifiedAssistant');
 const STATE_DIR = process.env.GMAIL_STATE_DIR || path.join(HOME, 'tool-data', SLUG);
+/** What the tool kept while it was called gmail, copied once (the old folder stays, for a step back to an older Kriya). */
+function takeOver() {
+  const old = path.join(HOME, 'tool-data', 'gmail');
+  if (process.env.GMAIL_STATE_DIR || SLUG === 'gmail' || fs.existsSync(STATE_DIR) || !fs.existsSync(old)) return;
+  try {
+    fs.cpSync(old, STATE_DIR, { recursive: true });
+  } catch {}
+}
 const DOWNLOADS = resolveGmailDownloadsDir();
 const PAGE = 10;
 const READ_CAP = 2000;
@@ -85,7 +93,7 @@ function remember(rows) {
     fs.writeFileSync(HEADERS, JSON.stringify(headers));
   } catch {}
 }
-const known = (id) => headers?.[id];
+const known = (id) => (headers ?? (remember([]), headers))[id];
 
 /** Parsed messages for a few minutes (for mail_attachment_save after mail_read); never written to disk. */
 const bodies = new Map();
@@ -153,7 +161,7 @@ async function show(patch) {
   const cur = id ? await upa('canvas_get_state', { item_id: id }).catch(() => null) : null;
   if (!cur) id = null;
   // A tool item has one live state: open (or reopen and focus) it with the merged state.
-  const r = await upa('canvas_open_tool', { tool: SLUG, title: 'Gmail', ...(id ? { item_id: id } : {}), state: { ...DEFAULT, ...(cur?.state ?? {}), ...patch, nonce: Date.now() } });
+  const r = await upa('canvas_open_tool', { tool: SLUG, title: 'Mail', ...(id ? { item_id: id } : {}), state: { ...DEFAULT, ...(cur?.state ?? {}), ...patch, nonce: Date.now() } });
   if (r.item_id !== id) {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     fs.writeFileSync(APP_FILE, JSON.stringify({ item_id: r.item_id }));
@@ -175,6 +183,7 @@ const isMain = () => {
 };
 
 async function startMcpServer() {
+takeOver();
 const SDK = process.env.UPA_NODE_MODULES || path.resolve(import.meta.dirname, '../../node_modules');
 const sdkImport = (rel) => import(pathToFileURL(path.join(SDK, rel)).href);
 const { McpServer } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/mcp.js');

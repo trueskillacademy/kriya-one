@@ -10,9 +10,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { agentPorts, freePort, panelToken, tmpDir } from './harness.ts';
 // @ts-ignore plain JS test helpers of the Gmail tool
-import { startFakeGmail } from '../tools/gmail/test/fake-gmail.mjs';
+import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
-import { INJECTION, OWNER, TRACKER, seed } from '../tools/gmail/test/fixtures.mjs';
+import { INJECTION, OWNER, TRACKER, seed } from '../tools/mail/test/fixtures.mjs';
 
 // The Gmail tool end to end: the real agent server (its mailbox_* verbs and canvas) against a fake Gmail, and the
 // tool's MCP server driven by an MCP client, the way a session uses it. Every verb; small results; the untrusted
@@ -74,7 +74,7 @@ before(async () => {
     const t = setInterval(() => out.includes('upa: http') && (clearInterval(t), resolve()), 50);
     server.on('exit', (c) => reject(new Error(`server exited ${c}: ${out}`)));
   });
-  const transport = new StdioClientTransport({ command: 'node', args: [path.join(REPO, 'tools', 'gmail', 'mcp.mjs')], cwd: path.join(REPO, 'tools', 'gmail'), env: { PATH: process.env.PATH!, UPA_API: BASE, UPA_TOKEN: TOKEN, UPA_HOME: HOME, GMAIL_DOWNLOAD_DIR: DL }, stderr: 'pipe' });
+  const transport = new StdioClientTransport({ command: 'node', args: [path.join(REPO, 'tools', 'mail', 'mcp.mjs')], cwd: path.join(REPO, 'tools', 'mail'), env: { PATH: process.env.PATH!, UPA_API: BASE, UPA_TOKEN: TOKEN, UPA_HOME: HOME, GMAIL_DOWNLOAD_DIR: DL }, stderr: 'pipe' });
   client = new Client({ name: 'gmail-test', version: '1.0.0' });
   await client.connect(transport);
   mcpPid = transport.pid ?? 0;

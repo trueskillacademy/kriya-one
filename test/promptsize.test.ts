@@ -49,7 +49,7 @@ test('config-driven: phone, computer control, Gmail, machines, vault and board a
   const pro = out.professional!.claude;
   const all = out.everything!.claude;
   const listed = (md: string, slug: string) => new RegExp(`^- \\*\\*${slug}\\*\\*`, 'm').test(md);
-  for (const slug of ['android-device', 'desktop', 'gmail']) {
+  for (const slug of ['android-device', 'desktop', 'mail']) {
     assert.ok(!listed(fresh, slug), `fresh lists ${slug}`);
     assert.match(fresh, new RegExp(`Not set up yet, so not listed: .*${slug} \\(needs`), `fresh says how to set up ${slug}`);
     assert.ok(listed(all, slug), `everything lists ${slug}`);
