@@ -408,9 +408,16 @@ fn main() {
                 }
             }
         })
-        .run(ctx);
-    if let Err(e) = r {
-        fail(&format!("The app could not start: {e}"));
+        .build(ctx);
+    match r {
+        Err(e) => fail(&format!("The app could not start: {e}")),
+        Ok(app) => app.run(|_app, _e| {
+            // A Mac starts no second program: a click in the Dock, or Kriya's "Open", comes here. Its window may be hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _e {
+                front(_app);
+            }
+        }),
     }
 }
 
