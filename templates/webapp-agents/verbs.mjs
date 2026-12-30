@@ -2,6 +2,7 @@
 // in the app. Everything else (sign-in, consent, tokens, the protocol) is in server/ and is not yours to change.
 //
 //   does         'read', 'add', 'change' or 'delete'. All but 'read' need the person's yes to changes.
+//                A verb marked 'read' can't write: me.store then has only what reads.
 //   input        a zod shape. Give every text and list a limit. Nothing else gets in.
 //   run(me, in)  me.db      Firestore, signed in AS the person: firestore.rules decides, as in the browser
 //                me.store   the functions of firebase/firestore/lite: collection, query, where, getDocs, addDoc …

@@ -11,6 +11,7 @@ published, Kriya takes everything else from its own copy again.
 A verb never gets the server's own access to the database. It gets a connection that is signed in **as the person**
 (`server/person.mjs`), so `firestore.rules` decide about every read and write, exactly as they do in the browser. A verb
 can't reach what the person can't. In the rules, `request.auth.token.kriya_agent == true` means an agent is asking.
+A verb marked `read` gets only the functions that read (`READS` in `server/verbs.mjs`).
 
 ## What is kept
 

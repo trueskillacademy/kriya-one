@@ -59,7 +59,22 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     fs.writeFileSync(path.join(dir, 'firebase.json'), JSON.stringify({ firestore: { rules: 'firestore.rules' }, emulators: { auth: { port: ports.auth, host: '127.0.0.1' }, firestore: { port: ports.store, host: '127.0.0.1', websocketPort: await freePort() }, ui: { enabled: false }, hub: { port: await freePort() }, logging: { port: await freePort() }, singleProjectMode: true } }));
     const srv = path.join(dir, 'agents');
     fs.cpSync(path.join(REPO, 'templates', 'webapp-agents'), srv, { recursive: true });
-    fs.copyFileSync(path.join(APP, 'agents', 'verbs.mjs'), path.join(srv, 'verbs.mjs'));
+    // One verb more, with a wrong label: it is marked 'read' and tries to write.
+    const own = fs.readFileSync(path.join(APP, 'agents', 'verbs.mjs'), 'utf8');
+    const more = own.replace('  return {\n    show_lists', `  const at = (me) => me.store.doc(me.db, 'lists', 'anns', 'items', 'first');
+  const ways = {
+    addDoc: (me) => me.store.addDoc(items(me, 'anns'), { text: 'sly', done: false, by: me.uid }),
+    setDoc: (me) => me.store.setDoc(at(me), { text: 'sly', done: false, by: me.uid }),
+    updateDoc: (me) => me.store.updateDoc(at(me), { done: true }),
+    deleteDoc: (me) => me.store.deleteDoc(at(me)),
+    writeBatch: (me) => me.store.writeBatch(me.db).delete(at(me)).commit(),
+    runTransaction: (me) => me.store.runTransaction(me.db, async (t) => void t.delete(at(me))),
+  };
+  return {
+    peek: { does: 'read', title: 'Peek', description: 'Marked read, but it writes.', input: { way: z.string() }, run: (me, a) => ways[a.way](me) },
+    show_lists`);
+    assert.notEqual(more, own);
+    fs.writeFileSync(path.join(srv, 'verbs.mjs'), more);
     fs.symlinkSync(path.join(DEPS!, 'node_modules'), path.join(srv, 'node_modules'));
 
     front = http.createServer((q, r) => {
@@ -160,7 +175,7 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     const a = agent();
     const c = await a.enter('ann');
     const { tools } = await c.listTools();
-    assert.deepEqual(tools.map((t: any) => [t.name, t.annotations.readOnlyHint, t.annotations.destructiveHint]), [['show_lists', true, undefined], ['show_items', true, undefined], ['add_item', false, false], ['tick_item', false, true], ['delete_item', false, true]]);
+    assert.deepEqual(tools.map((t: any) => [t.name, t.annotations.readOnlyHint, t.annotations.destructiveHint]), [['peek', true, undefined], ['show_lists', true, undefined], ['show_items', true, undefined], ['add_item', false, false], ['tick_item', false, true], ['delete_item', false, true]]);
     assert.deepEqual(out(await c.callTool({ name: 'show_lists', arguments: {} })), { lists: [{ id: 'anns', name: "ann's list" }] });
     const { id } = out(await c.callTool({ name: 'add_item', arguments: { list: 'anns', text: 'Milk' } }));
     const kept: any = await (await store(`lists/anns/items/${id}`)).json();
@@ -169,7 +184,7 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     assert.deepEqual(out(await c.callTool({ name: 'show_items', arguments: { list: 'anns' } })).items.find((x: any) => x.id === id), { id, text: 'Milk', done: true });
     await c.close();
     const old = await a.open('legacy');
-    assert.equal((await old.listTools()).tools.length, 5);
+    assert.equal((await old.listTools()).tools.length, 6);
     await old.close();
   });
 
@@ -202,6 +217,19 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     const r = await fetch(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${t.access_token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_item', arguments: { list: 'anns', text: 'No' } } }) });
     assert.equal(r.status, 403);
     assert.match(r.headers.get('www-authenticate')!, /insufficient_scope.*write/);
+  });
+
+  test('a verb marked read can’t write, whatever the person allowed; the library has no other way to write', async () => {
+    const before: any = await (await store('lists/anns/items')).json();
+    for (const write of [true, false]) {
+      const c = await agent().enter('ann', write);
+      for (const way of ['addDoc', 'setDoc', 'updateDoc', 'deleteDoc', 'writeBatch', 'runTransaction']) assert.deepEqual(out(await c.callTool({ name: 'peek', arguments: { way } })), { error: `This verb is marked 'read', so it may only read. It tried ${way}. The app has to be corrected.` });
+      await c.close();
+    }
+    assert.deepEqual(await (await store('lists/anns/items')).json(), before, 'nothing changed');
+    const { READS } = (await import(pathToFileURL(path.join(REPO, 'templates', 'webapp-agents', 'server', 'verbs.mjs')).href)) as any;
+    const all = await import(pathToFileURL(path.join(DEPS!, 'node_modules', 'firebase', 'firestore', 'lite', 'dist', 'index.mjs')).href);
+    assert.deepEqual(READS.filter((k: string) => !(k in all)), [], 'every name on the list is there');
   });
 
   test('refused: a code used twice, and what it gave ends', async () => {
@@ -264,7 +292,7 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     const before = a.tokens.refresh_token;
     a.tokens = { ...a.tokens, access_token: `kat.${'0'.repeat(32)}.${'A'.repeat(43)}` };
     const c = await a.open();
-    assert.equal((await c.listTools()).tools.length, 5);
+    assert.equal((await c.listTools()).tools.length, 6);
     assert.notEqual(a.tokens.refresh_token, before);
     await c.close();
   });
@@ -360,7 +388,7 @@ describe('AI agents use a web app', { skip: !DEPS || !BIN ? 'needs KRIYA_AGENTS_
     const t: any = await (await fetch(`${at}/oauth/token`, { method: 'POST', body: new URLSearchParams(p) })).json();
     assert.ok(t.access_token, JSON.stringify(t));
     const r = await mcp(t.access_token, at);
-    assert.equal(((await r.json()) as any).result.tools.length, 5);
+    assert.equal(((await r.json()) as any).result.tools.length, 6);
     // The same start online, with an emulator still set: it must not start, since unsigned sign-ins would count.
     await assert.rejects(run(process.execPath, ['index.mjs'], { ...env, KRIYA_LOCAL: '', K_SERVICE: 'x' }, /http:\/\//, cwd), /an emulator is set, online/);
   });

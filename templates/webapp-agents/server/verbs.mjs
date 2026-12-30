@@ -7,6 +7,17 @@ const DOES = {
   delete: { scope: 'write', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } },
 };
 
+/** A sentence for the agent, as it stands. */
+export class Say extends Error {}
+
+/** What a verb marked 'read' has of firebase/firestore/lite. A list of what it may: what the library gets later is not on it. */
+export const READS = ['aggregateFieldEqual', 'aggregateQuerySnapshotEqual', 'and', 'average', 'collection', 'collectionGroup', 'count', 'doc', 'documentId', 'endAt', 'endBefore', 'getAggregate', 'getCount', 'getDoc', 'getDocs', 'limit', 'limitToLast', 'or', 'orderBy', 'query', 'queryEqual', 'refEqual', 'snapshotEqual', 'startAfter', 'startAt', 'sum', 'vector', 'where', 'Bytes', 'DocumentReference', 'FieldPath', 'GeoPoint', 'Timestamp', 'VectorValue'];
+/** The library for a verb marked 'read': the rest of it says why it is not to be had. */
+export function readStore(store) {
+  const no = (name) => function () { throw new Say(`This verb is marked 'read', so it may only read. It tried ${name}. The app has to be corrected.`); };
+  return Object.freeze(Object.fromEntries(Object.keys(store).filter((k) => typeof store[k] === 'function').map((k) => [k, READS.includes(k) ? store[k] : no(k)])));
+}
+
 /** What verbs.mjs says, looked at once at the start: a server with a wrong verb does not start. */
 export function readVerbs(make, z) {
   const all = Object.entries(typeof make === 'function' ? make({ z }) : {});

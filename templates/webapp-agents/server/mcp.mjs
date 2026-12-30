@@ -1,11 +1,12 @@
 import { createMcpHandler, McpServer, requireScopes } from '@modelcontextprotocol/server';
 import { store } from './person.mjs';
+import { readStore, Say } from './verbs.mjs';
 
 // The app's verbs (verbs.mjs) as MCP tools. The protocol, its versions and its checks are the official SDK's.
 
 const ANSWER_MAX = 200_000;
 
-class Say extends Error {}
+const reading = readStore(store);
 const words = (e) =>
   e instanceof Say ? e.message
     : e?.code === 'permission-denied' ? 'The signed-in person may not do that in this app.'
@@ -15,7 +16,7 @@ export function createMcp({ name, instructions, verbs, people }) {
   const run = (v) => async (input, ctx) => {
     try {
       const { db, uid, email, name: person } = await people.as(ctx.http.authInfo.extra.uid);
-      const out = await v.run({ db, store, uid, email, name: person, say: (m) => { throw new Say(String(m).slice(0, 500)); } }, input);
+      const out = await v.run({ db, store: v.scope === 'read' ? reading : store, uid, email, name: person, say: (m) => { throw new Say(String(m).slice(0, 500)); } }, input);
       const text = JSON.stringify(out ?? { ok: true });
       if (text.length > ANSWER_MAX) throw new Say('That is too much at once. Ask for less.');
       return { content: [{ type: 'text', text }] };

@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 const part = (f: string): Promise<any> => import(f);
 const { checkClientId, isPublic, readClient, matchRedirect, createClients } = await part('../templates/webapp-agents/server/client.mjs');
 const { createGrants, LIFE } = await part('../templates/webapp-agents/server/grants.mjs');
+const { readStore, READS, Say } = await part('../templates/webapp-agents/server/verbs.mjs');
 const { createLimiter, originFor } = await part('../templates/webapp-agents/server/http.mjs');
 
 const ID = 'https://agent.example/oauth/client.json';
@@ -166,6 +167,23 @@ describe('what was allowed', () => {
     wait(LIFE.code + 1);
     await g.allow({ uid: 'ann', client: { id: ID, name: 'B' }, redirect: 'https://agent.example/back', challenge, scopes: ['read'], resource: ME });
     assert.equal(db.docs.size, 1);
+  });
+});
+
+describe('a verb marked read', () => {
+  // The names of firebase/firestore/lite 13.5.1; webapp-agents-emulator.test.ts looks at the library itself.
+  const WRITES = ['addDoc', 'setDoc', 'updateDoc', 'deleteDoc', 'writeBatch', 'runTransaction', 'WriteBatch', 'Transaction'];
+  const lib = Object.fromEntries([...WRITES, ...READS, 'terminate', 'getFirestore', 'aNewWayToWrite'].map((k) => [k, function () { return `did ${k}`; }]));
+  test('can read, and nothing else: also what the library gets later is refused', () => {
+    const s = readStore({ ...lib, notAFunction: 1 });
+    for (const k of READS) assert.equal(s[k], lib[k], k);
+    for (const k of [...WRITES, 'terminate', 'getFirestore', 'aNewWayToWrite']) {
+      assert.ok(!READS.includes(k), k);
+      assert.throws(() => s[k](), (e: any) => e instanceof Say && e.message === `This verb is marked 'read', so it may only read. It tried ${k}. The app has to be corrected.`, k);
+    }
+    assert.throws(() => new s.WriteBatch(), Say);
+    assert.equal(s.notAFunction, undefined);
+    assert.throws(() => void (s.addDoc = lib.addDoc), TypeError, 'and one verb can’t change it for the next');
   });
 });
 

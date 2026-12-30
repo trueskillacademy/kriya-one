@@ -431,7 +431,7 @@ const LIVE = (own: boolean) => `REQUIRED, and Kriya checks it: the open app foll
 const VERBS = `- If the app keeps entries (events, notes, tasks), give Kriya verbs for them: "mcp":{"command":"node","args":["mcp.mjs"]} in manifest.json, and mcp.mjs, an MCP server over stdio with the verbs list, add, update (its SDK: ${path.join(path.dirname(paths.repoTools), 'node_modules', '@modelcontextprotocol', 'sdk')}). start.mjs and mcp.mjs share one storage module.`;
 /** An app that AI agents use too (publishagents.ts): the app and its verbs are one design. */
 const AGENTS = `AI agents use this app too, each for a person who signed in and agreed. Design the app and what agents can do together: the same data, the same rights.
-- Kriya put the server into agents/ (README.md there). You write only agents/verbs.mjs, which is an example now: one verb for each thing people do in the app (show, read, add, change). Delete only where people can delete too, as does: 'delete'. Plain names and descriptions, a limit on every input.
+- Kriya put the server into agents/ (README.md there). You write only agents/verbs.mjs, which is an example now: one verb for each thing people do in the app (show, read, add, change). Delete only where people can delete too, as does: 'delete'. A verb marked 'read' can't write. Plain names and descriptions, a limit on every input.
 - Who may do what stands in firestore.rules, not in the verbs: it holds for people and agents alike. Name each collection; no rule for all of them.
 - In the app, link /oauth/access: "AI agents with access". It works once the app is online.
 - node agents/check.mjs says what agents will see. Run each verb once with a small stand-in for db and store.`;
