@@ -30,7 +30,7 @@ export function list() {
 /** For /api/one/state (the Work tile's hint). */
 export function view() {
   const all = skills.listSkills();
-  return { count: all.length, enabled: all.filter((s) => s.enabled).length, autolearn: skills.prefs().autolearn };
+  return { count: all.length, enabled: all.filter((s) => s.enabled).length, broken: all.filter((s) => !s.ok).length, autolearn: skills.prefs().autolearn };
 }
 
 const onOff = (v: unknown): boolean => {

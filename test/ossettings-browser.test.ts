@@ -105,6 +105,33 @@ describe('Settings in the OS view is Classic’s page', () => {
     await pick(p, 'express');
   });
 
+  test('a list’s page in the window (SET1): the button, the search, a filter, the way back; the desktop’s address stays', async () => {
+    await go(p, '#settings');
+    await pick(p, 'advanced');
+    await go(p, '#settings/work/skills');
+    await p.locator(`${W} [data-manage="skills"]`).click();
+    const rows = p.locator(`${W} [data-list="skills"] ul.list > li`);
+    await rows.first().waitFor();
+    assert.equal(await p.textContent(`${W} h1`), 'All skills');
+    const all = await rows.count();
+    await p.fill(`${W} [data-list-search]`, 'write-a-skill');
+    assert.equal(await rows.count(), 1);
+    if (process.env.SET1_SCREENSHOTS) await p.screenshot({ path: `${process.env.SET1_SCREENSHOTS}/skills-page-os-view-1280-light.png` });
+    await p.press(`${W} [data-list-search]`, 'Escape');
+    assert.equal(await rows.count(), all);
+    await p.locator(`${W} [data-f="off"]`).click();
+    assert.equal(await rows.count(), 0);
+    await p.locator(`${W} [data-list-back]`).click();
+    await p.locator(`${W} #skills [data-summary]`).waitFor();
+    // From elsewhere (the assistant, a link), with a query.
+    await go(p, '#settings/work/skills/all?q=office');
+    await until(async () => (await rows.count()) >= 1 && (await rows.count()) < all, 'the query of the link');
+    assert.equal(await p.inputValue(`${W} [data-list-search]`), 'office');
+    assert.equal(new URL(p.url()).hash, '');
+    assert.deepEqual(k.errors, []);
+    await pick(p, 'express');
+  });
+
   test('what is half typed stays over a look at another app; it says so; a save is kept, and a new start shows it', async () => {
     await go(p, '#settings/assistant/brand');
     const name = p.locator(`${W} [data-setting="brand"] input[name="name"]`);

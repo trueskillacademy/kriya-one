@@ -308,7 +308,7 @@ test('a card that saves is drawn again in its place: the other cards stay the no
   await p.fill('#vocab input[aria-label="Word"]', 'Kriya');
   await p.fill('#vocab input[aria-label="Sounds like (comma separated)"]', 'kria');
   await p.click('#vocab button[type=submit]');
-  await p.waitForSelector('#vocab li:has-text("Kriya")');
+  await p.waitForSelector('#vocab [data-summary]:has-text("1 word")');
   await p.waitForSelector('#vocab .k-status[data-for-action][data-status=ok]');
   assert.equal(await p.inputValue('#vocab input[aria-label="Word"]'), '', 'the saved form is empty again');
   assert.deepEqual(errors, []);

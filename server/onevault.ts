@@ -580,14 +580,14 @@ export async function local(method: string, p: string, payload?: any): Promise<a
 type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
 type ReadJson = (req: http.IncomingMessage) => Promise<any>;
 
-/** /api/one/vault, /api/one/vault/:id, /api/one/vault/audit, /api/one/otp. True when handled. */
+/** /api/one/vault, /api/one/vault/:id, /api/one/vault/audit[?limit=1…2000, usual 100], /api/one/otp. True when handled. */
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, json: Json, readJson: ReadJson): Promise<boolean> {
   try {
     if (p === '/api/one/vault') {
       if (method === 'GET') return json(res, 200, { entries: list() }), true;
       if (method === 'POST') return json(res, 201, create(await readJson(req))), true;
     }
-    if (p === '/api/one/vault/audit' && method === 'GET') return json(res, 200, { entries: auditLog(100) }), true;
+    if (p === '/api/one/vault/audit' && method === 'GET') return json(res, 200, { entries: auditLog(Number(new URL(req.url ?? '', 'http://x').searchParams.get('limit')) || 100) }), true;
     const m = p.match(/^\/api\/one\/vault\/(v_[a-f0-9]{12})$/);
     if (m) {
       if (method === 'PUT') return json(res, 200, update(m[1]!, await readJson(req))), true;

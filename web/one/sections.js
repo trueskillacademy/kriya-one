@@ -18,18 +18,18 @@ import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
 import { phoneCard } from './cards/phone.js';
-import { jailCard, jailState, passwordChange, secretsCard } from './cards/security.js';
+import { jailCard, jailState, passwordChange, secretsCard, secretsPage } from './cards/security.js';
 import { localModelsCard, servicesCard } from './cards/services.js';
-import { skillsCard } from './cards/skills.js';
+import { skillsCard, skillsPage } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
 import { appsCard } from './cards/apps.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
 import { progToolsCard } from './cards/progtools.js';
-import { otpCard, vaultCard } from './cards/vault.js';
-import { vocabCard } from './cards/vocab.js';
+import { otpCard, vaultCard, vaultPage } from './cards/vault.js';
+import { vocabCard, vocabPage } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { dictationCard } from './cards/dictation.js';
-import { automationsCard, boardCard } from './cards/work.js';
+import { automationsCard, automationsPage, boardCard } from './cards/work.js';
 import { viewCard } from './cards/view.js';
 import { workersCard } from './cards/workers.js';
 import { glanceCard } from './cards/glance.js';
@@ -102,6 +102,15 @@ export const MAKERS = {
   restart: restartCard,
 };
 
+/** SET1: the maker of a card's list page (#settings/<section>/<subsection>/all; web/one/routes.js LISTS has its words). */
+export const PAGES = {
+  automations: automationsPage,
+  secrets: secretsPage,
+  vault: vaultPage,
+  vocab: vocabPage,
+  skills: skillsPage,
+};
+
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const voiceText = () => (S.voice.effective === 'off' ? 'off' : 'on');
 /** The sections' one-line state (the nav, the home tiles), in the mode's words. */
@@ -124,7 +133,7 @@ const HINTS = {
   safety: () => (shieldOf().off ? `${plural(shieldOf().off, 'safety setting')} off` : 'Protected'),
   shield: () => `${shieldOf().on} of ${shieldOf().total} on · ${jailState().label}`,
   files: () => `${plural(S.shares ?? 0, 'shared folder')} · document search ${S.files?.on ? 'on' : 'off'}`,
-  work: () => `${plural(S.automations.length, 'automation')}`,
+  work: () => `${plural(S.automations.length, 'automation')}${S.skills ? ` · ${plural(S.skills.count, 'skill')}` : ''}`,
   code: () => `Code map ${S.codetools?.gortex ? 'on' : 'off'}`,
   coach: () => (S.coach ? [S.coach.devices ? plural(S.coach.devices, 'Mac') : null, plural(S.coach.packs, 'brief')].filter(Boolean).join(' · ') : 'Open from the tray'),
   updates: () => `Kriya ${S.oneVersion ?? ''}`,

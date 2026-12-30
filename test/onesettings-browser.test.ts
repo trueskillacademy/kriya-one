@@ -236,10 +236,11 @@ test('a card that saves stays in its category (a secret saved in Security & logi
   await p.fill('input[aria-label="Secret name"]', 'GH_TOKEN');
   await p.fill('input[aria-label="Secret value"]', 'ghp_settings_nav_not_real');
   await p.click('button:has-text("Save secret")');
-  await p.waitForSelector('code:has-text("GH_TOKEN")');
+  await p.waitForSelector('[data-setting=secrets] [data-summary]:has-text("1 key")');
   assert.equal(await p.getAttribute('#app', 'data-view'), 'shield');
   assert.ok(!(await p.content()).includes('ghp_settings_nav_not_real'));
   // SEC1: "Commands may use this", off for a new secret; the user's switch, saved at once (server/secretpass.ts).
+  await p.click('[data-manage=secrets]');
   const sw = p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]');
   assert.equal(await sw.isChecked(), false);
   await sw.check();
@@ -525,22 +526,21 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
   fs.mkdirSync(path.join(HOME, 'skills', 'video-maker'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'skills', 'video-maker', 'SKILL.md'), '---\nname: video-maker\ndescription: "Makes a Bright Path Academy lesson video: script, slides, voice-over, edit, publish. Use when the user asks for a lesson video."\nmetadata:\n  kriya-source: learned\n  kriya-updated: "2026-11-28T10:00:00.000Z"\n---\n# Lesson video\n');
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/work/skills`);
-  await p.waitForSelector('#skills li[data-skill=video-maker]');
-  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'office-files', 'put-it-online', 'video-maker', 'write-a-skill']);
-  const row = '#skills li[data-skill=video-maker]';
+  await p.goto(`${BASE}/setup#settings/work/skills/all`);
+  await p.waitForSelector('[data-list=skills] li[data-skill=video-maker]');
+  assert.deepEqual(await p.$$eval('[data-list=skills] li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['3d-studio', 'audio-summary', 'canvas-app', 'meeting-coach-pack', 'office-files', 'put-it-online', 'video-maker', 'write-a-skill']);
+  const row = '[data-list=skills] li[data-skill=video-maker]';
   assert.match((await p.textContent(row))!, /video-maker\s*learned.*Bright Path Academy.*Updated (28 Nov|Nov 28), 2026|Updated 28 Nov 2026/s);
-  assert.match((await p.textContent('#skills li[data-skill=write-a-skill]'))!, /built in/);
-  assert.equal(await p.isChecked('input[name=skills-autolearn]'), true);
+  assert.match((await p.textContent('[data-list=skills] li[data-skill=write-a-skill]'))!, /built in/);
   if (SHOTS) for (const [o, tag] of [[{}, 'light'], [{ dark: true }, 'dark'], [{ phone: true }, 'phone']] as const) {
     const q = Object.keys(o).length ? await signedIn(o) : p;
-    if (q !== p) await q.goto(`${BASE}/setup#settings/work/skills`);
+    if (q !== p) await q.goto(`${BASE}/setup#settings/work/skills/all`);
     await q.waitForSelector(row);
     const wide = await q.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(wide <= 0, `${tag}: ${wide}px wider than the screen`);
     // At phone width the card is taller than the screen: the whole page from the card down.
     if (tag === 'phone') await q.screenshot({ path: path.join(SHOTS, `settings-skills-${tag}.png`), fullPage: true });
-    else await (await q.$('#skills'))!.screenshot({ path: path.join(SHOTS, `settings-skills-${tag}.png`) });
+    else await (await q.$('[data-list=skills]'))!.screenshot({ path: path.join(SHOTS, `settings-skills-${tag}.png`) });
   }
 
   // Off: out of the plugin folder, which is where Claude Code lists the skills from (CLAUDE.md has no list of its own); on
@@ -553,17 +553,21 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
   await p.waitForFunction((s) => !document.querySelector(`${s} .pill:nth-of-type(2)`), row);
   await settles(() => assert.ok(linked().includes('video-maker')));
 
-  // Learning off and on.
+  // Learning off and on (on the card).
+  await p.click('[data-list-back]');
+  await p.waitForSelector('#skills [data-summary=skills]');
+  assert.equal(await p.isChecked('input[name=skills-autolearn]'), true);
   await p.click('input[name=skills-autolearn]');
   await p.waitForFunction(() => !(document.querySelector('input[name=skills-autolearn]') as HTMLInputElement).checked);
   await settles(() => assert.match(claudeMd(), /don't write new ones unless the user asks/));
   await p.click('input[name=skills-autolearn]');
   await p.waitForFunction(() => (document.querySelector('input[name=skills-autolearn]') as HTMLInputElement).checked);
 
-  // Delete (with the kit's confirm), then Open lands in the panel's memory browser at SKILL.md.
-  await p.click('#skills li[data-skill=write-a-skill] button[name=skill-delete]');
+  // Back on the list: Delete (with the kit's confirm), then Open lands in the panel's memory browser at SKILL.md.
+  await p.click('[data-manage=skills]');
+  await p.click('[data-list=skills] li[data-skill=write-a-skill] button[name=skill-delete]');
   await p.locator('dialog.k-dialog[open] button', { hasText: 'Delete' }).click();
-  await p.waitForFunction(() => !document.querySelector('#skills li[data-skill=write-a-skill]'));
+  await p.waitForFunction(() => !document.querySelector('[data-list=skills] li[data-skill=write-a-skill]'));
   assert.ok(!fs.existsSync(path.join(HOME, 'skills', 'write-a-skill')));
   await p.click(`${row} button[name=skill-open]`);
   await p.waitForURL((u) => u.pathname === '/');

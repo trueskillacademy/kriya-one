@@ -182,9 +182,11 @@ until it is ready. The line under your choice says how far it is, and offers **T
 
 **Words to get right** (Advanced; the **Vocabulary** card) holds names and words speech recognition should get right
 (and what they are misheard as). The assistant may suggest some: a whole list is one approval card, where you untick
-any you don't want (right after it read outside content, such as a web page, each word asks on its own). **Import a
-list** there takes a pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs
-HTTPS or this computer itself (see [Open Kriya from other devices](#open-kriya-from-other-devices)).
+any you don't want (right after it read outside content, such as a web page, each word asks on its own). **Manage
+words** opens the **Vocabulary** page: search the words, change or remove one, add more. **Import a list** takes a
+pasted list or a file: a table "Word | Sounds like", lines "word: a, b", or a .csv file with the word first. It shows
+each word it will add before you press **Import**. The microphone needs HTTPS or this computer itself (see
+[Open Kriya from other devices](#open-kriya-from-other-devices)).
 
 ### The Settings menu (sliders)
 
@@ -400,8 +402,9 @@ small script) that it follows the next time, so it goes right the first time.
 
 ### Seeing your skills
 
-Settings → **Work & automations** → **Skills** (Advanced) lists every skill with where it came from (*learned*,
-*yours*, *built in*), what it does and when it was updated. For each one:
+Settings → **Work & automations** → **Skills** (Advanced) says how many there are; **View all skills** lists them, with
+where each came from (*learned*, *yours*, *built in*), what it does and when it was updated. Type to search, or show
+only those that are off or need fixing. For each one:
 
 - the **On / Off** switch (off: the assistant leaves it out),
 - **Open**: read or edit it in the Memory view,
@@ -528,6 +531,9 @@ Settings has two modes, switched at the top of every page: **Express** (what a b
 **Adv** in the side list; below, “(Advanced)” marks what only Advanced has. In Express, a search also shows those
 under **More in Advanced**; one opened from there says **Advanced setting**, with **Switch to Advanced** and **Stay in
 Express**. The **At a glance** card on the first page shows how everything is doing.
+
+Lists that grow (skills, automations, words, keys, saved logins) have a page of their own: the setting shows how many
+there are and a button. On the page, type to search (`/` puts the cursor there, Esc clears it); it shows 50 at a time.
 
 ### Your assistant
 
@@ -672,9 +678,11 @@ protected”, or which safety setting is off). In Advanced, **Safety Shield**:
   [Linux: allow the safety sandbox](#linux-allow-the-safety-sandbox)).
 - **Keys for tools** (the **Secrets** card): tokens and keys for tools and the assistant's shell (for example
   `GH_TOKEN`). Values are never shown again and never reach the chat. **Commands may use this** (off for every secret
-  until you tick it) lets the assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
+  until you tick it) lets the assistant's commands use that secret, for example `GH_TOKEN` for `git push`. That, and
+  **Remove**, are under **Manage keys**.
 - **Saved website logins** (the **Vault**): logins and other confidential details the assistant's browser types into
   a web page for you, without the assistant seeing them. The first use in a conversation asks you; every use is logged.
+  **Manage logins** finds, edits and deletes them; its **Uses** list has every use.
 - **Login codes** (**One-time codes**): sign-in codes from email or an authenticator, so the assistant can finish a
   login.
 - **Your password**: change your sign-in password.
@@ -1104,7 +1112,8 @@ Host can read the presenter directly (`kriya-host clicker on`).
 ### Automations
 
 Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or “when this webhook is called, …”. Settings
-→ **Work & automations** → **Automations** (Advanced) lists them, each with **Run now** and **Pause** / **Resume**; a
+→ **Work & automations** → **Automations** (Advanced) → **Manage automations** lists them, with the next and the last
+run of each, **Run now** and **Pause** / **Resume**. You can search them, or show only the paused or failed ones. A
 webhook's secret is under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
 
 ### Task board
