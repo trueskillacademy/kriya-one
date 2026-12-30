@@ -168,7 +168,7 @@
 .kw-strip .k-upd { margin: 0; align-self: center; } .kw-strip .k-upd[data-brief] { margin-left: auto; }
 /* Beside the icon, on the side with room. */
 .k-mini .k-upd { position: absolute; right: 72px; top: 13px; margin: 0; box-shadow: var(--k-drop); } .kw.lefty .k-mini .k-upd { right: auto; left: 72px; }
-.kw[data-form="full"] .k-upd { margin-left: max(18px, calc((100% - 760px) / 2)); }
+.kw[data-form="float"] .k-upd { margin-top: 5px; } .kw[data-form="full"] .k-upd { margin-left: max(18px, calc((100% - 760px) / 2)); }
 
 /* ---- the worker strip: Classic's (strip.js) ---- */
 .kw-ws { flex: none; margin-bottom: 8px; }
