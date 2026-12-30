@@ -521,6 +521,89 @@ describe('INSTALL-MIRROR1: server/oneversion.ts + server/nativeupdater.ts fallba
       /HTML|block/i,
     );
   });
+
+  test('streams update asset directly to partPath on disk without buffering whole body in memory', async () => {
+    const chunk1 = Buffer.alloc(256 * 1024, 0x41); // 256 KiB 'A'
+    const chunk2 = Buffer.alloc(256 * 1024, 0x42); // 256 KiB 'B'
+    const full = Buffer.concat([chunk1, chunk2]);
+    const digest = sha(full);
+
+    let releaseChunk2!: () => void;
+    const chunk2Gate = new Promise<void>((r) => {
+      releaseChunk2 = r;
+    });
+    const port = await freePort(1);
+    const srv = https.createServer({ key: TLS.key, cert: TLS.cert }, async (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(full.length) });
+      res.write(chunk1);
+      await chunk2Gate;
+      res.end(chunk2);
+    });
+    await new Promise<void>((resolve) => srv.listen(port, '127.0.0.1', resolve));
+
+    const streamingFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const u = new URL(rawUrl);
+      return await new Promise<Response>((resolve, reject) => {
+        const req = https.request(
+          {
+            host: '127.0.0.1',
+            port,
+            path: u.pathname + u.search,
+            method: init?.method || 'GET',
+            servername: u.hostname,
+            ca: TLS.cert,
+            headers: { host: u.hostname },
+          },
+          (r) => {
+            const webStream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                r.on('data', (d: Buffer) => controller.enqueue(new Uint8Array(d)));
+                r.on('end', () => controller.close());
+                r.on('error', (err) => controller.error(err));
+              },
+              cancel() {
+                r.destroy();
+              },
+            });
+            resolve(new Response(webStream, { status: r.statusCode, headers: r.headers as Record<string, string> }));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+    }) as unknown as typeof fetch;
+
+    const dlDir = fs.mkdtempSync(path.join(ROOT, 'stream-dl-'));
+    try {
+      const dlPromise = nativeUpdater.downloadAndVerify(
+        { url: 'https://getkriya.in/rel/big.tar.gz', sha256: digest, size: full.length, filename: 'big.tar.gz' },
+        dlDir,
+        { fetchImpl: streamingFetch },
+      );
+
+      // Prove chunk 1 reaches partPath on disk BEFORE the server sends chunk 2.
+      let seenOnDisk = false;
+      const deadline = Date.now() + 4_000;
+      while (Date.now() < deadline) {
+        const parts = fs.readdirSync(dlDir).filter((f) => f.endsWith('.part'));
+        if (parts.length > 0 && fs.statSync(path.join(dlDir, parts[0]!)).size >= chunk1.length) {
+          seenOnDisk = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      releaseChunk2();
+      const res = await dlPromise;
+      assert.equal(seenOnDisk, true, 'first chunk must be written to partPath on disk before server sends last chunk');
+      assert.equal(res.sha256, digest);
+      assert.equal(res.bytes, full.length);
+      assert.equal(fs.readdirSync(dlDir).filter((f) => f.endsWith('.part')).length, 0, 'no leftover .part file');
+    } finally {
+      releaseChunk2();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });
 
 describe('INSTALL-MIRROR1: npm/kriya-host + npm/kriya-clicker launcher fallback', () => {

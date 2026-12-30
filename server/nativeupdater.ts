@@ -254,13 +254,12 @@ export async function downloadAndVerify(
       await pipeline(fs.createReadStream(src), fs.createWriteStream(partPath, { mode: 0o600 }));
     } else {
       const doFetch = opts.fetchImpl ?? fetch;
-      const { body } = await oneVersion.fetchWithMirror(asset.url, {
+      await oneVersion.downloadToFileWithMirror(asset.url, partPath, {
         fetchImpl: doFetch,
         timeoutMs: 10 * 60_000,
         extraAllowedUrl: asset.url,
+        maxBytes,
       });
-      if (!body.length) throw new UpdaterError('empty response body while downloading update asset', 502, 'download_failed');
-      fs.writeFileSync(partPath, body, { mode: 0o600 });
     }
 
     const v = await verifySha256(partPath, expectedSha);
