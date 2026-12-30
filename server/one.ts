@@ -45,6 +45,7 @@ import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
 import * as githubAccount from './githubaccount.ts';
+import * as mailAccounts from './mailaccounts.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
 import { modelLabel, modelNow, resolveModel } from './modelswitch.ts';
@@ -495,6 +496,8 @@ export function init() {
   // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
   // who is signed in in .one/github.json; never a token in a view.
   githubAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }), ghDir: path.join(dir(), 'gh') });
+  // Settings → Sign-ins → Email (mailaccounts.ts, MAIL1): the mail accounts added there, in .one/mail.json.
+  mailAccounts.init({ read: readOwn, write: writeOwn });
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
@@ -1183,12 +1186,13 @@ export function setUiTheme(theme: unknown, by = 'the panel') {
   return { theme };
 }
 
-/** SET2 (Q1): which email / social connectors are set up: Gmail once its tool is on and a mailbox is set; Instagram
+/** SET2 (Q1): which email / social connectors are set up: gmail once a mail account is (mail: how many, while the tool is on); Instagram
  *  has no connector yet (no tile until one ships). */
 async function connectorsView() {
   const { getTool } = await import('./tools.ts');
-  const gmail = !!getTool('gmail') && (await (await import('./mailbox.ts')).mailConfigured());
-  return { gmail, instagram: false };
+  const mail = !!getTool('gmail'); // the tool is on: accounts can be added
+  const n = mail ? await (await import('./mailbox.ts')).accountCount() : 0;
+  return { gmail: n > 0, instagram: false, ...(mail ? { mail: n } : {}) };
 }
 
 /** SET2: the user's view preferences (POST /api/one/prefs): only the keys given change. */
@@ -1539,6 +1543,12 @@ export const EXTERNAL_AUTH_HOSTS = new Set([
   'github.com',
   // NAT-FB1: firebase-tools' own sign-in page (firebase login --no-localhost) on Google's auth proxy.
   'auth.firebase.tools',
+  // MAIL1: an Outlook or Microsoft 365 mail account (mailaccounts.ts): the sign-in, and where a code is typed.
+  'login.microsoftonline.com',
+  'login.microsoft.com',
+  'login.live.com',
+  'microsoft.com',
+  'www.microsoft.com',
 ]);
 
 /**
@@ -2261,6 +2271,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (!s.setupDone) return ctx.json(res, 409, { error: 'this Kriya One is not set up yet' }), true;
       return hooks.route(req, res, url);
     }
+    // Microsoft sends the browser back here after a sign-in (mailaccounts.ts): no cookie, a state that counts once.
+    if (p === mailAccounts.CALLBACK) return mailAccounts.publicRoute(req, res, url);
     if (p === '/login' && method === 'GET' && !s.password) return res.writeHead(303, { location: '/setup' }).end(), true;
     if (p === '/setup') {
       if (!ctx.authed(req)) return res.writeHead(303, { location: '/login' }).end(), true;
@@ -2711,6 +2723,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const out = ghm[1] === 'start' ? await githubAccount.start({ workflow: b.workflow === true }) : ghm[1] === 'cancel' ? githubAccount.cancel() : ghm[1] === 'import' ? await githubAccount.importTerminal() : ghm[1] === 'org' ? githubAccount.setOrgApp(b) : await githubAccount.signOut();
       return ctx.json(res, 200, out), true;
     }
+    if (await mailAccounts.route(req, res, p, method, ctx)) return true;
     if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
     if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;
     if (p === '/api/one/telegram/token' && method === 'POST') return ctx.json(res, 200, await telegram.connect((await ctx.readJson(req)).token)), true;

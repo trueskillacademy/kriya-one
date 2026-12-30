@@ -40,7 +40,7 @@ export const SERVER_GROUPS = [
   { id: 'work', name: 'Work: board, playbooks, activity', kind: 'srv', what: 'The task board, playbooks and vocabulary, answered in this process; screen time and desktop incidents.', files: {
     'localwork.ts': 'the work services, in-process (onework.ts, onevault.ts)', 'apiutil.ts': 'JSON route helpers; this agent’s identity', 'board.ts': 'the task board’s verbs', 'playbooks.ts': 'site playbooks', 'activity.ts': 'screen time for break reminders',
     'activitylog.ts': 'its log', 'deskincident.ts': 'incident reports from a desktop' } },
-  { id: 'mail', name: 'Mail', kind: 'srv', what: 'The mail tool’s server side.', files: { 'mailbox.ts': 'mailbox verbs and the panel’s view', 'imap.ts': 'a minimal IMAP client', 'smtp.ts': 'a minimal SMTP client' } },
+  { id: 'mail', name: 'Mail', kind: 'srv', what: 'The mail tool’s server side.', files: { 'mailbox.ts': 'mailbox verbs and the panel’s view', 'mailaccounts.ts': 'the mail accounts, and signing in to Microsoft', 'msgraph.ts': 'an Outlook or Microsoft 365 mailbox through Microsoft Graph', 'imap.ts': 'a minimal IMAP client', 'smtp.ts': 'a minimal SMTP client' } },
   { id: 'automations', name: 'Automations', kind: 'srv', what: 'Things that run on a schedule or when something happens.', files: {
     'automations.ts': 'runs them; the panel’s view', 'automationverbs.ts': 'the verbs to create and change them', 'autotriggers.ts': 'polled triggers: files, board, a web page, email', 'cron.ts': 'schedules in cron or plain words' } },
   { id: 'devices', name: 'Phone, desktop, Kriya Host', kind: 'host', what: 'The server’s side of the devices it works with.', files: {

@@ -1,5 +1,6 @@
 import { config, platformSecret } from './config.ts';
 import * as local from './desktopdriver.ts';
+import * as mailAccounts from './mailaccounts.ts';
 import * as computer from './onecomputer.ts';
 import { oneHostLink } from './onehostlink.ts';
 import { pairedNames } from './onephones.ts';
@@ -50,7 +51,7 @@ export function setup(): Setup | null {
     phones: safe(pairedNames, []),
     vault: entries.length,
     otp: !!otp && (otp.email.on || otp.totp.on),
-    mail: gmailEntry || !!(platformSecret('UPA_IMAP_USER') && platformSecret('UPA_IMAP_PASSWORD')),
+    mail: safe(mailAccounts.added, []).length > 0 || (!safe(mailAccounts.firstOff, false) && (gmailEntry || !!(platformSecret('UPA_IMAP_USER') && platformSecret('UPA_IMAP_PASSWORD')))),
     peers: [] as string[],
     cards: safe(cardCount, 0),
     tools: safe(toolsFingerprint, ''),

@@ -176,6 +176,8 @@ export interface AuditEntry {
   approvalId?: string | null;
   target?: string | null;
   recipients?: string[];
+  /** mail.send: the account it goes out from. */
+  account?: string;
   path?: string;
   reason?: string;
   untrusted: { source: string; at: string; flagged: boolean }[];
@@ -291,6 +293,7 @@ export interface OutwardArgs {
   tool?: string;
   target?: string;
   recipients?: string[];
+  account?: string;
   item_id?: string;
 }
 
@@ -305,7 +308,7 @@ export function outwardCheck(session: string, a: OutwardArgs, at = Date.now()) {
   const action = norm(a.action);
   const recipients = [...new Set((a.recipients ?? []).map(norm).filter(Boolean))];
   const untrusted = sourcesOf(recentUntrusted(session, guardConfig.corpusMs, at));
-  const base = { kind: 'outward' as const, action, tool: a.tool, session, approvalId: a.approval_id ?? null, target: a.target ?? null, recipients, untrusted, at: new Date(at).toISOString() };
+  const base = { kind: 'outward' as const, action, tool: a.tool, session, approvalId: a.approval_id ?? null, target: a.target ?? null, recipients, ...(a.account ? { account: a.account } : {}), untrusted, at: new Date(at).toISOString() };
   const refuse = (reason: string, status = 409): never => {
     audit({ ...base, result: 'refused', reason });
     throw new GuardError(reason, status);

@@ -262,7 +262,7 @@ describe('drafts and sending', () => {
     assert.match(await call('mail_list', { folder: 'sent' }), /\| to Carol Chen \| Agenda for Monday \|/);
     assert.match(await call('mail_send', { draft_id: draft, approval_id: ok }, true), /no draft|already used/);
     const audit = fs.readFileSync(path.join(HOME, 'state', 'guard-audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.tool === 'gmail' && e.result === 'allowed' && e.approvalId === ok), 'audited');
+    assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.tool === 'mail' && e.result === 'allowed' && e.approvalId === ok), 'audited');
     assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.result === 'refused' && e.approvalId === other), 'the refusal audited');
   });
 

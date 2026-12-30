@@ -124,7 +124,9 @@ export class ImapClient {
       c.waiter?.fail(new ImapError('the mail server closed the connection'));
       c.waiter = null;
     });
-    const g = await Promise.race([greeted, new Promise<null>((r) => setTimeout(() => r(null), o.timeoutMs ?? 30_000))]);
+    let late: NodeJS.Timeout | undefined;
+    const g = await Promise.race([greeted, new Promise<null>((r) => (late = setTimeout(() => r(null), o.timeoutMs ?? 30_000)))]);
+    clearTimeout(late);
     if (!g || /^\* BYE/i.test(g.text)) {
       c.close();
       throw new ImapError('the mail server did not greet (or refused the connection)');

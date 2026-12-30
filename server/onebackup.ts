@@ -63,7 +63,7 @@ const ONE_ALLOWLIST = new Set([
 
 /** Patterns that must NEVER be exported or restored through portable backup. */
 const SECRET_PATH_PATTERNS = [
-  /(^|\/)\.one\/(secrets\.json|vault\.json|vault\.key|shutdown\.token|telegram\.json|phones\.json|github\.json|publish[^/]*|gh(\/|$)|https(\/|$)|coach\.json)$/i,
+  /(^|\/)\.one\/(secrets\.json|vault\.json|vault\.key|shutdown\.token|telegram\.json|phones\.json|github\.json|mail\.json|publish[^/]*|gh(\/|$)|https(\/|$)|coach\.json)$/i,
   /(^|\/)state(\/|$)/i,
   /(^|\/)\.env(\.|$)/i,
   /\.(pem|key|p12|pfx|jks)$/i,
