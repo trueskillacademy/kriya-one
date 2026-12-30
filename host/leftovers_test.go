@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -820,5 +821,27 @@ func TestLeftoversTheTrashIsNoJobFolder(t *testing.T) {
 	r := newLeftRig(t)
 	if err := makeJobFolder(r.c, "hwaaa1", filepath.Join(r.c.Root, trashName, "x")); err == nil {
 		t.Fatal("a worker may not work in the trash")
+	}
+}
+
+// The Disk line says how many links stayed behind: a copy never takes them along.
+func TestLeftoversSaysLinksNotCopied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("making a link needs a right there")
+	}
+	r := newLeftRig(t)
+	p := r.job("hwaaa1", "a")
+	r.back("hwaaa1", p)
+	if it := r.list().at(p); it == nil || strings.Contains(it.Why, "link") {
+		t.Fatalf("without links: %+v", it)
+	}
+	for i, want := range []string{" One link in it was not copied back.", " 2 links in it were not copied back."} {
+		if err := os.Symlink("nowhere", filepath.Join(p, fmt.Sprintf("link%d", i))); err != nil {
+			t.Fatal(err)
+		}
+		r.back("hwaaa1", p)
+		if it := r.list().at(p); it == nil || !strings.HasSuffix(it.Why, want) {
+			t.Fatalf("%d: %+v", i, it)
+		}
 	}
 }

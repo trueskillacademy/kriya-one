@@ -94,6 +94,8 @@ type folderRecord struct {
 	UsedAt string   `json:"usedAt"`
 	// CopiedAt: the last whole copy back to Kriya One began then; "" when there was none since a job last started in it.
 	CopiedAt string `json:"copiedAt,omitempty"`
+	// NotCopied: how many links (and devices) that copy left out (tarsync.go skippedHere).
+	NotCopied int `json:"notCopied,omitempty"`
 }
 
 // foldersMu: a job starting in a folder, and a folder being moved to the trash, never at the same time.
@@ -233,8 +235,9 @@ func copiedBack(folder string, began time.Time, res map[string]any) {
 	skipped, ok := res["skipped"].([]any)
 	if res["ok"] == true && ok && len(skipped) == 0 && parseStamp(rec.UsedAt).Before(began) {
 		rec.CopiedAt = stamp(began)
+		rec.NotCopied, _ = res["skippedHere"].(int)
 	} else {
-		rec.CopiedAt = ""
+		rec.CopiedAt, rec.NotCopied = "", 0
 	}
 	rec.save()
 }
@@ -762,6 +765,11 @@ func (v *leftView) folder(p string) (leftItem, bool) {
 		used = ended
 	}
 	it.Why = "The worker has ended and its files were copied back to Kriya."
+	if n := rec.NotCopied; n == 1 {
+		it.Why += " One link in it was not copied back."
+	} else if n > 1 {
+		it.Why += fmt.Sprintf(" %d links in it were not copied back.", n)
+	}
 	kept := v.finish(&it, used, why == "lost", func(s *survey) string {
 		if s.newest.After(parseStamp(rec.CopiedAt).Add(-copySlack)) {
 			return "it changed since it was copied back to Kriya"
