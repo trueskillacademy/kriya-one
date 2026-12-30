@@ -9,10 +9,11 @@ package main
 // job's HOME, which is why engine jobs were refused on Windows outright. With engineNoLinks the job's HOME gets copies
 // of the few files an engine needs (Codex: auth.json; agy: the top-level files of ~/.gemini/antigravity-cli but a
 // run's csrf token, ~/.gemini/settings.json, ~/.gitconfig), and after the turn a sign-in the engine refreshed goes back
-// (only while the real file is there: a sign-out is never undone). findLinks is the invariant the tests check.
+// (only while the real file is there: a sign-out is never undone), and the job's copy is removed (WIN9). findLinks is the invariant the tests check.
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -175,6 +176,9 @@ func copyAgyHome(real, h string) []fileCopy {
 		if st, err := os.Stat(src); err != nil || st.Size() > agyCopyMax {
 			continue
 		}
+		if agyTokenFile(n) {
+			syncFileBack(filepath.Join(auth, n), src) // refreshed in a turn that was cut off
+		}
 		copyFileIn(src, filepath.Join(auth, n))
 		if agyTokenFile(n) {
 			back = append(back, fileCopy{Real: src, Copy: filepath.Join(auth, n)})
@@ -193,4 +197,36 @@ func copyAgyHome(real, h string) []fileCopy {
 	copyFileIn(filepath.Join(real, ".gemini", "settings.json"), filepath.Join(h, ".gemini", "settings.json"))
 	copyFileIn(filepath.Join(real, ".gitconfig"), filepath.Join(h, ".gitconfig"))
 	return back
+}
+
+// dropCopies: after the turn no sign-in stays in the job, only where it lives. One case is kept: a refreshed copy that
+// could not be written back is the only good sign-in; the next turn's keepRefreshed tries again.
+func dropCopies(cs []fileCopy) {
+	for _, c := range cs {
+		if c.New {
+			continue // no sign-in
+		}
+		cp, err1 := os.Lstat(c.Copy)
+		r, err2 := os.Lstat(c.Real)
+		if err1 != nil {
+			continue
+		}
+		if err2 == nil && cp.Mode().IsRegular() && cp.Size() > 0 && cp.ModTime().After(r.ModTime()) {
+			a, errA := os.ReadFile(c.Copy)
+			b, errB := os.ReadFile(c.Real)
+			if errA != nil || errB != nil || !bytes.Equal(a, b) {
+				continue
+			}
+		}
+		_ = os.Remove(c.Copy)
+	}
+}
+
+// signInFolderOK: Windows protects a file by the folder it is in. In the user's own folder only that user (and the
+// PC's administrators) can read it; elsewhere others may, so no sign-in is copied there.
+func signInFolderOK(dir string) error {
+	if !within(filepath.Clean(dir), filepath.Clean(home())) {
+		return errors.New("Kriya Host's folder on this machine is outside your user folder, where others could read a copied sign-in: join the machine again without KRIYA_HOST_HOME, then try again")
+	}
+	return nil
 }

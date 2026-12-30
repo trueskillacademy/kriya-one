@@ -72,7 +72,7 @@ func fakeAgy(args []string) int {
 	_, linkErr := os.Stat(filepath.Join(h, ".gitconfig"))
 	_, gemErr := os.Stat(filepath.Join(h, ".gemini", "settings.json"))
 	enc := json.NewEncoder(os.Stdout)
-	text := fmt.Sprintf("prompt=%s args=%s mcp=%v rules=%q linked=%v gemlinked=%v", msg.Message.Content, strings.Join(args, ","), mcpErr == nil, strings.TrimSpace(string(rules)), linkErr == nil, gemErr == nil)
+	text := fmt.Sprintf("prompt=%s args=%s mcp=%v rules=%q linked=%v gemlinked=%v profile=%v", msg.Message.Content, strings.Join(args, ","), mcpErr == nil, strings.TrimSpace(string(rules)), linkErr == nil, gemErr == nil, h != "" && os.Getenv("USERPROFILE") == h)
 	_ = enc.Encode(map[string]any{"event": "step_update", "step_update": map[string]any{"step_index": 0, "step_type": "agent_response", "text_delta": text, "state": "DONE"}})
 	_ = enc.Encode(map[string]any{"event": "result", "conversation_id": "conv-9", "result": map[string]any{"status": "SUCCESS", "response": text, "usage": map[string]any{"input_tokens": 3, "output_tokens": 2}}})
 	return 0
@@ -90,6 +90,17 @@ func engineHost(t *testing.T) *Config {
 	_ = os.MkdirAll(bin, 0o755)
 	exe, _ := os.Executable()
 	for _, n := range []string{"codex", "agy"} {
+		if runtime.GOOS == "windows" {
+			// No shell script there: the test binary under the engine's name (TestMain looks at it).
+			b, err := os.ReadFile(exe)
+			if err == nil {
+				err = os.WriteFile(filepath.Join(bin, n+".exe"), b, 0o755)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(bin, n), []byte(fmt.Sprintf("#!/bin/sh\nexec %s fake%s \"$@\"\n", shq(exe), n)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,9 +114,13 @@ func engineHost(t *testing.T) *Config {
 	_ = os.WriteFile(filepath.Join(h, ".gitconfig"), []byte("[user]\n"), 0o644)
 	_ = os.MkdirAll(filepath.Join(h, ".gemini"), 0o700)
 	_ = os.WriteFile(filepath.Join(h, ".gemini", "settings.json"), []byte("{}"), 0o600)
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
 	setEngines(t, []EngineInfo{
-		{ID: "codex", Found: true, Path: filepath.Join(bin, "codex"), SignedIn: boolp(true)},
-		{ID: "agy", Found: true, Path: filepath.Join(bin, "agy"), SignedIn: boolp(true)},
+		{ID: "codex", Found: true, Path: filepath.Join(bin, "codex"+ext), SignedIn: boolp(true)},
+		{ID: "agy", Found: true, Path: filepath.Join(bin, "agy"+ext), SignedIn: boolp(true)},
 	})
 	return c
 }
@@ -149,6 +164,9 @@ func turn(t *testing.T, c *Config, args map[string]any) (string, string, string)
 }
 
 func TestEngineCodexTurns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the links of the other systems; Windows: TestHost4, TestWin9")
+	}
 	c := engineHost(t)
 	folder := filepath.Join(c.Root, "host-jobs", "cx")
 	files := []any{map[string]any{"name": "codex/config.toml", "content": "model = \"x\"\n"}, map[string]any{"name": "codex/AGENTS.md", "content": "rules"}}
@@ -189,6 +207,9 @@ func TestEngineCodexTurns(t *testing.T) {
 }
 
 func TestEngineAgyTurn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the links of the other systems; Windows: TestHost4, TestWin9")
+	}
 	c := engineHost(t)
 	folder := filepath.Join(c.Root, "host-jobs", "ag")
 	files := []any{
@@ -286,6 +307,7 @@ func TestEngineRefusals(t *testing.T) {
 }
 
 func TestEngineWindowsRefused(t *testing.T) {
+	t.Setenv("KRIYA_HOST_WINDOWS_ENGINE_JOBS", "")
 	if runtime.GOOS != "windows" {
 		if !engineJobs() {
 			t.Fatal("engine jobs are off off Windows")

@@ -18,6 +18,12 @@ import (
 // The test binary doubles as the job supervisor (exePath() is the test binary here) and as a stand-in for Claude
 // Code ("fakeclaude": a prompt that echoes what is typed), so these tests run the real processes.
 func TestMain(m *testing.M) {
+	switch strings.ToLower(filepath.Base(os.Args[0])) { // engineHost on Windows: a copy of this binary
+	case "codex.exe":
+		os.Exit(fakeCodex(os.Args[1:]))
+	case "agy.exe":
+		os.Exit(fakeAgy(os.Args[1:]))
+	}
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
 		case "jobd":

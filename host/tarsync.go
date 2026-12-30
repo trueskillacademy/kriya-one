@@ -38,7 +38,8 @@ func transferURL(c *Config, a map[string]any) (string, error) {
 }
 
 func opSyncIn(c *Config, a map[string]any) (any, error) {
-	if _, err := jobArg(a); err != nil {
+	job, err := jobArg(a)
+	if err != nil {
 		return nil, err
 	}
 	folder, err := inRoot(c, sArg(a, "folder"))
@@ -60,7 +61,7 @@ func opSyncIn(c *Config, a map[string]any) (any, error) {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		return nil, fmt.Errorf("download: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := makeJobFolder(c, job, folder); err != nil {
 		return nil, err
 	}
 	return untar(resp.Body, folder, limitArg(a))
@@ -226,6 +227,7 @@ func opSyncOut(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	max := limitArg(a)
+	began := time.Now()
 	// Walk first: the size limit is checked before anything is sent.
 	type ent struct {
 		rel string
@@ -307,5 +309,6 @@ func opSyncOut(c *Config, a map[string]any) (any, error) {
 		return nil, fmt.Errorf("upload: HTTP %d %v", resp.StatusCode, res["error"])
 	}
 	res["skippedHere"] = skipped
+	copiedBack(folder, began, res) // leftovers.go
 	return res, nil
 }

@@ -66,7 +66,7 @@ export const SERVER_GROUPS = [
     'hosts/hostlink.ts': 'join codes, /host/join, each machine’s outgoing WebSocket, folder copies, Update Kriya Host', 'hosts/hostworkers.ts': 'host workers: start, turns, task jobs, /hw/mcp', 'hosts/enginehost.ts': 'Codex, Antigravity and OpenCode workers on a joined machine', 'hosts/opencodehost.ts': 'OpenCode there: its config on your model endpoint, its events', 'hosts/gortexhost.ts': 'the code graph (gortex) on joined machines: its install, the workers’ code-graph server, the job’s repo tracked, savings', 'hosts/guard.ts': 'the guard of each joined machine (files only): folders, the home, the key files, allow-all, “guard pending” for machines joined before it; what Kriya Host gets with a start; what it blocked', 'hosts/limits.ts': 'per-machine worker scope limits (liberal TasksMax default, optional power-user TasksMax/MemoryMax overrides) and machine health warning evaluation (load, conntrack %, worker procs/RSS)',
     'hosts/codexhost.ts': 'Codex turns as host workers', 'hosts/agyhost.ts': 'Antigravity turns as host workers', 'hosts/machines.ts': 'the machines workers can run on, and their health', 'hosts/hostclicker.ts': 'a joined machine’s clicker buttons, cleaned',
     'hosts/heal.ts': 'the autoheal report a machine sends', 'hosts/tar.ts': 'folder copies as tar, no links, no escaping', 'hosts/registry.ts': 'this agent’s record for the subsystem', 'hosts/users.ts': 'the owner; the audit log',
-    'hosts/usage.ts': 'the plan usage the master last reported', 'hosts/config.ts': 'the subsystem’s settings and state folder', 'hosts/bus.ts': 'its events', 'hosts/hostupdate.ts': 'Kriya Host updates itself: idle machines one at a time, the portal’s checksum, rollback on no rejoin' } },
+    'hosts/usage.ts': 'the plan usage the master last reported', 'hosts/config.ts': 'the subsystem’s settings and state folder', 'hosts/bus.ts': 'its events', 'hosts/leftovers.ts': 'Settings → Disk: what old workers left on a machine, removed as the owner approved it', 'hosts/hostupdate.ts': 'Kriya Host updates itself: idle machines one at a time, the portal’s checksum, rollback on no rejoin' } },
 ];
 
 /** The tools (tools/<name>/), in this order; one in tools/ that isn't here fails the generator. */
@@ -84,7 +84,7 @@ export const TOOLS = [
 
 export const HOST_GROUPS = [
   ['The link', 'main.go, ws.go, caps.go, selfstats.go', 'Joins with a one-time code, then keeps one outgoing WebSocket open and answers calls.'],
-  ['Jobs', 'ops.go, jobs.go, jobd.go, tarsync.go, proc_*.go, vt.go', 'A fixed list of operations: start a worker in tmux, copy a folder in or out, run a task script.'],
+  ['Jobs', 'ops.go, jobs.go, jobd.go, tarsync.go, leftovers.go, proc_*.go, vt.go', 'A fixed list of operations: start a worker in tmux, copy a folder in or out, run a task script.'],
   ['Engines', 'engines.go, claudetoken.go', 'Detects which AI CLIs the machine has and whether they are signed in.'],
   ['Desktop control', 'desk*.go', 'Pointer, keys, windows, a browser over CDP: for the desktop tool.'],
   ['Phone bridge', 'phonebridge.go, pb_*.go, u2/', 'Drives an Android phone over adb + scrcpy for the android-device tool.'],

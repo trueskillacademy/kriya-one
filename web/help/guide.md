@@ -825,6 +825,9 @@ older one. It is safe to leave on:
   runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't, the previous version is put back
   and the machine shows **Update failed** and the reason. The assistant is told about failures only.
 - A machine that is offline is updated when it reconnects (**Updates when online**).
+- A machine with a **Development build** (a Kriya Host built from the source, not a published one) is never updated by
+  itself. Its **Manage → Actions** offers the latest published version. If that one is older, or Kriya can't tell, it
+  says so and asks you before it installs it.
 - A machine that goes offline during its update (asleep, no network, switched off) shows **Waiting for** and its name.
   Once it is back, the row says whether the update finished or the previous version was kept. The other machines wait
   for it; **Update the others now** lets them go on.
@@ -834,6 +837,20 @@ older one. It is safe to leave on:
   (`KRIYA_HOST_HOME_EXPLICIT=1`).
 - **Update by hand**: a Windows computer, and a Kriya Host too old to update itself, show the command to run there
   (Windows: **Update now** also runs it). Turned off, nothing updates by itself; **Update now** still works.
+
+**Clean up after old workers.** Settings → **System & diagnostics** → **Disk** (Advanced) → **Look for leftovers** on a
+computer lists what finished workers left there: job folders Kriya made, workers' notes and logs, old engine versions
+and installs that broke off, each with its size, its age and why it can go. Tick what you want gone and press **Move to
+trash…**; Kriya asks once more with exactly that list.
+
+- Nothing is deleted by itself. What you approved stays in a trash folder on that computer for 7 days (**Put back**), and
+  is then deleted for good. **Delete now…** does it at once. The space is free only then.
+- **Kept** says why something stays: its worker runs or can still be continued, its files were not copied back or changed
+  after that, it has git work that is not committed and pushed, a program uses it, or Kriya has no record that it made
+  the folder. Folders made before this version have no such record, so they always stay.
+- A finished worker can be continued with a message, so its files stay. **End for good…** ends that; then look again
+  after a day.
+- Links in a folder are not followed: what they point at is never touched.
 
 A Kriya Host older than 0.4.13 shows a warning: on Linux machines that guard with bubblewrap (Debian, Fedora, Arch,
 openSUSE) it can't run guarded host workers, so they are refused there with a message until you update it.

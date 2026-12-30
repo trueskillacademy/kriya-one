@@ -78,7 +78,7 @@ func endpointArg(a map[string]any) (*engineEndpoint, error) {
 
 // engineJobs: whether this machine runs engine jobs. On Windows the job's HOME has no link any more (NAT-HOST4,
 // nolinks.go: copies + sync-back), but Codex and agy jobs there wait for the real-device check: until then only with
-// KRIYA_HOST_WINDOWS_ENGINE_JOBS=1 (the verify script on a test PC sets it).
+// KRIYA_HOST_WINDOWS_ENGINE_JOBS=1 in Kriya Host's environment. Kriya One follows what the machine reports (jobKinds).
 func engineJobs() bool {
 	return runtime.GOOS != "windows" || os.Getenv("KRIYA_HOST_WINDOWS_ENGINE_JOBS") == "1"
 }
@@ -193,6 +193,11 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	dir := jobDir(job)
+	if engineNoLinks && (eng == "agy" || eng == "codex" && ep == nil) {
+		if err := signInFolderOK(dir); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -226,7 +231,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	for _, n := range []string{"turn.exit", "turn.jsonl", "turn.err"} {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := makeJobFolder(c, job, folder); err != nil {
 		return nil, fmt.Errorf("can't create %s: %v", folder, err)
 	}
 	if _, err := inRoot(c, folder); err != nil {
@@ -258,6 +263,9 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		}
 		auth := filepath.Join(codexAuthDir(), "auth.json")
 		link := filepath.Join(ch, "auth.json")
+		if engineNoLinks {
+			syncFileBack(link, auth) // refreshed in a turn that was cut off
+		}
 		_ = os.Remove(link)
 		if engineNoLinks {
 			// NAT-HOST4: a copy, and a refreshed sign-in back after the turn (only while the real one is there).
@@ -353,6 +361,9 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		}
 		sp.Argv = append(sp.Argv, "--print=")
 		env = append(withoutEnv(env, "HOME"), "HOME="+h, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+		if engineNoLinks {
+			env = append(withoutEnv(env, "USERPROFILE"), "USERPROFILE="+h) // agy looks for its home there (agyproto.ts agyHomeEnv)
+		}
 	}
 	pol, err := policyArg(a)
 	if err != nil {
@@ -370,6 +381,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	switch {
 	case eng == "opencode":
 		gj.RW = append(gj.RW, filepath.Join(harnessPrefix(), "opencode-cache"))
+	case engineNoLinks: // the job has its own copies: the real sign-in folders stay out of it
 	case eng == "codex" && ep == nil:
 		gj.RW = append(gj.RW, codexAuthDir())
 	case eng == "agy":

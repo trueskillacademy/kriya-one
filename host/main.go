@@ -547,6 +547,7 @@ func cmdRun() {
 		syncTmuxToken(c) // a tmux server that outlived this service gets the token too
 	}
 	updateGuardStart(c) // updateguard.go: an update that was cut off is finished or undone
+	go trashKeeper(c)   // leftovers.go: what the owner put in the trash is deleted for good after 7 days
 	go healLoop(c)
 	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
 	go reapLoop()    // HW-CAP (limits.go): reap stale finished worker scopes periodically

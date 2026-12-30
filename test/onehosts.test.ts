@@ -259,6 +259,23 @@ describe('Kriya One: machines with Kriya Host', () => {
     assert.ok(fs.existsSync(path.join(MACHINE_HOME, 'jobs', 'host-jobs', 'tj', 'out.txt')));
   });
 
+  test('HY1: the machine tells what is left over; today’s job is kept, only the user on the page can ask', needBin, async () => {
+    const id = (await api('/api/one/machines')).body.machines[0].id;
+    const folder = path.join(MACHINE_HOME, 'jobs', 'host-jobs', 'tj');
+    const l = await api(`/api/one/machines/${id}/leftovers`, { action: 'list' });
+    assert.equal(l.status, 200, JSON.stringify(l.body));
+    const k = l.body.kept.find((x: any) => x.path === folder);
+    // Kriya made it and it was copied back whole: only its age keeps it.
+    assert.match(k?.why ?? '', /used less than a day ago/, JSON.stringify(l.body));
+    assert.deepEqual(l.body.items, []);
+    const r = await api(`/api/one/machines/${id}/leftovers`, { action: 'remove', list: l.body.list, items: [k.id] });
+    assert.equal(r.status, 409);
+    // The master's own token, without the page.
+    const m = await fetch(`${BASE}/api/one/machines/${id}/leftovers`, { method: 'POST', headers: { authorization: `Bearer ${MASTER_TOKEN}`, 'content-type': 'application/json' }, body: '{"action":"list"}' });
+    assert.ok(m.status >= 400, String(m.status));
+    assert.ok(fs.existsSync(path.join(folder, 'out.txt')));
+  });
+
   test('a Claude Code host worker: asks, gets the master’s answer, finishes; get with its screen', needBin, async () => {
     const r = await verb('spawn_host_worker', { name: 'asker', task: 'scenario:ask', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));

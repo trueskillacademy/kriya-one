@@ -45,7 +45,7 @@ var hasTmux = func() bool {
 func usesJobd() bool { b := ptyBackend(); return b == "conpty" || b == "jobd" }
 
 // jobKinds: the job kinds this machine can run (each engine's own presence and login are reported apart): claude,
-// codex and agy (engine.go, not on Windows yet), task.
+// codex and agy (engine.go, on Windows only when switched on), task.
 func jobKinds() []string {
 	// OpenCode engine jobs (EN1) need no symlinks, so Windows runs them too.
 	k := []string{"opencode", "pi", "qwen", "task"}
@@ -240,7 +240,7 @@ func opTask(c *Config, a map[string]any) (any, error) {
 	if jobAlive(job) {
 		return nil, fmt.Errorf("job %s is already running", job)
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := makeJobFolder(c, job, folder); err != nil {
 		return nil, fmt.Errorf("can't create %s: %v", folder, err)
 	}
 	if _, err := inRoot(c, folder); err != nil {

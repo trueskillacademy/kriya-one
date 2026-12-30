@@ -554,15 +554,31 @@ export async function hostGitCredential(hw: typeof HostWorkersMod, machine: { id
 
 /**
  * Update now (Settings → Machines; HS1 rollout's one click): KH1's checked update there (hosts/hostupdate.ts: the
- * portal's binary for this version, its SHA-256, the rejoin check and the rollback). Nothing from the request is used.
+ * portal's binary for this version, its SHA-256, the rejoin check and the rollback). KH2, a development build there: the
+ * request says which published version the owner was shown and that a downgrade is confirmed; nothing else is used.
  */
-export async function updateHost(id: string) {
+export async function updateHost(id: string, b?: any) {
   const m = await need();
   try {
-    return await m.hostUpdate.updateNow({ id: USER_ID, login: 'owner' } as any, id);
+    return await m.hostUpdate.updateNow({ id: USER_ID, login: 'owner' } as any, id, { version: b?.version, downgrade: b?.downgrade });
   } catch (e) {
     apiError(e);
   }
+}
+
+/** HY1: what old workers left on a machine (hosts/leftovers.ts): look; move the approved lines to the trash; put back or delete. */
+export async function leftovers(id: string, b: any) {
+  await need();
+  const l = await import('./hosts/leftovers.ts');
+  const owner = { id: USER_ID, login: 'owner' } as any;
+  try {
+    if (b?.action === 'list') return await l.list(id);
+    if (b?.action === 'remove') return await l.remove(owner, id, b);
+    if (b?.action === 'restore' || b?.action === 'purge') return await l.trash(owner, id, b.action, b);
+  } catch (e) {
+    apiError(e);
+  }
+  throw new OneHostsError('action is list, remove, restore or purge', 400);
 }
 
 /** KH1: resume the automatic updates after a failure paused them. */

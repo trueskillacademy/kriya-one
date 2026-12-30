@@ -24,6 +24,7 @@ import { skillsCard, skillsPage } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
 import { appsCard } from './cards/apps.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
+import { diskCard } from './cards/disk.js';
 import { progToolsCard } from './cards/progtools.js';
 import { otpCard, vaultCard, vaultPage } from './cards/vault.js';
 import { vocabCard, vocabPage } from './cards/vocab.js';
@@ -96,6 +97,7 @@ export const MAKERS = {
   devterm: devTermCard,
   version: systemCard,
   progtools: progToolsCard,
+  disk: diskCard,
   shares: sharesCard,
   backup: backupCard,
   logs: logsCard,

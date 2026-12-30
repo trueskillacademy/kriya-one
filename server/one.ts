@@ -2800,7 +2800,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (lm && method === 'POST') return ctx.json(res, 200, await oneHosts.limits(lm[1]!, await ctx.readJson(req))), true;
     // HS1 rollout: Update Kriya Host on a machine joined before the guard (one click; onehosts.ts updateHost).
     const um = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/update-host$/);
-    if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!)), true;
+    if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!, await ctx.readJson(req).catch(() => null))), true;
     // KH1: resume the automatic Kriya Host updates a failure paused (onehosts.ts resumeUpdates, hosts/hostupdate.ts).
     if (p === '/api/one/machines/updates/resume' && method === 'POST') return ctx.json(res, 200, await oneHosts.resumeUpdates()), true;
     // Computer control per machine (server/onecomputer.ts, item B4): the switch, and Stop now.
@@ -2873,6 +2873,17 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         if (e instanceof ad.AgentDesktopError) throw new OneError(e.message, e.status);
         throw e;
       }
+    }
+    // HY1: Settings → System → Disk, what old workers left on a machine. Only the signed-in user on that page.
+    const lo = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/leftovers$/);
+    if (lo && method === 'POST') {
+      const ad = await import('./agentdesktop.ts');
+      try {
+        ad.assertSettingsUser(req);
+      } catch (e) {
+        throw new OneError((e as Error).message, 403);
+      }
+      return ctx.json(res, 200, await oneHosts.leftovers(lo[1]!, await ctx.readJson(req))), true;
     }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;

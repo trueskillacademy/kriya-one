@@ -60,6 +60,32 @@ no SSH, no open port on the machine, nothing to configure on its firewall. It on
    a wrapper the owner set up works too), `--url` (Kriya's address; the script already has it).
    Run the same command without `--join` to update the binary and restart the service.
 
+### Cleaning up (HY1)
+
+Settings → System → Disk. `POST /api/one/machines/<id>/leftovers` (the signed-in user on the page only; the assistant has
+no tool for it) → `server/hosts/leftovers.ts` → op `leftovers` (`host/leftovers.go`), actions list, remove, restore, purge.
+
+- **What is offered**: a job folder Kriya Host made (it writes `<Kriya Host folder>/folders/folder-<hash>.json` with the
+  folder's device and inode when it makes one); `jobs/<job>` of an ended job; a harness version that `installed.json` and
+  the program link no longer name; `.dl-*` of an install that broke off. All unused for a day; a job this Kriya One
+  doesn't list, for 14 days. Kriya Host makes no git worktrees and records no scratch renders, so those are not listed on
+  their own; a worktree inside a job folder is checked with the folder.
+- **What is kept**: anything of a worker that runs, can be continued (a finished AI worker, until it is stopped), or whose
+  report or copy is not through; a folder not copied back whole, or with any change (mtime or ctime) since the last copy
+  began; git work not committed, not pushed, stashed, or hidden from `git status`; a worktree elsewhere that needs it; a
+  folder with an open file or a program in it, a mount, or an unreadable part; a folder another Kriya Host used.
+- git is asked with no global settings, and only when every key in the repository's own config is on a list of harmless
+  ones: a worker could have written one that runs a program.
+- **Removing**: only ids of the list that was shown, once, within 30 minutes. The machine gets the workers as they are
+  now, checks everything again and compares a fingerprint (names, sizes, dates, inode). It renames the folder into
+  `<job root>/.kriya-trash/` or `<Kriya Host folder>/trash/files/`, reads it once more there, and puts it back if anything
+  differs. No rename possible (another disk): it stays. Links are never followed.
+- After 7 days Kriya Host deletes what is in its own trash records, nothing else in those folders. Audit:
+  `host.leftovers.approved`, `.trashed`, `.restore`, `.purge`.
+- Symlinks are not part of the copy to Kriya One, so a link in a job folder is lost with it (what it points at is not).
+- Windows: a folder in use can't be renamed, which is the check there; a file rewritten in place with its old date set
+  back is not noticed.
+
 ### Updates (KH1, 0.4.15)
 
 Kriya One keeps Kriya Host on its machines at its own version (`server/hosts/hostupdate.ts`; Settings → Devices →
@@ -67,6 +93,12 @@ Machines → "Keep Kriya Host up to date automatically", on by default, `machine
 Kriya Host is older than the server is updated when it is idle (no host worker or task job of this Kriya One running
 there), one machine at a time; the first one of a version is the canary, and any failure pauses the rest until the
 owner resumes them. The check runs at start, when a machine joins, rejoins or reconnects, and every 5 minutes.
+
+A development build (`git describe` names such as `0.5.11-7-gabc1234`, a bare commit, `dev`, anything `-dirty`; not a
+published pre-release) is left out of that (KH2, `devBuild` in `hostupdate.ts`). The machine's state is `dev` and `offer`
+names the latest version on the portal, with `change` newer, older, same or unknown. `POST …/update-host` then needs
+`version` (the one offered) and, for older or unknown, `downgrade: true`; else it answers 409. It is finished only when
+the machine reports exactly that version. A failure there does not pause the other machines.
 
 The update is a task job running the install command with:
 
@@ -282,9 +314,14 @@ own host (docs/HARNESSES.md): one turn at a time, the same files, prompt and rea
   refuses the turn itself and the worker stalls with its words.
 - A message to a working Codex or Antigravity worker waits for its next turn (`codex exec` and agy's print mode take
   nothing mid-turn), as on the launchpad's host. No attach: `get_host_worker` with `screen`.
-- Windows: not yet (agy's HOME is a tree of symlinks and Codex's sign-in a linked file, which Windows allows only with
-  Developer Mode or as an administrator): kriya-host doesn't report the kinds there, and Kriya refuses with "Codex host
-  workers don't run on Windows machines yet (…); use Claude Code (harness claude) or a task job there".
+- Windows: built, off until it has been tried on a real PC (NAT-HOST4, WIN9). No link is made, so Developer Mode isn't
+  needed: the job gets copies of the few files the engine needs (`host/nolinks.go`), and agy finds the job's home through
+  `HOME` and `USERPROFILE`. Junctions are no way around it: a program in Kriya's Windows guard can't cross one (error
+  448). A sign-in is in the job only while a turn runs; a refreshed one goes back to its place first (also after a turn
+  that was cut off), and none is copied when `KRIYA_HOST_HOME` is outside the user's own folder. To try it, start Kriya
+  Host with `KRIYA_HOST_WINDOWS_ENGINE_JOBS=1`; Kriya One then offers the two kinds there. Without it kriya-host doesn't
+  report them, and Kriya refuses with "Codex host workers don't run on Windows machines yet (…); use Claude Code
+  (harness claude) or a task job there". Antigravity has no download from Kriya for Windows: its owner installs it.
 
 ### Task jobs
 
