@@ -769,11 +769,15 @@ function writeBrand(org: string | null, logo: string | null) {
   const tmp = path.join(brandDir(), `.brand.json.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(pack, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, path.join(brandDir(), 'brand.json'));
-  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== 'DESIGN.md' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
+  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== 'DESIGN.md' && f !== 'design-tokens.json' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
 }
 
 function designMdPath() {
   return path.join(brandDir(), 'DESIGN.md');
+}
+
+function designTokensPath() {
+  return path.join(brandDir(), 'design-tokens.json');
 }
 
 function readDesignMdInfo(): { present: true; bytes: number; name: string | null } | null {
@@ -794,13 +798,17 @@ function setDesignMd(body: Buffer) {
     throw new OneError((e as Error).message);
   }
   fs.mkdirSync(brandDir(), { recursive: true, mode: 0o700 });
-  const tmp = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
-  fs.writeFileSync(tmp, clean.text, { mode: 0o600 });
-  fs.renameSync(tmp, designMdPath());
+  const tmpRaw = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
+  fs.writeFileSync(tmpRaw, clean.text, { mode: 0o600 });
+  fs.renameSync(tmpRaw, designMdPath());
+  const tmpTok = path.join(brandDir(), `.design-tokens.json.${process.pid}.tmp`);
+  fs.writeFileSync(tmpTok, clean.tokensJson, { mode: 0o600 });
+  fs.renameSync(tmpTok, designTokensPath());
 }
 
 function removeDesignMd() {
   fs.rmSync(designMdPath(), { force: true });
+  fs.rmSync(designTokensPath(), { force: true });
 }
 
 function setBrand(b: { name?: unknown; org?: unknown }) {
