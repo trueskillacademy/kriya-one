@@ -634,7 +634,7 @@ export const VERBS: Record<string, Verb> = {
     run: () => listTools().map(toolSummary),
   },
   reload_tools: {
-    description: 'Re-scan the tool folders after you add or change a tool. New MCP servers are available from your next turn. Your tools are git repos: a change is committed (its data snapshotted first) and must pass a start-up check, or it is rolled back and you are told.',
+    description: 'Re-scan the tool folders after you add or change a tool. A new tool is there from your next turn; a changed one restarts at once, in every session. Your tools are git repos: a change is committed (its data snapshotted first) and must pass a start-up check, or it is rolled back and you are told.',
     input: {},
     roles: masterOnly,
     run: async () => {

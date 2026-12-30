@@ -232,6 +232,8 @@ It runs on the canvas, remembers what you do in it (even after a reload), and ca
 when it needs one. An app can send a message to the assistant or ask you to decide something; a decision is always
 confirmed by you in Kriya's own window, never by the page. Kriya's tools have apps too (for example the file
 downloader); the assistant opens them on the canvas when they help.
+When Kriya changes a tool, only that tool starts again, in every running session; if the new version does not start, Kriya
+keeps the old one and says why.
 
 The assistant's **web browser** shows a live view on the canvas. When a page opens a pop-up or a new tab (a sign-in
 or payment window), the view follows it, and a small tab strip shows the page and its pop-ups: click one to show it,

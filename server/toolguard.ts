@@ -8,7 +8,7 @@ import { enqueue } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { userToolJail } from './jail.ts';
 import { hardenedGitArgs, scrubbedEnv } from './safeenv.ts';
-import { store } from './store.ts';
+import { atomicWrite, store } from './store.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
 
 // The agent's own tools (UPA_HOME/tools/<slug>; the first-party tools in the image's tools/ are read-only and not
@@ -325,12 +325,16 @@ export async function startCheck(tool: Tool): Promise<string | null> {
 
 let chain: Promise<unknown> = Promise.resolve();
 
+/** What happened to one tool; `reason`: why its new code did not start (rolled back). */
+export type ToolChange = { slug: string; result: string; reason?: string };
+const reasons = new Map<string, string>();
+
 /**
  * Re-scan the tools and handle the agent's own: a repo for each, and for each changed one a data snapshot, a commit and
  * the start-up check (rolled back when it fails). `why` goes into the commit message (reload_tools, boot). Runs one at a
  * time. Returns what happened per tool.
  */
-export function guardTools(why: string): Promise<{ slug: string; result: string }[]> {
+export function guardTools(why: string): Promise<ToolChange[]> {
   const run = chain.then(() => guardOnce(why));
   chain = run.catch(() => {});
   return run;
@@ -345,12 +349,14 @@ export function alone<T>(f: () => Promise<T>): Promise<T> {
 
 async function guardOnce(why: string) {
   loadTools();
-  const results: { slug: string; result: string }[] = [];
+  const results: ToolChange[] = [];
+  reasons.clear();
   let rolledBack = false;
   for (const tool of listTools().filter((t) => t.source === 'user')) {
     try {
       const r = await guardOne(tool, why);
-      if (r) results.push({ slug: tool.slug, result: r });
+      const reason = reasons.get(tool.slug);
+      if (r) results.push({ slug: tool.slug, result: r, ...(reason ? { reason } : {}) });
       if (r === 'rolled back') rolledBack = true;
     } catch (e) {
       console.error(`tools: ${tool.slug}: ${(e as Error).message}`);
@@ -380,7 +386,12 @@ async function guardOne(tool: Tool, why: string): Promise<string | null> {
   if (!commit) return null;
   stopApp(`tool-${tool.slug}`); // the next request starts the new code
   const failed = await startCheck(tool);
-  if (!failed) return 'committed';
+  if (!failed) {
+    // TL1: the sessions' running servers of this tool, and only of this one, start again with it (bin/kriya-tool-run.mjs).
+    atomicWrite(path.join(tool.dir, '.git', 'kriya-version'), commit);
+    return 'committed';
+  }
+  reasons.set(tool.slug, failed);
 
   // Broken: data back, code back, the master told.
   stopApp(`tool-${tool.slug}`);

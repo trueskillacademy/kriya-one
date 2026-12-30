@@ -222,7 +222,8 @@ export function mcpServersFor(token: string, which: 'all' | string[], worker?: {
     if (worker) e.env = { ...e.env, UPA_CALLER: 'worker', UPA_WORKER_FOLDER: worker.workerFolder };
     const saveTo = worker && t.slug === 'web-devtools' && t.source === 'builtin' ? devtoolsSaveTo(worker.workerFolder) : null;
     if (saveTo) e.env.KRIYA_DEVTOOLS_SAVE_TO = saveTo;
-    out[t.slug] = { type: 'stdio', ...e };
+    // TL1: a tool that can be changed while a session runs starts through kriya-tool-run.mjs, which reads its manifest.
+    out[t.slug] = { type: 'stdio', ...e, ...(t.source === 'user' ? { command: process.execPath, args: [paths.toolRun, t.dir] } : {}) };
   }
   return out;
 }
