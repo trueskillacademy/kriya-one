@@ -22,6 +22,7 @@ import * as canvas from './canvas.ts';
 import { isCanvasLifecycle } from './canvaslifecycle.ts';
 import * as deletes from './deletes.ts';
 import * as publish from './publish.ts';
+import * as appDesk from './appdesk.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { setSelfLoad } from './canvascheck.ts';
 import { canvasCsp, REVIEW_CSP } from './csp.ts';
@@ -291,8 +292,8 @@ function clientIp(req: http.IncomingMessage): string {
   return /^(127\.|::1$|::ffff:127\.)/.test(peer) && fwd ? fwd : peer;
 }
 
-function setAuthCookie(res: http.ServerResponse, secure = '') {
-  res.writeHead(303, { location: '/', 'set-cookie': `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}` });
+function setAuthCookie(res: http.ServerResponse, secure = '', to = '/') {
+  res.writeHead(303, { location: to, 'set-cookie': `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}` });
   res.end();
 }
 
@@ -555,9 +556,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       if (wait) return void res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': String(Math.ceil(wait / 1000)) }).end('Too many wrong passwords from this address: try again later.\n');
       const pw = new URLSearchParams((await readBody(req)).toString()).get('password') ?? '';
       const ok = one.isOne() ? one.checkPassword(pw) : config.password && pw.length === config.password.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(config.password));
-      if (!ok) return loginLimit.failed(ip), void res.writeHead(303, { location: '/login?failed=1' }).end();
+      const back = appDesk.backFrom(req.headers.referer); // the window of an app (appdesk.ts), else "/"
+      if (!ok) return loginLimit.failed(ip), void res.writeHead(303, { location: `/login?failed=1${back === '/' ? '' : `&${appDesk.backQuery(back)}`}` }).end();
       loginLimit.succeeded(ip);
-      return setAuthCookie(res, panelAuth.cookieSecure(req));
+      return setAuthCookie(res, panelAuth.cookieSecure(req), back);
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': panelAuth.LOGIN_CSP + panelAuth.frameAncestors() });
     return void res.end(renderLogin(undefined, loginNotice(url)));
@@ -566,7 +568,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   const who = entered ? entered.grant.viewer : side === 'panel' && canvasOrigin.cookieAllowed(req) ? viewer(req) : null;
   if (!who) {
     if (p.startsWith('/api/')) return json(res, 401, { error: 'sign in' });
-    return void res.writeHead(303, { location: loginLocation(req, config.cookieName) }).end();
+    const login = loginLocation(req, config.cookieName);
+    const back = side === 'panel' && method === 'GET' ? appDesk.backQuery(p) : '';
+    return void res.writeHead(303, { location: back ? `${login}${login.includes('?') ? '&' : '?'}${back}` : login }).end();
   }
   // Secure dictation (dictate.ts): the owner's own panel only (its token; never a canvas page), before anything that logs.
   if (await dictate.route(req, res, url, !entered && (who.role === 'owner' || who.role === 'password') && panelAuth.fromPanel(req), json, readBody)) return;
@@ -707,6 +711,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       throw e;
     }
   }
+
+  // The window of its own of an app made with Add New App (appdesk.ts): never for a page under a canvas token.
+  if (side === 'panel' && !entered && (await appDesk.route(req, res, p, who, json, readJson))) return;
 
   // Tool apps: /tools/<slug>/app/<file>
   m = p.match(/^\/tools\/([\w-]+)\/app(\/.*)?$/);

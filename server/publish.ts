@@ -680,6 +680,9 @@ export interface ScannedFolder {
 export const fmtBytes = (b: number) =>
   b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 ** 2).toFixed(2)} MB`;
 
+/** appdesk.ts: what a web app needs to be put on a desktop is added to what goes online, not to the folder. */
+export const deployHooks: { files?: (folder: string, files: fb.DeployFileEntry[]) => fb.DeployFileEntry[] } = {};
+
 /** Validate and scan an app folder before planning or deploying. Refuses traversal, protected paths, symlinks out, secret files, and excludes app.json metadata. */
 export function scanDeployFolder(rawFolder: string, rulesOverride?: string): ScannedFolder {
   if (typeof rawFolder !== 'string' || !rawFolder.trim() || rawFolder.includes('\0')) {
@@ -716,7 +719,7 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
     throw new PublishError(`${rawFolder}: outside the assistant workspace (publish from workspaces/, drafts/, public/, or tools/).`, 403);
   }
 
-  const entries: fb.DeployFileEntry[] = [];
+  let entries: fb.DeployFileEntry[] = [];
   let totalBytes = 0;
   const hash = crypto.createHash('sha256');
   const queue = [''];
@@ -769,6 +772,15 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
 
   if (!entries.some((e) => e.webPath === '/index.html')) {
     throw new PublishError(`No index.html found in ${real}. Firebase Hosting needs an index.html at the root of the publish folder.`);
+  }
+
+  const read = entries;
+  entries = deployHooks.files?.(real, read) ?? read;
+  for (const e of entries) {
+    if (read.includes(e)) continue;
+    const data = e.data!;
+    totalBytes += data.length - (read.find((x) => x.webPath === e.webPath)?.data?.length ?? 0);
+    hash.update(`${e.webPath}:${crypto.createHash('sha256').update(data).digest('hex')}\n`);
   }
 
   let rulesPath: string | null = null;

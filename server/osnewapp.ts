@@ -138,6 +138,18 @@ const workerOf = (r: Rec): Worker | null => (r.workerId && store.state.workers.f
 const drawerOf = (r: Rec): Worker | null => (r.drawing && store.state.workers.find((w) => w.id === r.drawing)) || null;
 /** Was this tool made with Add New App? */
 export const madeTool = (slug: string) => all().some((r) => r.tool && r.slug === slug);
+/** For appdesk.ts: the app with this folder or name, what it is called and where its picture lies. */
+export function madeApp(by: { slug: string } | { folder: string }) {
+  const r = all().find((x) => ('slug' in by ? x.slug === by.slug : fs.existsSync(folderOf(x)) && fs.realpathSync(folderOf(x)) === by.folder));
+  return r && fs.existsSync(iconFile(r)) ? { slug: r.slug, name: r.name, kind: r.kind, tool: r.tool, ready: r.state === 'ready', icon: iconFile(r), at: r.iconAt ?? 'first' } : null;
+}
+/** Where the browser finds it, to put it on the person's own desktop (appdesk.ts); at: null while a web app is not online. */
+function putAt(r: Rec) {
+  if (r.state !== 'ready' || r.kind === 'native') return null;
+  if (r.tool) return { at: `/window/${r.slug}/` };
+  const app = publish.getApp(r.slug);
+  return { at: app?.liveUrl && app.deployTarget !== 'emulator' ? new URL('/', app.liveUrl).href : null };
+}
 const folderOf = (r: Rec) => path.join(r.tool ? paths.userTools : paths.workspaces, r.slug);
 function set(r: Rec, p: Partial<Rec>) {
   Object.assign(r, p);
@@ -574,6 +586,7 @@ function view(r: Rec) {
     // made: ask for its picture (icon/get), `at` names it. waits: none yet, the page shows a neutral one.
     icon: { made: r.made ? r.iconAt! : null, waits: !!r.make && !r.made && r.state !== 'ready', drawing: r.drawing ? { worker: r.drawing } : null, note: r.iconNote ?? null },
     tool: r.tool ? r.slug : null,
+    put: putAt(r),
     // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
     open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
   };
