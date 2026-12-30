@@ -1007,6 +1007,17 @@ on the right. Your work and your conversation are the same in both.
   Kriya's icon, or on a phone above the tabs. Play reads them in order, Stop leaves the rest waiting, and the ✕ takes them away on
   all your devices. While the window is in focus Kriya reads them by itself, never while you talk or type. The gear has the switches:
   **Read updates aloud when this window is in focus** and **Auto-play spoken updates** (the same choice as in Classic, in this browser).
+- **What Kriya says aloud:** the answer to what you said, and later the result you asked to hear about. When you talk with
+  Kriya, also a question that waits (“Approval needed: …”) and an error. Only the window you use says it.
+- **Yes or no without a click:** say **approve**, or **request changes** and what to change. With several questions waiting,
+  add the name. On a clicker, double-press and then say it. If the words are not clear, nothing is decided. A button set to
+  **Approve** or **Request changes** says the title first; press it again to confirm.
+- **More behind the gear:** **Beeps** (each one, the volume, a test), **Voice audio** (compressed or WAV), **TV mode** and
+  **Voice-only mode**, one big button over the whole screen; **OS view** at the top right goes back. The choices are the same
+  ones as in Classic, in this browser.
+- **With a clicker:** a double press talks about the page or app on the screen; the volume buttons change the open music
+  player. For a password, say **secure dictation** or use its button: what you say then goes only into the password field,
+  never to the chat.
 - **Silence before sending**, in the same row, is how long Kriya waits after your last word: 1 second, or what you choose
   from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
   Kriya writes down what you said before. The same setting is in Settings → Voice.

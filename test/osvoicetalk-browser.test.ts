@@ -92,5 +92,26 @@ describe('what the OS view says aloud', () => {
     assert.deepEqual([k.texts(p).sort(), k.texts(c)], [['Approval needed: Publish the weekend post. Double-press to answer.', 'I need your approval to publish the weekend post.'], []]);
   });
 
+  // Replies are held for a window whose agent is not the one on the screen (web/voicefocus.js): that is told by the launchpad, to
+  // the pages in its frames. The OS view is one agent's own page and in nobody's frame, so nothing is ever held for it, and it
+  // has no code for that. Should it be framed one day, this says so.
+  test('the OS view is never out of focus for another agent: it stands in no frame, and no reply is held for it', async () => {
+    const p = await k.ctx.newPage();
+    const focus: string[] = [];
+    p.on('request', (r) => /\/api\/voice\/(focus|unheard)/.test(r.url()) && focus.push(r.url()));
+    await p.goto(`${k.base}/universe`);
+    await p.waitForFunction(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded);
+    await p.evaluate(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow().setWay('press'));
+    await k.focus(p, false); // another program is in front
+    await k.talk(p, 'watch job9');
+    await k.until(() => k.said.length === 1, 'said all the same');
+    await k.unasked('unwatch job9');
+    await k.until(() => k.said.length === 2, 'the result too');
+    assert.deepEqual([await p.evaluate(() => window.parent === window), focus], [true, []]);
+    assert.equal(((await (await k.ctx.request.get(`${k.base}/api/state`)).json()) as any).chat.some((m: any) => m.meta?.held), false);
+    const c = await k.classic();
+    assert.equal(await c.evaluate(() => [...document.querySelectorAll('iframe')].some((f) => /\/universe(\?|$)/.test(f.src))), false);
+  });
+
   test('no errors in the page', () => assert.deepEqual(k.errors, []));
 });
