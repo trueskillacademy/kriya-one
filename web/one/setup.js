@@ -237,7 +237,7 @@ function startNativeScan(tries = 0) {
     })
     .catch((err) => {
       if (mine !== nativeScanSeq) return;
-      if (isTransientError(err) && tries < 30) {
+      if (isTransientError(err) && !err.said && tries < 30) {
         nativeScanError = 'Waiting for Kriya to come back… This page will continue automatically.';
         renderNativeScanningStep();
         setTimeout(() => mine === nativeScanSeq && startNativeScan(tries + 1), Math.min(2000, 500 * 2 ** Math.min(tries, 2)));

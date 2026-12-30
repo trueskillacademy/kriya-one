@@ -104,7 +104,7 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   }
   if (!r.ok) {
     const transient = r.status >= 500 || r.status === 408 || r.status === 429;
-    throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status, transient });
+    throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status, transient, said: !!j.error }); // said: Kriya's own words, so it is there
   }
   return j;
 }
