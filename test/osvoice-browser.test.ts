@@ -230,6 +230,27 @@ describe('Kriya’s voice in the OS view', () => {
     await pillSays('1 update', a);
   });
 
+  test('Dismiss while they are read: the voice stops at once, and none of them is counted as played', async () => {
+    add('One.'), add('Two.');
+    await open(quiet);
+    await pillSays('2 updates');
+    secs = 6;
+    await pill().locator('.play').click();
+    await until(() => p.evaluate(async () => (await import('/ui/voice.js' as any)).isSpeaking()), 'it speaks');
+    await pill().locator('[aria-label="Dismiss the updates"]').click();
+    await gone();
+    await until(() => p.evaluate(async () => !(await import('/ui/voice.js' as any)).isSpeaking()), 'quiet', 1000);
+    await sleep(1200);
+    assert.deepEqual([said, left()], [['One.'], []]);
+    // The next one is read again as always.
+    secs = 0.2;
+    add('Three.');
+    await pillSays('1 update');
+    await pill().locator('.play').click();
+    await gone();
+    assert.deepEqual(said, ['One.', 'Three.']);
+  });
+
   test('in focus a new one is read by itself, once, also with two windows; read in one, gone in both', async () => {
     const a = await open();
     const b = await open({ keep: true });

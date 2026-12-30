@@ -59,6 +59,11 @@ export function osUpdates({ desk, L, feed, working, typing, paint }) {
     if (talking()) return desk.toast('Finish what you are saying first, then press Play.');
     if ((await U.play()) === 'busy') desk.toast('Another window or device is reading them now.');
   }
+  /** Gone everywhere, and quiet: also the one being read. */
+  function dismiss() {
+    void U.ack(false);
+    U.stop();
+  }
   const toggle = () => (U.running ? U.stop() : list.length ? void play() : desk.toast('No updates waiting'));
 
   // ---- when they may be read again
@@ -110,7 +115,7 @@ export function osUpdates({ desk, L, feed, working, typing, paint }) {
       const draw = (brief = false) => {
         el.toggleAttribute('data-brief', brief);
         el.toggleAttribute('data-reads', U.running);
-        drawPill(el, list, { play, stop: U.stop, dismiss: () => void U.ack(false), running: U.running, brief, hint: U.blocked ? 'Tap or press a key to hear them' : '' });
+        drawPill(el, list, { play, stop: U.stop, dismiss, running: U.running, brief, hint: U.blocked ? 'Tap or press a key to hear them' : '' });
       };
       return { el, draw };
     },
