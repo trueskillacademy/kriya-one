@@ -43,8 +43,9 @@ export const CARDS = {
   signins: { title: 'Sign-ins', words: 'sign in sign-in accounts claude chatgpt codex gemini google antigravity telegram firebase gmail outlook instagram connect' },
   telegram: { title: 'Telegram', words: 'telegram bot botfather chat message messenger pair token send files voice notes mobile chat apps' },
   apps: { title: 'Connected apps', words: 'connected apps app key keys sdk connect own program developer speech listen speak worker captions remove' },
-  mail: { title: 'Email accounts', words: 'gmail email mail outlook hotmail microsoft 365 office exchange inbox account app password sign in connect' },
-  connectors: { title: 'Social', words: 'instagram social post connect' },
+  mail: { title: 'Email accounts', words: 'gmail email mail outlook hotmail microsoft 365 office exchange inbox account app password sign in connect',
+    also: [{ key: 'connectors' }] }, // the card was "Email & social": its address still opens the email accounts (no title: the search leaves it out)
+  social: { title: 'Social', words: 'instagram social post connect' },
   phone: { title: 'Kriya phone app', words: 'android kriya app pair qr code mobile notifications bridge agent mode phone' },
   desktop: { title: 'Kriya on this computer', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', express: { title: 'Add Kriya to your computer', words: 'install app computer window' } },
   'this-device': { title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space' },
@@ -145,7 +146,7 @@ export const SECTIONS = [
       { key: 'telegram', title: 'Chat apps', cards: ['telegram'] },
       { key: 'apps', title: 'Connected apps', cards: ['apps'] },
       { key: 'email', title: 'Email', cards: ['mail'], when: (ctx) => !!(ctx.connectors?.gmail || ctx.connectors?.mail !== undefined) },
-      { key: 'social', title: 'Social', cards: ['connectors'], when: (ctx) => !!ctx.connectors?.instagram },
+      { key: 'social', title: 'Social', cards: ['social'], when: (ctx) => !!ctx.connectors?.instagram },
       { key: 'github', title: 'Developer accounts', cards: ['github'], only: 'advanced', near: 'signins/accounts' },
       { key: 'firebase', title: 'Google Cloud', cards: ['firebase'], only: 'advanced', near: 'files/firebase' },
     ] },
@@ -381,7 +382,7 @@ function entries(mode, ctx) {
         const c = CARDS[key];
         const ex = mode === 'express' ? c.express : null;
         out.push({ sec, sub, key, title: ex?.title ?? (sub.cards.length === 1 ? sub.title : c.title), words: `${ex?.words ?? ''} ${c.words} ${c.title}` });
-        for (const a of c.also ?? []) out.push({ sec, sub, key: a.key, title: a.title, words: a.words, inside: c.title });
+        for (const a of c.also ?? []) if (a.title) out.push({ sec, sub, key: a.key, title: a.title, words: a.words, inside: c.title });
         if (LISTS[key]) out.push({ sec, sub, key: `${key}/all`, title: LISTS[key].title, words: LISTS[key].words, list: key });
       }
     }

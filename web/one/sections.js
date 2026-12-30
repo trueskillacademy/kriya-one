@@ -76,7 +76,7 @@ export const MAKERS = {
   telegram: telegramCard,
   apps: appsCard,
   mail: mailCard,
-  connectors: connectorsCard,
+  social: connectorsCard,
   phone: phoneCard,
   desktop: desktopCard,
   'this-device': thisDeviceCard,
