@@ -101,8 +101,8 @@ prices from my price list"):
    id ("My cards"). It is in use from then on; a meeting going on shows it at its next update.
 4. Say in one line what the card shows now, and pass on a warning if there is one (a file that isn't there).
 
-- Files and folders work when the meeting runs on Claude Code or the local model; with Codex those cards use only
-  the transcript and the pack. Say so if the user has picked it for meetings. Antigravity can't run meetings yet.
+- Files and folders work when the meeting runs on Claude Code or the local model; with Codex or Antigravity those cards
+  use only the transcript and the pack. Say so if the user has picked one of them for meetings.
 - "Which layouts do I have?": `coach_layout_list`. "Use my sales layout": `coach_layout_choose({layout})`.
 
 ## Other requests
