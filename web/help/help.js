@@ -250,7 +250,7 @@ export function keepOffline() {
   kept = true;
   // Everything /help loads (its brand stylesheets as this page names them), fresh from the server (a 304 isn't kept).
   const brand = [...document.querySelectorAll('link[rel=stylesheet][href^="/brand/"]')].map((l) => l.getAttribute('href'));
-  const all = ['/help', GUIDE, '/ui/help/help.css', '/ui/help/page.js', '/ui/help/help.js', '/ui/help/helplib.js', '/ui/universe/newapp/agents.js', '/ui/help/steps.js', '/ui/help/tagline.js', '/vendor/marked.js', '/ui/kit/theme.js', '/ui/pwa.js', '/ui/onechrome.css', ...brand, ...STEPS.map((s) => `${IMG}${s.id}.webp`)];
+  const all = ['/help', GUIDE, '/ui/help/help.css', '/ui/help/page.js', '/ui/help/help.js', '/ui/help/helplib.js', '/ui/help/offered.js', '/ui/help/steps.js', '/ui/help/tagline.js', '/vendor/marked.js', '/ui/kit/theme.js', '/ui/pwa.js', '/ui/onechrome.css', ...brand, ...STEPS.map((s) => `${IMG}${s.id}.webp`)];
   for (const u of all) fetch(u, { credentials: 'same-origin', cache: 'reload' }).catch(() => {});
 }
 

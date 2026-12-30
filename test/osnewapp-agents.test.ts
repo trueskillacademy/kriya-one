@@ -145,7 +145,7 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
     const p = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     p.setDefaultTimeout(8000);
     p.on('pageerror', (e) => errors.push(e.message));
-    await p.route('**/newapp/agents.js', async (r) => {
+    await p.route('**/help/offered.js', async (r) => {
       const was = await (await r.fetch()).text();
       const off = was.replace('export const OFFERED = true;', 'export const OFFERED = false;');
       await r.fulfill({ contentType: 'text/javascript', body: off });

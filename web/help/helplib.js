@@ -4,7 +4,7 @@
 //   web/help/steps.js   the 10 "Getting started" steps (title, text, screenshot, an example prompt)
 //   web/help/guide.md   "All features": the detailed guide, one ## section per feature, ### for its parts
 
-import { OFFERED } from '../universe/newapp/agents.js';
+import { OFFERED } from './offered.js';
 
 /** What stands between these marks in guide.md is there only while AI agents are offered. */
 const AGENTS = /<!-- agents -->([\s\S]*?)<!-- \/agents -->/g;

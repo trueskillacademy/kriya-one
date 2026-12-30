@@ -4,9 +4,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseGuide } from '../web/help/helplib.js';
 // @ts-expect-error a page's own script
-import { OFFERED, tick } from '../web/universe/newapp/agents.js';
+import { tick } from '../web/universe/newapp/agents.js';
+// @ts-expect-error a page's own script
+import { OFFERED } from '../web/help/offered.js';
 
-// "AI agents can use this app" is offered or not by one switch: OFFERED in web/universe/newapp/agents.js. Off means: not
+// "AI agents can use this app" is offered or not by one switch: OFFERED in web/help/offered.js. Off means: not
 // in the form, the guide or the notes of a version. An app that has it goes on (osnewapp-agents.test.ts).
 
 const read = (...f: string[]) => fs.readFileSync(path.join(import.meta.dirname, '..', ...f), 'utf8');
