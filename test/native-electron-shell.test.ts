@@ -107,6 +107,22 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.ok(loc < 2450, `the shell stays thin (${loc} lines)`);
   });
 
+  test('every module the shell imports is in each packager\'s list of its files', () => {
+    const needed = new Set<string>();
+    const walk = (f: string) => {
+      if (needed.has(f)) return;
+      needed.add(f);
+      for (const m of fs.readFileSync(path.join(DESKTOP, f), 'utf8').matchAll(/(?:from|import\()\s*'\.\/([\w-]+\.mjs)'/g)) walk(m[1]!);
+    };
+    walk('main.mjs');
+    assert.ok(needed.has('kriyadir.mjs') && needed.has('lib.mjs'), [...needed].join(' '));
+    for (const p of ['package-macos-native.sh', 'package-linux-native.sh', 'package-windows-native.ps1']) {
+      const list = fs.readFileSync(path.join(REPO, 'scripts', p), 'utf8').match(/^.*\bmain\.mjs\b.*\blib\.mjs\b.*\bsplash\.html\b.*[;{]\s*(?:do\b.*)?$/m)?.[0] ?? '';
+      assert.ok(list, `${p}: its list of the shell's files`);
+      for (const f of needed) assert.ok(list.includes(f), `${p} does not copy desktop/${f}`);
+    }
+  });
+
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
     const main = read('desktop', 'main.mjs');
     assert.match(main, /contextIsolation: true/);
