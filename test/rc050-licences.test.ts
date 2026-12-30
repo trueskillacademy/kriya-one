@@ -72,3 +72,11 @@ test('the macOS packager leaves the dev-only packages out of a dev checkout’s 
   fs.rmSync(out, { recursive: true, force: true });
 });
 
+
+test('a package of the server for AI agents that names no licence in its lock file is in THIRD_PARTY_LICENSES.md', () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'templates', 'webapp-agents', 'package-lock.json'), 'utf8'));
+  const mute = Object.entries<any>(lock.packages).filter(([p, v]) => p && !v.license).map(([p, v]) => `\`${p.split('node_modules/').pop()}\` ${v.version}`);
+  assert.deepEqual(mute, ['`limiter` 1.1.5']);
+  const listed = fs.readFileSync(path.join(REPO, 'THIRD_PARTY_LICENSES.md'), 'utf8');
+  for (const m of mute) assert.ok(listed.includes(m), m);
+});
