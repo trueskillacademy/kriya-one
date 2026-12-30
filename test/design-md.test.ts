@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { brandSection, loadBrand } from '../server/brand.ts';
+import { brandDesignWorkerLine, brandSection, designDataFile, designMdFile, loadBrand } from '../server/brand.ts';
 import { workerRules } from '../server/workers.ts';
 import { formatDesignMdAsData, parseDesignMd, validateDesignMd } from '../server/designmd.ts';
 
@@ -183,6 +183,51 @@ describe('DS1: user brand DESIGN.md is validated and read as data, never as inst
       }
     } finally {
       fs.rmSync(over, { recursive: true, force: true });
+    }
+  });
+
+  test('falls back to Kriya DESIGN.md ONLY when Kriya brand is active (not neutral or business brand without DESIGN.md)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-brands-'));
+    try {
+      const emptyOver = path.join(tmp, 'empty');
+      fs.mkdirSync(emptyOver);
+
+      // 1. Kriya's own brand -> falls back to Kriya's DESIGN.md
+      const bKriya = loadBrand({ brand: 'kriya', dir: emptyOver, business: '', agentName: 'Kriya' });
+      assert.ok(designMdFile(bKriya), 'Kriya brand gets Kriya DESIGN.md');
+      assert.ok(designDataFile(bKriya), 'Kriya brand gets Kriya design data');
+      assert.match(brandSection(bKriya), /Design tokens/i);
+      assert.ok(brandDesignWorkerLine(bKriya), 'Kriya brand gets worker design line');
+
+      // 2. Neutral brand -> NO fallback, NO line
+      const bNeutral = loadBrand({ brand: 'neutral', dir: emptyOver, business: '', agentName: 'Kriya' });
+      assert.equal(designMdFile(bNeutral), null, 'neutral brand must not fall back to Kriya DESIGN.md');
+      assert.equal(designDataFile(bNeutral), null);
+      assert.doesNotMatch(brandSection(bNeutral), /Design tokens|DESIGN\.md|design-tokens/i);
+      assert.equal(brandDesignWorkerLine(bNeutral), null);
+
+      // 3. Business brand WITHOUT DESIGN.md -> NO fallback to Kriya's colours, NO line
+      const bizNoDesign = path.join(tmp, 'biz-no-design');
+      fs.mkdirSync(bizNoDesign);
+      fs.writeFileSync(path.join(bizNoDesign, 'brand.json'), JSON.stringify({ org: 'Acme Bakery' }));
+      const bBizNo = loadBrand({ brand: 'kriya', dir: emptyOver, business: bizNoDesign, agentName: 'Kriya' });
+      assert.equal(designMdFile(bBizNo), null, 'business brand without DESIGN.md must not fall back to Kriya DESIGN.md');
+      assert.equal(designDataFile(bBizNo), null);
+      assert.doesNotMatch(brandSection(bBizNo), /Design tokens|DESIGN\.md|design-tokens/i);
+      assert.equal(brandDesignWorkerLine(bBizNo), null);
+
+      // 4. Business brand WITH DESIGN.md -> uses business brand's sanitized design-tokens.json
+      const bizWithDesign = path.join(tmp, 'biz-with-design');
+      fs.mkdirSync(bizWithDesign);
+      fs.writeFileSync(path.join(bizWithDesign, 'brand.json'), JSON.stringify({ org: 'Acme Bakery' }));
+      fs.writeFileSync(path.join(bizWithDesign, 'DESIGN.md'), '---\nname: Acme\ncolors:\n  primary: "#0F766E"\n---\n');
+      const bBizYes = loadBrand({ brand: 'kriya', dir: emptyOver, business: bizWithDesign, agentName: 'Kriya' });
+      assert.equal(designMdFile(bBizYes), path.join(bizWithDesign, 'DESIGN.md'));
+      assert.equal(designDataFile(bBizYes), path.join(bizWithDesign, 'design-tokens.json'));
+      assert.match(brandSection(bBizYes), /design-tokens\.json/);
+      assert.ok(brandDesignWorkerLine(bBizYes)?.includes('design-tokens.json'));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

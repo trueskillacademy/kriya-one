@@ -638,10 +638,26 @@ export async function brandRoute(req: http.IncomingMessage, res: http.ServerResp
   return false;
 }
 
-/** Active DESIGN.md file (for user download at /brand/DESIGN.md): user/business brand DESIGN.md if present, else Kriya's own root DESIGN.md. */
+/** True when Kriya's own default brand is active (not neutral, and no custom business org/logo/accent set). */
+function isKriyaOwnBrand(b: Brand): boolean {
+  return b.id === THEME && !b.org && !b.logoChip && !b.accentCss;
+}
+
+function isBuiltinBrandDir(dir: string): boolean {
+  const rel = path.relative(BRANDS_DIR, path.resolve(dir));
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** Active DESIGN.md file (for user download at /brand/DESIGN.md): user/business brand DESIGN.md if present, else Kriya's own DESIGN.md ONLY when Kriya's own brand is active. */
 export function designMdFile(b: Brand = loadBrand()): string | null {
-  const fromPack = brandFile(b, 'DESIGN.md');
-  if (fromPack) return fromPack;
+  for (const dir of b.dirs) {
+    if (isBuiltinBrandDir(dir)) continue;
+    const f = path.join(dir, 'DESIGN.md');
+    if (fs.existsSync(f) && fs.statSync(f).isFile()) return f;
+  }
+  if (!isKriyaOwnBrand(b)) return null;
+  const packDesign = path.join(BRANDS_DIR, THEME, 'DESIGN.md');
+  if (fs.existsSync(packDesign) && fs.statSync(packDesign).isFile()) return packDesign;
   const rootDesign = path.join(REPO, 'DESIGN.md');
   return fs.existsSync(rootDesign) && fs.statSync(rootDesign).isFile() ? rootDesign : null;
 }
