@@ -117,7 +117,7 @@ export function mailCard() {
                 b('add-gmail', 'Add Gmail', () => openForm()),
                 v.microsoft.ready ? b('add-outlook', 'Add Outlook.com', (btn) => microsoft(btn, 'outlook')) : null,
                 v.microsoft.ready ? b('add-m365', 'Add Microsoft 365', (btn) => microsoft(btn, 'm365')) : null),
-          v.microsoft.ready ? null : h('p', { class: 'muted small', 'data-key': 'notready', 'data-ms': 'off' }, 'Outlook and Microsoft 365: not set up yet.'),
+          v.microsoft.ready ? null : h('p', { class: 'muted small', 'data-key': 'notready', 'data-ms': 'off' }, 'Outlook and Microsoft 365 accounts can’t be used yet.'),
         ];
     patch($card, [
       h('h2', { 'data-key': 'h' }, 'Email'),

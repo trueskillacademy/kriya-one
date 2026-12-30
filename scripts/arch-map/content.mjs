@@ -76,7 +76,7 @@ export const TOOLS = [
   ['web-devtools', 'Chrome DevTools for workers on a clean, jailed test browser (performance, console, network, Lighthouse)'],
   ['android-device', 'An Android phone or emulator with a live view, macros and quick actions'],
   ['desktop', 'Your Linux desktop, through Kriya Host'],
-  ['mail', 'Your mail accounts (Gmail, Outlook, Microsoft 365); sending needs your approval'],
+  ['mail', 'Your Gmail accounts; sending needs your approval'],
   ['file-search', 'Finds your files by meaning (embeddings)'],
   ['file-downloader', 'A list of files to download from the canvas'],
   ['music-player', 'An audio player the assistant can control'],

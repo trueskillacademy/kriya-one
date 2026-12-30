@@ -23,7 +23,8 @@ more mailboxes and sends after an approval. This page: the accounts, Microsoft, 
 
 Outlook needs an app registered at Microsoft. Its **Application (client) ID** is the one setting:
 `MICROSOFT_CLIENT_ID`, in the server's environment or in **Settings → Secrets**. It is not a secret, and there is no
-client secret. Without it Settings says "not set up yet" and shows no button.
+client secret. **The released Kriya One has none, so Outlook and Microsoft 365 can't be used in it yet**: Settings says so in one
+sentence and shows no button.
 
 The registration: accounts in any organisation **and** personal Microsoft accounts; platform **Mobile and desktop
 applications** with the redirect `http://localhost/api/mail-signin/callback`; **Allow public client flows: Yes**; delegated

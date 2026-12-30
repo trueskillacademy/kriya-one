@@ -214,7 +214,7 @@ async function credential(a: Account, who: Who, purpose: string): Promise<Cred> 
   const password = platformSecret('UPA_IMAP_PASSWORD');
   if (user && password) return { user: user.trim(), password: /gmail\.com$/i.test(mailSettings().host) ? password.replace(/\s+/g, '') : password, source: 'secrets' };
   throw new MailError(
-    `no mail account is set up: the user adds one in ${accs.WHERE} (Gmail with an app password, or Outlook)`,
+    `no mail account is set up: the user adds one in ${accs.WHERE} (Gmail with an app password${accs.clientId() ? ', or Outlook' : ''})`,
     409,
   );
 }

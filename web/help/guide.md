@@ -621,10 +621,7 @@ lists the models your Claude Code offers; if you never picked one, the assistant
 - **Add Gmail**: turn on 2-Step Verification for your Google account, make an **app password**
   (myaccount.google.com/apppasswords) and paste it with your address. Kriya checks it, then keeps it in your Vault; the
   assistant asks you once after each start before it uses it.
-- **Add Outlook.com** (Outlook, Hotmail, Live) or **Add Microsoft 365** (work or school): sign in on Microsoft's own page.
-  When you open Kriya from another device you get a code to type there instead. If your company wants its administrator
-  to agree first, Kriya says so and gives you the text to send them. While it says **not set up yet**, this Kriya has no
-  Microsoft client ID: whoever looks after it adds one.
+- **Outlook and Microsoft 365** accounts can't be used yet.
 - **Sign in again** shows when an account was signed out. **Remove** stops Kriya using an account and deletes its sign-in
   here; your mail stays where it is.
 

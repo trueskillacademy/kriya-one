@@ -178,7 +178,7 @@ test('Settings → Email: not set up yet, Outlook, Microsoft 365, a second Gmail
   const row = (id: string) => card.locator(`[data-account="${id}"]`);
   await row('gmail').waitFor();
   assert.match((await row('gmail').textContent())!, /owner@example\.test.*Connected/s);
-  assert.equal(await card.locator('[data-ms=off]').textContent(), 'Outlook and Microsoft 365: not set up yet.');
+  assert.equal(await card.locator('[data-ms=off]').textContent(), 'Outlook and Microsoft 365 accounts can’t be used yet.');
   assert.equal(await card.locator('[data-act=add-outlook], [data-act=add-m365]').count(), 0, 'no button that does nothing');
   assert.equal((await call('/api/one/mail/microsoft', { provider: 'outlook' })).status, 409);
   await shots('settings-1-not-set-up', CARD, '#mail [data-account=gmail]');

@@ -5,7 +5,8 @@ password** and Gmail's extensions) and Outlook.com / Microsoft 365 (Microsoft Gr
 
 ## Setup
 
-**Settings → Sign-ins → Email**: Add Gmail, Add Outlook.com, Add Microsoft 365 (docs/kriya-one/MAIL.md). A Gmail set up
+**Settings → Sign-ins → Email**: Add Gmail. Outlook.com and Microsoft 365 can't be used in the released
+Kriya One yet: they need a Microsoft client ID (docs/kriya-one/MAIL.md). A Gmail set up
 earlier goes on working as it is: a vault entry for **gmail.com** with **Email** and **App password** (the assistant asks once
 after each start before it uses it; `UPA_MAIL_VAULT_ENTRY` names another entry), or the secrets `UPA_IMAP_USER` and
 `UPA_IMAP_PASSWORD`. Built-in tool `mail`; the old name `gmail` still turns it on.
