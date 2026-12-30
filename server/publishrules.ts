@@ -1040,7 +1040,20 @@ const lineAt = (s: string, idx: number) => s.slice(0, idx).split('\n').length;
  * Refuses open read/write, unconditional allow, wildcard open reads, test-mode expiry traps,
  * and write rules that do not check request.auth.
  */
-export function checkFirestoreRules(rawSource: string): RulesCheckResult {
+/** Whether a rule at `paths` (its match blocks, outermost first) can reach a document of the collection `name`. */
+export function reachesCollection(paths: string[], name: string): boolean {
+  const segs = paths.join('').replace(/^\/databases\/[^/]+\/documents/, '').split('/').filter(Boolean);
+  const go = (s: string[], rest: string[]): boolean => {
+    const [a, ...more] = s;
+    if (a === undefined) return !rest.length;
+    if (/=\*\*\}$/.test(a)) return rest.some((_, i) => go(more, rest.slice(i))) || go(more, []);
+    return rest.length > 0 && (a.startsWith('{') || rest[0] === '*' || a === rest[0]) && go(more, rest.slice(1));
+  };
+  return go(segs, [name, '*']);
+}
+
+/** `shut`: a collection that no rule may open (the server for AI agents keeps there what people allowed). */
+export function checkFirestoreRules(rawSource: string, shut?: string): RulesCheckResult {
   const errors: RuleFinding[] = [];
   const warnings: RuleFinding[] = [];
   const src = String(rawSource ?? '');
@@ -1110,6 +1123,10 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
 
       const isAlwaysFalse = /^(?:false|!\s*true|\(\s*false\s*\))$/.test(cond);
       if (isAlwaysFalse) continue;
+      if (shut && reachesCollection(paths, shut)) {
+        errors.push({ line, severity: 'error', code: 'agents-open', message: `This rule also reaches "${shut}", where the server for AI agents keeps what people allowed. Name the app's own collections instead of a rule for all of them.` });
+        continue;
+      }
 
       const isAlwaysTrue =
         /^(?:true|!\s*false|\(?\s*1\s*==\s*1\s*\)?)$/.test(cond) ||

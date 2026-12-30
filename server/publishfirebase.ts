@@ -83,9 +83,13 @@ export interface ApiBases {
   serviceusage: string;
   firestore: string;
   identitytoolkit: string;
+  functions?: string;
+  run?: string;
+  billing?: string;
+  iam?: string;
 }
 
-export const DEFAULT_API_BASES: ApiBases = {
+export const DEFAULT_API_BASES: Required<ApiBases> = {
   hosting: 'https://firebasehosting.googleapis.com',
   rules: 'https://firebaserules.googleapis.com',
   firebase: 'https://firebase.googleapis.com',
@@ -94,6 +98,10 @@ export const DEFAULT_API_BASES: ApiBases = {
   serviceusage: 'https://serviceusage.googleapis.com',
   firestore: 'https://firestore.googleapis.com',
   identitytoolkit: 'https://identitytoolkit.googleapis.com',
+  functions: 'https://cloudfunctions.googleapis.com',
+  run: 'https://run.googleapis.com',
+  billing: 'https://cloudbilling.googleapis.com',
+  iam: 'https://iam.googleapis.com',
 };
 
 const OAUTH_SCOPES = [
@@ -856,13 +864,13 @@ export async function mintServiceAccountToken(
 
 // ---------------------------------------------------------------- Firebase REST API helpers
 
-async function apiReq(
+export async function apiReq(
   url: string,
   token: string,
-  opts: { method?: string; body?: unknown; rawBody?: Buffer; contentType?: string; fetchImpl?: typeof fetch } = {},
+  opts: { method?: string; body?: unknown; rawBody?: Buffer; contentType?: string; headers?: Record<string, string>; fetchImpl?: typeof fetch } = {},
 ): Promise<any> {
   const doFetch = opts.fetchImpl ?? fetch;
-  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...opts.headers };
   let body: BodyInit | undefined;
   if (opts.rawBody !== undefined) {
     headers['content-type'] = opts.contentType || 'application/octet-stream';
@@ -1105,7 +1113,7 @@ function classifyProvisionError(
 }
 
 /** Poll a Google Cloud / Firebase Long-Running Operation (`op.name`) until `done: true`. */
-async function pollOperation(opts: {
+export async function pollOperation(opts: {
   baseUrl: string;
   version: string;
   op: any;
@@ -1408,7 +1416,7 @@ export async function createWebAppAndConfig(opts: {
   return { appId, displayName, created, config };
 }
 
-async function enableGoogleApi(opts: {
+export async function enableGoogleApi(opts: {
   token: string;
   projectId: string;
   service: string;
@@ -1648,6 +1656,10 @@ export interface HostingDeployResult {
   releaseTime: string;
 }
 
+export const HOSTING_HEADERS = [
+  { glob: '**', headers: { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin' } },
+];
+
 /**
  * Deploy files to Firebase Hosting (`live` or a preview channel) via Hosting REST API v1beta1:
  *   1. (Preview) Create/ensure channel with TTL (default 7d)
@@ -1745,18 +1757,7 @@ export async function deployHosting(opts: {
     apiReq(`${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/versions`, token, {
       method: 'POST',
       body: {
-        config: opts.hostingConfig ?? {
-          headers: [
-            {
-              glob: '**',
-              headers: {
-                'X-Content-Type-Options': 'nosniff',
-                'X-Frame-Options': 'SAMEORIGIN',
-                'Referrer-Policy': 'strict-origin-when-cross-origin',
-              },
-            },
-          ],
-        },
+        config: opts.hostingConfig ?? { headers: HOSTING_HEADERS },
       },
       fetchImpl,
     }),
@@ -1895,6 +1896,19 @@ export async function rollbackHosting(opts: {
     releaseTime: String(rel.releaseTime || new Date().toISOString()),
     fileCount: rel.version?.fileCount !== undefined ? Number(rel.version.fileCount) : null,
   };
+}
+
+/** The Firestore rules that are online now; null when there are none (then everything is shut). */
+export async function currentFirestoreRules(opts: { token: string; projectId: string; bases?: Partial<ApiBases> }): Promise<string | null> {
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+  try {
+    const rel = await apiReq(`${b.rules}/v1/projects/${encodeURIComponent(opts.projectId)}/releases/cloud.firestore`, opts.token);
+    const set = await apiReq(`${b.rules}/v1/${rel.rulesetName}`, opts.token);
+    return (set.source?.files ?? []).map((f: any) => String(f.content ?? '')).join('\n');
+  } catch (e) {
+    if (e instanceof PublishFirebaseError && e.httpStatus === 404) return null;
+    throw e;
+  }
 }
 
 /** Publish validated Cloud Firestore security rules via Firebase Rules REST API v1. Refuses unsafe rules before any network call. */
