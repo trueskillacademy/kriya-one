@@ -63,7 +63,7 @@ describe('Publish panel: AI agents', { skip: needsChromium }, () => {
     fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
     fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }));
     const claude = path.join(ROOT, 'claude.mjs');
-    fs.writeFileSync(claude, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+    fs.writeFileSync(claude, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nprocess.stdin.on('end', () => process.exit(0)).resume();\n`, { mode: 0o755 });
     server = spawn(process.execPath, [path.join(REPO, 'server', 'main.ts')], { env: { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: claude, CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude'), UPA_TMUX_SOCKET: socket, UPA_PUBLISH_MOCK_API: JSON.stringify({ oauth: `${at}/oauth`, billing: `${at}/billing`, hosting: `${at}/hosting`, firebase: `${at}/firebase` }) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     server.stderr!.on('data', (d) => (out += d));
