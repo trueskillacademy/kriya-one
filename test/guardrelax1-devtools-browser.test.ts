@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { after, describe, test } from 'node:test';
-import { tmpDir } from './harness.ts';
 
 // GUARD-RELAX1 (a), the whole way: the tool's own relay with a real test browser saves a screenshot, a trace and a
 // Lighthouse report in the worker's job folder, says those paths, and still refuses everything else.
@@ -14,7 +13,8 @@ const { findChromium } = await import(path.join(TOOL, 'lib', 'devtoolsd.mjs'));
 const { servePage } = await import(path.join(TOOL, 'test', 'demo-audit.mjs'));
 
 describe('GUARD-RELAX1 a · with a real test browser', { skip: findChromium(false, process.env) ? false : 'no Chromium here' }, () => {
-  const ROOT = fs.realpathSync(tmpDir('t2-gr1ab-'));
+  // Not the runner's own temp folder: its path is too long for the socket a full Chromium makes in its profile (108 characters).
+  const ROOT = fs.realpathSync(fs.mkdtempSync('/tmp/gr1ab-'));
   const JOB = path.join(ROOT, 'job');
   const OUT = path.join(ROOT, 'outside');
   for (const d of [JOB, OUT]) fs.mkdirSync(d);
@@ -35,6 +35,7 @@ describe('GUARD-RELAX1 a · with a real test browser', { skip: findChromium(fals
     child.stdin.end();
     await new Promise((r) => (child.exitCode === null ? child.once('exit', r) : r(0)));
     srv?.close();
+    fs.rmSync(ROOT, { recursive: true, force: true });
   });
 
   test('a screenshot, a trace and a report land in the job folder; outside and through a link: refused', { timeout: 240_000 }, async () => {
