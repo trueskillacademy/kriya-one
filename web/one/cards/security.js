@@ -1,6 +1,8 @@
 // Kriya One → Settings → Security & logins: the password, and the secrets for tools and the assistant's shell.
 import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
+import { byText, plural } from '../lists.js';
+import { listPage, summaryRow } from '../manage.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, msg, pwEye, say } from '../ui.js';
 import { sandboxStep, sandboxVerifiedCard } from './sandbox.js';
@@ -20,17 +22,46 @@ export function passwordChange() {
   );
 }
 
+const forCommands = (n) => (S.secretsForCommands ?? []).includes(n);
+
 export function secretsCard() {
   const $n = h('input', { placeholder: 'GH_TOKEN', 'aria-label': 'Secret name', autocomplete: 'off' });
   const $v = h('input', { type: 'password', placeholder: 'value', 'aria-label': 'Secret value', autocomplete: 'off' });
   const $m = msg();
   const $add = h('button', { type: 'submit' }, 'Save secret');
+  const used = S.secrets.filter(forCommands).length;
+  return h(
+    'form',
+    { class: 'card', onsubmit: (e) => (e.preventDefault(), busy($add, async () => { try { const name = $n.value.trim(); await api('/api/one/secrets', { name, value: $v.value }, 'PUT'); $n.value = $v.value = ''; await reload(); render(); say($m, `Saved ${name}. Its value is never shown again.`, 'ok'); } catch (err) { say($m, err.message, 'err'); } })) },
+    h('h2', {}, 'Secrets'),
+    h('p', { class: 'muted small' }, 'For tools (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat. Commands the assistant runs (git push, npm publish…) get one only when you tick “Commands may use this” for it; only you can, here.'),
+    S.secrets.length
+      ? summaryRow({ key: 'secrets', count: plural(S.secrets.length, 'key'), facts: [used ? { text: `commands may use ${used}`, f: 'commands' } : null], label: 'Manage keys' })
+      : summaryRow({ key: 'secrets', count: 'No keys yet.', label: 'Open keys' }),
+    h('div', { class: 'grid2' }, $n, $v),
+    h('div', { class: 'row' }, $add),
+    $m,
+  );
+}
+
+/** All keys for tools (#settings/shield/secrets/all). Names only: a value is never shown again. */
+export function secretsPage() {
+  const $m = msg();
+  let shown = null; // the list as it is drawn now (JSON)
+  const fresh = () => {
+    const now = JSON.stringify([S.secrets, S.secretsForCommands]);
+    const changed = now !== shown;
+    shown = now;
+    return changed;
+  };
   const remove = async (n, btn) => {
     if (!(await confirm({ title: `Remove the secret ${n}?`, message: 'Tools and the assistant’s shell lose it at once. Its value can’t be shown or brought back: to add it again you type it again.', ok: 'Remove', danger: true }))) return;
     await busy(btn, async () => {
       try {
         await api('/api/one/secrets', { name: n }, 'DELETE');
         await reload();
+        fresh();
+        page.draw();
         render();
         say($m, `Removed ${n}.`, 'ok');
       } catch (err) {
@@ -45,6 +76,8 @@ export function secretsCard() {
     try {
       const r = await api('/api/one/secrets/commands', { name: n, on });
       S.secretsForCommands = r.secretsForCommands;
+      fresh();
+      page.draw();
       say($m, on ? `Commands the assistant runs can now use ${n} (from their next start).` : `Commands no longer get ${n}.`, 'ok');
     } catch (err) {
       input.checked = !on;
@@ -53,30 +86,22 @@ export function secretsCard() {
       input.disabled = false;
     }
   };
-  return h(
-    'form',
-    { class: 'card', onsubmit: (e) => (e.preventDefault(), busy($add, async () => { try { const name = $n.value.trim(); await api('/api/one/secrets', { name, value: $v.value }, 'PUT'); $n.value = $v.value = ''; await reload(); render(); say($m, `Saved ${name}. Its value is never shown again.`, 'ok'); } catch (err) { say($m, err.message, 'err'); } })) },
-    h('h2', {}, 'Secrets'),
-    h('p', { class: 'muted small' }, 'For tools (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat. Commands the assistant runs (git push, npm publish…) get one only when you tick “Commands may use this” for it; only you can, here.'),
-    S.secrets.length
-      ? h(
-          'ul',
-          { class: 'list' },
-          S.secrets.map((n) =>
-            h(
-              'li',
-              { 'data-key': n },
-              h('code', {}, n),
-              h('label', { class: 'small', style: 'display:inline-flex;gap:6px;align-items:center;margin-inline-start:auto' }, h('input', { type: 'checkbox', 'data-act': 'secret-commands', checked: (S.secretsForCommands ?? []).includes(n), onchange: (e) => passToCommands(n, e.currentTarget) }), 'Commands may use this'),
-              h('button', { type: 'button', class: 'danger', 'data-act': 'remove-secret', onclick: (e) => remove(n, e.currentTarget) }, 'Remove'),
-            ),
-          ),
-        )
-      : h('p', { class: 'muted small' }, 'No secrets yet.'),
-    h('div', { class: 'grid2' }, $n, $v),
-    h('div', { class: 'row' }, $add),
-    $m,
-  );
+  const row = (n) =>
+    h('li', { 'data-key': n },
+      h('code', { style: 'overflow-wrap:anywhere;min-width:0' }, n),
+      h('label', { class: 'small', style: 'display:inline-flex;gap:6px;align-items:center;margin-inline-start:auto' }, h('input', { type: 'checkbox', 'data-act': 'secret-commands', 'aria-label': `Commands may use ${n}`, checked: forCommands(n), onchange: (e) => passToCommands(n, e.currentTarget) }), 'Commands may use this'),
+      h('button', { type: 'button', class: 'danger', 'data-act': 'remove-secret', 'aria-label': `Remove ${n}`, onclick: (e) => remove(n, e.currentTarget) }, 'Remove'));
+  const page = listPage({
+    key: 'secrets', one: 'key', many: 'keys', back: 'Add a key', $m, row,
+    items: () => S.secrets,
+    text: (n) => [n],
+    filters: [{ id: 'commands', label: 'Commands may use it', test: forCommands }, { id: 'closed', label: 'Not for commands', test: (n) => !forCommands(n) }],
+    sorts: [{ id: 'name', label: 'Name', cmp: byText((n) => n) }],
+    empty: { title: 'No keys yet.', text: 'Add one in Keys for tools, for example GH_TOKEN for git and gh.' },
+    refresh: fresh,
+  });
+  fresh();
+  return page;
 }
 
 /** What protects this computer (server/nativesecurity.ts): the OS guard's state, as the badge and the Shield show it. */

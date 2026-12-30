@@ -83,7 +83,7 @@ function seedAutomations() {
 
 async function open(o: { dark?: boolean; phone?: boolean } = {}) {
   const ctx = await browser.newContext({ viewport: o.phone ? { width: 390, height: 844 } : { width: 1280, height: 900 }, colorScheme: o.dark ? 'dark' : 'light', ...(o.phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
-  ctx.setDefaultTimeout(10_000);
+  ctx.setDefaultTimeout(5000);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -146,6 +146,7 @@ before(async () => {
   await call('/api/one/setup/password', { ...(code ? { code } : {}), password: PASSWORD });
   await call('/api/one/brand', { name: 'Asha', org: 'Acme Bakes' });
   await call('/api/one/setup/finish', {});
+  for (let i = 1; i <= 14; i++) await call('/api/one/secrets', { name: i === 14 ? 'GH_TOKEN' : `SHOP_${i}_KEY`, value: `not-a-real-value-${i}` }, 'PUT');
   await mode('advanced');
   const { chromium } = await import('playwright-core');
   browser = await chromium.launch({ executablePath: CHROME });
@@ -312,6 +313,37 @@ test('Automations: the card keeps the webhook address; the page has every row an
   await p.waitForFunction((s) => !/not_real/.test(document.querySelector(`${s} .secret code`)?.textContent ?? 'not_real'), hook);
   await shots('automations-card', '#settings/work/automations', '[data-summary=automations]');
   await shots('automations-page', '#settings/work/automations/all', `${list('automations')} li`);
+});
+
+// ---------------------------------------------------------------- Keys for tools
+
+test('Keys: the card adds one and counts them; the page lets commands use one and removes one, and never has a value', { skip, timeout: 60_000 }, async () => {
+  await go(p, '#settings/shield/secrets');
+  const card = '#app > [data-setting=secrets]';
+  assert.equal(await p.textContent(`${card} [data-summary]`), '14 keysManage keys');
+  await p.fill('input[aria-label="Secret name"]', 'ADDED_KEY');
+  await p.fill('input[aria-label="Secret value"]', 'not-a-real-value-15');
+  await p.click('button:has-text("Save secret")');
+  await p.waitForFunction((s) => /^15 keys/.test(document.querySelector(`${s} [data-summary]`)?.textContent ?? ''), card);
+  await p.waitForSelector(`${card} .k-status[data-status=ok]:has-text("Saved ADDED_KEY")`);
+  await p.click('[data-manage=secrets]');
+  await p.waitForSelector('li[data-key=GH_TOKEN]');
+  await p.fill('[data-list-search]', 'gh');
+  assert.equal(await rowsOf(p, 'secrets'), 1);
+  await p.click('li[data-key=GH_TOKEN] input');
+  await p.waitForSelector('text=Commands the assistant runs can now use GH_TOKEN');
+  assert.deepEqual((await call('/api/one/state')).secretsForCommands, ['GH_TOKEN']);
+  assert.equal(await p.textContent('[data-f=commands] .n'), '1');
+  await p.fill('[data-list-search]', 'added');
+  await p.click('li[data-key=ADDED_KEY] [data-act=remove-secret]');
+  await p.click('dialog[open] button:has-text("Remove")');
+  await p.waitForSelector('.k-empty');
+  assert.ok(!(await call('/api/one/state')).secrets.includes('ADDED_KEY'));
+  assert.ok(!(await p.content()).includes('not-a-real-value'));
+  await go(p, '#settings/security/secrets');
+  await p.waitForSelector(`${card} a[href$="?f=commands"]`);
+  await shots('keys-card', '#settings/shield/secrets', '[data-summary=secrets]');
+  await shots('keys-page', '#settings/shield/secrets/all', `${list('secrets')} li`);
 });
 
 // ---------------------------------------------------------------- the pages, all

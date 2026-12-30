@@ -18,7 +18,7 @@ import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
 import { phoneCard } from './cards/phone.js';
-import { jailCard, jailState, passwordChange, secretsCard } from './cards/security.js';
+import { jailCard, jailState, passwordChange, secretsCard, secretsPage } from './cards/security.js';
 import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard, skillsPage } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
@@ -105,6 +105,7 @@ export const MAKERS = {
 /** SET1: the maker of a card's list page (#settings/<section>/<subsection>/all; web/one/routes.js LISTS has its words). */
 export const PAGES = {
   automations: automationsPage,
+  secrets: secretsPage,
   skills: skillsPage,
 };
 

@@ -236,10 +236,11 @@ test('a card that saves stays in its category (a secret saved in Security & logi
   await p.fill('input[aria-label="Secret name"]', 'GH_TOKEN');
   await p.fill('input[aria-label="Secret value"]', 'ghp_settings_nav_not_real');
   await p.click('button:has-text("Save secret")');
-  await p.waitForSelector('code:has-text("GH_TOKEN")');
+  await p.waitForSelector('[data-setting=secrets] [data-summary]:has-text("1 key")');
   assert.equal(await p.getAttribute('#app', 'data-view'), 'shield');
   assert.ok(!(await p.content()).includes('ghp_settings_nav_not_real'));
   // SEC1: "Commands may use this", off for a new secret; the user's switch, saved at once (server/secretpass.ts).
+  await p.click('[data-manage=secrets]');
   const sw = p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]');
   assert.equal(await sw.isChecked(), false);
   await sw.check();
