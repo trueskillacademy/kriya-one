@@ -531,7 +531,7 @@ Express**. The **At a glance** card on the first page shows how everything is do
 
 ### Your assistant
 
-- **Name & logo**: the assistant's name, your business name, a logo, and an optional brand `DESIGN.md` (Google Labs format, read as visual data only).
+- **Name & logo**: the assistant's name, your business name, a logo, and (in Advanced) an optional brand design file (`DESIGN.md`) with your brand's colours, fonts and spacing so pages and slides match your look.
 - **How it should work**: how the assistant should work, written as you would tell a new team member: the tone, what
   it may do on its own, and what it should always ask you first.
 - **Its AI brain** (Express): which of your signed-in AI accounts the assistant thinks with. **Use this** switches;
