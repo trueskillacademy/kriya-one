@@ -214,6 +214,10 @@ const watch = setInterval(() => {
 watch.unref();
 
 process.on('message', (m: Msg) => {
+  if (m?.op === 'idle_exit') {
+    for (const n of [...indexes.keys()]) close(n);
+    process.exit(0);
+  }
   if (m?.op === 'hb') {
     const action = watchdog.heartbeat();
     if (action.kind === 'stall_end') {

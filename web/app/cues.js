@@ -21,6 +21,20 @@ let takeSeq = 0; // the send being watched
 let ackT = null; // the not-landed timer
 let posting = 0; // the send whose request is out (its take number)
 let queued = null; // landed, the turn hasn't started: { at, tickAt }
+let queueTickT = null;
+function stopQueueTick() {
+  if (queueTickT) (clearInterval(queueTickT), (queueTickT = null));
+}
+function startQueueTick() {
+  if (queueTickT || !queued) return;
+  queueTickT = setInterval(() => {
+    if (!queued) return stopQueueTick();
+    if (Date.now() - queued.at > MAX_QUEUED_MS) return ((queued = null), stopQueueTick());
+    if (Date.now() - queued.tickAt < TICK_MS) return;
+    queued.tickAt = Date.now();
+    if (cueSettings.ticks) playCue('tick');
+  }, 1000);
+}
 let thinkingAfterSpeech = 0;
 const START_GRACE_MS = 1000; // after a landing, what was held during the take waits this long for the thinking cue
 let graceUntil = 0;
@@ -61,6 +75,7 @@ export function landed(voice) {
   clearTimeout(ackT);
   ackT = null;
   queued = { at: Date.now(), tickAt: Date.now() };
+  startQueueTick();
   // What was said during the take waits a moment: if the turn starts at once, its thinking cue comes first.
   if (cueSettings.on && cueSettings.thinking) graceUntil = Date.now() + START_GRACE_MS;
 }
@@ -71,6 +86,7 @@ export function turnStarted() {
   if (!queued) return;
   const fresh = Date.now() - queued.at < MAX_QUEUED_MS;
   queued = null;
+  stopQueueTick();
   graceUntil = 0;
   if (!fresh || !cueSettings.thinking) return;
   // Don't talk over a spoken reply: play once it ends (if that's soon).
@@ -119,13 +135,6 @@ export function wireCues() {
     else if (what === 'transcribing') expectAck(TRANSCRIBE_MS + (info?.secs ?? 0) * 100);
     else if (what === 'failed') notLanded();
   });
-  setInterval(() => {
-    if (!queued) return;
-    if (Date.now() - queued.at > MAX_QUEUED_MS) return void (queued = null);
-    if (Date.now() - queued.tickAt < TICK_MS) return;
-    queued.tickAt = Date.now();
-    if (cueSettings.ticks) playCue('tick');
-  }, 1000);
   // Browsers only let audio start after a user gesture: create the AudioContext on the first one (a clicker key counts).
   const unlock = () => {
     unlockCue();

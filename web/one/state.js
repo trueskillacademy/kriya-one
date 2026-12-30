@@ -1,7 +1,7 @@
 // Kriya One's setup and Settings page: the state the modules share. Importers read the exported bindings (S, M,
 // step) live and change them only through the setters here. render() repaints the page: web/one.js registers the
 // painter (onRender), so a card can ask for a repaint without importing the shell.
-import { api, nativeFetch } from './core.js';
+import { api, nativeFetch, reloadIfRestarted } from './core.js';
 import { replayTheme } from '../themeprefs.js';
 
 export let S = null; // /api/one/state
@@ -12,7 +12,21 @@ export const reload = async () => (S = await api('/api/one/state'));
 export let pending = null;
 /** The first read: null while the setup's password is not set yet (the state needs a sign-in). */
 export async function load() {
-  const st = await (await nativeFetch('/api/one/status', { credentials: 'same-origin' })).json();
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10_000) : undefined;
+  const r = await nativeFetch('/api/one/status', { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) });
+  if (!r.ok) {
+    throw Object.assign(new Error(`Kriya returned HTTP ${r.status}`), { status: r.status, transient: r.status >= 500 || r.status === 408 || r.status === 429 });
+  }
+  let st;
+  try {
+    st = await r.json();
+  } catch {
+    throw Object.assign(new Error('Kriya sent an incomplete response'), { transient: true });
+  }
+  if (reloadIfRestarted(r)) {
+    // Wait briefly while the browser navigates to the reloaded page with a fresh panel token; never hang forever.
+    await new Promise((res) => setTimeout(res, 5000));
+  }
   pending = st.pending ? st : null;
   if (st.pending) return (S = null);
   await reload();

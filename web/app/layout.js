@@ -132,6 +132,27 @@ renderTheme();
 keepTheme((theme) => api('/api/one/appearance', { theme }));
 
 const $clock = document.getElementById('clock');
-const tick = () => ($clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
-tick();
-setInterval(tick, 1000);
+let clockT = null;
+const tick = () => {
+  if (!$clock || document.hidden || $clock.offsetParent === null) return syncClock();
+  $clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+};
+/** Run the 1s header clock only while #clock is actually visible on screen (hidden in compact-bar, Review/fullscreen modes, narrow screens). */
+export function syncClock() {
+  const show = !!$clock && !document.hidden && $clock.offsetParent !== null;
+  if (show) {
+    $clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    if (!clockT) clockT = setInterval(tick, 1000);
+  } else if (clockT) {
+    clearInterval(clockT);
+    clockT = null;
+  }
+}
+if ($clock && typeof IntersectionObserver === 'function') {
+  new IntersectionObserver(() => syncClock()).observe($clock);
+}
+document.addEventListener('visibilitychange', syncClock);
+window.addEventListener('resize', syncClock);
+window.addEventListener('focus', syncClock);
+window.addEventListener('pageshow', syncClock);
+syncClock();

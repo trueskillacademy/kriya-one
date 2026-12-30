@@ -24,6 +24,11 @@ export const PAUSE_MS = 500;
 export const RESUME_MS = 100;
 const HEAP_MB = Number(process.env.UPA_JOBS_HEAP_MB || 1536);
 const bootDelay = () => Number(process.env.UPA_JOBS_BOOT_DELAY_MS ?? 120_000);
+/** LOWMEM1: end the jobs process cleanly after this long with no requests in flight (0 disables). */
+const idleExitMs = () => {
+  const v = process.env.UPA_JOBS_IDLE_MS;
+  return v === undefined ? 60_000 : Number(v);
+};
 const t0 = Date.now();
 
 export class JobError extends Error {
@@ -52,7 +57,10 @@ let pausedBy: string | null = null;
 let calmSince = 0;
 let hb: NodeJS.Timeout | null = null;
 let lagWatch: NodeJS.Timeout | null = null;
+let idleTimer: NodeJS.Timeout | null = null;
 let lastStall: { at: number; ms: number; report: boolean } | null = null;
+/** Processes retired cleanly after being idle: their exit is not a crash and never increments restarts. */
+const retiring = new WeakSet<ChildProcess>();
 /** Jobs that were running when the process died, per name: two in a row and the boot gate stops starting it. */
 const crashes = new Map<string, number>();
 
@@ -84,8 +92,61 @@ function holdWhileBusy() {
   else ch?.unref?.();
 }
 
+function clearIdleTimer() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function stopHeartbeat() {
+  if (hb) clearInterval(hb);
+  if (lagWatch) clearInterval(lagWatch);
+  hb = lagWatch = null;
+}
+
+function retireIdle() {
+  if (!child || pending.size > 0 || stopping) return;
+  const c = child;
+  child = null;
+  ready = false;
+  stopHeartbeat();
+  retiring.add(c);
+  try {
+    if (c.connected) c.send({ op: 'idle_exit' }, () => {});
+  } catch {}
+  try {
+    if (c.connected) c.disconnect();
+  } catch {}
+  setTimeout(() => {
+    if (c.exitCode === null && c.signalCode === null) {
+      try {
+        c.kill('SIGTERM');
+      } catch {}
+    }
+  }, 2000).unref();
+  setTimeout(() => {
+    if (c.exitCode === null && c.signalCode === null) {
+      try {
+        c.kill('SIGKILL');
+      } catch {}
+    }
+  }, 5000).unref();
+}
+
+function armIdle() {
+  clearIdleTimer();
+  if (stopping || !child || pending.size > 0) return;
+  const ms = idleExitMs();
+  if (!(ms > 0)) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    retireIdle();
+  }, ms);
+  idleTimer.unref();
+}
+
 function start(): ChildProcess {
   if (child) return child;
+  clearIdleTimer();
   const c = fork(WORKER, [], { execArgv: [`--max-old-space-size=${HEAP_MB}`], serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, UPA_JOBS_PROCESS: '1' } });
   child = c;
   ready = false;
@@ -94,6 +155,7 @@ function start(): ChildProcess {
     if (m?.ev === 'ready') {
       ready = true;
       if (pausedBy) c.send({ op: 'pause' });
+      armIdle();
       return;
     }
     if (m?.ev) {
@@ -116,14 +178,17 @@ function start(): ChildProcess {
     if (p.timer) clearTimeout(p.timer);
     if (p.name) crashes.delete(p.name);
     holdWhileBusy();
+    armIdle();
     if (m.ok) p.resolve(m.result);
     else p.reject(Object.assign(new JobError(m.error?.message ?? 'the job failed', m.error?.status ?? 500), { cancelled: !!m.error?.cancelled }));
   });
   c.on('error', (e) => console.error(`jobs: ${e.message}`));
   c.on('exit', (code, signal) => {
-    if (child !== c) return;
+    if (retiring.has(c) || child !== c) return;
     child = null;
     ready = false;
+    clearIdleTimer();
+    stopHeartbeat();
     lastExit = { at: Date.now(), code, signal };
     for (const [id, p] of pending) {
       if (p.timer) clearTimeout(p.timer);
@@ -175,6 +240,7 @@ function startHeartbeat() {
  * rejected (504; a pass past its deadline is cancelled).
  */
 export function call<T = any>(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
+  clearIdleTimer();
   const c = start();
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
@@ -183,6 +249,7 @@ export function call<T = any>(op: string, args: Record<string, unknown> = {}, ti
       ? setTimeout(() => {
           pending.delete(id);
           holdWhileBusy();
+          armIdle();
           if (name && op === 'pass') c.connected && c.send({ id: nextId++, op: 'cancel', name });
           reject(new JobError(`${op} took longer than ${Math.round(timeoutMs / 1000)} s`, 504));
         }, timeoutMs)
@@ -195,6 +262,7 @@ export function call<T = any>(op: string, args: Record<string, unknown> = {}, ti
     } catch (e) {
       pending.delete(id);
       holdWhileBusy();
+      armIdle();
       if (timer) clearTimeout(timer);
       reject(new JobError(`the jobs process is not reachable: ${(e as Error).message}`));
     }
@@ -285,11 +353,12 @@ export function whenCalm(name: string, fn: () => void, onWait: (why: string | nu
 export function stop() {
   stopping = true;
   if (restartTimer) clearTimeout(restartTimer);
-  if (hb) clearInterval(hb);
-  if (lagWatch) clearInterval(lagWatch);
-  hb = lagWatch = null;
+  restartTimer = null;
+  clearIdleTimer();
+  stopHeartbeat();
   const c = child;
   child = null;
+  ready = false;
   for (const [id, p] of pending) {
     if (p.timer) clearTimeout(p.timer);
     p.reject(new JobError('the server is stopping'));

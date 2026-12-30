@@ -10,7 +10,7 @@ import { patch } from '../kit/live.js';
 import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { deskArt, tour } from '../kit/tour.js';
-import { api, panelCall } from './core.js';
+import { api, isTransientError, panelCall } from './core.js';
 import { load, pending, reload, render, S, setStep, step } from './state.js';
 import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
 import { themePicker } from './cards/appearance.js';
@@ -221,7 +221,7 @@ function renderNativeScanningStep() {
   );
 }
 
-function startNativeScan() {
+function startNativeScan(tries = 0) {
   nativeScanning = true;
   nativeScanError = '';
   setStep(1);
@@ -237,6 +237,12 @@ function startNativeScan() {
     })
     .catch((err) => {
       if (mine !== nativeScanSeq) return;
+      if (isTransientError(err) && tries < 30) {
+        nativeScanError = 'Waiting for Kriya to come back… This page will continue automatically.';
+        renderNativeScanningStep();
+        setTimeout(() => mine === nativeScanSeq && startNativeScan(tries + 1), Math.min(2000, 500 * 2 ** Math.min(tries, 2)));
+        return;
+      }
       nativeScanError = err?.message || 'Could not finish checking for AI assistants right now.';
       renderNativeScanningStep();
     });
@@ -446,20 +452,29 @@ function renderNativeFinishingStep(initial = null) {
 
   renderBootstrap(initial?.bootstrap ?? { state: 'checking', label: 'Checking your computer for voice input & output…', pct: 5 });
 
+  let failStreak = 0;
   const poll = async () => {
     if (stopped || !$wrap.isConnected) return;
     try {
       const r = await api('/api/one/voice/native/status');
       if (stopped || !$wrap.isConnected) return;
+      failStreak = 0;
       renderBootstrap(r?.bootstrap);
       if (r?.bootstrap?.state === 'ready' || r?.bootstrap?.state === 'error') {
         stopped = true;
         return;
       }
     } catch {
-      // Transient fetch failure; keep polling calmly
+      failStreak++;
+      if (failStreak === 6 && !stopped && $wrap.isConnected) {
+        $errBox.hidden = false;
+        $errBox.replaceChildren(
+          h('p', { class: 'msg warn', role: 'status' }, 'Waiting for Kriya to come back… Setup will continue once it answers, or you can reload this page.'),
+          h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => location.reload() }, 'Reload page')),
+        );
+      }
     }
-    if (!stopped && $wrap.isConnected) setTimeout(poll, 700);
+    if (!stopped && $wrap.isConnected) setTimeout(poll, failStreak >= 6 ? 1500 : 700);
   };
   if (new URLSearchParams(location.search).get('preview') !== '1' && !stopped) {
     setTimeout(poll, 500);
@@ -1002,6 +1017,6 @@ export function renderSetup() {
   }
   const go = (n) => () => (setStep(n), render());
   if (step !== 3) warming = false;
-  const body = [[themePicker({ setup: true }), brandCard(go(2))], engineCard(go(3)), warming ? voiceWarmCard(go(4)) : [voiceCard(go(4), () => ((warming = true), render())), vocabCard()], [doneCard(), voiceBackgroundNote()]][Math.max(0, step - 1)];
+  const body = [[themePicker({ setup: true }), brandCard(go(2))], engineCard(go(3)), warming ? voiceWarmCard(go(4)) : [voiceCard(go(4), () => ((warming = true), render())), vocabCard()], [doneCard(), voiceBackgroundNote()]][Math.min(3, Math.max(0, step - 1))];
   $app.replaceChildren(...[h('div', {}, h('h1', {}, 'Set up Kriya One'), steps()), ...[body].flat(), step > 1 ? h('div', { class: 'row' }, h('button', { class: 'link', type: 'button', onclick: warming ? () => ((warming = false), unWarm?.(), (unWarm = null), render()) : go(step - 1) }, '← Back')) : null].filter(Boolean));
 }

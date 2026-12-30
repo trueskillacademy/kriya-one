@@ -602,7 +602,7 @@ export async function stopDaemon(): Promise<void> {
 
 // ---------------------------------------------------------------- the supervisor (memory limit, restart with backoff)
 
-type SupState = 'off' | 'starting' | 'up' | 'backoff' | 'memory';
+type SupState = 'off' | 'standby' | 'starting' | 'up' | 'backoff' | 'memory';
 type Sup = { state: SupState; pid: number | null; rssMB: number | null; peakMB: number; restarts: number; lastKill: string | null; lastKillAt: string | null; nextTryAt: number | null; since: number; note: string | null };
 const supFresh = (): Sup => ({ state: 'off', pid: null, rssMB: null, peakMB: 0, restarts: 0, lastKill: null, lastKillAt: null, nextTryAt: null, since: Date.now(), note: null });
 const SUP_DEFAULTS = { tickMs: 5000, backoffMs: 5000, maxBackoffMs: 5 * 60_000, healthyMs: 10 * 60_000 };
@@ -610,6 +610,8 @@ let sup: Sup = supFresh();
 let supCfg = { ...SUP_DEFAULTS };
 let supTimer: NodeJS.Timeout | null = null;
 let supBusy: Promise<void> | null = null;
+let wantWatch: fs.FSWatcher | null = null;
+let wantPoll: NodeJS.Timeout | null = null;
 let backoffMs = 0;
 let restartDue = false;
 let rssReader: ((pid: number) => number | null | Promise<number | null>) | null = null;
@@ -628,6 +630,85 @@ export const _supervisorTick = () => supervisorTick();
 export function _stopSupervisor() {
   if (supTimer) clearInterval(supTimer);
   supTimer = null;
+  stopWantWatch();
+}
+
+function stopWantWatch() {
+  if (wantWatch) {
+    try {
+      wantWatch.close();
+    } catch {}
+    wantWatch = null;
+  }
+  if (wantPoll) {
+    clearInterval(wantPoll);
+    wantPoll = null;
+  }
+}
+
+/** LOWMEM1: wake gortex from standby once (single-flight via bringUp). */
+function wakeFromStandby(): Promise<void> {
+  stopWantWatch();
+  if (!st.gortex || !installed()) return Promise.resolve();
+  if (sup.state === 'standby') setSup({ state: 'starting', pid: null, rssMB: null, nextTryAt: null, since: Date.now(), note: null });
+  return bringUp();
+}
+
+/** Watch gortexHome() for kriya-want written by gortexproxy.mjs on first tools/call. */
+function watchWant() {
+  stopWantWatch();
+  ensureHome();
+  const dir = gortexHome();
+  const wantFile = path.join(dir, 'kriya-want');
+  const check = () => {
+    if (sup.state !== 'standby' || !st.gortex || !installed()) return;
+    if (!fs.existsSync(wantFile)) return;
+    stopWantWatch();
+    try {
+      fs.rmSync(wantFile, { force: true });
+    } catch {}
+    void wakeFromStandby();
+  };
+  try {
+    wantWatch = fs.watch(dir, (_ev, name) => {
+      if (!name || String(name) === 'kriya-want') check();
+    });
+    wantWatch.on('error', () => {
+      stopWantWatch();
+      if (sup.state === 'standby' && st.gortex && installed()) {
+        wantPoll = setInterval(check, 1000);
+        wantPoll.unref();
+      }
+    });
+    wantWatch.unref?.();
+  } catch {
+    wantPoll = setInterval(check, 1000);
+    wantPoll.unref();
+  }
+  check();
+}
+
+/** Whether gortexproxy.mjs has a usable cached tool list (at least one real gortex tool besides code_graph_status). */
+function hasToolsCache(): boolean {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(gortexHome(), 'kriya-tools.json'), 'utf8')) as { tools?: unknown };
+    return Array.isArray(c?.tools) && c.tools.some((t) => !!t && typeof (t as { name?: unknown }).name === 'string' && !!(t as { name: string }).name && (t as { name: string }).name !== 'code_graph_status');
+  } catch {
+    return false;
+  }
+}
+
+/** LOWMEM1: at boot with gortex already installed, keep daemon off in standby until first use. */
+function prepareLazy() {
+  ensureHome();
+  writeTool();
+  try {
+    fs.rmSync(path.join(gortexHome(), 'kriya-want'), { force: true });
+  } catch {}
+  install.phase = 'ready';
+  install.error = null;
+  setSup({ state: 'standby', pid: null, rssMB: null, nextTryAt: null, since: Date.now(), note: null });
+  watchWant();
 }
 
 function ensureSupervisor() {
@@ -788,7 +869,7 @@ export async function waitUp(ms: number): Promise<boolean> {
 // the daemon (15 s at most). The proxy answers `initialize` by itself anyway, so a slow daemon never rolls the tool back.
 export const _registerCheckWait = () =>
   beforeStartCheck(TOOL_SLUG, async () => {
-    if (st.gortex && installed()) await waitUp(num(process.env.UPA_GORTEX_CHECK_WAIT_MS, 15_000));
+    if (st.gortex && installed() && sup.state !== 'standby') await waitUp(num(process.env.UPA_GORTEX_CHECK_WAIT_MS, 15_000));
   });
 _registerCheckWait();
 
@@ -1045,6 +1126,7 @@ async function reconcile(reindex: boolean): Promise<void> {
 
 /** Turned on: download (once), the tool, the excludes, the daemon (supervised), the selected repos. */
 function bringUp(): Promise<void> {
+  stopWantWatch();
   if (install.running) return install.running;
   install.error = null;
   install.running = (async () => {
@@ -1152,6 +1234,7 @@ export async function setGortexEmbeddings(on: unknown) {
     return { note: 'gortex uses your embedding service for code search.' };
   }
   if (buildRun) return { note: 'The code search vectors are being built in the background; the code graph answers meanwhile.' };
+  if (sup.state === 'standby') await wakeFromStandby();
   const n = await embedItems();
   startShadowBuild();
   return {
@@ -1327,7 +1410,10 @@ export async function addRepo(folder: unknown): Promise<{ ok: true; folder: stri
   st.repos.push({ path: main, remote: originOf(info.common), addedAt: new Date().toISOString(), by: 'user' });
   save();
   if (st.gortex) writeTool();
-  if (st.gortex && installed()) void enqueueTrack(main);
+  if (st.gortex && installed()) {
+    if (sup.state === 'standby') void wakeFromStandby();
+    void enqueueTrack(main);
+  }
   reposCache = null;
   const left = vendoredNote(facts.vendored);
   return { ok: true, folder: main, note: `${st.gortex ? 'indexing in the background: the code-graph tools answer for it in a minute or two' : 'saved: gortex indexes it once it is on'}${left ? `; ${left}` : ''}` };
@@ -1480,6 +1566,7 @@ export async function track(folder: unknown): Promise<{ ok: true; folder: string
       `${folder} is not one of the repos the user picked for the code graph: gortex indexes only those. ${codeGraphHint(String(folder)) ?? 'The user adds a repo in Settings → Code & files → Code tools → Repos gortex indexes.'} Use Read/Grep there meanwhile.`,
       409,
     );
+  if (sup.state === 'standby') void wakeFromStandby();
   const known = reposCache?.list?.find((r) => r.path === sel.path && r.indexed);
   if (!known) void enqueueTrack(sel.path);
   const base = known ? 'indexed: ask the code-graph tools about it' : 'indexing in the background: the code-graph tools answer for it in a minute or two (until then they say "warming up")';
@@ -1523,7 +1610,7 @@ function refreshRepos(): Promise<void> {
 
 /** The selected repos with their index state; never waits on gortex longer than `ms` (the cached state then). */
 async function reposFast(ms = 1500): Promise<RepoRow[]> {
-  if (st.gortex && installed() && (!reposCache || Date.now() - reposCache.at > 15_000)) {
+  if (st.gortex && installed() && sup.state !== 'standby' && (!reposCache || Date.now() - reposCache.at > 15_000)) {
     let t: NodeJS.Timeout | undefined;
     await Promise.race([refreshRepos(), new Promise((r) => (t = setTimeout(r, ms)))]);
     clearTimeout(t);
@@ -1671,8 +1758,15 @@ export function init(s: Store) {
     if (st.dropped.length) console.log(`codetools: gortex: from 0.4.13, not carried over (not a selected repo): ${st.dropped.join(', ')}`);
   }
   st.tracked = st.repos.map((r) => r.path);
-  // On at the last start: the tool and the daemon again (the download is there; a missing one is fetched again).
-  if (st.gortex) void bringUp();
+  // On at the last start: if already installed with a usable tool-list cache (and no pending vector build), stay on
+  // standby until first use (LOWMEM1); otherwise download/bring up now.
+  if (st.gortex) {
+    if (installed() && hasToolsCache() && !(st.gortexEmbeddings && embedding() && !vectorsReady()) && process.env.UPA_GORTEX_LAZY !== '0') {
+      prepareLazy();
+    } else {
+      void bringUp();
+    }
+  }
   setOptIn(DEVTOOLS_SLUG, st.devtools === 'workers');
 }
 

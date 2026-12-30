@@ -736,7 +736,7 @@ Advanced only.
   Copied-in libraries (three.js, jQuery, bundles) and files over 256 KB are left out (listed in the repo's
   `.gortexignore`). **Use my embedding service for code search** builds its search vectors in the background the
   first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
-  answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
+  answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. To save memory when Kriya is idle, gortex and built-in tool servers start on their first use rather than at boot. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
   errors, network, Lighthouse), with no logins and no access to your browser or the vault. A worker can keep its
   screenshots, traces and reports in its own work folder, so you and the assistant can open them.
@@ -1248,7 +1248,9 @@ opens. The steps:
    tests them. **Skip for now — finish in background** opens the chat at once; when the three checks pass,
    **Ready to experience the future →** opens it.
 
-The name, logo, theme and voice are in ⋯ → Kriya One settings (Your assistant, Look, Voice) any time.
+The name, logo, theme and voice are in ⋯ → Kriya One settings (Your assistant, Look, Voice) any time. If Kriya
+restarts in the middle of setup, the page waits and continues by itself once Kriya is back (or offers **Try again**
+and **Reload page**).
 
 ### Linux: allow the safety sandbox
 

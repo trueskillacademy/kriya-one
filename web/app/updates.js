@@ -215,13 +215,24 @@ function waitForGesture() {
 }
 
 // Coming back into focus (or online) with updates waiting plays them. Focus moving into a canvas page and back isn't a
-// return: hasFocus() stays true. The poll catches changes that fire no event in an iframe.
+// return: hasFocus() stays true. The poll catches changes that fire no event while a canvas iframe (or a framed Kriya
+// panel) holds the focus; no poll runs otherwise.
 let hadFocus = false;
+let focusPollT = null;
+function syncFocusPoll() {
+  const need = !document.hidden && (window.top !== window || document.activeElement?.tagName === 'IFRAME');
+  if (need && !focusPollT) focusPollT = setInterval(focusChanged, 1000);
+  else if (!need && focusPollT) {
+    clearInterval(focusPollT);
+    focusPollT = null;
+  }
+}
 function focusChanged() {
   const now = inFocus();
   if (now && !hadFocus) scheduleAuto();
   hadFocus = now;
   reportActive();
+  syncFocusPoll();
 }
 
 // Tell the server when this tab comes into view, goes out of it or gets the focus: a result the user waits for whose
@@ -255,13 +266,14 @@ export function wireUpdates() {
     else if (autoOn && S.updates.length && !autoT && !autoRunning) scheduleAuto();
   });
   onSpeaking((on) => !on && (autoBusyAt = Date.now()));
-  for (const ev of ['focus', 'blur', 'offline']) window.addEventListener(ev, () => setTimeout(focusChanged, 0));
+  for (const ev of ['focus', 'blur', 'offline']) window.addEventListener(ev, () => setTimeout(() => (focusChanged(), syncFocusPoll()), 0));
+  for (const ev of ['focusin', 'focusout']) document.addEventListener(ev, () => setTimeout(syncFocusPoll, 0));
   // Back online: what came in meanwhile first (the live stream may still be reconnecting).
   window.addEventListener('online', () => loadUpdates(false).finally(focusChanged));
-  document.addEventListener('visibilitychange', focusChanged);
+  document.addEventListener('visibilitychange', () => (focusChanged(), syncFocusPoll()));
   onShownChange(() => reportActive()); // the launchpad showed or hid this panel
   // This browser chose (or stopped choosing) a machine's clicker: the server hears it, then Settings → Clicker shows
   // where that machine's presses go now.
   onClickerPins(() => void reportActive(true)?.then(() => refreshHostClicker()));
-  setInterval(focusChanged, 1000);
+  syncFocusPoll();
 }
