@@ -301,10 +301,10 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     }
   });
 
-  test('spaces in user profile (Ashok Kumar PC) & empty 0-byte BUILD_ID install cleanly under StrictMode', { timeout: 90_000 }, async () => {
+  test('spaces in user profile (Ann Example PC) & empty 0-byte BUILD_ID install cleanly under StrictMode', { timeout: 90_000 }, async () => {
     const ch = await channel(path.join(ROOT, 'rel-spaces'), TLS);
     release(path.join(ROOT, 'rel-spaces'));
-    const m = await pc('Ashok Kumar PC');
+    const m = await pc('Ann Example PC');
     fs.writeFileSync(path.join(m.app, 'app', 'BUILD_ID'), '');
     try {
       const r = await install(m, ch);

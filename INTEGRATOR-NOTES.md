@@ -1,7 +1,7 @@
 # Integrator Notes — NAT-CHATFS1 & NAT-SHELL2 (`ws/055-chatfs`)
 
 - **Branch**: `ws/055-chatfs` (branched off `ws/054-shell` at `e50c92c`, so all 0.5.4 shell/toolset/kriya-tool/lang/tools work is included).
-- **Worktree**: `/home/abhishek/working_projects/myprojects/kriya-one-worktrees/055-chatfs`
+- **Worktree**: `../kriya-one-worktrees/055-chatfs`
 - **Status**: Committed locally on `ws/055-chatfs` as two separate DCO signed-off commits (NAT-CHATFS1 first, NAT-SHELL2 second). No push, tag, build, or publish performed.
 
 ---

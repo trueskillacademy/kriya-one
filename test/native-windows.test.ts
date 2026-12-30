@@ -665,17 +665,17 @@ describe('0.5.6 Windows spaces-in-username quoting & PowerShell 5.1 StrictMode g
     }
   });
 
-  test('Quote-WinArg, Quote-WinArgs & Start-Process preserve paths with spaces (Ashok Kumar PC), trailing backslashes & quotes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, () => {
+  test('Quote-WinArg, Quote-WinArgs & Start-Process preserve paths with spaces (Ann Example PC), trailing backslashes & quotes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, () => {
     const ps1 = path.join(REPO, 'deploy', 'one', 'kriya-native.ps1');
     const script = [
       `. '${ps1.replace(/'/g, "''")}'`,
       `$node = '${process.execPath.replace(/'/g, "''")}'`,
       `$raw = @(`,
       `  '-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))',`,
-      `  'C:\\Users\\Ashok Kumar PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',`,
-      `  'C:\\Users\\Ashok Kumar PC\\Kriya\\',`,
-      `  '--user-data-dir=C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\ui-profile',`,
-      `  'C:\\Users\\Ashok Kumar PC\\My Docs:docs:ro',`,
+      `  'C:\\Users\\Ann Example PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',`,
+      `  'C:\\Users\\Ann Example PC\\Kriya\\',`,
+      `  '--user-data-dir=C:\\Users\\Ann Example PC\\Kriya\\assistant\\ui-profile',`,
+      `  'C:\\Users\\Ann Example PC\\My Docs:docs:ro',`,
       `  'plain',`,
       `  'has "quote" inside'`,
       `)`,
@@ -686,7 +686,7 @@ describe('0.5.6 Windows spaces-in-username quoting & PowerShell 5.1 StrictMode g
       `  if ($p.ExitCode -ne 0) { throw "node exited $($p.ExitCode)" }`,
       `  $got = Get-Content -LiteralPath $tmpOut -Raw`,
       `  Write-Output "ARGV=$got"`,
-      `  $tr = Get-KriyaTaskCommand 'C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\kriya-autostart.vbs'`,
+      `  $tr = Get-KriyaTaskCommand 'C:\\Users\\Ann Example PC\\Kriya\\assistant\\kriya-autostart.vbs'`,
       `  Write-Output "TR=$tr"`,
       `  $legacy = [regex]::Replace($tr, '(\\\\*)\\"', '$1$1\\"')`,
       `  Write-Output "TR_LEGACY=$legacy"`,
@@ -698,20 +698,20 @@ describe('0.5.6 Windows spaces-in-username quoting & PowerShell 5.1 StrictMode g
     assert.ok(argvLine, r.stdout);
     const parsed = JSON.parse(argvLine.slice('ARGV='.length));
     assert.deepEqual(parsed, [
-      'C:\\Users\\Ashok Kumar PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',
-      'C:\\Users\\Ashok Kumar PC\\Kriya\\',
-      '--user-data-dir=C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\ui-profile',
-      'C:\\Users\\Ashok Kumar PC\\My Docs:docs:ro',
+      'C:\\Users\\Ann Example PC\\AppData\\Local\\Kriya\\One\\app\\scripts\\native-start.mjs',
+      'C:\\Users\\Ann Example PC\\Kriya\\',
+      '--user-data-dir=C:\\Users\\Ann Example PC\\Kriya\\assistant\\ui-profile',
+      'C:\\Users\\Ann Example PC\\My Docs:docs:ro',
       'plain',
       'has "quote" inside',
     ]);
     const trLine = r.stdout.split(/\r?\n/).find((l) => l.startsWith('TR='))!;
-    assert.ok(trLine.includes('"C:\\Users\\Ashok Kumar PC\\Kriya\\assistant\\kriya-autostart.vbs"'), trLine);
+    assert.ok(trLine.includes('"C:\\Users\\Ann Example PC\\Kriya\\assistant\\kriya-autostart.vbs"'), trLine);
   });
 
-  test('kriya-native.ps1 install + start + supervise + stop succeed when -Data, -AppRoot, and -Share contain spaces (Ashok Kumar PC)', { skip: !PS_BIN && 'no PowerShell here', timeout: 120_000 }, async () => {
+  test('kriya-native.ps1 install + start + supervise + stop succeed when -Data, -AppRoot, and -Share contain spaces (Ann Example PC)', { skip: !PS_BIN && 'no PowerShell here', timeout: 120_000 }, async () => {
     const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-spaces-')));
-    const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
+    const userRoot = path.join(tmpRoot, 'Ann Example PC');
     const dataDir = path.join(userRoot, 'Kriya');
     const appRoot = path.join(userRoot, 'AppData', 'Local', 'Kriya', 'One', 'app');
     const shareDir = path.join(userRoot, 'My Documents');
@@ -825,7 +825,7 @@ exit 0
         const schArgs = fs.readFileSync(schtasksArgsFile, 'utf8').trim().split('\n');
         const trIdx = schArgs.indexOf('/TR');
         assert.ok(trIdx >= 0 && trIdx + 1 < schArgs.length, `expected /TR in schtasks args: ${JSON.stringify(schArgs)}`);
-        assert.ok(schArgs[trIdx + 1]!.includes('Ashok Kumar PC'), `/TR must preserve spaces intact: ${schArgs[trIdx + 1]}`);
+        assert.ok(schArgs[trIdx + 1]!.includes('Ann Example PC'), `/TR must preserve spaces intact: ${schArgs[trIdx + 1]}`);
         const wrapper = path.join(dataDir, 'assistant', 'kriya-autostart.vbs');
         const vbs = fs.readFileSync(wrapper).subarray(2).toString('utf16le');
         assert.ok(vbs.includes(`-Data ""${dataDir}""`), vbs);
@@ -860,7 +860,7 @@ exit 0
 
   test('install-app.ps1 StrictMode: missing uninstall registry key, empty BUILD_ID & missing latest.json version fail cleanly without null-property crashes', { skip: !PS_BIN && 'no PowerShell here', timeout: 60_000 }, async () => {
     const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-056-strict-')));
-    const userRoot = path.join(tmpRoot, 'Ashok Kumar PC');
+    const userRoot = path.join(tmpRoot, 'Ann Example PC');
     const localAppData = path.join(userRoot, 'AppData', 'Local');
     const defaultAppDir = path.join(localAppData, 'Kriya', 'One');
     fs.mkdirSync(path.join(defaultAppDir, 'app'), { recursive: true });

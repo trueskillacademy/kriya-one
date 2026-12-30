@@ -1265,10 +1265,10 @@ describe('macOS Claude Code process detection (hasClaudeDescendant) & UTF-8 loca
   test('hasClaudeDescendant detects macOS Claude Code native binary 2.1.345 through bash + guard + sandbox-exec', () => {
     const macPs = [
       '  100     1 /opt/homebrew/bin/tmux tmux -L kriya-one-assistant new-session -d -s upa-master',
-      ' 2000   100 /bin/bash bash -lc . /Users/abhishek/Kriya/assistant/agent/state/sessions/master/run/env; rm -f /Users/abhishek/Kriya/assistant/agent/state/sessions/master/run/env; /opt/homebrew/bin/node /Applications/Kriya One.app/Contents/Resources/app/bin/kriya-native-shell.mjs -- claude --model opus; exec bash -l',
+      ' 2000   100 /bin/bash bash -lc . /Users/ana/Kriya/assistant/agent/state/sessions/master/run/env; rm -f /Users/ana/Kriya/assistant/agent/state/sessions/master/run/env; /opt/homebrew/bin/node /Applications/Kriya One.app/Contents/Resources/app/bin/kriya-native-shell.mjs -- claude --model opus; exec bash -l',
       ' 2001  2000 /opt/homebrew/bin/node /opt/homebrew/bin/node /Applications/Kriya One.app/Contents/Resources/app/bin/kriya-native-shell.mjs -- claude --model opus',
-      ' 2002  2001 /usr/bin/sandbox-exec /usr/bin/sandbox-exec -f /var/folders/xx/kriya-sb.sb -- /Users/abhishek/.local/bin/claude --model opus',
-      ' 2003  2002 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --model opus --effort high',
+      ' 2002  2001 /usr/bin/sandbox-exec /usr/bin/sandbox-exec -f /var/folders/xx/kriya-sb.sb -- /Users/ana/.local/bin/claude --model opus',
+      ' 2003  2002 /Users/ana/.local/share/claude/versions/2.1.345 /Users/ana/.local/share/claude/versions/2.1.345 --model opus --effort high',
       ' 3000   100 /bin/bash -bash',
       ' 3001  3000 /bin/sleep sleep 60',
     ].join('\n');
@@ -1283,7 +1283,7 @@ describe('macOS Claude Code process detection (hasClaudeDescendant) & UTF-8 loca
     // Direct unguarded macOS child
     const directMac = [
       ' 4000   100 /bin/bash bash -lc ...',
-      ' 4001  4000 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --resume abc',
+      ' 4001  4000 /Users/ana/.local/share/claude/versions/2.1.345 /Users/ana/.local/share/claude/versions/2.1.345 --resume abc',
     ].join('\n');
     assert.equal(hasClaudeDescendant(directMac, 4000), true);
 
@@ -1308,7 +1308,7 @@ describe('macOS Claude Code process detection (hasClaudeDescendant) & UTF-8 loca
     const exitedPane = [
       ' 8000   100 /bin/bash bash -lc claude --model opus; exec bash -l',
       ' 8001  8000 /bin/sleep sleep 5',
-      ' 9000     1 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --other',
+      ' 9000     1 /Users/ana/.local/share/claude/versions/2.1.345 /Users/ana/.local/share/claude/versions/2.1.345 --other',
     ].join('\n');
     assert.equal(hasClaudeDescendant(exitedPane, 8000), false, 'root pid args and unrelated claude must not count');
 
