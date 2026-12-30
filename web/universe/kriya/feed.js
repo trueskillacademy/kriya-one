@@ -1,7 +1,7 @@
 // The one conversation with Kriya, as the server has it: the same messages Classic shows, live. Also who is working and the
 // questions that wait. Read only here; what the person says goes through talk.js.
 import { ORIGIN } from '/ui/app/api.js';
-import { applyApproval } from '/ui/pendingapprovals.js';
+import { applyApproval, collectPending } from '/ui/pendingapprovals.js';
 
 const KEEP = 120; // messages held here; Classic has them all
 
@@ -9,9 +9,10 @@ export function createFeed(desk) {
   const listeners = new Set();
   const tell = (what, x) => listeners.forEach((f) => f(what, x));
   const feed = {
-    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, updates: [], busy: false, lost: false, loaded: false,
+    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, updates: [], canvas: { items: [], focus: null }, busy: false, lost: false, loaded: false,
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
-    pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
+    /** The approvals that wait, newest first, as Classic lists them; not a question of an app (the window shows that) or Companion's. */
+    pending: () => collectPending({ items: feed.canvas.items, chat: feed.chat, host: feed.hostWorkers.approvals ?? [], server: feed.approvals }).filter((a) => !a.universe && !a.companion),
     close() {
       closed = true;
       es?.close();
@@ -38,6 +39,7 @@ export function createFeed(desk) {
       feed.loaded = true;
       feed.config = s.config;
       feed.updates = s.updates ?? [];
+      feed.canvas = s.canvas ?? feed.canvas;
       tell('all');
     } catch {
       if (!closed) setTimeout(load, 3000);
@@ -59,6 +61,7 @@ export function createFeed(desk) {
     else if (e.type === 'clicker') tell('clicker', e);
     else if (e.type === 'newapp' || e.type === 'publish') desk.newAppNews?.();
     else if (e.type === 'canvas') {
+      feed.canvas = { ...feed.canvas, items: e.items, focus: e.focus };
       if (e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
       desk.canvasNews?.(e);
     }

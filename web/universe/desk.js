@@ -8,6 +8,7 @@
 //   say(text) · toast(text, {action?: {label, run}}) · menu(x, y, items) · dialog(el, {title}) → close
 //   api(path, opts) JSON in and out, throws {error, code}, with this page's name (what it asked for is read aloud only here) · setKriya({form, width, rect}) (Kriya's window calls it)
 //   iconHtml(app id) · showTab('desktop'|'kriya') on a phone · osPrefs (prefs.js), put there by the page
+//   canvasItem(): the id of the item of Kriya's canvas that is on the screen, or null
 //   typing() · commenting(): somebody types, here or in an app; somebody comments on an app
 import { panelFetch } from '../panelauth.js';
 import { ORIGIN } from '../app/api.js';

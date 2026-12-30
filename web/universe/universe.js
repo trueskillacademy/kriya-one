@@ -261,7 +261,7 @@ async function panel(w) {
   const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
   const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
-  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), hold: (on) => p.hold?.(on), tap: () => p.tap?.(), close: () => p.close() };
+  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), item: () => p.item?.() ?? null, hold: (on) => p.hold?.(on), tap: () => p.tap?.(), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
   w.panel.shown(visible(w.app.id));
 }
@@ -770,6 +770,8 @@ const recording = () => {
   const L = kWin && !leaving ? talkFor(desk).L : null;
   return !!L && !!(L.take || L.gotIt || (L.way === 'hands' && (L.rec || L.live)));
 };
+/** The canvas item the person sees now (a page on the Whiteboard, a tool's app), or null: her window is not over it, no phone tab before it. */
+desk.canvasItem = () => (front && visible(front) && phone.onDesk && !document.getElementById('area')?.inert ? wins.get(front)?.panel?.item?.() ?? null : null);
 desk.typing = () => hands.on();
 desk.commenting = () => notes.any();
 desk.occupied = () => recording() || hands.on() || !!pulling || notes.any();

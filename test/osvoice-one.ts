@@ -17,9 +17,9 @@ const wav = (secs: number) => {
   return b;
 };
 
-/** window: after so many seconds what Kriya says is no longer part of the conversation (0: at once). */
-export async function voiceKriya({ window = 60, prepare }: { window?: number; prepare?: (home: string) => void } = {}) {
-  const own = { UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '60', UPA_VOICE_REPLY_WINDOW_S: String(window) };
+/** replyWindow: after so many seconds what Kriya says is no longer part of the conversation (0: at once). */
+export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: number; prepare?: (home: string) => void } = {}) {
+  const own = { UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '60', UPA_VOICE_REPLY_WINDOW_S: String(replyWindow) };
   const was = Object.fromEntries(Object.keys(own).map((k) => [k, process.env[k]]));
   Object.assign(process.env, own);
   const k = await kriyaOne({ prepare: (home) => {
@@ -92,6 +92,12 @@ export async function voiceKriya({ window = 60, prepare }: { window?: number; pr
       await sleep(700);
       await orb.click();
       await until(() => p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'), 'handed over');
+    },
+    async type(p: Page, words: string) {
+      const n = await p.locator('#kriya .k-kri').count();
+      await p.fill('#kriya textarea', words), await p.press('#kriya textarea', 'Enter');
+      await until(async () => (await p.locator('#kriya .k-kri:not(.soft)').count()) > 0 && (await p.locator('#kriya .k-kri').count()) >= n + 2, 'answered');
+      await p.locator('#kriya[data-voice="ready"]').waitFor();
     },
     state: () => JSON.parse(fs.readFileSync(path.join(k.home, 'state', 'state.json'), 'utf8')),
     /** Kriya asks for an approval. */

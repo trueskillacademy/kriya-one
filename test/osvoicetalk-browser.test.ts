@@ -7,7 +7,7 @@ import { sleep, voiceKriya, type VoiceKriya } from './osvoice-one.ts';
 
 describe('what the OS view says aloud', () => {
   let k: VoiceKriya;
-  before(async () => void (k = await voiceKriya({ window: 0 }))); // what comes later is no longer the conversation
+  before(async () => void (k = await voiceKriya({ replyWindow: 0 }))); // what comes later is no longer the conversation
   after(async () => void (await k?.close()));
   beforeEach(async () => {
     k.said.length = 0;
@@ -45,7 +45,7 @@ describe('what the OS view says aloud', () => {
     const p = await k.os();
     await k.talk(p, 'watch job1');
     await k.until(() => k.said.length === 1, 'the answer');
-    await sleep(400);
+    await k.type(p, 'What is new?'); // something else, typed: its answer is not said
     await k.unasked('unwatch job1');
     await k.until(() => k.said.length === 2, 'the result');
     await sleep(1200);
@@ -55,7 +55,7 @@ describe('what the OS view says aloud', () => {
   test('the window was loaded again meanwhile: the result is still said, once; with “Read replies aloud” off it is not', async () => {
     let p = await k.os();
     await k.talk(p, 'watch job2'), await k.until(() => k.said.length === 1, 'the answer');
-    await sleep(400);
+    await k.type(p, 'What is new?');
     await p.close();
     p = await k.os();
     await k.unasked('unwatch job2');

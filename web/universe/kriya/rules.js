@@ -83,7 +83,7 @@ export function measureView(l) {
   return { state: 'ready', title: 'Ready', sub: 'The room’s noise is measured. Just talk' };
 }
 /** How a sentence that is being said ends. */
-export const endHint = (l) => (l.way === 'hands' ? 'I send it when you pause' : l.way === 'hold' ? 'Let go when you are done' : `${l.phone ? 'Tap' : 'Press'} again when you are done`);
+export const endHint = (l) => l.asks || (l.way === 'hands' ? 'I send it when you pause' : l.way === 'hold' ? 'Let go when you are done' : `${l.phone ? 'Tap' : 'Press'} again when you are done`);
 /** Kriya thinks or works, on whatever it is: then Stop is there. s: the server's state, l: talk.js L, master: Kriya's session. */
 export const isBusy = (s, l, master) => working(s) || (s?.phase === 'asking' && s.job?.state === 'running') || !!l?.sending || master?.status === 'working' || !!master?.op;
 /** The step that runs, in a few words. */

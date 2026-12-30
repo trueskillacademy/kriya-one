@@ -223,6 +223,8 @@ export function mount(el, on, opts = {}) {
     },
     go,
     title: () => name,
+    /** The id of the page in front, or null. */
+    item: () => (page?.canvas && page.on ? S.canvas.focus : null),
     /** The page in front, for comments; none is there: the Whiteboard itself. */
     point() {
       const el = page?.box.querySelector('.canvas-body > iframe.frame:not([hidden])');

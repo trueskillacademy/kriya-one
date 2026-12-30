@@ -13,7 +13,7 @@ import { api, ORIGIN } from '/ui/app/api.js';
 import { onAppMic } from '/ui/app/appmic.js';
 import { gist } from '/ui/app/dom.js';
 import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, setLastSpoken, speak, stopSpeaking, voice } from '/ui/voice.js';
-import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
+import { approvalFromChat, clickerApprove, clickerChanges, couldMean, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
 import { talkIs, talkNow } from './talknow.js';
@@ -174,20 +174,64 @@ function createTalk(desk) {
       if (open.length) desk.openApp(open[(i + a.by + open.length) % open.length].id);
     }
   }
+  // ---- approvals by voice and by the clicker (web/voiceapprove.js, as in Classic): the one on the screen, the one that was
+  // named, or the only one that waits; never a guess, and never one that came after the person began to speak.
+  const knownAt = new Map(); // approval → when this page first heard of it (0: it was there before)
+  const known = (first) => {
+    for (const a of feed.pending()) if (!knownAt.has(a.id)) knownAt.set(a.id, first ? 0 : performance.now());
+  };
+  const onDesk = () => (L.full ? null : desk.canvasItem?.() ?? null);
+  let next = null; // what the next sentence is for: { at, deliver(text) → what is told }
+  const NEXT_MS = 10_000; // hands-free: it has to begin within this
+  function listenFor(says, deliver) {
+    if (L.way === 'hands' && L.muted) mute(false);
+    next = { at: performance.now(), deliver };
+    if (L.way === 'hands') note(`${says}.`);
+    else if ((L.asks = says), !begin()) listenDone();
+    paint();
+  }
+  const listenDone = () => ((next = null), (L.asks = ''));
+  /** The clicker's double press: the answer to what waits for one, else it talks. */
+  function answer() {
+    const waits = feed.pending();
+    if (L.take || voice.state !== 'idle' || S?.ask || !waits.length) return toggle();
+    const ids = new Set(waits.map((a) => a.id));
+    listenFor('Say “approve”, or “request changes” and what to change', async (said) => {
+      const only = (a) => ids.has(a.id);
+      const r = await approvalFromChat(said, { only });
+      if (r) return ''; // it has said so itself (tell)
+      return feed.pending().some(only) ? 'Nothing was decided. Say “approve”, or “request changes” and what to change.' : 'That was decided already.';
+    });
+  }
+  /** A question of an app is answered in the window, where its words are: never by the clicker, and no other one meanwhile. */
+  const pressed = (f) => () => (S?.ask ? note('Click it in Kriya’s window.') : f());
+
   /** What was said. Stop, and the answer to a question on the screen, never go to a model. */
   const wasSaid = new Set(); // recordings that got as far as a message: sent again, they are that message
   async function sentence(said, take) {
     heard = true;
     if (take && wasSaid.has(take)) return spoken(said, take);
     if (ways.shut() && !L.muted) return ''; // muted: it was said before that
+    const to = next && began() >= next.at - 300 && (L.way !== 'hands' || began() - next.at < NEXT_MS) ? next : null;
+    if (to || (next && performance.now() - next.at > NEXT_MS)) listenDone();
     const m = meaning(said, { ask: S?.ask, askAt, began: began(), phase: S?.phase });
     if (m.do === 'note') return note(m.text || UNCLEAR), '';
     note('');
     if (m.do === 'stop') void stop();
     else if (m.do === 'answer') void ask('answer', { id: m.id, yes: m.yes, via: 'voice', said });
     else {
-      const r = await approvalFromChat(said).catch((e) => String(e.message ?? e));
-      if (r) note(r), conversation(true);
+      const words = (e) => String(e.message ?? e);
+      if (to) {
+        conversation(true);
+        const t = await to.deliver(said).catch(words);
+        if (t) note(t);
+        return '';
+      }
+      const late = (a) => (knownAt.get(a.id) ?? Infinity) > began();
+      if (feed.pending().some(late) && couldMean(said, feed.pending().filter(late))) return note('That came before the question. Say it again.'), '';
+      let wrong = '';
+      const r = await approvalFromChat(said).catch((e) => (wrong = words(e)));
+      if (r) wrong && note(wrong), conversation(true);
       else if (desk.sayTo?.(said)) note('That went to the review in front.');
       else return spoken(said, take);
     }
@@ -218,7 +262,11 @@ function createTalk(desk) {
   const decide = (yes) => S?.ask && ask('answer', { id: S.ask.id, yes, via: 'click' });
   /** Kriya's other questions (publishing, a worker's), as on their cards in Classic. */
   const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: yes ? { decision: 'approve', comment: null } : denyBody() }).catch((e) => note(plainError(e)));
-  initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => conversation(true) });
+  initVoiceApprovals({
+    api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: onDesk,
+    speak, speakOn: () => L.aloud, toast: note, voiceTurn: () => conversation(true),
+    startListening: ({ deliver }) => listenFor('Say what should change', deliver),
+  });
 
   // What could not be written down or sent: at the end of the conversation, with Resend, as in Classic.
   // Sent again later it is only words for Kriya: a late “yes” answers nothing that came since.
@@ -226,11 +274,13 @@ function createTalk(desk) {
 
   // ---- reading a reply aloud
   let early = '';
+  let loaded = false;
   // Another window has the microphone (L.other): only what the server sends to this one is said here.
   const canRead = (m) => L.aloud && (!L.other || !!m.meta?.origin) && !lent && !L.closing && document.visibilityState !== 'hidden';
   const forHere = (m) => readsHere(m, S, { me: ORIGIN, spoken: spokenTurn, mine: mine.has(S?.job?.id), focused: document.hasFocus(), lastSent, now: Date.now(), windowMs: (feed.config?.replyWindow ?? 60) * 1000 });
   feed.on((what, x) => {
     if (what === 'open') report(true);
+    if (what !== 'busy' && what !== 'early') known(!loaded), (loaded = feed.loaded);
     if (what === 'early' && canRead(x) && (S?.job?.state === 'running' || x.meta?.origin) && forHere({ role: 'assistant', text: x.say, meta: x.meta })) (early = x.say), void speak(x.say);
     if (what === 'new' && x.role === 'user') L.draft = L.live;
     if (what === 'new' && forHere(x)) {
@@ -292,8 +342,11 @@ function createTalk(desk) {
     ended = over;
     return true;
   }
-  onTake((what) => (what === 'failed' || what === 'cancelled') && (heard = true));
+  onTake((what) => {
+    if (what === 'failed' || what === 'cancelled') (heard = true), listenDone(); // sent again later, it is only words
+  });
   onVoice((v) => {
+    if (v.state === 'idle' && next && L.way !== 'hands') listenDone(); // nothing was heard: the next sentence is not meant for it
     if (v.state !== 'idle' || !ended) return;
     const f = ended;
     ended = null;
@@ -368,8 +421,8 @@ function createTalk(desk) {
   // While it records, its talk button (and F8) sends what was said, as in Classic. Enter in the message box is Send, and Esc is
   // the listener above: a menu that is open has it first.
   initClicker({
-    tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
-    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), playUpdates: updates.toggle, changes: () => {}, dictating: () => false,
+    tab: ORIGIN, talkToAssistant: toggle, talkToItem: answer, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
+    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: pressed(clickerApprove), changes: pressed(clickerChanges), playUpdates: updates.toggle, dictating: () => false,
     keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });
 
