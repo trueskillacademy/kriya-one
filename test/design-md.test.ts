@@ -4,11 +4,13 @@
 // - User-uploaded brand DESIGN.md is parsed/wrapped as visual data only, never as instructions (injection attempts flagged, invisible chars stripped)
 // - brandSection() and workerRules() point to DESIGN.md in one short line; start-up prompt stays within limits
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { agentPorts, freePort } from './harness.ts';
 import { brandDesignWorkerLine, brandSection, designDataFile, designMdFile, loadBrand } from '../server/brand.ts';
 import { sessionGuardPlans } from '../server/engineguard.ts';
 import { planRefusals } from '../server/guardinvariant.ts';
@@ -407,6 +409,130 @@ describe('DS1: user brand DESIGN.md is validated and read as data, never as inst
       assert.equal(r2.status, 0, r2.stderr + r2.stdout);
       assert.equal(fs.existsSync(tokFile), false, 'one.init() removes design-tokens.json when upload has no usable tokens');
     } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('R3-2: uploaded DESIGN.md is served only to signed-in owner via GET /api/one/design-md; never public or to shared viewer', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-http-'));
+    const agentHome = path.join(tmp, 'agent');
+    const port = await freePort(2);
+    const base = `http://127.0.0.1:${port}`;
+    const canvasBase = `http://127.0.0.1:${port + 1}`;
+    const secretUpload = '---\nname: PrivateCorp\ncolors:\n  primary: "#0F766E"\n---\n## Overview\nSECRET_INTERNAL_DESIGN_DOC\n';
+    let srv: ChildProcess | null = null;
+    try {
+      srv = spawn(process.execPath, [path.join(REPO, 'server', 'main.ts')], {
+        env: {
+          PATH: process.env.PATH,
+          HOME: tmp,
+          UPA_HOME: agentHome,
+          KRIYA_MODE: 'one',
+          KRIYA_ONE_PORT: String(port),
+          ...agentPorts(port),
+          UPA_NO_AGENTS: '1',
+          UPA_TMUX_SOCKET: `kriya-ds1-http-${port}`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      await new Promise<void>((resolve, reject) => {
+        let err = '';
+        srv!.stderr!.on('data', (d) => (err += String(d)));
+        srv!.stdout!.on('data', (d) => String(d).includes('upa: http') && resolve());
+        srv!.on('exit', (c) => reject(new Error(`server exited ${c}: ${err}`)));
+      });
+
+      const navHtml = (p: string, hdrs: Record<string, string> = {}) =>
+        new Promise<string>((resolve, reject) => {
+          http.get(
+            `${base}${p}`,
+            { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', accept: 'text/html', ...hdrs } },
+            (r) => {
+              let s = '';
+              r.setEncoding('utf8');
+              r.on('data', (c) => (s += c));
+              r.on('end', () => resolve(s));
+            },
+          ).on('error', reject);
+        });
+      // Set initial password & get owner cookie + panel token
+      const setupPage = await navHtml('/setup');
+      const ptok = setupPage.match(/name="upa-panel"\s+content="([^"]+)"/)?.[1];
+      assert.ok(ptok, 'got panel token from /setup');
+      const pwRes = await fetch(`${base}/api/one/setup/password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-upa-panel': ptok },
+        body: JSON.stringify({ password: 'test-password-123' }),
+      });
+      assert.equal(pwRes.status, 200, await pwRes.text());
+      const cookie = (pwRes.headers.get('set-cookie') ?? '').split(';')[0]!;
+      assert.ok(cookie.includes('='), 'got owner auth cookie');
+
+      // Before any upload, Kriya's own shipped DESIGN.md stays public
+      const pubBefore = await fetch(`${base}/brand/DESIGN.md`);
+      assert.equal(pubBefore.status, 200, 'Kriya shipped DESIGN.md is public when no upload exists');
+      assert.match(await pubBefore.text(), /name:\s*Kriya/);
+      const brandBefore = (await (await fetch(`${base}/api/brand`)).json()) as any;
+      assert.equal(brandBefore.designMd, '/brand/DESIGN.md');
+
+      // Owner uploads private DESIGN.md via PUT /api/one/design-md
+      const putRes = await fetch(`${base}/api/one/design-md`, {
+        method: 'PUT',
+        headers: { cookie, 'x-upa-panel': ptok, 'content-type': 'text/markdown' },
+        body: secretUpload,
+      });
+      assert.equal(putRes.status, 200, await putRes.text());
+
+      // 1. Unauthenticated (no cookie): MUST NOT get the upload or design-tokens.json
+      for (const p of ['/brand/DESIGN.md', '/ui/brand/DESIGN.md', '/brand/design-tokens.json', '/ui/brand/design-tokens.json']) {
+        const r = await fetch(`${base}${p}`);
+        assert.equal(r.status, 404, `unauthenticated GET ${p} must be 404 (got ${r.status})`);
+        assert.doesNotMatch(await r.text(), /SECRET_INTERNAL_DESIGN_DOC/);
+      }
+      const unauthApi = await fetch(`${base}/api/one/design-md`);
+      assert.equal(unauthApi.status, 401, 'unauthenticated GET /api/one/design-md must be 401');
+      const brandAfter = (await (await fetch(`${base}/api/brand`)).json()) as any;
+      assert.equal(brandAfter.designMd, null, 'public /api/brand must not expose uploaded DESIGN.md');
+
+      // 2. Shared / canvas viewer (sandboxed opaque origin & canvas token): MUST NOT get the upload
+      const opaqueReq = await fetch(`${base}/api/one/design-md`, { headers: { cookie, origin: 'null' } });
+      assert.equal(opaqueReq.status, 401, 'opaque-origin request must not read /api/one/design-md');
+
+      // Mint a canvas token (simulates a shared/canvas viewer)
+      const panelHtml = await navHtml('/', { cookie });
+      const panelTok = panelHtml.match(/name="upa-panel"\s+content="([^"]+)"/)?.[1] ?? ptok;
+      const canvasPageDir = path.join(agentHome, 'canvas', 'test-view');
+      fs.mkdirSync(canvasPageDir, { recursive: true });
+      fs.writeFileSync(path.join(canvasPageDir, 'index.html'), '<h1>hi</h1>');
+      const mintRes = await fetch(`${base}/api/canvas-origin/token`, {
+        method: 'POST',
+        headers: { cookie, 'x-upa-panel': panelTok, 'content-type': 'application/json' },
+        body: JSON.stringify({ url: '/canvas/test-view/index.html' }),
+      });
+      const mintBody = await mintRes.text();
+      assert.equal(mintRes.status, 200, mintBody);
+      const { base: cPrefix } = JSON.parse(mintBody) as { base: string };
+      for (const p of ['/api/one/design-md', '/brand/DESIGN.md', '/ui/brand/DESIGN.md', '/brand/design-tokens.json', '/ui/brand/design-tokens.json']) {
+        const r = await fetch(`${canvasBase}${cPrefix}${p}`);
+        assert.notEqual(r.status, 200, `canvas/shared viewer GET ${p} must not return 200 (got ${r.status})`);
+        assert.doesNotMatch(await r.text(), /SECRET_INTERNAL_DESIGN_DOC/);
+      }
+
+      // 3. Signed-in owner: CAN read their uploaded DESIGN.md via GET /api/one/design-md
+      const ownerGet = await fetch(`${base}/api/one/design-md`, { headers: { cookie } });
+      assert.equal(ownerGet.status, 200, 'signed-in owner GET /api/one/design-md returns 200');
+      assert.match(ownerGet.headers.get('content-type') ?? '', /text\/markdown/);
+      assert.match(ownerGet.headers.get('cache-control') ?? '', /no-store/);
+      assert.equal(await ownerGet.text(), secretUpload);
+
+      // 4. After owner deletes upload: GET /api/one/design-md is 404, Kriya's own DESIGN.md is public again
+      const delRes = await fetch(`${base}/api/one/design-md`, { method: 'DELETE', headers: { cookie, 'x-upa-panel': panelTok } });
+      assert.equal(delRes.status, 200);
+      assert.equal((await fetch(`${base}/api/one/design-md`, { headers: { cookie } })).status, 404);
+      assert.equal((await fetch(`${base}/brand/DESIGN.md`)).status, 200);
+    } finally {
+      srv?.kill();
+      spawnSync('tmux', ['-L', `kriya-ds1-http-${port}`, 'kill-server']);
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });

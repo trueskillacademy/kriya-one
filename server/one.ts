@@ -790,6 +790,7 @@ function syncDesignTokens() {
   fs.rmSync(legacyDesignTokensPath(), { force: true });
   try {
     const raw = fs.readFileSync(designMdPath(), 'utf8');
+    if (!fs.existsSync(path.join(brandDir(), 'brand.json'))) writeBrand(null, null);
     const tokens = extractDesignTokens(raw);
     if (!hasDesignTokens(tokens)) {
       fs.rmSync(designTokensPath(), { force: true });
@@ -827,6 +828,7 @@ function setDesignMd(body: Buffer) {
     throw new OneError((e as Error).message);
   }
   fs.mkdirSync(brandDir(), { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(path.join(brandDir(), 'brand.json'))) writeBrand(null, null);
   const tmpRaw = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
   fs.writeFileSync(tmpRaw, clean.text, { mode: 0o600 });
   fs.renameSync(tmpRaw, designMdPath());
@@ -2470,6 +2472,19 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/design-md' && method === 'GET') {
+      const f = designMdPath();
+      if (!fs.existsSync(f) || !fs.statSync(f).isFile()) return ctx.json(res, 404, { error: 'no brand design file uploaded' }), true;
+      const body = fs.readFileSync(f);
+      res.writeHead(200, {
+        'content-type': 'text/markdown; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-disposition': 'attachment; filename="DESIGN.md"',
+        'content-length': String(body.length),
+      });
+      res.end(body);
+      return true;
+    }
     if (p === '/api/one/design-md' && method === 'PUT') return setDesignMd(await ctx.readBody(req, DESIGN_MD_MAX_BYTES + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/design-md' && method === 'DELETE') return removeDesignMd(), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/claude' && method === 'GET') return ctx.json(res, 200, await claudeLogin.poll()), true;

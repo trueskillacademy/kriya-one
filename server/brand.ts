@@ -206,7 +206,7 @@ export function publicBrand(b: Brand = loadBrand()) {
     kitCss: u(b.kitCss),
     kitJs: u(b.kitJs),
     guidelines: u(b.guidelines),
-    designMd: designMdFile(b) ? '/brand/DESIGN.md' : null,
+    designMd: publicDesignMdFile(b) ? '/brand/DESIGN.md' : null,
     logoChip: b.logoChip,
     accentCss: u(b.accentCss),
     voiceKeywords: b.voiceKeywords,
@@ -629,10 +629,13 @@ export async function brandRoute(req: http.IncomingMessage, res: http.ServerResp
     return send(res, order.map((f) => brandFile(b, f)).find(Boolean) ?? null), true;
   }
   // /ui/brand/<file>: older pages that still link there get the active pack's file.
+  // DS1: uploaded DESIGN.md and generated design-tokens.json are never served on public /brand/* routes.
   const m = p.match(/^\/(?:ui\/)?brand\/([^/]+)$/);
   if (m) {
     const name = decodeURIComponent(m[1]!);
-    const f = name === 'DESIGN.md' ? designMdFile(loadBrand()) : brandFile(loadBrand(), name);
+    const low = name.toLowerCase();
+    if (low === DESIGN_TOKENS_FILE) return send(res, null), true;
+    const f = low === 'design.md' ? publicDesignMdFile(loadBrand()) : brandFile(loadBrand(), name);
     return send(res, f), true;
   }
   return false;
@@ -648,7 +651,19 @@ function isBuiltinBrandDir(dir: string): boolean {
   return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-/** Active DESIGN.md file (for user download at /brand/DESIGN.md): user/business brand DESIGN.md if present, else Kriya's own DESIGN.md ONLY when Kriya's own brand is active. */
+/** Publicly servable DESIGN.md: ONLY Kriya's own shipped brands/kriya/DESIGN.md when Kriya's brand is active and no upload overrides it. Never serves an owner's upload. */
+export function publicDesignMdFile(b: Brand = loadBrand()): string | null {
+  for (const dir of b.dirs) {
+    if (isBuiltinBrandDir(dir)) continue;
+    const f = path.join(dir, 'DESIGN.md');
+    if (fs.existsSync(f) && fs.statSync(f).isFile()) return null;
+  }
+  if (!isKriyaOwnBrand(b)) return null;
+  const packDesign = path.join(BRANDS_DIR, THEME, 'DESIGN.md');
+  return fs.existsSync(packDesign) && fs.statSync(packDesign).isFile() ? packDesign : null;
+}
+
+/** Active DESIGN.md file (owner-only via GET /api/one/design-md for uploads): user/business brand DESIGN.md if present, else Kriya's own DESIGN.md ONLY when Kriya's own brand is active. */
 export function designMdFile(b: Brand = loadBrand()): string | null {
   for (const dir of b.dirs) {
     if (isBuiltinBrandDir(dir)) continue;
