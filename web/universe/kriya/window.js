@@ -11,6 +11,7 @@ import { isSpeaking, stopSpeaking, voice } from '/ui/voice.js';
 import { followScroll } from '/ui/kit/live.js';
 import { trusted } from '/ui/panelauth.js';
 import { failedNodes } from '/ui/voicefailed.js';
+import { replayButton, spokenPart } from '/ui/voicereplay.js';
 import { micTrouble } from '/ui/companion/companionlib.js';
 import { borrowStyles } from './borrow.js';
 import { createComposer } from './composer.js';
@@ -129,7 +130,12 @@ function parts(desk, talk, phone = false) {
   const drawn = new Map(); // id → { key, el }
   function rowEl(r) {
     if (r.who === 'you') return h('div', { class: 'k-you' }, r.text, (r.files ?? []).map((f) => h('a', { class: 'k-file', href: fileLink(f.path), target: '_blank', rel: 'noopener' }, f.name)));
-    if (r.who === 'kriya') return h('div', { class: `k-kri${r.soft ? ' soft' : ''}`, html: md(r.text) });
+    if (r.who === 'kriya') {
+      const el = h('div', { class: `k-kri${r.soft ? ' soft' : ''}`, html: md(r.text) });
+      const m = talk.feed.chat.find((x) => x.id === r.id);
+      if (m && spokenPart(m)) el.prepend(replayButton(m)); // Play again, as in Classic
+      return el;
+    }
     if (r.who === 'steps') {
       const el = h('div', { class: 'k-steps' }, h('details', {}, h('summary'), h('ol')));
       patchActivity(el, r);
@@ -345,10 +351,11 @@ export function mountKriya(el, desk) {
   bub.append(bubLook, h('div', { class: 'k-bub-state' }, bubWord, bubTold, bubDrop), bubLog, bubBelow, h('button', { type: 'button', class: 'k-ib k-shut', 'aria-label': 'Close', onclick: () => ((st.open = false), draw(), miniOrb.focus({ preventScroll: true })) }, icon('x')));
   const mini = h('div', { class: 'k-mini' }, miniOrb, badge, grow, bub);
   const below = h('div', { class: 'k-slot' }, P.box);
+  const upd = talk.updates.pill();
   el.classList.add('kw');
   el.setAttribute('role', 'region');
   el.setAttribute('aria-label', 'Kriya');
-  el.replaceChildren(top, T.el, P.logBox, below, C.el, mini);
+  el.replaceChildren(top, T.el, P.logBox, below, upd.el, C.el, mini);
 
   // ---- where it stands
   const area = () => ({ w: el.parentElement.clientWidth, h: el.parentElement.clientHeight });
@@ -527,10 +534,11 @@ export function mountKriya(el, desk) {
     C.draw();
     P.drawLog(float || st.form === 'mini');
     P.drawBelow(b, float || form === 'mini');
+    upd.draw();
     // One conversation, one set of buttons: in the icon's box while that is what is open.
     const inBub = st.form === 'mini';
-    if (inBub && P.logBox.parentElement !== bubLog) bubLog.append(P.logBox), bubBelow.append(P.box), bubLook.before(tools.chip), bub.append(C.el);
-    else if (!inBub && P.logBox.parentElement !== el) el.insertBefore(P.logBox, below), below.append(P.box), top.children[0].after(tools.chip), below.after(C.el);
+    if (inBub && P.logBox.parentElement !== bubLog) bubLog.append(P.logBox), bubBelow.append(P.box), bubLook.before(tools.chip), bub.append(C.el), mini.append(upd.el);
+    else if (!inBub && P.logBox.parentElement !== el) el.insertBefore(P.logBox, below), below.append(P.box), top.children[0].after(tools.chip), below.after(upd.el, C.el);
     if (!desk.phone) strip(talk.feed, hasStrip(form) ? C.el : null);
     P.drawOrb(miniOrb, v.state, false);
     redraw(badge, v.state, () => P.orbInside(v.state));
@@ -583,11 +591,12 @@ export function mountConversation(el, desk) {
   const tools = createTools(desk, talk);
   const C = createComposer(talk, el, { here: !!desk.phone });
   const strip = stripFor(desk);
+  const upd = talk.updates.pill();
   el.classList.add('kw');
   el.dataset.form = 'phone';
   el.setAttribute('role', 'region');
   el.setAttribute('aria-label', 'Kriya');
-  el.replaceChildren(h('div', { class: 'k-bar' }, tools.chip, h('span', { class: 'k-sp' }), tools.compact, tools.clear, tools.gear), T.el, P.logBox, h('div', { class: 'k-slot' }, P.box), C.el);
+  el.replaceChildren(h('div', { class: 'k-bar' }, tools.chip, h('span', { class: 'k-sp' }), tools.compact, tools.clear, tools.gear), T.el, P.logBox, h('div', { class: 'k-slot' }, P.box), upd.el, C.el);
   function draw() {
     const v = talk.view();
     el.dataset.voice = v.state;
@@ -598,6 +607,7 @@ export function mountConversation(el, desk) {
     if (desk.phone) strip(talk.feed, C.el);
     P.drawLog(false);
     P.drawBelow();
+    upd.draw();
   }
   const offs = [talk.on(draw), ...['front', 'phone', 'theme'].map((t) => desk.on(t, draw))];
   draw();
@@ -624,6 +634,7 @@ export function mountTalk(buttonEl, stripEl, desk) {
   stripEl.setAttribute('role', 'status');
   let shown = null; // the answer on show: { id, until }
   let gone = '';
+  const upd = talk.updates.pill();
   let t = null;
   const offNew = talk.feed.on((what, m) => {
     if (what !== 'new' || m.role !== 'assistant' || m.meta?.progress || /^\s*NO_REQUEST/i.test(m.text)) return;
@@ -650,6 +661,12 @@ export function mountTalk(buttonEl, stripEl, desk) {
     else if (v.state === 'calibrating') what = [['c'], () => [h('b', {}, v.title), h('p', {}, v.sub)]];
     else if (L.note) what = [['n', L.note], () => [h('p', {}, L.note)]];
     else if ((shown || b?.acts.length) && gone !== key) what = [['a', shown?.id, b], () => [h('div', { class: 'k-say' }, h('p', {}, shown?.text ?? (b.title || 'Done.')), acts()), close(key)]];
+    // The updates that wait: a line of their own when nothing else is told, else their number at the end of it. Not beside a
+    // question, and not while something is said.
+    const waits = talk.updates.count && !['t', 'q'].includes(what?.[0][0]);
+    upd.draw(!!what);
+    if (waits && !what) what = [['u'], () => [upd.el]];
+    else if (waits) what = [[...what[0], 'u'], ((make) => () => [...make(), upd.el])(what[1])];
     stripEl.hidden = !what;
     redraw(stripEl, what?.[0] ?? null, () => what?.[1]() ?? []);
     // The words as they come are for the eyes: a screen reader is told once that it records.

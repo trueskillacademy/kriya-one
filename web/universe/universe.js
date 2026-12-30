@@ -310,9 +310,11 @@ async function frame(w) {
       if (m.t === 'pointed') return pointed.get(m.id)?.(m.result), void pointed.delete(m.id);
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'typing') return hands.typed(el);
+      if (m.t === 'focused') return D.touched('focus');
       if (m.t === 'files') return void appFiles(w, port, m);
       if (m.t === 'pressed') {
         wake.poke(); // a swipe too, which is no press for the browser
+        D.touched('press');
         raise(w.app.id);
         // Where the app keeps the press to itself (its toolbar), its page would not get the keyboard.
         setTimeout(() => front === w.app.id && document.activeElement !== el && !w.el.inert && el.focus());
@@ -768,6 +770,8 @@ const recording = () => {
   const L = kWin && !leaving ? talkFor(desk).L : null;
   return !!L && !!(L.take || L.gotIt || (L.way === 'hands' && (L.rec || L.live)));
 };
+desk.typing = () => hands.on();
+desk.commenting = () => notes.any();
 desk.occupied = () => recording() || hands.on() || !!pulling || notes.any();
 /** Comments on what an app shows (pointnotes.js). What would change it meanwhile waits. */
 const after = new Map(); // app → what to do then
@@ -777,6 +781,7 @@ const notes = makePointNotes(desk, {
     const list = after.get(id) ?? [];
     after.delete(id);
     list.forEach((f) => f());
+    if (kWin && !leaving) setTimeout(() => talkFor(desk).paint()); // what waited to be read goes on
   },
 });
 function held(id, f) {

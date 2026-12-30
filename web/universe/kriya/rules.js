@@ -107,7 +107,7 @@ const FIX = { 'no-engine': { label: 'Sign in to an AI', tab: 'signins/accounts' 
 export function row(m, state) {
   const meta = m.meta ?? {};
   if (m.role === 'user') return { id: m.id, who: 'you', text: m.text, files: meta.attachments ?? [], here: !!meta.universe };
-  if (m.role === 'assistant') return /^\s*NO_REQUEST/i.test(m.text) ? null : { id: m.id, who: 'kriya', text: m.text, soft: !!meta.progress };
+  if (m.role === 'assistant') return /^\s*NO_REQUEST/i.test(m.text) ? null : { id: m.id, who: 'kriya', text: m.text, soft: !!meta.progress, ...(meta.say ? { say: meta.say } : {}) };
   if (m.role === 'activity') return meta.steps?.length ? { id: m.id, who: 'steps', meta: { steps: meta.steps } } : null;
   if (meta.kind === 'approval') {
     const a = meta.approval ?? {};

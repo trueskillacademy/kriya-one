@@ -760,14 +760,16 @@ let micFailed = '';
 /** Why hands-free last could not open the microphone (an error's name: NotAllowedError…), '' when it could. */
 export const micError = () => micFailed;
 let hushed = false;
-/** Deaf (as while this page speaks) while `on`: what was heard until then is forgotten, so it is in no pre-roll. */
+/** Deaf (as while this page speaks) while `on`: what was heard until then is forgotten, so it is in no pre-roll. Returns how it was. */
 export function hushListening(on) {
-  if (hushed === !!on) return;
+  const was = hushed;
+  if (was === !!on) return was;
   hushed = !!on;
   if (hushed) dropNext();
   if (!hushed) Object.assign(listen, { ring: [], ringN: 0 });
   listen.vad?.setTtsPlaying(hushed || speaking);
   rec.vad?.setTtsPlaying(hushed || speaking);
+  return was;
 }
 export const handsFreeState = () => ({ on: listen.on, phase: listen.phase, thresholdDb: listen.thresholdDb, noiseFloorDb: listen.noiseFloorDb, progress: listen.phase === 'calibrating' ? (listen.vad?.progress ?? 0) : 1 });
 export const onHandsFree = (f) => (hfListeners.add(f), () => hfListeners.delete(f));

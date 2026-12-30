@@ -9,7 +9,7 @@ export function createFeed(desk) {
   const listeners = new Set();
   const tell = (what, x) => listeners.forEach((f) => f(what, x));
   const feed = {
-    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, busy: false, lost: false, loaded: false,
+    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, updates: [], busy: false, lost: false, loaded: false,
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
     pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
     close() {
@@ -37,6 +37,7 @@ export function createFeed(desk) {
       feed.busy = s.master?.status === 'working';
       feed.loaded = true;
       feed.config = s.config;
+      feed.updates = s.updates ?? [];
       tell('all');
     } catch {
       if (!closed) setTimeout(load, 3000);
@@ -54,6 +55,7 @@ export function createFeed(desk) {
     else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
     else if (e.type === 'host-workers') (feed.hostWorkers = { workers: e.workers ?? [], approvals: e.approvals ?? [] }), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
+    else if (e.type === 'updates') tell('updates', e);
     else if (e.type === 'clicker') tell('clicker', e);
     else if (e.type === 'newapp' || e.type === 'publish') desk.newAppNews?.();
     else if (e.type === 'canvas') {

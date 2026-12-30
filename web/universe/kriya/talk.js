@@ -16,6 +16,7 @@ import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
 import { talkIs, talkNow } from './talknow.js';
 import { DISCARD, isBusy, readsAloud, voiceView } from './rules.js';
+import { osUpdates } from './updates.js';
 
 const KEY = 'kriya-os-talk';
 const shell = window.kriyaUniverse ?? null; // the desktop app around the page; none in a browser
@@ -193,6 +194,7 @@ function createTalk(desk) {
   // phone's, one of them on the screen; what waits in either goes along.
   const boxes = [];
   async function stop() {
+    updates.stop();
     stopSpeaking();
     gaveUp++;
     const r = await ask('stop');
@@ -223,6 +225,9 @@ function createTalk(desk) {
     paint();
   });
   onSpeaking?.((on) => ((L.speaking = on ?? isSpeaking()), paint()));
+  // What Kriya said by herself: it waits in a pill, or is read when nobody talks (updates.js).
+  const updates = osUpdates({ desk, L, feed, working: () => S?.phase === 'working', typing, paint });
+  painters.add(updates.look);
 
   // ---- the two actions every button, key and clicker does
   let wake = false;
@@ -345,7 +350,7 @@ function createTalk(desk) {
   // the listener above: a menu that is open has it first.
   initClicker({
     tab: ORIGIN, talkToAssistant: toggle, talkToItem: toggle, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
-    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), changes: () => {}, dictating: () => false,
+    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: () => note('Click it in Kriya’s window.'), playUpdates: updates.toggle, changes: () => {}, dictating: () => false,
     keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });
 
@@ -441,7 +446,7 @@ function createTalk(desk) {
   })();
 
   return {
-    L, feed, lend, giveBack, micTaken, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
+    L, feed, updates, lend, giveBack, micTaken, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
     get S() {
       return S;
     },
@@ -455,13 +460,14 @@ function createTalk(desk) {
       return S.waiting?.find((r) => mine.has(r.id))?.id ?? null;
     },
     staged: (o) => void boxes.push(o),
-    setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on || stopSpeaking(), paint()),
+    setAloud: (on) => ((L.aloud = on), keep({ aloud: on }), on ? updates.schedule() : stopSpeaking(), paint()),
     view: () => voiceView({ ...L, ear: earView({ ...L, hint: '' }), lost: feed.lost }, S, master()?.status === 'working' && !['working', 'asking'].includes(S?.phase)),
     on: (f) => (painters.add(f), () => painters.delete(f)),
     close() {
       ways.cancel();
       ear.set('closing', true);
       lent?.stop('hidden');
+      updates.close();
       stopSpeaking();
       feed.close();
       off?.();

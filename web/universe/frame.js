@@ -118,7 +118,7 @@ function takeFocus() {
   if (host.readonly && !document.querySelector('[data-first]')) return void Object.assign(document.getElementById('app'), { tabIndex: -1, style: 'outline: none' }).focus({ preventScroll: true });
   (document.querySelector('[data-first]') ?? document.querySelector('button, input, [tabindex="0"], [contenteditable]'))?.focus({ preventScroll: true });
 }
-addEventListener('focus', () => wanted && takeFocus());
+addEventListener('focus', () => (port.postMessage({ t: 'focused' }), wanted && takeFocus()));
 addEventListener('blur', () => (wanted = false));
 // The desk's keys work from inside an app too.
 addEventListener('keydown', (e) => {

@@ -151,6 +151,25 @@
 .k-below[data-kind="done"] { background: none; padding: 0 2px; } .k-below:empty { display: none; }
 .k-next li { display: flex; align-items: center; gap: 6px; } .k-next span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .k-next .k-ib { width: 26px; height: 26px; }
 
+/* ---- Play again: beside the first line of what was said ---- */
+.kw .k-kri > .replay { float: right; display: grid; place-items: center; width: 26px; height: 24px; margin: -2px -4px 0 8px; border-radius: 8px; color: var(--ts-text-muted); } .k-kri > .replay + * { margin-top: 0; }
+.kw .k-kri > .replay svg { width: 15px; height: 15px; } .kw .k-kri > .replay:hover { background: var(--k-well2); color: var(--ts-text); }
+.kw .k-kri > .replay[aria-pressed="true"] { color: var(--ts-primary-text, var(--ts-primary)); background: var(--ts-primary-tint); }
+.kw[data-form="phone"] .k-kri > .replay { width: 44px; height: 44px; margin: -12px -10px -4px 2px; border-radius: 12px; } .kw[data-form="phone"] .k-kri > .replay svg { width: 18px; height: 18px; }
+/* A short one is as high as its button. */
+.k-kri:has(> .replay) { display: flow-root; } .kw[data-form="phone"] .k-kri:has(> .replay) { min-height: 30px; overflow: visible; }
+
+/* ---- what Kriya said by herself, and waits (updates.js) ---- */
+.k-upd { flex: none; align-self: flex-start; display: inline-flex; align-items: center; margin: 0 10px 8px; border: 1px solid var(--ts-border-strong); border-left: 3px solid var(--ts-primary); border-radius: 10px; background: var(--ts-surface); color: var(--ts-text); font-size: 13px; white-space: nowrap; }
+:is(.kw, .kw-strip) .k-upd button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; min-height: 30px; padding: 0 9px; border-radius: 8px; font-weight: 600; } :is(.kw, .kw-strip) .k-upd button:hover { background: var(--k-well2); }
+:is(.kw, .kw-strip) .k-upd .icon-btn { padding: 0; color: var(--ts-text-muted); } :is(.kw, .kw-strip) .k-upd svg { width: 15px; height: 15px; }
+.k-upd[data-reads] .play svg { color: var(--ts-primary-text, var(--ts-primary)); }
+:is(.kw[data-form="phone"], .kw-strip) .k-upd button { min-width: 44px; min-height: 44px; }
+.kw-strip .k-upd { margin: 0; align-self: center; } .kw-strip .k-upd[data-brief] { margin-left: auto; }
+/* Beside the icon, on the side with room. */
+.k-mini .k-upd { position: absolute; right: 72px; top: 13px; margin: 0; box-shadow: var(--k-drop); } .kw.lefty .k-mini .k-upd { right: auto; left: 72px; }
+.kw[data-form="full"] .k-upd { margin-left: max(18px, calc((100% - 760px) / 2)); }
+
 /* ---- the worker strip: Classic's (strip.js) ---- */
 .kw-ws { flex: none; margin-bottom: 8px; }
 

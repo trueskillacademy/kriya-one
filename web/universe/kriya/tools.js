@@ -76,8 +76,12 @@ export function createTools(desk, talk) {
     const ways = h('div', { class: 'k-ways', role: 'radiogroup', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', role: 'radio', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, icon('check'), h('span', {}, h('b', {}, w === 'press' && L.phone ? 'Tap, tap' : label), h('small', {}, wayHint(w, L.phone))))));
     ways.firstChild.after(handsPart()); // “Hands-free” is the first
     const aloud = h('button', { type: 'button', role: 'switch', 'data-aloud': '', onclick: () => talk.setAloud(!L.aloud) }, h('span', {}, h('b', {}, 'Read replies aloud'), h('small', {}, 'The answer to what you said')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    const sw = (attr, label, sub, f) => h('button', { type: 'button', role: 'switch', [attr]: '', onclick: f }, h('span', {}, h('b', {}, label), h('small', {}, sub)), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    const up = talk.updates;
+    const focusAloud = sw('data-updates-aloud', 'Read updates aloud when this window is in focus', '', () => up.setAloud(!up.choices().aloud));
+    const auto = sw('data-updates-auto', 'Auto-play spoken updates', 'As they arrive, in focus or not, while Kriya is open', () => up.setAuto(!up.choices().auto));
     const mute = h('button', { type: 'button', role: 'switch', 'data-mute': '', onclick: (e) => trusted(e) && talk.mute(!L.muted) }, h('span', {}, h('b', {}, 'Microphone off'), h('small', {}, 'I cannot hear you until you turn it on')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
-    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, mute,
+    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, focusAloud, auto, mute,
       failedCount() ? h('button', { type: 'button', onclick: () => (shut(), openFailedRecordings()) }, `Recordings not sent (${failedCount()})`) : null,
       h('button', { type: 'button', class: 'k-more', onclick: () => (shut(), desk.openApp('settings', { tab: 'voice' })) }, 'More voice settings'));
     document.body.append(pop);
@@ -138,6 +142,11 @@ export function createTools(desk, talk) {
     for (const b of pop.querySelectorAll('[data-way]')) b.setAttribute('aria-checked', String(b.dataset.way === L.way));
     drawHands();
     pop.querySelector('[data-aloud]').setAttribute('aria-checked', String(L.aloud));
+    const up = talk.updates.choices();
+    const focusAloud = pop.querySelector('[data-updates-aloud]');
+    focusAloud.setAttribute('aria-checked', String(up.aloud));
+    focusAloud.querySelector('small').textContent = L.aloud ? 'A chime, then each update, then they clear on every device' : '“Read replies aloud” is off, so nothing is read';
+    pop.querySelector('[data-updates-auto]').setAttribute('aria-checked', String(up.auto));
     pop.querySelector('[data-mute]').setAttribute('aria-checked', String(L.muted));
   }
   return { chip, compact, clear, gear, draw, close: () => shut(false) };
