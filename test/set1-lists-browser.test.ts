@@ -25,7 +25,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SOCKET = `upa-test-set1-${PORT}`;
 const PASSWORD = 'set1 browser password';
 const SHOTS = process.env.SET1_SCREENSHOTS ?? '';
-const OLD = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'settings-addresses-0513.json'), 'utf8')) as Record<string, Record<string, string>>;
+const OLD = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'settings-addresses-before.json'), 'utf8')) as Record<string, Record<string, string>>;
 
 let server: ChildProcess | null = null;
 let out = '';

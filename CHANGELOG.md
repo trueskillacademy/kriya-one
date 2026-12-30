@@ -2,6 +2,98 @@
 
 ## Unreleased
 
+## 0.5.12 (2026-12-30)
+
+Add New App also makes real Mac apps, and puts your apps on your own computer or phone. The OS view has all of Classic's voice. Settings
+is shorter, every approval has a plain Deny, and your assistant starts each conversation with less to read, so more room is left for your work.
+
+### Apps
+
+- **Native Mac apps**: when Kriya runs on a Mac, Add New App has a third kind, **Native OS app**: a normal Mac program with its own window
+  and Dock icon. It also works without Kriya. Under **How it is made** you choose:
+  - **Swift (a real Mac app)**: made with Apple's own tools, for macOS 12 or newer. Xcode or Apple's Command Line Tools must be on this Mac;
+    Kriya does not install them. When you ask for a change later, Kriya makes the app again.
+  - **Web pages in a Mac window**: on Macs with Apple silicon only. The first one needs a one-time download of 6 MB.
+- **Your apps on your own computer or phone**: right-click an app's icon → **Put on this computer's desktop**, or on a phone **Put on your
+  home screen**. It gets its own icon and window. Web apps have to be online first; Kriya desktop apps work while Kriya runs.
+- **Open apps are up to date when you come back**: after your phone slept, the connection was lost or the browser put Kriya aside, every
+  open app shows its current content by itself. What you are typing stays, and a choice you made without a connection is kept.
+- **Apps no longer flicker between two views** after two quick clicks. An app settles on what you chose last, in every open window.
+  Kriya's check of an app finds this fault, and an app that loads its data but never shows it no longer passes.
+- **Recently closed**: the list of canvases has the last 20 closed items. One click opens an item again.
+- **VS Code in the OS view** opens the folder and file you ask for, also after you closed its window or while another folder is open. What
+  you typed just before Kriya changes the folder is kept.
+
+### Voice and the OS view
+
+- **Hear it again**: a reply that Kriya spoke has a small speaker button. Press it to hear it again, press it once more to stop.
+- **What Kriya said by itself waits for you**, for example that a worker finished: "2 updates" stands above the message box. Play reads
+  them, Stop leaves the rest, the cross takes them away on all your devices.
+- **All of Classic's voice in the OS view**: a result you asked for by voice is read when it comes, and so are questions and errors. Say
+  "approve" or "request changes", or use the clicker. When the words are not clear, nothing is decided.
+- **Behind the gear**: beeps with volume and test, voice audio compressed or WAV, TV mode, and voice-only mode with one big button. The
+  choices are the same as in Classic.
+- **Clicker in the OS view**: a double press talks about what is on the screen, the volume buttons change the music, and "secure dictation"
+  puts a password only into its field. It does not open while a text box is listening, or if the page was hidden or locked meanwhile.
+- **The screen stays awake while Kriya works on what you typed**, not only on what you said, for up to 10 minutes per request. **Keep
+  screen awake** is now in the OS view's Settings too, under Voice, and says whether the screen is really kept awake, and if not, why.
+
+### Your assistant and its workers
+
+- **A lighter start**: your assistant starts each new conversation with about a quarter fewer tokens (measured on a fresh test Kriya).
+  Settings → **Your assistant** → **What it reads at the start** (Advanced) shows each part. Before the first answer it is an estimate, and says so.
+- **A limit for the memory index**: when it gets long, your assistant is told which lines to shorten or move to an archive it still
+  searches. Kriya never cuts your memory by itself. The limit is a setting.
+- **A plain Deny**: every approval has a **Deny** button. You can add a reason, but you don't have to.
+- **See what a worker is doing**: click a worker above the message box for a small preview; **Open details** opens the full view.
+- **Your own tools work in workers**: a worker can use a tool you added yourself. It can read that tool and write only to the tool's own
+  state and data folders. If a tool can't start, the assistant is told why, and an automation goes on without it.
+- **Workers can do more**: they keep test pictures in their own folder, so you can open them, and read the how-tos and skills they are
+  pointed to. When Kriya improves one of your tools, running sessions use the new version at once.
+- **3D pages work in Kriya's test browser**. A page that uses more than 4 GB of memory is ended, and the worker is told why (not on Windows).
+- **Swift and Xcode** that are already on your Mac are recognized, and workers can use them.
+
+### Settings
+
+- **Shorter Settings**: Skills, Automations, Keys for tools, Saved website logins and Vocabulary each have a page of their own with search.
+  You see what an import of words will add before you add it.
+- **Mail: several Gmail accounts**: the Gmail tool is now called Mail. Add more Gmail accounts in Settings → **Sign-ins** → **Email** (Advanced), and ask by
+  account. Every request to send says which account it goes out from, and an approved mail goes out once. A Gmail you already use goes
+  on working.
+- **Your brand's design**: add a `DESIGN.md` with your colours, fonts and spacing under **Name & logo** (Advanced), and pages and slides match it.
+- **Clean up other computers**: Settings → **System & diagnostics** → **Disk** (Advanced) shows what finished workers left there. You choose what
+  goes. It stays in a trash folder for 7 days. The computer needs the new Kriya Host for it.
+
+### Install and running
+
+- **Quieter when idle**: tools and the code graph start when they are first needed, and the page rests when nothing happens.
+- **Easier installs**: if a company firewall blocks getkriya.in, the Kriya Host installer tries a second address, with the same checks. A
+  failed download is tried once more. Uninstalling on a Mac leaves less behind.
+- A computer with a development build of Kriya Host says so, and Kriya asks before it installs an older one.
+
+### Fixed
+
+- A worker could stop after its conversation was compacted. Its messages are now delivered, and kept if you stop it.
+- A finished worker's report always arrives, once, also when Kriya restarts meanwhile. The watchdog tells you within minutes about a
+  worker that sits idle or whose report has not arrived.
+- Stopping an automation's worker ends that run. Before, the next runs were skipped.
+- A worker stopped while it was asking no longer shows "Needs you".
+- "Thinking" no longer stays on after a reply or a restart, and shows when two requests follow each other quickly.
+- Spoken replies are no longer cut off in the middle of a sentence.
+- Setup goes on by itself if Kriya restarts in the middle.
+- Renaming a vocabulary word no longer leaves the old one behind.
+- The desktop card "Waiting for your yes" also shows a question that an app asks, at once.
+- Live Captions and some helper programs now start when Kriya's folder is reached through a link.
+- The test browser no longer leaves processes behind, and the installer on a Mac no longer prints "tr: Illegal byte sequence".
+
+### Limits
+
+- Native apps are made only when Kriya runs on a Mac. Swift needs Apple's tools there; the web-pages kind needs Apple silicon. On Windows and
+  Linux, Add New App does not offer them.
+- The Windows version was built and tested automatically. Nobody has tried it on a real Windows PC.
+- What is new for phones was tested in a browser at phone size, not on a real phone: the screen that stays awake, the home screen icon.
+- Live review doesn't run on Windows, and only with Claude or a local model.
+
 ## 0.5.11 (2026-12-29)
 
 Kriya opens in the OS view for everyone, in one window; Switch to Classic is remembered. Your own apps can use Kriya's hearing, voice and

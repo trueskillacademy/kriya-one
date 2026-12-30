@@ -795,6 +795,13 @@ async function v059() {
     await p.reload();
     await p.locator('h2', { hasText: 'Connected apps' }).first().scrollIntoViewIfNeeded();
     await save('connected-apps');
+    // 0.5.12: the lists with a page of their own, and the mail accounts.
+    for (const [hash, name] of [['work/skills/all', 'skills-list'], ['work/automations/all', 'automations-list'], ['voice/vocab/all', 'vocabulary'], ['signins/mail', 'mail-accounts']]) {
+      await p.goto(`${BASE}/setup#settings/${hash}`);
+      await p.reload();
+      await p.waitForTimeout(900);
+      await save(name);
+    }
   }
   for (const { p, phone, save } of looks) {
     await p.bringToFront();
@@ -823,7 +830,29 @@ async function v059() {
     await p.getByRole('menuitem', { name: 'Add New App' }).click();
     await p.getByRole('button', { name: /Kriya desktop app/ }).waitFor();
     await save('new-app');
+    // 0.5.12: the form of a web app; then the third kind, as a Mac with Apple's tools shows it (the answer is played: this may run on Linux).
+    await p.getByRole('button', { name: /Publishable web app/ }).click();
+    await p.getByLabel('What should it do?').waitFor();
+    await save('new-app-web');
     await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await p.route('**/api/os/newapp/**', async (r) => {
+      const a = await r.fetch();
+      const j = await a.json().catch(() => null);
+      return j && 'swift' in j ? r.fulfill({ json: { ...j, system: 'Mac', swift: { ready: true, note: null } } }) : r.fulfill({ response: a });
+    });
+    await p.reload();
+    await p.waitForSelector('.d-ico[data-id="files"]');
+    await p.waitForTimeout(1200);
+    if (phone) await p.click('.strip [data-more]');
+    else await p.mouse.click(560, 640, { button: 'right' });
+    await p.getByRole('menuitem', { name: 'Add New App' }).click();
+    await p.getByRole('button', { name: /Native OS app/ }).click();
+    await p.getByLabel('What should it do?').waitFor();
+    await save('new-app-native');
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await p.unrouteAll({ behavior: 'ignoreErrors' });
     // Beside the apps, not over them: with a question waiting, the floating window covers a part of Files.
     if (!phone) await p.click('#kriya [data-form="right"]');
     for (const [file, app] of [['Workshop income.xlsx', 'sheet'], ['Workshop season.pptx', 'presentation'], ['Welcome letter.docx', 'document']]) {

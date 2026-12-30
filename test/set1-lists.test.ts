@@ -11,7 +11,7 @@ import * as L from '../web/one/lists.js';
 // addresses, the search, the filters and the order, without a browser. The browser half is
 // test/set1-lists-browser.test.ts.
 
-const OLD = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'settings-addresses-0513.json'), 'utf8')) as Record<string, Record<string, string>>;
+const OLD = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'settings-addresses-before.json'), 'utf8')) as Record<string, Record<string, string>>;
 const said = (r: any) => (r.home ? 'home' : [`${r.sec.id}/${r.sub.key}`, r.key ?? '', r.adv ? 'banner' : '', r.replace ?? ''].join(' | '));
 
 test('every Settings address from before the list pages opens what it opened then, in both modes', () => {

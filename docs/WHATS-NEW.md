@@ -11,6 +11,46 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.12 (2026-12-30)
+
+> Add New App also makes real Mac apps, and puts your apps on your own computer or phone. The OS view has all of Classic's voice. Settings is shorter, every approval has a plain Deny, and each new conversation starts with less to read.
+
+### Voice
+
+- **Hear it again (in the OS view)**: a reply that Kriya spoke has a small speaker button. Press it to hear it again, press it once more to stop.
+- **What Kriya said by itself waits for you (in the OS view)**: for example that a worker finished. "2 updates" stands above the message box: play them, or take them away on all your devices.
+- **All of Classic's voice in the OS view**: results, questions and errors are read when they come. Say "approve" or "request changes", or use the clicker. Beeps, TV mode and voice-only mode are behind the gear.
+- **The screen stays awake while Kriya works on what you typed**, for up to 10 minutes per request. Settings → Voice → Keep screen awake says whether it works on your device, and if not, why.
+
+### Workers & engines
+
+- **A lighter start**: your assistant starts each new conversation with about a quarter fewer tokens (measured on a fresh test Kriya), so more room is left for your work.
+- **See what a worker is doing**: click a worker above the message box for a small preview. Open details opens the full view.
+- **Your own tools work in workers**: a worker can now use a tool you added yourself.
+- **Reports always arrive**: a finished worker's report comes once, also when Kriya restarts meanwhile, and a worker no longer gets stuck after its conversation was compacted.
+- **A limit for the memory index**: when it gets long, your assistant is told what to shorten or archive. Kriya never cuts your memory by itself.
+
+### Browser & devices
+
+- **Native Mac apps**: when Kriya runs on a Mac, Add New App can make a normal Mac program with its own window and Dock icon. Choose Swift, which needs Xcode or Apple's Command Line Tools, or web pages in a Mac window, on Apple silicon.
+- **Your apps on your own computer or phone**: right-click an app's icon and choose Put on this computer's desktop, or Put on your home screen. Web apps have to be online first; Kriya desktop apps work while Kriya runs.
+- **Several Gmail accounts**: the Gmail tool is now called Mail. Add accounts in Settings → Sign-ins → Email (Advanced). Every request to send says which account it goes out from.
+- **Shorter Settings**: skills, automations, keys, saved logins and vocabulary each have a page of their own with search.
+- **Open apps are up to date when you come back**, after your phone slept or the connection was lost. Apps no longer flicker between two views after quick clicks.
+- **Recently closed**: the list of canvases has the last 20 closed items. One click opens an item again.
+- **Your brand's design**: add a DESIGN.md with your colours, fonts and spacing under Name & logo (Advanced), and pages and slides match it.
+
+### Security
+
+- **A plain Deny**: every approval has a Deny button. You can add a reason, but you don't have to.
+
+### Install
+
+- **Clean up other computers**: Settings → System & diagnostics → Disk (Advanced) shows what finished workers left there. You choose what goes, and it stays in a trash folder for 7 days.
+- **Easier installs**: if a company firewall blocks getkriya.in, the Kriya Host installer tries a second address with the same checks. A failed download is tried once more.
+- **Quieter when idle**: tools start when they are first needed, and the page rests when nothing happens.
+- **Known limits**: native apps can't be made on Windows or Linux. Nobody has tried this version on a real Windows PC, and what is new for phones was tested only in a browser at phone size.
+
 ## 0.5.11 (2026-12-29)
 
 > Kriya now opens in the OS view, in one window. Comment on any app, or change your own apps while you watch. Choose the AI for a new app and speak what it should do. Your own apps can use Kriya's hearing, voice and AI.

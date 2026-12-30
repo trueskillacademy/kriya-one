@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.11](https://img.shields.io/badge/version-0.5.11-informational)](CHANGELOG.md)
+[![Version 0.5.12](https://img.shields.io/badge/version-0.5.12-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.11
+## What's new in 0.5.12
 
-- **Say what a new app should do**: in Add New App, press Speak and talk as long as you like, with pauses, until you press Stop.
-- **An app you installed can use the microphone in the desktop app**: Kriya asks you once for each app. While it listens, a sign at the top names the app and has Stop. Kriya and an app never listen at the same time.
-- **See what Kriya is doing (in the OS view)**: press "Ready" or "Working" in Kriya's window. You see its last steps and its screen.
-- **Choose the AI for a new app**: Add New App shows which AI builds it, and Change offers every AI that is ready. It keeps your choice for later changes.
-- **Companion on more engines**: also Codex 0.166.0, and Antigravity 1.6.4 or a later 1.6, both on Linux only. Meetings run on that Antigravity too.
-- **Changed: meetings on Codex** now need Codex 0.166.0 on Linux. On a Mac or Windows, use Claude Code or a local model for meetings.
-- **Guarded workers on a Mac**: commands that worked are no longer shown as failed, and workers can open pages in a test browser.
+- **Hear it again (in the OS view)**: a reply that Kriya spoke has a small speaker button. Press it to hear it again, press it once more to stop.
+- **What Kriya said by itself waits for you (in the OS view)**: for example that a worker finished. "2 updates" stands above the message box: play them, or take them away on all your devices.
+- **All of Classic's voice in the OS view**: results, questions and errors are read when they come. Say "approve" or "request changes", or use the clicker. Beeps, TV mode and voice-only mode are behind the gear.
+- **The screen stays awake while Kriya works on what you typed**, for up to 10 minutes per request. Settings → Voice → Keep screen awake says whether it works on your device, and if not, why.
+- **A lighter start**: your assistant starts each new conversation with about a quarter fewer tokens (measured on a fresh test Kriya), so more room is left for your work.
+- **See what a worker is doing**: click a worker above the message box for a small preview. Open details opens the full view.
+- **Your own tools work in workers**: a worker can now use a tool you added yourself.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.11 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.11) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.12 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.12) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
@@ -99,6 +99,8 @@ then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-o
 
 - **A desktop of apps.** Kriya opens in the OS view: apps in windows, or a home screen on the phone, with Kriya beside them.
   Prefer the chat with a canvas? **Switch to Classic**; Kriya remembers it.
+- **Your own apps.** Say what an app should do and Kriya makes it: on its desktop, as a web app with its own address, or, on a Mac, as a
+  normal Mac program.
 - **Chat and canvas.** Chat on one side, a canvas on the other: the assistant puts pages, apps, documents and
   previews there, and you point at things on them to say what to change.
 - **Voice.** Talk and listen in the browser (above), or use speech servers you run yourself.
@@ -108,7 +110,7 @@ then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-o
   phone (a linked device or an emulator), and desktop control of a joined computer.
 - **Skills, automations, memory.** Skills for how a recurring job is done; automations on a schedule, a webhook, a
   new file or a page change; a memory that lasts between sessions.
-- **Built-in tools:** web browser, Android device, desktop, file search, file downloader, Gmail, music player.
+- **Built-in tools:** web browser, Android device, desktop, file search, file downloader, Mail (Gmail), music player.
 - **Approvals and a vault**, and an audio summary of anything (MP3 or M4A) to listen to later.
 
 ## How it works

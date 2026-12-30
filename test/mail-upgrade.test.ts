@@ -12,7 +12,7 @@ import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
 import { OWNER, seed } from '../tools/mail/test/fixtures.mjs';
 
-// MAIL1, the upgrade: the Gmail tool is the mail tool now. A home as 0.5.13 left it (UPA_TOOLS=gmail, an open Gmail app
+// MAIL1, the upgrade: the Gmail tool is the mail tool now. A home as 0.5.11 left it (UPA_TOOLS=gmail, an open Gmail app
 // on the canvas, tool-data/gmail, a draft waiting for its approval, workers and automations that name "gmail") goes on
 // working with nothing done by the user. A tool of the user's own called "mail" or "gmail" keeps its name.
 
@@ -117,7 +117,7 @@ describe('the old name, in the server', () => {
   });
 });
 
-describe('a home of 0.5.13, end to end', () => {
+describe('a home of 0.5.11, end to end', () => {
   let g: any;
   let m: any;
   let server: ChildProcess;

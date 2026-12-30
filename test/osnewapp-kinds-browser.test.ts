@@ -6,6 +6,7 @@ import { writePng } from '../server/osnewappicon.ts';
 import { launchChromium, needsChromium } from './fixtures.ts';
 import { tmpDir } from './harness.ts';
 import { fakeNewApp } from './osnewapp-fake.ts';
+import { OFFERED } from '../web/help/offered.js';
 
 // What each kind of app is asked, side by side: "How it is made" only for the native one on a Mac, "AI agents can use
 // this app" only for the web one. The Mac is played. NEWAPP_SHOTS=<folder> keeps pictures.
@@ -40,8 +41,8 @@ for (const system of ['darwin', 'linux'] as const)
           await p.getByLabel('What should it do?').fill(want);
           await p.getByLabel('Name', { exact: true }).fill('My app');
           assert.equal(await p.getByRole('group', { name: 'How it is made' }).count(), kind === 'native' ? 1 : 0, kind);
-          assert.equal(await p.getByLabel(/AI agents can use this app/).count(), kind === 'web' ? 1 : 0, kind);
-          if (kind === 'web') await p.getByLabel(/AI agents can use this app/).check();
+          assert.equal(await p.getByLabel(/AI agents can use this app/).count(), kind === 'web' && OFFERED ? 1 : 0, kind);
+          if (kind === 'web' && OFFERED) await p.getByLabel(/AI agents can use this app/).check();
           assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog, .na')].every((e) => e.scrollWidth <= e.clientWidth + 1)), 'nothing sticks out');
           for (const at of ['top', 'end'] as const) {
             if (at === 'end') await p.getByRole('button', { name: 'Build it' }).scrollIntoViewIfNeeded();

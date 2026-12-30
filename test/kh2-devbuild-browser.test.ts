@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { CHROME, rig, shot, until } from './machinerig.ts';
@@ -8,9 +10,12 @@ import { CHROME, rig, shot, until } from './machinerig.ts';
 // published version is offered, and a downgrade is confirmed first (Cancel has the focus).
 
 const skip = CHROME ? false : 'needs Chromium (CHROMIUM_PATH)';
+// The version of this checkout: the server is that, and the portal has it.
+const V = fs.readFileSync(path.join(import.meta.dirname, '..', 'VERSION'), 'utf8').trim();
+const rx = (text: string, end = '') => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + end);
 const portal = http.createServer((req, res) => {
-  if (req.url === '/host/latest.json') return void res.end('{"version":"0.5.11"}');
-  if (req.url === '/host/0.5.11/SHA256SUMS') return void res.end(`${'b'.repeat(64)}  kriya-host-linux-arm64\n`);
+  if (req.url === '/host/latest.json') return void res.end(`{"version":"${V}"}`);
+  if (req.url === `/host/${V}/SHA256SUMS`) return void res.end(`${'b'.repeat(64)}  kriya-host-linux-arm64\n`);
   res.writeHead(404).end();
 });
 
@@ -21,7 +26,7 @@ describe('KH2 · a development build in Settings → Machines', { skip }, () => 
   before(async () => {
     await new Promise<void>((r) => portal.listen(0, '127.0.0.1', () => r()));
     k = await rig({ env: { KRIYA_PORTAL_URL: `http://127.0.0.1:${(portal.address() as any).port}` } });
-    mc = await k.join('studio-pc', { version: 'v0.5.11-7-gabc1234', answer: (op) => (op === 'jobstate' ? { exists: true, running: true } : { ok: true }) });
+    mc = await k.join('studio-pc', { version: `v${V}-7-gabc1234`, answer: (op) => (op === 'jobstate' ? { exists: true, running: true } : { ok: true }) });
     older = await k.join('garage-pc', { version: '0.5.10-2-gabc1234' });
   });
   after(async () => {
@@ -44,11 +49,11 @@ describe('KH2 · a development build in Settings → Machines', { skip }, () => 
     const row = page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
     assert.match(await row.innerText(), /Kriya Host, development build/);
     assert.equal(await row.locator('[data-update-badge=dev]').innerText(), 'Development build');
-    assert.match(await page.locator('[data-mc-status]').innerText(), /Kriya Host v0\.5\.11-7-gabc1234$/);
-    assert.match(await card.innerText(), /This machine: v0\.5\.11-7-gabc1234 · Latest published: v0\.5\.11/);
+    assert.match(await page.locator('[data-mc-status]').innerText(), rx(`Kriya Host v${V}-7-gabc1234`, '$'));
+    assert.match(await card.innerText(), rx(`This machine: v${V}-7-gabc1234 · Latest published: v${V}`));
     assert.match(await card.locator('[data-update-downgrade]').innerText(), /^This is a downgrade: /);
     const btn = card.locator('button[name=machine-update-host]');
-    assert.equal(await btn.innerText(), 'Downgrade to v0.5.11');
+    assert.equal(await btn.innerText(), `Downgrade to v${V}`);
     await btn.focus();
     await page.keyboard.press('Enter');
     const ask = page.locator('dialog.k-dialog[data-tone=danger][open]');
@@ -60,20 +65,20 @@ describe('KH2 · a development build in Settings → Machines', { skip }, () => 
     await ask.waitFor({ state: 'detached' });
     assert.equal(mc.calls.filter((c) => c.op === 'task').length, 0);
     await btn.click();
-    await ask.getByRole('button', { name: 'Downgrade to v0.5.11' }).click();
+    await ask.getByRole('button', { name: `Downgrade to v${V}` }).click();
     const c = await until('the update there', () => mc.calls.find((x) => x.op === 'task'));
-    assert.match(c.args.script, /--version 0\.5\.11 --sha256 b{64}/);
+    assert.match(c.args.script, rx(`--version ${V} --sha256 ${'b'.repeat(64)}`));
     await until('updating', async () => (await card.getAttribute('data-update-state')) === 'updating');
-    mc.hello('v0.5.11-7-gabc1234');
+    mc.hello(`v${V}-7-gabc1234`);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal((await k.api('/api/one/machines')).body.machines.find((m: any) => m.id === mc.id).update.state, 'updating');
-    mc.hello('0.5.11');
+    mc.hello(V);
     await until('done', async () => (await k.api('/api/one/machines')).body.machines.find((m: any) => m.id === mc.id).update.state === 'up-to-date');
-    mc.hello('v0.5.11-7-gabc1234');
+    mc.hello(`v${V}-7-gabc1234`);
   });
 
   test('the server refuses a downgrade that was not confirmed', async () => {
-    const r = await k.api(`/api/one/machines/${mc.id}/update-host`, { version: '0.5.11' });
+    const r = await k.api(`/api/one/machines/${mc.id}/update-host`, { version: V });
     assert.equal(r.status, 409);
     assert.match(r.body.error, /downgrade/);
   });
@@ -81,7 +86,7 @@ describe('KH2 · a development build in Settings → Machines', { skip }, () => 
   test('a newer published version: no warning, no question', { timeout: 60_000 }, async () => {
     const { page } = await k.open();
     const card = await actions(page, older.id);
-    assert.match(await card.innerText(), /The latest published version, 0\.5\.11, is newer\./);
+    assert.match(await card.innerText(), rx(`The latest published version, ${V}, is newer.`));
     assert.equal(await card.locator('[data-update-downgrade]').count(), 0);
     await card.getByRole('button', { name: /Update Kriya Host/ }).click();
     await until('the update there', () => older.calls.find((x) => x.op === 'task'));
