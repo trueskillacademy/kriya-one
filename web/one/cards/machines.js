@@ -11,7 +11,7 @@ import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { guardButton } from './machineguard.js';
 import { healthChip } from './machinehealth.js';
-import { updateChip, updatesSection } from './machineupdate.js';
+import { hostLine, updateChip, updatesSection } from './machineupdate.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 import { companionSection } from './companionbeta.js';
@@ -92,12 +92,16 @@ export function machinesCard() {
   };
   // HS1 rollout, KH1's Update now and the Actions tab: update Kriya Host there (onehosts.ts updateHost →
   // hosts/hostupdate.ts: the portal's binary for this version, checksum-checked, rolled back if it doesn't come back).
+  // KH2, a development build there: the published version it offered; a downgrade (or maybe one) is confirmed first.
   const updateHost = (mc, tell = sayCard) => async (e) => {
-    await busy(e.currentTarget ?? e.target, async () => {
+    const btn = e.currentTarget ?? e.target;
+    const offer = mc.update?.state === 'dev' ? mc.update.offer : null;
+    if (offer?.warning && !(await confirm({ title: `${offer.change === 'older' ? 'Downgrade' : 'Install'} Kriya Host on ${mc.label}?`, message: `${mc.label} runs a development build (${mc.info?.version}). ${offer.warning}`, ok: `${offer.change === 'older' ? 'Downgrade to' : 'Install'} v${offer.version}`, danger: true }))) return;
+    await busy(btn, async () => {
       try {
-        await api(`/api/one/machines/${mc.id}/update-host`, {});
+        await api(`/api/one/machines/${mc.id}/update-host`, offer ? { version: offer.version, downgrade: !!offer.warning } : {});
         await refresh();
-        tell(`Updating Kriya Host on ${mc.label} to v${mc.update?.latest ?? 'latest'}: it reconnects by itself in a minute or two${mc.guard?.state === 'pending' ? ', and the guard turns on' : ''}. If it doesn’t come back, the previous version is put back.`, 'ok');
+        tell(`${offer ? 'Installing Kriya Host' : 'Updating Kriya Host'} on ${mc.label}${offer ? ', ' : ' to '}v${mc.update?.latest ?? 'latest'}: it reconnects by itself in a minute or two${mc.guard?.state === 'pending' ? ', and the guard turns on' : ''}. If it doesn’t come back, the previous version is put back.`, 'ok');
       } catch (err) {
         tell(err.message, 'err');
       }
@@ -270,7 +274,7 @@ export function machinesCard() {
       h('span', { class: running ? 'mc-meta-workers' : null }, running ? `${running} ${running === 1 ? 'worker' : 'workers'} running` : '0 workers'),
       h('span', {}, seenText(mc)),
       // KH1: the Kriya Host version there (and the latest, when it is behind).
-      mc.info?.version ? h('span', { class: 'mc-meta-host', 'data-host-version': mc.info.version }, mc.update && !['up-to-date', 'unknown'].includes(mc.update.state) ? `Kriya Host v${mc.info.version} → v${mc.update.latest}` : `Kriya Host v${mc.info.version}`) : null,
+      mc.info?.version ? h('span', { class: 'mc-meta-host', 'data-host-version': mc.info.version }, hostLine(mc)) : null,
     ].filter(Boolean).flatMap((x, i) => (i ? [sep(), x] : [x]));
     return h(
       'li',

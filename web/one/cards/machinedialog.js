@@ -11,7 +11,7 @@ import { h, msg, say } from '../ui.js';
 import { GUARD_STATUS, guardBadge, guardPanel } from './machineguard.js';
 import { healthKvItems, healthWarningBanner, limitsSection } from './machinehealth.js';
 import { canHostSignIn, closeMachineSignins, openMachineSignin } from './machinesignin.js';
-import { updateCard, updateChip, versionLine } from './machineupdate.js';
+import { updateCard, updateChip, ver, versionLine } from './machineupdate.js';
 
 const TERMINAL_HW = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
 export const runningOn = (hostWorkers, id) => (hostWorkers ?? []).filter((w) => w.machine === id && !TERMINAL_HW.includes(w.status));
@@ -114,7 +114,7 @@ function draw() {
       'div',
       { class: 'mc-dlg-id' },
       h('div', { class: 'mc-dlg-title-row' }, statusDot(mc.online ? 'ok' : 'neutral', { pulse: mc.online }), h('h2', { id: titleId }, mc.label), osOf(mc) ? h('span', { class: 'mc-os' }, osOf(mc)) : null),
-      h('span', { class: 'small muted', 'data-mc-status': '' }, [mc.online ? 'Online' : 'Offline', seenText(mc), mc.info?.version ? `Kriya Host v${mc.info.version}` : null].filter(Boolean).join(' · ')),
+      h('span', { class: 'small muted', 'data-mc-status': '' }, [mc.online ? 'Online' : 'Offline', seenText(mc), mc.info?.version ? `Kriya Host ${ver(mc)}` : null].filter(Boolean).join(' · ')),
     ),
     h('div', { class: 'mc-dlg-top-right' }, guardBadge(mc), button({ label: `Close ${mc.label} settings`, variant: 'icon', icon: 'x', attrs: { name: 'dlg-close' }, onClick: close })),
   ]);
@@ -220,7 +220,7 @@ function draw() {
   };
   patch(panels.engines, [
     h('div', { class: 'mc-subsec' },
-      h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Engines & signed-in accounts'), mc.info?.version ? h('span', { class: 'small mono muted' }, `Kriya Host v${mc.info.version}`) : null),
+      h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Engines & signed-in accounts'), mc.info?.version ? h('span', { class: 'small mono muted' }, `Kriya Host ${ver(mc)}`) : null),
       h('p', { class: 'small muted' }, `Reported by Kriya Host each time ${mc.label} connects.`),
       h('div', { class: 'mc-pills-wrap', 'data-machine-engines': mc.id }, engines.length ? engines.map(engine) : h('span', { class: 'small muted' }, mc.engines?.length ? 'No coding engine installed there.' : 'Engines: not reported yet (an older Kriya Host, or it is checking).')),
     ),

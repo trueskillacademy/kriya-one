@@ -2800,7 +2800,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (lm && method === 'POST') return ctx.json(res, 200, await oneHosts.limits(lm[1]!, await ctx.readJson(req))), true;
     // HS1 rollout: Update Kriya Host on a machine joined before the guard (one click; onehosts.ts updateHost).
     const um = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/update-host$/);
-    if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!)), true;
+    if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!, await ctx.readJson(req).catch(() => null))), true;
     // KH1: resume the automatic Kriya Host updates a failure paused (onehosts.ts resumeUpdates, hosts/hostupdate.ts).
     if (p === '/api/one/machines/updates/resume' && method === 'POST') return ctx.json(res, 200, await oneHosts.resumeUpdates()), true;
     // Computer control per machine (server/onecomputer.ts, item B4): the switch, and Stop now.

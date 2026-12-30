@@ -554,12 +554,13 @@ export async function hostGitCredential(hw: typeof HostWorkersMod, machine: { id
 
 /**
  * Update now (Settings → Machines; HS1 rollout's one click): KH1's checked update there (hosts/hostupdate.ts: the
- * portal's binary for this version, its SHA-256, the rejoin check and the rollback). Nothing from the request is used.
+ * portal's binary for this version, its SHA-256, the rejoin check and the rollback). KH2, a development build there: the
+ * request says which published version the owner was shown and that a downgrade is confirmed; nothing else is used.
  */
-export async function updateHost(id: string) {
+export async function updateHost(id: string, b?: any) {
   const m = await need();
   try {
-    return await m.hostUpdate.updateNow({ id: USER_ID, login: 'owner' } as any, id);
+    return await m.hostUpdate.updateNow({ id: USER_ID, login: 'owner' } as any, id, { version: b?.version, downgrade: b?.downgrade });
   } catch (e) {
     apiError(e);
   }

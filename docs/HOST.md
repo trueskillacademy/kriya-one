@@ -68,6 +68,12 @@ Kriya Host is older than the server is updated when it is idle (no host worker o
 there), one machine at a time; the first one of a version is the canary, and any failure pauses the rest until the
 owner resumes them. The check runs at start, when a machine joins, rejoins or reconnects, and every 5 minutes.
 
+A development build (`git describe` names such as `0.5.11-7-gabc1234`, a bare commit, `dev`, anything `-dirty`; not a
+published pre-release) is left out of that (KH2, `devBuild` in `hostupdate.ts`). The machine's state is `dev` and `offer`
+names the latest version on the portal, with `change` newer, older, same or unknown. `POST …/update-host` then needs
+`version` (the one offered) and, for older or unknown, `downgrade: true`; else it answers 409. It is finished only when
+the machine reports exactly that version. A failure there does not pause the other machines.
+
 The update is a task job running the install command with:
 
     … | sh -s -- --url <kriya> --portal <portal> --version <v> --sha256 <hex> --check-token <t> --wait 180

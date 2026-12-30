@@ -30,6 +30,8 @@ export { cmpVersion };
 //     now, a Kriya Host without task jobs) shows "update by hand" with the command, which is checked the same way.
 // The owner's switch (Settings → Devices → Machines, "Keep Kriya Host up to date automatically", on by default) only
 // stops the automatic part: Update now works either way. State: host-updates.json beside host-machines.json.
+// KH2: a development build (built from the source, never published) is not part of that. It says so, and the owner is
+// offered the latest published Kriya Host; an older one, or one that can't be compared, only after a confirmation.
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
 /** The update's job there may run this long: install.sh waits up to 30 min for a lost network, and 25 to report. */
@@ -41,12 +43,14 @@ const REJOIN_WAIT_S = 180;
 const PORTAL_TTL_MS = 10 * 60_000;
 const TICK_MS = 5 * 60_000;
 
-export type UpdateState = 'up-to-date' | 'updating' | 'waiting-back' | 'queued' | 'waiting-idle' | 'waiting-online' | 'paused' | 'failed' | 'manual' | 'off' | 'unknown';
+export type UpdateState = 'up-to-date' | 'dev' | 'updating' | 'waiting-back' | 'queued' | 'waiting-idle' | 'waiting-online' | 'paused' | 'failed' | 'manual' | 'off' | 'unknown';
 type Rec = { target: string; from: string | null; state: 'updating' | 'ok' | 'failed'; by: 'auto' | 'owner'; canary: boolean; job: string; tokenHash: string; startedAt: string; deadline: number; endedAt: string | null; reason: string | null;
   /** HOST-UPD1: offline during its update since (it was said once, `awayTold`); others may go on meanwhile (`aside`). */
   awaySince?: number | null; awayTold?: boolean; aside?: boolean;
   /** This server gave up waiting (no word from the machine): what the machine says later still counts. */
-  guessed?: boolean };
+  guessed?: boolean;
+  /** KH2: in place of a development build. Its own thing: the rollout to the other machines neither waits nor pauses. */
+  dev?: boolean };
 type Rollout = { target: string; canary: string | null; canaryOk: boolean; paused: { machine: string; label: string; reason: string; at: string } | null };
 type State = { machines: Record<string, Rec>; rollout: Rollout | null };
 
@@ -102,9 +106,43 @@ function save() {
 const iso = (t: number) => new Date(t).toISOString();
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
+// ---------------------------------------------------------------- KH2: development builds
+
+/**
+ * A Kriya Host built from the source (host/build.sh: `git describe --always --dirty`, or "dev"; the CI's "ci-<sha>"), or
+ * null for a published version (also a pre-release, 0.4.15-dev.2) and for anything else. base: the version it was built
+ * on, if its name says so; ahead: it has changes made after that version.
+ */
+export function devBuild(v: string | null | undefined): { base: string | null; ahead: boolean } | null {
+  if (typeof v !== 'string') return null;
+  if (/^(dev|[0-9a-f]{7,40}(-dirty)?|ci-[0-9a-f]{7,40})$/.test(v)) return { base: null, ahead: false };
+  const m = v.match(/^(v?)(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)??(-\d+-g[0-9a-f]{4,40})?(-dirty)?$/);
+  if (!m || !(m[1] || m[4] || m[5])) return null;
+  return { base: m[2]!, ahead: !m[3] && !!(m[4] || m[5]) };
+}
+
+export type DevOffer = { version: string; change: 'newer' | 'older' | 'same' | 'unknown'; warning: string | null };
+
+/** The published Kriya Host offered in place of a development build: the portal's latest, else this Kriya One's own. */
+function offerFor(v: string | null | undefined): DevOffer | null {
+  const d = devBuild(v);
+  if (!d || !portal) return null;
+  const version = portal.latest && portal.latestSums ? portal.latest : portal.sums ? portal.version : null;
+  if (!version) return null;
+  const c = cmpVersion(version, d.base);
+  const change = c === null ? 'unknown' : c === 1 ? 'newer' : c === -1 || d.ahead ? 'older' : 'same';
+  const warning =
+    change === 'older'
+      ? `This is a downgrade: the build there was made after ${version === d.base ? version : `Kriya Host ${d.base}, which is newer than ${version}`}. What was added since then is lost.`
+      : change === 'unknown'
+        ? `Kriya can’t tell whether ${version} is older than the build there: it may be a downgrade.`
+        : null;
+  return { version, change, warning };
+}
+
 // ---------------------------------------------------------------- the Kriya portal (latest.json, SHA256SUMS)
 
-type Portal = { version: string; at: number; sums: Map<string, string> | null; latest: string | null; error: string | null };
+type Portal = { version: string; at: number; sums: Map<string, string> | null; latest: string | null; latestSums: Map<string, string> | null; error: string | null };
 let portal: Portal | null = null;
 let portalLoading: Promise<Portal> | null = null;
 
@@ -119,23 +157,28 @@ export function refreshPortal(force = false): Promise<Portal> {
       if (!r.ok) throw new Error(`${base}${p}: HTTP ${r.status}`);
       return r.text();
     };
-    const out: Portal = { version: v, at: deps.now(), sums: null, latest: null, error: null };
+    const sumsOf = async (ver: string) => {
+      const sums = new Map<string, string>();
+      for (const line of (await get(`/host/${ver}/SHA256SUMS`)).split('\n')) {
+        const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(kriya-host-[\w.-]+)$/);
+        if (m) sums.set(m[2]!, m[1]!);
+      }
+      if (!sums.size) throw new Error(`${base}/host/${ver}/SHA256SUMS lists no kriya-host binary`);
+      return sums;
+    };
+    const out: Portal = { version: v, at: deps.now(), sums: null, latest: null, latestSums: null, error: null };
     try {
       const j = JSON.parse(await get('/host/latest.json'));
       out.latest = typeof j.version === 'string' && cmpVersion(j.version, j.version) === 0 ? j.version : null;
     } catch {}
     try {
       if (cmpVersion(v, v) !== 0) throw new Error(`this Kriya One's version (${v}) isn't a release`);
-      const sums = new Map<string, string>();
-      for (const line of (await get(`/host/${v}/SHA256SUMS`)).split('\n')) {
-        const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(kriya-host-[\w.-]+)$/);
-        if (m) sums.set(m[2]!, m[1]!);
-      }
-      if (!sums.size) throw new Error(`${base}/host/${v}/SHA256SUMS lists no kriya-host binary`);
-      out.sums = sums;
+      out.sums = await sumsOf(v);
     } catch (e) {
       out.error = `the Kriya portal has no Kriya Host ${v} yet (${(e as Error).message})`;
     }
+    // KH2: offered in place of a development build, also when this Kriya One's own version isn't published.
+    if (out.latest) out.latestSums = out.latest === v ? out.sums : await sumsOf(out.latest).catch(() => null);
     portal = out;
     return out;
   })().finally(() => (portalLoading = null));
@@ -146,7 +189,7 @@ export function _resetPortalCache() {
 }
 
 const binName = (m: Joined) => `kriya-host-${m.info?.os}-${m.info?.arch}${m.info?.os === 'windows' ? '.exe' : ''}`;
-const shaFor = (m: Joined) => portal?.sums?.get(binName(m)) ?? null;
+const shaFor = (m: Joined, version = deps.version()) => (version === portal?.version ? portal?.sums : version === portal?.latest ? portal?.latestSums : null)?.get(binName(m)) ?? null;
 
 // ---------------------------------------------------------------- what a machine can do
 
@@ -165,11 +208,11 @@ function selfUpdate(m: Joined): string | null {
 const windowsByOwner = (m: Joined) => m.info?.os === 'windows' && !!m.info.url && !!m.info.root && !!m.caps?.jobs?.includes('task');
 
 /** The checked command (the portal's binary, its SHA-256), for by hand; null when the portal's sum isn't known yet. */
-function handCommand(m: Joined): string | null {
-  const sha = shaFor(m);
+function handCommand(m: Joined, version = deps.version()): string | null {
+  const sha = shaFor(m, version);
   if (!sha) return null;
   try {
-    return hostlink.updateCommand(m, undefined, { portal: hostlink.portalUrl(), version: deps.version(), sha256: sha }).script;
+    return hostlink.updateCommand(m, undefined, { portal: hostlink.portalUrl(), version, sha256: sha }).script;
   } catch {
     return null;
   }
@@ -190,6 +233,8 @@ export type HostUpdateView = {
   auto: boolean;
   /** Whether Update now can run there now. */
   canUpdateNow: boolean;
+  /** KH2: a development build runs there: the published version offered in its place, and what that means. */
+  offer: DevOffer | null;
 };
 
 /** Settings → Machines, per machine: its Kriya Host version, the latest, and where its update stands. */
@@ -197,11 +242,11 @@ export function view(m: Joined): HostUpdateView {
   const target = deps.version();
   // A machine behind, and the portal not read yet (or long ago): read it in the background (the panel asks again
   // within seconds). Nothing is fetched while every machine is up to date.
-  if (cmpVersion(m.info?.version, target) === -1 && !portalLoading && (!portal || portal.version !== target || deps.now() - portal.at > PORTAL_TTL_MS)) void refreshPortal().catch(() => {});
+  if ((cmpVersion(m.info?.version, target) === -1 || devBuild(m.info?.version)) && !portalLoading && (!portal || portal.version !== target || deps.now() - portal.at > PORTAL_TTL_MS)) void refreshPortal().catch(() => {});
   const v = m.info?.version || null;
   const s = load();
   const rec = s.machines[m.id] ?? null;
-  const base = { version: v, latest: target, portalLatest: portal?.latest ?? null, canary: !!rec?.canary && rec.target === target, startedAt: rec?.startedAt ?? null, endedAt: rec?.endedAt ?? null, command: null as string | null, minimum: MIN_HOST, warning: null as string | null, auto: deps.enabled() };
+  const base = { version: v, latest: target, portalLatest: portal?.latest ?? null, canary: !!rec?.canary && rec.target === target, startedAt: rec?.startedAt ?? null, endedAt: rec?.endedAt ?? null, command: null as string | null, minimum: MIN_HOST, warning: null as string | null, auto: deps.enabled(), offer: null as DevOffer | null };
   if (v && cmpVersion(v, MIN_HOST) === -1) {
     base.warning =
       m.caps?.guard?.backend === 'bwrap'
@@ -221,6 +266,18 @@ export function view(m: Joined): HostUpdateView {
     return out('waiting-back', `Waiting for ${m.label}: it went offline during the update from ${rec.from ?? '?'} to ${rec.target} (started ${rec.startedAt.slice(0, 16).replace('T', ' ')} UTC). Is it asleep, switched off or without a network? Once it is back, this says whether the update finished or the old version was kept.`);
   }
   if (rec?.state === 'updating') return out('updating', `From ${rec.from ?? '?'} to ${rec.target}${rec.canary ? ' (the first machine: the canary)' : ''}; started ${rec.startedAt.slice(11, 16)} UTC.`);
+  if (devBuild(v)) {
+    const offer = offerFor(v);
+    const why = selfUpdate(m);
+    const says = `This is a development build of Kriya Host (${v}). Kriya doesn’t update it by itself.`;
+    const next = !offer
+      ? 'The latest published version can’t be read now: Kriya looks again in a few minutes.'
+      : offer.change === 'newer'
+        ? `The latest published version, ${offer.version}, is newer.`
+        : `The latest published version is ${offer.version}.`;
+    const last = rec?.state === 'failed' && rec.dev && rec.from === v ? ` The last try failed: ${rec.reason}.` : '';
+    return out('dev', `${says} ${next}${last}`, { latest: offer?.version ?? target, offer, command: offer && why ? handCommand(m, offer.version) : null, canUpdateNow: !!offer && deps.online(m.id) && (!why || windowsByOwner(m)) });
+  }
   const cmp = cmpVersion(v, target);
   if (cmp === null) return out('unknown', v ? `Kriya Host reports “${v}”, not a release: it is left alone.` : 'Kriya Host hasn’t reported its version yet.');
   if (cmp >= 0) return out('up-to-date', null);
@@ -260,12 +317,13 @@ const rolloutFor = (s: State, target: string): Rollout => {
   return s.rollout;
 };
 
-/** Run install.sh there as a task job (checked; with the rejoin wait). Throws HostError when it can't. */
-async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'host') {
-  const target = deps.version();
+/** Run install.sh there as a task job (checked; with the rejoin wait). Throws HostError when it can't. `dev`: KH2, the
+ *  published version in place of the development build there. */
+async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'host', dev?: string) {
+  const target = dev ?? deps.version();
   const p = await refreshPortal();
-  if (p.error) throw new HostError(`${p.error}: try again later`, 502);
-  const sha = shaFor(m);
+  if (p.error && !dev) throw new HostError(`${p.error}: try again later`, 502);
+  const sha = shaFor(m, target);
   if (!sha) throw new HostError(`the Kriya portal's SHA256SUMS doesn't list ${binName(m)} for Kriya Host ${target}: ${m.label} can't be updated from the portal`, 409);
   const token = crypto.randomBytes(16).toString('hex');
   const u = hostlink.updateCommand(m, undefined, { portal: hostlink.portalUrl(), version: target, sha256: sha, token, wait: REJOIN_WAIT_S });
@@ -273,11 +331,11 @@ async function start(m: Joined, by: 'auto' | 'owner', actor: User | 'cli' | 'hos
   const job = `hwupd${crypto.randomBytes(5).toString('hex')}`;
   // Written down before the machine is asked: a quick one reports how it ended before its answer to this call is here.
   const s = load();
-  const ro = rolloutFor(s, target);
+  const ro = rolloutFor(s, deps.version());
   const canary = by === 'auto' && !ro.canary;
   const was = s.machines[m.id];
   const t = deps.now();
-  const rec: Rec = { target, from: m.info?.version ?? null, state: 'updating', by, canary, job, tokenHash: hash(token), startedAt: iso(t), deadline: t + UPDATE_TIMEOUT_MS, endedAt: null, reason: null };
+  const rec: Rec = { target, from: m.info?.version ?? null, state: 'updating', by, canary, job, tokenHash: hash(token), startedAt: iso(t), deadline: t + UPDATE_TIMEOUT_MS, endedAt: null, reason: null, ...(dev ? { dev: true } : {}) };
   if (canary) ro.canary = m.id;
   s.machines[m.id] = rec;
   save();
@@ -337,10 +395,10 @@ function failed(id: string, reason: string, guessed = false) {
   rec.state = 'failed';
   rec.reason = plain(reason) || 'failed';
   rec.endedAt = iso(deps.now());
-  const ro = rolloutFor(s, rec.target);
-  ro.paused = { machine: id, label, reason: rec.reason, at: rec.endedAt };
+  if (!rec.dev) rolloutFor(s, rec.target).paused = { machine: id, label, reason: rec.reason, at: rec.endedAt };
   save();
   users.audit('host', 'host.autoupdate.failed', { machine: id, from: rec.from, to: rec.target, by: rec.by, canary: rec.canary, reason: rec.reason });
+  if (rec.dev) return deps.notify(`Kriya Host update failed on ${label} (${rec.from ?? '?'} → ${rec.target}): ${rec.reason}. The owner can try again in Settings → Devices → Machines.`);
   deps.notify(
     `Kriya Host update failed on ${label} (${rec.from ?? '?'} → ${rec.target}): ${rec.reason}. ${rec.canary ? 'It was the first machine of this update (the canary). ' : ''}` +
       `Automatic updates of the other machines are paused; the owner can resume them, or update by hand, in Settings → Devices → Machines.`,
@@ -352,13 +410,20 @@ function succeeded(m: Joined) {
   const rec = s.machines[m.id]!;
   rec.state = 'ok';
   rec.endedAt = iso(deps.now());
-  const ro = rolloutFor(s, rec.target);
-  if (ro.canary === m.id) ro.canaryOk = true;
-  if (ro.paused?.machine === m.id) ro.paused = null;
+  if (!rec.dev) {
+    const ro = rolloutFor(s, rec.target);
+    if (ro.canary === m.id) ro.canaryOk = true;
+    if (ro.paused?.machine === m.id) ro.paused = null;
+  }
   save();
   users.audit('host', 'host.autoupdate.ok', { machine: m.id, from: rec.from, to: rec.target, by: rec.by, canary: rec.canary });
   deps.schedule(() => void tick());
 }
+
+/** Whether the machine runs what its update installs: that version or a later one; after a development build exactly it. */
+const arrived = (rec: Rec, v: string | null | undefined) => (rec.dev ? v === rec.target : (cmpVersion(v, rec.target) ?? -1) >= 0);
+/** Whether it still runs what it had before. */
+const still = (rec: Rec, v: string | null | undefined) => (rec.dev ? !!v && v !== rec.target : cmpVersion(v, rec.target) === -1);
 
 /**
  * The machine is back with its old version while its update is open: its job there says how it ended (it also covers a
@@ -368,14 +433,14 @@ async function settle(id: string) {
   const rec = load().machines[id];
   const m = hostlink.find(id);
   if (!rec || !m || rec.state !== 'updating' || !rec.job || !deps.online(id)) return;
-  if (cmpVersion(m.info?.version, rec.target) !== -1) return;
+  if (!still(rec, m.info?.version)) return;
   let st: { exists?: boolean; running?: boolean; exit?: { code?: number; timedOut?: boolean }; output?: string };
   try {
     st = (await deps.call(id, 'jobstate', { job: rec.job, lines: 40 }, 20_000)) as typeof st;
   } catch {
     return; // gone again, or it can't say: the deadline decides
   }
-  if (load().machines[id] !== rec || rec.state !== 'updating' || cmpVersion(hostlink.find(id)?.info?.version, rec.target) !== -1) return;
+  if (load().machines[id] !== rec || rec.state !== 'updating' || !still(rec, hostlink.find(id)?.info?.version)) return;
   // Only a clear answer decides: the job ended, or there is no such job (it never started there).
   if (!st || st.running === true || (st.running !== false && st.exists !== false)) return;
   const said = [...String(st?.output ?? '').matchAll(/^kriya-host update: (.+)$/gm)].at(-1)?.[1];
@@ -384,9 +449,9 @@ async function settle(id: string) {
   // never started: cut off, with the last line it got to.
   const last = lastLine(String(st?.output ?? ''));
   const code = st?.exit?.code;
-  const still = `Kriya Host ${m.info?.version ?? '?'} still runs there`;
-  if (last && !st?.exit?.timedOut && typeof code === 'number' && code >= 0 && code < 128) return failed(id, `the update stopped on ${m.label}: ${last.slice(0, 200)}; ${still}`);
-  failed(id, `the update was cut off on ${m.label} before it was finished${st?.exit?.timedOut ? ' (it took too long)' : ''}; ${still}${last ? ` (its last line: ${last.slice(0, 120)})` : ''}`);
+  const stays = `Kriya Host ${m.info?.version ?? '?'} still runs there`;
+  if (last && !st?.exit?.timedOut && typeof code === 'number' && code >= 0 && code < 128) return failed(id, `the update stopped on ${m.label}: ${last.slice(0, 200)}; ${stays}`);
+  failed(id, `the update was cut off on ${m.label} before it was finished${st?.exit?.timedOut ? ' (it took too long)' : ''}; ${stays}${last ? ` (its last line: ${last.slice(0, 120)})` : ''}`);
 }
 
 /** hostlink: a machine said hello (joined, rejoined, reconnected) with its version. */
@@ -400,7 +465,7 @@ export function onHello(m: Joined) {
   }
   // Also after this server had given up on it: it came back late, but with the new version.
   const open = rec?.state === 'updating' || (rec?.state === 'failed' && !!rec.guessed);
-  if (open && rec && cmpVersion(m.info?.version, rec.target) !== null && cmpVersion(m.info?.version, rec.target)! >= 0) return succeeded(m);
+  if (open && rec && arrived(rec, m.info?.version)) return succeeded(m);
   if (rec?.state === 'updating') setTimeout(() => void settle(m.id), SETTLE_MS).unref();
   deps.schedule(() => void tick());
 }
@@ -444,7 +509,7 @@ export async function tick() {
     const ro = rolloutFor(s, target);
     if (ro.paused || Object.values(s.machines).some((r) => r.state === 'updating' && !r.aside)) return;
     const next = hostlink.all().find((m) => {
-      if (m.revokedAt || cmpVersion(m.info?.version, target) !== -1) return false;
+      if (m.revokedAt || devBuild(m.info?.version) || cmpVersion(m.info?.version, target) !== -1) return false;
       const rec = s.machines[m.id];
       if (rec?.state === 'failed' && rec.target === target) return false;
       if (rec?.state === 'updating') return false; // still open (aside: the others go on, it isn't started twice)
@@ -469,19 +534,31 @@ export async function tick() {
   }
 }
 
-/** The owner's Update now (also while paused, on a failed machine, or with the switch off). Takes no URL or sum. */
-export async function updateNow(actor: User | 'cli', id: string, _body?: unknown) {
+/**
+ * The owner's Update now (also while paused, on a failed machine, or with the switch off). Takes no URL or sum. KH2, a
+ * development build: `version` is the one the owner was shown, `downgrade: true` that they confirmed the warning.
+ */
+export async function updateNow(actor: User | 'cli', id: string, body?: { version?: unknown; downgrade?: unknown } | null) {
   const m = hostlink.find(id);
   if (!m || m.revokedAt) throw new HostError(`no machine ${id}`, 404);
   if (!deps.online(id)) throw new HostError(`${m.label} is offline: it is updated when it reconnects`, 503);
   if (load().machines[id]?.state === 'updating') throw new HostError(`${m.label} is being updated already`, 409);
+  let dev: string | undefined;
+  if (devBuild(m.info?.version)) {
+    await refreshPortal();
+    const offer = offerFor(m.info?.version);
+    if (!offer) throw new HostError('the latest published Kriya Host can’t be read from the Kriya portal now: try again later', 502);
+    if (offer.warning && body?.downgrade !== true) throw new HostError(`${m.label} runs a development build of Kriya Host. ${offer.warning} Confirm the downgrade to go on.`, 409);
+    if (body?.version !== offer.version) throw new HostError(`the latest published Kriya Host is ${offer.version} now: look at it again, then confirm`, 409);
+    dev = offer.version;
+  }
   const why = selfUpdate(m);
   if (why && !windowsByOwner(m)) {
     await refreshPortal();
-    const cmd = handCommand(m);
+    const cmd = handCommand(m, dev);
     throw new HostError(`${why}: ${cmd ?? '(the Kriya portal can’t be reached for the checksum yet: try again later)'}`, 409);
   }
-  return start(m, 'owner', actor);
+  return start(m, 'owner', actor, dev);
 }
 
 /** Resume a paused rollout (the owner). */

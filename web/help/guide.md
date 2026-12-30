@@ -805,6 +805,9 @@ older one. It is safe to leave on:
   runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't, the previous version is put back
   and the machine shows **Update failed** and the reason. The assistant is told about failures only.
 - A machine that is offline is updated when it reconnects (**Updates when online**).
+- A machine with a **Development build** (a Kriya Host built from the source, not a published one) is never updated by
+  itself. Its **Manage → Actions** offers the latest published version. If that one is older, or Kriya can't tell, it
+  says so and asks you before it installs it.
 - A machine that goes offline during its update (asleep, no network, switched off) shows **Waiting for** and its name.
   Once it is back, the row says whether the update finished or the previous version was kept. The other machines wait
   for it; **Update the others now** lets them go on.
