@@ -925,7 +925,7 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   delegateGuard.turnStart();
   const nudgeAt = opts.quiet ? 0 : nudgeAfter();
   const begun = Date.now();
-  const r0 = await masterSession.runTurn(masterSpec(), prompt, {
+  const turn = masterSession.runTurn(masterSpec(), prompt, {
     timeoutMs: 60 * 60_000,
     onEvent: (e) => {
       // A spoken reply's SAY line goes out as soon as the transcript has it (voice.ts earlySay).
@@ -943,6 +943,8 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
       }
     },
   });
+  void publishView(true);
+  const r0 = await turn.finally(() => void publishView(true));
   const r = notSignedInExit(r0, masterHarness);
   if (r.ok) {
     noteStart(begun, prompt ?? '');
@@ -1171,11 +1173,12 @@ export function harnessView() {
   };
 }
 
-async function publishView() {
+/** `turn`: a turn starts or ends: told even when it looks the same as last time (the pause was too short to be seen, TURNMISS1). */
+async function publishView(turn = false) {
   try {
     const v = await masterView();
     const key = JSON.stringify(v);
-    if (key !== lastView) {
+    if (turn || key !== lastView) {
       lastView = key;
       bus.publish({ type: 'master', status: v });
     }
@@ -1379,7 +1382,7 @@ export function startMaster() {
   setInterval(() => pendingSwitch && kickMaster(), RETRY_MS).unref();
   // NAT-UPG5: a session busy at start (a turn, a question to the user) is looked at again until it is idle.
   setInterval(() => buildLook && kickMaster(), RETRY_MS).unref();
-  setInterval(publishView, 1500).unref();
+  setInterval(() => publishView(), 1500).unref();
   // A machine joined or removed (Kriya Host's own module, no event here) or anything else without a setupChanged():
   // the setup is looked at every 10 s too; the instructions are written only when it changed (cheap file reads).
   setInterval(() => setupChanged('look'), SETUP_LOOK_MS).unref();
