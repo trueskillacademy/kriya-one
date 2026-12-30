@@ -47,7 +47,7 @@ describe('(a) a list approval: one card, a tick box per word', { skip }, () => {
     assert.equal(await card.locator('.ticklist li input[type=checkbox]').count(), 39);
     assert.equal(await card.locator('button.primary').textContent(), 'Approve all 39');
     assert.match((await card.locator('.warn').textContent())!, /“Proof” touches “approve”/);
-    assert.equal(await card.locator('button:has-text("Reject")').count(), 1);
+    assert.equal(await card.locator('button:has-text("Deny")').count(), 1);
     await shot(p, 'R11-approval-list-light.png', '.card.approval');
     await p.emulateMedia({ colorScheme: 'dark' });
     await p.waitForTimeout(200);

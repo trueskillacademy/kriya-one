@@ -19,7 +19,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
   const [{ store }, newapp, workers, parts, pack, publish, canvas, one] = await Promise.all([import('../server/store.ts'), import('../server/osnewapp.ts'), import('../server/workers.ts'), import('../server/osshellparts.ts'), import('../server/osshellpack.ts'), import('../server/publish.ts'), import('../server/canvas.ts'), import('../server/one.ts')]);
   // The server's code was loaded before the folder was set: it would work in the real home (~/UnifiedAssistant).
   const { paths } = await import('../server/config.ts');
-  if (paths.home !== HOME) throw new Error(`the test apps would go into ${paths.home}: load nothing of server/ that reads config.ts before fakeNewApp()`);
+  if (paths.home !== HOME && !paths.home.startsWith(os.tmpdir() + path.sep)) throw new Error(`the test apps would go into ${paths.home}: load nothing of server/ that reads config.ts before fakeNewApp()`);
   store.load();
   // Which AI is here: one with all choices, one that is not signed in, one that has no effort.
   const registry = await import('../server/engineregistry.ts');

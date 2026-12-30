@@ -14,7 +14,7 @@ const { servePage } = await import(path.join(TOOL, 'test', 'demo-audit.mjs'));
 
 describe('GUARD-RELAX1 a · with a real test browser', { skip: findChromium(false, process.env) ? false : 'no Chromium here' }, () => {
   // Not the runner's own temp folder: its path is too long for the socket a full Chromium makes in its profile (108 characters).
-  const ROOT = fs.realpathSync(fs.mkdtempSync('/tmp/gr1ab-'));
+  const ROOT = fs.realpathSync(fs.mkdtempSync('/tmp/gr1ab-')); // parallel-safe: mkdtemp gives it a name of its own
   const JOB = path.join(ROOT, 'job');
   const OUT = path.join(ROOT, 'outside');
   for (const d of [JOB, OUT]) fs.mkdirSync(d);
