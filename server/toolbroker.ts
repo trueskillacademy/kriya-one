@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { apiUrl, config, paths } from './config.ts';
 import { scrubbedEnv } from './safeenv.ts';
 import { refuseUpgrade } from './ws.ts';
@@ -198,6 +199,7 @@ function attachLazyProxy(
   let childReady: Promise<ChildProcess> | null = null;
   let childInited = false;
   let seq = 0;
+  const sockDec = new StringDecoder('utf8');
   let sockBuf = '';
   const retiring = new WeakSet<ChildProcess>();
   const inFlight = new Map<string, { id: unknown; method: string; proc: ChildProcess }>();
@@ -421,7 +423,7 @@ function attachLazyProxy(
   };
 
   const onChunk = (chunk: Buffer | string) => {
-    sockBuf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    sockBuf += typeof chunk === 'string' ? chunk : sockDec.write(chunk);
     let i: number;
     while ((i = sockBuf.indexOf('\n')) >= 0) {
       const line = sockBuf.slice(0, i).trim();
@@ -443,9 +445,9 @@ function attachLazyProxy(
     socket.end();
   });
   socket.on('close', end);
-  socket.on('data', onChunk);
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: ${TOOL_MCP_PROTOCOL}\r\nconnection: Upgrade\r\n\r\n`);
   if (head?.length) onChunk(head);
+  socket.on('data', onChunk);
 }
 
 /**

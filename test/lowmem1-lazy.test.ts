@@ -3,7 +3,9 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { freePort, tmpDir } from './harness.ts';
@@ -257,6 +259,158 @@ process.stdin.on('end', () => process.exit(0));
     fs.writeFileSync(path.join(phDir, 'd1234.json'), JSON.stringify({ shownAt: Date.now() }));
     assert.equal(tb.mustStartEager('android-device', { UPA_HOME: HOME }), true);
     fs.rmSync(path.join(HOME, 'tool-data', 'android-device'), { recursive: true, force: true });
+  });
+
+  test('UTF-8 characters split across TCP chunks, head boundary, and >200 KB payloads match eager mode (KRIYA_TOOL_LAZY=0)', async () => {
+    const rawUpgrade = (headBytes: Buffer) =>
+      new Promise<{ sock: net.Socket; readMsg: (id: unknown, ms?: number) => Promise<any>; close: () => void }>((resolve, reject) => {
+        const sock = net.connect(port, '127.0.0.1');
+        sock.setNoDelay(true);
+        let rawBuf = Buffer.alloc(0);
+        let upgraded = false;
+        const dec = new StringDecoder('utf8');
+        let textBuf = '';
+        const got: any[] = [];
+        const waiters: (() => void)[] = [];
+        const onText = (chunk: Buffer) => {
+          textBuf += dec.write(chunk);
+          let i: number;
+          while ((i = textBuf.indexOf('\n')) >= 0) {
+            const line = textBuf.slice(0, i).trim();
+            textBuf = textBuf.slice(i + 1);
+            if (!line) continue;
+            try {
+              got.push(JSON.parse(line));
+              waiters.splice(0).forEach((w) => w());
+            } catch {}
+          }
+        };
+        const readMsg = (id: unknown, ms = 15_000) =>
+          new Promise<any>((res, rej) => {
+            const t = setTimeout(() => rej(new Error(`timeout waiting for id=${JSON.stringify(id)}`)), ms);
+            const look = () => {
+              const idx = got.findIndex((m) => m.id === id);
+              if (idx >= 0) return (clearTimeout(t), res(got.splice(idx, 1)[0]));
+              waiters.push(look);
+            };
+            look();
+          });
+        sock.on('error', reject);
+        sock.on('data', (d) => {
+          if (!upgraded) {
+            rawBuf = Buffer.concat([rawBuf, d]);
+            const end = rawBuf.indexOf('\r\n\r\n');
+            if (end < 0) return;
+            const header = rawBuf.subarray(0, end).toString('latin1');
+            if (!header.startsWith('HTTP/1.1 101')) return reject(new Error(`expected 101, got ${header}`));
+            upgraded = true;
+            const rest = rawBuf.subarray(end + 4);
+            if (rest.length) onText(rest);
+            resolve({ sock, readMsg, close: () => sock.destroy() });
+            return;
+          }
+          onText(d);
+        });
+        const reqHead = Buffer.from(
+          `GET /api/tool-mcp/fake-lazy HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: kriya-mcp-stdio\r\nAuthorization: Bearer ${TOKEN}\r\n\r\n`,
+          'latin1',
+        );
+        sock.write(headBytes.length ? Buffer.concat([reqHead, headBytes]) : reqHead);
+      });
+
+    const sample = 'Price ₹500 · नमस्ते · 🎉🚀';
+    const bigUnit = 'Mail ₹500 नमस्ते 🎉 ';
+    const bigPayload = bigUnit.repeat(Math.ceil(220_000 / Buffer.byteLength(bigUnit, 'utf8')));
+    assert.ok(Buffer.byteLength(bigPayload, 'utf8') > 200_000);
+
+    const runMode = async (lazyOff: boolean) => {
+      const prev = process.env.KRIYA_TOOL_LAZY;
+      if (lazyOff) process.env.KRIYA_TOOL_LAZY = '0';
+      else delete process.env.KRIYA_TOOL_LAZY;
+      try {
+        // 1) Split inside ₹, Devanagari 'न', and emoji '🎉' across regular socket chunks.
+        const conn1 = await rawUpgrade(Buffer.alloc(0));
+        let res1: string;
+        let resBig: string;
+        try {
+          conn1.sock.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...INIT }) + '\n');
+          await conn1.readMsg(1);
+          conn1.sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+          const callBuf = Buffer.from(
+            JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: sample } } }) + '\n',
+            'utf8',
+          );
+          const rupeeAt = callBuf.indexOf(Buffer.from('₹', 'utf8'));
+          const devAt = callBuf.indexOf(Buffer.from('न', 'utf8'));
+          const emojiAt = callBuf.indexOf(Buffer.from('🎉', 'utf8'));
+          assert.ok(rupeeAt > 0 && devAt > rupeeAt && emojiAt > devAt);
+          const cuts = [rupeeAt + 1, devAt + 1, emojiAt + 2];
+          let pos = 0;
+          for (const cut of cuts) {
+            conn1.sock.write(callBuf.subarray(pos, cut));
+            pos = cut;
+            await sleep(20);
+          }
+          conn1.sock.write(callBuf.subarray(pos));
+          const r2 = await conn1.readMsg(2);
+          res1 = String(r2.result?.content?.[0]?.text ?? '').replace(/:pid=\d+$/, '');
+
+          // 2) >200 KB payload containing ₹, Devanagari, and emoji split into odd-sized chunks.
+          const bigBuf = Buffer.from(
+            JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: bigPayload } } }) + '\n',
+            'utf8',
+          );
+          for (let off = 0; off < bigBuf.length; off += 4093) {
+            conn1.sock.write(bigBuf.subarray(off, off + 4093));
+            await sleep(2);
+          }
+          const r3 = await conn1.readMsg(3, 20_000);
+          resBig = String(r3.result?.content?.[0]?.text ?? '').replace(/:pid=\d+$/, '');
+        } finally {
+          conn1.close();
+        }
+
+        // 3) Split right across the HTTP Upgrade `head` boundary inside ₹, then inside Devanagari & emoji.
+        const initLines =
+          JSON.stringify({ jsonrpc: '2.0', id: 1, ...INIT }) +
+          '\n' +
+          JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) +
+          '\n';
+        const headCallBuf = Buffer.from(
+          initLines + JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: sample } } }) + '\n',
+          'utf8',
+        );
+        const hRupee = headCallBuf.indexOf(Buffer.from('₹', 'utf8'));
+        const hDev = headCallBuf.indexOf(Buffer.from('न', 'utf8'));
+        const hEmoji = headCallBuf.indexOf(Buffer.from('🎉', 'utf8'));
+        const conn2 = await rawUpgrade(headCallBuf.subarray(0, hRupee + 1));
+        let resHead: string;
+        try {
+          await conn2.readMsg(1);
+          conn2.sock.write(headCallBuf.subarray(hRupee + 1, hDev + 1));
+          await sleep(20);
+          conn2.sock.write(headCallBuf.subarray(hDev + 1, hEmoji + 2));
+          await sleep(20);
+          conn2.sock.write(headCallBuf.subarray(hEmoji + 2));
+          const r4 = await conn2.readMsg(4);
+          resHead = String(r4.result?.content?.[0]?.text ?? '').replace(/:pid=\d+$/, '');
+        } finally {
+          conn2.close();
+        }
+        return { res1, resBig, resHead };
+      } finally {
+        if (prev === undefined) delete process.env.KRIYA_TOOL_LAZY;
+        else process.env.KRIYA_TOOL_LAZY = prev;
+      }
+    };
+
+    const eager = await runMode(true);
+    const lazy = await runMode(false);
+    assert.equal(eager.res1, `echo:${sample}`);
+    assert.equal(eager.resHead, `echo:${sample}`);
+    assert.equal(eager.resBig, `echo:${bigPayload}`);
+    assert.deepEqual(lazy, eager, 'lazy mode must preserve split UTF-8 chunks, head boundary, and >200 KB payloads identically to KRIYA_TOOL_LAZY=0');
   });
 });
 
