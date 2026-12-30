@@ -368,4 +368,96 @@ describe('IDLE1 · idle animations and timers in Classic and OS view', () => {
       xSrv.close();
     }
   });
+
+  test('Classic: #clock resumes ticking after leaving Review mode (3s) and TV mode (3s)', { skip, timeout: 60_000 }, async () => {
+    const ctx = await k.ctx.browser()!.newContext({ viewport: { width: 1400, height: 800 }, colorScheme: 'light', storageState: await k.ctx.storageState() });
+    const p = await ctx.newPage();
+    try {
+      await p.goto(`${k.base}/?classic=1`);
+      await p.waitForSelector('#input', { timeout: 20_000 });
+      // Show #clock by turning off compact-bar.
+      await p.evaluate(async () => {
+        const mod = '/ui/app/master-status.js';
+        const { setCompactBar } = await import(mod);
+        setCompactBar(false);
+      });
+      const t0 = await p.evaluate(() => ({ vis: document.getElementById('clock')!.offsetParent !== null, text: document.getElementById('clock')!.textContent }));
+      assert.equal(t0.vis, true, '#clock is visible at 1400px with compact-bar off');
+
+      // 1) Review mode hides .top (display:none) without resize/visibilitychange: enter for 3s, leave, clock must resume.
+      await p.evaluate(() => document.body.classList.add('review'));
+      assert.equal(await p.evaluate(() => document.getElementById('clock')!.offsetParent === null), true, '#clock hidden in Review mode');
+      await p.waitForTimeout(3000);
+      await p.evaluate(() => document.body.classList.remove('review'));
+      await p.waitForTimeout(200);
+      const afterReview1 = await p.evaluate(() => document.getElementById('clock')!.textContent);
+      await p.waitForTimeout(2200);
+      const afterReview2 = await p.evaluate(() => document.getElementById('clock')!.textContent);
+      assert.notEqual(afterReview2, afterReview1, '#clock must resume ticking after leaving Review mode');
+
+      // 2) TV mode: enter for 3s, leave, clock must go on ticking.
+      await p.evaluate(async () => {
+        const mod = '/ui/app/layout.js';
+        const { setTv } = await import(mod);
+        setTv(true);
+      });
+      await p.waitForTimeout(3000);
+      await p.evaluate(async () => {
+        const mod = '/ui/app/layout.js';
+        const { setTv } = await import(mod);
+        setTv(false);
+      });
+      await p.waitForTimeout(200);
+      const afterTv1 = await p.evaluate(() => document.getElementById('clock')!.textContent);
+      await p.waitForTimeout(2200);
+      const afterTv2 = await p.evaluate(() => document.getElementById('clock')!.textContent);
+      assert.notEqual(afterTv2, afterTv1, '#clock must keep ticking after leaving TV mode');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('OS view: #s-time updates immediately on focus and pageshow after simulated sleep', { skip, timeout: 60_000 }, async () => {
+    const ctx = await k.ctx.browser()!.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light', storageState: await k.ctx.storageState() });
+    const p = await ctx.newPage();
+    try {
+      await p.addInitScript(() => {
+        const RealDate = Date;
+        (window as any).__sleepMs = 0;
+        const FakeDate = function (this: unknown, ...args: any[]) {
+          if (new.target) {
+            return args.length ? new (RealDate as any)(...args) : new RealDate(RealDate.now() + (window as any).__sleepMs);
+          }
+          return new RealDate(RealDate.now() + (window as any).__sleepMs).toString();
+        } as any;
+        FakeDate.prototype = RealDate.prototype;
+        FakeDate.now = () => RealDate.now() + (window as any).__sleepMs;
+        FakeDate.parse = RealDate.parse;
+        FakeDate.UTC = RealDate.UTC;
+        (window as any).Date = FakeDate;
+      });
+      await p.goto(`${k.base}/universe`);
+      await p.waitForSelector('#s-time', { timeout: 20_000 });
+      await p.waitForFunction(() => /\d{2}:\d{2}/.test(document.getElementById('s-time')?.textContent ?? ''), null, { timeout: 10_000 });
+
+      const before = await p.locator('#s-time').textContent();
+      // Simulate 2 hours of sleep (timers stood still): focus must sync #s-time at once.
+      await p.evaluate(() => {
+        (window as any).__sleepMs += 2 * 3600_000;
+        window.dispatchEvent(new Event('focus'));
+      });
+      const afterFocus = await p.locator('#s-time').textContent();
+      assert.notEqual(afterFocus, before, '#s-time must update immediately on focus after sleep');
+
+      // Simulate another 2 hours of sleep: pageshow must sync #s-time at once.
+      await p.evaluate(() => {
+        (window as any).__sleepMs += 2 * 3600_000;
+        window.dispatchEvent(new PageTransitionEvent('pageshow'));
+      });
+      const afterPageshow = await p.locator('#s-time').textContent();
+      assert.notEqual(afterPageshow, afterFocus, '#s-time must update immediately on pageshow after sleep');
+    } finally {
+      await ctx.close();
+    }
+  });
 });

@@ -137,7 +137,7 @@ const tick = () => {
   if (!$clock || document.hidden || $clock.offsetParent === null) return syncClock();
   $clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 };
-/** Run the 1s header clock only while #clock is actually visible on screen (hidden in compact-bar and narrow screens). */
+/** Run the 1s header clock only while #clock is actually visible on screen (hidden in compact-bar, Review/fullscreen modes, narrow screens). */
 export function syncClock() {
   const show = !!$clock && !document.hidden && $clock.offsetParent !== null;
   if (show) {
@@ -148,6 +148,11 @@ export function syncClock() {
     clockT = null;
   }
 }
+if ($clock && typeof IntersectionObserver === 'function') {
+  new IntersectionObserver(() => syncClock()).observe($clock);
+}
 document.addEventListener('visibilitychange', syncClock);
 window.addEventListener('resize', syncClock);
+window.addEventListener('focus', syncClock);
+window.addEventListener('pageshow', syncClock);
 syncClock();

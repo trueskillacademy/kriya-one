@@ -1091,7 +1091,7 @@ const tick = () => {
   const s = `${dayText()}  ${clockText()}`;
   if (s !== lastTimeText) ((lastTimeText = s), text($('s-time'), s));
 };
-// #s-time shows HH:MM (no seconds): align to the next minute boundary and pause while hidden.
+// #s-time shows HH:MM (no seconds): align to the next minute boundary, pause while hidden, and sync immediately after sleep.
 function armClock() {
   clearTimeout(clockT);
   clockT = null;
@@ -1100,6 +1100,8 @@ function armClock() {
   clockT = setTimeout(armClock, 60_000 - (Date.now() % 60_000) + 50);
 }
 document.addEventListener('visibilitychange', armClock);
+window.addEventListener('focus', armClock);
+window.addEventListener('pageshow', armClock);
 armClock();
 new ResizeObserver(() => ((resizedAt = performance.now()), tellRoom())).observe($('wins')); // the page's size, or Kriya's window at a side
 addEventListener('ts-themechange', () => {
