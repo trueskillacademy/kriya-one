@@ -59,23 +59,90 @@ if (-not $App -and -not $Version -and $PSCommandPath) {
   if (((Test-Path -LiteralPath (Join-Path $here 'kriya-native.ps1')) -or (Test-Path -LiteralPath (Join-Path $here 'kriya-native'))) -and (Test-Path -LiteralPath (Join-Path $checkout 'server\main.ts'))) { $App = $checkout }
 }
 if (-not $App -and -not $Check -and -not $Uninstall) {
+  $Pinned = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app')
+  $MirrorHost = 'kriya-ai.web.app'; $script:UsedMirror = $false
   $manifestUrl = if ($env:KRIYA_UPDATE_MANIFEST_URL) { $env:KRIYA_UPDATE_MANIFEST_URL } elseif ($Version) { "$RepoUrl/releases/download/v$Version/latest.json" } else { "$RepoUrl/releases/latest/download/latest.json" }
-  Say "Kriya One: reading the release ($manifestUrl)"
-  $m = Invoke-RestMethod -UseBasicParsing -Uri $manifestUrl
-  $mVer = if ($m -and $m.PSObject.Properties['version']) { "$($m.version)" } else { '' }
-  $asset = if ($m -and $m.PSObject.Properties['assets'] -and $m.assets -and $m.assets.PSObject.Properties['win32-x64']) { $m.assets.'win32-x64' } else { $null }
-  $assetUrl = if ($asset -and $asset.PSObject.Properties['url']) { "$($asset.url)" } else { '' }
-  $assetSha = if ($asset -and $asset.PSObject.Properties['sha256']) { "$($asset.sha256)" } else { '' }
-  if (-not $mVer -or -not $assetUrl -or $assetSha -notmatch '^[0-9a-f]{64}$') { Die 'the release has no download for win32-x64' }
-  # HTTPS only; plain http only to this computer (a test channel: scripts/release-channel.mjs, NAT-TEST2), as install.sh.
-  if ($assetUrl -notmatch '^https://' -and $assetUrl -notmatch '^http://(127\.0\.0\.1|localhost)(:\d+)?/') { Die "refused a download that isn't https: $assetUrl" }
+  function HostOf([string]$u) { try { ([Uri]$u).Host.ToLowerInvariant() } catch { '' } }
+  function UrlOk([string]$u) {
+    $h = HostOf $u; if (-not $h) { return $false }
+    if ($u -like 'https://*') { return ($Pinned + (HostOf $manifestUrl)) -contains $h }
+    if ($u -like 'http://*') { return @('127.0.0.1', 'localhost') -contains $h }
+    return $false
+  }
+  function MirrorUrl([string]$u) { if ($u -match '^https://getkriya\.in(/.*)?$') { return "https://$MirrorHost$($Matches[1])" }; return '' }
+  function Test-HtmlBlock([string]$file, [string]$ct) {
+    if ($ct -match '(?i)^text/html') { return $true }
+    if (-not (Test-Path -LiteralPath $file)) { return $false }
+    try {
+      $fs = [IO.File]::OpenRead($file)
+      try { $b = New-Object byte[] 512; $n = $fs.Read($b, 0, 512) } finally { $fs.Dispose() }
+      return ([Text.Encoding]::UTF8.GetString($b, 0, $n) -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))')
+    } catch { return $false }
+  }
+  function Fetch-Once([string]$u, [string]$out) {
+    $cur = $u; $connectMs = 20000; $stallMs = 30000
+    for ($n = 0; $n -le 5; $n++) {
+      if (-not (UrlOk $cur)) { throw "refused ${cur}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere" }
+      $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create($cur))
+      $req.Method = 'GET'; $req.AllowAutoRedirect = $false; $req.Timeout = $connectMs; $req.ReadWriteTimeout = $stallMs
+      $req.UseDefaultCredentials = $false; $req.Credentials = $null
+      $proxy = [System.Net.WebRequest]::GetSystemWebProxy()
+      if ($proxy) { try { $proxy.Credentials = [System.Net.CredentialCache]::DefaultCredentials } catch {}; $req.Proxy = $proxy }
+      $resp = $null
+      try {
+        try { $resp = [System.Net.HttpWebResponse]$req.GetResponse() }
+        catch [System.Net.WebException] {
+          if ($_.Exception.Response -is [System.Net.HttpWebResponse]) { $resp = [System.Net.HttpWebResponse]$_.Exception.Response } else { throw "couldn't reach $cur" }
+        }
+        $code = [int]$resp.StatusCode; $ct = if ($resp.ContentType) { [string]$resp.ContentType } else { '' }
+        if (@(301, 302, 303, 307, 308) -contains $code) {
+          $loc = [string]$resp.Headers['Location']; if (-not $loc) { throw "redirect without Location from $cur" }
+          $cur = (New-Object Uri ([Uri]$cur), $loc).AbsoluteUri; continue
+        }
+        if ($code -ne 200) { throw "HTTP $code from $cur" }
+        $inStream = $resp.GetResponseStream(); $outStream = [IO.File]::Create($out)
+        try {
+          $buf = New-Object byte[] 65536
+          while ($true) {
+            $task = $inStream.ReadAsync($buf, 0, $buf.Length)
+            if (-not $task.Wait($stallMs)) { try { $req.Abort() } catch {}; throw "stalled while downloading $cur" }
+            $read = $task.Result; if ($read -le 0) { break }
+            $outStream.Write($buf, 0, $read)
+          }
+        } finally { $outStream.Dispose(); if ($inStream) { $inStream.Dispose() } }
+      } catch { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; throw }
+      finally { if ($resp) { $resp.Dispose() } }
+      if (Test-HtmlBlock $out $ct) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; throw "refused ${cur}: got an HTML page instead of a Kriya file (blocked by a firewall?)" }
+      return
+    }
+    throw "too many redirects from $u"
+  }
+  function Fetch-Checked([string]$u, [string]$out) {
+    $m = MirrorUrl $u; $target = if ($script:UsedMirror -and $m) { $m } else { $u }
+    $lastErr = ''
+    foreach ($tryUrl in $(if ($m -and -not $script:UsedMirror) { @($target, $m) } else { @($target) })) {
+      if ($tryUrl -eq $m -and $target -ne $m) { $script:UsedMirror = $true; Say "getkriya.in could not be reached; trying $MirrorHost instead." }
+      try { Fetch-Once $tryUrl $out; return } catch { $lastErr = $_.Exception.Message }
+    }
+    Die $lastErr
+  }
   $appBase = Join-Path $Local 'app'
   $tmp = Join-Path $appBase ".download-$PID"
   $null = New-Item -ItemType Directory -Force -Path $tmp
   try {
+    Say "Kriya One: reading the release ($manifestUrl)"
+    $mFile = Join-Path $tmp 'latest.json'
+    Fetch-Checked $manifestUrl $mFile
+    $m = Get-Content -LiteralPath $mFile -Raw | ConvertFrom-Json
+    $mVer = if ($m -and $m.PSObject.Properties['version']) { "$($m.version)" } else { '' }
+    $asset = if ($m -and $m.PSObject.Properties['assets'] -and $m.assets -and $m.assets.PSObject.Properties['win32-x64']) { $m.assets.'win32-x64' } else { $null }
+    $assetUrl = if ($asset -and $asset.PSObject.Properties['url']) { "$($asset.url)" } else { '' }
+    $assetSha = if ($asset -and $asset.PSObject.Properties['sha256']) { "$($asset.sha256)" } else { '' }
+    if (-not $mVer -or -not $assetUrl -or $assetSha -notmatch '^[0-9a-f]{64}$') { Die 'the release has no download for win32-x64' }
+    if (-not (UrlOk $assetUrl)) { Die "refused a download that isn't from a pinned https host: $assetUrl" }
     $file = Join-Path $tmp 'app.tar.gz'
     Say "Kriya One ${mVer}: downloading"
-    Invoke-WebRequest -UseBasicParsing -Uri $assetUrl -OutFile $file
+    Fetch-Checked $assetUrl $file
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $assetSha) { Die "the download's SHA-256 doesn't match the release: nothing was installed" }
     $list = & tar.exe -tzf $file
     if ($LASTEXITCODE -ne 0) { Die 'tar.exe could not read the download (Windows 10 1803 or newer has it)' }

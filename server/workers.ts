@@ -12,6 +12,7 @@ import { recentUntrusted, untrustedSpec, untrustedTools, wrapForInbox } from './
 import { engineProcessGuarded } from './engineguard.ts';
 import { enqueue } from './inbox.ts';
 import { WORKER_PROTOCOL, WORKER_RULES, workerInstructions } from './instructions.ts';
+import { brandDesignWorkerLine } from './brand.ts';
 import * as learnings from './learnings.ts';
 import * as limits from './limits.ts';
 import { localLlm } from './local.ts';
@@ -89,11 +90,13 @@ export function workerRules(tools: string[] = [], toolset?: Resolved | null): st
   const notes = isSlim ? [] : tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
   // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
   const devtools = !isSlim && devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
+  // DS1: point design/UI workers to DESIGN.md in one short line, read as visual data only.
+  const designLine = !isSlim && (web || tools.includes(DEVTOOLS_SLUG)) ? brandDesignWorkerLine() : null;
   // NAT-SHELL1: one short paragraph when the worker runs with a non-full toolset (code-graph line only when the repo is indexed).
   const tsLine = shellRulesLine(toolset, { codeGraph: tools.includes('code-graph') });
   // NAT-TOOLS1: one-line summary of PATH programming tools (Node/npm/npx, Python/uv, git, etc.).
   const progLine = toolsView().promptLine;
-  const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(progLine ? [progLine] : []), ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  const lines = [WORKER_RULES, ...(tsLine ? [tsLine] : []), PORTS_LINE, ...(progLine ? [progLine] : []), ...(web ? [web] : []), ...(designLine ? [designLine] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 

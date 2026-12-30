@@ -301,7 +301,10 @@ const oneCtx: one.Ctx = {
   json,
   readJson,
   readBody,
-  authed: (req) => canvasOrigin.cookieAllowed(req) && authed(req),
+  authed: (req) => {
+    const v = canvasOrigin.cookieAllowed(req) ? viewer(req) : null;
+    return !!v && v.role !== 'shared';
+  },
   cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${panelAuth.cookieSecure(req)}`,
   page: (req, res) => {
     const page = panelAuth.panelPage(req, renderOne());

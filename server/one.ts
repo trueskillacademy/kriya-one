@@ -21,6 +21,7 @@ import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
+import { DESIGN_MD_MAX_BYTES, DESIGN_TOKENS_FILE, extractDesignTokens, hasDesignTokens, parseDesignMd, validateDesignMd } from './designmd.ts';
 import { config, defaultClaudeModel, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import { isNative } from './runtime.ts';
 import * as onelogs from './onelogs.ts';
@@ -498,6 +499,7 @@ export function init() {
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
+  syncDesignTokens();
   applyName();
   hooks.init({ read: readOwn, write: writeOwn });
   oneSkills.init({ read: readOwn, write: writeOwn });
@@ -768,7 +770,83 @@ function writeBrand(org: string | null, logo: string | null) {
   const tmp = path.join(brandDir(), `.brand.json.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(pack, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, path.join(brandDir(), 'brand.json'));
-  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
+  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== 'DESIGN.md' && f !== 'design-tokens.json' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
+}
+
+function designMdPath() {
+  return path.join(brandDir(), 'DESIGN.md');
+}
+
+function designTokensPath() {
+  return path.join(paths.home, DESIGN_TOKENS_FILE);
+}
+
+function legacyDesignTokensPath() {
+  return path.join(brandDir(), DESIGN_TOKENS_FILE);
+}
+
+/** Ensure <agentHome>/design-tokens.json matches .one/brand/DESIGN.md at start (or is removed if missing/unusable). */
+function syncDesignTokens() {
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
+  try {
+    const raw = fs.readFileSync(designMdPath(), 'utf8');
+    if (!fs.existsSync(path.join(brandDir(), 'brand.json'))) writeBrand(null, null);
+    const tokens = extractDesignTokens(raw);
+    if (!hasDesignTokens(tokens)) {
+      fs.rmSync(designTokensPath(), { force: true });
+      return;
+    }
+    const rawMtime = fs.statSync(designMdPath()).mtimeMs;
+    const tokPath = designTokensPath();
+    if (!fs.existsSync(tokPath) || fs.statSync(tokPath).mtimeMs < rawMtime) {
+      fs.mkdirSync(paths.home, { recursive: true, mode: 0o700 });
+      const tmpTok = path.join(paths.home, `.${DESIGN_TOKENS_FILE}.${process.pid}.tmp`);
+      fs.writeFileSync(tmpTok, JSON.stringify(tokens, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmpTok, tokPath);
+    }
+  } catch {
+    fs.rmSync(designTokensPath(), { force: true });
+  }
+}
+
+function readDesignMdInfo(): { present: true; bytes: number; name: string | null; usable: boolean } | null {
+  try {
+    const raw = fs.readFileSync(designMdPath(), 'utf8');
+    const parsed = parseDesignMd(raw);
+    const usable = hasDesignTokens(extractDesignTokens(raw));
+    return { present: true, bytes: Buffer.byteLength(raw, 'utf8'), name: parsed.name, usable };
+  } catch {
+    return null;
+  }
+}
+
+function setDesignMd(body: Buffer) {
+  let clean: ReturnType<typeof validateDesignMd>;
+  try {
+    clean = validateDesignMd(body);
+  } catch (e) {
+    throw new OneError((e as Error).message);
+  }
+  fs.mkdirSync(brandDir(), { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(path.join(brandDir(), 'brand.json'))) writeBrand(null, null);
+  const tmpRaw = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
+  fs.writeFileSync(tmpRaw, clean.text, { mode: 0o600 });
+  fs.renameSync(tmpRaw, designMdPath());
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
+  if (hasDesignTokens(clean.tokens)) {
+    fs.mkdirSync(paths.home, { recursive: true, mode: 0o700 });
+    const tmpTok = path.join(paths.home, `.${DESIGN_TOKENS_FILE}.${process.pid}.tmp`);
+    fs.writeFileSync(tmpTok, clean.tokensJson, { mode: 0o600 });
+    fs.renameSync(tmpTok, designTokensPath());
+  } else {
+    fs.rmSync(designTokensPath(), { force: true });
+  }
+}
+
+function removeDesignMd() {
+  fs.rmSync(designMdPath(), { force: true });
+  fs.rmSync(designTokensPath(), { force: true });
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
 }
 
 function setBrand(b: { name?: unknown; org?: unknown }) {
@@ -1804,6 +1882,7 @@ async function view() {
     name: s.name,
     org: brand.org,
     logo: brand.logo.mark,
+    designMd: readDesignMdInfo(),
     signedIn: claudeLogin.signedIn(),
     detectedProviders,
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: engineList, localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
@@ -2393,6 +2472,21 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/design-md' && method === 'GET') {
+      const f = designMdPath();
+      if (!fs.existsSync(f) || !fs.statSync(f).isFile()) return ctx.json(res, 404, { error: 'no brand design file uploaded' }), true;
+      const body = fs.readFileSync(f);
+      res.writeHead(200, {
+        'content-type': 'text/markdown; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-disposition': 'attachment; filename="DESIGN.md"',
+        'content-length': String(body.length),
+      });
+      res.end(body);
+      return true;
+    }
+    if (p === '/api/one/design-md' && method === 'PUT') return setDesignMd(await ctx.readBody(req, DESIGN_MD_MAX_BYTES + 1)), ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/design-md' && method === 'DELETE') return removeDesignMd(), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/claude' && method === 'GET') return ctx.json(res, 200, await claudeLogin.poll()), true;
     if (p === '/api/one/open-external' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('opening the system browser is only available in Kriya Native mode', 409);

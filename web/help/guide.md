@@ -548,7 +548,7 @@ there are and a button. On the page, type to search (`/` puts the cursor there, 
 
 ### Your assistant
 
-- **Name & logo**: the assistant's name, your business name and a logo.
+- **Name & logo**: the assistant's name, your business name, a logo, and (in Advanced) an optional brand design file (`DESIGN.md`) with your brand's colours, fonts and spacing so pages and slides match your look.
 - **How it should work**: how the assistant should work, written as you would tell a new team member: the tone, what
   it may do on its own, and what it should always ask you first.
 - **Its AI brain** (Express): which of your signed-in AI accounts the assistant thinks with. **Use this** switches;
@@ -739,7 +739,10 @@ restart**, **Shared folders**, **Backup**).
   kept, so a failed start goes back by itself. This works on Linux too, for a Kriya One installed with the one-line
   installer: Kriya restarts, this page connects again by itself and says how it ended. You stay signed in. Where
   **Update now** can't work, this page says why and shows the command to run instead. Running the one-line installer
-  again also updates (see [getkriya.in](https://getkriya.in)).
+  again also updates (see [getkriya.in](https://getkriya.in)). By default the installers, desktop app and updater
+  download releases from `github.com`; if you point them at a custom `getkriya.in` release channel (`KRIYA_CHANNEL` or
+  `KRIYA_UPDATE_MANIFEST_URL`) and a company firewall blocks `getkriya.in`, they automatically try `kriya-ai.web.app`
+  once, with the same HTTPS and SHA-256 checks.
 - **Roll back to** *the previous version*: before every update Kriya takes a light backup of what matters (memory,
   skills, settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or
   caches). It stops at 1 GB: what matters comes first, and drafts and other big folders are left out if there is no room.
@@ -821,9 +824,11 @@ older one. It is safe to leave on:
 - A machine is updated only while it runs no host workers or task jobs (**Waiting for idle**), and one machine at a
   time. The first one is a test: if it fails, the others wait (**Update paused**), and the card says why, with
   **Resume updates**.
-- The new Kriya Host comes from the Kriya portal (getkriya.in) and is checked against its published checksum before it
-  runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't, the previous version is put back
-  and the machine shows **Update failed** and the reason. The assistant is told about failures only.
+- The new Kriya Host comes from the Kriya portal (`getkriya.in`, automatically falling back once to `kriya-ai.web.app`
+  if a firewall blocks `getkriya.in` when run via the `kriya-host` / `kriya-clicker` launchers) and is checked against
+  its published checksum before it runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't,
+  the previous version is put back and the machine shows **Update failed** and the reason. The assistant is told about
+  failures only.
 - A machine that is offline is updated when it reconnects (**Updates when online**).
 - A machine with a **Development build** (a Kriya Host built from the source, not a published one) is never updated by
   itself. Its **Manage → Actions** offers the latest published version. If that one is older, or Kriya can't tell, it

@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { splitPathList } from './config.ts';
 import { isNative } from './runtime.ts';
 
@@ -11,7 +13,213 @@ import { isNative } from './runtime.ts';
 
 const DOWNLOAD_BASE = (process.env.KRIYA_ONE_DOWNLOAD || 'https://getkriya.in').replace(/\/+$/, '');
 export const DEFAULT_NATIVE_MANIFEST_URL = 'https://github.com/trueskillacademy/kriya-one/releases/latest/download/latest.json';
+export const PRIMARY_RELEASE_HOST = 'getkriya.in';
+export const MIRROR_RELEASE_HOST = 'kriya-ai.web.app';
+export const PINNED_RELEASE_HOSTS = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app']);
 const CACHE_MS = 10 * 60_000;
+
+export function mirrorReleaseUrl(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== PRIMARY_RELEASE_HOST) return null;
+  u.hostname = MIRROR_RELEASE_HOST;
+  return u.toString();
+}
+
+export function isAllowedReleaseUrl(url: string, extraAllowedUrl?: string, allowFile = false): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === 'file:') return allowFile;
+  const host = u.hostname.toLowerCase();
+  if (u.protocol === 'https:') {
+    let extraHost = '';
+    if (extraAllowedUrl) {
+      try {
+        extraHost = new URL(extraAllowedUrl).hostname.toLowerCase();
+      } catch {}
+    }
+    return PINNED_RELEASE_HOSTS.includes(host) || (!!extraHost && host === extraHost);
+  }
+  return u.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost' || host === '[::1]');
+}
+
+export function isHtmlBlockPage(res: Response, head: Buffer | Uint8Array | string): boolean {
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  if (ct.startsWith('text/html')) return true;
+  const text = Buffer.isBuffer(head)
+    ? head.subarray(0, 512).toString('utf8')
+    : head instanceof Uint8Array
+      ? Buffer.from(head.subarray(0, 512)).toString('utf8')
+      : String(head || '').slice(0, 512);
+  return /^\s*(?:<!doctype\s+html|<html(?:\s|>|$))/i.test(text);
+}
+
+async function resolveReleaseResponseOnce(
+  url: string,
+  opts: { fetchImpl: typeof fetch; timeoutMs: number; headers?: Record<string, string>; extraAllowedUrl?: string },
+): Promise<{ res: Response; finalUrl: string }> {
+  let cur = url;
+  for (let i = 0; i <= 5; i++) {
+    if (!isAllowedReleaseUrl(cur, opts.extraAllowedUrl, i === 0)) {
+      throw new Error(`refused ${cur}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere`);
+    }
+    const res = await opts.fetchImpl(cur, {
+      redirect: 'manual',
+      headers: opts.headers,
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      await res.body?.cancel().catch(() => {});
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error(`redirect without Location from ${cur}`);
+      cur = new URL(loc, cur).toString();
+      continue;
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`release HTTP ${res.status} from ${cur}`);
+    }
+    if (isHtmlBlockPage(res, '')) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`refused ${cur}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`);
+    }
+    return { res, finalUrl: cur };
+  }
+  throw new Error(`too many redirects from ${url}`);
+}
+
+async function fetchReleaseOnce(
+  url: string,
+  opts: { fetchImpl: typeof fetch; timeoutMs: number; headers?: Record<string, string>; extraAllowedUrl?: string },
+): Promise<{ res: Response; body: Buffer }> {
+  const { res, finalUrl } = await resolveReleaseResponseOnce(url, opts);
+  const body = Buffer.from(await res.arrayBuffer());
+  if (isHtmlBlockPage(res, body)) {
+    throw new Error(`refused ${finalUrl}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`);
+  }
+  return { res, body };
+}
+
+/** Fetch a small release file (e.g. latest.json) with pinned-host redirect checks, HTML block-page detection, and one-time getkriya.in -> kriya-ai.web.app fallback. */
+export async function fetchWithMirror(
+  url: string,
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; headers?: Record<string, string>; extraAllowedUrl?: string; log?: (msg: string) => void } = {},
+): Promise<{ res: Response; body: Buffer; usedMirror: boolean }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const log = opts.log ?? ((s: string) => console.log(s));
+  const mirror = mirrorReleaseUrl(url);
+  try {
+    const r = await fetchReleaseOnce(url, { fetchImpl, timeoutMs, headers: opts.headers, extraAllowedUrl: opts.extraAllowedUrl });
+    return { ...r, usedMirror: false };
+  } catch (err) {
+    if (mirror) {
+      log(`${PRIMARY_RELEASE_HOST} could not be reached; trying ${MIRROR_RELEASE_HOST} instead.`);
+      const r = await fetchReleaseOnce(mirror, { fetchImpl, timeoutMs, headers: opts.headers, extraAllowedUrl: opts.extraAllowedUrl });
+      return { ...r, usedMirror: true };
+    }
+    throw err;
+  }
+}
+
+async function downloadReleaseToFileOnce(
+  url: string,
+  destPath: string,
+  opts: { fetchImpl: typeof fetch; timeoutMs: number; headers?: Record<string, string>; extraAllowedUrl?: string; maxBytes?: number },
+): Promise<{ res: Response; bytes: number }> {
+  const { res, finalUrl } = await resolveReleaseResponseOnce(url, opts);
+  if (!res.body) throw new Error(`empty response body while downloading ${finalUrl}`);
+
+  let head = Buffer.alloc(0);
+  let headChecked = false;
+  let bytes = 0;
+  const maxBytes = opts.maxBytes;
+
+  const inspectHead = new Transform({
+    transform(chunk, _enc, cb) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buf.length;
+      if (maxBytes !== undefined && bytes > maxBytes) {
+        cb(new Error(`release file exceeds maximum size (${bytes} > ${maxBytes})`));
+        return;
+      }
+      if (!headChecked) {
+        const need = 512 - head.length;
+        if (need > 0) head = Buffer.concat([head, buf.subarray(0, need)]);
+        if (head.length >= 512) {
+          headChecked = true;
+          if (isHtmlBlockPage(res, head)) {
+            cb(new Error(`refused ${finalUrl}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`));
+            return;
+          }
+        }
+      }
+      cb(null, buf);
+    },
+    flush(cb) {
+      if (!headChecked) {
+        headChecked = true;
+        if (isHtmlBlockPage(res, head)) {
+          cb(new Error(`refused ${finalUrl}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`));
+          return;
+        }
+      }
+      cb();
+    },
+  });
+
+  try {
+    await pipeline(Readable.fromWeb(res.body as any), inspectHead, fs.createWriteStream(destPath, { mode: 0o600 }));
+    if (bytes === 0) throw new Error(`empty response body while downloading ${finalUrl}`);
+    return { res, bytes };
+  } catch (err) {
+    fs.rmSync(destPath, { force: true });
+    throw err;
+  }
+}
+
+/** Stream a large release file directly to disk without buffering it in memory, inspecting only content-type and the first 512 bytes for HTML block pages. */
+export async function downloadToFileWithMirror(
+  url: string,
+  destPath: string,
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; headers?: Record<string, string>; extraAllowedUrl?: string; maxBytes?: number; log?: (msg: string) => void } = {},
+): Promise<{ res: Response; bytes: number; usedMirror: boolean }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
+  const log = opts.log ?? ((s: string) => console.log(s));
+  const mirror = mirrorReleaseUrl(url);
+  try {
+    const r = await downloadReleaseToFileOnce(url, destPath, {
+      fetchImpl,
+      timeoutMs,
+      headers: opts.headers,
+      extraAllowedUrl: opts.extraAllowedUrl,
+      maxBytes: opts.maxBytes,
+    });
+    return { ...r, usedMirror: false };
+  } catch (err) {
+    if (mirror) {
+      log(`${PRIMARY_RELEASE_HOST} could not be reached; trying ${MIRROR_RELEASE_HOST} instead.`);
+      const r = await downloadReleaseToFileOnce(mirror, destPath, {
+        fetchImpl,
+        timeoutMs,
+        headers: opts.headers,
+        extraAllowedUrl: opts.extraAllowedUrl,
+        maxBytes: opts.maxBytes,
+      });
+      return { ...r, usedMirror: true };
+    }
+    throw err;
+  }
+}
 
 export type NativeManifestAsset = {
   url: string;
@@ -176,12 +384,13 @@ export async function fetchNativeManifest(opts: {
     const filePath = new URL(manifestUrl);
     raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } else {
-    const res = await doFetch(manifestUrl, {
+    const { body } = await fetchWithMirror(manifestUrl, {
+      fetchImpl: doFetch,
+      timeoutMs: 20_000,
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(20_000),
+      extraAllowedUrl: manifestUrl,
     });
-    if (!res.ok) throw new Error(`release manifest HTTP ${res.status} from ${manifestUrl}`);
-    raw = await res.json();
+    raw = JSON.parse(body.toString('utf8'));
   }
 
   if (!raw || typeof raw !== 'object') throw new Error('invalid release manifest: expected JSON object');

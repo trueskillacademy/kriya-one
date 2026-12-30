@@ -33,6 +33,17 @@ const isFile = (p) => {
   }
 };
 
+/** MACF3: mark dataDir as created by Kriya when Kriya creates it for the first time (never if it already existed). */
+export function ensureKriyaDir(dataDir) {
+  if (!dataDir) return;
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(path.join(dataDir, '.kriya-created'), '');
+    }
+  } catch {}
+}
+
 /** Instance settings: name, data folder (~/Kriya), instance folder, env file, and persistent shell-config.json path. */
 export function instanceInfo(env = process.env, home = os.homedir()) {
   const name = INSTANCE_NAME_RE.test(env.KRIYA_ONE_NAME || '') ? env.KRIYA_ONE_NAME : 'assistant';
@@ -302,6 +313,7 @@ export function saveShellConfig(file, cfg) {
   const servers = sanitizeServers(cfg?.servers);
   const activeServerId = typeof cfg?.activeServerId === 'string' && servers.some((s) => s.id === cfg.activeServerId) ? cfg.activeServerId : mode === 'remote' ? servers[0]?.id : undefined;
   const clean = { mode, ...(activeServerId ? { activeServerId } : {}), servers };
+  ensureKriyaDir(path.dirname(file));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(clean, null, 2)}\n`, 'utf8');
   fs.renameSync(`${file}.tmp`, file);
