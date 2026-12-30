@@ -87,6 +87,7 @@ async function load(holder) {
 
   const [canvas, , , publish, mode, render, news, review] = await Promise.all(['canvas', 'deletes', 'lifecycle', 'publish', 'review-mode', 'render', 'canvasnews'].map((m) => import(`../../app/${m}.js`)).concat(import('../../review.js')));
   Object.assign(page, { canvas, review, publish, render, news, tabs: root.querySelector('#item-tabs') });
+  desk.showPublish = publish.showPublish; // newapp/desktop.js
   review.initReview({ api, toast: (t) => say(t), onSent: () => {}, focusPanel: () => page.tabs.querySelector('.active')?.focus({ preventScroll: true }) });
   mode.startReviewMode();
   page.tabs.addEventListener('keydown', tabKeys);

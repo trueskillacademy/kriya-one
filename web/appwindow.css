@@ -1,0 +1,11 @@
+/* The window of its own of an app made with Add New App (web/appwindow.js): the app, and nothing around it. */
+:root { color-scheme: light dark; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: light-dark(#F7F7F8, #141416); color: light-dark(#0B1433, #F2F4FA); font: 15px/1.45 var(--ts-font-sans, system-ui, sans-serif); }
+iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+main { margin: auto; padding: 2rem; text-align: center; }
+main a { color: inherit; }
+.put { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border-bottom: 1px solid light-dark(#D9DDE8, #33384A); }
+.put p { flex: 1 1 200px; margin: 0; }
+.put button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: #1C3EBA; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.put button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

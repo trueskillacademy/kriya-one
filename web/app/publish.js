@@ -52,6 +52,9 @@ function togglePanel(itemId) {
   renderCanvas();
 }
 
+/** The panel of this item, open (the OS view: web/universe/newapp/desktop.js). */
+export const showPublish = (itemId) => openPanelFor.has(itemId) || togglePanel(itemId);
+
 /** Per-app Publish / Live button on .item-bar (ONLY for publishable apps). */
 function itemPublishAction(item) {
   const app = publishableAppFor(item);

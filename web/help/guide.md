@@ -1047,6 +1047,18 @@ on the right. Your work and your conversation are the same in both.
 - **Its icon:** pick a shape and a colour, or press **Let Kriya make one**. Until it is drawn you see a grey one with a star. If
   the drawing can't be used, the app gets a ready-made icon and Kriya says so. To change it later, right-click the icon (hold
   it on a phone) → **Change icon**. The app is not built again. An app that is online shows the new icon after you publish again.
+- **Put an app on your own computer or phone:** right-click its icon (hold it on a phone) → **Put on this computer's desktop**, or
+  **Put on your home screen**. It gets an icon and a window of its own on the computer or phone you are looking at, which may not be the one
+  Kriya runs on. Your browser asks you first. On a Mac the icon goes to Applications or the Dock, on Windows to the Start menu, on Linux to the
+  list of apps. If your browser can't be asked, Kriya shows the steps. On a computer you can also download a plain shortcut file; it
+  opens the app in the browser.
+  - A **Publishable web app** has to be online first. If it went online before this version of Kriya, publish it once more.
+  - A **Kriya desktop app** works there only while Kriya runs, with your normal sign-in. The microphone and camera are not
+    available in that window; open the app inside Kriya for them.
+  - In the form of a new app, tick **Also put it on my computer's desktop**, and Kriya offers it at the end.
+  - Inside Kriya's own desktop program this is not offered. Open Kriya in Chrome, Edge or Safari for it.
+  - **Later:** a new icon may take days to show there, or need the app to be removed and put there again. If you delete an app in
+    Kriya, its icon stays on your computer and says that the app is gone. Kriya can't remove it: remove it like any other app.
 - **Settings** is the same page as in Classic. Its last section, **OS view**, has Kriya's window, the way to talk and the wallpaper.
 
 ### Open Kriya from other devices

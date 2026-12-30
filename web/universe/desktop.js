@@ -7,6 +7,7 @@ import { keepTheme } from '../themeprefs.js';
 import { paintWall, SCENES } from './art.js';
 import { boxOf, cellAt, FIRST, gridOf, placeIcons, placeWidgets } from './desklayout.js';
 import { glyph, iconHtml } from './icons.js';
+import { putItem } from './newapp/desktop.js';
 import { offered, WIDGETS } from './widgets.js';
 
 const LOOK_MS = 5000; // how often the widgets are asked for while the desktop is on the screen; behind an app every fourth time
@@ -239,7 +240,7 @@ export function makeDesktop(desk, el, page) {
     }
     if (ic) {
       const a = list().find((k) => k.id === ic.dataset.id);
-      const its = (more) => desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...more, ...(a.kind === 'newapp' && a.state === 'ready' ? [{ label: 'Change icon', icon: 'image', run: async () => (await newApps()).changeIcon(desk, a.id) }] : []), ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      const its = (more) => desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...more, ...(a.kind === 'newapp' && a.state === 'ready' ? [{ label: 'Change icon', icon: 'image', run: async () => (await newApps()).changeIcon(desk, a.id) }, ...putItem(a, async () => (await newApps()).putOnDesktop(desk, a.id))] : []), ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
       return void desk.liveReview.items(a.id).then(its, () => its([]));
     }
     desk.menu(x, y, deskItems());
