@@ -80,7 +80,7 @@ describe('what the OS view says aloud', () => {
     await k.unasked('unwatch job4');
     await p.locator('#kriya .k-kri', { hasText: 'reports job4' }).waitFor();
     await sleep(800);
-    assert.deepEqual(k.said, []);
+    assert.deepEqual(k.texts(), []);
   });
 
   test('a question that waits is said where it was asked by voice, and not in Classic beside it', async () => {

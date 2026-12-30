@@ -32,7 +32,7 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
     for (const [n, v] of Object.entries(was)) v === undefined ? delete process.env[n] : (process.env[n] = v);
   });
   const st = { words: 'hello there', secs: 0.3, transcribed: 0 };
-  const said: { by: Page; text: string }[] = [];
+  const said: { by: Page; text: string }[] = []; // compare texts(), never this: a failed comparison would print whole pages
   await k.ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
   await k.ctx.route('**/api/voice/transcribe**', (r) => (st.transcribed++, r.fulfill({ json: { text: st.words } })));
   await k.ctx.route('**/api/voice/tts**', (r) => (said.push({ by: r.request().frame().page(), text: JSON.parse(r.request().postData() ?? '{}').text }), r.fulfill({ contentType: 'audio/wav', headers: { 'x-tts-parts': '1' }, body: wav(st.secs) })));
@@ -103,7 +103,7 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
       await until(() => p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'), 'handed over');
     },
     async type(p: Page, words: string) {
-      const last = () => p.evaluate(async () => (({ role, id }) => [role, id])((await import('/ui/universe/kriya/talknow.js' as any)).talkNow().feed.chat.at(-1) ?? {}));
+      const last = () => p.evaluate(async () => (({ role, id, meta }: any) => [meta?.progress ? 'note' : role, id])((await import('/ui/universe/kriya/talknow.js' as any)).talkNow().feed.chat.at(-1) ?? {}));
       const was = (await last())[1];
       await p.fill('#kriya textarea', words), await p.press('#kriya textarea', 'Enter');
       await until(async () => (([role, id]) => role === 'assistant' && id !== was)(await last()), 'answered');
