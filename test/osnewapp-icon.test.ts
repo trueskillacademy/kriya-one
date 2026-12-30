@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { readPng, resize, writePng } from '../server/osnewappicon.ts';
-import { workerHooks } from '../server/workers.ts';
 import { tmpDir } from './harness.ts';
 import { fakeNewApp } from './osnewapp-fake.ts';
 
@@ -18,8 +17,10 @@ const [GREEN, RED, BLUE] = ['#157A4A', '#C02020', '#2030C0'].map(drawing) as [st
 
 describe('an icon that Kriya makes', () => {
   let f: Awaited<ReturnType<typeof fakeNewApp>>;
+  let workerHooks: typeof import('../server/workers.ts').workerHooks;
   before(async () => {
     f = await fakeNewApp({ home: tmpDir('newapp-icon'), system: 'linux' });
+    ({ workerHooks } = await import('../server/workers.ts')); // after the folder is set: an import at the top took the real home
     await f.call('parts/get', { id: 'base' });
     for (const t = Date.now(); !f.parts.have() && Date.now() - t < 10_000; ) await new Promise((r) => setTimeout(r, 20));
   });
