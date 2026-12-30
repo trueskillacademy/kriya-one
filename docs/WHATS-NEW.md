@@ -11,6 +11,14 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.13 (2026-12-30)
+
+> A fix: Kriya's built-in tools, such as the web browser and file search, connect again in new Claude Code conversations.
+
+### Workers & engines
+
+- **Built-in tools connect again**: with a current Claude Code, the web browser, file search, file downloader and music player could fail to connect in a new conversation, above all after an update or a new install.
+
 ## 0.5.12 (2026-12-30)
 
 > Add New App also makes real Mac apps, and puts your apps on your own computer or phone. The OS view has all of Classic's voice. Settings is shorter, every approval has a plain Deny, and each new conversation starts with less to read.

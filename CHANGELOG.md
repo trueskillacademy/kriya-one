@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.5.13 (2026-12-30)
+
+Kriya's built-in tools connect again in new Claude Code conversations.
+
+- **Built-in tools connect again**: with a current Claude Code, tools such as the web browser, file search, file downloader and music
+  player could fail to connect in a new conversation, above all after an update or a new install. Claude Code now first asks a tool
+  which protocol it speaks. Kriya answers that question correctly and then connects as before. Tools still start only when they are
+  first used.
+
 ## 0.5.12 (2026-12-30)
 
 Add New App also makes real Mac apps, and puts your apps on your own computer or phone. The OS view has all of Classic's voice. Settings

@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.12](https://img.shields.io/badge/version-0.5.12-informational)](CHANGELOG.md)
+[![Version 0.5.13](https://img.shields.io/badge/version-0.5.13-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,13 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.12
+## What's new in 0.5.13
 
-- **Hear it again (in the OS view)**: a reply that Kriya spoke has a small speaker button. Press it to hear it again, press it once more to stop.
-- **What Kriya said by itself waits for you (in the OS view)**: for example that a worker finished. "2 updates" stands above the message box: play them, or take them away on all your devices.
-- **All of Classic's voice in the OS view**: results, questions and errors are read when they come. Say "approve" or "request changes", or use the clicker. Beeps, TV mode and voice-only mode are behind the gear.
-- **The screen stays awake while Kriya works on what you typed**, for up to 10 minutes per request. Settings → Voice → Keep screen awake says whether it works on your device, and if not, why.
-- **A lighter start**: your assistant starts each new conversation with about a quarter fewer tokens (measured on a fresh test Kriya), so more room is left for your work.
-- **See what a worker is doing**: click a worker above the message box for a small preview. Open details opens the full view.
-- **Your own tools work in workers**: a worker can now use a tool you added yourself.
+- **Built-in tools connect again**: with a current Claude Code, the web browser, file search, file downloader and music player could fail to connect in a new conversation, above all after an update or a new install.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.12 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.12) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.13 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.13) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
