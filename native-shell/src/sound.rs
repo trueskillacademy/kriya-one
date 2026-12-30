@@ -16,7 +16,32 @@ use std::{
     },
 };
 
-pub const COMPUTER_SOUND: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+/// Core Audio's taps, from macOS 14.6 on ("14.6.1", as the system says it).
+#[cfg(any(target_os = "macos", test))]
+fn new_enough(version: &str) -> bool {
+    let mut n = version.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
+    (n.next().unwrap_or(0), n.next().unwrap_or(0)) >= (14, 6)
+}
+#[cfg(target_os = "macos")]
+fn mac_version() -> String {
+    extern "C" {
+        fn sysctlbyname(name: *const std::ffi::c_char, old: *mut u8, len: *mut usize, new: *const u8, new_len: usize) -> i32;
+    }
+    let mut b = [0u8; 32];
+    let mut n = b.len();
+    // SAFETY: the system writes at most `n` bytes into `b` and says in `n` how many.
+    let r = unsafe { sysctlbyname(c"kern.osproductversion".as_ptr(), b.as_mut_ptr(), &mut n, std::ptr::null(), 0) };
+    if r != 0 { String::new() } else { String::from_utf8_lossy(&b[..n.min(b.len())]).trim_end_matches('\0').to_string() }
+}
+/// Why the computer's sound can't be recorded here; None: it can.
+pub fn no_computer_sound() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    return if new_enough(&mac_version()) { None } else { Some("Recording what this computer plays needs macOS 14.6 or newer.") };
+    #[cfg(target_os = "windows")]
+    return None;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    Some("The computer's sound can't be recorded on this system.")
+}
 /// About three hours of stereo at 48 kHz: a WAV file can't grow past 4 GB, and a forgotten recording must end.
 const MAX_BYTES: u32 = 2_000_000_000;
 
@@ -177,6 +202,22 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_computers_sound_needs_a_new_enough_mac() {
+        for v in ["14.6", "14.6.1", "14.10", "15.0", "15.6.1", "26.2"] {
+            assert!(new_enough(v), "{v}");
+        }
+        for v in ["11.0", "13.7.8", "14.0", "14.5", "14", "", "x.9"] {
+            assert!(!new_enough(v), "{v}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_macs_version_can_be_read() {
+        let v = mac_version();
+        assert!(v.split('.').next().unwrap().parse::<u32>().unwrap() >= 11, "{v}");
+        assert_eq!(no_computer_sound().is_none(), new_enough(&v));
+    }
     #[test]
     fn a_wav_file_other_programs_can_read() {
         let p = std::env::temp_dir().join(format!("kriya-shell-{}.wav", std::process::id()));

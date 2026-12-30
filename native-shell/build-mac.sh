@@ -26,6 +26,8 @@ for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x64; do
   done
   [ "$(lipo -archs "$f")" = "$([ "${pair##*:}" = x64 ] && echo x86_64 || echo arm64)" ] || { echo "$f is for another kind of Mac"; exit 1; }
   otool -l "$f" | grep -qE '^ +(minos|version) 11\.0$' || { echo "$f does not say macOS 11.0"; exit 1; }
+  # Core Audio's taps came with macOS 14.2: linked strictly, the program would not start on an older Mac.
+  if dyld_info -imports "$f" | grep ProcessTap | grep -v weak-import; then echo "$f would not start on an older Mac"; exit 1; fi
   if otool -L "$f" | tail -n +2 | grep -vE '^[[:space:]]+(/System/Library/|/usr/lib/)'; then echo "$f needs a library that is not part of macOS"; exit 1; fi
   echo "'darwin-${pair##*:}': { file: '$(basename "$f")', size: $(stat -f %z "$f"), sha256: '$(shasum -a 256 "$f" | cut -d' ' -f1)' },"
 done
