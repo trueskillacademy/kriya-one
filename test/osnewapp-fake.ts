@@ -11,12 +11,13 @@ import path from 'node:path';
 const WEB = path.resolve(import.meta.dirname, '..', 'web');
 export const TOOL_START = `import http from 'node:http';\nhttp.createServer((q, r) => r.setHeader('content-type', 'text/html').end('<!doctype html><h1>Packing list</h1>')).listen(Number(process.env.PORT), '127.0.0.1');\n`;
 
-export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32' | 'linux'; published?: boolean; home?: string; /** A folder with the built program (native-shell/BUILD.md): its real pin and the Mac's real signing. */ real?: string } = {}) {
+export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32' | 'linux'; published?: boolean; home?: string; /** A folder with the built program (native-shell/BUILD.md): its real pin and the Mac's real signing. */ real?: string; /** Apple's Swift tools: not there (as given), there but played, or this Mac's own. */ swift?: 'missing' | 'played' | 'real' } = {}) {
   const HOME = o.home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'upa-newapp-'));
   const system = o.system ?? 'darwin';
   Object.assign(process.env, { UPA_HOME: HOME, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_NATIVE_GUARD: process.env.KRIYA_NATIVE_GUARD ?? 'off', UPA_TOOLS: 'none', UPA_NO_AGENTS: '1', UPA_TMUX_SOCKET: `upa-test-newapp-${process.pid}` });
   fs.mkdirSync(path.join(HOME, '.one'), { recursive: true });
   const [{ store }, newapp, workers, parts, pack, publish, canvas, one] = await Promise.all([import('../server/store.ts'), import('../server/osnewapp.ts'), import('../server/workers.ts'), import('../server/osshellparts.ts'), import('../server/osshellpack.ts'), import('../server/publish.ts'), import('../server/canvas.ts'), import('../server/one.ts')]);
+  const swift = await import('../server/osswift.ts');
   // The server's code was loaded before the folder was set: it would work in the real home (~/UnifiedAssistant).
   const { paths } = await import('../server/config.ts');
   if (paths.home !== HOME && !paths.home.startsWith(os.tmpdir() + path.sep)) throw new Error(`the test apps would go into ${paths.home}: load nothing of server/ that reads config.ts before fakeNewApp()`);
@@ -65,13 +66,26 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
       const { folder } = jobs.at(-1)!.a;
       const slug = path.basename(folder);
       if (/a Kriya tool/.test(jobs.at(-1)!.a.task)) write(folder, { 'manifest.json': JSON.stringify({ slug, name: slug, description: 'x', app: { start: 'start.mjs' }, secrets: [], workers: false }), 'start.mjs': TOOL_START });
+      else if (/real Mac app in Swift/.test(jobs.at(-1)!.a.task)) write(folder, { 'Sources/App.swift': '@main struct A {}', 'native.json': '{"permissions":[]}' });
       else if (/normal program/.test(jobs.at(-1)!.a.task)) write(folder, { 'web/index.html': '<!doctype html><script src="a.js"></script>', 'web/a.js': '1', 'native.json': '{"permissions":["files"],"why":{"files":"To save your notes."}}' });
       else write(folder, { 'index.html': '<!doctype html><h1>Workshop sign-up</h1>' });
     },
   };
+  const compiler = { errors: [] as string[], asked: 0 };
+  const apple = o.swift ?? 'missing';
   newapp._setDeps({
+    swift: () => (system !== 'darwin' ? null : apple === 'real' ? swift.findSwift() : swift.findSwift({ platform: 'darwin', arch: 'arm64', release: '24.6.0', chosen: () => null, exists: (f) => apple === 'played' && f.startsWith('/Library/Developer/CommandLineTools/') })),
+    ...(apple === 'real' ? {} : {
+      compile: async (a: any) => {
+        compiler.asked++;
+        const e = compiler.errors.shift();
+        if (e) throw new (await import('../server/osnewapprules.ts')).NewAppError(422, 'compile', e);
+        fs.writeFileSync(path.join(a.dir, 'p'), shell);
+        return path.join(a.dir, 'p');
+      },
+    }),
     parts: () => p,
-    pack: (a) => pack.packApp({ ...a, places: pack.placesFor(system, path.join(HOME, 'home'), {}), ...(o.real ? {} : { run: async () => ({ ok: true, out: '' }) }) }),
+    pack: (a) => pack.packApp({ ...a, places: pack.placesFor(system, path.join(HOME, 'home'), {}), ...(o.real || apple === 'real' ? {} : { run: async () => ({ ok: true, out: '' }) }) }),
     start: (f, a) => void started.push([f, a]),
     spawn: ((a: any) => {
       const id = `wfake${jobs.length + 1}`;
@@ -111,7 +125,7 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
     return { status: r.status, ...((await r.json()) as any) };
   };
   return {
-    HOME, url, call, job, jobs, engines, registry, auto, down, parts: p, started, store, newapp, canvas, publish, workers,
+    HOME, url, call, compiler, job, jobs, engines, registry, auto, down, parts: p, started, store, newapp, canvas, publish, workers,
     app: async (id: string) => (await call('list')).apps.find((a: any) => a.id === id),
     async until(id: string, ...states: string[]) {
       for (const t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 20))) {

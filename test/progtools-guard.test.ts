@@ -37,6 +37,16 @@ const { npmPrefix } = await import('../server/engineinstall.ts');
 const { buildToolsEnv } = await import('../server/progtools.ts');
 const pt = await import('../server/progtools.ts');
 
+test('a guarded worker on a Mac can run swiftc: the compiler’s module cache is in the worker’s own folder', { skip: process.platform !== 'darwin' && 'Mac only' }, (t) => {
+  const plan = ng.resolveNativeGuardPlan({ id: 'w-swift', cwd: WORK }, {}, { HOME: FAKE_HOME, PATH: '/usr/bin:/bin' }, 'darwin', AGENT);
+  assert.equal(ng.cacheEnv(plan).CLANG_MODULE_CACHE_PATH, path.join(plan.cacheDir!, 'clang'));
+  if (!pt.detectNotBundled({ env: { HOME: FAKE_HOME, PATH: '/usr/bin' } }).find((x) => x.id === 'swift')!.installed) return t.skip('no Swift here');
+  fs.writeFileSync(path.join(WORK, 'a.swift'), 'import Foundation\nprint(Date().timeIntervalSince1970 > 0 ? "runs" : "")\n');
+  const c = ng.prepareNativeCommand({ id: 'w-swift', cwd: WORK }, ['/bin/bash', '-c', 'xcrun swiftc a.swift -o a && codesign --verify --strict a && ./a'], { HOME: FAKE_HOME, PATH: '/usr/bin:/bin' }, {}, { ...process.env, HOME: FAKE_HOME, KRIYA_NATIVE_GUARD: 'guard' });
+  const r = spawnSync(c.file, c.args, { cwd: WORK, env: c.env, encoding: 'utf8', timeout: 60_000 });
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'runs'], r.stderr.slice(0, 800));
+});
+
 test('safeenv: scrubbedEnv keeps Kriya npm/uv vars and sessionPath includes Kriya bin & npm-global', () => {
   const env: NodeJS.ProcessEnv = {
     HOME: FAKE_HOME,

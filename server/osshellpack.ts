@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { toIco, toIcns, resize, writePng, type Picture } from './osnewappicon.ts';
-import { APP_ID, fileNameOf, NewAppError, type AppFile, type WebFile } from './osnewapprules.ts';
+import { APP_ID, fileNameOf, NewAppError, SWIFT_PERMISSIONS, type AppFile, type WebFile } from './osnewapprules.ts';
 import { Data, NtExecutable, NtExecutableResource, Resource } from './vendor-winres/index.js';
 
 // A person's app becomes a program of its own: a copy of the ready-made shell (native-shell/) with the app's name, icon,
@@ -24,6 +24,8 @@ export interface PackArgs {
   shell: string;
   app: AppFile;
   files: WebFile[];
+  /** An app in Swift (osswift.ts): `shell` is its own program, these lie beside it, and it needs this macOS. */
+  swift?: { resources: WebFile[]; minimum: string };
   icon: Picture;
   places?: Places;
   /** Runs a program of the system; tests put a stand-in here. */
@@ -52,15 +54,18 @@ const runReal: NonNullable<PackArgs['run']> = (file, args, env) =>
 
 const xml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export function infoPlist(app: AppFile, executable: string): string {
+export function infoPlist(app: AppFile, executable: string, swift?: { minimum: string }): string {
   const e: [string, string | true][] = [
     ['CFBundleDevelopmentRegion', 'en'], ['CFBundleDisplayName', app.name], ['CFBundleExecutable', executable], ['CFBundleIconFile', 'icon.icns'],
     ['CFBundleIdentifier', app.id], ['CFBundleInfoDictionaryVersion', '6.0'], ['CFBundleName', app.name], ['CFBundlePackageType', 'APPL'],
-    ['CFBundleShortVersionString', app.version], ['CFBundleVersion', app.version], ['LSMinimumSystemVersion', '11.0'], ['NSHighResolutionCapable', true],
+    ['CFBundleShortVersionString', app.version], ['CFBundleVersion', app.version], ['LSMinimumSystemVersion', swift?.minimum ?? '11.0'], ['NSHighResolutionCapable', true],
   ];
   // macOS shows these in its own question. Without the key the system refuses, so an app that doesn't list it can't ask.
-  if (app.permissions.includes('microphone')) e.push(['NSMicrophoneUsageDescription', app.why.microphone ?? `${app.name} records what you say.`]);
-  if (app.permissions.includes('computer-sound')) e.push(['NSAudioCaptureUsageDescription', app.why['computer-sound'] ?? `${app.name} records what this computer plays.`]);
+  if (swift) {
+    e.push(['NSPrincipalClass', 'NSApplication']);
+    for (const p of app.permissions) for (const k of SWIFT_PERMISSIONS[p]?.keys ?? []) e.push([k, app.why[p] ?? `${app.name} uses ${SWIFT_PERMISSIONS[p]!.say}.`]);
+  } else if (app.permissions.includes('microphone')) e.push(['NSMicrophoneUsageDescription', app.why.microphone ?? `${app.name} records what you say.`]);
+  if (!swift && app.permissions.includes('computer-sound')) e.push(['NSAudioCaptureUsageDescription', app.why['computer-sound'] ?? `${app.name} records what this computer plays.`]);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${e.map(([k, v]) => `  <key>${k}</key>\n  ${v === true ? '<true/>' : `<string>${xml(v)}</string>`}`).join('\n')}\n</dict>\n</plist>\n`;
 }
 
@@ -125,6 +130,7 @@ export async function packApp(a: PackArgs): Promise<Packed> {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.writeFileSync(to, f.data);
     }
+    fs.mkdirSync(content, { recursive: true });
     fs.writeFileSync(p.join(content, 'app.json'), `${JSON.stringify(app, null, 2)}\n`);
     fs.writeFileSync(p.join(content, 'icon.png'), writePng(resize(a.icon, Math.min(a.icon.size, 256))));
 
@@ -135,7 +141,12 @@ export async function packApp(a: PackArgs): Promise<Packed> {
       fs.mkdirSync(p.join(c, 'MacOS'), { recursive: true });
       fs.copyFileSync(a.shell, p.join(tmp, exe));
       fs.chmodSync(p.join(tmp, exe), 0o755);
-      fs.writeFileSync(p.join(c, 'Info.plist'), infoPlist(app, slug));
+      fs.writeFileSync(p.join(c, 'Info.plist'), infoPlist(app, slug, a.swift));
+      for (const f of a.swift?.resources ?? []) {
+        const to = p.join(c, 'Resources', ...f.rel.split('/'));
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, f.data);
+      }
       fs.writeFileSync(p.join(c, 'PkgInfo'), 'APPL????');
       fs.writeFileSync(p.join(c, 'Resources', 'icon.icns'), toIcns(a.icon));
       // Last, once every file is in: the signature covers them all. Apple's own tool, no account ("ad hoc").

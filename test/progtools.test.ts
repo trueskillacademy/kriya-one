@@ -908,6 +908,41 @@ test('notBundled tools provide plain messages and official installer URLs; macOS
   }
 });
 
+test('Swift that is on a Mac is seen, whether Xcode or only the Command Line Tools are chosen, and never by a stub', () => {
+  const XCODE = '/Applications/Xcode.app/Contents/Developer';
+  const CLT = '/Library/Developer/CommandLineTools';
+  const tc = `${XCODE}/Toolchains/XcodeDefault.xctoolchain/usr/bin`;
+  const look = (chosen: string | null, files: string[], version: string | null = '6.2.4') => {
+    const ran: string[] = [];
+    const nb = pt.detectNotBundled({
+      platform: 'darwin', env: { HOME: '/Users/ana', PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv,
+      exists: (p) => ['/usr/bin/swift', '/usr/bin/clang', ...files].includes(p), xcodeSelectPath: () => chosen, probeVersion: (b) => (ran.push(b), version),
+    });
+    return { swift: nb.find((x) => x.id === 'swift')!, c: nb.find((x) => x.id === 'compilers')!, ran };
+  };
+  const x = look(XCODE, [`${tc}/swift`, `${tc}/clang`]);
+  assert.deepEqual([x.swift.installed, x.swift.version, x.c.installed], [true, '6.2.4', true]);
+  assert.deepEqual(look(CLT, [`${CLT}/usr/bin/swift`]).swift.installed, true);
+  // A first start of the tools can take longer than the look at its version: it is there all the same.
+  assert.deepEqual([look(XCODE, [`${tc}/swift`], null).swift.installed, look(XCODE, [`${tc}/swift`], null).swift.version], [true, null]);
+  // Nothing chosen, or a folder that is gone: the stub is never run (it would open Apple's installer).
+  for (const y of [look(null, [`${tc}/swift`]), look(XCODE, [])]) assert.deepEqual([y.swift.installed, y.ran], [false, []]);
+});
+
+test('the version is Swift\u2019s own, not that of its driver', () => {
+  assert.equal(pt.swiftVersion('swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)\nTarget: arm64-apple-macosx15.0'), '6.2.4');
+  assert.equal(pt.swiftVersion('Swift version 6.1 (swift-6.1-RELEASE)'), '6.1');
+  assert.equal(pt.swiftVersion('nothing'), null);
+});
+
+test('the line for the assistant and the workers: what is installed is said with its version, only the rest is "not bundled"', () => {
+  const nb = (on: Record<string, string | null>) => ['swift', 'java', 'compilers'].map((id) => ({ id, name: id, installed: id in on, version: on[id] ?? null })) as any;
+  const line = (on: Record<string, string | null>) => pt.toolsPromptLine({ platform: 'darwin', tools: [], notBundled: nb(on) });
+  assert.match(line({ swift: '6.2.4', compilers: '17.0.0' }), /; also here: Swift 6\.2\.4, C\/C\+\+ compilers 17\.0\.0; not bundled: Java \(link installer\)\.$/);
+  assert.match(line({ swift: null, java: '21.0', compilers: '17.0.0' }), /also here: Swift, Java 21\.0, C\/C\+\+ compilers 17\.0\.0\.$/);
+  assert.match(line({}), /; not bundled: Swift\/Xcode, Java, compilers \(link installer\)\.$/);
+});
+
 test('toolsPromptLine accurately reflects available, installing, and missing tools so agents never blindly call python3 or macOS git', () => {
   const macNoPyNoGit = pt.toolsPromptLine({
     platform: 'darwin',

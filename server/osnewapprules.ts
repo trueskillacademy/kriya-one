@@ -91,13 +91,35 @@ export const PERMISSIONS = {
 } as const;
 export type Permission = keyof typeof PERMISSIONS;
 
+/**
+ * What an app in Swift can say it uses. macOS itself asks for those with `keys` (Info.plist), with the app's reason, and
+ * ends an app that uses one without it. The others are only said: nothing holds a Swift app to this list.
+ */
+export const SWIFT_PERMISSIONS: Record<string, { say: string; keys?: string[] }> = {
+  ...Object.fromEntries(Object.entries(PERMISSIONS).map(([k, say]) => [k, { say }])),
+  microphone: { say: 'the microphone', keys: ['NSMicrophoneUsageDescription'] },
+  'computer-sound': { say: 'the sound this computer plays', keys: ['NSAudioCaptureUsageDescription'] },
+  camera: { say: 'the camera', keys: ['NSCameraUsageDescription'] },
+  speech: { say: 'turning speech into text', keys: ['NSSpeechRecognitionUsageDescription'] },
+  bluetooth: { say: 'Bluetooth', keys: ['NSBluetoothAlwaysUsageDescription'] },
+  location: { say: 'where this Mac is', keys: ['NSLocationUsageDescription'] },
+  contacts: { say: 'your contacts', keys: ['NSContactsUsageDescription'] },
+  calendar: { say: 'your calendar', keys: ['NSCalendarsUsageDescription', 'NSCalendarsFullAccessUsageDescription'] },
+  reminders: { say: 'your reminders', keys: ['NSRemindersUsageDescription', 'NSRemindersFullAccessUsageDescription'] },
+  photos: { say: 'your photos', keys: ['NSPhotoLibraryUsageDescription'] },
+  'other-apps': { say: 'controlling other apps', keys: ['NSAppleEventsUsageDescription'] },
+  'local-network': { say: 'devices in your network', keys: ['NSLocalNetworkUsageDescription'] },
+  internet: { say: 'the internet' },
+  devices: { say: 'devices on USB or a serial port' },
+};
+
 export interface AppFile {
   format: 1;
   id: string;
   name: string;
   version: string;
-  permissions: Permission[];
-  why: Partial<Record<Permission, string>>;
+  permissions: string[];
+  why: Record<string, string>;
   window: { width: number; height: number };
 }
 
@@ -114,22 +136,22 @@ const object = (v: unknown, what: string) => {
  * What the worker wrote into the app's native.json: only the list of what it uses, why, and the window's size. The
  * name and the id are Kriya's own, never the worker's.
  */
-export function readAppFile(raw: unknown, own: { name: string; slug: string; version?: string }): AppFile {
+export function readAppFile(raw: unknown, own: { name: string; slug: string; version?: string }, known: object = PERMISSIONS): AppFile {
   const o = object(raw, 'The app’s list');
   only(o, ['permissions', 'why', 'window'], 'The app’s list');
   const list = o.permissions ?? [];
   if (!Array.isArray(list) || list.length > 20) throw bad('The app’s list of what it uses is not a list.', 'app_file');
   for (const [i, p] of list.entries()) {
-    if (typeof p !== 'string' || !Object.hasOwn(PERMISSIONS, p)) throw bad(`The app wants something a ready-made program can’t do: ${String(p).slice(0, 40)}`, 'permission');
+    if (typeof p !== 'string' || !Object.hasOwn(known, p)) throw bad(`The app wants something ${known === PERMISSIONS ? 'a ready-made program can’t do' : 'Kriya does not know'}: ${String(p).slice(0, 40)}`, 'permission');
     if (list.indexOf(p) !== i) throw bad(`The app’s list names ${p} twice.`, 'app_file');
   }
-  const permissions = list as Permission[];
+  const permissions = list as string[];
   const why: AppFile['why'] = {};
   for (const [k, v] of Object.entries(object(o.why ?? {}, 'The app’s reasons'))) {
-    if (!permissions.includes(k as Permission)) throw bad(`The app gives a reason for something it does not list: ${k.slice(0, 40)}`, 'app_file');
+    if (!permissions.includes(k)) throw bad(`The app gives a reason for something it does not list: ${k.slice(0, 40)}`, 'app_file');
     const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').replace(HIDDEN, '').trim() : '';
     if (!t || [...t].length > 160) throw bad(`The reason for ${k} is missing or too long.`, 'app_file');
-    why[k as Permission] = t;
+    why[k] = t;
   }
   const w = object(o.window ?? { width: 1000, height: 700 }, 'The app’s window size');
   only(w, ['width', 'height'], 'The app’s window size');
@@ -151,8 +173,8 @@ export interface WebFile {
 const WEB_TYPES = /\.(html|css|js|mjs|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|txt|md|csv|wasm|webmanifest)$/i;
 export const WEB_LIMITS = { files: 2000, bytes: 200 * 1024 * 1024 };
 
-/** An app's web files: plain files inside `dir` only, no links, no hidden ones, no programs. Read once; these bytes are used. */
-export function readWebFiles(dir: string, limits = WEB_LIMITS): WebFile[] {
+/** An app's files: plain files of these types inside `dir` only, no links, no hidden ones. Read once; these bytes are used. */
+export function readFiles(dir: string, types: RegExp, limits = WEB_LIMITS): WebFile[] {
   const out: WebFile[] = [];
   let bytes = 0;
   const walk = (d: string, rel: string) => {
@@ -163,7 +185,7 @@ export function readWebFiles(dir: string, limits = WEB_LIMITS): WebFile[] {
       if (/[<>:"\\|?*\p{Cc}]/u.test(e.name) || /[. ]$/.test(e.name) || RESERVED.test(e.name.split('.')[0]!)) throw bad(`${r}: this file name does not work on every computer.`, 'files');
       if (e.isDirectory()) walk(path.join(d, e.name), r);
       else if (e.isFile()) {
-        if (!WEB_TYPES.test(e.name)) throw bad(`${r}: this kind of file can’t go into an app.`, 'files');
+        if (!types.test(e.name)) throw bad(`${r}: this kind of file can’t go into an app.`, 'files');
         const fd = fs.openSync(path.join(d, e.name), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
         try {
           bytes += fs.fstatSync(fd).size;
@@ -176,10 +198,15 @@ export function readWebFiles(dir: string, limits = WEB_LIMITS): WebFile[] {
     }
   };
   walk(dir, '');
+  return out.sort((a, b) => (a.rel < b.rel ? -1 : 1));
+}
+/** An app's web files: no programs among them, and each page as the shell wants it. */
+export function readWebFiles(dir: string, limits = WEB_LIMITS): WebFile[] {
+  const out = readFiles(dir, WEB_TYPES, limits);
   const start = out.find((f) => f.rel === 'index.html');
   if (!start) throw bad('The app has no first page (index.html).', 'files');
   for (const f of out) if (/\.html$/i.test(f.rel)) checkPage(f);
-  return out.sort((a, b) => (a.rel < b.rel ? -1 : 1));
+  return out;
 }
 
 /** The shell blocks these anyway; said here, the builder can still repair them. */
@@ -191,4 +218,9 @@ function checkPage(f: WebFile) {
 
 /** Words that mean the app must talk to a device or the system in a way the ready-made program can't. */
 const MORE = /\b(usb|serial port|com port|bluetooth|label printer|receipt printer|barcode scanner|scanner|smart ?card|nfc|midi|webcam|camera|gpio|kernel|driver)\b/i;
-export const needsMore = (want: string): string | null => want.match(MORE)?.[0] ?? null;
+/**
+ * Swift on a Mac reaches all of these: USB and serial ports (IOKit, /dev/cu.*), Bluetooth, printers, scanners, smart
+ * cards and NFC readers (PCSC), MIDI, cameras. Not: pins a Mac does not have, and code inside macOS (Apple must allow it).
+ */
+const MORE_SWIFT = /\b(gpio|kernel (?:extension|module|driver)|(?:device|usb|printer|graphics|audio|system) driver|driverkit)\b/i;
+export const needsMore = (want: string, swift = false): string | null => want.match(swift ? MORE_SWIFT : MORE)?.[0] ?? null;
