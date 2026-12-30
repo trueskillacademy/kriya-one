@@ -998,10 +998,15 @@ on the right. Your work and your conversation are the same in both.
   reply and listening go on. When you or Kriya open an app, the chat becomes small again so that you see it.
 - **Your voice:** the gear holds the voice settings: Hands-free, Hold, or Tap to start and tap to send, and whether replies are
   read aloud. Green: Kriya is listening. Red: it is recording what you say. Grey with a crossed-out microphone: muted.
+  A reply that was spoken has a small speaker button: press it to hear it again, press it once more to stop.
   When you choose Hands-free in the gear, that row opens: a bar shows how far Kriya is with measuring the room's noise (1–2
   seconds, stay quiet), then that it is ready, or why it could not measure. If the room gets louder or quieter, press
   **Re-calibrate**. A recording that cannot be sent stays in the chat
   with **Resend**.
+- **What Kriya said by itself**, for example that a worker finished, waits as **2 updates** above the message box, beside
+  Kriya's icon, or on a phone above the tabs. Play reads them in order, Stop leaves the rest waiting, and the ✕ takes them away on
+  all your devices. While the window is in focus Kriya reads them by itself, never while you talk or type. The gear has the switches:
+  **Read updates aloud when this window is in focus** and **Auto-play spoken updates** (the same choice as in Classic, in this browser).
 - **Silence before sending**, in the same row, is how long Kriya waits after your last word: 1 second, or what you choose
   from 0.5 to 3. If your sentences are sent in two parts when you stop to think, make it longer. You can go on talking while
   Kriya writes down what you said before. The same setting is in Settings → Voice.

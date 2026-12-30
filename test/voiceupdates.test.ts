@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import * as V from '../web/voiceupdates.js';
 
 // The updates that wait and how they are read (web/voiceupdates.js), which Classic and the OS view share, without a page:
 // a server's list and claims, and a voice, played here on a clock of our own.
 
+const V = await import(path.join(import.meta.dirname, '..', 'web', 'voiceupdates.js'));
 const u = (id: string, o: object = {}) => ({ id, text: `Text ${id}`, title: 'Kriya', source: `Worker ${id} finished`, kind: 'worker', stale: false, ...o });
 let server: any[];
 let calls: [string, any][];
