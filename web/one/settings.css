@@ -1143,3 +1143,6 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 @media (pointer: coarse) {
   .sumrow a.go, .list-page .lp-chips button, .list-page ul.list li button, .list-page .lp-more button { min-height: 44px; }
 }
+/* The words' page (VOC1): the form and the import over the list; what an import will add. */
+.vocab-top { display: grid; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--ts-border); & form { display: grid; gap: 10px; } & h2 { margin: 0; font-size: 16px; } & .vocab-import { margin: 0; } }
+.vocab-preview { max-height: 16rem; overflow: auto; margin: 8px 0; padding: 10px 12px; color: var(--ts-text); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface-sunken); overflow-wrap: anywhere; & p { margin: 0 0 4px; } & ul { margin: 0 0 8px; padding-inline-start: 18px; } &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; } }

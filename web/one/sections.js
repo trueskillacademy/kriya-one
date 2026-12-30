@@ -26,7 +26,7 @@ import { appsCard } from './cards/apps.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
 import { progToolsCard } from './cards/progtools.js';
 import { otpCard, vaultCard, vaultPage } from './cards/vault.js';
-import { vocabCard } from './cards/vocab.js';
+import { vocabCard, vocabPage } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { dictationCard } from './cards/dictation.js';
 import { automationsCard, automationsPage, boardCard } from './cards/work.js';
@@ -107,6 +107,7 @@ export const PAGES = {
   automations: automationsPage,
   secrets: secretsPage,
   vault: vaultPage,
+  vocab: vocabPage,
   skills: skillsPage,
 };
 

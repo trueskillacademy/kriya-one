@@ -182,9 +182,11 @@ until it is ready. The line under your choice says how far it is, and offers **T
 
 **Words to get right** (Advanced; the **Vocabulary** card) holds names and words speech recognition should get right
 (and what they are misheard as). The assistant may suggest some: a whole list is one approval card, where you untick
-any you don't want (right after it read outside content, such as a web page, each word asks on its own). **Import a
-list** there takes a pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs
-HTTPS or this computer itself (see [Open Kriya from other devices](#open-kriya-from-other-devices)).
+any you don't want (right after it read outside content, such as a web page, each word asks on its own). **Manage
+words** opens the **Vocabulary** page: search the words, change or remove one, add more. **Import a list** takes a
+pasted list or a file: a table "Word | Sounds like", lines "word: a, b", or a .csv file with the word first. It shows
+each word it will add before you press **Import**. The microphone needs HTTPS or this computer itself (see
+[Open Kriya from other devices](#open-kriya-from-other-devices)).
 
 ### The Settings menu (sliders)
 
@@ -530,7 +532,7 @@ Settings has two modes, switched at the top of every page: **Express** (what a b
 under **More in Advanced**; one opened from there says **Advanced setting**, with **Switch to Advanced** and **Stay in
 Express**. The **At a glance** card on the first page shows how everything is doing.
 
-Lists that grow (skills, automations, keys, saved logins) have a page of their own: the setting shows how many
+Lists that grow (skills, automations, words, keys, saved logins) have a page of their own: the setting shows how many
 there are and a button. On the page, type to search (`/` puts the cursor there, Esc clears it); it shows 50 at a time.
 
 ### Your assistant

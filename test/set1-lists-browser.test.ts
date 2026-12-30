@@ -150,6 +150,7 @@ before(async () => {
   for (let i = 0; i < 62; i++) await call('/api/one/vault', { name: i ? `${JOBS[i % 10]} site ${i}` : 'Tax portal', domains: i ? `shop${i}.example.test` : 'tax.example.test', fields: [{ label: 'Username', value: 'nobody' }, { label: 'Password', value: `vault-value-${i}` }] });
   const typed = Array.from({ length: 12 }, (_, i) => ({ ts: at(-i - 1), kind: 'fill', entry: 'x', entryName: 'Tax portal', field: 'Password', session: 'master', host: i ? 'tax.example.test' : 'evil.example.test', result: i ? 'typed' : 'refused: wrong site' }));
   fs.appendFileSync(path.join(AGENT, '.one', 'vault-audit.jsonl'), typed.map((x) => JSON.stringify(x)).join('\n') + '\n');
+  await call('/api/one/vocab', { terms: Array.from({ length: 123 }, (_, i) => ({ term: `${['Aarav', 'Bright Path', 'Çelik', 'Dropbox'][i % 4]} ${i + 1}`, sounds: i % 3 ? [] : [`odd sound ${i + 1}`] })) }, 'PUT');
   await mode('advanced');
   const { chromium } = await import('playwright-core');
   browser = await chromium.launch({ executablePath: CHROME });
@@ -418,6 +419,87 @@ test('Express has the logins too: the same page in its own section, without a ba
   assert.equal(await hashOf(e), '#settings/work/skills/all');
   await e.context().close();
   await mode('advanced');
+});
+
+// ---------------------------------------------------------------- Vocabulary (VOC1)
+
+test('Vocabulary: the card adds a word and counts; the page has search, 50 at a time, add, edit and remove', { skip, timeout: 60_000 }, async () => {
+  const words = async () => (await call('/api/one/vocab')).terms as { term: string; sounds: string[] }[];
+  await go(p, '#settings/voice/vocab');
+  assert.equal(await p.textContent('#vocab [data-summary]'), '123 wordsManage words');
+  assert.equal(await p.locator('#vocab ul.list li').count(), 0);
+  await p.fill('#vocab [name=word]', 'Card word');
+  await p.click('#vocab button[type=submit]');
+  await p.waitForFunction(() => /^124 words/.test(document.querySelector('#vocab [data-summary]')?.textContent ?? ''));
+  assert.equal(await p.inputValue('#vocab [name=word]'), '');
+  await p.click('[data-manage=vocab]');
+  const L = list('vocab');
+  await p.waitForSelector(`${L} li[data-key]`);
+  assert.equal(await p.textContent('h1'), 'Vocabulary');
+  assert.equal(await p.locator(`${L} li[data-key]`).count(), 50);
+  await p.click('[name=list-more]');
+  await p.click('[name=list-more]');
+  assert.equal(await p.locator(`${L} li[data-key]`).count(), 124);
+  await p.fill('[data-list-search]', 'celik 3');
+  assert.equal(await p.getAttribute(`${L} li[data-key]`, 'data-key'), 'Çelik 3');
+  await p.fill('[data-list-search]', 'odd sound 121');
+  assert.equal(await p.locator(`${L} li[data-key]`).count(), 1, 'what it sounds like is searched too');
+  // Edit: another name and sound, in its place; the old name is gone. A word Kriya added meanwhile is not lost.
+  await call('/api/one/vocab', { terms: [...(await words()), { term: 'Added meanwhile', sounds: [] }] }, 'PUT');
+  await p.click(`${L} [name=word-edit]`);
+  assert.equal(await p.textContent(`${L} .vocab-top h2`), 'Change “Aarav 121”');
+  await p.fill(`${L} [name=word]`, 'Aarav Rao');
+  await p.fill(`${L} [name=sounds]`, 'odd sound 121, a rav');
+  await p.click(`${L} button[type=submit]`);
+  await p.waitForSelector(`${L} li[data-key="Aarav Rao"]`);
+  assert.equal(await p.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Edit Aarav Rao');
+  let now = await words();
+  assert.equal(now.length, 125);
+  assert.deepEqual(now[120], { term: 'Aarav Rao', sounds: ['odd sound 121', 'a rav'] });
+  assert.ok(now.some((t) => t.term === 'Added meanwhile'));
+  // Add one that is there already: its sounds are joined, nothing is lost.
+  await p.fill(`${L} [name=word]`, 'aarav rao');
+  await p.fill(`${L} [name=sounds]`, 'arrow');
+  await p.press(`${L} [name=sounds]`, 'Enter');
+  await p.waitForSelector(`${L} li:has-text("arrow")`);
+  assert.deepEqual((await words())[120]!.sounds, ['odd sound 121', 'a rav', 'arrow']);
+  await p.click(`${L} [name=word-remove]`);
+  await p.waitForSelector('.k-empty');
+  now = await words();
+  assert.equal(now.length, 124);
+  assert.ok(!now.some((t) => /aarav rao/i.test(t.term)));
+  assert.equal(await p.textContent('[data-nav-hint=voice]'), 'Voice on · 124 words');
+  await p.click('.k-empty button');
+  await p.click('[data-f=sounds]');
+  await p.selectOption('[name=list-sort]', 'new');
+  assert.equal(await p.getAttribute(`${L} li[data-key]`, 'data-key'), 'Bright Path 118', 'the newest with a sound');
+  await shots('vocabulary-card', '#settings/voice/vocab', '#vocab [data-summary]');
+  await shots('vocabulary-page', '#settings/voice/vocab/all', `${L} li[data-key]`);
+});
+
+test('Vocabulary: an import shows each word it will add, from a paste or a file, and adds nothing before the button', { skip, timeout: 60_000 }, async () => {
+  const L = list('vocab');
+  await goList(p, '#settings/voice/vocab/all', 'vocab');
+  const before = (await call('/api/one/vocab')).terms.length;
+  await p.click(`${L} .vocab-import summary`);
+  await p.fill(`${L} .vocab-import textarea`, 'Granite: grenade\nDropbox 4: drop box\nÇelik 3');
+  await p.waitForSelector(`${L} .vocab-preview:not([hidden])`);
+  assert.equal(await p.textContent('#vocab-import-note'), '3 words: 1 new, 1 with new "sounds like", 1 already there.');
+  assert.deepEqual(await p.$$eval(`${L} .vocab-preview li`, (l) => l.map((x) => x.textContent)), ['Granite · sounds like grenade', 'Dropbox 4 · sounds like drop box']);
+  assert.equal((await call('/api/one/vocab')).terms.length, before);
+  await p.setInputFiles(`${L} .vocab-import input[type=file]`, { name: 'names.csv', mimeType: 'text/csv', buffer: Buffer.from('Word,Sounds like\nManish,"man ish, monish"\nOllama,oh lama\n') });
+  await p.waitForFunction(() => document.querySelector('.vocab-preview')?.textContent?.includes('Manish · sounds like man ish, monish'));
+  await p.click(`${L} .vocab-import button.primary`);
+  await p.waitForFunction(() => /^Imported: 2 new, 0 with/.test(document.querySelector('[data-list=vocab] > .msg')?.textContent ?? ''));
+  await p.fill('[data-list-search]', 'monish');
+  assert.equal(await p.locator(`${L} li[data-key]`).count(), 1);
+  assert.equal(await p.inputValue(`${L} .vocab-import textarea`), '');
+  await shots('vocabulary-import', '#settings/voice/vocab/all', `${L} li[data-key]`, async (q) => {
+    await q.click(`${L} .vocab-import summary`);
+    await q.fill(`${L} .vocab-import textarea`, 'Granite: grenade\nBright Path Academy: bride path\nDropbox 4: drop box\nÇelik 3');
+    await q.waitForSelector(`${L} .vocab-preview:not([hidden])`);
+    await q.locator(`${L} .vocab-import`).scrollIntoViewIfNeeded();
+  });
 });
 
 // ---------------------------------------------------------------- the pages, all

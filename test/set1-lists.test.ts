@@ -83,3 +83,9 @@ test('the address of a list as it shows: written and read back, odd characters t
   assert.equal(L.plural(1, 'skill'), '1 skill');
   assert.equal(L.plural(0, 'skill'), '0 skills');
 });
+
+test('a .csv file as the table the import reads (VOC1)', () => {
+  assert.equal(L.csvTable('Word,Sounds like\r\nKriya,"Kria, Discria"\r\n\r\nAcme Bakes,acne bakes,ack me\r\nPlain'), '| Word | Sounds like |\n| Kriya | Kria, Discria |\n| Acme Bakes | acne bakes, ack me |\n| Plain |  |');
+  assert.equal(L.csvTable('\uFEFFGranite;grenade'), '| Granite | grenade |');
+  assert.equal(L.csvTable('"say ""hi""",a|b'), '| say "hi" | a b |');
+});

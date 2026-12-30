@@ -55,3 +55,27 @@ export function pick(items, { q = '', f = '', sort = '' }, def) {
   const out = items.filter((x) => (!filter || filter.test(x)) && matches(q, def.text(x)));
   return order ? out.sort(order.cmp) : out;
 }
+
+/** A .csv file (a word, then what it sounds like, in one cell or several) as the table the import reads. */
+export function csvTable(text) {
+  const src = String(text).replace(/^\uFEFF/, '');
+  const first = src.split(/\r?\n/, 1)[0];
+  const sep = [',', ';', '\t'].reduce((a, b) => (first.split(b).length > first.split(a).length ? b : a));
+  const rows = [[]];
+  let cell = '';
+  let quoted = false;
+  const end = () => (rows.at(-1).push(cell.replace(/[|\r\n]+/g, ' ').trim()), (cell = ''));
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (src[i + 1] === '"') (cell += c), i++;
+      else quoted = false;
+    } else if (c === '"' && !cell.trim()) (quoted = true), (cell = '');
+    else if (c === sep) end();
+    else if (c === '\n') end(), rows.push([]);
+    else cell += c;
+  }
+  end();
+  return rows.filter((r) => r[0]).map((r) => `| ${r[0]} | ${r.slice(1).filter(Boolean).join(', ')} |`).join('\n');
+}
