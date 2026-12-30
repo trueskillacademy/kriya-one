@@ -86,7 +86,7 @@ async function open(o: { dark?: boolean; phone?: boolean } = {}) {
   ctx.setDefaultTimeout(5000);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/ERR_NETWORK_CHANGED/.test(m.text()) /* the machine's network, not the page */ && errors.push(`${m.text()} ${m.location().url}`));
   await ctx.addCookies([{ name: cookie.slice(0, cookie.indexOf('=')), value: cookie.slice(cookie.indexOf('=') + 1), url: BASE }]);
   return page;
 }
@@ -304,7 +304,7 @@ test('Automations: the card keeps the webhook address; the page has every row an
   await p.waitForSelector(`${row} [data-act=pause]:has-text("Pause")`);
   assert.equal((await call('/api/one/state')).automations[0].paused, false, 'the row knows what it is now');
   await p.click(`${row} [data-act=run]`);
-  await p.waitForSelector(`${row} .k-status[data-for-action]:not([data-result=busy])`);
+  await p.waitForFunction((s) => !document.querySelector(`${s} [aria-busy=true]`), row);
   // A webhook: its address, its secret in place, a new one.
   await go(p, '#settings/work/automations/all?f=webhook');
   await p.waitForFunction(() => document.querySelectorAll('[data-list=automations] li .hook').length === 4);
@@ -312,6 +312,9 @@ test('Automations: the card keeps the webhook address; the page has every row an
   await p.click(`${hook} [data-act=secret]`);
   await p.waitForSelector(`${hook} .secret code`);
   assert.equal(await p.textContent(`${hook} .secret code`), 'whk_not_real_3');
+  await p.fill('[data-list-search]', 'webhook 4');
+  await p.fill('[data-list-search]', '');
+  assert.equal(await p.textContent(`${hook} .secret code`), 'whk_not_real_3', 'still there when the list is drawn again');
   await p.click(`${hook} [data-act=rotate]`);
   await p.waitForFunction((s) => !/not_real/.test(document.querySelector(`${s} .secret code`)?.textContent ?? 'not_real'), hook);
   await shots('automations-card', '#settings/work/automations', '[data-summary=automations]');

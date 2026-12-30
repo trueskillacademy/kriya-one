@@ -47,14 +47,15 @@ export function automationsPage() {
       say($m, err.message, 'err');
     }
   });
-  // A webhook's secret: fetched on request, shown in place (right under its button), never kept in the page's state.
+  // A webhook's secret: fetched on request, shown in place (right under its button) until the page is left, also when
+  // the list is drawn again meanwhile; never in the state the cards share.
+  const secrets = new Map();
   const secret = (a, what) => (e) => {
-    const $out = e.currentTarget.closest('li').querySelector('.secret');
     return busy(e.currentTarget, async () => {
       try {
         const r = await api(`/api/one/automations/${a.id}/${what}`, {});
-        $out.replaceChildren(h('code', { class: 'sel' }, r.secret));
-        $out.hidden = false;
+        secrets.set(a.id, r.secret);
+        page.draw();
         say($m, what === 'rotate' ? `New secret for ${a.name}: the old one stops working now.` : '', what === 'rotate' ? 'ok' : '');
       } catch (err) {
         say($m, err.message, 'err');
@@ -69,7 +70,7 @@ export function automationsPage() {
       h('code', { class: 'sel' }, a.webhook.url),
       h('span', { class: 'muted' }, ' · POST with the header ', h('code', {}, 'x-kriya-token'), ` (${a.webhook.tokenHint || 'no secret'})`),
       h('div', { class: 'row' }, h('button', { type: 'button', 'data-act': 'secret', 'aria-label': `Show secret of ${a.name}`, onclick: secret(a, 'secret') }, 'Show secret'), h('button', { type: 'button', 'data-act': 'rotate', 'aria-label': `New secret for ${a.name}`, onclick: secret(a, 'rotate') }, 'New secret')),
-      h('div', { class: 'secret', hidden: true }),
+      h('div', { class: 'secret', hidden: !secrets.has(a.id) }, secrets.has(a.id) ? h('code', { class: 'sel' }, secrets.get(a.id)) : null),
     );
   const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const RESULT = { running: 'running', 'awaiting-approval': 'waits for your approval', done: 'done', failed: 'failed', timeout: 'took too long', skipped: 'skipped' };
