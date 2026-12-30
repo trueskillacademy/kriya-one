@@ -888,6 +888,8 @@ async function pump(id: string, resume = false) {
     // A finish report held for the end of the turn goes out now (nothing came in meanwhile).
     const ended = store.state.workers.find((w) => w.id === id);
     if (ended) sendReport(ended);
+    // Stopped the moment it started: its terminal session may have opened after the stop had ended it.
+    if (ended?.status === 'stopped') await session(ended).kill().catch(() => {});
     pumping.delete(id);
     publish();
     // Resumed while the stopped loop was still ending.

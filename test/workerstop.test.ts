@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // WORKERSTOP1: a worker stopped while its question was open does not go on showing "Needs you", an answer its shell never
-// took is kept for it.
+// took is kept for it, and a worker stopped the moment it starts leaves no terminal session open.
 // Real workers.ts and host workers; the engine is a program that ends at once (its terminal stays open, as Claude's does).
 
 const ROOT = tmpDir('t2-wstop-');
@@ -53,6 +53,19 @@ test('stopped while its shell waits (kriya ask): the wait ends, and an answer it
   assert.equal(r.queued, w.pending.length);
   await assert.rejects(() => workers.askMasterWait(id, { timeout_s: 1 }), /no question is waiting/);
   assert.equal(view(id).awaitingAnswer, false);
+});
+
+test('a worker stopped as it starts leaves no terminal session open', { timeout: 60_000 }, async () => {
+  const ids: string[] = [];
+  for (const ms of [0, 0, 1, 2, 5, 10, 20, 60]) {
+    const id = await idOf(spawn());
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    await workers.stopWorker(id);
+    ids.push(id);
+  }
+  await new Promise((r) => setTimeout(r, 4000));
+  const open = spawnSync('tmux', ['-L', SOCK, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf8' }).stdout;
+  assert.deepEqual(open.split('\n').filter((s) => ids.some((id) => s.includes(id))), []);
 });
 
 test('a host worker stopped while its question is open: the same', async () => {
