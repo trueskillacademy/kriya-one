@@ -1,6 +1,6 @@
 // SET2 Sign-ins: one grid of tiles, one per account Kriya signs in to: the AI you already pay for (Claude, ChatGPT,
 // Google Gemini: each opens its own sign-in, engine.js signInBox), Telegram, and publishing with Google (Firebase);
-// Gmail and Instagram only once their connectors are there (Q1: no "coming soon" tiles). Its AI brain (Express): which
+// email once an account is there (cards/mail.js) and Instagram only once its connector is (Q1: no "coming soon" tiles). Its AI brain (Express): which
 // of the signed-in AIs the assistant thinks with. Email & social: the connectors that are set up.
 import { confirm } from '../../kit/kit.js';
 import { icon } from '../../icons.js';
@@ -79,7 +79,7 @@ export function signinsCard() {
       ),
       tile({ id: 'telegram', mark: 'send', name: 'Telegram', line: 'Chat with your assistant from Telegram.', state: tgOn ? 'Connected' : tg.owner ? 'Paused' : 'Not connected', kind: tgOn ? 'ok' : 'off', action: h('a', { class: 'small', href: '#settings/signins/telegram' }, tgOn ? 'Manage ›' : 'Connect ›') }),
       tile({ id: 'firebase', mark: 'external-link', name: 'Publish with Google', line: 'Publish websites and apps with your Google account.', state: pub ? 'Signed in' : 'Not signed in', kind: pub ? 'ok' : 'off', action: h('a', { class: 'small', href: adv ? '#settings/signins/firebase' : '#settings/files/firebase' }, pub ? 'Manage ›' : 'Sign in ›') }),
-      ...(S.connectors?.gmail ? [tile({ id: 'gmail', mark: 'message-square', name: 'Gmail', line: 'Your assistant can read and draft email.', state: 'Connected', kind: 'ok', action: h('a', { class: 'small', href: '#settings/signins/email' }, 'Details ›') })] : []),
+      ...(S.connectors?.gmail ? [tile({ id: 'gmail', mark: 'message-square', name: 'Email', line: 'Your assistant can read and draft email.', state: S.connectors.mail > 1 ? `${S.connectors.mail} accounts` : 'Connected', kind: 'ok', action: h('a', { class: 'small', href: '#settings/signins/email' }, 'Manage ›') })] : []),
       ...(S.connectors?.instagram ? [tile({ id: 'instagram', mark: 'sparkles', name: 'Instagram', line: 'Post and schedule from chat.', state: 'Connected', kind: 'ok', action: h('a', { class: 'small', href: '#settings/signins/email' }, 'Details ›') })] : []),
     ];
     const e = open ? ai.find((x) => x.id === open) : null;
@@ -144,13 +144,12 @@ export function brainCard() {
   return live($card, draw);
 }
 
-/** Email & social: the connectors that are set up (shown only then). */
+/** Email & social: Instagram, once it is set up (the mail accounts: cards/mail.js). */
 export function connectorsCard() {
   const c = S.connectors ?? {};
   return h('section', { class: 'card' },
-    h('h2', {}, 'Email & social'),
+    h('h2', {}, 'Social'),
     h('ul', { class: 'signin-grid' },
-      c.gmail ? tile({ id: 'gmail', mark: 'message-square', name: 'Gmail', line: 'Your assistant can read your email and write drafts; it asks you before it sends anything.', state: 'Connected', kind: 'ok', action: null }) : null,
       c.instagram ? tile({ id: 'instagram', mark: 'sparkles', name: 'Instagram', line: 'Post and schedule from chat.', state: 'Connected', kind: 'ok', action: null }) : null),
     h('p', { class: 'muted small' }, 'To change an account, ask your assistant in chat.'));
 }

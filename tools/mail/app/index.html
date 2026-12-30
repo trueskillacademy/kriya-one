@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- same-origin: no Referer ever leaves this server (mail links open with noreferrer); this server needs it to
      load the app's scripts (server/panelauth.ts scriptGate) --><meta name="referrer" content="same-origin">
-<title>Gmail</title>
+<title>Mail</title>
 <link rel="icon" href="data:,">
 <!-- In a window of the OS view its title bar has the name: the page leaves its own out (app.css [data-os]). -->
 <script>if (new URLSearchParams(location.search).has('os')) document.documentElement.dataset.os = '';</script>
@@ -34,10 +34,11 @@
 
 <header class="top">
   <button class="icon-btn" id="menuBtn" aria-label="Folders" aria-controls="rail" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
-  <div class="brand"><span class="logo" aria-hidden="true">M</span><span>Gmail</span><span class="account" id="account"></span></div>
+  <div class="brand"><span class="logo" aria-hidden="true">M</span><span>Mail</span><span class="account" id="account"></span></div>
+  <select class="accounts" id="accounts" aria-label="Account" hidden></select>
   <form class="search" id="searchForm" role="search">
     <svg><use href="#i-search"/></svg>
-    <input id="q" type="search" placeholder="Search mail (Gmail syntax: from:bob is:unread)" autocomplete="off" aria-label="Search mail">
+    <input id="q" type="search" placeholder="Search mail (from:bob is:unread)" autocomplete="off" aria-label="Search mail">
   </form>
 </header>
 
@@ -45,7 +46,7 @@
   <nav class="rail" id="rail" aria-label="Folders">
     <button class="compose-btn" id="composeBtn"><svg><use href="#i-pen"/></svg>Compose</button>
     <ul class="folders" id="folders"></ul>
-    <div class="rail-h">Labels</div>
+    <div class="rail-h" id="labelsHead">Labels</div>
     <ul class="folders" id="labels"></ul>
   </nav>
   <div class="scrim" id="scrim" hidden></div>
@@ -98,6 +99,7 @@
         <h2 id="cTitle">New message</h2>
         <span class="muted small" id="cStatus" role="status"></span>
       </div>
+      <div class="field" id="cFromRow" hidden><span>From</span><output id="cFrom"></output></div>
       <label class="field"><span>To</span><input id="cTo" autocomplete="off" spellcheck="false"></label>
       <label class="field"><span>Cc</span><input id="cCc" autocomplete="off" spellcheck="false"></label>
       <label class="field"><span>Subject</span><input id="cSubject" autocomplete="off"></label>

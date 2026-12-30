@@ -941,6 +941,15 @@ ul.glance { list-style: none; margin: 0; padding: 0; display: grid; grid-templat
 }
 
 /* Sign-ins: one tile per account. The AI your assistant uses has a primary outline. */
+/* MAIL1 Email accounts (cards/mail.js) */
+.mail-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mail-acc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--ts-border); border-radius: 12px; color: var(--ts-text); }
+.mail-acc .ma-who { flex: 1 1 200px; min-width: 0; display: grid; }
+.mail-acc .ma-who b { overflow-wrap: anywhere; }
+.mail-acc .ma-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+#mail .devcode { margin: 0; }
+#mail ol { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 8px; }
+#mail textarea { width: 100%; box-sizing: border-box; color: var(--ts-text); }
 ul.signin-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 12px; }
 .signin-tile {
   display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px 12px; align-content: start; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg, 14px); background: var(--ts-surface);

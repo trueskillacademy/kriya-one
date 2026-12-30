@@ -34,6 +34,7 @@ import { automationsCard, automationsPage, boardCard } from './cards/work.js';
 import { viewCard } from './cards/view.js';
 import { workersCard } from './cards/workers.js';
 import { glanceCard } from './cards/glance.js';
+import { mailCard } from './cards/mail.js';
 import { brainCard, connectorsCard, signinsCard } from './cards/signins.js';
 import { voiceSimpleCard } from './cards/voicesimple.js';
 import { instructionsCard } from './cards/instructions.js';
@@ -74,6 +75,7 @@ export const MAKERS = {
   signins: signinsCard,
   telegram: telegramCard,
   apps: appsCard,
+  mail: mailCard,
   connectors: connectorsCard,
   phone: phoneCard,
   desktop: desktopCard,

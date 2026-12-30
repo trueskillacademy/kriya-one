@@ -10,9 +10,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { agentPorts, freePort, panelToken, tmpDir } from './harness.ts';
 // @ts-ignore plain JS test helpers of the Gmail tool
-import { startFakeGmail } from '../tools/gmail/test/fake-gmail.mjs';
+import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
-import { INJECTION, OWNER, TRACKER, seed } from '../tools/gmail/test/fixtures.mjs';
+import { INJECTION, OWNER, TRACKER, seed } from '../tools/mail/test/fixtures.mjs';
 
 // The Gmail tool end to end: the real agent server (its mailbox_* verbs and canvas) against a fake Gmail, and the
 // tool's MCP server driven by an MCP client, the way a session uses it. Every verb; small results; the untrusted
@@ -74,7 +74,7 @@ before(async () => {
     const t = setInterval(() => out.includes('upa: http') && (clearInterval(t), resolve()), 50);
     server.on('exit', (c) => reject(new Error(`server exited ${c}: ${out}`)));
   });
-  const transport = new StdioClientTransport({ command: 'node', args: [path.join(REPO, 'tools', 'gmail', 'mcp.mjs')], cwd: path.join(REPO, 'tools', 'gmail'), env: { PATH: process.env.PATH!, UPA_API: BASE, UPA_TOKEN: TOKEN, UPA_HOME: HOME, GMAIL_DOWNLOAD_DIR: DL }, stderr: 'pipe' });
+  const transport = new StdioClientTransport({ command: 'node', args: [path.join(REPO, 'tools', 'mail', 'mcp.mjs')], cwd: path.join(REPO, 'tools', 'mail'), env: { PATH: process.env.PATH!, UPA_API: BASE, UPA_TOKEN: TOKEN, UPA_HOME: HOME, GMAIL_DOWNLOAD_DIR: DL }, stderr: 'pipe' });
   client = new Client({ name: 'gmail-test', version: '1.0.0' });
   await client.connect(transport);
   mcpPid = transport.pid ?? 0;
@@ -202,7 +202,7 @@ describe('drafts and sending', () => {
   test('mail_draft saves to Drafts (APPEND), opens the app and says which approval to ask', async () => {
     const t = await call('mail_draft', { to: 'Carol Chen <carol@partner.example.test>', cc: 'dana@corp.example.test', subject: 'Agenda for Monday', body: 'Hi Carol,\n\nHere is the agenda.\n\nOwner' });
     draft = t.match(/^Draft saved: (\d+)\./)![1]!;
-    assert.match(t, /Open in the Gmail app \(canvas item c\w+\)\./);
+    assert.match(t, /Open in the mail app \(canvas item c\w+\)\./);
     const ask = JSON.parse(t.match(/request_approval\((\{.*?\})\), end your turn/)![1]!);
     assert.equal(ask.title, 'Send email: Agenda for Monday');
     assert.equal(ask.details, `Draft ${draft}\nTo: Carol Chen <carol@partner.example.test>\nCc: dana@corp.example.test\nSubject: Agenda for Monday\n\nHi Carol,\n\nHere is the agenda.\n\nOwner`);
@@ -262,7 +262,7 @@ describe('drafts and sending', () => {
     assert.match(await call('mail_list', { folder: 'sent' }), /\| to Carol Chen \| Agenda for Monday \|/);
     assert.match(await call('mail_send', { draft_id: draft, approval_id: ok }, true), /no draft|already used/);
     const audit = fs.readFileSync(path.join(HOME, 'state', 'guard-audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.tool === 'gmail' && e.result === 'allowed' && e.approvalId === ok), 'audited');
+    assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.tool === 'mail' && e.result === 'allowed' && e.approvalId === ok), 'audited');
     assert.ok(audit.some((e) => e.kind === 'outward' && e.action === 'mail.send' && e.result === 'refused' && e.approvalId === other), 'the refusal audited');
   });
 
@@ -275,9 +275,9 @@ describe('drafts and sending', () => {
   });
 
   test('mail_show drives the app and reports what is open', async () => {
-    assert.match(await call('mail_show', { folder: 'Work' }), /Gmail app open \(canvas item c\w+\)/);
-    assert.match(await call('mail_show', { id: m.lunch.msgid }), /Gmail app open/);
-    assert.match(await call('mail_show', {}), new RegExp(`^Gmail app \\(canvas item c\\w+\\): Work · page 1 · selected: ${m.lunch.msgid} \\("Lunch tomorrow\\?" from Bob Builder\\)$`));
+    assert.match(await call('mail_show', { folder: 'Work' }), /Mail app open \(canvas item c\w+\)/);
+    assert.match(await call('mail_show', { id: m.lunch.msgid }), /Mail app open/);
+    assert.match(await call('mail_show', {}), new RegExp(`^Mail app \\(canvas item c\\w+\\): Work · page 1 · selected: ${m.lunch.msgid} \\("Lunch tomorrow\\?" from Bob Builder\\)$`));
     await call('mail_show', { query: 'from:bob' });
     assert.match(await call('mail_show', {}), /: all · search "from:bob" · page 1/);
   });

@@ -42,6 +42,8 @@ export interface Manifest {
   data?: 'files' | 'sqlite';
   /** Per-app wizard choice & publish metadata (PUB1: personal Kriya tools have publishable: false). */
   publish?: Record<string, unknown>;
+  /** A built-in tool's earlier names (MAIL1: "gmail" for mail): whatever names one goes on working (canonicalSlug). */
+  aliases?: string[];
 }
 
 export interface Tool extends Manifest {
@@ -77,6 +79,18 @@ function readTool(dir: string, source: Tool['source']): Tool | null {
 }
 
 /**
+ * MAIL1: a user's tool named like a built-in one that was renamed. By its new name (their own "mail"): theirs keeps it, the
+ * built-in one goes by its earlier name. By its earlier name ("gmail"): theirs replaces it, as it did before the rename.
+ */
+function makeRoom(found: Map<string, Tool>, slug: string) {
+  const old = [...found.values()].find((b) => b.source === 'builtin' && b.aliases?.includes(slug));
+  if (old) return void found.delete(old.slug);
+  const b = found.get(slug);
+  const alias = b?.source === 'builtin' ? b.aliases?.[0] : undefined;
+  if (b && alias) found.set(alias, { ...b, slug: alias, aliases: [] });
+}
+
+/**
  * Re-scan both tool folders. A user tool with the same slug as a built-in one replaces it. UPA_TOOLS picks which
  * built-in tools load; user tools always do.
  */
@@ -85,10 +99,12 @@ export function loadTools(): Tool[] {
   for (const [root, source] of [[paths.repoTools, 'builtin'], [paths.userTools, 'user']] as const) {
     if (!fs.existsSync(root)) continue;
     for (const d of fs.readdirSync(root).sort()) {
-      if (source === 'builtin' && config.tools !== 'all' && !config.tools.includes(d)) continue;
       const t = readTool(path.join(root, d), source);
+      if (source === 'builtin' && config.tools !== 'all' && ![d, ...(t?.aliases ?? [])].some((n) => config.tools.includes(n))) continue;
       if (t && source === 'builtin' && t.optIn && !optedIn.has(t.slug)) continue;
-      if (t) found.set(t.slug, t);
+      if (!t) continue;
+      if (source === 'user') makeRoom(found, t.slug);
+      found.set(t.slug, t);
     }
   }
   tools = [...found.values()];
@@ -97,7 +113,12 @@ export function loadTools(): Tool[] {
 }
 
 export const listTools = () => tools;
-export const getTool = (slug: string) => tools.find((t) => t.slug === slug && !t.error);
+/** The name a tool has now, for one of its earlier names; any other name as it is. */
+export const canonicalSlug = (slug: string) => (tools.some((t) => t.slug === slug) ? slug : (tools.find((t) => t.source === 'builtin' && t.aliases?.includes(slug))?.slug ?? slug));
+export const getTool = (slug: string) => {
+  const now = canonicalSlug(slug);
+  return tools.find((t) => t.slug === now && !t.error);
+};
 
 /**
  * Secrets for tools: state/secrets.env merged with the launchpad's UPA_SECRETS_FILE (the file wins), minus the
@@ -142,6 +163,7 @@ export function stdioEntry(t: Tool, token: string, secrets = readSecrets()): { c
       UPA_NODE_MODULES: process.env.UPA_NODE_MODULES || path.join(config.appRoot, 'node_modules'),
       ...(config.sharedDir ? { UPA_SHARED: config.sharedDir, UPA_SHARED_DIR: config.sharedDir, KRIYA_SHARED_ROOT: config.sharedDir } : {}),
       UPA_TOOL_DIR: t.dir,
+      ...(t.source === 'builtin' && t.slug !== path.basename(t.dir) ? { UPA_TOOL_SLUG: t.slug } : {}),
       UPA_PUBLIC_BASE_URL: secrets.UPA_PUBLIC_BASE_URL ?? process.env.UPA_PUBLIC_BASE_URL ?? '',
       // Kriya One: the tools say where its settings are (e.g. the web-browser tool: Kriya One settings → Vault).
       ...(config.mode === 'one' ? { KRIYA_MODE: 'one' } : {}),
@@ -214,8 +236,9 @@ export function devtoolsSaveTo(folder: string): string | null {
 export function mcpServersFor(token: string, which: 'all' | string[], worker?: { workerFolder: string }): Record<string, Record<string, unknown>> {
   const secrets = readSecrets();
   const out: Record<string, Record<string, unknown>> = {};
+  const named = which === 'all' ? [] : which.map(canonicalSlug);
   for (const t of tools) {
-    if (which !== 'all' && !which.includes(t.slug)) continue;
+    if (which !== 'all' && !named.includes(t.slug)) continue;
     if (which === 'all' && t.master === false) continue;
     const e = stdioEntry(t, token, secrets);
     if (!e) continue;
@@ -231,13 +254,13 @@ export function mcpServersFor(token: string, which: 'all' | string[], worker?: {
 /**
  * Every tool marked for workers (manifest "workers": true). Until JAIL3 (c) every worker got all of them; now a worker's
  * default is its kind of task's list (engineregistry.ts kindTools). Automations still use this when their brief
- * names no tools (a mail triage set up before needs gmail). WORKERTOOL1: with the user's tools whose manifest can't be read
+ * names no tools (a mail triage set up before needs mail). WORKERTOOL1: with the user's tools whose manifest can't be read
  * (it can't say whether it is for workers): workers.ts leaves them out and says so.
  */
 export const workerDefaultTools = () => tools.filter((t) => (t.error ? t.source === 'user' : t.workers && t.mcp)).map((t) => t.slug);
 
 /** The slugs of a list that are installed here as a tool with an MCP server (others are skipped), in the list's order. */
-export const installedOf = (slugs: string[]) => slugs.filter((s, i) => slugs.indexOf(s) === i && tools.some((t) => t.slug === s && !t.error && t.mcp));
+export const installedOf = (slugs: string[]) => slugs.map(canonicalSlug).filter((s, i, all) => all.indexOf(s) === i && tools.some((t) => t.slug === s && !t.error && t.mcp));
 
 /** WORKERTOOL1: of these slugs, the tools the user added that run an MCP server (they run in the worker's own sandbox). */
 export const userToolsOf = (slugs: string[]) => tools.filter((t) => t.source === 'user' && !t.error && t.mcp && slugs.includes(t.slug)).map((t) => t.slug);

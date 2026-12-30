@@ -39,6 +39,7 @@ const PERMANENT_TOOLS = new Set([
   'music-player',
   'web-browser',
   'android-device',
+  'mail',
   'gmail',
   'desktop',
   'file-search',

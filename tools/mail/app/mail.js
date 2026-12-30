@@ -1,4 +1,4 @@
-// The Gmail tool's mail handling, shared by the MCP server (node) and the canvas app (browser): no imports, only
+// The mail tool's mail handling, shared by the MCP server (node) and the canvas app (browser): no imports, only
 // TextDecoder/TextEncoder/atob/btoa. Parses RFC 822 (MIME parts, transfer encodings, charsets, encoded words),
 // turns HTML into short plain text, trims quoted replies and signatures, and keeps the injection hygiene in one place:
 //   - hidden text is dropped (display:none, visibility:hidden, opacity 0, tiny or white text, zero height, the
@@ -426,10 +426,14 @@ export function buildMessage({ to, cc, bcc, subject, body, inReplyTo, references
   return `${h.join('\r\n')}\r\n\r\n${qpEncode(String(body ?? ''))}\r\n`;
 }
 
-/** The approval text the send check expects: the draft id, every recipient, the subject, and the start of the body. */
-export function approvalFor(draftId, msg, body) {
+/**
+ * The approval text the send check expects: the draft id, the account it goes out from (`from`: with several accounts),
+ * every recipient, the subject, and the start of the body.
+ */
+export function approvalFor(draftId, msg, body, from = '') {
   const all = (l) => addressLine(l);
-  const lines = [`Draft ${draftId}`, `To: ${all(msg.to)}`];
+  // (The sender first: a small approval card shows only the beginning.)
+  const lines = [...(from ? [`From: ${from}`] : []), `Draft ${draftId}`, `To: ${all(msg.to)}`];
   if (msg.cc.length) lines.push(`Cc: ${all(msg.cc)}`);
   if (msg.bcc.length) lines.push(`Bcc: ${all(msg.bcc)}`);
   lines.push(`Subject: ${msg.subject}`, '', cap(body, 600).text);

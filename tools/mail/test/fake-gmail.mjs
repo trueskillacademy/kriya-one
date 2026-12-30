@@ -120,7 +120,11 @@ const header = (raw, name) => {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeGmail({ user = 'owner@example.test', password = 'pw', labels = ['Work', 'Receipts'] } = {}) {
+export async function startFakeGmail({ user = 'owner@example.test', password = 'pw', labels = ['Work', 'Receipts'], plain = false } = {}) {
+  // plain: another mail server, without Gmail's extensions. hooks.onData() says how a message handed over ends:
+  // {reply: '550 …'} refused, {cut: true} taken and no answer, {wait: ms} before the answer. hooks.refuse: {RCPT: '550 …'}.
+  const EXT = plain ? '' : ' X-GM-EXT-1';
+  const hooks = { onData: null, refuse: {} };
   const messages = [];
   const sent = [];
   const commands = [];
@@ -266,7 +270,7 @@ export async function startFakeGmail({ user = 'owner@example.test', password = '
     let selected = null;
     let pending = null; // a command waiting for a literal: {head: Buffer[], lits: Buffer[], need}
     const out = (s) => sock.write(s);
-    out('* OK [CAPABILITY IMAP4rev1 X-GM-EXT-1 UIDPLUS MOVE SPECIAL-USE] Fake Gmail ready\r\n');
+    out(`* OK [CAPABILITY IMAP4rev1${EXT} UIDPLUS MOVE SPECIAL-USE] Fake Gmail ready\r\n`);
 
     function run(line, lits) {
       const t = tokens(line);
@@ -287,7 +291,7 @@ export async function startFakeGmail({ user = 'owner@example.test', password = '
         args = args.slice(1);
       }
       try {
-        if (cmd === 'CAPABILITY') return out('* CAPABILITY IMAP4rev1 X-GM-EXT-1 UIDPLUS MOVE SPECIAL-USE\r\n'), ok();
+        if (cmd === 'CAPABILITY') return out(`* CAPABILITY IMAP4rev1${EXT} UIDPLUS MOVE SPECIAL-USE\r\n`), ok();
         if (cmd === 'NOOP' || cmd === 'ID' || cmd === 'ENABLE') return ok();
         if (cmd === 'LOGOUT') return out('* BYE bye\r\n'), ok(), sock.end();
         if (cmd === 'LOGIN') {
@@ -415,10 +419,17 @@ export async function startFakeGmail({ user = 'owner@example.test', password = '
           buf = buf.slice(end + 5);
           data = null;
           const raw = Buffer.from(body, 'latin1');
+          const end_ = hooks.onData?.() ?? {};
+          if (end_.reply) {
+            env = null;
+            out(end_.reply);
+            continue;
+          }
           sent.push({ ...env, raw });
           add({ raw, labels: ['\\Sent'], flags: ['\\Seen'], date: new Date() });
           env = null;
-          out('250 2.0.0 OK queued');
+          if (end_.cut) return void sock.destroy();
+          setTimeout(() => out('250 2.0.0 OK queued'), end_.wait ?? 0);
           continue;
         }
         const nl = buf.indexOf('\r\n');
@@ -440,7 +451,8 @@ export async function startFakeGmail({ user = 'owner@example.test', password = '
           if (!authed) out('530 5.7.0 Authentication Required');
           else (env = { from: line.match(/<([^>]*)>/)?.[1] ?? '', to: [] }), out('250 2.1.0 OK');
         } else if (verb === 'RCPT') {
-          if (!env) out('503 5.5.1 MAIL first');
+          if (hooks.refuse.RCPT) out(hooks.refuse.RCPT);
+          else if (!env) out('503 5.5.1 MAIL first');
           else env.to.push(line.match(/<([^>]*)>/)?.[1] ?? ''), out('250 2.1.5 OK');
         } else if (verb === 'DATA') {
           if (!env?.to.length) out('503 5.5.1 RCPT first');
@@ -456,14 +468,16 @@ export async function startFakeGmail({ user = 'owner@example.test', password = '
 
   const sockets = new Set();
   const track = (fn) => (s) => (sockets.add(s), s.on('close', () => sockets.delete(s)), fn(s));
-  const imapServer = net.createServer(track(session));
+  const imapSockets = new Set();
+  const imapServer = net.createServer(track((s) => (imapSockets.add(s), session(s))));
   const smtpServer = net.createServer(track(smtp));
   await new Promise((r) => imapServer.listen(0, '127.0.0.1', r));
   await new Promise((r) => smtpServer.listen(0, '127.0.0.1', r));
   return {
     imapPort: imapServer.address().port,
     smtpPort: smtpServer.address().port,
-    messages, sent, commands, expunges, add,
+    messages, sent, commands, expunges, add, hooks,
+    dropImap: () => imapSockets.forEach((s) => (s.destroy(), imapSockets.delete(s))),
     byMsgid: (id) => messages.find((m) => m.msgid === String(id)),
     close() {
       for (const s of sockets) s.destroy();

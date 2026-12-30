@@ -576,7 +576,7 @@ Advanced only (in Express: Your assistant → Its AI brain, and Sign-ins).
   leaves it to the engine), and **Tools workers get**: the tools a worker of each kind gets when the assistant doesn't
   name them (built in: coding gets the web browser and file search, plus the code graph and Web DevTools where they
   are on; research the web browser; images and mechanical jobs none). Check or uncheck tools per kind, or **Built-in**
-  to go back. Gmail, the phone and the desktop are in no list: the assistant names them for the one worker that needs
+  to go back. Mail, the phone and the desktop are in no list: the assistant names them for the one worker that needs
   them. The same tab has **Keep the assistant free** and **Compact by itself** (the assistant at 70 %, each worker at
   80 % of its context, by default).
 - **Your own models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
@@ -602,10 +602,26 @@ lists the models your Claude Code offers; if you never picked one, the assistant
   first; the assistant can't use it until you sign in again). The tiles for **Telegram** and **Publish with Google**
   lead to their own cards.
 - **Chat apps**: [Telegram](#telegram).
-- **Email & social**: Gmail and Instagram, once they are connected.
+- **Email**: the mail accounts your assistant may use, below.
 - **Developer accounts** (Advanced): GitHub, below.
 - **Google Cloud** (Advanced): Firebase / Google Cloud, below; also in Files & publishing → **Publish websites &
   apps**.
+
+**Email**: the list has every mail account your assistant can use; add as many as you like.
+
+- **Add Gmail**: turn on 2-Step Verification for your Google account, make an **app password**
+  (myaccount.google.com/apppasswords) and paste it with your address. Kriya checks it, then keeps it in your Vault; the
+  assistant asks you once after each start before it uses it.
+- **Add Outlook.com** (Outlook, Hotmail, Live) or **Add Microsoft 365** (work or school): sign in on Microsoft's own page.
+  When you open Kriya from another device you get a code to type there instead. If your company wants its administrator
+  to agree first, Kriya says so and gives you the text to send them. While it says **not set up yet**, this Kriya has no
+  Microsoft client ID: whoever looks after it adds one.
+- **Sign in again** shows when an account was signed out. **Remove** stops Kriya using an account and deletes its sign-in
+  here; your mail stays where it is.
+
+Ask for what you want by account ("what's new in my work mail?"). With several accounts every request to send says
+which one the mail goes out from, and nothing is sent before you approve it. A Gmail you set up earlier stays first in
+the list and goes on working.
 
 **GitHub**: press **Sign in to GitHub** (it signs in with GitHub CLI, GitHub's own app: nothing to set up; on a
 computer without GitHub CLI, Kriya first downloads GitHub's official release into its own folder and checks it, while

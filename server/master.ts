@@ -333,7 +333,7 @@ function workersReference() {
 \`spawn_worker\`: \`name\`, \`task\` (what), \`approach\` (how), \`verification\` (what they must check before reporting), \`folder\`
 (where they work; defaults to \`${paths.workspaces}/<name>\`), \`model\` (opus / fable / sonnet / haiku, or a full model id),
 \`effort\` (low / medium / high / xhigh / max), \`tools\` (tool slugs; left out: the user's tools for the \`kind\` of task, e.g.
-coding gets web-browser and file-search; name gmail, android-device or desktop only for a worker that needs them) and
+coding gets web-browser and file-search; name mail, android-device or desktop only for a worker that needs them) and
 \`extra_dirs\`. Several can run in parallel.
 
 - \`worker_transcript\` shows a worker's session step by step (only: "problems" for what it was denied or failed);
@@ -389,7 +389,7 @@ export function referenceFiles(): Record<string, string> {
     'engines.md': enginesReference(),
   };
   for (const t of listTools().filter((x) => !x.error)) {
-    const setupNote = SETUP_TOOLS[t.slug] && config.mode === 'one' ? `\n\nNeeds ${SETUP_TOOLS[t.slug].how}.` : '';
+    const setupNote = SETUP_TOOLS[t.slug] && t.source === 'builtin' && config.mode === 'one' ? `\n\nNeeds ${SETUP_TOOLS[t.slug].how}.` : '';
     // A built-in tool's longer how-to (tools/<slug>/notes.md: examples, gotchas) follows its description.
     let notes = '';
     if (t.source === 'builtin') {
@@ -398,6 +398,7 @@ export function referenceFiles(): Record<string, string> {
       } catch {}
     }
     files[`tools/${t.slug}.md`] = `# ${t.name} (\`${t.slug}\`)\n\n${t.description}${setupNote}\n${notes}`;
+    for (const a of t.source === 'builtin' ? (t.aliases ?? []) : []) files[`tools/${a}.md`] ??= `# ${a}: now \`${t.slug}\`\n\nIts notes are in reference/tools/${t.slug}.md.\n`;
   }
   return files;
 }
@@ -690,7 +691,7 @@ export function pendingSetupNote(now = new Date()): { note: string; commit: () =
   const changed = Object.entries(parts).filter(([k, v]) => told.parts[k] !== v);
   const gone = Object.keys(told.parts).filter((k) => !parts[k]);
   const what = changes(told.setup, setup);
-  if (changed.some(([k]) => k === 'Tools') && !what.some((w) => /phone|computer|Gmail/.test(w))) what.push('the tool list changed');
+  if (changed.some(([k]) => k === 'Tools') && !what.some((w) => /phone|computer|Email/.test(w))) what.push('the tool list changed');
   if (changed.some(([k]) => k.startsWith('Memory and skills'))) what.push('your skills changed');
   if (!changed.length && !gone.length) return { note: '', commit };
   const clock = now.toISOString().slice(11, 16);

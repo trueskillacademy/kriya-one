@@ -6,9 +6,9 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { tmpDir } from './harness.ts';
 // @ts-ignore plain JS test helpers of the Gmail tool
-import { mime, startFakeGmail } from '../tools/gmail/test/fake-gmail.mjs';
+import { mime, startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
-import { OWNER, seed } from '../tools/gmail/test/fixtures.mjs';
+import { OWNER, seed } from '../tools/mail/test/fixtures.mjs';
 
 // The mailbox behind the Gmail tool (server/mailbox.ts) against a fake Gmail (IMAP with Gmail's extensions + SMTP):
 // folders by role, paged rows, X-GM-RAW search, a raw message, a thread, every action (trash = the Bin, never an

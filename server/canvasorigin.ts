@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
+import { getTool } from './tools.ts';
 
 export const PREFIX = '/_c/';
 export const IDLE_MS = 30 * 60_000;
@@ -39,7 +40,8 @@ export type Grant<V> = { scope: Scope; viewer: V; created: number; used: number 
 
 // The panel routes a tool's app may call besides its own (they check the viewer themselves).
 const TOOL_ROUTES: Record<string, RegExp[]> = {
-  gmail: [/^\/api\/mail\/\w+$/],
+  mail: [/^\/api\/mail\/\w+$/],
+  gmail: [/^\/api\/mail\/\w+$/], // its earlier name (MAIL1)
   'web-browser': [/^\/api\/browser-handoffs\/bh[a-z0-9]{6}(\/done)?$/],
 };
 // Static and public files any page may load: the bridge, the panel's kit and icons, the brand.
@@ -131,6 +133,7 @@ export function allows(scope: Scope, p: string, method: string): boolean {
   }
   if (scope.kind === 'canvas') return p.startsWith(`/canvas/${scope.item}/`);
   if (p === `/tools/${scope.slug}/app` || p.startsWith(`/tools/${scope.slug}/app/`)) return true;
+  if (scope.slug === 'mail' && getTool('mail')?.source === 'user') return false; // their own tool of that name: not the mailbox
   return (TOOL_ROUTES[scope.slug] ?? []).some((r) => r.test(p));
 }
 

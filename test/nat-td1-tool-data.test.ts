@@ -74,7 +74,7 @@ describe('NAT-TD1 · a Kriya tool can write its tool-data whatever the engine, o
   const WITH_DATA = toolsWritingToolData();
 
   test('the tools that keep data in tool-data/ are configured for the master', () => {
-    for (const s of ['android-device', 'desktop', 'file-downloader', 'gmail', 'web-browser']) assert.ok(WITH_DATA.includes(s), `${s} writes tool-data (${WITH_DATA.join(', ')})`);
+    for (const s of ['android-device', 'desktop', 'file-downloader', 'mail', 'web-browser']) assert.ok(WITH_DATA.includes(s), `${s} writes tool-data (${WITH_DATA.join(', ')})`);
     for (const s of WITH_DATA) if (SERVERS[s]) assert.ok(String((SERVERS[s].env as Record<string, string>).UPA_TOOL_DIR).startsWith(paths.repoTools), s);
     assert.ok(SERVERS['web-browser'], 'web-browser is a master tool');
   });

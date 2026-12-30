@@ -56,11 +56,11 @@ test('a worker keeps its tools and Claude Code’s skills', () => {
 test('a phone, computer control and Gmail that are not set up start no tool server; a paired phone brings its own back', () => {
   pair([]);
   const names = () => Object.keys(master.masterSpec().mcpServers);
-  for (const t of ['android-device', 'desktop', 'gmail']) assert.ok(!names().includes(t), t);
+  for (const t of ['android-device', 'desktop', 'mail', 'gmail']) assert.ok(!names().includes(t), t);
   assert.ok(names().includes('web-browser') && names().includes('file-search'));
   pair([{ id: 'd1', name: 'Pixel', hash: 'sha256:' + 'b'.repeat(64), createdAt: new Date().toISOString(), revokedAt: null, claimedAt: new Date().toISOString(), lastSeen: null }]);
   assert.ok(names().includes('android-device'));
-  assert.ok(!names().includes('gmail'));
+  assert.ok(!names().includes('mail'));
   pair([]);
 });
 
@@ -110,7 +110,7 @@ test('what must stay loaded: approvals, untrusted content, voice, deleting, the 
 test('what moved out is in the reference file CLAUDE.md names for it', () => {
   master.writeMasterFiles();
   const moved: Record<string, string[]> = {
-    'workers.md': ['`extra_dirs`', 'worker_transcript', 'worker_timeline', 'learnings_search', 'learnings_delete', 'name gmail, android-device or desktop only for a worker that needs them'],
+    'workers.md': ['`extra_dirs`', 'worker_transcript', 'worker_timeline', 'learnings_search', 'learnings_delete', 'name mail, android-device or desktop only for a worker that needs them'],
     'memory.md': ['superseded_by', 'valid_from', 'memory_log', 'memory_undo', 'type: user | preference | project | reference'],
     'services.md': ['service_set({id, voice})', 'service_test', 'service_remove', 'You never see a service’s token'.replace('’', "'")],
     'canvas.md': ['start.mjs', '$APP_DATA', 'relative paths', 'canvas_open_tool', 'canvas_set_state', 'canvas_get_state', 'http://localhost'],

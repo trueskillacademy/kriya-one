@@ -542,7 +542,7 @@ function spawnNamed(a: SpawnArgs) {
 /**
  * JAIL3 (c), least privilege: the tools the master named (exactly those, as before), else the defaults for the kind of
  * task (given, or guessed from the brief as the engine default is): engineregistry.ts kindTools, Settings → Assistant →
- * Engines → Workers use by default. gmail, android-device and desktop only when named.
+ * Engines → Workers use by default. mail, android-device and desktop only when named.
  */
 const toolsFor = (a: SpawnArgs) => a.tools ?? defaultWorkerTools(a.kind, `${a.name} ${a.task}`);
 

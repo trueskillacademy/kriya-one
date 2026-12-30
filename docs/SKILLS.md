@@ -25,7 +25,7 @@ name: weekly-report            # lowercase letters, digits, hyphens; ≤ 64; the
 description: "What it does. Use when … (one or two lines, 300 characters at most: every session loads it; the hard limit is 1024)"
 allowed-tools: "optional, e.g. Bash(${CLAUDE_SKILL_DIR}/scripts/numbers.sh *)"
 metadata:
-  kriya-tools: [gmail, file-downloader]   # Kriya tools it needs
+  kriya-tools: [mail, file-downloader]   # Kriya tools it needs
   kriya-install: install.sh               # optional one-time install script in the folder
   kriya-source: learned                   # learned | user | bundled | workflow-migrated
   kriya-updated: "2026-11-29T10:00:00.000Z"

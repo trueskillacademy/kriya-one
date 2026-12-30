@@ -7,9 +7,12 @@ import tls from 'node:tls';
 
 export class SmtpError extends Error {
   status: number;
-  constructor(message: string, status = 502) {
+  /** Nothing was accepted: it ended before the message was complete, or with the server's refusal. Else: it may have been sent. */
+  refused: boolean;
+  constructor(message: string, status = 502, refused = true) {
     super(message);
     this.status = status;
+    this.refused = refused;
   }
 }
 
@@ -22,6 +25,7 @@ export async function sendMail(o: { host: string; port: number; tls: boolean; us
   let buf = '';
   let waiting: ((r: { code: number; text: string }) => void) | null = null;
   let gone: ((e: Error) => void) | null = null;
+  let over = false; // the whole message is handed over
   sock.setEncoding('latin1');
   sock.on('data', (d: string) => {
     buf += d;
@@ -36,7 +40,7 @@ export async function sendMail(o: { host: string; port: number; tls: boolean; us
     }
   });
   sock.on('error', () => {});
-  sock.on('close', () => gone?.(new SmtpError('the mail server closed the connection')));
+  sock.on('close', () => gone?.(new SmtpError('the mail server closed the connection', 502, !over)));
   const reply = () =>
     new Promise<{ code: number; text: string }>((resolve, reject) => {
       waiting = resolve;
@@ -46,7 +50,7 @@ export async function sendMail(o: { host: string; port: number; tls: boolean; us
   const step = async (line: string | null, want: number, what: string) => {
     if (line !== null) sock.write(`${line}\r\n`);
     const r = await reply();
-    if (Math.floor(r.code / 100) !== Math.floor(want / 100)) throw new SmtpError(`SMTP ${what} failed: ${r.code} ${r.text}`, r.code === 535 ? 401 : 502);
+    if (Math.floor(r.code / 100) !== Math.floor(want / 100)) throw new SmtpError(`SMTP ${what} failed: ${r.code} ${r.text}`, r.code === 535 ? 401 : 502, !over || r.code >= 400);
     return r;
   };
   try {
@@ -59,6 +63,7 @@ export async function sendMail(o: { host: string; port: number; tls: boolean; us
     // Dot-stuffing, CRLF line ends, and the end marker.
     const body = o.raw.toString('latin1').replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..');
     sock.write(body.endsWith('\r\n') ? body : `${body}\r\n`, 'latin1');
+    over = true;
     const done = await step('.', 250, 'sending');
     await step('QUIT', 221, 'QUIT').catch(() => {});
     return { accepted: o.to, reply: done.text };
