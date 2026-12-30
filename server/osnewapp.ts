@@ -17,6 +17,7 @@ import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
 import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
 import * as publish from './publish.ts';
+import * as agentServer from './publishagents.ts';
 import * as rules from './publishrules.ts';
 import { atomicWrite, now, store, type Worker } from './store.ts';
 import { startCheck, guardTools } from './toolguard.ts';
@@ -76,6 +77,8 @@ interface Rec {
   iconNote?: string | null;
   /** The worker that draws another icon for the finished app. */
   drawing?: string | null;
+  /** AI agents can use it too (web only; publishagents.ts). */
+  agents?: boolean;
   createdAt: string;
 }
 
@@ -200,6 +203,7 @@ function create(b: any): Rec {
     id: `na${crypto.randomBytes(5).toString('hex')}`, kind, name, want, slug: slugOf(name, taken), glyph: icon.glyph, colour: icon.colour, state: 'waiting', why: null, workerId: null, itemId: null,
     accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want) : null, without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}), ...(b.icon.make === true ? { make: true } : {}),
   };
+  if (kind === 'web' && b.agents === true) r.agents = true;
   keepPicture(r, icon.png);
   l.push(r);
   save();
@@ -358,15 +362,21 @@ async function decide(r: Rec): Promise<boolean> {
     set(r, { accepted: true });
     return true;
   }
+  if (r.agents && !Object.keys(a.conflicts).length && (a.inferred.data ?? 'shared') === 'shared' && a.inferred.signIn !== 'roles') {
+    // Only one way will do for AI agents, and nothing in the description speaks against it.
+    publish.acceptAppWizard({ app_id: r.slug, title: r.name, answers: { ...a.inferred, audience: a.inferred.audience ?? 'anyone', offlineKriya: true }, agents: true });
+    set(r, { accepted: true });
+    return true;
+  }
   const answers = { ...a.inferred, audience: a.inferred.audience ?? 'anyone', offlineKriya: true } as const;
   const open = Object.keys(a.conflicts).length > 0 || !a.inferred.data || !a.inferred.signIn;
   const best = rules.recommendAppStack(answers, { description: r.want }).recommended;
-  if (!open && best.publishable && best.status === 'ready') {
+  if (!r.agents && !open && best.publishable && best.status === 'ready') {
     publish.acceptAppWizard({ app_id: r.slug, title: r.name, answers, chosen_stack: best.id });
     set(r, { accepted: true });
     return true;
   }
-  const w = await publish.openAppWizardWithCloud({ title: r.name, app_id: r.slug, description: r.want, defaults: { offlineKriya: true, audience: answers.audience } });
+  const w = await publish.openAppWizardWithCloud({ title: r.name, app_id: r.slug, description: r.want, defaults: { offlineKriya: true, audience: answers.audience }, ...(r.agents ? { agents: true } : {}) });
   set(r, { state: 'asking', why: null, itemId: w.item_id });
   return false;
 }
@@ -397,6 +407,12 @@ const LOOK = 'It must look good in light and dark, work with the keyboard, and f
 const LIVE = (own: boolean) => `REQUIRED, and Kriya checks it: the open app follows Kriya, and Kriya can work it. window.UPA is given to the page by Kriya${own ? '' : ' (not when the app is online: write window.UPA?.…)'}; don't load it yourself.\n${own ? '- One function load() fetches the data and draws it in place, without losing what is being typed. UPA.onData(load): Kriya calls it when the data changed elsewhere.\n' : ''}- UPA${own ? '' : '?'}.onState((s) => …) shows what is in s (the view, filter, date, selected entry, input: whatever the app can show; ignore what is missing), and UPA${own ? '' : '?'}.setState({…}) says the same once at the start and each time the person changes it.\n- Never answer a state with a state: what you send comes back to the page and to other open windows. onState${own ? ' and onData' : ''} only draw${own ? '' : 's'}: no setState in ${own ? 'them' : 'it'} or in anything ${own ? 'they call' : 'it calls'}, and nothing is written there. Try it: change two things quickly (Next, Next), wait 3 seconds; the page must stay still.`;
 /** So that the person can ask Kriya to put something in the app. */
 const VERBS = `- If the app keeps entries (events, notes, tasks), give Kriya verbs for them: "mcp":{"command":"node","args":["mcp.mjs"]} in manifest.json, and mcp.mjs, an MCP server over stdio with the verbs list, add, update (its SDK: ${path.join(path.dirname(paths.repoTools), 'node_modules', '@modelcontextprotocol', 'sdk')}). start.mjs and mcp.mjs share one storage module.`;
+/** An app that AI agents use too (publishagents.ts): the app and its verbs are one design. */
+const AGENTS = `AI agents use this app too, each for a person who signed in and agreed. Design the app and what agents can do together: the same data, the same rights.
+- Kriya put the server into agents/ (README.md there). You write only agents/verbs.mjs, which is an example now: one verb for each thing people do in the app (show, read, add, change). Delete only where people can delete too, as does: 'delete'. Plain names and descriptions, a limit on every input.
+- Who may do what stands in firestore.rules, not in the verbs: it holds for people and agents alike. Name each collection; no rule for all of them.
+- In the app, link /oauth/access: "AI agents with access". It works once the app is online.
+- node agents/check.mjs says what agents will see. Run each verb once with a small stand-in for db and store.`;
 const STEPS = 'Report with `progress` as you go, one short plain line each (people read it under the icon): "1/4 …" when the plan stands, "2/4 …" when the first screen works, "3/4 …" when everything is built, "4/4 …" when you have tried every button.';
 
 function brief(r: Rec): { task: string; approach: string; verification: string } {
@@ -412,7 +428,7 @@ function brief(r: Rec): { task: string; approach: string; verification: string }
     const app = publish.getApp(r.slug);
     return {
       task: `Build a web app that can be published later, in ${f}.\n\n${DATA(r)}`,
-      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only. Kriya puts the app's icon beside it as app-icon.png: name it in the page's <head> as rel="icon" and rel="apple-touch-icon", and in a web manifest if there is one.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${LIVE(false)}\n${LOOK}\n${STEPS}`,
+      approach: `The app's setup is decided and recorded in app.json (${app?.stack ?? 'web app'}): keep to it and don't change that file. Don't open the app wizard.\nDON'T publish, preview or create anything online: the person does that afterwards in the app's Publish panel, where it is approved.\nindex.html at the top, with its own .js and .css files, relative addresses only. Kriya puts the app's icon beside it as app-icon.png: name it in the page's <head> as rel="icon" and rel="apple-touch-icon", and in a web manifest if there is one.${app?.tier === 'T2' ? ' Shared data goes to Firestore with Google sign-in: write a strict firestore.rules (nothing open, each person’s own), and let the page say plainly that it is not connected yet while app.json has no firebaseConfig.' : ' No server: what it keeps stays in the browser.'}\n${r.agents ? `${AGENTS}\n` : ''}${LIVE(false)}\n${LOOK}\n${STEPS}`,
       verification: 'Open index.html through a small local server, use every button at 390 and 1280 pixels width, and look for errors in the browser. Kriya looks at it itself before the person gets it.',
     };
   }
@@ -449,7 +465,7 @@ workerHooks.folderAi = (folder) => {
 workerHooks.folderNote = (folder) => {
   const r = all().find((x) => x.state === 'ready' && !x.drawing && folder === folderOf(x));
   if (r) seen(r);
-  return r ? `About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}` : null;
+  return r ? `About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}${r.agents ? `\nAI agents use this app too: what you add or change in it, add or change in agents/verbs.mjs as well (README.md there).` : ''}` : null;
 };
 
 /** The worker's report comes here, not to the main Kriya: nothing is left for it to do. */
@@ -502,6 +518,18 @@ async function sentBack(r: Rec, url: string, still: () => boolean): Promise<bool
   return true;
 }
 
+/** The same for the verbs of an app that AI agents use too. */
+async function verbsBack(r: Rec, still: () => boolean): Promise<boolean> {
+  const f = fs.realpathSync(folderOf(r));
+  const problem = await agentServer.problemIn(f, publish.readTextInside(f, agentServer.VERBS, 200_000));
+  if (!problem || !still()) return false;
+  if ((r.again ?? 0) >= 2) throw new NewAppError(422, 'check', `AI agents can’t use it yet: ${problem}`);
+  r.again = (r.again ?? 0) + 1;
+  r.why = `Kriya looked at it: ${problem}`;
+  build(r);
+  return true;
+}
+
 /** The program, from the web files, the list and the icon. */
 async function packNative(r: Rec, icon: Picture) {
   const f = folderOf(r);
@@ -541,6 +569,7 @@ async function check(r: Rec) {
         canvas.closeItem(shown.item_id);
         throw new NewAppError(422, 'check', `The app did not start: ${shown.app.error ?? 'no reason given'}`);
       }
+      if (r.agents && (await verbsBack(r, still))) return void canvas.closeItem(shown.item_id);
       if (await sentBack(r, canvas.itemUrl(canvas.getItem(shown.item_id)), still)) return void canvas.closeItem(shown.item_id);
       r.itemId = shown.item_id;
     } else {
@@ -581,7 +610,7 @@ function view(r: Rec) {
         : r.state === 'checking' ? 'Kriya tries it'
           : r.state === 'building' ? (w?.limitWait ? 'Waits until the plan’s limit is free again' : last ? knownRedactor()(last).slice(0, 90) : 'Getting started') : null;
   return {
-    id: r.id, kind: r.kind, name: r.name, ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
+    id: r.id, kind: r.kind, name: r.name, ...(r.agents ? { agents: true } : {}), ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
     fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null,
     // made: ask for its picture (icon/get), `at` names it. waits: none yet, the page shows a neutral one.
     icon: { made: r.made ? r.iconAt! : null, waits: !!r.make && !r.made && r.state !== 'ready', drawing: r.drawing ? { worker: r.drawing } : null, note: r.iconNote ?? null },
