@@ -27,6 +27,7 @@ describe('Kriya’s window', () => {
   });
   const open = async (q = '', o: object = {}) => {
     await ctx?.close();
+    const heard: string[] = (spoken = []); // this page's own: one before it may still ask for a line while it closes
     ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce', ...o });
     ctx.setDefaultTimeout(6000);
     // A microphone that is nearly silent until __say(seconds): then a tone, as loud as a voice.
@@ -47,7 +48,7 @@ describe('Kriya’s window', () => {
     });
     await ctx.route('**/api/voice/status', (r) => r.fulfill({ json: { engine: 'native', asr: true, tts: true } }));
     await ctx.route('**/api/voice/transcribe', (r) => r.fulfill({ json: { text: words } }));
-    await ctx.route('**/api/voice/tts**', (r) => (spoken.push(decodeURIComponent(r.request().url() + (r.request().postData() ?? ''))), voiceOf ? r.fulfill({ contentType: 'audio/wav', body: voiceOf }) : r.fulfill({ status: 500, body: '' })));
+    await ctx.route('**/api/voice/tts**', (r) => (heard.push(decodeURIComponent(r.request().url() + (r.request().postData() ?? ''))), voiceOf ? r.fulfill({ contentType: 'audio/wav', body: voiceOf }) : r.fulfill({ status: 500, body: '' })));
     p = await ctx.newPage();
     p.on('pageerror', (e) => errors.push(String(e)));
     await p.goto(`${d.base}/kriya-stub${q}`);
@@ -61,7 +62,6 @@ describe('Kriya’s window', () => {
     d.store.update((s) => ((s.approvals = []), (s.workers = [])));
     d.store.resetChat([]);
     words = '';
-    spoken = [];
     voiceOf = null;
     await open();
   });
