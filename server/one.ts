@@ -21,7 +21,7 @@ import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
-import { DESIGN_MD_MAX_BYTES, parseDesignMd, validateDesignMd } from './designmd.ts';
+import { DESIGN_MD_MAX_BYTES, DESIGN_TOKENS_FILE, extractDesignTokens, hasDesignTokens, parseDesignMd, validateDesignMd } from './designmd.ts';
 import { config, defaultClaudeModel, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import { isNative } from './runtime.ts';
 import * as onelogs from './onelogs.ts';
@@ -499,6 +499,7 @@ export function init() {
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
+  syncDesignTokens();
   applyName();
   hooks.init({ read: readOwn, write: writeOwn });
   oneSkills.init({ read: readOwn, write: writeOwn });
@@ -777,14 +778,42 @@ function designMdPath() {
 }
 
 function designTokensPath() {
-  return path.join(brandDir(), 'design-tokens.json');
+  return path.join(paths.home, DESIGN_TOKENS_FILE);
 }
 
-function readDesignMdInfo(): { present: true; bytes: number; name: string | null } | null {
+function legacyDesignTokensPath() {
+  return path.join(brandDir(), DESIGN_TOKENS_FILE);
+}
+
+/** Ensure <agentHome>/design-tokens.json matches .one/brand/DESIGN.md at start (or is removed if missing/unusable). */
+function syncDesignTokens() {
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
+  try {
+    const raw = fs.readFileSync(designMdPath(), 'utf8');
+    const tokens = extractDesignTokens(raw);
+    if (!hasDesignTokens(tokens)) {
+      fs.rmSync(designTokensPath(), { force: true });
+      return;
+    }
+    const rawMtime = fs.statSync(designMdPath()).mtimeMs;
+    const tokPath = designTokensPath();
+    if (!fs.existsSync(tokPath) || fs.statSync(tokPath).mtimeMs < rawMtime) {
+      fs.mkdirSync(paths.home, { recursive: true, mode: 0o700 });
+      const tmpTok = path.join(paths.home, `.${DESIGN_TOKENS_FILE}.${process.pid}.tmp`);
+      fs.writeFileSync(tmpTok, JSON.stringify(tokens, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmpTok, tokPath);
+    }
+  } catch {
+    fs.rmSync(designTokensPath(), { force: true });
+  }
+}
+
+function readDesignMdInfo(): { present: true; bytes: number; name: string | null; usable: boolean } | null {
   try {
     const raw = fs.readFileSync(designMdPath(), 'utf8');
     const parsed = parseDesignMd(raw);
-    return { present: true, bytes: Buffer.byteLength(raw, 'utf8'), name: parsed.name };
+    const usable = hasDesignTokens(extractDesignTokens(raw));
+    return { present: true, bytes: Buffer.byteLength(raw, 'utf8'), name: parsed.name, usable };
   } catch {
     return null;
   }
@@ -801,14 +830,21 @@ function setDesignMd(body: Buffer) {
   const tmpRaw = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
   fs.writeFileSync(tmpRaw, clean.text, { mode: 0o600 });
   fs.renameSync(tmpRaw, designMdPath());
-  const tmpTok = path.join(brandDir(), `.design-tokens.json.${process.pid}.tmp`);
-  fs.writeFileSync(tmpTok, clean.tokensJson, { mode: 0o600 });
-  fs.renameSync(tmpTok, designTokensPath());
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
+  if (hasDesignTokens(clean.tokens)) {
+    fs.mkdirSync(paths.home, { recursive: true, mode: 0o700 });
+    const tmpTok = path.join(paths.home, `.${DESIGN_TOKENS_FILE}.${process.pid}.tmp`);
+    fs.writeFileSync(tmpTok, clean.tokensJson, { mode: 0o600 });
+    fs.renameSync(tmpTok, designTokensPath());
+  } else {
+    fs.rmSync(designTokensPath(), { force: true });
+  }
 }
 
 function removeDesignMd() {
   fs.rmSync(designMdPath(), { force: true });
   fs.rmSync(designTokensPath(), { force: true });
+  fs.rmSync(legacyDesignTokensPath(), { force: true });
 }
 
 function setBrand(b: { name?: unknown; org?: unknown }) {

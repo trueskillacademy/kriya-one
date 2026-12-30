@@ -17,6 +17,9 @@ export function brandCard(next) {
       ? h('span', { class: 'small' }, `Brand design file added${S.designMd.name ? ` (${S.designMd.name})` : ''} · ${Math.max(1, Math.round(S.designMd.bytes / 1024))} KB`)
       : h('span', { class: 'muted small' }, 'No brand design file yet.')
     : null;
+  const $designWarn = showDesign && S.designMd && S.designMd.usable === false
+    ? h('p', { class: 'muted small' }, 'No colours, fonts or sizes could be read from this file.')
+    : null;
   const $m = msg();
   const $save = h('button', { class: 'primary', type: 'submit' }, next ? 'Save and continue' : 'Save');
   const $rm = S.logo
@@ -79,6 +82,7 @@ export function brandCard(next) {
           h('label', {}, h('span', {}, 'Brand design file ', h('span', { class: 'muted' }, '(optional)')), $design),
           h('p', { class: 'muted small' }, 'Upload a DESIGN.md file with your brand’s colours, fonts and spacing so pages and slides match your look.'),
           h('div', { class: 'row' }, $designStatus, $rmDesign),
+          $designWarn,
         ]
       : []),
     h('div', { class: 'row' }, $save),

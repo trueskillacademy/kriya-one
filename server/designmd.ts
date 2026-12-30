@@ -203,6 +203,11 @@ export function extractDesignTokens(markdown: string): SanitizedDesignTokens {
   return out;
 }
 
+/** True when at least one validated visual design token was extracted. */
+export function hasDesignTokens(tokens: SanitizedDesignTokens): boolean {
+  return Object.keys(tokens).length > 0;
+}
+
 /** Render the sanitized data-only design tokens JSON file that assistants and workers are pointed to. */
 export function renderDesignTokensJson(markdown: string): string {
   return JSON.stringify(extractDesignTokens(markdown), null, 2) + '\n';

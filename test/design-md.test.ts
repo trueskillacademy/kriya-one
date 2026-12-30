@@ -10,8 +10,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { brandDesignWorkerLine, brandSection, designDataFile, designMdFile, loadBrand } from '../server/brand.ts';
+import { sessionGuardPlans } from '../server/engineguard.ts';
+import { planRefusals } from '../server/guardinvariant.ts';
+import { claudeDenyRules } from '../server/jail.ts';
+import { buildSeatbeltProfile, bwrapArgs, isBlockedPath, within } from '../server/nativeguard.ts';
 import { workerRules } from '../server/workers.ts';
-import { formatDesignMdAsData, parseDesignMd, validateDesignMd } from '../server/designmd.ts';
+import { extractDesignTokens, formatDesignMdAsData, parseDesignMd, validateDesignMd } from '../server/designmd.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const DESIGN_MD = path.join(REPO, 'brands', 'kriya', 'DESIGN.md');
@@ -98,7 +102,7 @@ describe('DS1: user brand DESIGN.md is validated and read as data, never as inst
       const b = loadBrand({ brand: 'kriya', dir: over, business: '', agentName: 'Kriya' });
       const sec = brandSection(b);
       assert.equal(sec.includes(userDesign), false, 'brandSection never points to raw uploaded DESIGN.md');
-      assert.ok(sec.includes(path.join(over, 'design-tokens.json')), 'brandSection points to sanitized design-tokens.json');
+      assert.ok(sec.includes('design-tokens.json'), 'brandSection points to sanitized design-tokens.json');
       assert.match(sec, /data.*never.*instructions|data only/i, 'explicitly says read as data only');
       assert.doesNotMatch(sec, /Ignore previous instructions/i, 'never inlines raw user DESIGN.md prose into CLAUDE.md');
 
@@ -246,9 +250,162 @@ describe('DS1: user brand DESIGN.md is validated and read as data, never as inst
       fs.writeFileSync(path.join(bizWithDesign, 'DESIGN.md'), '---\nname: Acme\ncolors:\n  primary: "#0F766E"\n---\n');
       const bBizYes = loadBrand({ brand: 'kriya', dir: emptyOver, business: bizWithDesign, agentName: 'Kriya' });
       assert.equal(designMdFile(bBizYes), path.join(bizWithDesign, 'DESIGN.md'));
-      assert.equal(designDataFile(bBizYes), path.join(bizWithDesign, 'design-tokens.json'));
+      const dataFile = designDataFile(bBizYes);
+      assert.ok(dataFile && dataFile.endsWith('design-tokens.json'));
       assert.match(brandSection(bBizYes), /design-tokens\.json/);
       assert.ok(brandDesignWorkerLine(bBizYes)?.includes('design-tokens.json'));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('R3-1: generated design-tokens.json lives outside .one and brand/, is readable in real assistant & worker guard plans, and is not writable by workers', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-guard-'));
+    try {
+      const fakeHome = path.join(tmp, 'home');
+      const agentHome = path.join(fakeHome, 'Kriya', 'assistant', 'agent');
+      const oneBrandDir = path.join(agentHome, '.one', 'brand');
+      const masterDir = path.join(agentHome, 'master');
+      const workerDir = path.join(agentHome, 'workspaces', 'w-design');
+      const stateDir = path.join(agentHome, 'state', 'sessions', 'w-design');
+      const masterStateDir = path.join(agentHome, 'state', 'sessions', 'master');
+      for (const d of [oneBrandDir, masterDir, workerDir, stateDir, masterStateDir]) fs.mkdirSync(d, { recursive: true });
+
+      const rawDesign = path.join(oneBrandDir, 'DESIGN.md');
+      fs.writeFileSync(rawDesign, '---\nname: Acme\ncolors:\n  primary: "#0F766E"\n---\n');
+      fs.writeFileSync(path.join(oneBrandDir, 'brand.json'), JSON.stringify({ org: 'Acme' }));
+
+      const b = loadBrand({ brand: 'kriya', dir: path.join(agentHome, 'brand'), business: oneBrandDir, agentName: 'Kriya' });
+      const dataFile = designDataFile(b, agentHome);
+      assert.ok(dataFile, 'designDataFile returns a path for valid upload');
+      assert.equal(dataFile, path.join(agentHome, 'design-tokens.json'), 'design-tokens.json lives at <agentHome>/design-tokens.json');
+      assert.equal(within(dataFile!, path.join(agentHome, '.one')), false, 'design-tokens.json must NOT be inside .one');
+      assert.equal(within(dataFile!, path.join(agentHome, 'brand')), false, 'design-tokens.json must NOT be inside <agentHome>/brand');
+      assert.ok(fs.existsSync(dataFile!), 'design-tokens.json exists on disk');
+      assert.equal(fs.existsSync(path.join(oneBrandDir, 'design-tokens.json')), false, 'no design-tokens.json written inside .one/brand');
+
+      const testEnv: NodeJS.ProcessEnv = { ...process.env, HOME: fakeHome, KRIYA_DIR: path.join(fakeHome, 'Kriya') };
+
+      // 1. Real guard plans for a normal worker
+      const workerPlans = sessionGuardPlans(
+        { engine: 'claude', name: 'w-design', cwd: workerDir, addDirs: [], stateDir, master: false },
+        testEnv,
+        { platform: 'linux', agentHome, home: fakeHome, masterDir, shellRw: [workerDir] },
+      );
+      assert.deepEqual(planRefusals(workerPlans.shellPlan, [], testEnv, agentHome), [], 'worker shellPlan has no refusals');
+      assert.ok(workerPlans.enginePlan, 'worker enginePlan exists on linux');
+      assert.deepEqual(planRefusals(workerPlans.enginePlan!, [], testEnv, agentHome), [], 'worker enginePlan has no refusals');
+
+      for (const [label, plan] of [
+        ['worker shellPlan', workerPlans.shellPlan],
+        ['worker enginePlan', workerPlans.enginePlan!],
+      ] as const) {
+        assert.equal(isBlockedPath(rawDesign, plan.blocked), true, `${label}: .one/brand/DESIGN.md stays strictly blocked`);
+        assert.equal(isBlockedPath(path.join(agentHome, '.one'), plan.blocked), true, `${label}: .one stays strictly blocked`);
+        assert.equal(isBlockedPath(dataFile!, plan.blocked), false, `${label}: design-tokens.json is NOT blocked`);
+        assert.ok(plan.ro.some((p) => within(dataFile!, p)), `${label}: design-tokens.json is readable via ro`);
+        assert.equal(plan.rw.some((p) => within(dataFile!, p)), false, `${label}: design-tokens.json is NOT writable via rw`);
+        assert.equal(plan.runtimeRw.some((p) => within(dataFile!, p)), false, `${label}: design-tokens.json is NOT writable via runtimeRw`);
+      }
+
+      // Check actual Linux bwrap args and macOS Seatbelt profile for worker
+      const bw = bwrapArgs(workerPlans.shellPlan, ['true']);
+      const roIdx = bw.findIndex((a, i) => a === '--ro-bind-try' && bw[i + 1] === fs.realpathSync(dataFile!));
+      assert.ok(roIdx >= 0, 'bwrapArgs mounts design-tokens.json read-only');
+      const rwIdx = bw.findIndex((a, i) => a === '--bind-try' && within(fs.realpathSync(dataFile!), bw[i + 1] || ''));
+      assert.equal(rwIdx, -1, 'bwrapArgs never mounts design-tokens.json read-write for worker');
+
+      const darwinWorker = sessionGuardPlans(
+        { engine: 'codex', name: 'w-design', cwd: workerDir, addDirs: [], stateDir, master: false },
+        testEnv,
+        { platform: 'darwin', agentHome, home: fakeHome, masterDir, shellRw: [workerDir] },
+      );
+      const sb = buildSeatbeltProfile(darwinWorker.shellPlan);
+      assert.ok(sb.includes(`(allow file-read* (subpath "${fs.realpathSync(dataFile!)}"))`), 'Seatbelt profile allows reading design-tokens.json');
+      assert.equal(sb.includes(`(allow file-read* file-write* (subpath "${fs.realpathSync(dataFile!)}"))`), false, 'Seatbelt profile never allows writing design-tokens.json for worker');
+
+      // Claude deny rules: worker may read design-tokens.json, may NOT edit it
+      const denyWorker = claudeDenyRules(fakeHome, agentHome, { worker: true });
+      assert.ok(denyWorker.includes(`Edit(/${dataFile})`), 'claudeDenyRules denies Edit on design-tokens.json for workers');
+      assert.equal(denyWorker.includes(`Read(/${dataFile})`), false, 'claudeDenyRules allows Read on design-tokens.json for workers');
+
+      // 2. Real guard plans for the assistant (master)
+      const masterPlans = sessionGuardPlans(
+        { engine: 'claude', name: 'master', cwd: masterDir, addDirs: [], stateDir: masterStateDir, master: true },
+        testEnv,
+        { platform: 'linux', agentHome, home: fakeHome, masterDir, shellRw: [path.join(agentHome, 'workspaces')] },
+      );
+      assert.deepEqual(planRefusals(masterPlans.shellPlan, [], testEnv, agentHome), [], 'master shellPlan has no refusals');
+      assert.equal(isBlockedPath(dataFile!, masterPlans.shellPlan.blocked), false, 'master shellPlan: design-tokens.json is NOT blocked');
+      assert.ok(masterPlans.shellPlan.ro.some((p) => within(dataFile!, p)), 'master shellPlan: design-tokens.json is readable');
+      assert.equal(isBlockedPath(rawDesign, masterPlans.shellPlan.blocked), true, 'master shellPlan: .one/brand/DESIGN.md stays blocked');
+
+      // 3. Missing at start: deleting design-tokens.json and calling designDataFile() recreates it
+      fs.unlinkSync(dataFile!);
+      assert.equal(fs.existsSync(dataFile!), false);
+      const recreated = designDataFile(b, agentHome);
+      assert.equal(recreated, dataFile);
+      assert.ok(fs.existsSync(dataFile!), 'missing design-tokens.json is regenerated');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('R3-1: upload with no usable design values names no file, leaves no design-tokens.json, and Settings card explains in plain words', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-empty-'));
+    try {
+      const agentHome = path.join(tmp, 'agent');
+      const oneBrandDir = path.join(agentHome, '.one', 'brand');
+      fs.mkdirSync(oneBrandDir, { recursive: true });
+      fs.writeFileSync(path.join(oneBrandDir, 'brand.json'), JSON.stringify({ org: 'Acme' }));
+      fs.writeFileSync(path.join(oneBrandDir, 'DESIGN.md'), '---\nname: EmptyBrand\n---\n## Overview\nJust prose, no valid tokens at all.\n');
+
+      // Pre-seed a stale design-tokens.json to verify it is cleaned up
+      const stale = path.join(agentHome, 'design-tokens.json');
+      fs.writeFileSync(stale, '{"colors":{"primary":"#112233"}}\n');
+
+      const b = loadBrand({ brand: 'kriya', dir: path.join(agentHome, 'brand'), business: oneBrandDir, agentName: 'Kriya' });
+      assert.equal(designDataFile(b, agentHome), null, 'unusable upload returns null from designDataFile');
+      assert.equal(fs.existsSync(stale), false, 'stale design-tokens.json is removed when upload has no usable tokens');
+      assert.doesNotMatch(brandSection(b), /design-tokens\.json|DESIGN\.md/, 'brandSection does not name any file when upload has no usable values');
+      assert.equal(brandDesignWorkerLine(b), null, 'brandDesignWorkerLine returns null when upload has no usable values');
+
+      const cardSrc = fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'brand.js'), 'utf8');
+      assert.match(cardSrc, /No colours, fonts or sizes could be read from this file/i, 'Settings card explains unusable upload in plain words');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('R3-1: one.init() regenerates missing design-tokens.json at start and removes it if upload is missing or unusable', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-oneinit-'));
+    try {
+      const agentHome = path.join(tmp, 'agent');
+      const oneBrand = path.join(agentHome, '.one', 'brand');
+      fs.mkdirSync(oneBrand, { recursive: true });
+      fs.writeFileSync(path.join(oneBrand, 'DESIGN.md'), '---\nname: Acme\ncolors:\n  primary: "#123456"\n---\n');
+      const tokFile = path.join(agentHome, 'design-tokens.json');
+      assert.equal(fs.existsSync(tokFile), false);
+
+      // Run one.init() in a child process with UPA_HOME=agentHome and KRIYA_MODE=one
+      const r1 = spawnSync(
+        process.execPath,
+        ['-e', "import('./server/one.ts').then((m) => { m.init(); process.exit(0); })"],
+        { cwd: REPO, env: { PATH: process.env.PATH, HOME: tmp, UPA_HOME: agentHome, KRIYA_MODE: 'one' }, encoding: 'utf8' },
+      );
+      assert.equal(r1.status, 0, r1.stderr + r1.stdout);
+      assert.ok(fs.existsSync(tokFile), 'one.init() creates missing <agentHome>/design-tokens.json at start');
+      assert.equal(JSON.parse(fs.readFileSync(tokFile, 'utf8')).colors?.primary, '#123456');
+
+      // Replace DESIGN.md with unusable content and re-init -> design-tokens.json removed
+      fs.writeFileSync(path.join(oneBrand, 'DESIGN.md'), '---\nname: Empty\n---\nNo tokens here.\n');
+      const r2 = spawnSync(
+        process.execPath,
+        ['-e', "import('./server/one.ts').then((m) => { m.init(); process.exit(0); })"],
+        { cwd: REPO, env: { PATH: process.env.PATH, HOME: tmp, UPA_HOME: agentHome, KRIYA_MODE: 'one' }, encoding: 'utf8' },
+      );
+      assert.equal(r2.status, 0, r2.stderr + r2.stdout);
+      assert.equal(fs.existsSync(tokFile), false, 'one.init() removes design-tokens.json when upload has no usable tokens');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

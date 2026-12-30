@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { DESIGN_TOKENS_FILE } from './designmd.ts';
 
 // What a session may write and what Claude Code's own file tools may never touch. Kriya One is native only
 // (Workstream 4): the OS guard (nativeguard.ts: Linux Bubblewrap + seccomp, macOS Seatbelt, Windows Job Object +
@@ -50,7 +51,7 @@ export function claudeDenyRules(home = process.env.HOME || os.homedir(), upaHome
   // What can run code outside the guard (settings, hooks, plugins, subagents, commands, skills) or steer every session
   // (CLAUDE.md, rules, output styles): readable, never written. The memory (projects/) stays the master's to edit.
   const cc = ['settings.json', 'settings.local.json', 'hooks/**', 'plugins/**', 'agents/**', 'commands/**', 'skills/**', 'output-styles/**', 'CLAUDE.md', 'rules/**'];
-  const config = [...cc.map((p) => `${home}/.claude/${p}`), `${upaHome}/trash/**`, ...(opts.worker ? [`${home}/.claude/projects/**`] : [])];
+  const config = [...cc.map((p) => `${home}/.claude/${p}`), `${upaHome}/trash/**`, ...(opts.worker ? [`${home}/.claude/projects/**`, `${upaHome}/${DESIGN_TOKENS_FILE}`] : [])];
   // Claude Code's Edit(...) permission rules cover all built-in file-modifying tools (Edit, Write, NotebookEdit);
   // separate Write(...) deny rules never match and trigger startup warnings in Claude Code v2.1.345+.
   return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].map((p) => `Edit(${abs(p)})`)];
