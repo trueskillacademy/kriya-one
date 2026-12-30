@@ -42,19 +42,30 @@ describe('the parts for native apps', () => {
   after(() => void (server.closeAllConnections(), server.close()));
   beforeEach(() => void ((how = whole), (ranges.length = 0)));
 
-  test('nothing is published yet: said so, and nothing is asked for', async () => {
-    assert.ok(Object.values(PINS).every((p) => p === null));
-    const { p } = make({ pins: PINS });
-    assert.deepEqual([state(p).state, state(p).note, state(p).size], ['unavailable', 'Not available yet', null]);
-    await assert.rejects(p.get(), { code: 'unavailable' });
+  test('only Macs with Apple silicon have a pin; everywhere else it is said so, and nothing is asked for', async () => {
+    const { 'darwin-arm64': mac, ...others } = PINS;
+    assert.ok(mac && mac.file === 'kriya-app-shell-darwin-arm64' && mac.size > 1e6 && /^[0-9a-f]{64}$/.test(mac.sha256), JSON.stringify(mac));
+    assert.deepEqual(Object.keys(others).sort(), ['darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']);
+    for (const k of Object.keys(others)) {
+      const [platform, arch] = k.split('-') as [NodeJS.Platform, string];
+      const { p } = make({ platform, arch, pins: undefined });
+      assert.deepEqual([state(p).state, state(p).note, state(p).size], ['unavailable', 'Not available yet', null], k);
+      await assert.rejects(p.get(), { code: 'unavailable' });
+    }
     assert.equal(ranges.length, 0);
+    const { p } = make({ platform: 'darwin', arch: 'arm64', pins: undefined });
+    assert.deepEqual([state(p).state, state(p).size], ['none', mac.size]);
   });
   test('pinned, but not on the server: not available yet, not a broken download', async () => {
     how = (_, r) => void r.writeHead(404).end();
-    const { p } = make();
+    const { p, dir } = make();
     await assert.rejects(p.get(), { code: 'unavailable' });
     assert.equal(ranges.length, 1, 'no second try');
     assert.match(state(p).note!, /not available yet/);
+    const at = path.join(dir, 'shell-1.0.0', pin.file); // put there by hand meanwhile
+    fs.writeFileSync(at, body);
+    assert.deepEqual([state(p).state, state(p).note], ['have', null]);
+    assert.equal(await p.file(), at);
   });
   test('downloaded, checked, there after a restart, removed', async () => {
     const { p, dir } = make();

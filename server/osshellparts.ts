@@ -23,7 +23,7 @@ export interface Pin {
  * whoever publishes them fills in the size and the SHA-256 the build prints.
  */
 export const PINS: Record<string, Pin | null> = {
-  'darwin-arm64': null,
+  'darwin-arm64': { file: 'kriya-app-shell-darwin-arm64', size: 6004416, sha256: '5bf2809ec837cf6ca63093c00469e5972ac424dd6a42459f7ce45668a3a089db' },
   'darwin-x64': null,
   'win32-x64': null,
   'win32-arm64': null,
@@ -217,7 +217,7 @@ export function createParts(o: Opts) {
     list(): PartView[] {
       const state: PartState = !pin ? 'unavailable' : have() ? 'have' : running ? 'loading' : note ? 'failed' : 'none';
       return [
-        { id: 'base', name: `Parts for ${systemName(platform)} apps`, why: 'For every native app', state, size: pin?.size ?? null, done: state === 'have' ? pin!.size : done, note: pin ? note : 'Not available yet' },
+        { id: 'base', name: `Parts for ${systemName(platform)} apps`, why: 'For every native app', state, size: pin?.size ?? null, done: state === 'have' ? pin!.size : done, note: !pin ? 'Not available yet' : state === 'have' ? null : note },
         // The large build tools come from Apple or Microsoft themselves; Kriya can't fetch them yet (native-shell/BUILD.md).
         { id: 'tools', name: `Extra build tools from ${makerOf(platform)}`, why: 'For apps that talk to a device, for example on USB', state: 'unavailable', size: null, done: 0, note: 'Not available yet' },
       ];

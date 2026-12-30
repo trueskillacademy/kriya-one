@@ -1035,8 +1035,15 @@ on the right. Your work and your conversation are the same in both.
   for a small preview; **Open details** in it opens the worker. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
+  On a Mac with Apple silicon there is a third kind, **Native OS app** (see below).
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
+- **Native OS app** (only when Kriya runs on a Mac with Apple silicon): a normal Mac program with its own window and Dock icon.
+  It goes into the **Applications** folder inside your home folder and also works without Kriya and without the internet. The
+  app is made for the computer Kriya runs on, not for the phone or other computer you are looking from. The first time, Kriya
+  asks for a one-time download of 6 MB. The app asks you before it uses the microphone, your files or anything else like
+  that. Recording what the computer plays needs macOS 14.6 or newer. **Remove** takes only the icon off Kriya's desktop; to
+  delete the program, move it to the Trash in Finder.
 - **Say what the app should do:** press **Speak** beside "What should it do?" and talk as long as you like; pauses are fine. Your
   words appear in the box, after what is there already. It goes on until you press **Stop**. You can correct the text before
   you press **Build it**. If a part could not be written down, press **Try again**: what you said is not lost. Hands-free

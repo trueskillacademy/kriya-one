@@ -56,8 +56,8 @@ impl Shell {
         if !self.file.permissions.iter().any(|p| p == what) {
             return Err(format!("not_listed: {} did not say it needs this: {what}", self.file.name));
         }
-        if what == "computer-sound" && !sound::COMPUTER_SOUND {
-            return Err("not_here: The computer's sound can't be recorded on this system.".into());
+        if let (true, Some(no)) = (what == "computer-sound", sound::no_computer_sound()) {
+            return Err(format!("not_here: {no}"));
         }
         let _one = self.asking.lock().await;
         let known = self.agreed.lock().unwrap().get(what).copied();
@@ -123,7 +123,7 @@ fn about(st: State<'_, Shell>) -> serde_json::Value {
     serde_json::json!({
         "name": st.file.name, "version": st.file.version, "system": std::env::consts::OS,
         "may": st.file.permissions.iter().map(|p| (p.clone(), serde_json::json!({
-            "agreed": a.get(p), "here": p != "computer-sound" || sound::COMPUTER_SOUND,
+            "agreed": a.get(p), "here": p != "computer-sound" || sound::no_computer_sound().is_none(),
         }))).collect::<serde_json::Map<_, _>>(),
     })
 }
@@ -408,9 +408,16 @@ fn main() {
                 }
             }
         })
-        .run(ctx);
-    if let Err(e) = r {
-        fail(&format!("The app could not start: {e}"));
+        .build(ctx);
+    match r {
+        Err(e) => fail(&format!("The app could not start: {e}")),
+        Ok(app) => app.run(|_app, _e| {
+            // A Mac starts no second program: a click in the Dock, or Kriya's "Open", comes here. Its window may be hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _e {
+                front(_app);
+            }
+        }),
     }
 }
 
