@@ -177,10 +177,17 @@ export const setUpLines = (projectId: string, region: string, plan: Plan) => [
 ];
 export const COST = 'The server for AI agents needs the pay-as-you-go plan (Blaze). Google gives 2 million calls a month free; more, and storing the built server, costs money. At most 3 run at once. Set a budget alert: Kriya never changes your billing.';
 
+/**
+ * How each API is asked for a policy with its conditions: version 3. Without it Google leaves the conditions out, and
+ * what is written back is refused or loses them (docs.cloud.google.com/iam/docs/reference/rest/v1/Policy, 30 Dec 2026).
+ */
+const PROJECT = { query: '', body: { options: { requestedPolicyVersion: 3 } } };
+const ACCOUNT = { query: '?options.requestedPolicyVersion=3' }; // its body must be empty
+
 /** Roles for one account, added to what is there. Google's own way against two at once: the etag. */
-async function allow(c: Call, url: string, get: { method: 'GET' | 'POST'; body?: unknown }, member: string, roles: string[]) {
+async function allow(c: Call, url: string, get: { query: string; body?: unknown }, member: string, roles: string[]) {
   for (let i = 0; ; i++) {
-    const policy = await fb.apiReq(`${url}:getIamPolicy`, c.token, get);
+    const policy = await fb.apiReq(`${url}:getIamPolicy${get.query}`, c.token, { method: 'POST', body: get.body });
     const bindings: any[] = policy.bindings ?? [];
     const missing = roles.filter((role) => !bindings.some((b) => b.role === role && !b.condition && b.members?.includes(member)));
     if (!missing.length) return;
@@ -190,7 +197,7 @@ async function allow(c: Call, url: string, get: { method: 'GET' | 'POST'; body?:
       else bindings.push({ role, members: [member] });
     }
     try {
-      return void (await fb.apiReq(`${url}:setIamPolicy`, c.token, { method: 'POST', body: { policy: { ...policy, bindings } } }));
+      return void (await fb.apiReq(`${url}:setIamPolicy`, c.token, { method: 'POST', body: { policy: { ...policy, version: 3, bindings } } }));
     } catch (e) {
       // 409: somebody else changed it. 400: a new account is not known everywhere for some seconds.
       if (i >= 5 || !is(e, 400, 409)) throw e;
@@ -214,9 +221,9 @@ export async function setUp(c: Call & { firestoreLocation: string }): Promise<{ 
       });
   const project = `${b.cloudresourcemanager}/v1/projects/${c.projectId}`;
   const agents = account(c.projectId, 'agents');
-  await allow(c, project, { method: 'POST', body: {} }, `serviceAccount:${agents}`, ['roles/datastore.user', 'roles/firebaseauth.viewer']);
-  await allow(c, project, { method: 'POST', body: {} }, `serviceAccount:${account(c.projectId, 'build')}`, ['roles/cloudbuild.builds.builder']);
-  await allow(c, `${b.iam}/v1/projects/${c.projectId}/serviceAccounts/${agents}`, { method: 'POST' }, `serviceAccount:${agents}`, ['roles/iam.serviceAccountTokenCreator']);
+  await allow(c, project, PROJECT, `serviceAccount:${agents}`, ['roles/datastore.user', 'roles/firebaseauth.viewer']);
+  await allow(c, project, PROJECT, `serviceAccount:${account(c.projectId, 'build')}`, ['roles/cloudbuild.builds.builder']);
+  await allow(c, `${b.iam}/v1/projects/${c.projectId}/serviceAccounts/${agents}`, ACCOUNT, `serviceAccount:${agents}`, ['roles/iam.serviceAccountTokenCreator']);
   return { region: regionFor(c.firestoreLocation) };
 }
 

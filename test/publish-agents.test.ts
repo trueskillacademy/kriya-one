@@ -41,6 +41,11 @@ const g = {
   rules: null as string | null,
   slow: 0,
 };
+/** Google's rule for conditional roles: without version 3 one gets them mangled, and may not write them back. */
+const conditional = (p: any) => (p.bindings ?? []).some((b: any) => b.condition);
+const policyFor = (p: any, version: unknown) =>
+  !conditional(p) || Number(version) === 3 ? { ...p, version: conditional(p) ? 3 : 1 } : { ...p, version: 1, bindings: p.bindings.map(({ condition, ...b }: any) => (condition ? { ...b, role: `${b.role}_withcond_1a2b` } : b)) };
+const refused = (had: any, next: any) => next.etag !== had.etag ? 409 : (conditional(had) || conditional(next)) && next.version !== 3 ? 400 : 0;
 /** What changed something at Google (uploading the page's files is part of a version). */
 const changes = () => g.calls.filter((c) => !c.startsWith('GET') && !/token|getIamPolicy/.test(c));
 
@@ -62,15 +67,18 @@ const google = http.createServer(async (q, r) => {
   if (api) return api[1] === 'cloudbilling' && (g.plan = true), say(200, { done: true });
   if (p.startsWith('/iam')) {
     if (p.endsWith('/serviceAccounts')) return g.accounts.has(b().accountId) ? no(409) : (g.accounts.add(b().accountId), say(200, {}));
-    if (p.endsWith(':setIamPolicy')) g.saPolicy = b().policy;
-    return say(200, g.saPolicy);
+    if (p.endsWith(':setIamPolicy')) {
+      if (refused(g.saPolicy, b().policy)) return no(refused(g.saPolicy, b().policy));
+      g.saPolicy = { ...b().policy, etag: `s${Math.random()}` };
+    } else if (raw.length) return no(400, 'The request body must be empty');
+    return say(200, policyFor(g.saPolicy, u.searchParams.get('options.requestedPolicyVersion')));
   }
   if (p.startsWith('/crm')) {
     if (p.endsWith(':setIamPolicy')) {
-      if (b().policy.etag !== g.policy.etag) return no(409);
+      if (refused(g.policy, b().policy)) return no(refused(g.policy, b().policy));
       g.policy = { ...b().policy, etag: `e${Math.random()}` };
     }
-    return say(200, g.policy);
+    return say(200, policyFor(g.policy, b().options?.requestedPolicyVersion));
   }
   if (p.startsWith('/functions')) {
     if (p.endsWith(':generateUploadUrl')) return say(200, { uploadUrl: `${at}/put`, storageSource: { bucket: 'b', object: 'o' } });
@@ -112,11 +120,12 @@ const google = http.createServer(async (q, r) => {
 
 const seen: string[] = [];
 let finds: string | null = null;
+let BASES: Record<string, string> = {};
 before(async () => {
   await new Promise<void>((ok) => google.listen(0, '127.0.0.1', ok));
   const at = `http://127.0.0.1:${(google.address() as any).port}`;
   const one = path.join(HOME, '.one');
-  const bases = { hosting: `${at}/hosting`, rules: `${at}/rules`, firebase: `${at}/firebase`, oauth: `${at}/oauth`, cloudresourcemanager: `${at}/crm`, serviceusage: `${at}/su`, firestore: `${at}/firestore`, identitytoolkit: `${at}/idt`, functions: `${at}/functions`, run: `${at}/run`, billing: `${at}/billing`, iam: `${at}/iam` };
+  const bases = BASES = { hosting: `${at}/hosting`, rules: `${at}/rules`, firebase: `${at}/firebase`, oauth: `${at}/oauth`, cloudresourcemanager: `${at}/crm`, serviceusage: `${at}/su`, firestore: `${at}/firestore`, identitytoolkit: `${at}/idt`, functions: `${at}/functions`, run: `${at}/run`, billing: `${at}/billing`, iam: `${at}/iam` };
   publish.init({ read: (n: string) => (fs.existsSync(path.join(one, n)) ? JSON.parse(fs.readFileSync(path.join(one, n), 'utf8')) : null), write: (n: string, d: unknown) => fs.writeFileSync(path.join(one, n), JSON.stringify(d)), dir: () => one }, { bases });
   const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   await publish.saveServiceAccount(JSON.stringify({ type: 'service_account', project_id: P, private_key_id: 'k', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }), client_email: `x@${P}.iam.gserviceaccount.com`, client_id: '1', token_uri: `${at}/oauth` }));
@@ -190,6 +199,25 @@ describe('with the tick', () => {
     const before = JSON.stringify(g.policy);
     await yes(((await publish.requestProvision({ app_id: 'list', project_id: P, create_project: false, enable_agents: true })) as any).approval_id);
     assert.equal(JSON.stringify(g.policy), before);
+  });
+  test('a project with conditional roles: they stay word for word, and the server’s own rights stand beside them', async () => {
+    const [had, hadSa] = [g.policy, g.saPolicy];
+    const until = { title: 'Until summer', expression: 'request.time < timestamp("2027-07-01T00:00:00Z")' };
+    const token = 'roles/iam.serviceAccountTokenCreator';
+    const me = `serviceAccount:kriya-agents@${P}.iam.gserviceaccount.com`;
+    // Also the very role Kriya gives, to the very same account, but only for a while: that is not enough.
+    const [kept, keptSa] = [[{ role: 'roles/viewer', members: ['user:guest@example.com'], condition: until }, { role: 'roles/datastore.user', members: [me], condition: until }], [{ role: token, members: ['user:guest@example.com'], condition: until }]];
+    g.policy = { etag: 'c0', bindings: structuredClone(kept) };
+    g.saPolicy = { etag: 'c1', bindings: structuredClone(keptSa) };
+    try {
+      await agents.setUp({ token: 't', projectId: P, bases: BASES, pollIntervalMs: 1, firestoreLocation: 'asia-south1' });
+      assert.deepEqual([g.policy.version, g.saPolicy.version], [3, 3]);
+      assert.deepEqual([g.policy.bindings.filter((b: any) => b.condition), g.saPolicy.bindings.filter((b: any) => b.condition)], [kept, keptSa]);
+      assert.deepEqual(g.policy.bindings.filter((b: any) => !b.condition).map((b: any) => b.role), ['roles/datastore.user', 'roles/firebaseauth.viewer', 'roles/cloudbuild.builds.builder']);
+      assert.deepEqual(g.saPolicy.bindings.filter((b: any) => !b.condition), [{ role: token, members: [me] }]);
+    } finally {
+      [g.policy, g.saPolicy] = [had, hadSa];
+    }
   });
   test('rules that are online and too open: the server is not built', async () => {
     g.rules = "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents { match /{x=**} { allow read, write: if request.auth != null; } } }";
