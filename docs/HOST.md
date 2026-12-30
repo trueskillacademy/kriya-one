@@ -314,9 +314,14 @@ own host (docs/HARNESSES.md): one turn at a time, the same files, prompt and rea
   refuses the turn itself and the worker stalls with its words.
 - A message to a working Codex or Antigravity worker waits for its next turn (`codex exec` and agy's print mode take
   nothing mid-turn), as on the launchpad's host. No attach: `get_host_worker` with `screen`.
-- Windows: not yet (agy's HOME is a tree of symlinks and Codex's sign-in a linked file, which Windows allows only with
-  Developer Mode or as an administrator): kriya-host doesn't report the kinds there, and Kriya refuses with "Codex host
-  workers don't run on Windows machines yet (…); use Claude Code (harness claude) or a task job there".
+- Windows: built, off until it has been tried on a real PC (NAT-HOST4, WIN9). No link is made, so Developer Mode isn't
+  needed: the job gets copies of the few files the engine needs (`host/nolinks.go`), and agy finds the job's home through
+  `HOME` and `USERPROFILE`. Junctions are no way around it: a program in Kriya's Windows guard can't cross one (error
+  448). A sign-in is in the job only while a turn runs; a refreshed one goes back to its place first (also after a turn
+  that was cut off), and none is copied when `KRIYA_HOST_HOME` is outside the user's own folder. To try it, start Kriya
+  Host with `KRIYA_HOST_WINDOWS_ENGINE_JOBS=1`; Kriya One then offers the two kinds there. Without it kriya-host doesn't
+  report them, and Kriya refuses with "Codex host workers don't run on Windows machines yet (…); use Claude Code
+  (harness claude) or a task job there". Antigravity has no download from Kriya for Windows: its owner installs it.
 
 ### Task jobs
 

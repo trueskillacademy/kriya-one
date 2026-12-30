@@ -45,7 +45,7 @@ var hasTmux = func() bool {
 func usesJobd() bool { b := ptyBackend(); return b == "conpty" || b == "jobd" }
 
 // jobKinds: the job kinds this machine can run (each engine's own presence and login are reported apart): claude,
-// codex and agy (engine.go, not on Windows yet), task.
+// codex and agy (engine.go, on Windows only when switched on), task.
 func jobKinds() []string {
 	// OpenCode engine jobs (EN1) need no symlinks, so Windows runs them too.
 	k := []string{"opencode", "pi", "qwen", "task"}

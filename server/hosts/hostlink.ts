@@ -285,7 +285,7 @@ export function enginesOf(caps: Caps | null | undefined): HostEngine[] {
 
 /**
  * claude: a Claude Code session (tmux, or ConPTY on Windows); codex, agy: a Codex or Antigravity CLI session, one turn
- * at a time in the machine's job supervisor (host/engine.go; not on Windows yet); task: a fixed script, no AI session.
+ * at a time in the machine's job supervisor (host/engine.go; on Windows only when switched on); task: a fixed script, no AI session.
  */
 export type JobKind = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen' | 'task';
 export const JOB_KINDS: JobKind[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen', 'task'];
@@ -633,7 +633,7 @@ export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: J
 }
 
 /**
- * Codex or Antigravity there (Kriya One 0.4.7, N10): a Kriya Host that runs them (not on Windows yet) with the engine
+ * Codex or Antigravity there (Kriya One 0.4.7, N10): a Kriya Host that runs them (on Windows only when switched on there) with the engine
  * installed and signed in, as the machine reported it on its last check (host/engines.go, N2d).
  */
 /** OpenCode, Pi or Qwen Code there (EN1): a Kriya Host that runs it, with it installed (no account: the endpoint is Kriya's). */
@@ -647,7 +647,7 @@ function opencodeReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: End
 
 function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'codex' | 'agy', o: { endpoint?: boolean } = {}): string | null {
   const name = kind === 'codex' ? 'Codex' : 'Antigravity';
-  if (m.info?.os === 'windows') return `${name} host workers don't run on Windows machines yet (${m.label}); use Claude Code (harness claude) or a task job there`;
+  if (m.info?.os === 'windows' && !m.caps?.jobs?.includes(kind)) return `${name} host workers don't run on Windows machines yet (${m.label}); use Claude Code (harness claude) or a task job there`;
   if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
   if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
   const e = m.caps.engines.find((x) => x.id === kind);

@@ -325,6 +325,7 @@ func endEngine(sp jobSpec, code int, why string) {
 		codexAuthBack(sp.AuthFile, sp.AuthLink)
 	}
 	syncCopiesBack(sp.Copies)
+	dropCopies(sp.Copies)
 	if sp.Stdin != "" {
 		_ = os.Remove(sp.Stdin)
 	}

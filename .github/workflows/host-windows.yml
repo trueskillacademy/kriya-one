@@ -51,6 +51,11 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test -count=1 -v ./... 2>&1 | Tee-Object -FilePath test.log; if ($LASTEXITCODE) { exit 1 }
+      # WIN9: Codex and Antigravity turns with stand-ins for both programs (no sign-in, no Developer Mode); off by default.
+      - name: Codex and Antigravity turns without links
+        env:
+          KRIYA_HOST_WINDOWS_ENGINE_JOBS: '1'
+        run: go test -count=1 -v -run 'TestWin9|TestHost4|TestEngineKill' .
       - name: End-to-end (stub launchpad, task + interactive jobs, restart, stop, logon task)
         env:
           KRIYA_HOST_E2E: '1'

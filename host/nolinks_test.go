@@ -39,9 +39,6 @@ func TestHost4CodexTurnHasNoLinkAndARefreshedSignInGoesBack(t *testing.T) {
 		t.Fatalf("exit %q events %s", code, ev)
 	}
 	assertNoLinks(t)
-	if st, err := os.Lstat(filepath.Join(jobDir("hwcx4"), "codex", "auth.json")); err != nil || !st.Mode().IsRegular() {
-		t.Fatalf("auth.json is a copy: %v %v", st, err)
-	}
 	// Codex refreshes its sign-in in the copy: it goes back to the owner's Codex home after the turn.
 	time.Sleep(20 * time.Millisecond)
 	_, code, _ = turn(t, c, map[string]any{"job": "hwcx4", "engine": "codex", "folder": folder, "prompt": "refresh", "token": testToken})
@@ -74,7 +71,7 @@ func TestHost4AgyTurnHasNoLinkAndCopiesWhatAgyNeeds(t *testing.T) {
 	}
 	assertNoLinks(t)
 	jh := filepath.Join(jobDir("hwag4"), "agy")
-	for n, want := range map[string]string{".gemini/antigravity-cli/antigravity-oauth-token": "tok", ".gemini/antigravity-cli/installation_id": "inst-1", ".gitconfig": "[user]\n", ".gemini/settings.json": "{}"} {
+	for n, want := range map[string]string{".gemini/antigravity-cli/installation_id": "inst-1", ".gitconfig": "[user]\n", ".gemini/settings.json": "{}"} {
 		if b, err := os.ReadFile(filepath.Join(jh, filepath.FromSlash(n))); err != nil || string(b) != want {
 			t.Fatalf("%s: %q %v", n, b, err)
 		}
@@ -179,7 +176,8 @@ func TestHost4EngineGoLinksOnlyOffWindows(t *testing.T) {
 	if n := strings.Count(op, "os.Symlink(") + strings.Count(op, "linkEntries("); n != 3 {
 		t.Fatalf("opEngine makes %d links: each must sit behind engineNoLinks (update this test with the new one)", n)
 	}
-	if strings.Count(op, "if engineNoLinks {") != 2 {
+	// Codex and agy each branch on it for their sign-in; the other two put a cut-off turn's sign-in back and set USERPROFILE.
+	if strings.Count(op, "if engineNoLinks {") != 4 {
 		t.Fatal("opEngine: Codex and agy each branch on engineNoLinks")
 	}
 }
