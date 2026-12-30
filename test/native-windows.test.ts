@@ -760,7 +760,7 @@ setTimeout(() => process.exit(0), 60000).unref();
       );
 
       if (process.platform !== 'win32') {
-        // Fake schtasks.exe that records each argv element on its own line and rejects unexpected tokens (like stray 'Kumar')
+        // Fake schtasks.exe that records each argv element on its own line and rejects unexpected tokens (like stray 'Example')
         fs.writeFileSync(
           path.join(fakeBin, 'schtasks.exe'),
           `#!/bin/sh
@@ -768,7 +768,7 @@ case "$1" in /Query) exit 1;; /End|/Delete) exit 0;; esac
 : > ${JSON.stringify(schtasksArgsFile)}
 for a in "$@"; do
   printf '%s\\n' "$a" >> ${JSON.stringify(schtasksArgsFile)}
-  if [ "$a" = "Kumar" ] || [ "$a" = "PC" ]; then
+  if [ "$a" = "Example" ] || [ "$a" = "PC" ]; then
     echo "ERROR: Invalid argument/option - '$a'." >&2
     exit 1
   fi

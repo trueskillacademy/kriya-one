@@ -16,3 +16,9 @@ test('no document names a person’s home folder', () => {
   const found = files.flatMap((f) => [...fs.readFileSync(path.join(REPO, f), 'utf8').matchAll(/(?<![\w.])(?:\/home\/|\/Users\/|[A-Z]:\\Users\\)([\p{L}][\p{L}\w.-]*)/gu)].filter((m) => !MADE_UP.has(m[1]!)).map((m) => `${f}: ${m[0]}`));
   assert.deepEqual(found, []);
 });
+
+test('the Windows starter’s example of a split path uses the made-up name of that path', () => {
+  const t = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), 'utf8');
+  const [, folder, word] = t.match(/\/TR .*C:\\Users\\([^\\]+)\\[\s\S]{0,200}?Invalid argument\/option - '(\w+)'/)!;
+  assert.ok(folder!.split(' ').includes(word!), `${word} is not in "${folder}"`);
+});

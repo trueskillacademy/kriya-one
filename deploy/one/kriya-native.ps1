@@ -147,7 +147,7 @@ function Quote-WinArgs([string[]]$items) {
 
 # PowerShell 5.1 (and 7.0..7.2, or 7.3+ with PSNativeCommandArgumentPassing=Legacy) wraps native command arguments
 # containing spaces in "..." without escaping embedded quotes, causing schtasks.exe /TR '"wscript" //B "C:\Users\Ann Example PC\..."'
-# to split on spaces inside the path (ERROR: Invalid argument/option - 'Kumar').
+# to split on spaces inside the path (ERROR: Invalid argument/option - 'Example').
 function Format-WinNativeArg([string]$arg) {
   $legacy = ($PSVersionTable.PSVersion.Major -lt 7) -or ($PSVersionTable.PSVersion.Major -eq 7 -and $PSVersionTable.PSVersion.Minor -lt 3)
   if (-not $legacy) {
