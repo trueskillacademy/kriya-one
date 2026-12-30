@@ -4,6 +4,11 @@
 //   web/help/steps.js   the 10 "Getting started" steps (title, text, screenshot, an example prompt)
 //   web/help/guide.md   "All features": the detailed guide, one ## section per feature, ### for its parts
 
+import { OFFERED } from '../universe/newapp/agents.js';
+
+/** What stands between these marks in guide.md is there only while AI agents are offered. */
+const AGENTS = /<!-- agents -->([\s\S]*?)<!-- \/agents -->/g;
+
 /** A heading's anchor: "Talk and voice" → "talk-and-voice". The same in the page, the server and the links. */
 export function slug(s) {
   return String(s)
@@ -20,11 +25,11 @@ export function slug(s) {
  * part with the same title gets -2 (so /help#devices is the Devices section, not Settings → Devices), as does a
  * repeated heading.
  */
-export function parseGuide(md) {
+export function parseGuide(md, offered = OFFERED) {
   const raw = [];
   let cur = { title: 'About this guide', level: 2, intro: true, lines: [] };
   let fence = false;
-  for (const line of String(md).split('\n')) {
+  for (const line of String(md).replace(AGENTS, offered ? '$1' : '').split('\n')) {
     if (/^```/.test(line)) fence = !fence;
     const m = !fence && line.match(/^(#{2,3})\s+(.+?)\s*$/);
     if (!m) {

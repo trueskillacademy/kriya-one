@@ -139,6 +139,36 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
       assert.deepEqual(errors, []);
       await p.close();
     });
+  test('not offered: no tick in the form, and an app that has it goes on', async () => {
+    const id = await add({ name: 'Had it before', agents: true });
+    await f.until(id, 'building');
+    const p = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    p.setDefaultTimeout(8000);
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.route('**/newapp/agents.js', async (r) => {
+      const was = await (await r.fetch()).text();
+      const off = was.replace('export const OFFERED = true;', 'export const OFFERED = false;');
+      await r.fulfill({ contentType: 'text/javascript', body: off });
+    });
+    await p.goto(`${f.url}/`);
+    await p.waitForFunction('window.deskReady');
+    await p.mouse.click(1200, 780, { button: 'right' });
+    await p.getByRole('button', { name: 'Add New App' }).click();
+    await p.getByRole('button', { name: /Publishable web app/ }).click();
+    await p.getByLabel('What should it do?').fill(LIST);
+    assert.equal(await p.getByText(/AI agents/).count(), 0);
+    await p.getByLabel('Name', { exact: true }).fill('No agents here');
+    await p.getByRole('button', { name: 'Build it' }).click();
+    for (let i = 0; i < 100 && !f.publish.getApp('no-agents-here') && !(await f.call('list')).apps.some((a: any) => a.name === 'No agents here'); i++) await new Promise((r) => setTimeout(r, 30));
+    assert.equal((await f.call('list')).apps.find((a: any) => a.name === 'No agents here').agents, undefined);
+    await f.call('stop', { id });
+    await f.call('retry', { id });
+    assert.equal((await f.until(id, 'building')).agents, true);
+    assert.match(f.job.last().a.approach, /agents\/verbs\.mjs/);
+    await f.call('stop', { id });
+    assert.deepEqual(errors, []);
+    await p.close();
+  });
   test('the wizard’s page: one way, and why', async () => {
     const { renderAppWizardHtml } = await import('../server/publishwizard.ts');
     const { analyzeAppDescription } = await import('../server/publishrules.ts');

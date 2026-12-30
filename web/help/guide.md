@@ -267,14 +267,14 @@ site, and exact files, checks `firestore.rules` before deploying Firestore apps,
 the app's Publish / Status panel. Sign in once to your Firebase / Google Cloud account under Settings → **Files &
 publishing** → **Publish websites & apps**.
 
-**AI agents can use this app (MCP).** Tick this in **Add New App** → **Publishable web app**, and Claude and other AI agents
+<!-- agents -->**AI agents can use this app (MCP).** Tick this in **Add New App** → **Publishable web app**, and Claude and other AI agents
 can work with the app once it is online: see entries, add and change them. Each person signs in and agrees first, and an agent
 can do only what that person can. Such an app always keeps its data online (Firestore with Google sign-in).
 
 - Going online needs Google's pay-as-you-go plan (Blaze). The Publish panel says if it is missing; switch it yourself and
   set a budget alert. Kriya never changes your billing.
 - When it is live, the Publish panel shows the address to give to the agent, with the steps for Claude.
-- To take access back, open **See or take back access** there, or **AI agents with access** in the app.
+- To take access back, open **See or take back access** there, or **AI agents with access** in the app.<!-- /agents -->
 
 ### VS Code
 
@@ -1060,8 +1060,8 @@ on the right. Your work and your conversation are the same in both.
 - **The row of workers** stands above the message box on a phone, and when Kriya's window is at the left or right. Press a worker
   for a small preview; **Open details** in it opens the worker. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
-  **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
-  A web app has a tick box for [AI agents](#new-app-wizard-and-putting-an-app-online).
+  **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.<!-- agents -->
+  A web app has a tick box for [AI agents](#new-app-wizard-and-putting-an-app-online).<!-- /agents -->
   On a Mac there is a third kind, **Native OS app** (see below).
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
