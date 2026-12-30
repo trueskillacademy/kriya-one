@@ -435,6 +435,13 @@ For big or long jobs (research, a batch of edits, a build) the assistant starts 
 background while it keeps talking with you. You don't start them yourself; ask (“use a worker to …”) or the
 assistant decides. When one finishes, its result arrives in the chat.
 
+### The row of workers above the message box
+
+While workers run, each has a small icon above the message box. Click or tap one for a small preview: its name and state, how
+long it has been running, what it was asked, its latest note, a question it is waiting on, and the computer it runs on. **Open
+details** goes to the full view. Esc, a click outside or a second click closes the preview; the chat stays where it was.
+**+2** shows the rest.
+
 ### The Workers view
 
 ⋯ → **Workers** (the badge counts the running ones) lists them, newest first. Open one to see:
@@ -974,7 +981,7 @@ on the right. Your work and your conversation are the same in both.
   Kriya's own window.
 - **AI Workforce:** Kriya first, then every worker. Click one to see its task and its last steps. **Stop** asks first.
 - **The row of workers** stands above the message box on a phone, and when Kriya's window is at the left or right. Press a worker
-  to open it; point at it, or hold it on a phone, for its details. **+2** shows the rest.
+  for a small preview; **Open details** in it opens the worker. **+2** shows the rest.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it

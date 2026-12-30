@@ -127,14 +127,14 @@
 <div id="voice-overlay" class="voice-overlay" hidden></div>
 <div id="toast" class="toast" hidden role="status"></div>
 <div id="tv-line" class="tv-line" hidden aria-live="polite"></div>
-<!-- NAT-WSTRIP1: top-layer popovers for worker strip hover/focus/tap details and "+N" overflow list. -->
-<div id="worker-popover" class="ws-pop" popover="manual" role="dialog" aria-label="Worker status">
+<!-- NAT-WSTRIP1: top-layer popovers for the worker strip: the preview of a worker (hover, click, tap; WORKERPEEK1) and "+N" overflow list. -->
+<div id="worker-popover" class="ws-pop" popover="manual" role="dialog" aria-labelledby="ws-pop-name">
   <div class="ws-pop-inner">
     <div class="ws-pop-head">
       <span id="ws-pop-ic" class="ws-pop-ic" aria-hidden="true"></span>
       <span id="ws-pop-name" class="ws-pop-name"></span>
       <span id="ws-pop-state" class="status-chip"></span>
-      <button id="ws-pop-close" type="button" class="ws-pop-close" aria-label="Close popover" title="Close (Esc)">
+      <button id="ws-pop-close" type="button" class="ws-pop-close" aria-label="Close" title="Close (Esc)">
         <span data-icon="x"></span>
       </button>
     </div>
@@ -142,10 +142,12 @@
       <span id="ws-pop-engine" class="ws-pop-engine"></span>
       <span id="ws-pop-machine" class="host-badge"></span>
     </div>
-    <div id="ws-pop-summary" class="ws-pop-summary"></div>
+    <p id="ws-pop-task" class="ws-pop-line"><b>Task</b> <span></span></p>
+    <p id="ws-pop-note" class="ws-pop-line" aria-live="polite"><b>Latest</b> <span></span></p>
+    <p id="ws-pop-question" class="ws-pop-question" aria-live="polite" hidden></p>
     <div class="ws-pop-foot">
       <span id="ws-pop-timing"></span>
-      <button id="ws-pop-open" type="button" class="ws-pop-open">Open detail →</button>
+      <button id="ws-pop-open" type="button" class="primary ws-pop-open">Open details</button>
     </div>
   </div>
   <span class="ws-pop-arrow" aria-hidden="true"></span>

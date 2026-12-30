@@ -11,7 +11,6 @@ type Shell = Awaited<ReturnType<typeof shell>>;
 describe('The worker strip in the OS view', () => {
   let x: Shell;
   let k: Shell['k'];
-  let touch: Shell['touch'];
   let bad: Shell['bad'];
   let until: Shell['until'];
   let shot: Shell['shot'];
@@ -27,7 +26,7 @@ describe('The worker strip in the OS view', () => {
   };
   before(async () => {
     x = await shell();
-    ({ k, touch, bad, until, shot, desk, phone, front, narrow } = x);
+    ({ k, bad, until, shot, desk, phone, front, narrow } = x);
   });
   after(async () => void (await x?.close()));
 
@@ -83,7 +82,7 @@ describe('The worker strip in the OS view', () => {
     await p.close();
   });
 
-  test('the strip on a computer: details, the rest behind +N, live news, a click opens that worker', async () => {
+  test('the strip on a computer: details, the rest behind +N, live news, a click shows the preview and its button opens that worker', async () => {
     const p = await desk();
     await p.click('#kriya [data-form="right"]');
     await tile(p, 'hw-asks').hover();
@@ -91,6 +90,14 @@ describe('The worker strip in the OS view', () => {
     assert.match(await p.locator('#worker-popover').innerText(), /package-check[\s\S]*on Build Box[\s\S]*May I run the check\?/);
     await shot(p, 'desktop-strip-details');
     await tile(p, 'hw-asks').click();
+    await p.mouse.move(700, 300);
+    await p.waitForTimeout(400);
+    assert.equal(await p.locator('#worker-popover:popover-open').count(), 1, 'it stays');
+    assert.equal(await p.locator('#win-workforce').count(), 0, 'the click opened nothing else');
+    await p.keyboard.press('Escape');
+    await until(async () => (await p.locator('#worker-popover:popover-open').count()) === 0, 'Esc closes it');
+    await tile(p, 'hw-asks').click();
+    await p.click('#ws-pop-open');
     await p.locator('#win-workforce h2', { hasText: 'package-check' }).waitFor();
     assert.equal(await p.locator('#worker-popover:popover-open').count(), 0);
     await until(async () => (await tile(p, 'hw-asks').getAttribute('class'))!.includes('is-selected'), 'it is marked');
@@ -100,6 +107,9 @@ describe('The worker strip in the OS view', () => {
     await shot(p, 'desktop-strip-more');
     const name = (await row.locator('.ws-ov-title').textContent())!;
     await row.click();
+    await p.locator('#worker-popover:popover-open').waitFor();
+    assert.equal(await p.locator('#ws-pop-name').textContent(), name);
+    await p.click('#ws-pop-open');
     await p.locator('#win-workforce h2', { hasText: name }).waitFor();
     await p.evaluate(() => ((document.querySelector('.ws-item[data-worker-id="hw-asks"]') as any).same = 1));
     x.hosts((all) => all.map((w) => (w.id === 'hw-asks' ? { ...w, awaitingAnswer: false, status: 'working', progress: [{ ts: new Date().toISOString(), text: 'All checked' }] } : w)));
@@ -110,26 +120,28 @@ describe('The worker strip in the OS view', () => {
     await p.close();
   });
 
-  test('the strip on a phone: in the chat, one tap opens the worker, a long press shows its details', async () => {
+  test('the strip on a phone: in the chat, one tap shows the preview as a sheet, its button opens the worker', async () => {
     const p = await phone();
     await p.tap('[data-tab-to="kriya"]');
     await tile(p, 'hw-asks').waitFor();
     await above(p, p.locator('#conv > .k-ask'));
     await narrow(p);
     await shot(p, 'phone-strip');
-    const b = (await tile(p, 'w-one').boundingBox())!;
-    const cdp = await touch.newCDPSession(p);
-    const at = [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }];
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at });
-    await p.locator('#worker-popover:popover-open').waitFor();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const pop = p.locator('#worker-popover:popover-open');
+    await tile(p, 'w-one').tap();
+    await pop.waitFor();
     await p.waitForTimeout(300);
-    assert.match(await p.locator('#worker-popover:popover-open').innerText(), /site-draft/);
-    assert.equal(await front(p), null, 'the long press opened nothing');
+    assert.match(await pop.innerText(), /site-draft[\s\S]*Do site-draft/);
+    const b = (await pop.boundingBox())!;
+    assert.ok(b.x <= 1 && b.width >= 388 && Math.abs(b.y + b.height - 844) <= 1, JSON.stringify(b));
+    for (const id of ['#ws-pop-open', '#ws-pop-close']) assert.ok((await p.locator(id).boundingBox())!.height >= 44, id);
+    assert.equal(await front(p), null, 'the tap opened nothing else');
     await narrow(p);
     await shot(p, 'phone-strip-details');
-    await p.tap('#ws-pop-close');
+    await p.touchscreen.tap(195, 100);
+    await until(async () => (await pop.count()) === 0, 'a tap outside closes it');
     await tile(p, 'w-one').tap();
+    await p.tap('#ws-pop-open');
     await p.locator('#win-workforce h2', { hasText: 'site-draft' }).waitFor();
     assert.equal(await p.getAttribute('body', 'data-tab'), 'desk');
     await shot(p, 'phone-strip-worker-open');

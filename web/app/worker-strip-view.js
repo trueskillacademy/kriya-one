@@ -1,6 +1,7 @@
 // NAT-WSTRIP1: the worker strip itself, wherever it stands: above Classic's message box (worker-strip.js) and in the OS
 // view's chat (web/universe/kriya/strip.js). One compact engine icon per active or recent worker / host worker, with state
-// badge, host machine badge, "+N" overflow popover, hover/focus/tap detail popover (native Popover API), and click-to-open.
+// badge, host machine badge and "+N" overflow popover. WORKERPEEK1: a click or tap shows a small preview of the worker (native
+// Popover API; on a narrow screen a sheet at the bottom), and only its button Open details goes to the full view.
 // Its markup is Classic's (web/index.html), its styles are in web/style.css, its data model is worker-strip-model.js.
 // Patched in place via keyed() so pulse animations and keyboard focus never reset on live progress updates.
 import { keyed } from '/ui/kit/live.js';
@@ -12,8 +13,6 @@ import {
   STATE_META,
   stripCapacity,
 } from '/ui/app/worker-strip-model.js';
-
-const HOLD_MS = 450;
 
 const LOCAL_CHIP_SVG =
   '<svg class="ws-eng-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
@@ -47,10 +46,9 @@ const esc = (s) =>
 
 /**
  * root: what holds the strip and its two popovers. source(): { workers, hostWorkers }. selected(item): is it the one on the
- * screen? open(item), openAll(): where a click leads. tapOpens: one tap of a finger opens the worker and a long press shows
- * its details; else the first tap shows them and the second one opens. → { draw(), hide(): its popovers }
+ * screen? open(item), openAll(): where Open details and Workers lead. → { draw(), hide(): its popovers }
  */
-export function workerStrip({ root, source, selected, open, openAll, tapOpens = false }) {
+export function workerStrip({ root, source, selected, open, openAll }) {
   const find = (id) => root.querySelector(`#${id}`);
   const $strip = find('worker-strip');
   const $wsList = find('ws-list');
@@ -62,7 +60,9 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
   const $popState = find('ws-pop-state');
   const $popEngine = find('ws-pop-engine');
   const $popMachine = find('ws-pop-machine');
-  const $popSummary = find('ws-pop-summary');
+  const $popTask = find('ws-pop-task');
+  const $popNote = find('ws-pop-note');
+  const $popQuestion = find('ws-pop-question');
   const $popTiming = find('ws-pop-timing');
   const $popOpenBtn = find('ws-pop-open');
   const $popClose = find('ws-pop-close');
@@ -82,6 +82,7 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
   let timingTicker = null;
   let lastStripWidth = 0;
   let suppressFocusOpen = false;
+  const sheet = matchMedia('(max-width: 800px)');
 
   function focusWithoutReopen(el) {
     if (!el) return;
@@ -119,6 +120,12 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
 
   function positionPopover(popEl, triggerEl) {
     if (!popEl || !triggerEl) return;
+    // A narrow screen: the preview is a sheet at the bottom (style.css), wherever the worker's icon is.
+    if (popEl === $pop && sheet.matches) {
+      popEl.dataset.place = 'sheet';
+      popEl.style.left = popEl.style.top = '';
+      return;
+    }
     const tr = triggerEl.getBoundingClientRect();
     const pr = popEl.getBoundingClientRect();
     const vw = window.innerWidth;
@@ -147,7 +154,15 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
   function updatePopoverTiming(item) {
     if (!$popTiming || !item) return;
     const now = Date.now();
-    $popTiming.textContent = `Elapsed ${formatElapsed(item.createdAt, now)} · Last progress ${formatRelative(item.lastProgressAt, now)}`;
+    const end = item.state === 'finished' || item.state === 'failed';
+    say($popTiming, item.kind === 'approval' ? `Asked ${formatRelative(item.createdAt, now)}`
+      : end ? `Ran ${formatElapsed(item.createdAt, Date.parse(item.endedAt ?? item.lastProgressAt))} · Ended ${formatRelative(item.endedAt ?? item.lastProgressAt, now)}`
+      : `Running ${formatElapsed(item.createdAt, now)} · Last progress ${formatRelative(item.lastProgressAt, now)}`);
+  }
+
+  /** Only what changed is written: a screen reader says it once, and marked text stays marked. */
+  function say(el, text) {
+    if (el.textContent !== text) el.textContent = text;
   }
 
   function populateWorkerPopover(item) {
@@ -156,17 +171,18 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
     const st = STATE_META[item.state] ?? STATE_META.working;
     $pop.dataset.engine = item.engine;
     $pop.dataset.state = item.state;
-    $popIc.innerHTML = ENGINE_MARK_HTML[item.engine] ?? ENGINE_MARK_HTML.claude;
+    if ($popIc.dataset.engine !== item.engine) ($popIc.dataset.engine = item.engine), ($popIc.innerHTML = ENGINE_MARK_HTML[item.engine] ?? ENGINE_MARK_HTML.claude);
     $popIc.title = `${eng.label} (${eng.vendor})`;
-    $popName.textContent = item.name;
+    say($popName, item.name);
     $popState.className = `status-chip ${item.state}`;
-    $popState.textContent = st.label;
-    $popEngine.textContent = item.engineLine;
+    say($popState, st.label);
+    say($popEngine, item.engineLine);
     $popMachine.className = `host-badge${item.isHost ? '' : ' local-here'}`;
     $popMachine.innerHTML = `${HOST_ICONS[item.hostIcon] ?? HOST_ICONS.box}<span>${item.isHost ? `on ${esc(item.machine)}` : esc(item.machine)}</span>`;
-    $popSummary.textContent = item.summary;
+    for (const [el, text] of [[$popTask, item.task], [$popNote, item.note]]) say(el.lastElementChild, text), (el.hidden = !text);
+    say($popQuestion, item.question);
+    $popQuestion.hidden = !item.question;
     updatePopoverTiming(item);
-    $popOpenBtn.textContent = item.state === 'asks' ? 'Answer in Workers →' : 'Open detail →';
   }
 
   function startTimingTicker() {
@@ -175,7 +191,7 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
       if (!activePopId || !isOpen($pop)) return stopTimingTicker();
       const item = itemsById.get(activePopId);
       if (item) updatePopoverTiming(item);
-    }, 15_000);
+    }, 1000);
   }
 
   function stopTimingTicker() {
@@ -183,7 +199,8 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
     timingTicker = null;
   }
 
-  function showWorkerPopover(item, triggerEl, { pin = false } = {}) {
+  /** pin: asked for with a click: it stays until it is closed. enter: with the keyboard, which goes into it. */
+  function showWorkerPopover(item, triggerEl, { pin = false, enter = false } = {}) {
     if (!$pop || !item || !triggerEl) return;
     clearTimeout(closeTimer);
     clearTimeout(openTimer);
@@ -198,9 +215,11 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
     triggerEl.setAttribute('aria-expanded', 'true');
 
     populateWorkerPopover(item);
+    if (sheet.matches) $pop.dataset.place = 'sheet'; // before it shows: it slides in from where it will be
     safeShow($pop);
     positionPopover($pop, triggerEl);
     startTimingTicker();
+    if (enter) $popOpenBtn.focus({ preventScroll: true });
   }
 
   function hideWorkerPopover() {
@@ -245,10 +264,10 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
         const chip = document.createElement('span');
         chip.className = 'status-chip';
         row.append(ic, main, chip);
-        row.addEventListener('click', () => {
+        row.addEventListener('click', (e) => {
           const id = row.dataset.workerId;
-          hideOverflowPopover();
-          if (id) openInWorkers(id);
+          const cur = itemsById.get(id);
+          if (cur) showWorkerPopover(cur, $wsMore, { pin: true, enter: e.detail === 0 });
         });
         return patchOverflowRow(row, item);
       },
@@ -321,23 +340,8 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
 
     btn.append(hostDot, markSlot, badge);
 
-    let lastPointerType = 'mouse';
-    let held = 0; // tapOpens: a long press shows the details
-    let shown = false; // … and lifting the finger after it is not a tap
-    btn.addEventListener('pointerdown', (e) => {
-      lastPointerType = e.pointerType || 'mouse';
-      shown = false;
-      clearTimeout(held);
-      if (!tapOpens || lastPointerType !== 'touch') return;
-      held = setTimeout(() => {
-        const cur = itemsById.get(btn.dataset.workerId);
-        if (cur) (shown = true), showWorkerPopover(cur, btn, { pin: true });
-      }, HOLD_MS);
-    });
-    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(t, () => clearTimeout(held));
-    btn.addEventListener('contextmenu', (e) => tapOpens && lastPointerType === 'touch' && e.preventDefault());
     btn.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch' || popPinned) return;
       const cur = itemsById.get(btn.dataset.workerId);
       if (!cur) return;
       clearTimeout(closeTimer);
@@ -359,16 +363,11 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
       if ($pop?.contains(e.relatedTarget)) return;
       scheduleClosePopover(80);
     });
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       const cur = itemsById.get(btn.dataset.workerId);
       if (!cur) return;
-      if (shown) return void (shown = false);
-      if (lastPointerType === 'touch' && !tapOpens) {
-        if (activePopId === cur.id && popPinned) openInWorkers(cur.id);
-        else showWorkerPopover(cur, btn, { pin: true });
-      } else {
-        openInWorkers(cur.id);
-      }
+      if (popPinned && activePopId === cur.id) return hideWorkerPopover();
+      showWorkerPopover(cur, btn, { pin: true, enter: e.detail === 0 });
     });
 
     return patchTile(btn, item);
@@ -459,8 +458,9 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
 
     if (activePopId && isOpen($pop)) {
       const cur = itemsById.get(activePopId);
-      const trigger = $wsList.querySelector(`.ws-item[data-worker-id="${CSS.escape(activePopId)}"]`);
+      const trigger = $wsList.querySelector(`.ws-item[data-worker-id="${CSS.escape(activePopId)}"]`) ?? ($wsMore?.hidden === false ? $wsMore : null);
       if (cur && trigger) {
+        if (activeTrigger !== trigger) activeTrigger?.setAttribute('aria-expanded', 'false'), trigger.setAttribute('aria-expanded', 'true');
         activeTrigger = trigger;
         populateWorkerPopover(cur);
         positionPopover($pop, trigger);
@@ -530,6 +530,8 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (isOpen($pop)) {
+      // Asked for with a click: this press is for it alone, not also for a recording or the full screen.
+      if (popPinned) e.preventDefault(), e.stopPropagation();
       const t = activeTrigger;
       hideWorkerPopover();
       focusWithoutReopen(t);
@@ -537,7 +539,20 @@ export function workerStrip({ root, source, selected, open, openAll, tapOpens = 
       hideOverflowPopover();
       $wsMore?.focus({ preventScroll: true });
     }
-  });
+  }, true);
+
+  // A click into a page on the canvas is outside too, but only the focus says so.
+  window.addEventListener('blur', () => isOpen($pop) && setTimeout(() => document.activeElement?.tagName === 'IFRAME' && hideWorkerPopover()));
+
+  // Beside the sheet the page is dimmed: a tap there closes it and does nothing else. (A popover's backdrop lets taps through.)
+  window.addEventListener('pointerdown', (e) => {
+    if (!isOpen($pop) || $pop.dataset.place !== 'sheet' || $pop.contains(e.target)) return;
+    e.stopPropagation();
+    hideWorkerPopover();
+    const drop = (c) => (c.preventDefault(), c.stopPropagation());
+    window.addEventListener('click', drop, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', drop, true), 700);
+  }, true);
 
   document.addEventListener('pointerdown', (e) => {
     if (isOpen($pop) && !$pop.contains(e.target) && !activeTrigger?.contains(e.target)) {

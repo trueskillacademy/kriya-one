@@ -2162,38 +2162,22 @@ body.review #worker-strip { display: none; }
 }
 .host-badge.local-here .icon { color: var(--ts-text-subtle); }
 
-.ws-pop-summary {
+.ws-pop-line { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ts-text); overflow-wrap: anywhere; }
+.ws-pop-line[hidden],
+.ws-pop-question[hidden] { display: none; }
+.ws-pop-line b { margin-right: 4px; font-weight: 500; color: var(--ts-text-muted); }
+.ws-pop-question {
+  margin: 0;
   padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ts-warning) 45%, transparent);
+  border-left: 3px solid var(--ts-amber);
   border-radius: var(--ts-radius-sm);
-  background: var(--ts-surface-sunken);
-  border: 1px solid var(--ts-border);
+  background: var(--ts-warning-bg);
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--ts-text);
   overflow-wrap: anywhere;
 }
-.ws-pop-summary::before {
-  content: '› ';
-  color: var(--ts-link);
-  font-family: var(--mono);
-  font-weight: 600;
-}
-.ws-pop[data-state="asks"] .ws-pop-summary {
-  background: var(--ts-warning-bg);
-  border-color: color-mix(in srgb, var(--ts-warning) 45%, transparent);
-  border-left: 3px solid var(--ts-amber);
-}
-.ws-pop[data-state="asks"] .ws-pop-summary::before { content: 'Asks: '; color: var(--ts-warning); }
-.ws-pop[data-state="stalled"] .ws-pop-summary {
-  background: var(--ts-warning-bg);
-  border-color: color-mix(in srgb, var(--ts-warning) 45%, transparent);
-}
-.ws-pop[data-state="stalled"] .ws-pop-summary::before { content: '⚠ '; color: var(--ts-warning); }
-.ws-pop[data-state="failed"] .ws-pop-summary {
-  background: var(--ts-danger-bg);
-  border-color: color-mix(in srgb, var(--ts-danger) 45%, transparent);
-}
-.ws-pop[data-state="failed"] .ws-pop-summary::before { content: '× '; color: var(--ts-danger); }
 
 .ws-pop-foot {
   display: flex;
@@ -2206,17 +2190,37 @@ body.review #worker-strip { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .ws-pop-open {
-  border: 0;
-  background: none;
-  padding: 2px 5px;
-  min-height: 0;
-  border-radius: var(--ts-radius-xs);
-  color: var(--ts-link);
-  font: 600 11.5px/1.2 var(--sans);
-  cursor: pointer;
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--ts-radius-sm);
+  font: 600 12px/1.2 var(--sans);
   white-space: nowrap;
 }
-.ws-pop-open:hover { background: var(--ts-primary-tint); text-decoration: underline; }
+
+/* On a narrow screen the preview is a sheet at the bottom, with targets for a thumb. */
+.ws-pop[data-place="sheet"] {
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 80dvh;
+  overflow-y: auto;
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  transform: translateY(24px);
+}
+.ws-pop[data-place="sheet"]:popover-open { transform: none; }
+@starting-style {
+  .ws-pop[data-place="sheet"]:popover-open { transform: translateY(24px); }
+}
+.ws-pop[data-place="sheet"]::backdrop { background: rgb(0 0 0 / 0.35); }
+.ws-pop[data-place="sheet"] .ws-pop-arrow { display: none; }
+.ws-pop[data-place="sheet"] .ws-pop-inner { gap: 12px; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
+.ws-pop[data-place="sheet"] .ws-pop-name { font-size: 15px; }
+.ws-pop[data-place="sheet"] .ws-pop-line,
+.ws-pop[data-place="sheet"] .ws-pop-question { font-size: 14px; }
+.ws-pop[data-place="sheet"] .ws-pop-close { width: 44px; height: 44px; min-height: 44px; margin-right: -10px; }
+.ws-pop[data-place="sheet"] .ws-pop-open { min-height: 44px; padding: 0 18px; font-size: 14px; }
 
 .ws-ov-pop { width: min(352px, calc(100vw - 20px)); }
 .ws-ov-head {
