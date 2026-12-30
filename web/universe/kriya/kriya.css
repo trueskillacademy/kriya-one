@@ -192,6 +192,8 @@
 .kw .k-engine { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px 0 7px; border-radius: 9px; background: var(--k-well); font-size: 12.5px; } .kw .k-engine:hover { background: var(--k-well2); }
 .k-engine b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .kw .k-engine svg { width: 16px; height: 16px; stroke: none; } .kw .k-engine svg g[stroke] { stroke: currentColor; } .one-engine-full { display: none !important; }
 
+/* Voice-only mode (web/voiceonly.css): the desk's own rule for buttons would take its colours away. */
+.desk .voice-only .vom-big { color: #fff; } .desk .voice-only .vom-cancel { color: var(--ts-text-muted); }
 /* Secure dictation (web/dictate.css) lies over everything here, voice-only mode too. */
 body > .dx-back { z-index: 1060; }
 

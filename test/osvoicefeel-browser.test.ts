@@ -112,6 +112,7 @@ describe('beeps, voice-only mode, pause and repeat in the OS view', () => {
     await pop.locator('[data-voice-only]').click();
     const v = p.locator('#voice-only');
     await v.waitFor();
+    assert.equal(await v.locator('.vom-big').evaluate((b) => getComputedStyle(b).color), 'rgb(255, 255, 255)', 'the microphone stands out in light and dark');
     await k.shot(p, 'voice-only');
     assert.equal(await p.locator('#kriya').evaluate((e: any) => e.inert), true);
     k.st.words = 'hello from the big button';
