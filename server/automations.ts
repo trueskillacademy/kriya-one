@@ -20,7 +20,7 @@ import * as workers from './workers.ts';
 // /shared folder, a webhook (the launchpad's public route, a secret token per automation), task-board events, a web
 // page changing, an email rule (opt-in, IMAP), a clicker button or a spoken phrase, and run_now. A run starts a worker
 // with the saved brief (model, effort), publishes what it made as a new version of the SAME canvas item, and puts
-// "[automation <name> · done/failed]" with a three-line summary in the master's inbox. A failed run is retried once;
+// "[automation <name> · done/failed/stopped]" with a three-line summary in the master's inbox. A failed run is retried once;
 // a run has a max runtime (and optionally a max cost); outward-facing steps inside a run wait for the user's approval
 // (automation_approval: the run pauses, the inbox says so). Runs happen whether or not the user is online: the agent
 // server runs them. A schedule the machine was off for runs once at start, or is skipped (per automation).
@@ -93,7 +93,7 @@ export interface Automation {
   createdBy: string;
 }
 
-export type RunStatus = 'running' | 'awaiting-approval' | 'done' | 'failed' | 'timeout' | 'skipped';
+export type RunStatus = 'running' | 'awaiting-approval' | 'done' | 'failed' | 'timeout' | 'stopped' | 'skipped';
 
 export interface Run {
   id: string;
@@ -543,7 +543,7 @@ export function setPaused(idOrName: string, paused: boolean) {
 export async function deleteAutomation(idOrName: string) {
   const a = getAutomation(idOrName);
   const r = activeRun(a);
-  if (r?.workerId) await deps.stop(r.workerId).catch(() => {});
+  if (r?.workerId) await stopOwn(r.workerId);
   if (r) end(r, 'failed', 'the automation was deleted', [], { noRetry: true, quiet: true });
   const d = data();
   d.automations = d.automations.filter((x) => x !== a);
@@ -751,10 +751,11 @@ function end(r: Run, status: RunStatus, summary: string, outputs: string[], o: {
 }
 
 function notify(a: Automation, r: Run) {
-  const word = r.status === 'done' ? 'done' : 'failed';
+  const word = r.status === 'done' || r.status === 'stopped' ? r.status : 'failed';
   const facts = [
     r.canvas ? `Canvas: "${a.canvasTitle}" v${r.canvas.version} (${r.canvas.itemId})` : '',
     r.status === 'timeout' ? `Stopped after ${a.maxRuntimeMin} min (max runtime).` : '',
+    r.status === 'stopped' ? 'Not tried again; the next run starts as usual.' : '',
     r.attempt > 1 ? `Attempt ${r.attempt} (retried after: ${r.error ?? 'a failure'})` : '',
     r.toolsLeftOut?.length ? `Ran without: ${r.toolsLeftOut.join('; ')}` : '',
     `Run ${r.id} · ${r.source} · $${r.costUsd.toFixed(2)}`,
@@ -772,6 +773,30 @@ export function onWorkerEnd(w: Worker, how: 'finished' | 'stalled', detail: stri
   if (how === 'finished' && w.result?.status === 'done') end(r, 'done', w.result.summary, w.result.outputs ?? []);
   else end(r, 'failed', how === 'finished' ? `${w.result?.status === 'blocked' ? 'blocked: ' : ''}${w.result?.summary ?? ''}` : `stalled: ${detail}`, w.result?.outputs ?? []);
   return true;
+}
+
+/** Workers stopped from here (max runtime, max cost, deleted): the run ends with that reason, not as "stopped". */
+const stopping = new Set<string>();
+async function stopOwn(workerId: string) {
+  stopping.add(workerId);
+  try {
+    await deps.stop(workerId);
+  } catch {
+  } finally {
+    stopping.delete(workerId);
+  }
+}
+
+/** AU1 · workers.ts calls this when a worker was stopped by hand: its run ends, once, without a second try. */
+export function onWorkerStopped(w: Worker) {
+  if (stopping.has(w.id) || w.status !== 'stopped') return;
+  // It had finished: that report counts (it goes out here instead of at the end of its turn).
+  if (w.report && w.result && onWorkerEnd(w, 'finished', w.result.summary)) return workers.reportTaken(w.id);
+  const r = data().runs.find((x) => x.workerId === w.id && (x.status === 'running' || x.status === 'awaiting-approval'));
+  if (!r) return;
+  const approval = r.approvalId;
+  end(r, 'stopped', 'its worker was stopped', [], { noRetry: true });
+  if (approval) canvas.cancelApprovals([approval]);
 }
 
 /** automation_approval, from the run's worker: ask the user, pause the run until they decide. */
@@ -832,10 +857,10 @@ export async function tick(at = clock.now()) {
     const cost = r.costUsd + deps.cost(r.workerId);
     if (spent > a.maxRuntimeMin * 60_000) {
       const id = r.workerId;
-      await deps.stop(id).catch(() => {});
+      await stopOwn(id);
       end(r, 'timeout', `stopped after ${a.maxRuntimeMin} min, the run's max runtime`, []);
     } else if (a.maxCostUsd && cost > a.maxCostUsd) {
-      await deps.stop(r.workerId).catch(() => {});
+      await stopOwn(r.workerId);
       end(r, 'failed', `stopped at $${cost.toFixed(2)}, over the run's max cost of $${a.maxCostUsd}`, [], { noRetry: true });
     }
   }
@@ -915,15 +940,17 @@ let timer: NodeJS.Timeout | null = null;
 /** Boot: hook into workers and approvals, catch up on what was missed while off, then look every TICK_MS. */
 export function startAutomations() {
   workers.workerHooks.end.push(onWorkerEnd);
+  workers.workerHooks.stopped.push(onWorkerStopped);
   bus.on('event', (e: { type: string; approval?: any }) => {
     if (e.type === 'approval' && e.approval) onApproval(e.approval);
   });
   inboxEvents.on('item', (item: InboxItem) => void Promise.resolve(onUserMessage(item)).catch(() => {}));
-  // Runs whose worker is gone (stopped while the server was down): ended as failed.
+  // Runs whose worker is gone: ended as failed; as stopped when it was stopped just before the server ended (AU1).
   for (const r of data().runs) {
     if ((r.status !== 'running' && r.status !== 'awaiting-approval') || !r.workerId) continue;
     const w = store.state.workers.find((x) => x.id === r.workerId);
-    if (!w || w.status === 'stopped') end(r, 'failed', 'the worker was gone after a restart', []);
+    if (!w) end(r, 'failed', 'the worker was gone after a restart', []);
+    else if (w.status === 'stopped') onWorkerStopped(w);
     else if (w.status !== 'working' && w.status !== 'starting' && w.status !== 'idle' && onWorkerEnd(w, w.result ? 'finished' : 'stalled', 'it ended while the server was down')) workers.reportTaken(w.id);
   }
   void tick();
@@ -965,7 +992,7 @@ export function automationsSection(): string {
 
 "Every Friday …", "when a file lands …", "when I say …": \`automation_create\` (a schedule in the user's time zone,
 ${userTz()}, a file, a webhook, the task board, a web page, an email rule, a phrase) → a worker job. **Read
-reference/automations.md first.** \`[automation <name> · done/failed]\` in your inbox: tell the user briefly when it
+reference/automations.md first.** \`[automation <name> · done/failed/stopped]\` in your inbox: tell the user briefly when it
 matters, don't redo the work. A message that is exactly an automation's phrase has started it already: just confirm.
 
 `;
@@ -983,7 +1010,7 @@ weekday 10:00" or cron; the user's time zone, ${userTz()}, unless they name one)
 assigned / moved to a column / overdue), a web page changing (selector or text, with a % threshold: "tell me if gold
 moves more than 1%"; \`task: null\` makes it a notification without a job), an email rule (opt-in, IMAP), or by hand.
 A clicker button (A/B/C) or spoken phrases can run one too. Each run is a worker with the saved brief (model, effort)
-that publishes a new version of the same canvas item and lands here as \`[automation <name> · done/failed]\` with a
+that publishes a new version of the same canvas item and lands here as \`[automation <name> · done/failed/stopped]\` with a
 three-line summary: tell the user briefly when it matters, don't redo the work. A failed run is retried once; runs
 have a max runtime. Outward-facing steps inside a run wait for the user's approval (the run pauses; the decision goes
 to the run by itself). If the user's message is exactly one of an automation's phrases, it has already started: just

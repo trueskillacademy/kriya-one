@@ -1107,6 +1107,8 @@ Host can read the presenter directly (`kriya-host clicker on`).
 Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or “when this webhook is called, …”. Settings
 → **Work & automations** → **Automations** (Advanced) lists them, each with **Run now** and **Pause** / **Resume**; a
 webhook's secret is under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
+If you stop the worker of a run, the run ends as *stopped*: you get one note, it is not tried again, and the next run
+starts as usual.
 
 ### Task board
 
