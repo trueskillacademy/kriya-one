@@ -99,6 +99,32 @@ export const orbLabel = (l) => (l.muted ? 'Unmute' : l.way === 'hands' ? 'Mute' 
 /** Is this reply read aloud here? Only one to something that was said here by voice; never "that was not for me". */
 export const readsAloud = (m, s) => m?.role === 'assistant' && !m.meta?.progress && !m.meta?.background && !m.meta?.notRequest && !/^\s*NO_REQUEST/i.test(m.text ?? '') && !!s?.job?.here && s.job.via === 'voice';
 
+/** A question of Kriya's that waits, not one of Companion's (its own window says that). */
+const asks = (m) => m.role === 'event' && m.meta?.kind === 'approval' && m.meta.approval?.status === 'pending' && !m.meta.approval.companion;
+/**
+ * Does this window say this new message? An answer, a question that waits, or an error. The server names the window it is for
+ * (server/inbox.ts): the one that asked, or for a result that was waited for the one the person is at now. No other says it.
+ * c: { me: this page's name, spoken: the last thing said here was said by voice, mine: this page sent what Kriya works on,
+ *      focused, lastSent, now, windowMs }
+ */
+export function readsHere(m, s, c) {
+  const meta = m?.meta ?? {};
+  if (meta.progress || meta.background || meta.held || meta.notRequest || /^\s*NO_REQUEST/i.test(m?.text ?? '')) return false;
+  const answer = m?.role === 'assistant';
+  if (!answer && !asks(m) && !(m.role === 'event' && meta.error)) return false;
+  if (meta.origin) return meta.origin.includes(`panel:${c.me}`) && (meta.awaited === 'spoken' || c.spoken || readsAloud(m, s));
+  // For no window in particular: the page that sent it was loaded again, or the server is an older one.
+  return answer ? readsAloud(m, s) && (c.mine || c.focused) : !!c.spoken && c.now - c.lastSent <= c.windowMs;
+}
+const ended = (t) => (/[.!?…]$/.test(t) ? t : `${t}.`);
+/** What is said of it. brief(text): an answer without a spoken part, in short. */
+export function spokenWords(m, brief) {
+  if (m.role === 'assistant') return m.meta?.say ?? brief(m.text);
+  if (!asks(m)) return m.text;
+  const a = m.meta.approval;
+  return `Approval needed: ${ended(a.title)}${a.universe ? '' : ' Double-press to answer.'}`;
+}
+
 // ---------------------------------------------------------------- the conversation
 
 /** Kriya can't answer until this is done: the button, and where it is in Settings (Classic's links, web/app/chat.js). */

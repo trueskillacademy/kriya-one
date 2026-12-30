@@ -1,8 +1,9 @@
 // Background updates: what the assistant said on its own (a worker finished, a handoff came in). The pill that counts
 // them, playing and dismissing them, auto-play (in focus, or always), and telling the server whether this tab is in view.
 import { chime } from '/ui/cue.js';
-import { clickerPins, onClickerPins, refreshHostClicker } from '/ui/clicker.js';
+import { onClickerPins, refreshHostClicker } from '/ui/clicker.js';
 import { onScreen, onShownChange } from '/ui/onscreen.js';
+import { activeReport } from '/ui/panelactive.js';
 import { pointApi } from '/ui/review.js';
 import { updatesText } from '/ui/speakrule.js';
 import { isSpeaking, onSpeaking, onVoice, speak, speakBlocked, voice, whenQuiet } from '/ui/voice.js';
@@ -95,17 +96,8 @@ function focusChanged() {
 // Kriya Host clicker's press goes to the tab the user is at (inbox.ts foremostPanel). In view means on screen: a panel
 // the launchpad keeps mounted but hidden (a display:none iframe) still says visibilityState 'visible', and drops the
 // presses sent to it (web/clicker.js fromBridge), so as 'visible' it took them from the tab on screen once its stream
-// (re)connected later, as after a server restart (R15, 0.4.9). clickers: the machines whose Kriya Host clicker this
-// browser chose to get (web/clicker.js clickerPins, R20).
-let reported = '';
-export function reportActive(force = false) {
-  const visible = onScreen();
-  const st = { visible, focused: visible && document.hasFocus(), clickers: clickerPins() };
-  const key = JSON.stringify(st);
-  if (key === reported && !force) return null;
-  reported = key;
-  return api('/api/panel/active', st).catch(() => (reported = ''));
-}
+// (re)connected later, as after a server restart (R15, 0.4.9).
+export const reportActive = activeReport({ api, seen: onScreen });
 
 export function playUpdates() {
   const text = updatesText(S.updates);

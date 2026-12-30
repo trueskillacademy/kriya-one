@@ -68,6 +68,7 @@ export function createFeed(desk) {
   es.onmessage = (e) => take(JSON.parse(e.data));
   es.onopen = () => {
     feed.lost = false;
+    tell('open');
     void load();
   };
   es.onerror = () => {

@@ -1,10 +1,12 @@
 // Talking and typing to Kriya in the OS view: the microphone (web/companion/listening.js), the three ways to talk, the keys,
 // the clicker, reading a reply aloud, and the requests to the server (server/universe.ts). One of these per page, whatever
 // is drawn: the window on a computer, the conversation and the round button on a phone (window.js).
-import { clickerFromHost, initClicker } from '/ui/clicker.js';
+import { clickerFromHost, initClicker, onClickerPins } from '/ui/clicker.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { cueSettings } from '/ui/cue.js';
+import { onScreen } from '/ui/onscreen.js';
+import { activeReport } from '/ui/panelactive.js';
 import { denyBody } from '/ui/pendingapprovals.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
@@ -15,7 +17,7 @@ import { approvalFromChat, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
 import { talkIs, talkNow } from './talknow.js';
-import { DISCARD, isBusy, readsAloud, voiceView } from './rules.js';
+import { DISCARD, isBusy, readsHere, spokenWords, voiceView } from './rules.js';
 import { osUpdates } from './updates.js';
 
 const KEY = 'kriya-os-talk';
@@ -104,6 +106,15 @@ function createTalk(desk) {
   const refresh = () => desk.api('/api/universe/state').then(take, () => {});
   const off = desk.on('state', (s) => (s?.phase ? take(s) : void refresh()));
   void refresh();
+  // Where the person is now, for the server: a result they wait for is said there, and a clicker's press goes there.
+  const report = activeReport({ api, seen: () => onScreen() && !L.closing });
+  const heardOf = [desk.on('touched', () => report()), onClickerPins(() => report(true))];
+  const hear = (target, types, f) => types.forEach((t) => (target.addEventListener(t, f, { passive: true }), heardOf.push(() => target.removeEventListener(t, f))));
+  hear(window, ['focus', 'blur'], () => setTimeout(report, 0));
+  hear(window, ['storage'], () => report()); // Settings, in a frame or another window, chose a machine's clicker
+  hear(document, ['visibilitychange'], () => report());
+  let wasFocus = null; // back in the window while an app's frame has the keyboard: told by the pointer
+  hear(document, ['pointerover'], () => document.hasFocus() !== wasFocus && ((wasFocus = !wasFocus), report()));
   const post = async (path, body = {}) => {
     const r = await desk.api(`/api/universe/${path}`, { method: 'POST', body });
     if (r?.state) take(r.state);
@@ -113,6 +124,9 @@ function createTalk(desk) {
   const plainError = (e) => (e?.code || e?.status ? String(e.error ?? e.message) : 'Kriya didn’t answer. Try again.');
 
   // ---- a request
+  let spokenTurn = false; // the last thing from this page was said by voice: what comes of it is said too
+  let lastSent = 0;
+  const conversation = (byVoice) => ((spokenTurn = byVoice), (lastSent = Date.now()));
   let gaveUp = 0; // Stop while a message was still on its way: it is not tried again
   /**
    * Sent once, however often it has to be tried: the server counts an id once. Resolves false when it was refused.
@@ -122,6 +136,7 @@ function createTalk(desk) {
     const said = String(text ?? '').trim();
     if (!said && !files.length) return false;
     if (via === 'typed') stopSpeaking();
+    conversation(via === 'voice');
     note('');
     L.sending++;
     paint();
@@ -172,7 +187,7 @@ function createTalk(desk) {
     else if (m.do === 'answer') void ask('answer', { id: m.id, yes: m.yes, via: 'voice', said });
     else {
       const r = await approvalFromChat(said).catch((e) => String(e.message ?? e));
-      if (r) note(r);
+      if (r) note(r), conversation(true);
       else if (desk.sayTo?.(said)) note('That went to the review in front.');
       else return spoken(said, take);
     }
@@ -203,7 +218,7 @@ function createTalk(desk) {
   const decide = (yes) => S?.ask && ask('answer', { id: S.ask.id, yes, via: 'click' });
   /** Kriya's other questions (publishing, a worker's), as on their cards in Classic. */
   const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: yes ? { decision: 'approve', comment: null } : denyBody() }).catch((e) => note(plainError(e)));
-  initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => {} });
+  initVoiceApprovals({ api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: () => null, speak, speakOn: () => false, toast: note, startListening: () => {}, voiceTurn: () => conversation(true) });
 
   // What could not be written down or sent: at the end of the conversation, with Resend, as in Classic.
   // Sent again later it is only words for Kriya: a late “yes” answers nothing that came since.
@@ -211,15 +226,19 @@ function createTalk(desk) {
 
   // ---- reading a reply aloud
   let early = '';
-  const canRead = () => L.aloud && !L.other && !lent && document.visibilityState !== 'hidden';
+  // Another window has the microphone (L.other): only what the server sends to this one is said here.
+  const canRead = (m) => L.aloud && (!L.other || !!m.meta?.origin) && !lent && !L.closing && document.visibilityState !== 'hidden';
+  const forHere = (m) => readsHere(m, S, { me: ORIGIN, spoken: spokenTurn, mine: mine.has(S?.job?.id), focused: document.hasFocus(), lastSent, now: Date.now(), windowMs: (feed.config?.replyWindow ?? 60) * 1000 });
   feed.on((what, x) => {
-    if (what === 'early' && canRead() && S?.job?.state === 'running' && readsAloud({ role: 'assistant', text: x.say, meta: x.meta }, S)) (early = x.say), void speak(x.say);
+    if (what === 'open') report(true);
+    if (what === 'early' && canRead(x) && (S?.job?.state === 'running' || x.meta?.origin) && forHere({ role: 'assistant', text: x.say, meta: x.meta })) (early = x.say), void speak(x.say);
     if (what === 'new' && x.role === 'user') L.draft = L.live;
-    if (what === 'new' && readsAloud(x, S)) {
-      const words = x.meta?.say ?? gist(x.text);
-      setLastSpoken(words);
-      if (early !== words && canRead()) void speak(words);
-      early = '';
+    if (what === 'new' && forHere(x)) {
+      const words = spokenWords(x, gist);
+      if (x.role === 'assistant') setLastSpoken(words);
+      if (x.meta?.awaited === 'spoken') spokenTurn = true; // the conversation goes on here
+      if (early !== words && canRead(x)) void speak(words);
+      if (x.role === 'assistant') early = '';
     }
     if (what === 'clicker') clickerFromHost(x.ev, { machine: x.machine, label: x.label, mine: !x.to || x.to === ORIGIN, ...(x.route !== undefined ? { route: x.route } : {}) });
     paint();
@@ -423,6 +442,7 @@ function createTalk(desk) {
       ear.set('closing', !m.on);
       L.closing = !m.on;
       if (!m.on) lent?.stop('hidden');
+      report();
       paint();
     }
   });
@@ -472,6 +492,7 @@ function createTalk(desk) {
       feed.close();
       off?.();
       offPhone?.();
+      heardOf.forEach((f) => f?.());
       painters.clear();
       talkIs(null);
     },

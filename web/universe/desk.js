@@ -6,10 +6,11 @@
 //   apps() · openApp(id, {path?, tab?, last?: to what Kriya changed last in it}) · closeApp(id) · showDesktop(on?) · front()
 //   addIcon({id,name,icon,kind,building?}) · updateIcon(id, patch) · removeIcon(id)
 //   say(text) · toast(text, {action?: {label, run}}) · menu(x, y, items) · dialog(el, {title}) → close
-//   api(path, opts) JSON in and out, throws {error, code} · setKriya({form, width, rect}) (Kriya's window calls it)
+//   api(path, opts) JSON in and out, throws {error, code}, with this page's name (what it asked for is read aloud only here) · setKriya({form, width, rect}) (Kriya's window calls it)
 //   iconHtml(app id) · showTab('desktop'|'kriya') on a phone · osPrefs (prefs.js), put there by the page
 //   typing() · commenting(): somebody types, here or in an app; somebody comments on an app
 import { panelFetch } from '../panelauth.js';
+import { ORIGIN } from '../app/api.js';
 import { glyph } from './icons.js';
 
 const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state', 'kriya', 'touched'];
@@ -145,7 +146,7 @@ export function makeDesk(page, host = document.body) {
   }
 
   async function api(path, { method, body, ...rest } = {}) {
-    const r = await panelFetch(path, { cache: 'no-store', ...rest, method: method ?? (body === undefined ? 'GET' : 'POST'), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+    const r = await panelFetch(path, { cache: 'no-store', ...rest, method: method ?? (body === undefined ? 'GET' : 'POST'), headers: { 'x-upa-origin': ORIGIN, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const error = j.error || `Kriya answered ${r.status}`;
