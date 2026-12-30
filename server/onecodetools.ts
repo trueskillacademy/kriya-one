@@ -688,6 +688,16 @@ function watchWant() {
   check();
 }
 
+/** Whether gortexproxy.mjs has a usable cached tool list (at least one real gortex tool besides code_graph_status). */
+function hasToolsCache(): boolean {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(gortexHome(), 'kriya-tools.json'), 'utf8')) as { tools?: unknown };
+    return Array.isArray(c?.tools) && c.tools.some((t) => !!t && typeof (t as { name?: unknown }).name === 'string' && !!(t as { name: string }).name && (t as { name: string }).name !== 'code_graph_status');
+  } catch {
+    return false;
+  }
+}
+
 /** LOWMEM1: at boot with gortex already installed, keep daemon off in standby until first use. */
 function prepareLazy() {
   ensureHome();
@@ -1748,10 +1758,10 @@ export function init(s: Store) {
     if (st.dropped.length) console.log(`codetools: gortex: from 0.4.13, not carried over (not a selected repo): ${st.dropped.join(', ')}`);
   }
   st.tracked = st.repos.map((r) => r.path);
-  // On at the last start: if already installed (and no pending vector build), stay on standby until first use
-  // (LOWMEM1); otherwise download/bring up now.
+  // On at the last start: if already installed with a usable tool-list cache (and no pending vector build), stay on
+  // standby until first use (LOWMEM1); otherwise download/bring up now.
   if (st.gortex) {
-    if (installed() && !(st.gortexEmbeddings && embedding() && !vectorsReady()) && process.env.UPA_GORTEX_LAZY !== '0') {
+    if (installed() && hasToolsCache() && !(st.gortexEmbeddings && embedding() && !vectorsReady()) && process.env.UPA_GORTEX_LAZY !== '0') {
       prepareLazy();
     } else {
       void bringUp();

@@ -694,4 +694,73 @@ esac
       ct._stopSupervisor();
     }
   });
+
+  test('code_graph_status in standby with no/empty kriya-tools.json wakes gortex without blocking and exposes full tools once up', async () => {
+    const gxHome = path.join(ROOT, 'gx-standby-nocache');
+    fs.mkdirSync(gxHome, { recursive: true });
+    const fakeBin = path.join(gxRoot, 'pkg', 'gortex');
+    fs.writeFileSync(path.join(gxHome, 'kriya-state.json'), JSON.stringify({ state: 'standby', since: Date.now() }));
+    // Case A: no kriya-tools.json at all; Case B: empty tools list.
+    for (const seed of [null, JSON.stringify({ tools: [] })]) {
+      fs.rmSync(path.join(gxHome, 'kriya-want'), { force: true });
+      if (seed === null) fs.rmSync(path.join(gxHome, 'kriya-tools.json'), { force: true });
+      else fs.writeFileSync(path.join(gxHome, 'kriya-tools.json'), seed);
+
+      const p = spawnRpc(process.execPath, [GX_PROXY, fakeBin, 'mcp', '--tools', 'nav'], { HOME: gxHome });
+      try {
+        p.send({ id: 1, ...INIT });
+        await p.next(1);
+        p.send({ method: 'notifications/initialized' });
+        p.send({ id: 2, method: 'tools/list', params: {} });
+        const list = await p.next(2);
+        assert.deepEqual(
+          list.result?.tools?.map((t: any) => t.name),
+          ['code_graph_status'],
+          'without usable cache, only code_graph_status is advertised',
+        );
+
+        const t0 = Date.now();
+        p.send({ id: 3, method: 'tools/call', params: { name: 'code_graph_status', arguments: {} } });
+        const statusRes = await p.next(3, 4000);
+        const elapsed = Date.now() - t0;
+        assert.ok(elapsed < 2000, `code_graph_status must answer at once without blocking, took ${elapsed} ms`);
+        assert.equal(statusRes.result?.isError, true);
+        assert.match(statusRes.result?.content?.[0]?.text ?? '', /is starting, try again in a minute/i);
+        assert.equal(fs.existsSync(path.join(gxHome, 'kriya-want')), true, 'code_graph_status in standby must write kriya-want');
+      } finally {
+        await p.close();
+      }
+    }
+  });
+
+  test('boot with gortex installed but no usable kriya-tools.json brings gortex up instead of standby', async () => {
+    const ct = await import('../server/onecodetools.ts');
+    const tgz = path.join(gxRoot, 'g.tgz');
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
+    const arch = ct.archName()!;
+
+    for (const seed of [null, JSON.stringify({ tools: [] })]) {
+      ct._reset();
+      ct._setRelease({ version: '0.0.1', sha256: { [arch]: sha }, url: () => 'http://127.0.0.1:9/unused' });
+      const optDir = path.dirname(ct.gortexBin());
+      fs.mkdirSync(optDir, { recursive: true });
+      fs.writeFileSync(ct.gortexBin(), fakeGx, { mode: 0o755 });
+      fs.writeFileSync(path.join(optDir, '.sha256'), sha + '\n');
+      fs.mkdirSync(ct.gortexHome(), { recursive: true });
+      if (seed === null) fs.rmSync(path.join(ct.gortexHome(), 'kriya-tools.json'), { force: true });
+      else fs.writeFileSync(path.join(ct.gortexHome(), 'kriya-tools.json'), seed);
+
+      const files = new Map<string, unknown>([['codetools.json', { graphviz: true, gortex: true, gortexEmbeddings: false, devtools: 'off', repos: [], excludesV: 2 }]]);
+      const store = { read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n: string, d: unknown) => void files.set(n, JSON.parse(JSON.stringify(d))) };
+      try {
+        ct.init(store);
+        for (let i = 0; i < 40 && !(await ct.daemonRunning()); i++) await sleep(50);
+        assert.notEqual(ct.supervisorState().state, 'standby', `boot without usable tool-list cache (${seed ?? 'missing'}) must not enter standby`);
+        assert.equal(await ct.daemonRunning(), true, 'gortex daemon must come up at boot when kriya-tools.json is missing/empty');
+      } finally {
+        await ct.setGortex(false).catch(() => {});
+        ct._stopSupervisor();
+      }
+    }
+  });
 });

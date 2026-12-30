@@ -257,7 +257,21 @@ async function handle(m) {
   if (m.method === 'tools/call') {
     if (m.params?.name === STATUS_TOOL.name) {
       const up = await daemonUp();
-      return reply(m.id, { content: [{ type: 'text', text: up ? 'The code graph (gortex) is ready.' : statusText(readState()) }], isError: !up });
+      if (up) {
+        if (!child) void startChild();
+        return reply(m.id, { content: [{ type: 'text', text: 'The code graph (gortex) is ready.' }], isError: false });
+      }
+      const st = readState();
+      if (st?.state === 'standby') {
+        try {
+          fs.writeFileSync(WANT, String(Date.now()));
+        } catch {}
+        return reply(m.id, {
+          content: [{ type: 'text', text: 'The code graph (gortex) is starting, try again in a minute. Use Read/Grep meanwhile.' }],
+          isError: true,
+        });
+      }
+      return reply(m.id, { content: [{ type: 'text', text: statusText(st) }], isError: true });
     }
     if (!(await daemonUp())) {
       const st = readState()?.state;
