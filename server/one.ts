@@ -21,6 +21,7 @@ import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
+import { DESIGN_MD_MAX_BYTES, parseDesignMd, validateDesignMd } from './designmd.ts';
 import { config, defaultClaudeModel, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import { isNative } from './runtime.ts';
 import * as onelogs from './onelogs.ts';
@@ -768,7 +769,38 @@ function writeBrand(org: string | null, logo: string | null) {
   const tmp = path.join(brandDir(), `.brand.json.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(pack, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, path.join(brandDir(), 'brand.json'));
-  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
+  for (const f of fs.readdirSync(brandDir())) if (f !== 'brand.json' && f !== 'DESIGN.md' && f !== logo && !f.startsWith('.')) fs.rmSync(path.join(brandDir(), f), { force: true });
+}
+
+function designMdPath() {
+  return path.join(brandDir(), 'DESIGN.md');
+}
+
+function readDesignMdInfo(): { present: true; bytes: number; name: string | null } | null {
+  try {
+    const raw = fs.readFileSync(designMdPath(), 'utf8');
+    const parsed = parseDesignMd(raw);
+    return { present: true, bytes: Buffer.byteLength(raw, 'utf8'), name: parsed.name };
+  } catch {
+    return null;
+  }
+}
+
+function setDesignMd(body: Buffer) {
+  let clean: ReturnType<typeof validateDesignMd>;
+  try {
+    clean = validateDesignMd(body);
+  } catch (e) {
+    throw new OneError((e as Error).message);
+  }
+  fs.mkdirSync(brandDir(), { recursive: true, mode: 0o700 });
+  const tmp = path.join(brandDir(), `.DESIGN.md.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, clean.text, { mode: 0o600 });
+  fs.renameSync(tmp, designMdPath());
+}
+
+function removeDesignMd() {
+  fs.rmSync(designMdPath(), { force: true });
 }
 
 function setBrand(b: { name?: unknown; org?: unknown }) {
@@ -1804,6 +1836,7 @@ async function view() {
     name: s.name,
     org: brand.org,
     logo: brand.logo.mark,
+    designMd: readDesignMdInfo(),
     signedIn: claudeLogin.signedIn(),
     detectedProviders,
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: engineList, localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
@@ -2393,6 +2426,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/design-md' && method === 'PUT') return setDesignMd(await ctx.readBody(req, DESIGN_MD_MAX_BYTES + 1)), ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/design-md' && method === 'DELETE') return removeDesignMd(), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/claude' && method === 'GET') return ctx.json(res, 200, await claudeLogin.poll()), true;
     if (p === '/api/one/open-external' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('opening the system browser is only available in Kriya Native mode', 409);
