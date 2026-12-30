@@ -69,6 +69,7 @@ before(async () => {
 <script>let n=0;UPA.onData(()=>{document.querySelector('#n').textContent=++n});window.probe=async()=>{const t=async(f)=>{try{return await f()}catch(e){return e.name}};return{origin:self.origin,parent:await t(()=>parent.document.title),cookie:await t(()=>document.cookie),state:await t(async()=>(await fetch('/api/state')).status),page:await t(async()=>(await fetch('${BASE}${AT}')).status),renew:await t(async()=>(await fetch('${BASE}${AT}renew',{method:'POST',body:'{}',credentials:'include'})).status),web:await t(async()=>(await fetch('https://example.com/')).status)}}</script>`);
   put('tools/other/manifest.json', JSON.stringify({ slug: 'other', name: 'Other', description: 'x', app: { static: 'app' }, secrets: [], workers: false }));
   put('tools/other/app/index.html', '<h1>other</h1>');
+  put('state/state.json', JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'x'.repeat(32), configHash: null, turn: null } } }));
   await start();
   await post('/api/one/setup/password', { code: out.match(/setup code: ([\w-]+)/)?.[1], password: PASSWORD });
   await post('/api/one/setup/finish', {});
@@ -195,6 +196,31 @@ test('in the OS view: the entry in the icon’s menu opens the offer', { skip },
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `os-offer-${phone ? 'phone' : 'desktop'}-${theme}.png`) });
     assert.equal(await page.getByRole('button', { name: 'Put it there' }).count(), 1, 'this Chromium can be asked');
   }
+});
+test('a web app that is not online: its Publish panel opens on the whiteboard', { skip }, async () => {
+  const folder = path.join(HOME, 'workspaces', 'workshop');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'index.html'), '<!doctype html><h1>Workshop</h1>');
+  const t = '2026-12-30T00:00:00.000Z';
+  fs.writeFileSync(path.join(folder, 'app.json'), JSON.stringify({ schema: 1, id: 'workshop', title: 'Workshop', stack: 'static-hosting', tier: 'T1', publishable: true, provider: 'firebase-gcp', createdAt: t, updatedAt: t }));
+  const { sessions } = JSON.parse(fs.readFileSync(path.join(HOME, 'state', 'state.json'), 'utf8')); // of this test's own server
+  const shown = await get('/api/agent/canvas_show', { authorization: `Bearer ${sessions.master.token}`, 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ title: 'Workshop', folder, focus: false, lifecycle: 'permanent' }) });
+  assert.ok(shown.ok, await shown.text());
+  const { item_id } = await shown.json();
+  await stop();
+  const list = path.join(HOME, '.one', 'osnewapps.json');
+  const [first] = JSON.parse(fs.readFileSync(list, 'utf8'));
+  fs.copyFileSync(path.join(HOME, '.one/newapp-icons/na1.png'), path.join(HOME, '.one/newapp-icons/na2.png'));
+  fs.writeFileSync(list, JSON.stringify([first, { ...first, id: 'na2', kind: 'web', tool: false, name: 'Workshop', slug: 'workshop', itemId: item_id }]));
+  await start();
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(`${BASE}/universe`);
+  await page.locator('.d-ico[data-id="newapp:na2"]').click({ button: 'right' });
+  await page.getByText('Put on this computer’s desktop', { exact: true }).click();
+  await page.getByText('has to be online first').waitFor();
+  await page.getByRole('button', { name: 'Open the Publish panel' }).click();
+  await page.locator('[data-app-publish-panel="workshop"]').waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'publish-panel-dark.png') });
 });
 test('the app is deleted: its window says so', { skip }, async () => {
   fs.rmSync(path.join(HOME, 'tools', 'packing-list'), { recursive: true });
