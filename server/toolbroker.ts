@@ -68,6 +68,13 @@ const ANDROID_LIVE_TTL_MS = 2 * 3600_000;
 export const MAX_PER_SESSION = Number(process.env.KRIYA_TOOL_MCP_MAX || 32);
 const live = new Map<string, number>();
 
+/**
+ * MCP's own requests that a tool may answer. Anything else before `initialize` gets "method not found" from the broker,
+ * and starts no tool: `server/discover` above all, with which a client that speaks the 2026-07-28 protocol asks first.
+ * The broker doesn't speak that protocol, so the answer is true, and the client goes on with `initialize`.
+ */
+const TOOL_REQUESTS = /^(?:tools|resources|prompts|completion|logging|tasks)\//;
+
 type CachedMcp = { fp: string; init: Record<string, unknown>; tools: Record<string, unknown>; at: number };
 const cacheMem = new Map<string, Record<string, CachedMcp>>();
 
@@ -240,6 +247,8 @@ function attachLazyProxy(
   let child: ChildProcess | null = null;
   let childReady: Promise<ChildProcess> | null = null;
   let childInited = false;
+  /** The running child was started before the client's `initialize`: this makes its handshake. Null: made, or no child. */
+  let lateHandshake: (() => Promise<ChildProcess>) | null = null;
   let seq = 0;
   const sockDec = new StringDecoder('utf8');
   let sockBuf = '';
@@ -283,19 +292,21 @@ function attachLazyProxy(
     discoveryMode = forDiscovery && !used;
     let err = '';
     let buf = '';
-    const initId = clientInit ? `__kriya_init_${++seq}` : null;
+    let initId: string | null = null;
     let resolveInit: ((res: Record<string, unknown>) => void) | null = null;
     let rejectInit: ((e: Error) => void) | null = null;
     let initTimer: NodeJS.Timeout | null = null;
 
-    const p = (async (): Promise<ChildProcess> => {
-      if (initId && clientInit) {
+    const handshake = async (): Promise<ChildProcess> => {
+      if (clientInit) {
+        const id = (initId = `__kriya_init_${++seq}`);
+        childInited = false;
         const initRes = await new Promise<Record<string, unknown>>((resolve, reject) => {
           resolveInit = resolve;
           rejectInit = reject;
           initTimer = setTimeout(() => reject(new Error(`tool ${slug}: initialize timed out`)), INIT_TIMEOUT_MS);
           initTimer.unref();
-          c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: initId, method: 'initialize', params: clientInit }) + '\n');
+          c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'initialize', params: clientInit }) + '\n');
         });
         if (initTimer) clearTimeout(initTimer);
         initTimer = null;
@@ -308,7 +319,9 @@ function attachLazyProxy(
         childInited = true;
       }
       return c;
-    })();
+    };
+    lateHandshake = clientInit ? null : handshake;
+    const p = handshake();
     childReady = p;
     // Prevent unhandled rejections if startup fails before a waiter attaches.
     p.catch(() => {});
@@ -421,6 +434,12 @@ function attachLazyProxy(
     if (method === 'initialize') {
       const initParams: Record<string, unknown> = m.params && typeof m.params === 'object' ? m.params : {};
       clientInit = initParams;
+      // A tool that a request before this one started has had no handshake: it gets it now, in the same process.
+      if (child && lateHandshake) {
+        childReady = lateHandshake();
+        childReady.catch(() => {});
+        lateHandshake = null;
+      }
       const cached = getCached();
       if (cached) {
         discoveredInit = cached.init;
@@ -453,6 +472,10 @@ function attachLazyProxy(
     }
     if (method === 'ping' && !child) {
       sendClient({ jsonrpc: '2.0', id: m.id, result: {} });
+      return;
+    }
+    if (!clientInit && method !== 'ping' && !TOOL_REQUESTS.test(method)) {
+      sendClient({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `Method not found: ${method}` } });
       return;
     }
     if (method === 'tools/list') {
