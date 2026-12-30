@@ -462,14 +462,15 @@ export async function startListening(target, hint) {
     const tick = setInterval(() => (recHint && voice.state === 'rec' && mine === starts && !asrReady() ? set({ hint: loadingHint() }) : clearInterval(tick)), 5000);
   }
   // The listening beep, first. A mic that is still open (warm) records under it; a cold one opens once it has played,
-  // because opening the mic can switch the output device (a headset to its call profile) and cut the beep off.
+  // because opening the mic can switch the output device (a headset to its call profile) and cut the beep off. (target.atOnce:
+  // the OS view, where the microphone is always cold and a short sentence would lose its start: both at the same time.)
   const beep = playListening().catch(() => 0);
   const started = ++starts;
   void voiceStatus(); // the take limit, if this server says
   try {
     clearTimeout(rec.release);
     if (!rec.stream || !rec.stream.active) {
-      const ms = await beep;
+      const ms = target.atOnce ? 0 : await beep;
       if (ms > 0) await new Promise((r) => setTimeout(r, Math.min(ms, MAX_BEEP_WAIT_MS)));
       if (voice.state !== 'rec' || started !== starts) return; // cancelled during the beep
       rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });

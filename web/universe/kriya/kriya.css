@@ -206,6 +206,10 @@
 .kw-pop .k-bar { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--k-well2); overflow: hidden; } .kw-pop .k-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--ts-primary); }
 .kw-pop .silence-step { flex: none; display: inline-flex; align-items: center; gap: 2px; } .kw-pop .silence-step button { width: 44px; padding: 0; font-size: 17px; } .kw-pop .silence-step output { min-width: 5ch; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 .kw-pop .k-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.kw-pop summary { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 5px 9px; border-radius: 9px; cursor: pointer; list-style: none; } .kw-pop summary::-webkit-details-marker { display: none; } .kw-pop summary:hover { background: var(--k-well); }
+.kw-pop summary > span { flex: 1; min-width: 0; } .kw-pop summary svg { transition: rotate .15s; } .kw-pop [open] > summary svg { rotate: 180deg; }
+.kw-pop .k-fold > div { margin: 2px 4px 6px; border: 1px solid var(--k-hair); border-radius: 9px; } .kw-pop .k-dim { opacity: .6; } .kw-pop .k-vol { display: grid; gap: 4px; min-height: 44px; padding: 5px 9px; } .kw-pop .k-vol input { width: 100%; accent-color: var(--ts-primary); }
+.kw-pop [data-format] svg { visibility: hidden; } .kw-pop [data-format][aria-checked="true"] svg { visibility: visible; }
 .k-sw { position: relative; flex: none; width: 36px; height: 21px; border-radius: 11px; background: var(--ts-text-muted); transition: background .15s; } .k-sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: translate .15s; }
 [aria-checked="true"] > .k-sw { background: var(--ts-primary); } [aria-checked="true"] > .k-sw::after { translate: 15px 0; }
 

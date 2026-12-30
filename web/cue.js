@@ -22,14 +22,18 @@ if (typeof AudioContext === 'function') unlockCue();
 const KEYS = { on: 'upa.cue', thinking: 'upa.cueThinking', ticks: 'upa.cueTicks', typed: 'upa.cueTyped', volume: 'upa.cueVolume' };
 /** on: the beeps at all (the bell button); typed: the cues for typed messages too (else only for what was said). */
 export const cueSettings = { on: true, thinking: true, ticks: false, typed: false, volume: 1 };
-try {
-  // The "received" cue is gone (0.6.0): its setting with it.
-  localStorage.removeItem('upa.cueReceived');
-  for (const k of ['on', 'thinking']) cueSettings[k] = localStorage.getItem(KEYS[k]) !== '0';
-  for (const k of ['ticks', 'typed']) cueSettings[k] = localStorage.getItem(KEYS[k]) === '1';
-  const v = Number(localStorage.getItem(KEYS.volume));
-  if (v) cueSettings.volume = Math.min(1, Math.max(0.2, v));
-} catch {}
+/** As they are stored: at the start, and when another window of this browser changed them (the OS view). */
+export function readCueSettings() {
+  try {
+    // The "received" cue is gone (0.6.0): its setting with it.
+    localStorage.removeItem('upa.cueReceived');
+    for (const k of ['on', 'thinking']) cueSettings[k] = localStorage.getItem(KEYS[k]) !== '0';
+    for (const k of ['ticks', 'typed']) cueSettings[k] = localStorage.getItem(KEYS[k]) === '1';
+    const v = Number(localStorage.getItem(KEYS.volume));
+    if (v) cueSettings.volume = Math.min(1, Math.max(0.2, v));
+  } catch {}
+}
+readCueSettings();
 
 export function setCueSetting(k, v) {
   cueSettings[k] = k === 'volume' ? Math.min(1, Math.max(0.2, Number(v) || 1)) : !!v;

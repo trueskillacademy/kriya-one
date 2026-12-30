@@ -1,6 +1,7 @@
 // The one conversation with Kriya, as the server has it: the same messages Classic shows, live. Also who is working and the
 // questions that wait. Read only here; what the person says goes through talk.js.
 import { ORIGIN } from '/ui/app/api.js';
+import { isDesk } from '/ui/desk.js';
 import { applyApproval, collectPending } from '/ui/pendingapprovals.js';
 
 const KEEP = 120; // messages held here; Classic has them all
@@ -53,12 +54,15 @@ export function createFeed(desk) {
       tell(i < 0 && e.type === 'chat' ? 'new' : 'chat', e.message);
     } else if (e.type === 'chat.reset') (feed.chat = e.messages.slice(-KEEP)), tell('all');
     else if (e.type === 'say.early') tell('early', e);
-    else if (e.type === 'master') (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
-    else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
+    else if (e.type === 'master') {
+      if (e.status?.status === 'working' && !feed.busy && !e.first) tell('turn');
+      (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
+    } else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
     else if (e.type === 'host-workers') (feed.hostWorkers = { workers: e.workers ?? [], approvals: e.approvals ?? [] }), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
     else if (e.type === 'updates') tell('updates', e);
     else if (e.type === 'clicker') tell('clicker', e);
+    else if (e.type === 'desk-action') tell('desk', e);
     else if (e.type === 'newapp' || e.type === 'publish') desk.newAppNews?.();
     else if (e.type === 'canvas') {
       feed.canvas = { ...feed.canvas, items: e.items, focus: e.focus };
@@ -67,7 +71,8 @@ export function createFeed(desk) {
     }
   }
   // The same stream and the same name for this tab as Classic's panel: a clicker's presses find the page in front.
-  es = new EventSource(`/api/events?tab=${ORIGIN}`);
+  // In the desktop app of the UPA Desk it takes that desk's actions, as Classic does (web/desk.js).
+  es = new EventSource(`/api/events?tab=${ORIGIN}${isDesk() ? '&desk=1' : ''}`);
   es.onmessage = (e) => take(JSON.parse(e.data));
   es.onopen = () => {
     feed.lost = false;

@@ -43,6 +43,14 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
     Document.prototype.hasFocus = () => w.__focus;
     localStorage.getItem('kriya-os-talk') ?? localStorage.setItem('kriya-os-talk', JSON.stringify({ way: 'press' }));
     localStorage.getItem('kriya-os-window') ?? localStorage.setItem('kriya-os-window', JSON.stringify({ form: 'right' }));
+    // The stand-in for Kriya's engine never says that it works: the test does (busy, below), as the server's stream would.
+    const ES = window.EventSource;
+    w.EventSource = class extends ES {
+      constructor(...a: [string]) {
+        super(...a);
+        w.__es = this;
+      }
+    };
     w.__cues = [];
     for (const t of ['upa:cue', 'upa:press-cue']) addEventListener(t, (e: any) => w.__cues.push(e.detail.cue));
   });
@@ -81,6 +89,7 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
   return {
     ...k, st, said, until, os, classic, shot, unasked,
     texts: (p?: Page) => said.filter((s) => !p || s.by === p).map((s) => s.text),
+    busy: (p: Page, on: boolean) => p.evaluate((o) => (window as any).__es.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'master', status: { status: o ? 'working' : 'idle' } }) })), on),
     focus: (p: Page, on: boolean) => p.evaluate((f) => (((window as any).__focus = f), dispatchEvent(new Event(f ? 'focus' : 'blur'))), on),
     idle: (p: Page) => p.waitForFunction(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'),
     /** Said to Kriya's window with the round button: press, talk, press. */
@@ -94,10 +103,10 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
       await until(() => p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'), 'handed over');
     },
     async type(p: Page, words: string) {
-      const n = await p.locator('#kriya .k-kri').count();
+      const last = () => p.evaluate(async () => (({ role, id }) => [role, id])((await import('/ui/universe/kriya/talknow.js' as any)).talkNow().feed.chat.at(-1) ?? {}));
+      const was = (await last())[1];
       await p.fill('#kriya textarea', words), await p.press('#kriya textarea', 'Enter');
-      await until(async () => (await p.locator('#kriya .k-kri:not(.soft)').count()) > 0 && (await p.locator('#kriya .k-kri').count()) >= n + 2, 'answered');
-      await p.locator('#kriya[data-voice="ready"]').waitFor();
+      await until(async () => (([role, id]) => role === 'assistant' && id !== was)(await last()), 'answered');
     },
     state: () => JSON.parse(fs.readFileSync(path.join(k.home, 'state', 'state.json'), 'utf8')),
     /** Kriya asks for an approval. */

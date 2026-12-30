@@ -4,21 +4,24 @@
 import { clickerFromHost, initClicker, onClickerPins } from '/ui/clicker.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
-import { cueSettings } from '/ui/cue.js';
+import { readCueSettings } from '/ui/cue.js';
+import { onDeskAction } from '/ui/desk.js';
 import { onScreen } from '/ui/onscreen.js';
 import { activeReport } from '/ui/panelactive.js';
 import { denyBody } from '/ui/pendingapprovals.js';
+import { cued, nothingStarts, turnStarted, wireTurnCues } from '/ui/turncues.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { onAppMic } from '/ui/app/appmic.js';
 import { gist } from '/ui/app/dom.js';
-import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, setLastSpoken, speak, stopSpeaking, voice } from '/ui/voice.js';
+import { isSpeaking, onHandsFree, onSpeaking, onTake, onVoice, repeatSpoken, setLastSpoken, speak, stopListening, stopSpeaking, voice } from '/ui/voice.js';
 import { approvalFromChat, clickerApprove, clickerChanges, couldMean, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { createFeed } from './feed.js';
 import { talkIs, talkNow } from './talknow.js';
 import { DISCARD, isBusy, readsHere, spokenWords, voiceView } from './rules.js';
 import { osUpdates } from './updates.js';
+import { wireVoiceOnly } from './voiceonly.js';
 
 const KEY = 'kriya-os-talk';
 const shell = window.kriyaUniverse ?? null; // the desktop app around the page; none in a browser
@@ -31,7 +34,6 @@ export function talkFor(desk) {
 }
 
 function createTalk(desk) {
-  cueSettings.on = false; // the window shows it; a beep would hold up a short sentence
   const saved = (() => {
     try {
       return JSON.parse(localStorage.getItem(KEY)) ?? {};
@@ -65,6 +67,7 @@ function createTalk(desk) {
   const offPhone = desk.on('phone', () => ((L.phone = !!desk.phone), paint()));
   let S = null; // the server's state (server/universe.ts state)
   let askAt = Infinity;
+  let workedAt = 0; // when a request from the OS view was last seen running
   // What hands-free hears, on the bars of every round button there is (window.js draws them).
   const meter = { children: [1, 2, 3, 4].map((n) => ({ style: { setProperty: (k, v) => document.querySelectorAll(`.k-lv i:nth-child(${n})`).forEach((i) => i.style.setProperty(k, v)) } })) };
 
@@ -100,6 +103,7 @@ function createTalk(desk) {
     // Several requests that waited begin as one job, under the first one's id: one of them was from this page.
     const waited = S?.waiting?.some((r) => mine.has(r.id));
     if (waited && s.phase === 'working' && s.job?.here && !mine.has(s.job.id) && !(s.waiting ?? []).some((r) => mine.has(r.id))) mine.add(s.job.id);
+    if (S?.job?.state === 'running' || s.job?.state === 'running') workedAt = Date.now();
     S = s;
     paint();
   }
@@ -111,7 +115,7 @@ function createTalk(desk) {
   const heardOf = [desk.on('touched', () => report()), onClickerPins(() => report(true))];
   const hear = (target, types, f) => types.forEach((t) => (target.addEventListener(t, f, { passive: true }), heardOf.push(() => target.removeEventListener(t, f))));
   hear(window, ['focus', 'blur'], () => setTimeout(report, 0));
-  hear(window, ['storage'], () => report()); // Settings, in a frame or another window, chose a machine's clicker
+  hear(window, ['storage'], (e) => (report(), e.key?.startsWith('upa.cue') && readCueSettings())); // Settings, in a frame or another window, chose a machine's clicker
   hear(document, ['visibilitychange'], () => report());
   let wasFocus = null; // back in the window while an app's frame has the keyboard: told by the pointer
   hear(document, ['pointerover'], () => document.hasFocus() !== wasFocus && ((wasFocus = !wasFocus), report()));
@@ -132,9 +136,20 @@ function createTalk(desk) {
    * Sent once, however often it has to be tried: the server counts an id once. Resolves false when it was refused.
    * o: { files: [{ path, name }], take: the recording it was said in (sent again, it is still one message) }
    */
-  async function say(text, via = 'typed', { files = [], take: from = '' } = {}) {
+  async function say(text, via = 'typed', o = {}) {
+    if (!String(text ?? '').trim() && !o.files?.length) return false;
+    const landed = {};
+    const p = deliver(text, via, o, landed);
+    // The beeps after it (web/turncues.js). Not taken is an error there, not here; a recording says so itself (onTake).
+    const beeps = cued(p.then((ok) => ok || (o.take ? (landed.nothing = true) : Promise.reject(new Error('not taken')))), via === 'voice').catch(() => {});
+    const ok = await p;
+    await beeps;
+    if (landed.nothing) nothingStarts();
+    else if (landed.joins) turnStarted();
+    return ok;
+  }
+  async function deliver(text, via, { files = [], take: from = '' }, landed) {
     const said = String(text ?? '').trim();
-    if (!said && !files.length) return false;
     if (via === 'typed') stopSpeaking();
     conversation(via === 'voice');
     note('');
@@ -146,10 +161,13 @@ function createTalk(desk) {
     try {
       for (let i = 0; i < 4; i++) {
         try {
+          const busy = feed.busy;
           const r = await post('say', { text: said, id, via, ...(files.length ? { attachments: files.map((a) => ({ path: a.path, name: a.name })) } : {}), ...(from ? { take: from } : {}) });
           if (r.act) act(r.act);
           else if (r.how === 'small' && r.stopped === false) note('Nothing is running.');
           else if (r.how === 'small' && r.done === false) note(r.title);
+          if (r.how === 'small' || r.how === 'duplicate') landed.nothing = true;
+          else if (r.how === 'started' && busy) landed.joins = true; // the turn that runs takes it: no other one starts for it
           return true;
         } catch (e) {
           if (e?.code || e?.status) return note(plainError(e)), false;
@@ -263,8 +281,8 @@ function createTalk(desk) {
   /** Kriya's other questions (publishing, a worker's), as on their cards in Classic. */
   const approve = (id, yes) => desk.api(`/api/approvals/${id}`, { method: 'POST', body: yes ? { decision: 'approve', comment: null } : denyBody() }).catch((e) => note(plainError(e)));
   initVoiceApprovals({
-    api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: (p) => p, pending: feed.pending, focusedItemId: onDesk,
-    speak, speakOn: () => L.aloud, toast: note, voiceTurn: () => conversation(true),
+    api: (path, body) => desk.api(path, body === undefined ? {} : { method: 'POST', body }), sent: cued, pending: feed.pending, focusedItemId: onDesk,
+    speak, speakOn: () => L.aloud && !L.paused, toast: note, voiceTurn: () => conversation(true),
     startListening: ({ deliver }) => listenFor('Say what should change', deliver),
   });
 
@@ -276,10 +294,12 @@ function createTalk(desk) {
   let early = '';
   let loaded = false;
   // Another window has the microphone (L.other): only what the server sends to this one is said here.
-  const canRead = (m) => L.aloud && (!L.other || !!m.meta?.origin) && !lent && !L.closing && document.visibilityState !== 'hidden';
-  const forHere = (m) => readsHere(m, S, { me: ORIGIN, spoken: spokenTurn, mine: mine.has(S?.job?.id), focused: document.hasFocus(), lastSent, now: Date.now(), windowMs: (feed.config?.replyWindow ?? 60) * 1000 });
+  const canRead = (m) => L.aloud && !L.paused && (!L.other || !!m.meta?.origin) && !lent && !L.closing && document.visibilityState !== 'hidden';
+  const forHere = (m) => readsHere(m, S, { me: ORIGIN, spoken: spokenTurn, mine: mine.has(S?.job?.id), works: S?.job?.state === 'running' || Date.now() - workedAt < 5000, focused: document.hasFocus(), lastSent, now: Date.now(), windowMs: (feed.config?.replyWindow ?? 60) * 1000 });
   feed.on((what, x) => {
     if (what === 'open') report(true);
+    if (what === 'turn') turnStarted();
+    if (what === 'desk') void deskAction(x);
     if (what !== 'busy' && what !== 'early') known(!loaded), (loaded = feed.loaded);
     if (what === 'early' && canRead(x) && (S?.job?.state === 'running' || x.meta?.origin) && forHere({ role: 'assistant', text: x.say, meta: x.meta })) (early = x.say), void speak(x.say);
     if (what === 'new' && x.role === 'user') L.draft = L.live;
@@ -289,7 +309,7 @@ function createTalk(desk) {
       if (x.meta?.awaited === 'spoken') spokenTurn = true; // the conversation goes on here
       if (early !== words && canRead(x)) void speak(words);
       if (x.role === 'assistant') early = '';
-    }
+    } else if (what === 'new' && x.role === 'assistant' && x.meta?.origin && x.meta.say) setLastSpoken(x.meta.say); // another window or device says it: Repeat says it here
     if (what === 'clicker') clickerFromHost(x.ev, { machine: x.machine, label: x.label, mine: !x.to || x.to === ORIGIN, ...(x.route !== undefined ? { route: x.route } : {}) });
     paint();
   });
@@ -297,6 +317,31 @@ function createTalk(desk) {
   // What Kriya said by herself: it waits in a pill, or is read when nobody talks (updates.js).
   const updates = osUpdates({ desk, L, feed, working: () => S?.phase === 'working', typing, paint });
   painters.add(updates.look);
+
+  wireTurnCues({ toast: note });
+
+  // ---- the UPA Desk pauses (desk.pause, web/desk.js): not a sound and no microphone here until it goes on.
+  async function deskAction(e) {
+    const pad = e.args && typeof e.args === 'object' && 'gamepad' in e.args ? (await import('/ui/gamepad.js')).setPadEnabled : undefined;
+    await onDeskAction(e, { post: (body) => desk.api('/api/desk/result', { method: 'POST', body }).catch(() => {}), pause, resume, gamepad: pad });
+  }
+  function pause() {
+    if (L.paused) return;
+    L.paused = true;
+    ways.cancel();
+    if (voice.state !== 'idle' && voice.target?.kind === 'universe') void stopListening(false);
+    ear.set('paused', true);
+    updates.stop();
+    stopSpeaking();
+    note('Paused.');
+  }
+  function resume() {
+    if (!L.paused) return;
+    L.paused = false;
+    ear.set('paused', false);
+    note('');
+    updates.schedule();
+  }
 
   // ---- the two actions every button, key and clicker does
   let wake = false;
@@ -318,6 +363,7 @@ function createTalk(desk) {
     else begin();
   }
   function begin() {
+    if (L.paused) return note('Paused.'), false;
     stopSpeaking();
     if (ways.start()) return true;
     const why = ways.shut();
@@ -357,13 +403,26 @@ function createTalk(desk) {
     if (on) stopSpeaking();
     else ways.cancel();
     L.muted = on;
-    if (L.way === 'hands') keep({ open: !on });
+    if (L.way === 'hands' && !lentWay) keep({ open: !on });
     if (on) L.live = '';
     note('');
     ways.mute(on);
     paint();
   }
+  // Voice-only mode takes a way to talk for as long as it is open: not a choice, so it is not kept.
+  let lentWay = null; // { way, muted }: as it was
+  function borrow(w) {
+    if (!w && !lentWay) return;
+    const was = lentWay;
+    lentWay ??= { way: L.way, muted: L.muted };
+    L.way = w ?? was.way;
+    ways.set(L.way);
+    if (L.muted !== (w ? false : was.muted)) mute(!L.muted);
+    if (!w) lentWay = null;
+    paint();
+  }
   function setWay(w) {
+    if (lentWay) return void ((lentWay.way = w), (lentWay.muted = false), keep({ way: w }), desk.osPrefs?.keep('talk', w)); // counts when that is closed
     if (w === L.way) return L.muted && mute(false);
     L.way = w;
     keep({ way: w });
@@ -518,8 +577,9 @@ function createTalk(desk) {
     }
   })();
 
-  return {
-    L, feed, updates, lend, giveBack, micTaken, say, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
+  const me = {
+    sendNow: () => ways.finish(),
+    L, feed, updates, lend, giveBack, micTaken, say, borrow, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
     get S() {
       return S;
     },
@@ -550,4 +610,6 @@ function createTalk(desk) {
       talkIs(null);
     },
   };
+  me.voiceOnly = wireVoiceOnly(me);
+  return me;
 }

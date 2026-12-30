@@ -17,7 +17,7 @@ export function osUpdates({ desk, L, feed, working, typing, paint }) {
   const inFocus = () => document.visibilityState === 'visible' && document.hasFocus();
   function allowed() {
     readChoices(); // Classic may have changed them
-    if (!L.aloud || L.closing || navigator.onLine === false) return false;
+    if (!L.aloud || L.closing || L.paused || navigator.onLine === false) return false;
     if (autoOn || (aloudOn && inFocus())) return true;
     missed ||= aloudOn;
     return false;

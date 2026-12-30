@@ -52,6 +52,7 @@ const working = (s) => s?.phase === 'working';
 export function voiceView(l, s, busy = false) {
   const v = (state, title, sub) => ({ state, title, sub });
   if (l.lost) return v('muted', 'No connection', 'I try again by myself.');
+  if (l.paused) return v('muted', 'Paused', 'I do not listen or speak until the desk goes on.');
   if (l.take && l.mic === 'opening') return v('ready', 'Opening the microphone', 'Talk when it says Recording');
   // A take is open: what is said now is kept, and sent when it ends. Red, and its own word (listening is green: nobody talks).
   if (l.take || (l.way === 'hands' && l.rec)) return v('recording', 'Recording', l.live ? `“${l.live}”` : endHint(l));
@@ -105,7 +106,7 @@ const asks = (m) => m.role === 'event' && m.meta?.kind === 'approval' && m.meta.
  * Does this window say this new message? An answer, a question that waits, or an error. The server names the window it is for
  * (server/inbox.ts): the one that asked, or for a result that was waited for the one the person is at now. No other says it.
  * c: { me: this page's name, spoken: the last thing said here was said by voice, mine: this page sent what Kriya works on,
- *      focused, lastSent, now, windowMs }
+ *      works: that job runs, or did a moment ago (else this answers something else), focused, lastSent, now, windowMs }
  */
 export function readsHere(m, s, c) {
   const meta = m?.meta ?? {};
@@ -114,7 +115,7 @@ export function readsHere(m, s, c) {
   if (!answer && !asks(m) && !(m.role === 'event' && meta.error)) return false;
   if (meta.origin) return meta.origin.includes(`panel:${c.me}`) && (meta.awaited === 'spoken' || c.spoken || readsAloud(m, s));
   // For no window in particular: the page that sent it was loaded again, or the server is an older one.
-  return answer ? readsAloud(m, s) && (c.mine || c.focused) : !!c.spoken && c.now - c.lastSent <= c.windowMs;
+  return answer ? readsAloud(m, s) && (c.mine || c.focused) && c.works !== false : !!c.spoken && c.now - c.lastSent <= c.windowMs;
 }
 const ended = (t) => (/[.!?…]$/.test(t) ? t : `${t}.`);
 /** What is said of it. brief(text): an answer without a spoken part, in short. */
