@@ -778,8 +778,8 @@ restart**, **Shared folders**, **Backup**).
     (`uv venv` / `python3 -m venv`) inside their work folder and never pip-install into your system Python.
   - **Git (`git`)**: uses your system's Git (Homebrew, Apple Command Line Tools or system Git) if already installed, or
     Kriya's bundled portable Git otherwise — no 1 GB Apple Command Line Tools download or admin rights required.
-  - **Not bundled (Swift/Xcode, Java, C/C++ compilers)**: Kriya doesn't install these; the card and the assistant link
-    the official installers.
+  - **Not bundled (Swift/Xcode, Java, C/C++ compilers)**: Kriya doesn't install these. The card and the assistant say
+    which of them are on this computer, with the version, and link the official installers for the others.
 - **Backup**: **Download a backup** (your assistant's settings, skills, memory and instructions; never passwords,
   keys or sign-ins), and **Restore from a backup…**.
 - **Logs** and **Restart Kriya** (Advanced: System & diagnostics → **Logs & restart**): the server's recent log

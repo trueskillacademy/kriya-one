@@ -331,6 +331,18 @@ export function defaultXcodeSelectPath(): string | null {
   }
 }
 
+/**
+ * Where a tool of Apple's lies in the chosen developer folder (`xcode-select -p`), or null. The Command Line Tools keep
+ * all in usr/bin; Xcode keeps swift and clang in its toolchain. Both are looked at without running anything.
+ */
+export function appleTool(devDir: string | null, name: string, exists: (p: string) => boolean = defaultExists): string | null {
+  if (!devDir) return null;
+  return [path.posix.join(devDir, 'Toolchains', 'XcodeDefault.xctoolchain', 'usr', 'bin', name), path.posix.join(devDir, 'usr', 'bin', name)].find(exists) ?? null;
+}
+
+/** `swift --version` may name its driver first ("swift-driver version: 1.127 Apple Swift version 6.2"): Swift's own, or null. */
+export const swiftVersion = (raw: string): string | null => raw.match(/(?:^|\s)Swift version (\d+\.\d+(?:\.\d+)?)/)?.[1] ?? null;
+
 /** Extract a clean `X.Y.Z` (or `X.Y`) version string from tool output, or null. */
 function cleanVersion(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -344,7 +356,8 @@ export function defaultProbeVersion(bin: string, args: string[] = ['--version'])
     const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     if (r.status !== 0 && !r.stdout && !r.stderr) return null;
     const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim();
-    return cleanVersion(text);
+    const out = text;
+    return swiftVersion(out) ?? cleanVersion(out);
   } catch {
     return null;
   }
@@ -1221,8 +1234,11 @@ export function detectNotBundled(opts: DetectOptions = {}): NotBundledToolEntry[
       for (const n of names) {
         const cand = pm.join(clean, n);
         if (!exists(cand)) continue;
+        // Apple's own program itself, not the stub in /usr/bin: that one opens an installer when nothing is there.
         if (platform === 'darwin' && macStubBins.includes(cand)) {
-          if (!cltDir || !exists(path.posix.join(cltDir, 'usr', 'bin', n))) continue;
+          const real = appleTool(cltDir, n, exists);
+          if (!real) continue;
+          return real;
         }
         return cand;
       }
@@ -1259,9 +1275,9 @@ export function detectNotBundled(opts: DetectOptions = {}): NotBundledToolEntry[
       id: 'swift',
       name: 'Swift / Xcode',
       commands: ['swift', 'xcodebuild'],
-      installed: Boolean(swiftBin && swiftVer),
+      installed: Boolean(swiftBin), // its version may take too long the first time
       version: swiftVer,
-      sourceLabel: swiftBin && swiftVer ? 'Installed on this computer' : 'Not bundled by Kriya',
+      sourceLabel: swiftBin ? 'Installed on this computer' : 'Not bundled by Kriya',
       message: platform === 'darwin'
         ? 'Kriya does not bundle Swift or Xcode. Install Xcode from the Mac App Store or Swift from swift.org.'
         : 'Kriya does not bundle Swift. Download the official toolchain from swift.org.',
@@ -1352,7 +1368,11 @@ export function toolsPromptLine(
   }
   if (installing.length) parts.push(`installing: ${installing.join('; ')}`);
   if (missing.length) parts.push(`missing: ${missing.join('; ')} (offer via programming_tools)`);
-  parts.push('not bundled: Swift/Xcode, Java, compilers (link installer)');
+  const own = [['swift', 'Swift/Xcode', 'Swift'], ['java', 'Java', 'Java'], ['compilers', 'compilers', 'C/C++ compilers']] as const;
+  const here = own.flatMap(([id, , name]) => view.notBundled.filter((x) => x.id === id && x.installed).map((x) => (x.version ? `${name} ${x.version}` : name)));
+  const not = own.filter(([id]) => !view.notBundled.some((x) => x.id === id && x.installed)).map(([, name]) => name);
+  if (here.length) parts.push(`also here: ${here.join(', ')}`);
+  if (not.length) parts.push(`not bundled: ${not.join(', ')} (link installer)`);
   return parts.join('; ') + '.';
 }
 

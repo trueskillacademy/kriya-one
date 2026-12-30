@@ -868,6 +868,7 @@ export function cacheEnv(plan: Pick<NativeGuardPlan, 'tmpDir' | 'cacheDir' | 'pl
     npm_config_store_dir: pm.join(c, 'pnpm-store'),
     CARGO_TARGET_DIR: pm.join(c, 'cargo-target'),
     PYTHONPYCACHEPREFIX: pm.join(c, 'pycache'),
+    CLANG_MODULE_CACHE_PATH: pm.join(c, 'clang'), // swiftc and clang; without it they can't even load Swift's own library
   };
 }
 

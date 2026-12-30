@@ -87,7 +87,9 @@ available as a fallback into `~/Kriya/tools/`.
 
 ## 6. Not bundled (Swift/Xcode, Java, C/C++ compilers)
 
-Large platform toolchains are not bundled by Kriya:
+Large platform toolchains are not bundled by Kriya. The ones that are installed are named with their version in the card and
+in the line the assistant and the workers read. On a Mac, Swift counts as installed when it is in the folder
+`xcode-select -p` names: in `Toolchains/XcodeDefault.xctoolchain/usr/bin` (Xcode) or `usr/bin` (Command Line Tools).
 
 - **Swift / Xcode**: [Apple Developer (Xcode)](https://developer.apple.com/xcode/) / [swift.org](https://www.swift.org/install/)
 - **Java (JDK)**: [Adoptium (Eclipse Temurin)](https://adoptium.net/)
