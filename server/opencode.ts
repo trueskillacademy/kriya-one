@@ -132,7 +132,7 @@ export class OpenCodeSession {
           ...w.env,
         };
         // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
-        const guard = engineGuard({ engine: 'opencode', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: config.opencodeBin, shellToken: slim(spec.toolset), userTools: spec.userTools });
+        const guard = engineGuard({ engine: 'opencode', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: config.opencodeBin, shellToken: slim(spec.toolset), userTools: spec.userTools, howTos: spec.howTos });
         Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));

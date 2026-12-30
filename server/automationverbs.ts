@@ -61,7 +61,7 @@ const master: Verb['roles'] = ['master'];
 export const AUTOMATION_VERBS: Record<string, Verb> = {
   automation_create: {
     description:
-      'Make an automation: trigger (`when` for a schedule, else `trigger`) → optional condition → job (task, model, effort; or task null to only notify) → a new version of the same canvas item each run + "[automation <name> · done/failed]" in your inbox. ' +
+      'Make an automation: trigger (`when` for a schedule, else `trigger`) → optional condition → job (task, model, effort; or task null to only notify) → a new version of the same canvas item each run + "[automation <name> · done/failed/stopped]" in your inbox. ' +
       'Runs even when the user is offline. Example: name "Stocks vs gold", when "every weekday 10:00 IST", task "Compare these 10 stock prices with gold and chart them…".',
     input: { name: z.string().max(80), ...fields },
     roles: master,

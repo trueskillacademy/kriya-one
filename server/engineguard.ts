@@ -8,6 +8,7 @@ import { isNative } from './runtime.ts';
 import { commandSecrets, savedSecretNames } from './secretpass.ts';
 import { atomicWrite } from './store.ts';
 import { relayedServers } from './toolbroker.ts';
+import { workerReads } from './workerreads.ts';
 
 // S2 / S3 / S4 · One guard path for every engine (Claude Code, Codex, Antigravity, OpenCode, the OSS harnesses).
 //
@@ -52,6 +53,8 @@ export interface EngineGuardContext {
   alone?: boolean;
   /** WORKERTOOL1: the tools the user added that this worker was given (slugs): jail.ts userToolGrant. */
   userTools?: string[];
+  /** GUARD-RELAX1 (b): a normal worker: the how-tos and skills on workerreads.ts's list are visible, read only. */
+  howTos?: boolean;
 }
 
 export interface EngineGuard {
@@ -258,6 +261,8 @@ export interface GuardPlanTarget {
   masterDir?: string;
   /** The shell's read-write folders (jailRw on this machine). */
   shellRw?: string[];
+  /** What a normal worker may read there (workerReads on this machine). */
+  howTos?: string[];
   /** Which runtime folders exist (lstat on this machine). */
   existing?: (ps: string[]) => string[];
 }
@@ -280,7 +285,7 @@ export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEn
   // WORKERTOOL1: the engine starts the worker's tools; its commands do only with a "shell" toolset (kriya-tool). The
   // notes are for both: some engines read files with a command.
   const grants = toolGrants(ctx, env, platform);
-  const notes = grants.flatMap((g) => (g.note ? [g.note] : []));
+  const notes = [...grants.flatMap((g) => (g.note ? [g.note] : [])), ...(ctx.howTos ? (t.howTos ?? workerReads()) : [])];
   const toolRo = [...grants.map((g) => g.dir), ...notes];
   const toolRw = grants.flatMap((g) => (g.data ? [g.state, g.data] : [g.state]));
   const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: ctx.shellToken ? [...shellRw, ...toolRw] : shellRw, ro: ctx.shellToken ? toolRo : notes, cwdReadOnly: master, ...envPolicy, ...(ctx.shellToken ? { passSessionToken: true } : {}) }, env, gp, t.agentHome);

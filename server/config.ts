@@ -336,5 +336,7 @@ export const paths = {
   mcpStdio: path.join(APP_ROOT, 'bin', 'upa-mcp-stdio.mjs'),
   // NAT-TD1: a Kriya tool's MCP server for an engine in the guard, relayed to the server that runs it (toolbroker.ts).
   toolRelay: path.join(APP_ROOT, 'bin', 'kriya-tool-relay.mjs'),
+  // TL1: a tool the user added, restarted when reload_tools took in a change (tools.ts mcpServersFor).
+  toolRun: path.join(APP_ROOT, 'bin', 'kriya-tool-run.mjs'),
   web: path.join(APP_ROOT, 'web'),
 };

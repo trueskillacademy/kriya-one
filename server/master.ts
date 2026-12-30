@@ -222,7 +222,8 @@ opens at on the desktop of the OS view: decide it for the app, a calculator is a
 \`UPA_TOOL_DIR\` in their environment; they can call \`POST $UPA_API/api/agent/<verb>\` with
 \`Authorization: Bearer $UPA_TOKEN\` (same verbs as your upa tools). Look at \`${paths.repoTools}/music-player\` as
 an example. A new app has to be live both ways, and \`canvas_check\` checks it: \`UPA.onData(load)\`, \`UPA.onState(f)\` and
-\`UPA.setState({…})\` in its page (the canvas-app skill, "Live both ways"). Then call \`reload_tools\`; the new MCP server is available from your next turn. Each tool folder is a
+\`UPA.setState({…})\` in its page (the canvas-app skill, "Live both ways"). Then call \`reload_tools\`; a new MCP server is available from your next turn, and a changed tool's running server is
+restarted at once in every session (only that tool's; a call that runs may end first). Each tool folder is a
 git repo: \`reload_tools\` commits your change (as Kriya) after snapshotting the tool's data, so keep a tool's data in
 its \`state/\` (or \`data/\`) folder, which git leaves out and the snapshot covers. If the data is a database, use
 SQLite (\`node:sqlite\`, built into Node 24) in \`state/\` and put \`"data": "sqlite"\` in the manifest, so the snapshot is

@@ -5,6 +5,7 @@
 // Unit-tested in test/webdevtools.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
+import { jobTarget } from './jobfiles.mjs';
 
 export const DEVTOOLS_MCP_VERSION = '1.15.0';
 
@@ -153,16 +154,19 @@ const inside = (p, root) => {
 /**
  * Why the relay refuses a tool call, or null. The server checks the same again (allow-list, file navigations,
  * workspace); this is the first of the layers, and the one that says it in plain words.
+ * job: the worker's own folder, where screenshots, traces and reports may be saved too (jobfiles.mjs).
  */
-export function refusal(name, args = {}, { workspace }) {
+export function refusal(name, args = {}, { workspace, job = null }) {
   const a = args && typeof args === 'object' ? args : {};
   if (name === 'new_page' || name === 'navigate_page') {
     const why = urlRefusal(a.url);
     if (why) return why;
   }
   const files = [...FILE_KEYS.map((k) => a[k]).filter((v) => typeof v === 'string' && v), ...(Array.isArray(a.filePaths) ? a.filePaths : [])];
+  const mine = jobTarget(name, a, job);
   for (const f of files) {
-    if (!inside(f, workspace)) return `files are read and written only in the test browser's own folder (${workspace}); leave filePath out to get the result inline`;
+    if (mine && f === a[mine.key]) continue;
+    if (!inside(f, workspace)) return `files are read and written only in the test browser's own folder (${workspace})${job ? `; screenshots, traces and reports can also be saved in your job folder (${job}), not through a link that leads out of it` : ''}; leave filePath out to get the result inline`;
   }
   return null;
 }

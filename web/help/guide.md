@@ -234,6 +234,8 @@ It runs on the canvas, remembers what you do in it (even after a reload), and ca
 when it needs one. An app can send a message to the assistant or ask you to decide something; a decision is always
 confirmed by you in Kriya's own window, never by the page. Kriya's tools have apps too (for example the file
 downloader); the assistant opens them on the canvas when they help.
+When Kriya changes a tool, only that tool starts again, in every running session; if the new version does not start, Kriya
+keeps the old one and says why.
 
 The assistant's **web browser** shows a live view on the canvas. When a page opens a pop-up or a new tab (a sign-in
 or payment window), the view follows it, and a small tab strip shows the page and its pop-ups: click one to show it,
@@ -711,7 +713,8 @@ Advanced only.
   first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
   answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
-  errors, network, Lighthouse), with no logins and no access to your browser or the vault.
+  errors, network, Lighthouse), with no logins and no access to your browser or the vault. A worker can keep its
+  screenshots, traces and reports in its own work folder, so you and the assistant can open them.
 - **Code graph savings**: what the code graph saved.
 - **VS Code**: what the assistant may do in VS Code (see [VS Code](#vs-code)).
 - **Terminal**: the developer terminal on or off (see [Tools, Agent console and
@@ -1115,6 +1118,8 @@ Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or 
 → **Work & automations** → **Automations** (Advanced) → **Manage automations** lists them, with the next and the last
 run of each, **Run now** and **Pause** / **Resume**. You can search them, or show only the paused or failed ones. A
 webhook's secret is under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
+If you stop the worker of a run, the run ends as *stopped*: you get one note, it is not tried again, and the next run
+starts as usual.
 
 ### Task board
 

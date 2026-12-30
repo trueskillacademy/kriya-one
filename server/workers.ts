@@ -73,7 +73,7 @@ function putBack(w: Worker) {
  * Who else wants to hear when a worker ends (automations.ts: its runs' workers). A hook that returns true takes the
  * report over: the master gets no "worker finished / stalled" item for that worker.
  */
-export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void>; /** osnewapp.ts: the AI chosen for the app in this folder. */ folderAi?: (folder: string) => FolderAi | null; /** osnewapp.ts: what a worker in an app's folder should know about it. */ folderNote?: (folder: string) => string | null } = { end: [] };
+export const workerHooks: { end: ((w: Worker, how: 'finished' | 'stalled', detail: string) => boolean)[]; /** AU1: a worker was stopped (automations.ts: its run ends). */ stopped: ((w: Worker) => void)[]; /** companion.ts: Stop on its worker. */ companionStop?: () => Promise<void>; /** universe.ts: Stop on one of its workers. */ universeStop?: () => Promise<void>; /** osnewapp.ts: the AI chosen for the app in this folder. */ folderAi?: (folder: string) => FolderAi | null; /** osnewapp.ts: what a worker in an app's folder should know about it. */ folderNote?: (folder: string) => string | null } = { end: [], stopped: [] };
 const claimed = (w: Worker, how: 'finished' | 'stalled', detail: string) => workerHooks.end.some((h) => h(w, how, detail));
 
 const TERMINAL: Worker['status'][] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -339,6 +339,7 @@ function spec(w: Worker): SessionSpec {
     allowTools: [],
     addDirs: w.extraDirs,
     userTools: userToolsOf(w.tools),
+    howTos: true,
     autoMemory: false, // DT3
     ...(slim(ts) ? { toolset: ts } : {}),
     appendSystemPrompt: workerInstructions(harnessOf(w), !slim(ts) && w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${rules}\n\n${oss.GORTEX_LINE}` : rules, WORKER_PROTOCOL),
@@ -1063,7 +1064,11 @@ export async function stopWorker(idOrName: string) {
   putBack(w);
   armWake(w);
   setStatus(w, 'stopped');
-  await session(w).kill();
+  try {
+    await session(w).kill();
+  } finally {
+    for (const h of workerHooks.stopped) h(w);
+  }
   const queued = w.pending.length;
   return { ok: true, ...(queued ? { queued, note: `${queued} message${queued === 1 ? '' : 's'} it never got ${queued === 1 ? 'is' : 'are'} kept: message_worker resumes it with ${queued === 1 ? 'it' : 'them'}.` } : {}) };
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { bus } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { userToolGrant } from './jail.ts';
+import { alwaysBlockedPaths, within } from './nativeguard.ts';
 import { scrubbedEnv, serviceEnv, withoutSecrets } from './safeenv.ts';
 import { allOfKinds, forKinds } from './services.ts';
 
@@ -183,6 +184,28 @@ export function retireStaleToolDaemons(log: (m: string) => void = (m) => console
 }
 
 /**
+ * GUARD-RELAX1 (a): the job folder Web DevTools may save screenshots, traces and reports in (its links resolved), or
+ * null. The tool runs outside the guard, so a folder that is, holds or lies in something the guard keeps closed, the
+ * master's folder or all the workers' folders is never named.
+ */
+export function devtoolsSaveTo(folder: string): string | null {
+  if (!path.isAbsolute(folder)) return null;
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return null;
+    }
+  };
+  const dir = real(folder);
+  if (!dir) return null;
+  const master = real(paths.master) ?? paths.master;
+  const all = real(paths.workspaces) ?? paths.workspaces;
+  if (within(all, dir) || within(master, dir) || within(dir, master)) return null;
+  return alwaysBlockedPaths().some((b) => within(dir, b) || within(b, dir)) ? null : dir;
+}
+
+/**
  * MCP server entries for a session: each selected tool's stdio server, with the session's token so the tool can
  * drive the canvas, and the secrets it declares. `which` = 'all' for the master, a list of slugs for a worker.
  * JAIL3 (b): a worker's tool servers are told so (UPA_CALLER=worker) and get its folder (UPA_WORKER_FOLDER): the web
@@ -197,7 +220,10 @@ export function mcpServersFor(token: string, which: 'all' | string[], worker?: {
     const e = stdioEntry(t, token, secrets);
     if (!e) continue;
     if (worker) e.env = { ...e.env, UPA_CALLER: 'worker', UPA_WORKER_FOLDER: worker.workerFolder };
-    out[t.slug] = { type: 'stdio', ...e };
+    const saveTo = worker && t.slug === 'web-devtools' && t.source === 'builtin' ? devtoolsSaveTo(worker.workerFolder) : null;
+    if (saveTo) e.env.KRIYA_DEVTOOLS_SAVE_TO = saveTo;
+    // TL1: a tool that can be changed while a session runs starts through kriya-tool-run.mjs, which reads its manifest.
+    out[t.slug] = { type: 'stdio', ...e, ...(t.source === 'user' ? { command: process.execPath, args: [paths.toolRun, t.dir] } : {}) };
   }
   return out;
 }

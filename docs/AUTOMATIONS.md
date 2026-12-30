@@ -6,7 +6,7 @@ on and shows every automation in **Automations** (`launchpad/server/automations.
 
 ```
 trigger ──► condition? ──► run: a worker with the saved brief ──► output/ → new version of the SAME canvas item
- schedule      payload        (model, effort, tools, playbook)      "[automation <name> · done/failed]" + 3 lines
+ schedule      payload        (model, effort, tools, playbook)      "[automation <name> · done/failed/stopped]" + 3 lines
  file          path op value   max runtime, max cost, retry once     in the agent's inbox (→ the phone as an update)
  webhook                       approvals pause the run
  board · page · email · button · phrase · run_now
@@ -28,6 +28,9 @@ automation_create({
 
 Agent verbs: `automation_create`, `automation_list`, `automation_update`, `automation_pause`, `automation_resume`,
 `automation_run_now`, `automation_delete`, `automation_history`; a run's worker has `automation_approval`.
+
+A run's state: `running`, `awaiting-approval`, `done`, `failed`, `timeout`, `stopped` (its worker was stopped by hand: no
+second try, an open approval of it is withdrawn) or `skipped`.
 
 | Field | Meaning |
 |---|---|

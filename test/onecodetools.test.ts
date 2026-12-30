@@ -125,8 +125,9 @@ test('the right sha256: downloaded, verified, unpacked; the code-graph tool in t
   assert.ok(!/ init| install/.test(sh), 'MCP only: never gortex init / install (no hooks)');
   // In the sessions' mcp.json: the master's and, by default, workers'.
   const all = tools.mcpServersFor('tok', 'all');
-  assert.equal(all['code-graph']?.command, 'sh');
-  assert.deepEqual(all['code-graph']?.args, [path.join(paths.userTools, 'code-graph', 'run.sh')]);
+  // TL1: like every tool in this folder, through the runner that reads its manifest and restarts it when it changed.
+  assert.equal(all['code-graph']?.command, process.execPath);
+  assert.deepEqual(all['code-graph']?.args, [paths.toolRun, path.join(paths.userTools, 'code-graph')]);
   assert.ok(tools.workerDefaultTools().includes('code-graph'));
   assert.ok(calls().includes(`daemon start --detach --tools nav,+explain_change_impact`), calls().join(' | '));
   // A second turn-on downloads nothing again.
