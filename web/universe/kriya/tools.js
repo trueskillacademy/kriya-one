@@ -9,7 +9,10 @@ import { panelFetch, trusted } from '/ui/panelauth.js';
 import { failedCount, openFailedRecordings } from '/ui/voicefailed.js';
 import { earView } from '/ui/companion/companionlib.js';
 import { SILENCE_HINT, SILENCE_LABEL, silenceStep } from '/ui/silencestep.js';
-import { handsFreeState } from '/ui/voice.js';
+import { cueSettings, playCue, setCueSetting, testCues } from '/ui/cue.js';
+import { setBeeps } from '/ui/turncues.js';
+import { handsFreeState, setUploadFormat, uploadFormat } from '/ui/voice.js';
+import { CUES_TESTED, CUE_SWITCHES, formatChoices } from '/ui/voicechoices.js';
 import { measureView, WAYS, wayHint } from './rules.js';
 
 /** Returns { chip, compact, clear, gear, draw() }: the elements, for whoever lays them out. */
@@ -64,6 +67,37 @@ export function createTools(desk, talk) {
       h('div', { class: 'k-bar', role: 'progressbar', 'aria-label': 'Measuring the room’s noise', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i')),
       h('div', { class: 'k-silence' }, h('span', {}, h('b', {}, SILENCE_LABEL), h('small', {}, SILENCE_HINT)), step.el));
   }
+  // ---- two parts that are opened for a moment, so the rest stays in view: the beeps, and how recordings are sent
+  let folds = [];
+  const fold = (name, title, ...rows) => {
+    const now = h('small');
+    const el = h('details', { class: 'k-fold', 'data-fold': name, ontoggle: () => pop && (place(), el.open && el.scrollIntoView({ block: 'nearest' })) }, h('summary', {}, h('span', {}, h('b', {}, title), now), icon('chevron-down')), h('div', {}, rows));
+    return { el, now };
+  };
+  function beepsPart() {
+    const rows = CUE_SWITCHES.map(([k, label, sub]) => h('button', { type: 'button', role: 'switch', 'data-cue': k, onclick: () => (k === 'on' ? setBeeps(!cueSettings.on) : setCueSetting(k, !cueSettings[k]), draw()) },
+      h('span', {}, h('b', {}, label), h('small', {}, k === 'on' ? 'All of these on or off' : sub[0].toUpperCase() + sub.slice(1))), h('i', { class: 'k-sw', 'aria-hidden': 'true' })));
+    const said = h('b');
+    const vol = h('input', { type: 'range', min: '20', max: '100', step: '5', 'aria-label': 'Volume of the beeps', oninput: () => (setCueSetting('volume', Number(vol.value) / 100), draw()), onchange: () => playCue('tick', { force: true }) });
+    vol.value = String(Math.round(cueSettings.volume * 100));
+    const test = h('small', { role: 'status' }, CUES_TESTED);
+    let t = 0;
+    const f = fold('beeps', 'Beeps', ...rows, h('label', { class: 'k-vol' }, said, vol), h('button', { type: 'button', 'data-cue-test': '', onclick: () => (testCues(), (test.textContent = 'playing…'), clearTimeout(t), (t = setTimeout(() => (test.textContent = CUES_TESTED), 4000))) }, h('span', {}, h('b', {}, 'Test the beeps'), test), icon('play')));
+    return { el: f.el, draw() {
+      f.now.textContent = cueSettings.on ? `On · ${Math.round(cueSettings.volume * 100)}%` : 'Off';
+      said.textContent = `Volume · ${Math.round(cueSettings.volume * 100)}%`;
+      for (const b of rows) b.setAttribute('aria-checked', String(cueSettings[b.dataset.cue])), b.classList.toggle('k-dim', b.dataset.cue !== 'on' && !cueSettings.on);
+    } };
+  }
+  function formatPart() {
+    const list = formatChoices();
+    const rows = list.map(([f, label, sub]) => h('button', { type: 'button', role: 'radio', 'data-format': f, onclick: () => (setUploadFormat(f), draw()) }, icon('check'), h('span', {}, h('b', {}, label), h('small', {}, sub[0].toUpperCase() + sub.slice(1)))));
+    const f = fold('format', 'Voice audio', h('div', { role: 'radiogroup', 'aria-label': 'Voice audio' }, rows));
+    return { el: f.el, draw() {
+      f.now.textContent = list.find(([k]) => k === uploadFormat())[1];
+      for (const b of rows) b.setAttribute('aria-checked', String(b.dataset.format === uploadFormat()));
+    } };
+  }
   const seen = () => ({ ...L, ear: earView({ ...L, hint: '' }) });
   /** Beside the gear, on the side with more room; again when the part for hands-free opens or closes. */
   function place() {
@@ -76,8 +110,14 @@ export function createTools(desk, talk) {
     const ways = h('div', { class: 'k-ways', role: 'radiogroup', 'aria-label': 'How you talk to Kriya' }, WAYS.map(([w, label]) => h('button', { type: 'button', role: 'radio', 'data-way': w, onclick: (e) => trusted(e) && talk.setWay(w) }, icon('check'), h('span', {}, h('b', {}, w === 'press' && L.phone ? 'Tap, tap' : label), h('small', {}, wayHint(w, L.phone))))));
     ways.firstChild.after(handsPart()); // “Hands-free” is the first
     const aloud = h('button', { type: 'button', role: 'switch', 'data-aloud': '', onclick: () => talk.setAloud(!L.aloud) }, h('span', {}, h('b', {}, 'Read replies aloud'), h('small', {}, 'The answer to what you said')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    const sw = (attr, label, sub, f) => h('button', { type: 'button', role: 'switch', [attr]: '', onclick: f }, h('span', {}, h('b', {}, label), h('small', {}, sub)), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
+    const up = talk.updates;
+    const focusAloud = sw('data-updates-aloud', 'Read updates aloud when this window is in focus', '', () => up.setAloud(!up.choices().aloud));
+    const auto = sw('data-updates-auto', 'Auto-play spoken updates', 'As they arrive, in focus or not, while Kriya is open', () => up.setAuto(!up.choices().auto));
     const mute = h('button', { type: 'button', role: 'switch', 'data-mute': '', onclick: (e) => trusted(e) && talk.mute(!L.muted) }, h('span', {}, h('b', {}, 'Microphone off'), h('small', {}, 'I cannot hear you until you turn it on')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
-    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, mute,
+    folds = [beepsPart(), formatPart()];
+    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, focusAloud, auto, mute, sw('data-tv', 'TV mode', 'This screen is a TV: the clicker plugged into its computer works here. Classic shows its TV layout', () => talk.setTv(!talk.tv())), h('hr'), folds.map((f) => f.el),
+      h('button', { type: 'button', 'data-voice-only': '', onclick: () => (shut(false), talk.voiceOnly.set(true)) }, h('span', {}, h('b', {}, 'Voice-only mode'), h('small', {}, 'One big button over the whole screen'))),
       failedCount() ? h('button', { type: 'button', onclick: () => (shut(), openFailedRecordings()) }, `Recordings not sent (${failedCount()})`) : null,
       h('button', { type: 'button', class: 'k-more', onclick: () => (shut(), desk.openApp('settings', { tab: 'voice' })) }, 'More voice settings'));
     document.body.append(pop);
@@ -138,6 +178,13 @@ export function createTools(desk, talk) {
     for (const b of pop.querySelectorAll('[data-way]')) b.setAttribute('aria-checked', String(b.dataset.way === L.way));
     drawHands();
     pop.querySelector('[data-aloud]').setAttribute('aria-checked', String(L.aloud));
+    const up = talk.updates.choices();
+    const focusAloud = pop.querySelector('[data-updates-aloud]');
+    focusAloud.setAttribute('aria-checked', String(up.aloud));
+    focusAloud.querySelector('small').textContent = L.aloud ? 'A chime, then each update, then they clear on every device' : '“Read replies aloud” is off, so nothing is read';
+    pop.querySelector('[data-updates-auto]').setAttribute('aria-checked', String(up.auto));
+    pop.querySelector('[data-tv]').setAttribute('aria-checked', String(talk.tv()));
+    folds.forEach((f) => f.draw());
     pop.querySelector('[data-mute]').setAttribute('aria-checked', String(L.muted));
   }
   return { chip, compact, clear, gear, draw, close: () => shut(false) };

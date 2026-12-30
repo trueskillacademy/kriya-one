@@ -1,5 +1,6 @@
 // The page's layout: the phone's Chat / Canvas tabs, fitting the page above the on-screen keyboard, the TV layout
 // (and its one-line latest reply), the theme button and the clock.
+import { saveTv, tvParam, tvSaved } from '/ui/tvchoice.js';
 import { bridgeTv } from '/ui/clicker.js';
 import { icon } from '/ui/icons.js';
 import { keepTheme, nextTheme, themeOf } from '/ui/themeprefs.js';
@@ -60,13 +61,9 @@ if (vv) {
 // the latest reply shows as one slim line. On with ?tv=1 (off with ?tv=0), from Settings (remembered per browser), or
 // when the launchpad says so in its hello.
 
-const tvParam = new URLSearchParams(location.search).get('tv');
-let tvSaved = false;
-try {
-  tvSaved = localStorage.getItem('upa.tv') === '1';
-} catch {}
+let saved = tvSaved();
 let tvFromLaunchpad = null;
-export const tvOn = () => (tvParam === '1' ? true : tvParam === '0' ? false : tvFromLaunchpad ?? tvSaved);
+export const tvOn = () => tvParam() ?? tvFromLaunchpad ?? saved;
 const $tvLine = document.getElementById('tv-line');
 const $tvChat = document.getElementById('btn-tv-chat');
 
@@ -79,11 +76,9 @@ export function applyTv() {
   bridgeTv(on);
 }
 export function setTv(on) {
-  tvSaved = on;
+  saved = on;
   tvFromLaunchpad = null;
-  try {
-    localStorage.setItem('upa.tv', on ? '1' : '0');
-  } catch {}
+  saveTv(on);
   applyTv();
   toast(on ? 'TV layout on' : 'TV layout off', 1800);
 }

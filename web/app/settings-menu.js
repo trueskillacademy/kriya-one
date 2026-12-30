@@ -7,7 +7,8 @@ import { isDesk } from '/ui/desk.js';
 import { icon } from '/ui/icons.js';
 import { openSettings } from '/ui/settings.js';
 import { openShortcuts } from '/ui/shortcutsui.js';
-import { compressedMime, handsFree, OPUS_BPS, recalibrateHandsFree, setUploadFormat, uploadFormat } from '/ui/voice.js';
+import { CUES_TESTED, CUE_SWITCHES, formatChoices } from '/ui/voicechoices.js';
+import { handsFree, recalibrateHandsFree, setUploadFormat, uploadFormat } from '/ui/voice.js';
 import { failedCount, openFailedRecordings } from '/ui/voicefailed.js';
 import { api } from '/ui/app/api.js';
 import { setBeeps } from '/ui/app/cues.js';
@@ -36,17 +37,13 @@ function closeVoiceOpts() {
 }
 function openVoiceOpts() {
   closeVoiceOpts();
-  const mime = compressedMime();
-  const codec = !mime ? null : mime.includes('mp4') ? 'AAC' : 'Opus';
-  const replyOpus = !!new Audio().canPlayType('audio/webm; codecs="opus"');
   const opt = (f, label, sub) =>
     h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(uploadFormat() === f), class: 'vo-opt', onclick: () => (setUploadFormat(f), closeVoiceOpts(), toast(`Voice audio: ${label}`, 1800)) },
       icon('check', 'tick'), h('span', { class: 'lp-label' }, label, h('small', {}, sub)));
   const versionLine = h('small', { 'data-panel-version': '' }, 'loads the newest files');
   voMenu = h('div', { class: 'lp-menu vo-menu', role: 'menu', 'aria-label': 'Settings' },
     h('div', { class: 'lp-h' }, 'Voice audio'),
-    opt('compressed', `Compressed (${codec ?? 'Opus'} ~${OPUS_BPS / 1000} kbps)`, `${mime ? 'recordings ~10× smaller' : 'recording not supported here: WAV is sent'} · replies ${replyOpus ? 'as Opus, ~2× smaller' : 'as MP3'} · for slow connections`),
-    opt('wav', 'WAV (lossless)', 'recordings 16 kHz mono, ~32 KB a second · replies as MP3'),
+    ...formatChoices().map((c) => opt(...c)),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-failed', onclick: () => (closeVoiceOpts(), openFailedRecordings()) }, icon('mic-off'), h('span', { class: 'lp-label' }, `Failed recordings${failedCount() ? ` (${failedCount()})` : ''}…`, h('small', {}, 'voice messages not sent yet: resend or save them'))),
     h('hr'),
     h('div', { class: 'lp-h' }, 'Voice feedback'),
@@ -104,7 +101,7 @@ function cueOptions() {
   vol.oninput = () => (setCueSetting('volume', Number(vol.value) / 100), (volText.textContent = `Cue volume · ${vol.value}%`));
   vol.onchange = () => playCue('tick', { force: true });
   // Test cues: the line under it says what is playing (the menu stays open), then its own words again.
-  const TEST_SUB = 'thinking, two ticks, not landed';
+  const TEST_SUB = CUES_TESTED;
   const testSub = h('small', { role: 'status' }, TEST_SUB);
   let testT = 0;
   const testBtn = h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-test', onclick: () => {
@@ -114,10 +111,7 @@ function cueOptions() {
     testT = setTimeout(() => (testSub.textContent = TEST_SUB), 4000);
   } }, icon('play'), h('span', { class: 'lp-label' }, 'Test cues', testSub));
   return [
-    sw('on', 'Beeps', 'the bell in the bar: all of these on or off'),
-    sw('thinking', 'Thinking cue', 'a rising chime when the assistant starts on it'),
-    sw('ticks', 'Waiting ticks', 'a quiet tick every 5 s while it waits its turn'),
-    sw('typed', 'For typed messages too', 'else only for what you say'),
+    ...CUE_SWITCHES.map((c) => sw(...c)),
     h('label', { class: 'vo-vol' }, volText, vol),
     testBtn,
   ];

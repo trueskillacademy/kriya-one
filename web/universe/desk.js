@@ -1,16 +1,20 @@
 // The `desk` object: what the OS view's page (universe.js) hands to every part of it, Kriya's window, the panels and
 // Add New App. The parts know nothing else of the page.
 //   theme 'light'|'dark' · phone · room {left,right,bottom,over} px
-//   on(type, f) → unsubscribe; types: theme, phone, room, front, apps, state, kriya (her window's form or place)
+//   on(type, f) → unsubscribe; types: theme, phone, room, front, apps, state, kriya (her window's form or place),
+//     touched ('press' | 'focus': in an app's own frame, where this page hears nothing)
 //   apps() · openApp(id, {path?, tab?, last?: to what Kriya changed last in it}) · closeApp(id) · showDesktop(on?) · front()
 //   addIcon({id,name,icon,kind,building?}) · updateIcon(id, patch) · removeIcon(id)
 //   say(text) · toast(text, {action?: {label, run}}) · menu(x, y, items) · dialog(el, {title}) → close
-//   api(path, opts) JSON in and out, throws {error, code} · setKriya({form, width, rect}) (Kriya's window calls it)
+//   api(path, opts) JSON in and out, throws {error, code}, with this page's name (what it asked for is read aloud only here) · setKriya({form, width, rect}) (Kriya's window calls it)
 //   iconHtml(app id) · showTab('desktop'|'kriya') on a phone · osPrefs (prefs.js), put there by the page
+//   canvasItem(): the id of the item of Kriya's canvas that is on the screen, or null
+//   typing() · commenting(): somebody types, here or in an app; somebody comments on an app
 import { panelFetch } from '../panelauth.js';
+import { ORIGIN } from '../app/api.js';
 import { glyph } from './icons.js';
 
-const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state', 'kriya'];
+const TYPES = ['theme', 'phone', 'room', 'front', 'apps', 'state', 'kriya', 'touched'];
 export const PHONE = '(max-width: 760px), (max-width: 950px) and (max-height: 480px)';
 
 /** page: { apps(), open(id, o), close(id), desktop(on), front(), say(text), icon(id), tab(to), bottom } · host: where menus and notes go. */
@@ -143,7 +147,7 @@ export function makeDesk(page, host = document.body) {
   }
 
   async function api(path, { method, body, ...rest } = {}) {
-    const r = await panelFetch(path, { cache: 'no-store', ...rest, method: method ?? (body === undefined ? 'GET' : 'POST'), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+    const r = await panelFetch(path, { cache: 'no-store', ...rest, method: method ?? (body === undefined ? 'GET' : 'POST'), headers: { 'x-upa-origin': ORIGIN, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const error = j.error || `Kriya answered ${r.status}`;
@@ -213,6 +217,7 @@ export function makeDesk(page, host = document.body) {
   return {
     desk,
     setRoom,
+    touched: (how) => emit('touched', how),
     /** The page's news: Kriya's state, and the apps when something about them changed. */
     news(state) {
       const apps = desk.apps();

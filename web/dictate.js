@@ -14,7 +14,7 @@ import { handoffWaiting } from '/ui/browserhandoff.js';
 import { panelFetch } from '/ui/panelauth.js';
 import { encodeWav } from '/ui/voice.js';
 
-const S = { ctx: null, d: null, el: null, fab: null, rec: null, busy: false, status: null, session: 'main', poll: null, revealT: 0 };
+const S = { ctx: null, d: null, el: null, fab: null, rec: null, busy: false, status: null, session: 'main', opening: false, poll: null, revealT: 0 };
 
 function esc(t) {
   return String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -281,7 +281,7 @@ async function cancel() {
 
 function close(tell = true) {
   const d = S.d;
-  void stopRec(false);
+  void stopRec(false).then(() => S.ctx?.giveBack?.());
   revealEnd();
   S.d = null;
   S.busy = false;
@@ -292,20 +292,27 @@ function close(tell = true) {
 
 /** Open secure dictation for a browser session (the live view on screen, else main). */
 export async function openDictation(session = liveSession() || 'main') {
-  if (S.d) return;
+  if (S.d || S.opening) return;
+  S.opening = true;
   try {
+    await S.ctx?.lend?.();
     const status = await call(`/api/dictate/status?session=${encodeURIComponent(session)}`);
     const d = await call('/api/dictate/start', { session });
     S.d = { ...d, session, status, length: 0, message: '', save: false, phone: null };
     render();
     S.el.querySelector('[name=dx-speak]')?.focus();
   } catch (e) {
+    S.ctx?.giveBack?.();
     S.ctx?.toast?.(`Secure dictation: ${e.message}`);
+  } finally {
+    S.opening = false;
   }
 }
 
 /** Is the dialog open (the clicker's keys are then its own)? */
 export const dictating = () => !!S.d;
+/** Open, or about to be. */
+export const dictationHas = () => !!S.d || !!S.opening;
 
 /** A clicker action while it is open: talk speaks / stops, answer enters, prev says again, cancel cancels. */
 export function dictateAction(action) {
@@ -320,11 +327,30 @@ export function dictateAction(action) {
 /** Saying "secure dictation" (the chat's voice input, app.js). */
 export const isDictatePhrase = (text) => /^\s*secure\s+dictation[\s.!]*$/i.test(String(text ?? ''));
 
+/** Asks after the field in focus every few seconds; ctx.onlyLive (the OS view): only while a browser live view is on the screen. */
+export function watchLive() {
+  const on = !S.ctx.onlyLive || !!liveSession();
+  if (on === !!S.poll) return;
+  clearInterval(S.poll);
+  S.poll = on ? setInterval(() => void pollOnce(), 2500) : null;
+  void pollOnce();
+}
+
+/** Something else needs the microphone, or the page goes away: what is being said is thrown away; close: the dialog too. */
+export function stopDictating({ close: shut = false } = {}) {
+  if (!S.d) return;
+  if (shut) return close();
+  if (S.rec) void stopRec(false).then(() => say('Stopped: something else uses the microphone. Press Speak again after that.'));
+}
+
+/**
+ * ctx: { focusedItem(), toast(text), onlyLive?, lend?(): Promise, giveBack?(): who else listens in this page stops before the dialog
+ * opens, and goes on when it is closed }
+ */
 export function initDictate(ctx) {
   addEventListener('kriya:browser-handoff', () => renderFab());
   S.ctx = ctx;
-  clearInterval(S.poll);
-  S.poll = setInterval(() => void pollOnce(), 2500);
+  watchLive();
   document.addEventListener('visibilitychange', () => !document.hidden && void pollOnce());
   addEventListener('keydown', (e) => {
     if (!S.d) return;

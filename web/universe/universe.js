@@ -261,7 +261,7 @@ async function panel(w) {
   const { mount } = await import(`./panels/${w.app.panel ?? w.app.id}.js`);
   const p = await mount(w.body, desk, { path: w.first?.path, tab: w.first?.tab ?? w.app.tab });
   const some = () => (w.body.querySelector('[autofocus], button, input, a[href], [tabindex="0"]') ?? dockBtn(w.app.id))?.focus();
-  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), hold: (on) => p.hold?.(on), tap: () => p.tap?.(), close: () => p.close() };
+  w.panel = { shown: (on) => p.shown(on), go: (to) => p.go(to), focus: () => (p.focus ? (p.focus(), w.body.contains(document.activeElement) || some()) : some()), changed: (m) => p.changed?.(m), point: () => p.point?.(), item: () => p.item?.() ?? null, hold: (on) => p.hold?.(on), tap: () => p.tap?.(), close: () => p.close() };
   w.file ||= p.title?.() ?? '';
   w.panel.shown(visible(w.app.id));
 }
@@ -310,9 +310,11 @@ async function frame(w) {
       if (m.t === 'pointed') return pointed.get(m.id)?.(m.result), void pointed.delete(m.id);
       if (m.t === 'event') return appEvent(w, m.type, m.data);
       if (m.t === 'typing') return hands.typed(el);
+      if (m.t === 'focused') return D.touched('focus');
       if (m.t === 'files') return void appFiles(w, port, m);
       if (m.t === 'pressed') {
         wake.poke(); // a swipe too, which is no press for the browser
+        D.touched('press');
         raise(w.app.id);
         // Where the app keeps the press to itself (its toolbar), its page would not get the keyboard.
         setTimeout(() => front === w.app.id && document.activeElement !== el && !w.el.inert && el.focus());
@@ -768,6 +770,10 @@ const recording = () => {
   const L = kWin && !leaving ? talkFor(desk).L : null;
   return !!L && !!(L.take || L.gotIt || (L.way === 'hands' && (L.rec || L.live)));
 };
+/** The canvas item the person sees now (a page on the Whiteboard, a tool's app), or null: her window is not over it, no phone tab before it. */
+desk.canvasItem = () => (front && visible(front) && phone.onDesk && !document.getElementById('area')?.inert ? wins.get(front)?.panel?.item?.() ?? null : null);
+desk.typing = () => hands.on();
+desk.commenting = () => notes.any();
 desk.occupied = () => recording() || hands.on() || !!pulling || notes.any();
 /** Comments on what an app shows (pointnotes.js). What would change it meanwhile waits. */
 const after = new Map(); // app → what to do then
@@ -777,6 +783,7 @@ const notes = makePointNotes(desk, {
     const list = after.get(id) ?? [];
     after.delete(id);
     list.forEach((f) => f());
+    if (kWin && !leaving) setTimeout(() => talkFor(desk).paint()); // what waited to be read goes on
   },
 });
 function held(id, f) {

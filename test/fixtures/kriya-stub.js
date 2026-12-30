@@ -1,5 +1,6 @@
 // The stand-in desk of fixtures/kriya-stub.html: the `desk` object of the contract and two small apps that keep lines.
 import { panelFetch, panelQuery } from '/ui/panelauth.js';
+import { ORIGIN } from '/ui/app/api.js';
 import { mountConversation, mountKriya, mountTalk } from '/ui/universe/kriya/window.js';
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
@@ -22,7 +23,7 @@ const desk = window.desk = {
   front: () => (front ? { id: front, name: NAMES[front], title: front === 'test' ? 'Budget.xlsx' : '', selection: sel } : null),
   point(s) { sel = s; draw(); sock.send(JSON.stringify({ type: 'event', app: front, event: 'selection', data: { label: s?.label ?? '' } })); fire('front'); },
   toast: (t) => desk.toasts.push(t), setKriya: (k) => (desk.kriya = k),
-  async api(path, o = {}) { const r = await panelFetch(path, { method: o.method ?? 'GET', headers: { 'content-type': 'application/json' }, body: o.body === undefined ? undefined : JSON.stringify(o.body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw { error: j.error ?? `Kriya answered ${r.status}`, code: j.code ?? String(r.status) }; return j; },
+  async api(path, o = {}) { const r = await panelFetch(path, { method: o.method ?? 'GET', headers: { 'content-type': 'application/json', 'x-upa-origin': ORIGIN }, body: o.body === undefined ? undefined : JSON.stringify(o.body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw { error: j.error ?? `Kriya answered ${r.status}`, code: j.code ?? String(r.status) }; return j; },
 };
 const M = {
   open: (a) => ({ rev: app(a).rev, summary: `${data[a].items.length} lines`, guide: 'add: text' }), look: (a) => ({ rev: data[a].rev, text: data[a].items.map((x) => x.t).join('\n') }),

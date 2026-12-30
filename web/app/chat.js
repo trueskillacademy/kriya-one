@@ -3,8 +3,8 @@
 import { capChat } from '/ui/chatcap.js';
 import { icon } from '/ui/icons.js';
 import { followScroll, keyed } from '/ui/kit/live.js';
-import { speak, stopLine } from '/ui/voice.js';
 import { failedNodes } from '/ui/voicefailed.js';
+import { replayButton, spokenPart } from '/ui/voicereplay.js';
 import { api } from '/ui/app/api.js';
 import { patchActivity } from '/ui/app/steps.js';
 import { decidedView } from '/ui/pendingapprovals.js';
@@ -194,41 +194,6 @@ function audioCard(m, a) {
   );
 }
 const fmtSecs = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
-
-// Play again: a message with a spoken part (its SAY line, or a progress note, which is read as its gist) has a
-// speaker button that says it again in the same voice. It goes through the speech queue like any line (after the one
-// playing, never over it; after a take); while it waits or plays the button is pressed and a second press takes back
-// just that line (stopLine), not what is queued behind it.
-const spokenPart = (m) => (m.role !== 'assistant' ? '' : (m.meta?.say ?? (m.meta?.progress ? gist(m.text) : '')).trim());
-let replaying = null; // the message id whose spoken part is queued or playing
-const replayTag = (id) => `replay:${id}`;
-
-function replayButton(m) {
-  const b = h('button', { type: 'button', class: 'replay', 'data-for': m.id, 'aria-label': 'Play again', onclick: (e) => (e.stopPropagation(), void toggleReplay(m)) });
-  paintReplayButton(b);
-  return b;
-}
-function paintReplayButton(b) {
-  const on = b.dataset.for === replaying;
-  if (b.getAttribute('aria-pressed') === String(on)) return;
-  b.setAttribute('aria-pressed', String(on));
-  b.title = on ? 'Stop' : 'Play again';
-  b.replaceChildren(icon(on ? 'circle-stop' : 'volume-2'));
-}
-const paintReplay = () => $messages.querySelectorAll('button.replay').forEach(paintReplayButton);
-
-async function toggleReplay(m) {
-  if (replaying === m.id) return void stopLine(replayTag(m.id)); // the line's promise resets the button
-  if (replaying) stopLine(replayTag(replaying));
-  const id = (replaying = m.id);
-  paintReplay();
-  try {
-    await speak(spokenPart(m), undefined, replayTag(id));
-  } finally {
-    if (replaying === id) replaying = null;
-    paintReplay();
-  }
-}
 
 // The chat is patched, not rebuilt: each message keeps its node until it changes (keyed by id and content), so a
 // refetch of the whole state (a reconnect) leaves what is already shown alone. Only messages that arrive while the

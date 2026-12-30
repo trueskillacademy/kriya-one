@@ -74,7 +74,7 @@ const list = (as) => (as.length === 2 ? `${as[0].title}, and ${as[1].title}` : a
 // ---- in the panel ----
 
 const CONFIRM_MS = 10_000;
-let deps = null; // app.js: { api, sent, pending, focusedItemId, speak, speakOn, toast, startListening, voiceTurn }
+let deps = null; // web/app/controls.js, web/universe/kriya/talk.js: { api, sent, pending, focusedItemId, speak, speakOn, toast, startListening, voiceTurn }
 const deciding = new Set(); // approval ids with a decision on its way or made from here
 let armed = null; // { id, kind, until }: the clicker said this title back; the same press again confirms
 
@@ -100,16 +100,23 @@ async function decide(a, decision, comment, extra = {}) {
   }
 }
 
+/** Does this line decide one of these, or could it mean one? (the OS view: one that came after it was begun) */
+export const couldMean = (text, pending) => {
+  const r = resolveApproval(parseSpoken(text), pending, null);
+  return !!(r?.approval || r?.ask);
+};
+
 const open = () => deps.pending().filter((a) => !deciding.has(a.id));
 
 /**
  * A spoken message to the assistant: if it decides an approval, do that and return what to show; null to send it
- * as a message as usual.
+ * as a message as usual. only(approval): the ones that can be meant (the OS view: those that were there when the person
+ * began to speak, or pressed to answer).
  */
-export async function approvalFromChat(text) {
+export async function approvalFromChat(text, { only = () => true } = {}) {
   if (!deps) return null;
   const parsed = parseSpoken(text);
-  const r = resolveApproval(parsed, open(), deps.focusedItemId());
+  const r = resolveApproval(parsed, open().filter(only), deps.focusedItemId());
   if (!r || r.none) return null;
   if (r.ask) {
     tell(`${r.ask.length} approvals are waiting: ${list(r.ask)}. Which one? Say approve and its name.`, 6000);

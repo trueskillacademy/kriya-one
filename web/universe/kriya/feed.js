@@ -1,7 +1,8 @@
 // The one conversation with Kriya, as the server has it: the same messages Classic shows, live. Also who is working and the
 // questions that wait. Read only here; what the person says goes through talk.js.
 import { ORIGIN } from '/ui/app/api.js';
-import { applyApproval } from '/ui/pendingapprovals.js';
+import { isDesk } from '/ui/desk.js';
+import { applyApproval, collectPending } from '/ui/pendingapprovals.js';
 
 const KEEP = 120; // messages held here; Classic has them all
 
@@ -9,9 +10,10 @@ export function createFeed(desk) {
   const listeners = new Set();
   const tell = (what, x) => listeners.forEach((f) => f(what, x));
   const feed = {
-    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, busy: false, lost: false, loaded: false,
+    chat: [], workers: [], hostWorkers: { workers: [], approvals: [] }, approvals: new Map(), master: null, config: null, updates: [], canvas: { items: [], focus: null }, busy: false, lost: false, loaded: false,
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
-    pending: () => [...feed.approvals.values()].filter((a) => a.status === 'pending' && !a.universe && !a.companion),
+    /** The approvals that wait, newest first, as Classic lists them; not a question of an app (the window shows that) or Companion's. */
+    pending: () => collectPending({ items: feed.canvas.items, chat: feed.chat, host: feed.hostWorkers.approvals ?? [], server: feed.approvals }).filter((a) => !a.universe && !a.companion),
     close() {
       closed = true;
       es?.close();
@@ -37,6 +39,8 @@ export function createFeed(desk) {
       feed.busy = s.master?.status === 'working';
       feed.loaded = true;
       feed.config = s.config;
+      feed.updates = s.updates ?? [];
+      feed.canvas = s.canvas ?? feed.canvas;
       tell('all');
     } catch {
       if (!closed) setTimeout(load, 3000);
@@ -50,22 +54,29 @@ export function createFeed(desk) {
       tell(i < 0 && e.type === 'chat' ? 'new' : 'chat', e.message);
     } else if (e.type === 'chat.reset') (feed.chat = e.messages.slice(-KEEP)), tell('all');
     else if (e.type === 'say.early') tell('early', e);
-    else if (e.type === 'master') (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
-    else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
+    else if (e.type === 'master') {
+      if (e.status?.status === 'working' && !feed.busy && !e.first) tell('turn');
+      (feed.master = e.status ?? null), (feed.busy = e.status?.status === 'working'), tell('busy');
+    } else if (e.type === 'workers') (feed.workers = alive(e.workers)), tell('workers');
     else if (e.type === 'host-workers') (feed.hostWorkers = { workers: e.workers ?? [], approvals: e.approvals ?? [] }), tell('workers');
     else if (e.type === 'approval') applyApproval(feed.approvals, e.approval), tell('chat');
+    else if (e.type === 'updates') tell('updates', e);
     else if (e.type === 'clicker') tell('clicker', e);
+    else if (e.type === 'desk-action') tell('desk', e);
     else if (e.type === 'newapp' || e.type === 'publish') desk.newAppNews?.();
     else if (e.type === 'canvas') {
+      feed.canvas = { ...feed.canvas, items: e.items, focus: e.focus };
       if (e.opened) desk.putInFront?.(e.items.find((i) => i.id === e.opened));
       desk.canvasNews?.(e);
     }
   }
   // The same stream and the same name for this tab as Classic's panel: a clicker's presses find the page in front.
-  es = new EventSource(`/api/events?tab=${ORIGIN}`);
+  // In the desktop app of the UPA Desk it takes that desk's actions, as Classic does (web/desk.js).
+  es = new EventSource(`/api/events?tab=${ORIGIN}${isDesk() ? '&desk=1' : ''}`);
   es.onmessage = (e) => take(JSON.parse(e.data));
   es.onopen = () => {
     feed.lost = false;
+    tell('open');
     void load();
   };
   es.onerror = () => {

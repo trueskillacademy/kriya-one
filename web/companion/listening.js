@@ -170,7 +170,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
   // ---- hold to talk, and press to start and to end
   let way = 'hands';
   /** Why it may not listen now, apart from the way: null, or the reason (createEar). */
-  const shut = () => ['start', 'muted', 'away', 'hold', 'app', 'other', 'closing'].find((w) => ear.has(w)) ?? null;
+  const shut = () => ['start', 'muted', 'away', 'hold', 'app', 'other', 'closing', 'paused'].find((w) => ear.has(w)) ?? null;
   const recording = () => voice.state === 'rec' && voice.target?.kind === kind;
   /** The take ended, however: the microphone goes off at its source, once nothing of the sentence is recorded any more. */
   function letGo() {
@@ -211,7 +211,7 @@ export function wireListening(L, { paint, note, sentence, label, kind, meter, ke
       L.take = true;
       L.mic = 'opening'; // it can take a second: what is said before it listens is not heard, so it says so
       L.note = '';
-      void startListening({ label, kind, deliver: sentence, nothing, untilEnd: true }).then(async () => {
+      void startListening({ label, kind, deliver: sentence, nothing, untilEnd: true, atOnce: asClassic }).then(async () => {
         if (voice.state !== 'rec') {
           // Let go while the microphone was still opening: it opened after that, for nobody. It goes off now.
           if (!L.take && way !== 'hands') letMicGo();

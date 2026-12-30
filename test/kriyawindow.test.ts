@@ -71,6 +71,27 @@ test('read aloud: only the answer to something said here; never room talk or a C
   assert.equal(R.readsAloud({ ...m, meta: { progress: true } }, S()), false);
 });
 
+test('said here: what the server sends to this window, a result that was waited for, questions and errors; never twice', () => {
+  const c = { me: 'me', spoken: false, mine: false, focused: false, lastSent: 0, now: 1e6, windowMs: 60_000 };
+  const m = (meta: object, o = {}) => ({ role: 'assistant', text: 'Done.', meta, ...o });
+  const other = S({ job: { ...S().job, here: false } });
+  const reads = (x: object, o: object = {}, s: object = S()) => R.readsHere(x, s, { ...c, ...o });
+  assert.equal(reads(m({ origin: ['panel:me'] })), true);
+  assert.equal(reads(m({ origin: ['panel:another'] }), { mine: true, focused: true, spoken: true }), false, 'another window says it');
+  assert.equal(reads(m({ origin: ['panel:me'], awaited: 'spoken' }), {}, other), true, 'it was asked for by voice, in a window that is gone');
+  assert.equal(reads(m({ origin: ['panel:me'] }), {}, other), false, 'typed');
+  assert.equal(reads(m({ origin: ['panel:me'] }), { spoken: true }, other), true, 'later, in the same conversation');
+  for (const meta of [{ background: true }, { held: 'h1' }, { progress: true }, { notRequest: true }]) assert.equal(reads(m({ origin: ['panel:me'], ...meta }), { spoken: true }), false, JSON.stringify(meta));
+  assert.deepEqual([reads(m({})), reads(m({}), { mine: true }), reads(m({}), { focused: true })], [false, true, true], 'for nobody in particular: where it was asked, or where the person is');
+  const ask = (a: object = {}, meta: object = { origin: ['panel:me'] }) => ({ role: 'event', text: 'Publish the post', meta: { kind: 'approval', approval: { id: 'a', title: 'Publish the post', status: 'pending', ...a }, ...meta } });
+  assert.deepEqual([reads(ask(), { spoken: true }), reads(ask()), reads(ask({ status: 'approved' }), { spoken: true }), reads(ask({ companion: true }), { spoken: true })], [true, false, false, false]);
+  assert.deepEqual([reads(ask({}, {}), { spoken: true, lastSent: 1e6 - 5000 }), reads(ask({}, {}), { spoken: true, lastSent: 1e6 - 90_000 })], [true, false]);
+  assert.equal(reads({ role: 'event', text: 'The turn ended early.', meta: { error: true, origin: ['panel:me'] } }, { spoken: true }), true);
+  assert.equal(reads({ role: 'event', text: 'A worker started.', meta: { origin: ['panel:me'] } }, { spoken: true }), false);
+  const words = (x: object) => R.spokenWords(x, (t: string) => `short: ${t}`);
+  assert.deepEqual([words(ask()), words(ask({ title: 'Send this table?', universe: true })), words(m({ say: 'All done.' })), words(m({}))], ['Approval needed: Publish the post. Double-press to answer.', 'Approval needed: Send this table?', 'All done.', 'short: Done.']);
+});
+
 test('the conversation: both sides, questions of others with their buttons, the steps; the small window has the last words', () => {
   const chat = [
     { id: '1', role: 'user', text: 'Hi' }, { id: '2', role: 'assistant', text: 'Hello.' }, { id: '3', role: 'activity', text: '', meta: { steps: [] } }, { id: '3b', role: 'activity', text: '', meta: { steps: [{ tool: 'Bash', text: '$ ls' }] } },

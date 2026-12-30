@@ -303,6 +303,12 @@ still reads A). In the panel itself spoken lines never overlap: a line that come
 tab speaks and lapsing 15 s after, so a crashed tab doesn't keep the others quiet), and auto-play's chime waits for the
 line before it.
 
+**In the OS view.** Kriya's window has the same pill, Play again on messages, and the same two settings (same `localStorage`
+keys). The list, the claims and the reading are one module for both views (`web/voiceupdates.js`; the pill:
+`web/voiceupdatespill.js`; Play again: `web/voicereplay.js`); `web/universe/kriya/updates.js` says when it may speak there. Its
+Play claims too and reads one after the other, so Stop leaves the rest pending. While something keeps it waiting no timer runs
+(`events: true`): the talking, the message box, and apps' frames (`desk.on('touched')`, `desk.typing()`) tell when it is over.
+
 **Who plays an update.** Exactly one device. Panels and voice sessions share one claim per update on the server
 (`server/updates.ts`). A panel claims before it auto-plays, as above. A session's `play_update` (the user's Play, or the
 app's foreground auto-play) claims for its own client (`voice:<session>`). It plays only the ids it got (`playing.ids`)

@@ -146,6 +146,7 @@ export function mount(el, desk, opts = {}) {
     },
     title: () => title,
     point: () => frame && { el: frame, item: itemId },
+    item: () => itemId,
     hold(on) {
       still = on;
       if (!on) later.splice(0).forEach((f) => f());
