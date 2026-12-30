@@ -161,6 +161,81 @@ describe('Add New App in Swift: the server', () => {
     assert.equal((await f.call('remove', { id })).status, 200);
     assert.ok(fs.existsSync(app), 'the icon goes, the program stays');
   });
+  test('another worker is done while the program is being made: its change is not lost, and it ends', async () => {
+    const id = await add({ name: 'Two hands' });
+    assert.equal((await done(id)).state, 'ready');
+    const { folder } = f.job.last().a;
+    const app = async (n: number) => {
+      for (let t = 0; f.compiler.asked < n && t < 200; t++) await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 250)); // and not one more
+      assert.equal(f.compiler.asked, n);
+    };
+    const finish = (text?: string) => {
+      if (text) put(folder, { 'Sources/App.swift': text });
+      for (const h of f.workers.workerHooks.end) h({ id: 'wother', folder, result: { status: 'done' } } as any, 'finished', '');
+    };
+    const hold = () => {
+      let go = () => {};
+      f.compiler.gate = new Promise<void>((r) => (go = () => ((f.compiler.gate = null), r())));
+      return go;
+    };
+    const news = () => (f.store as any).chat.filter((c: any) => c.text.startsWith('Two hands ')).slice(1).map((c: any) => c.text.replace(/^Two hands /, '').slice(0, 24));
+
+    let n = f.compiler.asked;
+    let go = hold();
+    finish('@main struct One {}');
+    await app(n + 1);
+    finish('@main struct Two {}');
+    finish('@main struct Three {}');
+    go();
+    await app(n + 2);
+    assert.match(f.compiler.got, /Three/);
+
+    // Done meanwhile, but nothing is new: once is enough. The same for one that is still at work: its end says so.
+    n = f.compiler.asked;
+    go = hold();
+    finish('@main struct Four {}');
+    await app(n + 1);
+    finish();
+    go();
+    await app(n + 1);
+    go = hold();
+    finish('@main struct Five {}');
+    await app(n + 2);
+    put(folder, { 'Sources/App.swift': '@main struct Half {' });
+    go();
+    await app(n + 2);
+
+    // The first can't be made, the second repairs it.
+    n = f.compiler.asked;
+    go = hold();
+    f.compiler.errors.push('App.swift:1:1: no');
+    finish('@main struct Six {');
+    await app(n + 1);
+    finish('@main struct Seven {}');
+    go();
+    await app(n + 2);
+    assert.match(f.compiler.got, /Seven/);
+    assert.match(news().at(-1), /is made again/);
+
+    // While another icon is put in, too.
+    n = f.compiler.asked;
+    go = hold();
+    const pick = f.call('icon/pick', { id, icon: TTT.icon });
+    await app(n + 1);
+    finish('@main struct Eight {}');
+    go();
+    assert.equal((await pick).status, 200);
+    await app(n + 2);
+    assert.match(f.compiler.got, /Eight/);
+
+    // Code and a drawing that can't be used, at once: the code still counts.
+    n = f.compiler.asked;
+    put(folder, { 'icon.svg': '<svg>no</svg>' });
+    finish('@main struct Nine {}');
+    await app(n + 1);
+    assert.match(f.compiler.got, /Nine/);
+  });
   test('a mistake goes back to a worker with the compiler’s words, twice at most; then it is said calmly; tried again it is Swift again', async () => {
     const id = await add({ name: 'Mistakes' });
     const n = f.jobs.length;

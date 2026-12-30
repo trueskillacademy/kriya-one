@@ -290,8 +290,23 @@ const newDrawing = (r: Rec) => {
   }
 };
 
-/** Another picture for a finished app, everywhere it is shown. A native app is put together again from what is there. */
+/** Apps whose program or icon is being made anew. */
 const changing = new Set<string>();
+/** Apps in Swift whose folder a worker was done with while `changing` had them: looked at again when that is over. */
+const late = new Set<string>();
+/** Each time takes one worker's end to come about, so this ends. */
+function changeOver(r: Rec) {
+  changing.delete(r.id);
+  if (late.delete(r.id) && all().includes(r) && r.state === 'ready') folderDone(r);
+}
+/** Someone else's worker is done with the folder of a finished app. If it drew an icon, that was asked for. */
+function folderDone(r: Rec) {
+  const swift = r.lang === 'swift';
+  if (swift && changing.has(r.id)) late.add(r.id);
+  else if (!r.drawing && newDrawing(r)) void nextIcon(r).then(() => swift && changed(r)); // also if the drawing can't be used
+  else if (swift) void changed(r);
+}
+/** Another picture for a finished app, everywhere it is shown. A native app is put together again from what is there. */
 async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
   if (changing.has(r.id)) throw new NewAppError(409, 'busy', 'Its icon is being changed already.');
   changing.add(r.id);
@@ -303,7 +318,7 @@ async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
     set(r, { iconNote: null, ...p });
     bus.publish({ type: 'newapp' });
   } finally {
-    changing.delete(r.id);
+    changeOver(r);
   }
 }
 /** The picture beside a web app's page. */
@@ -510,10 +525,8 @@ workerHooks.end.push((w, how, detail) => {
   }
   const r = all().find((x) => x.workerId === w.id && x.state === 'building');
   if (!r) {
-    // Someone else's worker changed a finished app. If it drew an icon, that was asked for.
     const app = all().find((x) => x.state === 'ready' && !x.drawing && w.folder === folderOf(x));
-    if (app && how === 'finished' && w.result?.status === 'done' && newDrawing(app)) void nextIcon(app);
-    else if (app?.lang === 'swift' && how === 'finished' && w.result?.status === 'done') void changed(app);
+    if (app && how === 'finished' && w.result?.status === 'done') folderDone(app);
     return false;
   }
   if (how === 'stalled') fail(r, `The worker stopped: ${detail}`);
@@ -588,7 +601,7 @@ async function packSwift(r: Rec, icon: Picture, app: ReturnType<typeof readAppFi
 }
 /** A worker changed a finished app in Swift: the program is made again. If that fails, the one that is there stays. */
 async function changed(r: Rec) {
-  if (changing.has(r.id)) return;
+  if (changing.has(r.id)) return void late.add(r.id);
   changing.add(r.id);
   try {
     if (hashOf(readSources(folderOf(r)), listOf(r)) === r.src) return;
@@ -598,7 +611,7 @@ async function changed(r: Rec) {
   } catch (e) {
     store.postChat('event', `${r.name} was changed, but the program stays as it was: ${plainError(e, 'it could not be made again.').slice(0, 400)}`, { kind: 'newapp', app: r.id, error: true });
   } finally {
-    changing.delete(r.id);
+    changeOver(r);
   }
 }
 

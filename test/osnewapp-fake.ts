@@ -71,13 +71,15 @@ export async function fakeNewApp(o: { port?: number; system?: 'darwin' | 'win32'
       else write(folder, { 'index.html': '<!doctype html><h1>Workshop sign-up</h1>' });
     },
   };
-  const compiler = { errors: [] as string[], asked: 0 };
+  const compiler = { errors: [] as string[], asked: 0, /** The build waits for this one. */ gate: null as Promise<void> | null, /** What the last one was given. */ got: '' };
   const apple = o.swift ?? 'missing';
   newapp._setDeps({
     swift: () => (system !== 'darwin' ? null : apple === 'real' ? swift.findSwift() : swift.findSwift({ platform: 'darwin', arch: 'arm64', release: '24.6.0', chosen: () => null, exists: (f) => apple === 'played' && f.startsWith('/Library/Developer/CommandLineTools/') })),
     ...(apple === 'real' ? {} : {
       compile: async (a: any) => {
         compiler.asked++;
+        compiler.got = a.files.map((f: any) => f.data.toString()).join('\n');
+        await compiler.gate;
         const e = compiler.errors.shift();
         if (e) throw new (await import('../server/osnewapprules.ts')).NewAppError(422, 'compile', e);
         fs.writeFileSync(path.join(a.dir, 'p'), shell);
