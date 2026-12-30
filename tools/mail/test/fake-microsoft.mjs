@@ -23,7 +23,7 @@ export async function startFakeMicrosoft({ address = 'owner@outlook.example.test
   const s = {
     url: '', clientId: CLIENT_ID, address, userId, tenant, calls: [], sent: [], deleted: [], messages: [], folders: [], secrets: [],
     /** What the sign-in answers next: null = fine; else {error, error_description}. */
-    deny: null, refreshError: null, down: false, scopes: 'User.Read Mail.ReadWrite Mail.Send', expiresIn: 3600, throttle: 0, devicePolls: 0, dropBcc: false,
+    deny: null, refreshError: null, down: false, scopes: 'User.Read Mail.ReadWrite Mail.Send', expiresIn: 3600, throttle: 0, /** How a sendMail ends: () => ({status} refused with it, {cut: true} taken and no answer, {take: true, status} both). */ onSend: null, devicePolls: 0, dropBcc: false,
     codes: new Map(), devices: new Map(), access: new Map(), refresh: new Set(),
   };
   for (const [w, name] of Object.entries(WELL)) s.folders.push({ id: `F-${w}`, displayName: name, well: w, parent: null });
@@ -137,9 +137,12 @@ export async function startFakeMicrosoft({ address = 'owner@outlook.example.test
     if (p === '/me') return json(200, { id: s.userId, mail: s.address, userPrincipalName: s.address, displayName: 'Owner' });
     if (p === '/me/sendMail') {
       const text = Buffer.from(body, 'base64').toString('utf8');
+      const end = s.onSend?.() ?? {};
+      if (end.status && !end.take) return json(end.status, { error: { code: 'FakeRefusal' } }, { 'retry-after': '0' });
       s.sent.push({ raw: text, ...parse(text) });
       s.add({ folder: 'sentitems', read: true, ...parse(text) });
-      return json(202);
+      if (end.cut) return req.socket.destroy();
+      return json(end.status ?? 202, undefined, { 'retry-after': '0' });
     }
     const fo = (f) => ({ id: f.id, displayName: f.displayName, parentFolderId: f.parent, ...(s.folders.some((c) => c.parent === f.id) ? { childFolders: s.folders.filter((c) => c.parent === f.id).map((c) => ({ id: c.id, displayName: c.displayName })) } : { childFolders: [] }) });
     if (p === '/me/mailFolders') return json(200, { value: s.folders.filter((f) => !f.parent).map(fo) });

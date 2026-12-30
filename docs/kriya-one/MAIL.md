@@ -45,6 +45,10 @@ Gmail gives a draft a new id with every save, so its id stands for its content. 
 ends in a fingerprint of the sender, recipients, reply address, subject, body and attachments (name, size, type). A draft
 changed after the approval is refused. The message that was checked is what is sent, not "that draft".
 
+An approval sends once. `state/mail-sent.json` says `sending` before the message is handed over and `sent` after it. Only a
+clear refusal (an SMTP error code, a 4xx from Graph) frees the approval again. After a lost connection, a 5xx from Graph or a
+stop of the server the mail may have been sent: the answer says so, and another try needs a new approval.
+
 ## In the code
 
 `server/mailaccounts.ts` accounts and sign-in · `server/msgraph.ts` Graph · `server/mailbox.ts` choosing the account, Gmail,

@@ -29,10 +29,13 @@ export type Folder = { id: string; path: string; name: string; role: string | nu
 
 // ---------------------------------------------------------------- one request
 
-type Req = { method?: string; body?: string; type?: string; raw?: boolean };
+// `once` (sendMail): never repeated unless Microsoft said it took nothing (429, 401). An error with `refused` says that too;
+// any other may have been sent.
+type Req = { method?: string; body?: string; type?: string; raw?: boolean; once?: boolean };
+const refused = <E>(e: E) => Object.assign(e as object, { refused: true }) as E;
 async function graph(a: Account, p: string, o: Req = {}): Promise<any> {
   for (let attempt = 0, fresh = false; ; attempt++) {
-    const token = await accessToken(a.id, fresh);
+    const token = await accessToken(a.id, fresh).catch((e) => Promise.reject(refused(e)));
     let r: Response;
     try {
       r = await fetch(GRAPH() + p, {
@@ -50,18 +53,19 @@ async function graph(a: Account, p: string, o: Req = {}): Promise<any> {
       fresh = true;
       continue;
     }
-    // Busy: once more after the pause it asks for. (It took nothing: a 429 or 503 is not a send.)
+    // Busy: once more after the pause it asks for. (A 429 took nothing; a 503 doesn't say.)
     const pause = Number(r.headers.get('retry-after') ?? 2);
-    if ((r.status === 429 || r.status === 503) && attempt < 2 && pause <= 10) {
+    if ((r.status === 429 || (r.status === 503 && !o.once)) && attempt < 2 && pause <= 10) {
       await new Promise((d) => setTimeout(d, pause * 1000));
       fresh = false;
       continue;
     }
     const code = String(((await r.json().catch(() => null)) as any)?.error?.code ?? r.status).replace(/[^\w.-]/g, '').slice(0, 60);
-    if (r.status === 404) throw new MailError('not found in Outlook (moved or deleted?)', 404);
-    if (r.status === 429 || r.status === 503) throw new MailError('Outlook is busy: try again in a minute', 503);
-    if (r.status === 401 || r.status === 403) throw new MailError(`Microsoft doesn’t allow this for ${a.address} (${code})`, 403);
-    throw new MailError(`Outlook refused the request (${code})`, 502);
+    const no = (text: string, status: number) => (r.status < 500 ? refused(new MailError(text, status)) : new MailError(text, status));
+    if (r.status === 404) throw no('not found in Outlook (moved or deleted?)', 404);
+    if (r.status === 429 || r.status === 503) throw no('Outlook is busy: try again in a minute', 503);
+    if (r.status === 401 || r.status === 403) throw no(`Microsoft doesn’t allow this for ${a.address} (${code})`, 403);
+    throw no(`Outlook refused the request (${code})`, 502);
   }
 }
 const qs = (q: Record<string, string | number | undefined>) => Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
@@ -352,8 +356,9 @@ export async function draftToSend(a: Account, id: string) {
     to,
     bcc,
     subject: String(now.m.subject ?? ''),
-    send: async (bytes: Buffer) => {
-      await graph(a, '/me/sendMail', { method: 'POST', type: 'text/plain', body: bytes.toString('base64') });
+    send: (bytes: Buffer) => graph(a, '/me/sendMail', { method: 'POST', type: 'text/plain', body: bytes.toString('base64'), once: true }),
+    /** After it: the draft to Deleted Items, if that works. */
+    after: async () => {
       await graph(a, `${at(l.id)}/move`, { method: 'POST', body: JSON.stringify({ destinationId: 'deleteditems' }) }).catch(() => {});
     },
   };

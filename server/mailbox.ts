@@ -12,6 +12,7 @@ import * as guard from './guard.ts';
 import * as accs from './mailaccounts.ts';
 import { type Account, FIRST, isMs, MailError } from './mailaccounts.ts';
 import * as graph from './msgraph.ts';
+import { atomicWrite } from './store.ts';
 import { waitApproval } from './vault.ts';
 import { canonicalSlug } from './tools.ts';
 import type { Caller } from './verbs.ts';
@@ -30,7 +31,7 @@ import type { Caller } from './verbs.ts';
 //   - with several accounts, a draft and a send say which one;
 //   - sending needs an APPROVED approval whose title/details name the draft id, every recipient and the subject, and the
 //     sending account (its "From:" line; not needed for the Gmail that was the only account when it was asked), and each
-//     approval sends once (state/mail-sent.json); the app cannot send at all;
+//     approval sends once (state/mail-sent.json, written before the message is handed over: handOver); the app cannot send at all;
 //   - a draft's id stands for its content: Gmail gives a new one with every save, Outlook's get a fingerprint (msgraph.ts);
 //   - "trash" moves to the Bin (Deleted Items); nothing is ever expunged or deleted;
 //   - a draft is From the account itself.
@@ -573,12 +574,49 @@ export async function mailAppendDraft(a: { raw: string; replace_id?: string } & 
 // ---------------------------------------------------------------- sending (approval enforced here)
 
 const ledgerFile = () => path.join(paths.state, 'mail-sent.json');
-function ledger(): Record<string, { draft_id: string; account?: string; to: string[]; subject: string; at: string }> {
+/** One per approval: "sending" from before the message is handed over, "sent" after it (an older entry has no state: sent). */
+type Entry = { state?: 'sending' | 'sent'; draft_id: string; account?: string; to: string[]; subject: string; at: string };
+function ledger(): Record<string, Entry> {
   try {
     return JSON.parse(fs.readFileSync(ledgerFile(), 'utf8'));
-  } catch {
-    return {};
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw new MailError(`the list of sent mails (${ledgerFile()}) can’t be read: ${(e as Error).message}. Nothing was sent`, 500);
   }
+}
+function note(approvalId: string, e: Entry | null) {
+  const all = ledger();
+  if (e) all[approvalId] = e;
+  else delete all[approvalId];
+  atomicWrite(ledgerFile(), JSON.stringify(all, null, 2), 0o600);
+}
+const maybeSent = (approvalId: string, e: Pick<Entry, 'draft_id' | 'to'>) => `draft ${e.draft_id} to ${e.to.join(', ')} may have been sent: the connection or Kriya stopped before the answer came. Look in Sent first; if it is not there, ask for a new approval (${approvalId} is used up)`;
+
+/**
+ * Hand a message over, once: the ledger has it before, and nothing here repeats it. Only an error that says nothing was
+ * accepted (`refused`: smtp.ts, msgraph.ts) frees the approval again; after any other it may have been sent.
+ */
+async function handOver(approvalId: string, e: Entry, send: () => Promise<unknown>) {
+  try {
+    note(approvalId, { ...e, state: 'sending' });
+  } catch (err) {
+    throw err instanceof MailError ? err : new MailError(`the list of sent mails can’t be saved (${(err as Error).message}). Nothing was sent`, 500);
+  }
+  const later = (x: Entry | null) => {
+    try {
+      note(approvalId, x);
+    } catch (err) {
+      console.error(`mail: approval ${approvalId} stays at "sending" (used): ${(err as Error).message}`);
+    }
+  };
+  try {
+    await send();
+  } catch (err) {
+    if (!(err as { refused?: boolean }).refused) throw new MailError(maybeSent(approvalId, e), 502);
+    later(null);
+    throw err instanceof SmtpError ? new MailError(err.message, err.status) : err;
+  }
+  later({ ...e, state: 'sent' });
 }
 
 export function headerBlock(raw: Buffer) {
@@ -608,7 +646,9 @@ const squash = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().to
 /** What the approval must name for this draft: its id, every recipient and the subject. */
 export function approvalMismatch(approval: { title: string; details: string }, draftId: string, to: string[], subject: string): string | null {
   const text = squash(`${approval.title}\n${approval.details}`);
-  if (!text.includes(draftId)) return `it does not name draft ${draftId}`;
+  // (Drafts:12 is not named by Drafts:123.)
+  const id = squash(draftId);
+  if (!text.split(id).slice(1).some((rest) => !/^[\p{L}\p{N}~]/u.test(rest))) return `it does not name draft ${draftId}`;
   const missing = to.filter((t) => !text.includes(t));
   if (missing.length) return `it does not name the recipient${missing.length > 1 ? 's' : ''} ${missing.join(', ')}`;
   if (squash(subject) && !text.includes(squash(subject))) return `it does not name the subject "${subject}"`;
@@ -641,18 +681,15 @@ export async function mailSend(a: { draft_id: string; approval_id: string } & Of
     throw new MailError(`no approval ${a.approval_id}: ask the user first (request_approval)`, 403);
   }
   if (approval.status !== 'approved') throw new MailError(`approval ${a.approval_id} is "${approval.status}", not approved: nothing was sent`, 403);
-  const used = ledger()[a.approval_id];
-  if (used) throw new MailError(`approval ${a.approval_id} was already used to send draft ${used.draft_id} at ${used.at}: ask again to send another`, 409);
   if (underWay.has(a.approval_id)) throw new MailError(`approval ${a.approval_id} is being used for a send right now`, 409);
+  const used = ledger()[a.approval_id];
+  if (used?.state === 'sending') throw new MailError(maybeSent(a.approval_id, used), 409);
+  if (used) throw new MailError(`approval ${a.approval_id} was already used to send draft ${used.draft_id} at ${used.at}: ask again to send another`, 409);
   underWay.add(a.approval_id);
   try {
     const p = await pick({ account: a.account, ids: [a.draft_id], must: true });
     const local = p.ids[0]!;
     const sent = isMs(p.a.provider) ? await sendGraph(p, local, a, approval, who) : await sendImap(p, local, a, approval, who);
-    const all = ledger();
-    all[a.approval_id] = { draft_id: a.draft_id, account: sent.account, to: sent.to, subject: sent.subject, at: new Date().toISOString() };
-    fs.mkdirSync(paths.state, { recursive: true });
-    fs.writeFileSync(ledgerFile(), JSON.stringify(all, null, 2), { mode: 0o600 });
     return { sent: true, to: sent.to, subject: sent.subject, approval_id: a.approval_id, ...(p.all.length > 1 || !p.a.first ? { account: sent.account } : {}) };
   } finally {
     underWay.delete(a.approval_id);
@@ -687,46 +724,51 @@ async function sendGraph(p: Picked, local: string, a: { draft_id: string; approv
   const lost = d.bcc.length && !/^bcc:/im.test(block);
   // (X-Unsent marks a draft file: not for the people who get it.)
   const raw = Buffer.from(d.raw.toString('latin1').replace(/^((?:[^\r\n]+\r?\n)*?)X-Unsent:[^\r\n]*\r?\n/i, '$1'), 'latin1');
-  await d.send(lost ? Buffer.concat([Buffer.from(`Bcc: ${d.bcc.join(', ')}\r\n`), raw]) : raw);
-  return { to: d.to, subject: d.subject, account: p.a.address };
+  const sent = { to: d.to, subject: d.subject, account: p.a.address };
+  await handOver(a.approval_id, { draft_id: a.draft_id, ...sent, at: new Date().toISOString() }, () => d.send(lost ? Buffer.concat([Buffer.from(`Bcc: ${d.bcc.join(', ')}\r\n`), raw]) : raw));
+  await d.after();
+  return sent;
 }
 
-function sendImap(p: Picked, local: string, a: { draft_id: string; approval_id: string }, approval: Approved, who: { session: string }) {
-  return withImap(p.a, who, async (c) => {
+async function sendImap(p: Picked, local: string, a: { draft_id: string; approval_id: string }, approval: Approved, who: { session: string }) {
+  // withImap runs its function again after a lost connection: the draft is read in it, the send is outside.
+  const { raw, account } = await withImap(p.a, who, async (c) => {
     const at = await locate(c, local, ['drafts']);
-    if (!at) throw new MailError(`no draft ${a.draft_id} in Drafts (edited since? its id changes with every save)`, 404);
-    await select(c, at.folder);
-    const [row] = await fetchRows(c, at.folder, [at.uid], ' BODY.PEEK[]');
-    const raw = Buffer.from(row!.body ?? '', 'base64');
-    const block = headerBlock(raw);
-    const to = [...new Set(['to', 'cc', 'bcc'].flatMap((h) => addresses(header(block, h))))];
-    const subject = header(block, 'subject');
-    mayGo(p, c.account, approval, a, who, to, subject);
-    // Without Bcc (the recipients get it from RCPT TO).
-    const out = Buffer.from(raw.toString('latin1').replace(/^Bcc:.*(\r?\n[ \t].*)*\r?\n/im, ''), 'latin1');
-    const s = serversOf(p.a);
-    let cred: Cred | null = await credential(p.a, who, 'sending');
-    try {
-      await sendMail({ host: s.smtpHost, port: s.smtpPort, tls: s.smtpTls, user: cred.user, password: cred.password, from: c.account, to, raw: out });
-    } catch (e) {
-      if (e instanceof SmtpError) throw new MailError(e.message, e.status);
-      throw e;
-    } finally {
-      cred = null;
-    }
-    // Gmail files what it sends in Sent by itself; another server gets a copy.
-    const fs_ = await folders(c);
-    if (!c.imap.gmail) {
-      const sentBox = fs_.find((f) => f.role === 'sent');
-      if (sentBox) await c.imap.command(['APPEND', mailboxArg(sentBox.path), '(\\Seen)', { literal: out }], 'APPEND').catch(() => {});
-    }
-    const trash = fs_.find((f) => f.role === 'trash');
-    if (trash) {
-      await select(c, at.folder, true);
-      await c.imap.command(['UID', c.imap.caps.has('MOVE') ? 'MOVE' : 'COPY', String(at.uid), mailboxArg(trash.path)], 'MOVE').catch(() => {});
-    }
-    return { to, subject, account: c.account };
+    const [row] = at?.folder.role === 'drafts' ? (await select(c, at.folder), await fetchRows(c, at.folder, [at.uid], ' BODY.PEEK[]')) : [];
+    if (!row) throw new MailError(`no draft ${a.draft_id} in Drafts (edited since? its id changes with every save)`, 404);
+    return { raw: Buffer.from(row.body ?? '', 'base64'), account: c.account };
   });
+  const block = headerBlock(raw);
+  const to = [...new Set(['to', 'cc', 'bcc'].flatMap((h) => addresses(header(block, h))))];
+  const sent = { to, subject: header(block, 'subject'), account };
+  mayGo(p, account, approval, a, who, to, sent.subject);
+  // Without Bcc (the recipients get it from RCPT TO).
+  const out = Buffer.from(raw.toString('latin1').replace(/^Bcc:.*(\r?\n[ \t].*)*\r?\n/im, ''), 'latin1');
+  const s = serversOf(p.a);
+  let cred: Cred | null = await credential(p.a, who, 'sending');
+  try {
+    await handOver(a.approval_id, { draft_id: a.draft_id, ...sent, at: new Date().toISOString() }, () => sendMail({ host: s.smtpHost, port: s.smtpPort, tls: s.smtpTls, user: cred!.user, password: cred!.password, from: account, to, raw: out }));
+  } finally {
+    cred = null;
+  }
+  // It is sent. The rest is tidying, each once: Gmail files what it sends in Sent by itself, another server gets a copy.
+  const tidy = async (fn: (c: Conn) => Promise<unknown>) => {
+    try {
+      await fn(await open(p.a, who));
+    } catch {}
+  };
+  await tidy(async (c) => {
+    const box = c.imap.gmail ? null : (await folders(c)).find((f) => f.role === 'sent');
+    if (box) await c.imap.command(['APPEND', mailboxArg(box.path), '(\\Seen)', { literal: out }], 'APPEND');
+  });
+  await tidy(async (c) => {
+    const trash = (await folders(c)).find((f) => f.role === 'trash');
+    const at = trash ? await locate(c, local, ['drafts']) : null;
+    if (!at) return;
+    await select(c, at.folder, true);
+    await c.imap.command(['UID', c.imap.caps.has('MOVE') ? 'MOVE' : 'COPY', String(at.uid), mailboxArg(trash!.path)], 'MOVE');
+  });
+  return sent;
 }
 
 // ---------------------------------------------------------------- verbs (tools only) and the app's routes
