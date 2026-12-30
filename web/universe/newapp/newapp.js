@@ -4,10 +4,12 @@
 //   openNewApp(desk)      from the desktop's menu
 //   watchNewApps(desk)    once, when the desk starts: the icons of the apps made here, and those still being built
 //   changeIcon(desk, id)  another icon for a finished app
+//   putOnDesktop(desk, id)  the app on the person's own computer or phone (desktop.js)
 //   openIcon(desk, id)    a click on one of those icons (its kind is 'newapp')
 
 import { aiLine } from './ai.js';
 import { appIconPng, PICTURES } from './glyphs.js';
+import * as put from './desktop.js';
 import { iconOf, iconPicker, srcOf, wireIcon } from './icon.js';
 
 const KINDS = {
@@ -94,12 +96,13 @@ function draw(desk) {
     there.add(a.id);
     const was = s.seen.get(a.id);
     const pic = iconOf(desk, s, a, () => draw(desk));
-    const icon = { id: iconId(a.id), name: a.name, icon: pic, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : a.icon.drawing ? 'Gets a new icon' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
+    const icon = { id: iconId(a.id), name: a.name, icon: pic, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, put: !!a.put, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : a.icon.drawing ? 'Gets a new icon' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
     if (!was) desk.addIcon(icon);
     else if (was.state !== a.state || was.fill !== a.fill || was.step !== a.step || !was.icon.drawing !== !a.icon.drawing || s.names.get(a.id) !== pic) desk.updateIcon(icon.id, icon);
     s.names.set(a.id, pic);
     if (was && was.state !== a.state) turned(desk, a);
     else if (was?.icon.drawing && !a.icon.drawing) desk.toast(a.icon.note ? `${a.name}: ${a.icon.note}` : `${a.name} has its new icon.${a.kind === 'web' ? ' Online it changes when you publish again.' : ''}`);
+    put.news(desk, a, was, () => putOnDesktop(desk, a.id));
     s.seen.set(a.id, a);
   }
   for (const id of [...s.seen.keys()]) if (!there.has(id)) s.seen.delete(id), desk.removeIcon(iconId(id));
@@ -109,7 +112,9 @@ function draw(desk) {
 function turned(desk, a) {
   if (a.state === 'ready') {
     const note = a.icon.note ? ` ${a.icon.note}` : '';
-    if (!desk.front() && !dialogOpen(desk)) void open(desk, a), note && desk.toast(`${a.name}:${note}`);
+    const free = !desk.front() && !dialogOpen(desk);
+    if (put.offer(desk, a, { free, note, now: () => putOnDesktop(desk, a.id), open: () => open(desk, a) })) return;
+    if (free) void open(desk, a), note && desk.toast(`${a.name}:${note}`);
     else desk.toast(`${a.name} is ready.${note}`, { action: { label: 'Open', run: () => open(desk, a) } });
   } else if (a.state === 'failed') desk.toast(`${a.name} is not ready.`, { action: { label: 'See why', run: () => openIcon(desk, iconId(a.id)) } });
   else if (a.state === 'question' || a.state === 'asking') desk.toast(`${a.name}: Kriya has a question.`, { action: { label: 'Answer', run: () => openIcon(desk, iconId(a.id)) } });
@@ -187,9 +192,9 @@ function form(desk, kind) {
   const s = stateOf(desk);
   const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
   const K = KINDS[kind];
-  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false };
+  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
   want.value = had.want ?? '';
   want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
@@ -231,6 +236,7 @@ function form(desk, kind) {
   const look = () => void (el.querySelector('.na-look span').textContent = name.value.trim() || 'New app');
   wireIcon(el, pick, look);
   const ai = aiLine(desk, el.querySelector('[data-ai]'));
+  put.wireTick(el, pick);
   el.oninput = (e) => {
     look();
     count();
@@ -260,7 +266,8 @@ function form(desk, kind) {
     if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { ...pick, png }, ai: ai.choice() });
+      const { app } = await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice() });
+      if (pick.put) put.wish(app.id);
       sent = true;
       delete s.drafts[kind];
       shut(desk);
@@ -319,6 +326,15 @@ function question(desk, a) {
   const can = t.state !== 'unavailable';
   one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. For that Kriya needs the ${esc(t.name.replace(/^E/, 'e'))}${can && t.size ? `, ${size(t.size)}` : ''}.</p><p>${can ? 'May Kriya download them?' : 'Kriya can’t get them yet. It can make the app without that part today.'}</p><div></div>`,
     `<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p>${can ? '<button type="button" class="na-btn" data-do="answer" data-how="without">Without that part</button><button type="button" class="na-btn go" data-do="answer" data-how="tools">Download</button>' : '<button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>'}`);
+}
+
+// ---------------------------------------------------------------- on the person's own desktop
+
+export async function putOnDesktop(desk, id) {
+  const s = stateOf(desk);
+  await refresh(desk).catch(() => {});
+  const a = s.data?.apps.find((x) => x.id === id || iconId(x.id) === id);
+  if (a?.put) put.dialog(desk, a, { show: (title, html) => show(desk, title, html), shut: () => shut(desk), src: srcOf(s, a) });
 }
 
 // ---------------------------------------------------------------- another icon
