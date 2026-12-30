@@ -605,6 +605,8 @@ code {
 <script>
 const BOOT = ${safeJson(bootstrap)};
 const STACK_MAP = Object.fromEntries(BOOT.stacks.map((s) => [s.id, s]));
+// The server for AI agents is not free of the paid plan, whatever the app alone would cost.
+if (BOOT.agentsWhy) Object.assign(STACK_MAP['web-firestore-auth'], { costPlan: 'Blaze (pay-as-you-go) once online', cost: { freeTier: 'Building and trying it: $0. Online, small use mostly stays within Google\u2019s free monthly amounts (2 million calls to the server for AI agents; the usual free amounts of Hosting and Firestore).', paid: 'Google\u2019s pay-as-you-go plan (Blaze) with a billing account is needed to go online. Above the free amounts Google charges for use. Set a budget alert first.' } });
 
 const QUESTIONS = [
   {
@@ -883,7 +885,7 @@ function buildProvisionPreviewHtml(chosen) {
   return (
     '<strong>One-click provisioning plan (runs after your approval card)</strong>' +
     '<ul>' + items.join('') + '</ul>' +
-    '<div class="prov-cost">Estimated cost: Free Spark tier ($0/month — no credit card required)</div>'
+    '<div class="prov-cost">Estimated cost: Free Spark tier ($0/month — no credit card required)' + (BOOT.agentsWhy ? '. The server for AI agents comes later and needs the pay-as-you-go plan.' : '') + '</div>'
   );
 }
 

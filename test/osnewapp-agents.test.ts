@@ -149,6 +149,9 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
       await p.locator('[data-proposed-stack="web-firestore-auth"]').waitFor();
       assert.match((await p.locator('[data-proposal-reason]').textContent())!, /AI agents are to use this app too.*pay-as-you-go plan \(Blaze\)/s);
       assert.equal(await p.locator('fieldset[data-question="data"], fieldset[data-question="signIn"]').count(), 0);
+      const cost = await p.locator('[data-proposal-cost]').innerText();
+      assert.match(cost, /Blaze \(pay-as-you-go\) once online.*budget alert/s);
+      assert.doesNotMatch(cost, /no credit card|NO server/i);
       assert.doesNotMatch(await p.locator('#questions-card').innerText(), /localStorage|Per-device/, 'nothing that says otherwise');
       assert.deepEqual(errors, []);
       await p.locator('[data-proposed-stack]').scrollIntoViewIfNeeded();
