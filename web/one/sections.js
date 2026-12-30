@@ -29,7 +29,7 @@ import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { dictationCard } from './cards/dictation.js';
-import { automationsCard, boardCard } from './cards/work.js';
+import { automationsCard, automationsPage, boardCard } from './cards/work.js';
 import { viewCard } from './cards/view.js';
 import { workersCard } from './cards/workers.js';
 import { glanceCard } from './cards/glance.js';
@@ -104,6 +104,7 @@ export const MAKERS = {
 
 /** SET1: the maker of a card's list page (#settings/<section>/<subsection>/all; web/one/routes.js LISTS has its words). */
 export const PAGES = {
+  automations: automationsPage,
   skills: skillsPage,
 };
 

@@ -1125,6 +1125,7 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
     &[aria-pressed="true"] { background: var(--ts-primary-tint); border-color: var(--ts-primary); font-weight: 600; }
   }
   & .lp-list { min-width: 0; }
+  & .lp-main { display: grid; gap: 2px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
   & .lp-list li:focus { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
   & [data-list-status]:focus { outline: none; }
   & .lp-more { margin-top: 12px; align-items: center; }

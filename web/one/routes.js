@@ -79,6 +79,7 @@ export const CARDS = {
  * (web/one/sections.js).
  */
 export const LISTS = {
+  automations: { title: 'All automations', summary: 'What Kriya does by itself: when it runs next, how it went last time. To change one, ask Kriya in the chat.', words: 'schedule webhook manage' },
   skills: { title: 'All skills', summary: 'How Kriya does the jobs that come back. Turn one off to leave it out; Open shows its steps to read or edit.', words: 'skill workflows manage' },
 };
 

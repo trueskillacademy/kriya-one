@@ -67,6 +67,20 @@ function seed() {
   }
 }
 
+const NOW = Date.now();
+const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
+function seedAutomations() {
+  const automations = Array.from({ length: 34 }, (_, i) => ({
+    id: `au_${String(i).padStart(10, '0')}`, name: `${JOBS[i % 10]} ${i + 1}`, scope: 'personal',
+    trigger: i % 8 === 3 ? { type: 'webhook' } : { type: 'schedule', cron: `${i} 10 * * 1-5`, timezone: 'UTC' }, condition: null, brief: { task: `Do the ${JOBS[i % 10]}` }, playbook: null,
+    canvasTitle: '', canvasItemId: null, notify: 'inbox', missed: 'skip', retry: false, maxRuntimeMin: 30, maxCostUsd: null, button: null, phrases: [], paused: i % 11 === 5, ...(i % 8 === 3 ? { webhookToken: `whk_not_real_${i}` } : {}),
+    nextRunAt: i % 8 === 3 || i % 11 === 5 ? null : at(1000 - i), lastRunAt: i % 2 ? at(-i - 1) : null,
+    lastResult: i % 2 ? { status: i === 7 ? 'failed' : 'done', at: at(-i - 1), summary: i === 7 ? 'the shop did not answer' : 'ok', runId: `r${i}`, costUsd: 0 } : null, triggerState: {}, createdAt: at(-500), updatedAt: at(-500), createdBy: 'agent',
+  }));
+  fs.mkdirSync(path.join(AGENT, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(AGENT, 'state', 'automations.json'), JSON.stringify({ automations, runs: [], lastTick: null }));
+}
+
 async function open(o: { dark?: boolean; phone?: boolean } = {}) {
   const ctx = await browser.newContext({ viewport: o.phone ? { width: 390, height: 844 } : { width: 1280, height: 900 }, colorScheme: o.dark ? 'dark' : 'light', ...(o.phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
   ctx.setDefaultTimeout(10_000);
@@ -113,6 +127,7 @@ before(async () => {
   fs.mkdirSync(path.join(HOMEDIR, '.claude'), { recursive: true });
   chooseClassic(AGENT);
   seed();
+  seedAutomations();
   const agy = path.join(ROOT, 'fake-agy.sh');
   fs.writeFileSync(agy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const env: NodeJS.ProcessEnv = {};
@@ -254,6 +269,49 @@ test('Skills page: on / off keeps the focus and the list, Delete asks, Open open
   await go(p, '#settings/work/skills/all?q=invoice-check-002');
   await p.click(`${row} [name=skill-open]`);
   await p.waitForURL((u) => u.pathname === '/' && decodeURIComponent(u.hash).includes('invoice-check-002'));
+});
+
+// ---------------------------------------------------------------- Automations
+
+test('Automations: the card keeps the webhook address; the page has every row and action', { skip, timeout: 60_000 }, async () => {
+  await go(p, '#settings/work/automations');
+  const card = '#app > [data-setting=automations]';
+  assert.equal(await p.textContent(`${card} [data-summary]`), '34 automations · 3 paused · 1 failed last timeManage automations');
+  assert.equal(await p.locator(`${card} li`).count(), 0);
+  assert.equal(await p.locator(`${card} input[name=hooks]`).count(), 3);
+  await p.click(`${card} a[href$="?f=failed"]`);
+  await p.waitForSelector(`${list('automations')} li`);
+  assert.equal(await rowsOf(p, 'automations'), 1);
+  assert.match((await p.textContent(`${list('automations')} li`))!, /photo|stock|travel/);
+  await p.click('[data-f=""]');
+  assert.equal(await rowsOf(p, 'automations'), 34);
+  // The next one to run is first.
+  assert.equal(await p.getAttribute(`${list('automations')} li`, 'data-automation'), 'au_0000000033');
+  await p.fill('[data-list-search]', 'did not answer');
+  assert.equal(await rowsOf(p, 'automations'), 1, 'what went wrong is searched too');
+  await p.fill('[data-list-search]', 'weekly report 1');
+  const row = '[data-automation=au_0000000000]';
+  await p.focus(`${row} [data-act=pause]`);
+  await p.keyboard.press('Enter');
+  await p.waitForSelector(`${row} [data-act=pause]:has-text("Resume")`);
+  await p.waitForSelector(`${row} .k-status[data-status=ok]:has-text("Paused weekly report 1.")`);
+  assert.equal((await call('/api/one/state')).automations[0].paused, true);
+  await p.click(`${row} [data-act=pause]`);
+  await p.waitForSelector(`${row} [data-act=pause]:has-text("Pause")`);
+  assert.equal((await call('/api/one/state')).automations[0].paused, false, 'the row knows what it is now');
+  await p.click(`${row} [data-act=run]`);
+  await p.waitForSelector(`${row} .k-status[data-for-action]:not([data-result=busy])`);
+  // A webhook: its address, its secret in place, a new one.
+  await go(p, '#settings/work/automations/all?f=webhook');
+  await p.waitForFunction(() => document.querySelectorAll('[data-list=automations] li .hook').length === 4);
+  const hook = '[data-automation=au_0000000003]';
+  await p.click(`${hook} [data-act=secret]`);
+  await p.waitForSelector(`${hook} .secret code`);
+  assert.equal(await p.textContent(`${hook} .secret code`), 'whk_not_real_3');
+  await p.click(`${hook} [data-act=rotate]`);
+  await p.waitForFunction((s) => !/not_real/.test(document.querySelector(`${s} .secret code`)?.textContent ?? 'not_real'), hook);
+  await shots('automations-card', '#settings/work/automations', '[data-summary=automations]');
+  await shots('automations-page', '#settings/work/automations/all', `${list('automations')} li`);
 });
 
 // ---------------------------------------------------------------- the pages, all

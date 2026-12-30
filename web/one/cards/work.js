@@ -1,17 +1,46 @@
 // Kriya One → Settings → Work: the automations and their webhooks' public address, and the task board.
-import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
+import { byDate, byText, plural } from '../lists.js';
+import { listPage, summaryRow } from '../manage.js';
 import { reload, render, S, setS } from '../state.js';
 import { busy, h, msg, restartNotice, say } from '../ui.js';
 
+const failed = (a) => ['failed', 'timeout'].includes(a.lastResult?.status);
+
 export function automationsCard() {
+  const l = S.automations;
+  const paused = l.filter((a) => a.paused).length;
+  const bad = l.filter(failed).length;
+  return h(
+    'div',
+    { class: 'card' },
+    h('h2', {}, 'Automations'),
+    h('p', { class: 'muted small' }, 'Things the assistant does by itself: ask it in the chat (“every weekday at 10, …”, “when this webhook is called, …”). They run here, whether or not this page is open.'),
+    l.length
+      ? summaryRow({ key: 'automations', count: plural(l.length, 'automation'), facts: [paused ? { text: `${paused} paused`, f: 'paused' } : null, bad ? { text: `${bad} failed last time`, f: 'failed' } : null], label: 'Manage automations' })
+      : summaryRow({ key: 'automations', count: 'No automations yet.', label: 'Open automations' }),
+    hooksForm(),
+  );
+}
+
+/** All automations (#settings/work/automations/all). */
+export function automationsPage() {
   const $m = msg();
   const DONE = { run: 'Started', pause: 'Paused', resume: 'Resumed' };
-  // The repaint first (the card is drawn again), then the result: it lands at the row's new button.
+  let shown = null; // the list as it is drawn now (JSON)
+  const fresh = () => {
+    const now = JSON.stringify(S.automations);
+    const changed = now !== shown;
+    shown = now;
+    return changed;
+  };
+  // The list first (the row is drawn again), then the result: it lands at the row's new button.
   const act = (a, what) => (e) => busy(e.currentTarget, async () => {
     try {
       await api(`/api/one/automations/${a.id}/${what}`, {});
       await reload();
+      fresh();
+      page.draw();
       render();
       say($m, `${DONE[what]} ${a.name}.`, 'ok');
     } catch (err) {
@@ -39,20 +68,39 @@ export function automationsCard() {
       h('span', { class: 'muted' }, a.webhook.public ? 'Webhook: ' : 'Webhook (this machine only): '),
       h('code', { class: 'sel' }, a.webhook.url),
       h('span', { class: 'muted' }, ' · POST with the header ', h('code', {}, 'x-kriya-token'), ` (${a.webhook.tokenHint || 'no secret'})`),
-      h('div', { class: 'row' }, h('button', { type: 'button', 'data-act': 'secret', onclick: secret(a, 'secret') }, 'Show secret'), h('button', { type: 'button', 'data-act': 'rotate', onclick: secret(a, 'rotate') }, 'New secret')),
+      h('div', { class: 'row' }, h('button', { type: 'button', 'data-act': 'secret', 'aria-label': `Show secret of ${a.name}`, onclick: secret(a, 'secret') }, 'Show secret'), h('button', { type: 'button', 'data-act': 'rotate', 'aria-label': `New secret for ${a.name}`, onclick: secret(a, 'rotate') }, 'New secret')),
       h('div', { class: 'secret', hidden: true }),
     );
-  return h(
-    'div',
-    { class: 'card' },
-    h('h2', {}, 'Automations'),
-    h('p', { class: 'muted small' }, 'Things the assistant does by itself: ask it in the chat (“every weekday at 10, …”, “when this webhook is called, …”). They run here, whether or not this page is open.'),
-    S.automations.length
-      ? h('ul', { class: 'list' }, S.automations.map((a) => h('li', { 'data-automation': a.id }, h('span', {}, h('b', {}, a.name), ' ', h('span', { class: 'muted small' }, a.triggerText ?? '', a.paused ? ' · paused' : '')), h('span', { class: 'row' }, h('button', { type: 'button', 'data-act': 'run', onclick: act(a, 'run') }, 'Run now'), h('button', { type: 'button', 'data-act': 'pause', onclick: act(a, a.paused ? 'resume' : 'pause') }, a.paused ? 'Resume' : 'Pause')), a.webhook ? hookRow(a) : null)))
-      : h('p', { class: 'muted small' }, 'None yet.'),
-    $m,
-    hooksForm(),
-  );
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const RESULT = { running: 'running', 'awaiting-approval': 'waits for your approval', done: 'done', failed: 'failed', timeout: 'took too long', skipped: 'skipped' };
+  const times = (a) => [a.nextRunAt && !a.paused ? `Next: ${when(a.nextRunAt)}` : null, a.lastResult ? `Last: ${when(a.lastResult.at)}, ${RESULT[a.lastResult.status] ?? a.lastResult.status}` : null].filter(Boolean).join(' · ');
+  const row = (a) =>
+    h('li', { 'data-automation': a.id },
+      h('span', { class: 'lp-main' }, h('span', {}, h('b', {}, a.name), ' ', h('span', { class: 'muted small' }, a.triggerText ?? '', a.paused ? ' · paused' : '')), times(a) ? h('span', { class: 'small' }, times(a)) : null),
+      h('span', { class: 'row' },
+        h('button', { type: 'button', 'data-act': 'run', 'aria-label': `Run ${a.name} now`, onclick: act(a, 'run') }, 'Run now'),
+        h('button', { type: 'button', 'data-act': 'pause', 'aria-label': `${a.paused ? 'Resume' : 'Pause'} ${a.name}`, onclick: act(a, a.paused ? 'resume' : 'pause') }, a.paused ? 'Resume' : 'Pause')),
+      a.webhook ? hookRow(a) : null);
+  const page = listPage({
+    key: 'automations', one: 'automation', many: 'automations', back: 'Webhook address', $m, row,
+    items: () => S.automations,
+    text: (a) => [a.name, a.triggerText, a.brief?.task, a.webhook?.url, a.paused ? 'paused' : null, a.lastResult?.summary],
+    filters: [
+      { id: 'active', label: 'Active', test: (a) => !a.paused },
+      { id: 'paused', label: 'Paused', test: (a) => a.paused },
+      { id: 'failed', label: 'Failed last time', test: failed },
+      { id: 'webhook', label: 'Webhook', test: (a) => !!a.webhook },
+    ],
+    sorts: [
+      { id: 'next', label: 'Next run', cmp: byDate((a) => (a.paused ? null : a.nextRunAt), { soonest: true }) },
+      { id: 'name', label: 'Name', cmp: byText((a) => a.name) },
+      { id: 'last', label: 'Last run', cmp: byDate((a) => a.lastResult?.at ?? a.lastRunAt) },
+    ],
+    empty: { title: 'No automations yet.', text: 'Ask Kriya in the chat: “every weekday at 10, check my inbox and summarise it”.' },
+    refresh: fresh,
+  });
+  fresh();
+  return page;
 }
 
 function hooksForm() {
