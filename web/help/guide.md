@@ -719,7 +719,8 @@ restart**, **Shared folders**, **Backup**).
   kept, so a failed start goes back by itself. This works on Linux too, for a Kriya One installed with the one-line
   installer: Kriya restarts, this page connects again by itself and says how it ended. You stay signed in. Where
   **Update now** can't work, this page says why and shows the command to run instead. Running the one-line installer
-  again also updates (see [getkriya.in](https://getkriya.in)).
+  again also updates (see [getkriya.in](https://getkriya.in)). If a company firewall blocks `getkriya.in`, the
+  installers and updater automatically try `kriya-ai.web.app` once, with the same HTTPS and SHA-256 checks.
 - **Roll back to** *the previous version*: before every update Kriya takes a light backup of what matters (memory,
   skills, settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or
   caches). It stops at 1 GB: what matters comes first, and drafts and other big folders are left out if there is no room.

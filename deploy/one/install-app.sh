@@ -83,7 +83,13 @@ CACHE="${KRIYA_UPDATE_CACHE:-$HOME/Library/Caches/Kriya One/updates}"
 INST="$KDIR/$NAME" POLL="${KRIYA_POLL_S:-2}"
 
 # ---------------------------------------------------------------- pinned HTTPS downloads
+MIRROR_HOST="kriya-ai.web.app"
 host_of() { printf '%s' "$1" | sed -n 's#^[A-Za-z][A-Za-z0-9+.-]*://\([^/:?#@]*\).*#\1#p' | tr '[:upper:]' '[:lower:]'; }
+mirror_url() { case "$1" in https://getkriya.in/*|https://getkriya.in) printf 'https://%s%s\n' "$MIRROR_HOST" "${1#https://getkriya.in}" ;; *) return 1 ;; esac; }
+is_html_block() {
+  case "$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')" in text/html*) return 0 ;; esac
+  head -c 512 "$1" 2>/dev/null | tr -d '\000' | tr '[:upper:]' '[:lower:]' | grep -Eq '^[[:space:]]*(<!doctype[[:space:]]+html|<html([[:space:]>]|$))'
+}
 url_ok() {
   _h=$(host_of "$1")
   [ -n "$_h" ] || return 1
@@ -93,22 +99,39 @@ url_ok() {
   esac
   return 1
 }
-# resolve URL: follow redirects one at a time, each checked against the pinned hosts; prints "URL TOTAL_BYTES".
-resolve() {
-  _u=$1 _n=0
+# resolve_one URL: follow redirects one at a time, each checked against the pinned hosts; prints "URL TOTAL_BYTES".
+resolve_one() {
+  _u=$1 _n=0 RESOLVE_ERR=""
   while :; do
-    url_ok "$_u" || die "refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"
-    _r=$(curl -sS -o /dev/null -D "$TMP/headers" --max-redirs 0 -r 0-0 -w '%{http_code} %{redirect_url}' "$_u") || die "couldn't reach $_u"
+    url_ok "$_u" || { RESOLVE_ERR="refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"; return 1; }
+    _r=$(curl -sS --connect-timeout 20 ${KRIYA_MAX_TIME_S:+--max-time "$KRIYA_MAX_TIME_S"} -o "$TMP/probe" -D "$TMP/headers" --max-redirs 0 -r 0-0 -w '%{http_code} %{redirect_url}' "$_u") || { RESOLVE_ERR="couldn't reach $_u"; return 1; }
     case "${_r%% *}" in
-      301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || die "too many redirects from $1"; _u=${_r#* } ;;
-      200|206) printf '%s %s\n' "$_u" "$(sed -n 's#^[Cc]ontent-[Rr]ange: *bytes [0-9]*-[0-9]*/\([0-9]*\).*#\1#p' "$TMP/headers" | tr -d '\r')"; return 0 ;;
-      *) die "HTTP ${_r%% *} from $_u" ;;
+      301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || { RESOLVE_ERR="too many redirects from $1"; return 1; }; _u=${_r#* } ;;
+      200|206)
+        _ct=$(sed -n 's/^[Cc]ontent-[Tt]ype: *//p' "$TMP/headers" | tail -1 | tr -d '\r')
+        if is_html_block "$TMP/probe" "$_ct"; then RESOLVE_ERR="refused $_u: got an HTML page instead of a Kriya file (blocked by a firewall?)"; return 1; fi
+        printf '%s %s\n' "$_u" "$(sed -n 's#^[Cc]ontent-[Rr]ange: *bytes [0-9]*-[0-9]*/\([0-9]*\).*#\1#p' "$TMP/headers" | tr -d '\r')"
+        return 0 ;;
+      *) RESOLVE_ERR="HTTP ${_r%% *} from $_u"; return 1 ;;
     esac
   done
 }
+resolve() {
+  _target=$1
+  if [ -f "$TMP/used-mirror" ] && _m=$(mirror_url "$_target"); then _target=$_m; fi
+  resolve_one "$_target" && return 0
+  if [ ! -f "$TMP/used-mirror" ] && _m=$(mirror_url "$_target"); then
+    : >"$TMP/used-mirror"
+    printf 'kriya-one install-app: getkriya.in could not be reached; trying %s instead.\n' "$MIRROR_HOST" >&2
+    resolve_one "$_m" && return 0
+  fi
+  die "$RESOLVE_ERR"
+}
 fetch() { # fetch URL FILE: a small file (latest.json, SHA256SUMS)
   _f=$(resolve "$1")
-  curl -fsS --max-redirs 0 -o "$2" "${_f% *}" || die "download failed: $1"
+  curl -fsS --max-redirs 0 -D "$TMP/headers" -o "$2" "${_f% *}" || die "download failed: $1"
+  _ct=$(sed -n 's/^[Cc]ontent-[Tt]ype: *//p' "$TMP/headers" | tail -1 | tr -d '\r')
+  if is_html_block "$2" "$_ct"; then rm -f "$2"; die "refused ${_f% *}: got an HTML page instead of a Kriya file (blocked by a firewall?)"; fi
 }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'; else sha256sum "$1" | awk '{print $1}'; fi; }
 # The signature check: none yet (no release signing key). Integrity rests on HTTPS from the pinned hosts and the

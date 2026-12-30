@@ -15,6 +15,27 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const DEFAULT_PORTAL = 'https://getkriya.in';
+export const PRIMARY_PORTAL_HOST = 'getkriya.in';
+export const MIRROR_PORTAL_HOST = 'kriya-ai.web.app';
+
+export function mirrorPortalUrl(u) {
+  let url;
+  try {
+    url = new URL(u);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== PRIMARY_PORTAL_HOST) return null;
+  url.hostname = MIRROR_PORTAL_HOST;
+  return url.href;
+}
+
+export function isHtmlBlockPage(res, buf) {
+  const ct = String(res?.headers?.get?.('content-type') || '').toLowerCase();
+  if (ct.startsWith('text/html')) return true;
+  const head = Buffer.from(buf.subarray(0, 512)).toString('utf8');
+  return /^\s*(?:<!doctype\s+html|<html(?:\s|>|$))/i.test(head);
+}
 
 /** node's process.platform-process.arch → host/build.sh's target. */
 export const PLATFORMS = Object.freeze({
@@ -121,7 +142,7 @@ export function pickVersion(own, env = process.env) {
   return VERSION_RE.test(cur) && compareVersions(cur, own) > 0 ? cur : own;
 }
 
-async function get(url, fetchImpl) {
+async function getOnce(url, fetchImpl) {
   checkUrl(url);
   let r;
   try {
@@ -131,12 +152,31 @@ async function get(url, fetchImpl) {
   }
   if (r.url) checkUrl(r.url); // a redirect must stay on https too
   if (!r.ok) throw new PlatformError(`can't download ${url}: HTTP ${r.status}`);
-  return Buffer.from(await r.arrayBuffer());
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (isHtmlBlockPage(r, buf)) {
+    throw new PlatformError(`refused ${url}: got an HTML page instead of a Kriya file (blocked by a firewall?)`);
+  }
+  return buf;
+}
+
+async function get(url, fetchImpl, mirrorState = null, log = () => {}) {
+  const m = mirrorPortalUrl(url);
+  const target = mirrorState?.used && m ? m : url;
+  try {
+    return await getOnce(target, fetchImpl);
+  } catch (err) {
+    if (m && !mirrorState?.used) {
+      if (mirrorState) mirrorState.used = true;
+      log(`${PRIMARY_PORTAL_HOST} could not be reached; trying ${MIRROR_PORTAL_HOST} instead.`);
+      return await getOnce(m, fetchImpl);
+    }
+    throw err;
+  }
 }
 
 /** The newest version the portal has (/host/latest.json). */
-export async function latestVersion(base, fetchImpl = fetch) {
-  const b = await get(`${base}/host/latest.json`, fetchImpl);
+export async function latestVersion(base, fetchImpl = fetch, log = () => {}) {
+  const b = await get(`${base}/host/latest.json`, fetchImpl, { used: false }, log);
   let v;
   try {
     v = JSON.parse(b.toString('utf8')).version;
@@ -175,7 +215,8 @@ export async function ensureBinary({ version, platform = process.platform, arch 
       log(`the cached ${u.name} ${version} doesn't match its SHA256SUMS: downloading it again`);
     }
   }
-  const sumsText = (await get(u.sums, fetchImpl)).toString('utf8');
+  const mirrorState = { used: false };
+  const sumsText = (await get(u.sums, fetchImpl, mirrorState, log)).toString('utf8');
   const sums = parseSums(sumsText);
   if (!sums.has(u.name)) throw new PlatformError(`${u.sums} doesn't list ${u.name}: refusing to run it (no build for this platform in ${version}?)`);
   if (fs.existsSync(file)) {
@@ -185,8 +226,8 @@ export async function ensureBinary({ version, platform = process.platform, arch 
       return { binary: file, version, downloaded: false };
     } catch {}
   }
-  log(`downloading ${u.binary}`);
-  const buf = await get(u.binary, fetchImpl);
+  log(`downloading ${mirrorState.used && mirrorPortalUrl(u.binary) ? mirrorPortalUrl(u.binary) : u.binary}`);
+  const buf = await get(u.binary, fetchImpl, mirrorState, log);
   verify(buf, u.name, sums);
   writeAtomic(file, buf, 0o755);
   writeAtomic(sumsFile, sumsText, 0o644);

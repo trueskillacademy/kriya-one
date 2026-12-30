@@ -13,8 +13,35 @@ import path from 'node:path';
 export const DEFAULT_CHANNEL = 'https://github.com/trueskillacademy/kriya-one/releases/latest/download';
 /** The same pinned hosts as install-app.sh / .ps1: HTTPS only from these (plus the channel's own host). */
 export const PINNED_HOSTS = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app']);
+export const PRIMARY_HOST = 'getkriya.in';
+export const MIRROR_HOST = 'kriya-ai.web.app';
 export const CHECK_EVERY_MS = 24 * 60 * 60_000;
 export const FIRST_CHECK_MS = 30_000;
+
+/** When a URL points at getkriya.in over HTTPS, return the equivalent kriya-ai.web.app mirror URL (else null). */
+export function mirrorUrl(url) {
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== PRIMARY_HOST) return null;
+  u.hostname = MIRROR_HOST;
+  return u.toString();
+}
+
+/** Recognise a corporate firewall's HTTP 200 HTML block page as not a Kriya release file. */
+export function isHtmlBlockPage(res, body) {
+  const ct = String(res?.headers?.get?.('content-type') || '').toLowerCase();
+  if (ct.startsWith('text/html')) return true;
+  const head = Buffer.isBuffer(body)
+    ? body.subarray(0, 512).toString('utf8')
+    : body instanceof Uint8Array
+      ? Buffer.from(body.subarray(0, 512)).toString('utf8')
+      : String(body || '').slice(0, 512);
+  return /^\s*(?:<!doctype\s+html|<html(?:\s|>|$))/i.test(head);
+}
 
 /** The release channel: KRIYA_CHANNEL, else shell-config.json `updateChannel` (an https URL), else GitHub Releases. */
 export function channelUrl({ env = process.env, shellConfig = null } = {}) {
@@ -41,8 +68,7 @@ export function urlAllowed(url, channel = DEFAULT_CHANNEL) {
   return u.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost');
 }
 
-/** GET with redirects followed one at a time, each one checked (fetch's own redirect: 'follow' would not ask). */
-export async function fetchPinned(url, { channel = DEFAULT_CHANNEL, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
+async function fetchPinnedOnce(url, { channel = DEFAULT_CHANNEL, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
   let u = String(url);
   for (let i = 0; i <= 5; i++) {
     if (!urlAllowed(u, channel)) throw new Error(`refused ${u}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere`);
@@ -54,9 +80,27 @@ export async function fetchPinned(url, { channel = DEFAULT_CHANNEL, fetchImpl = 
       continue;
     }
     if (r.status !== 200) throw new Error(`HTTP ${r.status} from ${u}`);
-    return r;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (isHtmlBlockPage(r, buf)) throw new Error(`refused ${u}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`);
+    return new Response(buf, { status: r.status, headers: r.headers });
   }
   throw new Error(`too many redirects from ${url}`);
+}
+
+/** GET with redirects followed one at a time, each one checked; getkriya.in falls back once to kriya-ai.web.app. */
+export async function fetchPinned(url, { channel = DEFAULT_CHANNEL, fetchImpl = globalThis.fetch, timeoutMs = 20_000, mirrorState = null, log = (s) => console.log(s) } = {}) {
+  const m = mirrorUrl(url);
+  const target = mirrorState?.used && m ? m : String(url);
+  try {
+    return await fetchPinnedOnce(target, { channel, fetchImpl, timeoutMs });
+  } catch (err) {
+    if (m && !mirrorState?.used) {
+      if (mirrorState) mirrorState.used = true;
+      log(`${PRIMARY_HOST} could not be reached; trying ${MIRROR_HOST} instead.`);
+      return await fetchPinnedOnce(m, { channel, fetchImpl, timeoutMs });
+    }
+    throw err;
+  }
 }
 
 /** "0.4.20" > "0.4.19", "0.5.1-dev.3" > "0.5.1-dev.2", "0.5.1" > "0.5.1-rc.1" (semver, as server/oneversion.ts newer()). */
@@ -115,10 +159,11 @@ export function parseSums(text) {
  * Is a newer Kriya One there for this computer? { available, current, latest, notes, notesUrl, changes, file, sha256,
  * checkedAt, error }. `available` only when SHA256SUMS lists this computer's app (what the installer will need).
  */
-export async function checkForUpdate({ current, channel = DEFAULT_CHANNEL, platform = process.platform, arch = process.arch, fetchImpl = globalThis.fetch, now = () => new Date() } = {}) {
+export async function checkForUpdate({ current, channel = DEFAULT_CHANNEL, platform = process.platform, arch = process.arch, fetchImpl = globalThis.fetch, timeoutMs = 20_000, log = (s) => console.log(s), now = () => new Date() } = {}) {
   const base = { available: false, current: String(current || ''), latest: null, notes: null, notesUrl: null, changes: [], file: null, sha256: null, checkedAt: now().toISOString(), error: null, channel };
+  const mirrorState = { used: false };
   try {
-    const m = await (await fetchPinned(`${channel}/latest.json`, { channel, fetchImpl })).json();
+    const m = await (await fetchPinned(`${channel}/latest.json`, { channel, fetchImpl, timeoutMs, mirrorState, log })).json();
     const latest = typeof m?.version === 'string' ? m.version.trim().replace(/^v/, '') : '';
     if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(latest)) throw new Error('the release channel has no valid version');
     const info = {
@@ -129,7 +174,7 @@ export async function checkForUpdate({ current, channel = DEFAULT_CHANNEL, platf
       changes: Array.isArray(m.changes) ? m.changes.filter((c) => typeof c === 'string').slice(0, 30) : [],
     };
     if (!newer(latest, current)) return info;
-    const sums = parseSums(await (await fetchPinned(`${channel}/SHA256SUMS`, { channel, fetchImpl })).text());
+    const sums = parseSums(await (await fetchPinned(`${channel}/SHA256SUMS`, { channel, fetchImpl, timeoutMs, mirrorState, log })).text());
     const file = assetFor(latest, { platform, arch }).find((f) => sums.has(f));
     if (!file) return { ...info, error: `Kriya One ${latest} has no download for this computer yet` };
     return { ...info, available: true, file, sha256: sums.get(file) };

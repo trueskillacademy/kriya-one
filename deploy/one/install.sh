@@ -88,7 +88,13 @@ case "$KDIR" in "~"*) KDIR="$HOME${KDIR#\~}" ;; /*) ;; *) KDIR="$(pwd)/$KDIR" ;;
 # HTTPS only, from these hosts only (GitHub Releases serve their files from its two download hosts), plus the
 # manifest's own host when KRIYA_UPDATE_MANIFEST_URL names another. Plain http only to this computer (a test channel).
 PINNED="github.com objects.githubusercontent.com release-assets.githubusercontent.com getkriya.in kriya-ai.web.app"
+MIRROR_HOST="kriya-ai.web.app" USED_MIRROR=""
 host_of() { printf '%s' "$1" | sed -n 's#^[A-Za-z][A-Za-z0-9+.-]*://\([^/:?#@]*\).*#\1#p' | tr '[:upper:]' '[:lower:]'; }
+mirror_url() { case "$1" in https://getkriya.in/*|https://getkriya.in) printf 'https://%s%s\n' "$MIRROR_HOST" "${1#https://getkriya.in}" ;; *) return 1 ;; esac; }
+is_html_block() {
+  case "$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')" in text/html*) return 0 ;; esac
+  head -c 512 "$1" 2>/dev/null | tr -d '\000' | tr '[:upper:]' '[:lower:]' | grep -Eq '^[[:space:]]*(<!doctype[[:space:]]+html|<html([[:space:]>]|$))'
+}
 url_ok() {
   _h=$(host_of "$1")
   [ -n "$_h" ] || return 1
@@ -100,32 +106,43 @@ url_ok() {
 }
 # get URL FILE: one request; a connection that stalls or is cut off is tried again (3 times), never waited for forever.
 get() {
-  _try=1
+  _try=1 FETCH_ERR=""
   while :; do
     _rc=0
-    _r=$(curl -sS --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time "${KRIYA_STALL_S:-60}" -o "$2" --max-redirs 0 -w '%{http_code} %{redirect_url}' "$1") || _rc=$?
+    _r=$(curl -sS --retry 3 --connect-timeout 20 ${KRIYA_MAX_TIME_S:+--max-time "$KRIYA_MAX_TIME_S"} --speed-limit 1024 --speed-time "${KRIYA_STALL_S:-60}" -o "$2" --max-redirs 0 -w '%{http_code}|%{redirect_url}|%{content_type}' "$1") || _rc=$?
     case "$_rc" in
       0) return 0 ;;
-      18|52|55|56) [ "$_try" -lt 3 ] || die "the connection was lost while downloading $1: nothing was changed" ;;
-      28) die "the connection was lost while downloading $1: nothing was changed" ;; # curl tried that one again itself
-      *) die "couldn't reach $1" ;;
+      18|52|55|56) [ "$_try" -lt 3 ] || { FETCH_ERR="the connection was lost while downloading $1: nothing was changed"; return 1; } ;;
+      28) FETCH_ERR="the connection was lost while downloading $1: nothing was changed"; return 1 ;;
+      *) FETCH_ERR="couldn't reach $1"; return 1 ;;
     esac
     _try=$((_try + 1))
     sleep "${KRIYA_POLL_S:-2}"
   done
 }
-fetch() { # fetch URL FILE: each redirect followed by hand, and only to an allowed host
-  command -v curl >/dev/null 2>&1 || die "curl is needed"
-  _u=$1 _n=0
+fetch_one() { # fetch_one URL FILE: each redirect followed by hand, and only to an allowed host
+  _u=$1 _n=0 FETCH_ERR=""
   while :; do
-    url_ok "$_u" || die "refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"
-    get "$_u" "$2"
-    case "${_r%% *}" in
-      301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || die "too many redirects from $1"; _u=${_r#* } ;;
-      200) return 0 ;;
-      *) die "HTTP ${_r%% *} from $_u" ;;
+    url_ok "$_u" || { FETCH_ERR="refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"; return 1; }
+    get "$_u" "$2" || return 1
+    case "$_r" in *"|"*) _code=${_r%%|*} _rest=${_r#*|} _loc=${_rest%%|*} _ct=${_rest#*|} ;; *) _code=${_r%% *} _loc=${_r#* } _ct="" ;; esac
+    case "$_code" in
+      301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || { FETCH_ERR="too many redirects from $1"; return 1; }; _u=$_loc ;;
+      200) if is_html_block "$2" "$_ct"; then rm -f "$2"; FETCH_ERR="refused $_u: got an HTML page instead of a Kriya file (blocked by a firewall?)"; return 1; fi; return 0 ;;
+      *) FETCH_ERR="HTTP $_code from $_u"; return 1 ;;
     esac
   done
+}
+fetch() { # fetch URL FILE: tries getkriya.in, and if unreachable/blocked falls back once to kriya-ai.web.app
+  command -v curl >/dev/null 2>&1 || die "curl is needed"
+  _target=$1
+  if [ -n "$USED_MIRROR" ] && _m=$(mirror_url "$_target"); then _target=$_m; fi
+  fetch_one "$_target" "$2" && return 0
+  if [ -z "$USED_MIRROR" ] && _m=$(mirror_url "$_target"); then
+    USED_MIRROR=1; say "getkriya.in could not be reached; trying $MIRROR_HOST instead."
+    fetch_one "$_m" "$2" && return 0
+  fi
+  die "$FETCH_ERR"
 }
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'

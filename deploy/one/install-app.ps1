@@ -54,7 +54,23 @@ if (-not $AppDir) { $AppDir = Join-Path $Local 'Kriya/One' }
 $AppDir = $AppDir.TrimEnd('\', '/')
 
 # ---------------------------------------------------------------- pinned HTTPS downloads (curl.exe: in Windows 10 1803+)
+$MirrorHost = 'kriya-ai.web.app'
+$script:UsedMirror = $false
 function HostOf([string]$u) { try { ([Uri]$u).Host.ToLowerInvariant() } catch { '' } }
+function MirrorUrl([string]$u) {
+  if ($u -match '^https://getkriya\.in(/.*)?$') { return "https://$MirrorHost$($Matches[1])" }
+  return ''
+}
+function Test-HtmlBlock([string]$file, [string]$ct) {
+  if ($ct -match '(?i)^text/html') { return $true }
+  if (-not (Test-Path -LiteralPath $file)) { return $false }
+  try {
+    $bytes = [IO.File]::ReadAllBytes($file)
+    $n = [Math]::Min($bytes.Length, 512)
+    $head = [Text.Encoding]::UTF8.GetString($bytes, 0, $n)
+    return ($head -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))')
+  } catch { return $false }
+}
 function UrlOk([string]$u) {
   $h = HostOf $u
   if (-not $h) { return $false }
@@ -63,25 +79,47 @@ function UrlOk([string]$u) {
   return $false
 }
 # Follow redirects one at a time, each checked against the pinned hosts: @(final URL, total bytes).
-function Resolve-Url([string]$u) {
+function Resolve-UrlOnce([string]$u) {
   $hdr = Join-Path $Tmp 'headers'
+  $probe = Join-Path $Tmp 'probe'
   for ($n = 0; $n -le 5; $n++) {
-    if (-not (UrlOk $u)) { Die "refused ${u}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere" }
-    $r = & $Curl -sS -o (Join-Path $Tmp 'probe') -D $hdr --max-redirs 0 -r 0-0 -w '%{http_code} %{redirect_url}' $u
-    if ($LASTEXITCODE -ne 0) { Die "couldn't reach $u" }
+    if (-not (UrlOk $u)) { throw "refused ${u}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere" }
+    $r = & $Curl -sS --connect-timeout 20 -o $probe -D $hdr --max-redirs 0 -r 0-0 -w '%{http_code} %{redirect_url}' $u
+    if ($LASTEXITCODE -ne 0) { throw "couldn't reach $u" }
     $code, $loc = "$r" -split ' ', 2
     if (@('301', '302', '303', '307', '308') -contains $code) { $u = $loc; continue }
-    if (@('200', '206') -notcontains $code) { Die "HTTP $code from $u" }
-    $total = 0
-    foreach ($l in (Get-Content -LiteralPath $hdr)) { if ($l -match '^content-range:\s*bytes \d+-\d+/(\d+)') { $total = [long]$Matches[1] } }
+    if (@('200', '206') -notcontains $code) { throw "HTTP $code from $u" }
+    $total = 0; $ct = ''
+    foreach ($l in (Get-Content -LiteralPath $hdr)) {
+      if ($l -match '^content-range:\s*bytes \d+-\d+/(\d+)') { $total = [long]$Matches[1] }
+      if ($l -match '^content-type:\s*(.+)$') { $ct = $Matches[1].Trim() }
+    }
+    if (Test-HtmlBlock $probe $ct) { throw "refused ${u}: got an HTML page instead of a Kriya file (blocked by a firewall?)" }
     return @($u, $total)
   }
-  Die "too many redirects from $u"
+  throw "too many redirects from $u"
+}
+function Resolve-Url([string]$u) {
+  $m = MirrorUrl $u
+  $target = if ($script:UsedMirror -and $m) { $m } else { $u }
+  try { return Resolve-UrlOnce $target } catch {
+    $err = $_.Exception.Message
+    if ($m -and -not $script:UsedMirror) {
+      $script:UsedMirror = $true
+      Write-Host "getkriya.in could not be reached; trying $MirrorHost instead." -ForegroundColor Yellow
+      try { return Resolve-UrlOnce $m } catch { $err = $_.Exception.Message }
+    }
+    Die $err
+  }
 }
 function Fetch([string]$u, [string]$out) {
   $final = (Resolve-Url $u)[0]
-  & $Curl -fsS --max-redirs 0 -o $out $final
+  $hdr = Join-Path $Tmp 'headers'
+  & $Curl -fsS --max-redirs 0 -D $hdr -o $out $final
   if ($LASTEXITCODE -ne 0) { Die "download failed: $u" }
+  $ct = ''
+  foreach ($l in (Get-Content -LiteralPath $hdr -ErrorAction SilentlyContinue)) { if ($l -match '^content-type:\s*(.+)$') { $ct = $Matches[1].Trim() } }
+  if (Test-HtmlBlock $out $ct) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; Die "refused ${final}: got an HTML page instead of a Kriya file (blocked by a firewall?)" }
 }
 # The signature check: none yet (no release signing key). Integrity rests on HTTPS from the pinned hosts and the
 # release's SHA256SUMS. When a key exists: verify an ed25519 signature of SHA256SUMS here, or the Setup's Authenticode

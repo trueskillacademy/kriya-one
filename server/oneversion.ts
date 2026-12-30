@@ -11,7 +11,106 @@ import { isNative } from './runtime.ts';
 
 const DOWNLOAD_BASE = (process.env.KRIYA_ONE_DOWNLOAD || 'https://getkriya.in').replace(/\/+$/, '');
 export const DEFAULT_NATIVE_MANIFEST_URL = 'https://github.com/trueskillacademy/kriya-one/releases/latest/download/latest.json';
+export const PRIMARY_RELEASE_HOST = 'getkriya.in';
+export const MIRROR_RELEASE_HOST = 'kriya-ai.web.app';
+export const PINNED_RELEASE_HOSTS = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app']);
 const CACHE_MS = 10 * 60_000;
+
+export function mirrorReleaseUrl(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== PRIMARY_RELEASE_HOST) return null;
+  u.hostname = MIRROR_RELEASE_HOST;
+  return u.toString();
+}
+
+export function isAllowedReleaseUrl(url: string, extraAllowedUrl?: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === 'file:') return true;
+  const host = u.hostname.toLowerCase();
+  if (u.protocol === 'https:') {
+    let extraHost = '';
+    if (extraAllowedUrl) {
+      try {
+        extraHost = new URL(extraAllowedUrl).hostname.toLowerCase();
+      } catch {}
+    }
+    return PINNED_RELEASE_HOSTS.includes(host) || (!!extraHost && host === extraHost);
+  }
+  return u.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost' || host === '[::1]');
+}
+
+export function isHtmlBlockPage(res: Response, head: Buffer | Uint8Array | string): boolean {
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  if (ct.startsWith('text/html')) return true;
+  const text = Buffer.isBuffer(head)
+    ? head.subarray(0, 512).toString('utf8')
+    : head instanceof Uint8Array
+      ? Buffer.from(head.subarray(0, 512)).toString('utf8')
+      : String(head || '').slice(0, 512);
+  return /^\s*(?:<!doctype\s+html|<html(?:\s|>|$))/i.test(text);
+}
+
+async function fetchReleaseOnce(
+  url: string,
+  opts: { fetchImpl: typeof fetch; timeoutMs: number; headers?: Record<string, string>; extraAllowedUrl?: string },
+): Promise<{ res: Response; body: Buffer }> {
+  let cur = url;
+  for (let i = 0; i <= 5; i++) {
+    if (!isAllowedReleaseUrl(cur, opts.extraAllowedUrl)) {
+      throw new Error(`refused ${cur}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere`);
+    }
+    const res = await opts.fetchImpl(cur, {
+      redirect: 'manual',
+      headers: opts.headers,
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error(`redirect without Location from ${cur}`);
+      cur = new URL(loc, cur).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`release HTTP ${res.status} from ${cur}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    if (isHtmlBlockPage(res, body)) {
+      throw new Error(`refused ${cur}: got an HTML page instead of a Kriya release file (blocked by a firewall?)`);
+    }
+    return { res, body };
+  }
+  throw new Error(`too many redirects from ${url}`);
+}
+
+/** Fetch a release URL with pinned-host redirect checks, HTML block-page detection, and one-time getkriya.in -> kriya-ai.web.app fallback. */
+export async function fetchWithMirror(
+  url: string,
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; headers?: Record<string, string>; extraAllowedUrl?: string; log?: (msg: string) => void } = {},
+): Promise<{ res: Response; body: Buffer; usedMirror: boolean }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const log = opts.log ?? ((s: string) => console.log(s));
+  const mirror = mirrorReleaseUrl(url);
+  try {
+    const r = await fetchReleaseOnce(url, { fetchImpl, timeoutMs, headers: opts.headers, extraAllowedUrl: opts.extraAllowedUrl });
+    return { ...r, usedMirror: false };
+  } catch (err) {
+    if (mirror) {
+      log(`${PRIMARY_RELEASE_HOST} could not be reached; trying ${MIRROR_RELEASE_HOST} instead.`);
+      const r = await fetchReleaseOnce(mirror, { fetchImpl, timeoutMs, headers: opts.headers, extraAllowedUrl: opts.extraAllowedUrl });
+      return { ...r, usedMirror: true };
+    }
+    throw err;
+  }
+}
 
 export type NativeManifestAsset = {
   url: string;
@@ -176,12 +275,13 @@ export async function fetchNativeManifest(opts: {
     const filePath = new URL(manifestUrl);
     raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } else {
-    const res = await doFetch(manifestUrl, {
+    const { body } = await fetchWithMirror(manifestUrl, {
+      fetchImpl: doFetch,
+      timeoutMs: 20_000,
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(20_000),
+      extraAllowedUrl: manifestUrl,
     });
-    if (!res.ok) throw new Error(`release manifest HTTP ${res.status} from ${manifestUrl}`);
-    raw = await res.json();
+    raw = JSON.parse(body.toString('utf8'));
   }
 
   if (!raw || typeof raw !== 'object') throw new Error('invalid release manifest: expected JSON object');
