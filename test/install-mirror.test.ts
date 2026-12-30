@@ -403,6 +403,47 @@ describe('INSTALL-MIRROR1: deploy/one/install-app.sh fallback and verification',
   });
 });
 
+describe('INSTALL-MIRROR1: the check for a firewall page reads any bytes (install.sh, install-app.sh)', () => {
+  // The Mac's own tr stops with "Illegal byte sequence" at bytes that are no text in the language of the terminal. This one
+  // does the same everywhere, unless it is told to take bytes as bytes.
+  const macTr = () => {
+    const bin = fs.mkdtempSync(path.join(ROOT, 'mac-tr-'));
+    const real = spawnSync('sh', ['-c', 'command -v tr'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(bin, 'tr'), `#!${process.execPath}
+const { readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const bytes = readFileSync(0);
+if ((process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG) !== 'C') {
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { console.error('tr: Illegal byte sequence'); process.exit(1); }
+}
+process.stdout.write(spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { input: bytes }).stdout);
+`, { mode: 0o755 });
+    return bin;
+  };
+  const cases: [string, Buffer, boolean][] = [
+    ['a package (gzip and random bytes)', Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 0, 0xff, 0xfe, 0x80, 0]), Buffer.from(Array.from({ length: 4000 }, (_, i) => (i * 151 + 97) % 256))]), false],
+    ['a disk image (zeros)', Buffer.alloc(2048), false],
+    ['a package with a page’s words further inside', Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4, 0xe9, 0x80]), Buffer.from('<!DOCTYPE html>')]), false],
+    ['a firewall page', Buffer.from(BLOCK_HTML), true],
+    ['a firewall page in an old character set', Buffer.concat([Buffer.from('\r\n <!DOCTYPE HTML><title>Acc'), Buffer.from([0xe8]), Buffer.from('s refus'), Buffer.from([0xe9]), Buffer.from('</title>')]), true],
+    ['a firewall page cut in the middle of a letter', Buffer.concat([Buffer.from(`<html><p>${'x'.repeat(502)}`), Buffer.from('é')]), true],
+  ];
+  for (const script of [INSTALL_SH, INSTALL_APP_SH])
+    test(path.basename(script), () => {
+      const check = fs.readFileSync(script, 'utf8').match(/^is_html_block\(\) \{\n[\s\S]*?^\}$/m)?.[0];
+      assert.ok(check, 'the check is there');
+      const bin = macTr();
+      for (const [what, bytes, page] of cases) {
+        const file = path.join(bin, 'download');
+        fs.writeFileSync(file, bytes);
+        const r: { status: number | null; stderr: string } = spawnSync('sh', ['-c', `${check}\nis_html_block "$1" "$2"`, 'sh', file, 'application/octet-stream'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, LANG: 'en_US.UTF-8' } });
+        assert.deepEqual([r.status === 0, r.stderr], [page, ''], what);
+      }
+      const typed = spawnSync('sh', ['-c', `${check}\nis_html_block "$1" "$2"`, 'sh', '/dev/null', 'Text/HTML; charset=utf-8'], { env: { PATH: `${bin}:${process.env.PATH}`, LANG: 'en_US.UTF-8' } });
+      assert.equal(typed.status, 0, 'what the server says it is counts too');
+    });
+});
+
 describe('INSTALL-MIRROR1: desktop/updater.mjs fallback and verification', () => {
   test('blocked, timeout, 200 HTML block page, both down, unpinned redirect', async () => {
     const zipName = 'Kriya-One-9.3.0-arm64-unsigned.zip';

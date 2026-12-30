@@ -88,7 +88,8 @@ host_of() { printf '%s' "$1" | sed -n 's#^[A-Za-z][A-Za-z0-9+.-]*://\([^/:?#@]*\
 mirror_url() { case "$1" in https://getkriya.in/*|https://getkriya.in) printf 'https://%s%s\n' "$MIRROR_HOST" "${1#https://getkriya.in}" ;; *) return 1 ;; esac; }
 is_html_block() {
   case "$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')" in text/html*) return 0 ;; esac
-  head -c 512 "$1" 2>/dev/null | tr -d '\000' | tr '[:upper:]' '[:lower:]' | grep -Eq '^[[:space:]]*(<!doctype[[:space:]]+html|<html([[:space:]>]|$))'
+  # Bytes, not letters (LC_ALL=C): a package is no text, and the Mac's tr stops at it with "Illegal byte sequence".
+  head -c 512 "$1" 2>/dev/null | LC_ALL=C tr -d '\000' | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C grep -Eq '^[[:space:]]*(<!doctype[[:space:]]+html|<html([[:space:]>]|$))'
 }
 url_ok() {
   _h=$(host_of "$1")
