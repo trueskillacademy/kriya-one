@@ -30,14 +30,14 @@ export function mirrorReleaseUrl(url: string): string | null {
   return u.toString();
 }
 
-export function isAllowedReleaseUrl(url: string, extraAllowedUrl?: string): boolean {
+export function isAllowedReleaseUrl(url: string, extraAllowedUrl?: string, allowFile = false): boolean {
   let u: URL;
   try {
     u = new URL(url);
   } catch {
     return false;
   }
-  if (u.protocol === 'file:') return true;
+  if (u.protocol === 'file:') return allowFile;
   const host = u.hostname.toLowerCase();
   if (u.protocol === 'https:') {
     let extraHost = '';
@@ -68,7 +68,7 @@ async function resolveReleaseResponseOnce(
 ): Promise<{ res: Response; finalUrl: string }> {
   let cur = url;
   for (let i = 0; i <= 5; i++) {
-    if (!isAllowedReleaseUrl(cur, opts.extraAllowedUrl)) {
+    if (!isAllowedReleaseUrl(cur, opts.extraAllowedUrl, i === 0)) {
       throw new Error(`refused ${cur}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere`);
     }
     const res = await opts.fetchImpl(cur, {

@@ -61,6 +61,7 @@ if (-not $App -and -not $Version -and $PSCommandPath) {
 if (-not $App -and -not $Check -and -not $Uninstall) {
   $Pinned = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app')
   $MirrorHost = 'kriya-ai.web.app'; $script:UsedMirror = $false
+  $Curl = if (Get-Command curl.exe -ErrorAction SilentlyContinue) { 'curl.exe' } else { 'curl' }
   $manifestUrl = if ($env:KRIYA_UPDATE_MANIFEST_URL) { $env:KRIYA_UPDATE_MANIFEST_URL } elseif ($Version) { "$RepoUrl/releases/download/v$Version/latest.json" } else { "$RepoUrl/releases/latest/download/latest.json" }
   function HostOf([string]$u) { try { ([Uri]$u).Host.ToLowerInvariant() } catch { '' } }
   function UrlOk([string]$u) {
@@ -72,19 +73,38 @@ if (-not $App -and -not $Check -and -not $Uninstall) {
   function MirrorUrl([string]$u) { if ($u -match '^https://getkriya\.in(/.*)?$') { return "https://$MirrorHost$($Matches[1])" }; return '' }
   function Test-HtmlBlock([string]$file, [string]$ct) {
     if ($ct -match '(?i)^text/html') { return $true }
-    try { $b = [IO.File]::ReadAllBytes($file); return ([Text.Encoding]::UTF8.GetString($b, 0, [Math]::Min($b.Length, 512)) -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))') } catch { return $false }
+    if (-not (Test-Path -LiteralPath $file)) { return $false }
+    try {
+      $fs = [IO.File]::OpenRead($file)
+      try { $b = New-Object byte[] 512; $n = $fs.Read($b, 0, 512) } finally { $fs.Dispose() }
+      return ([Text.Encoding]::UTF8.GetString($b, 0, $n) -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))')
+    } catch { return $false }
+  }
+  function Fetch-Once([string]$u, [string]$out) {
+    $cur = $u
+    for ($n = 0; $n -le 5; $n++) {
+      if (-not (UrlOk $cur)) { throw "refused ${cur}: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere" }
+      $r = & $Curl -sS --connect-timeout 20 --max-redirs 0 -o $out -w '%{http_code}|%{redirect_url}|%{content_type}' $cur
+      if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; throw "couldn't reach $cur" }
+      $parts = "$r" -split '\|', 3
+      $code = $parts[0]; $loc = if ($parts.Count -gt 1) { $parts[1] } else { '' }; $ct = if ($parts.Count -gt 2) { $parts[2] } else { '' }
+      if (@('301', '302', '303', '307', '308') -contains $code) {
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+        if (-not $loc) { throw "redirect without Location from $cur" }
+        $cur = $loc; continue
+      }
+      if ($code -ne '200') { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; throw "HTTP $code from $cur" }
+      if (Test-HtmlBlock $out $ct) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; throw "refused ${cur}: got an HTML page instead of a Kriya file (blocked by a firewall?)" }
+      return
+    }
+    throw "too many redirects from $u"
   }
   function Fetch-Checked([string]$u, [string]$out) {
     $m = MirrorUrl $u; $target = if ($script:UsedMirror -and $m) { $m } else { $u }
+    $lastErr = ''
     foreach ($tryUrl in $(if ($m -and -not $script:UsedMirror) { @($target, $m) } else { @($target) })) {
       if ($tryUrl -eq $m -and $target -ne $m) { $script:UsedMirror = $true; Say "getkriya.in could not be reached; trying $MirrorHost instead." }
-      if (-not (UrlOk $tryUrl)) { $lastErr = "refused ${tryUrl}: Kriya downloads only over HTTPS from its release hosts"; continue }
-      try {
-        $resp = Invoke-WebRequest -UseBasicParsing -Uri $tryUrl -OutFile $out -PassThru
-        $ct = if ($resp.Headers['Content-Type']) { "$($resp.Headers['Content-Type'])" } else { '' }
-        if (Test-HtmlBlock $out $ct) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue; $lastErr = "refused ${tryUrl}: got an HTML page instead of a Kriya file (blocked by a firewall?)"; continue }
-        return
-      } catch { $lastErr = $_.Exception.Message }
+      try { Fetch-Once $tryUrl $out; return } catch { $lastErr = $_.Exception.Message }
     }
     Die $lastErr
   }

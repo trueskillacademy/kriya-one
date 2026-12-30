@@ -522,6 +522,33 @@ describe('INSTALL-MIRROR1: server/oneversion.ts + server/nativeupdater.ts fallba
     );
   });
 
+  test('refuses redirects to file:// and unpinned hosts (file: allowed only as caller initial URL)', async () => {
+    assert.equal(oneVersion.isAllowedReleaseUrl('file:///etc/passwd'), false, 'file: must not be allowed by default / on redirects');
+    assert.equal(oneVersion.isAllowedReleaseUrl('file:///etc/passwd', undefined, true), true, 'file: allowed only when explicitly initial URL');
+    assert.equal(oneVersion.isAllowedReleaseUrl('https://evil.example/a.tar.gz'), false);
+
+    // Redirect to file:///etc/passwd on both primary and mirror -> refused
+    const pFile = await startStandIn({ kind: 'redirect-evil', target: 'file:///etc/passwd' });
+    const mFile = await startStandIn({ kind: 'redirect-evil', target: 'file:///etc/passwd' });
+    await assert.rejects(
+      () => oneVersion.fetchWithMirror('https://getkriya.in/rel/latest.json', { fetchImpl: makeTlsFetch(pFile.port, mFile.port) }),
+      /refused file:\/\/\/etc\/passwd/,
+    );
+    const dlDir = fs.mkdtempSync(path.join(ROOT, 'redir-dl-'));
+    await assert.rejects(
+      () => oneVersion.downloadToFileWithMirror('https://getkriya.in/rel/app.tar.gz', path.join(dlDir, 'app.part'), { fetchImpl: makeTlsFetch(pFile.port, mFile.port) }),
+      /refused file:\/\/\/etc\/passwd/,
+    );
+
+    // Redirect to unpinned HTTPS host -> refused
+    const pEvil = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
+    const mEvil = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
+    await assert.rejects(
+      () => oneVersion.fetchWithMirror('https://getkriya.in/rel/latest.json', { fetchImpl: makeTlsFetch(pEvil.port, mEvil.port) }),
+      /refused https:\/\/evil\.example/,
+    );
+  });
+
   test('streams update asset directly to partPath on disk without buffering whole body in memory', async () => {
     const chunk1 = Buffer.alloc(256 * 1024, 0x41); // 256 KiB 'A'
     const chunk2 = Buffer.alloc(256 * 1024, 0x42); // 256 KiB 'B'
@@ -640,15 +667,55 @@ describe('INSTALL-MIRROR1: npm/kriya-host + npm/kriya-clicker launcher fallback'
 });
 
 describe('INSTALL-MIRROR1: Windows PowerShell installers static checks', () => {
-  test('install.ps1 and install-app.ps1 pin hosts, detect HTML block pages, and fall back to kriya-ai.web.app', () => {
+  test('install.ps1 and install-app.ps1 pin hosts, detect HTML block pages, follow redirects manually, and fall back to kriya-ai.web.app', () => {
     for (const file of [INSTALL_PS1, INSTALL_APP_PS1]) {
       const text = fs.readFileSync(file, 'utf8');
       assert.match(text, /getkriya\.in/, path.basename(file));
       assert.match(text, /kriya-ai\.web\.app/, path.basename(file));
       assert.match(text, /text\/html|<!doctype|<html/i, `${path.basename(file)} detects HTML block page`);
+      assert.match(text, /--max-redirs 0/, `${path.basename(file)} follows redirects manually`);
       assert.ok(!/[^\x00-\x7F]/.test(text), `${path.basename(file)} stays ASCII-only for Windows PowerShell 5.1`);
     }
-    const ps1Lines = fs.readFileSync(INSTALL_PS1, 'utf8').split('\n').length;
+    const ps1Text = fs.readFileSync(INSTALL_PS1, 'utf8');
+    assert.ok(!/Invoke-WebRequest/.test(ps1Text), 'install.ps1 must not use Invoke-WebRequest (auto-follows redirects)');
+    const ps1Lines = ps1Text.split('\n').length;
     assert.ok(ps1Lines < 200, `install.ps1 stays under 200 lines (${ps1Lines})`);
+  });
+
+  test('install.ps1 Fetch-Checked refuses redirect to an unpinned host (via pwsh when available)', async (t) => {
+    const pwsh = process.env.KRIYA_PWSH || (spawnSync('which', ['pwsh'], { encoding: 'utf8' }).stdout || '').trim();
+    if (!pwsh) {
+      t.skip('pwsh not available on PATH (set KRIYA_PWSH to run)');
+      return;
+    }
+    const pEvil = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
+    const mEvil = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
+    const curlHome = writeCurlHome(pEvil.port, mEvil.port);
+    const outFile = path.join(ROOT, 'ps1-redir-out.json');
+    const harness = `
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('${INSTALL_PS1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errs)
+if ($errs.Count) { throw "parse error: $($errs[0].Message)" }
+$Pinned = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app')
+$MirrorHost = 'kriya-ai.web.app'; $script:UsedMirror = $false
+$Curl = 'curl'
+$manifestUrl = 'https://getkriya.in/rel/latest.json'
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+  if (@('Say','Die','HostOf','UrlOk','MirrorUrl','Test-HtmlBlock','Fetch-Once','Fetch-Checked') -contains $fn.Name) {
+    Invoke-Expression $fn.Extent.Text
+  }
+}
+Fetch-Checked 'https://getkriya.in/rel/latest.json' '${outFile.replace(/'/g, "''")}'
+`;
+    const r = await runAsync(pwsh, ['-NoProfile', '-NonInteractive', '-Command', harness], {
+      PATH: process.env.PATH,
+      HOME: ROOT,
+      CURL_HOME: curlHome,
+      CURL_CA_BUNDLE: TLS.certFile,
+    });
+    assert.notEqual(r.status, 0, 'must fail on redirect to unpinned host');
+    assert.match(r.stdout + r.stderr, /refused https:\/\/evil\.example/);
+    assert.equal(fs.existsSync(outFile), false, 'must not leave output file on refused redirect');
   });
 });
