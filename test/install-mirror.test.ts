@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -667,29 +668,94 @@ describe('INSTALL-MIRROR1: npm/kriya-host + npm/kriya-clicker launcher fallback'
 });
 
 describe('INSTALL-MIRROR1: Windows PowerShell installers static checks', () => {
-  test('install.ps1 and install-app.ps1 pin hosts, detect HTML block pages, follow redirects manually, and fall back to kriya-ai.web.app', () => {
+  test('install.ps1 uses .NET with manual redirects, system proxy (proxy-only creds), streaming and timeouts; install-app.ps1 reads only 512 bytes in Test-HtmlBlock', () => {
     for (const file of [INSTALL_PS1, INSTALL_APP_PS1]) {
       const text = fs.readFileSync(file, 'utf8');
       assert.match(text, /getkriya\.in/, path.basename(file));
       assert.match(text, /kriya-ai\.web\.app/, path.basename(file));
       assert.match(text, /text\/html|<!doctype|<html/i, `${path.basename(file)} detects HTML block page`);
-      assert.match(text, /--max-redirs 0/, `${path.basename(file)} follows redirects manually`);
       assert.ok(!/[^\x00-\x7F]/.test(text), `${path.basename(file)} stays ASCII-only for Windows PowerShell 5.1`);
     }
     const ps1Text = fs.readFileSync(INSTALL_PS1, 'utf8');
     assert.ok(!/Invoke-WebRequest/.test(ps1Text), 'install.ps1 must not use Invoke-WebRequest (auto-follows redirects)');
-    const ps1Lines = ps1Text.split('\n').length;
-    assert.ok(ps1Lines < 200, `install.ps1 stays under 200 lines (${ps1Lines})`);
+    assert.ok(!/curl\.exe/.test(ps1Text), 'install.ps1 must use .NET instead of curl.exe so Windows system proxy works');
+    assert.match(ps1Text, /AllowAutoRedirect\s*=\s*\$false/, 'install.ps1 turns automatic redirects off');
+    assert.match(ps1Text, /GetSystemWebProxy|DefaultWebProxy/, 'install.ps1 uses the system proxy');
+    assert.match(ps1Text, /DefaultCredentials/, 'install.ps1 sets user default credentials for the proxy');
+    assert.match(ps1Text, /UseDefaultCredentials\s*=\s*\$false/, 'install.ps1 never sends default credentials to the download host');
+    assert.match(ps1Text, /\.Timeout\s*=/, 'install.ps1 sets a connection timeout');
+    assert.match(ps1Text, /ReadWriteTimeout|ReadAsync/, 'install.ps1 sets a stall timeout while streaming');
+    assert.match(ps1Text, /GetResponseStream/, 'install.ps1 streams the response body to file');
+
+    const appPs1Text = fs.readFileSync(INSTALL_APP_PS1, 'utf8');
+    assert.match(appPs1Text, /--max-redirs 0/, 'install-app.ps1 follows redirects manually');
+    assert.ok(!/ReadAllBytes/.test(appPs1Text), 'install-app.ps1 Test-HtmlBlock must not read the whole file into memory');
+    assert.match(appPs1Text, /OpenRead[\s\S]{0,200}Read\(/, 'install-app.ps1 Test-HtmlBlock reads only the first 512 bytes');
   });
 
-  test('install.ps1 download functions executed via pwsh: blocked, block page 200, wrong hash, both down, bad redirect', async (t) => {
+  test('install.ps1 .NET download functions executed via pwsh through a stand-in proxy: proxy required, blocked, block page 200, wrong hash, both down, bad redirect', async (t) => {
     const pwsh = process.env.KRIYA_PWSH || (spawnSync('which', ['pwsh'], { encoding: 'utf8' }).stdout || '').trim();
     if (!pwsh) {
       t.skip('pwsh not available on PATH (set KRIYA_PWSH to run)');
       return;
     }
-    const runPs1 = async (primaryPort: number, mirrorPort: number, url: string, expectedSha?: string) => {
-      const curlHome = writeCurlHome(primaryPort, mirrorPort);
+
+    /** Minimal HTTP CONNECT stand-in proxy routing getkriya.in -> primaryPort and kriya-ai.web.app -> mirrorPort. */
+    const startProxy = async (routes: Record<string, number>) => {
+      const port = await freePort(1);
+      const hits: string[] = [];
+      const sockets = new Set<net.Socket>();
+      const srv = net.createServer((client) => {
+        sockets.add(client);
+        client.on('close', () => sockets.delete(client));
+        let buf = '';
+        const onData = (chunk: Buffer) => {
+          buf += chunk.toString('latin1');
+          const end = buf.indexOf('\r\n\r\n');
+          if (end === -1) return;
+          client.off('data', onData);
+          const head = buf.slice(0, end);
+          const rest = Buffer.from(buf.slice(end + 4), 'latin1');
+          const m = head.match(/^CONNECT\s+([^:\s]+):(\d+)\s+HTTP\/1\.[01]/i);
+          if (!m) {
+            client.end('HTTP/1.1 405 Method Not Allowed\r\n\r\n');
+            return;
+          }
+          const host = m[1]!.toLowerCase();
+          hits.push(host);
+          const targetPort = routes[host];
+          if (!targetPort) {
+            client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+            return;
+          }
+          const upstream = net.connect(targetPort, '127.0.0.1', () => {
+            client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            if (rest.length) upstream.write(rest);
+            client.pipe(upstream);
+            upstream.pipe(client);
+          });
+          sockets.add(upstream);
+          upstream.on('close', () => sockets.delete(upstream));
+          upstream.on('error', () => {
+            client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+          });
+          client.on('error', () => upstream.destroy());
+        };
+        client.on('data', onData);
+      });
+      await new Promise<void>((resolve) => srv.listen(port, '127.0.0.1', resolve));
+      return {
+        port,
+        hits,
+        close: () =>
+          new Promise<void>((resolve) => {
+            for (const s of sockets) s.destroy();
+            srv.close(() => resolve());
+          }),
+      };
+    };
+
+    const runPs1 = async (proxyPort: number, url: string, expectedSha?: string) => {
       const outDir = fs.mkdtempSync(path.join(ROOT, 'ps1-exec-'));
       const outFile = path.join(outDir, 'payload.bin');
       const shaCheck = expectedSha
@@ -702,7 +768,6 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile('${INSTALL_PS1.
 if ($errs.Count) { throw "parse error: $($errs[0].Message)" }
 $Pinned = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getkriya.in', 'kriya-ai.web.app')
 $MirrorHost = 'kriya-ai.web.app'; $script:UsedMirror = $false
-$Curl = 'curl'
 $manifestUrl = 'https://getkriya.in/rel/latest.json'
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
   if (@('Say','Die','HostOf','UrlOk','MirrorUrl','Test-HtmlBlock','Fetch-Once','Fetch-Checked') -contains $fn.Name) {
@@ -716,8 +781,9 @@ Write-Output 'PS1_OK'
       const r = await runAsync(pwsh, ['-NoProfile', '-NonInteractive', '-Command', harness], {
         PATH: process.env.PATH,
         HOME: ROOT,
-        CURL_HOME: curlHome,
-        CURL_CA_BUNDLE: TLS.certFile,
+        HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+        HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+        SSL_CERT_FILE: TLS.certFile,
       });
       return { ...r, outFile };
     };
@@ -726,52 +792,97 @@ Write-Output 'PS1_OK'
     const goodSha = sha(payload);
     const okFiles = new Map<string, Buffer>([['/rel/app.tar.gz', payload]]);
 
-    // 1. Blocked (403) -> falls back to kriya-ai.web.app once and passes SHA-256
+    // 0. Stand-in proxy required: primary reachable ONLY through the stand-in proxy
+    const p0 = await startStandIn({ kind: 'ok', files: okFiles });
+    const proxy0 = await startProxy({ 'getkriya.in': p0.port });
+    try {
+      const r0 = await runPs1(proxy0.port, 'https://getkriya.in/rel/app.tar.gz', goodSha);
+      assert.equal(r0.status, 0, r0.stdout + r0.stderr);
+      assert.match(r0.stdout, /PS1_OK/);
+      assert.ok(proxy0.hits.includes('getkriya.in'), 'download went through the stand-in proxy');
+      assert.equal(fs.readFileSync(r0.outFile).equals(payload), true);
+    } finally {
+      await proxy0.close();
+    }
+
+    // 1. Blocked (403) -> falls back to kriya-ai.web.app once through proxy and passes SHA-256
     const p1 = await startStandIn({ kind: 'blocked', status: 403 });
     const m1 = await startStandIn({ kind: 'ok', files: okFiles });
-    const r1 = await runPs1(p1.port, m1.port, 'https://getkriya.in/rel/app.tar.gz', goodSha);
-    assert.equal(r1.status, 0, r1.stdout + r1.stderr);
-    assert.match(r1.stdout, /kriya-ai\.web\.app/);
-    assert.match(r1.stdout, /PS1_OK/);
-    assert.equal(fs.readFileSync(r1.outFile).equals(payload), true);
+    const proxy1 = await startProxy({ 'getkriya.in': p1.port, 'kriya-ai.web.app': m1.port });
+    try {
+      const r1 = await runPs1(proxy1.port, 'https://getkriya.in/rel/app.tar.gz', goodSha);
+      assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+      assert.match(r1.stdout, /kriya-ai\.web\.app/);
+      assert.match(r1.stdout, /PS1_OK/);
+      assert.ok(proxy1.hits.includes('kriya-ai.web.app'), 'mirror request went through proxy');
+      assert.equal(fs.readFileSync(r1.outFile).equals(payload), true);
+    } finally {
+      await proxy1.close();
+    }
 
     // 2. Block page with HTTP 200 -> falls back to mirror; both block page -> refused
     const p2 = await startStandIn({ kind: 'block-page' });
     const m2 = await startStandIn({ kind: 'ok', files: okFiles });
-    const r2 = await runPs1(p2.port, m2.port, 'https://getkriya.in/rel/app.tar.gz', goodSha);
-    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
-    assert.match(r2.stdout, /kriya-ai\.web\.app/);
-    assert.match(r2.stdout, /PS1_OK/);
+    const proxy2 = await startProxy({ 'getkriya.in': p2.port, 'kriya-ai.web.app': m2.port });
+    try {
+      const r2 = await runPs1(proxy2.port, 'https://getkriya.in/rel/app.tar.gz', goodSha);
+      assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+      assert.match(r2.stdout, /kriya-ai\.web\.app/);
+      assert.match(r2.stdout, /PS1_OK/);
+    } finally {
+      await proxy2.close();
+    }
 
     const p2b = await startStandIn({ kind: 'block-page' });
     const m2b = await startStandIn({ kind: 'block-page' });
-    const r2b = await runPs1(p2b.port, m2b.port, 'https://getkriya.in/rel/app.tar.gz');
-    assert.notEqual(r2b.status, 0);
-    assert.match(r2b.stdout + r2b.stderr, /HTML|block/i);
-    assert.equal(m2b.hits.length, 1);
+    const proxy2b = await startProxy({ 'getkriya.in': p2b.port, 'kriya-ai.web.app': m2b.port });
+    try {
+      const r2b = await runPs1(proxy2b.port, 'https://getkriya.in/rel/app.tar.gz');
+      assert.notEqual(r2b.status, 0);
+      assert.match(r2b.stdout + r2b.stderr, /HTML|block/i);
+      assert.equal(m2b.hits.length, 1);
+    } finally {
+      await proxy2b.close();
+    }
 
     // 3. Wrong hash from mirror -> refused
     const p3 = await startStandIn({ kind: 'blocked', status: 403 });
     const m3 = await startStandIn({ kind: 'ok', files: okFiles });
-    const r3 = await runPs1(p3.port, m3.port, 'https://getkriya.in/rel/app.tar.gz', '0'.repeat(64));
-    assert.notEqual(r3.status, 0);
-    assert.match(r3.stdout + r3.stderr, /SHA-256 doesn't match/);
+    const proxy3 = await startProxy({ 'getkriya.in': p3.port, 'kriya-ai.web.app': m3.port });
+    try {
+      const r3 = await runPs1(proxy3.port, 'https://getkriya.in/rel/app.tar.gz', '0'.repeat(64));
+      assert.notEqual(r3.status, 0);
+      assert.match(r3.stdout + r3.stderr, /SHA-256 doesn't match/);
+    } finally {
+      await proxy3.close();
+    }
 
     // 4. Both down -> fails cleanly
     const dead1 = await freePort(1);
     const dead2 = await freePort(1);
-    const r4 = await runPs1(dead1, dead2, 'https://getkriya.in/rel/app.tar.gz');
-    assert.notEqual(r4.status, 0);
-    assert.match(r4.stdout + r4.stderr, /kriya-ai\.web\.app/);
-    assert.equal(fs.existsSync(r4.outFile), false);
+    const proxy4 = await startProxy({ 'getkriya.in': dead1, 'kriya-ai.web.app': dead2 });
+    try {
+      const r4 = await runPs1(proxy4.port, 'https://getkriya.in/rel/app.tar.gz');
+      assert.notEqual(r4.status, 0);
+      assert.match(r4.stdout + r4.stderr, /kriya-ai\.web\.app/);
+      assert.equal(fs.existsSync(r4.outFile), false);
+    } finally {
+      await proxy4.close();
+    }
 
-    // 5. Bad redirect -> refused
+    // 5. Bad redirect -> refused BEFORE connecting to evil.example
     const p5 = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
     const m5 = await startStandIn({ kind: 'redirect-evil', target: 'https://evil.example/payload.tar.gz' });
-    const r5 = await runPs1(p5.port, m5.port, 'https://getkriya.in/rel/app.tar.gz');
-    assert.notEqual(r5.status, 0);
-    assert.match(r5.stdout + r5.stderr, /refused https:\/\/evil\.example/);
-    assert.equal(fs.existsSync(r5.outFile), false);
+    const proxy5 = await startProxy({ 'getkriya.in': p5.port, 'kriya-ai.web.app': m5.port });
+    try {
+      const r5 = await runPs1(proxy5.port, 'https://getkriya.in/rel/app.tar.gz');
+      assert.notEqual(r5.status, 0);
+      assert.match(r5.stdout + r5.stderr, /refused https:\/\/evil\.example/);
+      assert.equal(proxy5.hits.includes('evil.example'), false, 'never connects to unpinned redirect host');
+      assert.equal(fs.existsSync(r5.outFile), false);
+    } finally {
+      await proxy5.close();
+    }
   });
 
   test('install-app.ps1 download functions executed via pwsh: blocked, block page 200, wrong hash, both down, bad redirect', async (t) => {

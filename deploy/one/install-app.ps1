@@ -65,10 +65,9 @@ function Test-HtmlBlock([string]$file, [string]$ct) {
   if ($ct -match '(?i)^text/html') { return $true }
   if (-not (Test-Path -LiteralPath $file)) { return $false }
   try {
-    $bytes = [IO.File]::ReadAllBytes($file)
-    $n = [Math]::Min($bytes.Length, 512)
-    $head = [Text.Encoding]::UTF8.GetString($bytes, 0, $n)
-    return ($head -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))')
+    $fs = [IO.File]::OpenRead($file)
+    try { $b = New-Object byte[] 512; $n = $fs.Read($b, 0, 512) } finally { $fs.Dispose() }
+    return ([Text.Encoding]::UTF8.GetString($b, 0, $n) -match '(?i)^\s*(<!doctype\s+html|<html(\s|>|$))')
   } catch { return $false }
 }
 function UrlOk([string]$u) {
