@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OFFERED } from '../web/help/offered.js';
 import * as publish from './publish.ts';
 import * as rules from './publishrules.ts';
 import type { Verb } from './verbs.ts';
@@ -35,7 +36,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
         })
         .optional()
         .describe('Optional overrides on top of what was inferred from description'),
-      agents: z.boolean().optional().describe('AI agents shall use the app too (MCP)'),
+      ...(OFFERED ? { agents: z.boolean().optional().describe('AI agents shall use the app too (MCP)') } : {}),
     },
     roles: masterOnly,
     run: (a) => publish.openAppWizardWithCloud(a),

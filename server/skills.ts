@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { paths, REPO } from './config.ts';
 import { removeLinkEntry } from './nolinks.ts';
 import { atomicWrite, store as chatStore } from './store.ts';
+import { OFFERED } from '../web/help/offered.js';
 
 // Skills: how Kriya does a recurring job, one folder per skill in $UPA_HOME/skills (/agent/skills in a container: the
 // data volume, backed up with the agent, writable by the sessions like memory), in the Claude Code Agent Skills format
@@ -588,16 +590,37 @@ export function skillFingerprint(dir: string): string | null {
 
 /** The fingerprint of every version of a bundled skill Kriya ever shipped (templates/skills), for installs from before
  *  skills-bundled.json recorded what it copied in (0.4.15 and the 0.4.16 pre-releases): one of these unchanged is
- *  brought up to date. Changing a bundled skill: add its new fingerprint at the end (test/skills.test.ts checks). */
+ *  brought up to date. Changing a bundled skill: add its new fingerprint at the end (test/skills.test.ts checks), and of canvas-app and
+ *  put-it-online also the one without AI agents (OF_AGENTS below; test/agents-switch.test.ts checks). */
 export const SHIPPED_BUNDLED: Record<string, string[]> = {
   'audio-summary': ['24bef4f4bc21e7a44534e85d9401cd41a7000b8554bb8b4173e7a44969033b3a', '01cb4499a33214f6e89411b68fd93f3185636521d0c1b7cc07b9ad85d9774307', 'd4b4e71288d92b558e3da98b6d966b7fe2f7c19273416899f6f3f662ba244dc2'],
   'write-a-skill': ['4c5a65661c2e3b28e89b34ce0b13a506469c525800add5d9635100ecfa7bdc71', '4bd6ac6780943582fd1b4978f95bad5a68e060a95bd54a4d5e5956c4cc980e37'],
   'meeting-coach-pack': ['d7c4656a53c6a1321a931517614dfea0bf67798bfce79888f05b2f2d1584c6ec', '8dde61d665c38ff08373b901fdff95818d0c9c76df8441c5601cfff41ff18e37', '5add854a20e9b6b6823cbfa05329ec287d0113c5024891e5bc2b009f5ec0effd', 'dddcec94c4fbb75ca77e13d6e84d21c71f9d0adcbe87d9b85b906e382d11c844', '4a877ad6638a1f60be9e5b550d9337e6e3343f26ae4644b90f37fa112cbf8575'],
-  'canvas-app': ['3d854b3db9243154d84f5c321a8390cdfa3179782f8a68ed19e3f0422fd08f94', '692a74cfe6fe7d2f51ed122595b543ac48c1f6dae38bef7c33b84a0af501f490', '1585a9d3b671eaa4433260340a2468b6f690a5124c681fbce8581ceadf95358b', 'c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb', 'e6f1b93af2eae3f7c1948acbdcef34fb58608883cb260564875d20b54c069ac2', '7ea9699fb6218a4fe64195b4776ec1a9a9ab8adb6588f2e397b5ce0add9c00f6', '54d431c83d3a393396e697dd0a3eba1eebd3774cfa65753f8221bbd529f2b5ff', 'd1e0870c2cce1efa7e14378424f2417b5c63e516b1c82e84a467d609128ec191', '86433ab0d506b93f4d2be91498905cfa0631ad766a28098e7da9e16c361fcfca', 'd6ba981fca54ea9f402fbebbda87e95c3f58f8905a83429a3ac15b2a1aaf0d7c', '07186222b36a49026a6088bef9261b1a8af2806753d0da8a79e0a8ce1c4c4f1e', 'eefce2680f4d78f1d21af9e290324f9c9ae1ebc46424fea71e2b02e7e7411f5c', '937531d28c6d2bcd71c181f029c648efaf5826a686c7912125dde7b23818e099'],
-  'put-it-online': ['e10839ccf5c7967b9a00f342765c6164d501d7d113779e1ba7e7708a13df276d', 'ae3d957cefb2509b716bafb8ecea298f7d95fa90ef6394ad346d949e5238b015', 'b495fc7c5e1f7f540329718a051c32fb47ad6e51eebb55485008de7654c29e0a', '3395f466665b17f97e75a5521ca90cf458cea0373b1355e425c86bbea5f95f2b', '4108229f1215b09ae9cb36b41089067ba8682ffa1d7801ceb16dcef98e37535a', 'f145caaa88334f1f1dabdb1d8c3550ec0ee0e8a8f34b1ded17bb81480925a9e4'],
+  'canvas-app': ['3d854b3db9243154d84f5c321a8390cdfa3179782f8a68ed19e3f0422fd08f94', '692a74cfe6fe7d2f51ed122595b543ac48c1f6dae38bef7c33b84a0af501f490', '1585a9d3b671eaa4433260340a2468b6f690a5124c681fbce8581ceadf95358b', 'c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb', 'e6f1b93af2eae3f7c1948acbdcef34fb58608883cb260564875d20b54c069ac2', '7ea9699fb6218a4fe64195b4776ec1a9a9ab8adb6588f2e397b5ce0add9c00f6', '54d431c83d3a393396e697dd0a3eba1eebd3774cfa65753f8221bbd529f2b5ff', 'd1e0870c2cce1efa7e14378424f2417b5c63e516b1c82e84a467d609128ec191', '86433ab0d506b93f4d2be91498905cfa0631ad766a28098e7da9e16c361fcfca', 'd6ba981fca54ea9f402fbebbda87e95c3f58f8905a83429a3ac15b2a1aaf0d7c', '07186222b36a49026a6088bef9261b1a8af2806753d0da8a79e0a8ce1c4c4f1e', 'eefce2680f4d78f1d21af9e290324f9c9ae1ebc46424fea71e2b02e7e7411f5c', '937531d28c6d2bcd71c181f029c648efaf5826a686c7912125dde7b23818e099', 'cdf3a18402451cda9f9fa1aeea10b9ae51e848468a33cd18cb81ed684d0111e0'],
+  'put-it-online': ['e10839ccf5c7967b9a00f342765c6164d501d7d113779e1ba7e7708a13df276d', 'ae3d957cefb2509b716bafb8ecea298f7d95fa90ef6394ad346d949e5238b015', 'b495fc7c5e1f7f540329718a051c32fb47ad6e51eebb55485008de7654c29e0a', '3395f466665b17f97e75a5521ca90cf458cea0373b1355e425c86bbea5f95f2b', '4108229f1215b09ae9cb36b41089067ba8682ffa1d7801ceb16dcef98e37535a', 'f145caaa88334f1f1dabdb1d8c3550ec0ee0e8a8f34b1ded17bb81480925a9e4', '3c9ef22454780ae5c1f6c3b3e092e65f411cb7d81515dbba68ce7b238c0c8d02'],
   '3d-studio': ['e7eee09d8a718f17d72ce5669173ab21f30dffe86f7b721d7139432b771a78d9', 'a6101124113d3e7e307b7305036f053bda488553e6867075ab4987f9f8d83327', '44a47f898f2bf58751975ab7c42e93d54954b514ccb508785f91f04baacad4c4'],
   'office-files': ['553e2a1277290196f8b5a3d3e836723e8de7d387d32722d3fbe1b79ba37c13f6', 'e54ce5990fbfd63770de7c00bbe8713c9309ebd89bf03595ccda926c2d0a7f2a', '2a810910dbe4d7a455205f564f5366d08b6decd5a1ec864daf26ea25f2fd0753', '833500fe1f3c791013f80cd7108e9eeb2fb7fe9e07530f8a3b433bd29bf850e5'],
 };
+
+/** What the skills say of AI agents that use an app: a whole point of a list, or a sentence at the end of its line. */
+const OF_AGENTS = /^- \*\*AI agents use the app too\*\*.*\n\n?| If AI agents \(Claude, MCP\) shall use the app too: `agents: true`\./gm;
+/** The skill as it is copied in: while AI agents are not offered (web/help/offered.js), one that speaks of them is made without that, in `tmp`. */
+function bundledDir(from: string, n: string, tmp: () => string): string {
+  const dir = path.join(from, n);
+  if (OFFERED) return dir;
+  let md: string;
+  try {
+    md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+  } catch {
+    return dir;
+  }
+  const without = md.replace(OF_AGENTS, '');
+  if (without === md) return dir;
+  const to = path.join(tmp(), n);
+  fs.cpSync(dir, to, { recursive: true });
+  fs.writeFileSync(path.join(to, 'SKILL.md'), without);
+  return to;
+}
 
 let notices: string[] = [];
 /** What installBundled had to tell the user (an edited bundled skill with a newer version beside it), once. */
@@ -614,6 +637,14 @@ export function takeBundledNotices(): string[] {
  *  user changed stays, and the new version is put beside it in skills/.updates/<name>/ with a notice (once per
  *  version). Returns the skills copied in or updated. `from`: tests only. */
 export function installBundled(log: (s: string) => void = console.log, from = BUNDLED()): string[] {
+  let tmp = '';
+  try {
+    return installFrom(log, from, (n) => bundledDir(from, n, () => (tmp ||= fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-skills-')))));
+  } finally {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+function installFrom(log: (s: string) => void, from: string, dirOf: (n: string) => string): string[] {
   let rec: { seen?: string[]; shipped?: Record<string, string>; offered?: Record<string, string> } = {};
   try {
     rec = JSON.parse(fs.readFileSync(BUNDLED_SEEN(), 'utf8'));
@@ -628,13 +659,14 @@ export function installBundled(log: (s: string) => void = console.log, from = BU
   } catch {}
   let changed = false;
   for (const n of names) {
-    const fresh = skillFingerprint(path.join(from, n));
+    const src = dirOf(n);
+    const fresh = skillFingerprint(src);
     const dir = skillDir(n);
     if (!seen.includes(n)) {
       seen.push(n);
       changed = true;
       if (fs.existsSync(dir)) continue;
-      fs.cpSync(path.join(from, n), dir, { recursive: true });
+      fs.cpSync(src, dir, { recursive: true });
       if (fresh) shipped[n] = fresh;
       out.push(n);
       log(`skills: bundled skill ${n} → skills/${n}/SKILL.md`);
@@ -648,7 +680,7 @@ export function installBundled(log: (s: string) => void = console.log, from = BU
     }
     if (have && (have === shipped[n] || (SHIPPED_BUNDLED[n] ?? []).includes(have))) {
       fs.rmSync(dir, { recursive: true, force: true });
-      fs.cpSync(path.join(from, n), dir, { recursive: true });
+      fs.cpSync(src, dir, { recursive: true });
       shipped[n] = fresh;
       changed = true;
       out.push(n);
@@ -662,7 +694,7 @@ export function installBundled(log: (s: string) => void = console.log, from = BU
     if (!newer || offered[n] === fresh) continue;
     const beside = path.join(paths.skills, '.updates', n);
     fs.rmSync(beside, { recursive: true, force: true });
-    fs.cpSync(path.join(from, n), beside, { recursive: true });
+    fs.cpSync(src, beside, { recursive: true });
     offered[n] = fresh;
     changed = true;
     const msg = `skills: ${n} was changed here, so yours is kept; the new version that came with this update is in skills/.updates/${n}/ to compare`;

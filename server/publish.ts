@@ -1888,7 +1888,7 @@ export async function requestProvision(
   const enableAgents = Boolean(a.enable_agents);
   let plan: agentServer.Plan = 'on';
   if (enableAgents) {
-    if (!app?.agents) throw new PublishError('enable_agents needs app_id of an app that AI agents may use (the tick in Add New App).', 400);
+    if (!app?.agents) throw new PublishError('enable_agents needs app_id of an app that was made for AI agents too.', 400);
     if (createProject) throw new PublishError(`${agentServer.PLAN_NEEDED}, and a new project never is. Create the project first, without enable_agents; then the user switches its plan (${agentServer.planLink(projectId)}) and sets a budget alert; then set the server up.`, 409);
     plan = await agentServer.billing({ token: await getAccessToken(), projectId, bases: apiBases() });
     if (plan === 'off') throw new PublishError(agentServer.planOff(projectId), 402);

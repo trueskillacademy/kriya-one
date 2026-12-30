@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { parseGuide } from '../web/help/helplib.js';
 // @ts-expect-error a page's own script
 import { tick } from '../web/universe/newapp/agents.js';
-// @ts-expect-error a page's own script
 import { OFFERED } from '../web/help/offered.js';
 
 // "AI agents can use this app" is offered or not by one switch: OFFERED in web/help/offered.js. Off means: not

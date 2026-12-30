@@ -179,7 +179,7 @@ describe('with the tick', () => {
     g.plan = null;
     g.calls.length = 0;
     await assert.rejects(publish.runPreview({ plan_id: plan('list').plan_id }), /could not see.*nothing was changed.*publish_provision/s);
-    await assert.rejects(publish.requestProvision({ app_id: 'plain', project_id: P, create_project: false, enable_agents: true }), /the tick/);
+    await assert.rejects(publish.requestProvision({ app_id: 'plain', project_id: P, create_project: false, enable_agents: true }), /made for AI agents too/);
     assert.deepEqual(changes(), []);
   });
   test('set-up: one card with the accounts, their rights and the cost; then least rights, and what was there stays', async () => {
