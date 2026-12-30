@@ -97,7 +97,7 @@ export const MAKERS = {
   devterm: devTermCard,
   version: systemCard,
   progtools: progToolsCard,
-  disk: diskCard,
+  leftovers: diskCard,
   shares: sharesCard,
   backup: backupCard,
   logs: logsCard,

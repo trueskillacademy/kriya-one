@@ -51,7 +51,7 @@ describe('HY1 · Settings → System → Disk', { skip }, () => {
   const sent = (action: string) => mc.calls.filter((c) => c.op === 'leftovers' && c.args.action === action);
   const openDisk = async (page: Page) => {
     await page.addInitScript(() => localStorage.setItem('kriya-settings-mode', 'advanced'));
-    await page.goto(`${k.base}/setup#settings/system/disk`);
+    await page.goto(`${k.base}/setup#settings/system/leftovers`);
     const box = page.locator(`[data-disk-machine="${mc.id}"]`);
     await box.waitFor();
     return box;
