@@ -144,7 +144,7 @@ sha256_file() {
   fi
 }
 
-download_file() {
+download_file_once() {
   _url="$1"
   _dest="$2"
   case "$_url" in
@@ -161,6 +161,13 @@ download_file() {
       fi
       ;;
   esac
+}
+
+download_file() {
+  if download_file_once "$1" "$2"; then return 0; fi
+  case "$1" in file://*) return 1 ;; esac
+  warn "download failed for $1; trying once more..."
+  download_file_once "$1" "$2"
 }
 
 prepend_path_dir() {
@@ -247,7 +254,7 @@ ensure_node() {
   warn "downloading standalone Node.js v${_ver} (${_os_tag}-${_arch_tag}) into $_node_dest..."
   if ! download_file "$_base/SHASUMS256.txt" "$_sums" || ! download_file "$_base/$_tgz" "$_archive"; then
     rm -rf "$_tmp_dir"
-    die "failed to download Node.js v${_ver} from $_base/$_tgz"
+    die "failed to download Node.js v${_ver} from $_base/$_tgz after retrying: check your internet connection and run this again. Nothing was changed."
   fi
 
   _expected=$(awk -v f="$_tgz" '$2 == f || $2 == ("./" f) { print tolower($1); exit }' "$_sums")
@@ -465,7 +472,10 @@ load_native_env() {
 }
 
 save_native_env() {
+  _kdir_new=0
+  [ -d "$KDIR" ] || _kdir_new=1
   mkdir -p "$INSTDIR" "$INSTDIR/agent/.one" "$INSTDIR/agent/state" "$INSTDIR/shared" "$INSTDIR/logs"
+  [ "$_kdir_new" != 1 ] || : >"$KDIR/.kriya-created"
   chmod 700 "$INSTDIR/agent/.one" "$INSTDIR/agent/state"
   (
     umask 077
@@ -1500,6 +1510,14 @@ cmd_uninstall() {
   sandbox_uninstall_offer
   if [ "$PURGE" = 1 ]; then
     rm -rf "$INSTDIR"
+    # MACF3: remove the parent Kriya data folder only if Kriya itself created it and nothing else remains in it.
+    if [ -f "$KDIR/.kriya-created" ]; then
+      _other=$(find "$KDIR" -mindepth 1 -maxdepth 1 ! -name '.kriya-created' 2>/dev/null | head -n 1 || true)
+      if [ -z "$_other" ]; then
+        rm -f "$KDIR/.kriya-created"
+        rmdir "$KDIR" 2>/dev/null && note "removed empty $KDIR (created by Kriya)" || true
+      fi
+    fi
     say "Kriya One Native \"$NAME\" uninstalled and data removed ($INSTDIR)."
   else
     say "Kriya One Native \"$NAME\" uninstalled. Data preserved in $INSTDIR."

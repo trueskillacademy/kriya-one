@@ -127,9 +127,13 @@ resolve() {
   fi
   die "$RESOLVE_ERR"
 }
-fetch() { # fetch URL FILE: a small file (latest.json, SHA256SUMS)
+fetch() { # fetch URL FILE: a small file (latest.json, SHA256SUMS); retries once on failure
   _f=$(resolve "$1")
-  curl -fsS --max-redirs 0 -D "$TMP/headers" -o "$2" "${_f% *}" || die "download failed: $1"
+  if ! curl -fsS --max-redirs 0 -D "$TMP/headers" -o "$2" "${_f% *}"; then
+    printf 'kriya-one install-app: download failed for %s; trying once more...\n' "$1" >&2
+    curl -fsS --max-redirs 0 -D "$TMP/headers" -o "$2" "${_f% *}" ||
+      die "download failed after retrying ($1): check your internet connection and run this again. Nothing was changed."
+  fi
   _ct=$(sed -n 's/^[Cc]ontent-[Tt]ype: *//p' "$TMP/headers" | tail -1 | tr -d '\r')
   if is_html_block "$2" "$_ct"; then rm -f "$2"; die "refused ${_f% *}: got an HTML page instead of a Kriya file (blocked by a firewall?)"; fi
 }
@@ -292,7 +296,17 @@ while kill -0 "$_cp" 2>/dev/null; do
   [ ! -t 1 ] || printf '\r  %s of %s MB ' "$((${_d:-0} / 1048576))" "$((${TOTAL:-0} / 1048576))"
   sleep 1
 done
-if ! wait "$_cp"; then rm -f "$PART"; curl -fsS --max-redirs 0 -o "$PART" "$URL" || die "download failed: $URL"; fi
+if ! wait "$_cp"; then
+  printf 'kriya-one install-app: download failed; trying once more...\n' >&2
+  progress download "Kriya One $V: download failed; trying once more" 0 "${TOTAL:-0}"
+  rm -f "$PART"
+  curl -fsS --max-redirs 0 -D "$TMP/headers" -o "$PART" "$URL" || {
+    rm -f "$PART"
+    die "download failed after retrying ($URL): check your internet connection and run this again. Nothing was changed."
+  }
+  _ct=$(sed -n 's/^[Cc]ontent-[Tt]ype: *//p' "$TMP/headers" | tail -1 | tr -d '\r')
+  if is_html_block "$PART" "$_ct"; then rm -f "$PART"; die "refused $URL: got an HTML page instead of a Kriya file (blocked by a firewall?)"; fi
+fi
 [ ! -t 1 ] || printf '\n'
 progress verify "Checking the download (SHA-256 from the release's SHA256SUMS)"
 [ "$(sha256 "$PART")" = "$WANT" ] || { rm -f "$PART"; die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed"; }
