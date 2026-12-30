@@ -35,6 +35,7 @@ type RpcClient = {
   proc: ChildProcess;
   send: (m: object) => void;
   next: (id: unknown, ms?: number) => Promise<any>;
+  nextMatching: (pred: (m: any) => boolean, label: string, ms?: number) => Promise<any>;
   close: () => Promise<void>;
 };
 
@@ -60,16 +61,17 @@ function spawnRpc(cmd: string, args: string[], env: Record<string, string>): Rpc
     }
   });
   const send = (m: object) => proc.stdin!.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
-  const next = (id: unknown, ms = 15_000) =>
+  const nextMatching = (pred: (m: any) => boolean, label: string, ms = 15_000) =>
     new Promise<any>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error(`timeout waiting for id=${JSON.stringify(id)}; stderr=${stderr}`)), ms);
+      const t = setTimeout(() => reject(new Error(`timeout waiting for ${label}; stderr=${stderr}`)), ms);
       const look = () => {
-        const idx = got.findIndex((m) => m.id === id);
+        const idx = got.findIndex(pred);
         if (idx >= 0) return (clearTimeout(t), resolve(got.splice(idx, 1)[0]));
         waiters.push(look);
       };
       look();
     });
+  const next = (id: unknown, ms = 15_000) => nextMatching((m) => m.id === id, `id=${JSON.stringify(id)}`, ms);
   const close = () =>
     new Promise<void>((resolve) => {
       if (proc.exitCode !== null) return resolve();
@@ -85,7 +87,7 @@ function spawnRpc(cmd: string, args: string[], env: Record<string, string>): Rpc
       });
       proc.stdin!.end();
     });
-  return { proc, send, next, close };
+  return { proc, send, next, nextMatching, close };
 }
 
 const INIT = { method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'lowmem1-test', version: '1' } } };
@@ -117,6 +119,8 @@ fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + '\\n');
 fs.writeFileSync(${JSON.stringify(livePidFile)}, String(process.pid));
 let inited = false;
 let buf = '';
+const extraTools = [];
+const waitingClient = new Map();
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => {
   buf += d;
@@ -126,20 +130,46 @@ process.stdin.on('data', (d) => {
     buf = buf.slice(i + 1);
     if (!line) continue;
     const m = JSON.parse(line);
+    if (m.id !== undefined && m.method === undefined) {
+      const cb = waitingClient.get(JSON.stringify(m.id));
+      if (cb) {
+        waitingClient.delete(JSON.stringify(m.id));
+        cb(m);
+      }
+      continue;
+    }
     const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
     if (m.method === 'initialize') {
       setTimeout(() => {
         inited = true;
-        reply({ protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake-lazy', version: '1.0.0' } });
+        reply({ protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'fake-lazy', version: '1.0.0' } });
       }, 150);
     } else if (m.method === 'tools/list') {
       reply({ tools: [
         { name: 'lazy_echo', description: 'Echo text', inputSchema: { type: 'object', properties: { v: { type: 'string' } } } },
         { name: 'lazy_die', description: 'Crash server', inputSchema: { type: 'object', properties: {} } },
+        ...extraTools,
       ] });
     } else if (m.method === 'tools/call') {
       if (!inited) return reply({ content: [{ type: 'text', text: 'not initialized' }], isError: true });
       if (m.params?.name === 'lazy_die') process.exit(42);
+      if (m.params?.name === 'lazy_ask') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, method: 'roots/list', params: {} }) + '\\n');
+        if (m.params?.arguments?.dieBeforeReply) {
+          setTimeout(() => process.exit(9), 60);
+          continue;
+        }
+        waitingClient.set(JSON.stringify(m.id), (ans) => {
+          reply({ content: [{ type: 'text', text: 'roots:' + JSON.stringify(ans.result?.roots ?? []) }] });
+        });
+        continue;
+      }
+      if (m.params?.name === 'lazy_add_tool') {
+        extraTools.push({ name: 'lazy_extra', description: 'Dynamic tool', inputSchema: { type: 'object', properties: {} } });
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }) + '\\n');
+        reply({ content: [{ type: 'text', text: 'added' }] });
+        continue;
+      }
       reply({ content: [{ type: 'text', text: 'echo:' + (m.params?.arguments?.v ?? '') + ':pid=' + process.pid }] });
     }
   }
@@ -411,6 +441,57 @@ process.stdin.on('end', () => process.exit(0));
     assert.equal(eager.resHead, `echo:${sample}`);
     assert.equal(eager.resBig, `echo:${bigPayload}`);
     assert.deepEqual(lazy, eager, 'lazy mode must preserve split UTF-8 chunks, head boundary, and >200 KB payloads identically to KRIYA_TOOL_LAZY=0');
+  });
+
+  test('tool requests & client answers with equal ids keep inFlight intact, client answer never spawns a child, and list_changed drops cache', async () => {
+    const url = `http://127.0.0.1:${port}/api/tool-mcp/fake-lazy`;
+    const c = spawnRpc(process.execPath, [RELAY, url], { UPA_TOKEN: TOKEN });
+    try {
+      c.send({ id: 1, ...INIT });
+      await c.next(1);
+      c.send({ method: 'notifications/initialized' });
+      c.send({ id: 2, method: 'tools/list', params: {} });
+      await c.next(2);
+
+      // 1) A client answer (id, no method) sent while idle must NEVER spawn a child.
+      const beforeAns = spawns().length;
+      c.send({ id: 99, result: { ok: true } });
+      await sleep(300);
+      assert.equal(spawns().length, beforeAns, 'client JSON-RPC answer while idle must not start a tool server');
+
+      // 2) Tool sends a server-to-client request with the SAME id (42) as client's in-flight tools/call;
+      //    client answers with id 42 (no method); both complete cleanly without colliding in inFlight.
+      c.send({ id: 42, method: 'tools/call', params: { name: 'lazy_ask', arguments: {} } });
+      const toolReq = await c.nextMatching((m) => m.id === 42 && m.method === 'roots/list', 'tool request id=42');
+      assert.equal(toolReq.method, 'roots/list');
+      c.send({ id: 42, result: { roots: ['/proj'] } });
+      const callRes = await c.nextMatching((m) => m.id === 42 && m.method === undefined, 'tools/call response id=42');
+      assert.equal(callRes.result?.content?.[0]?.text, 'roots:["/proj"]');
+
+      // 3) Tool sends a server-to-client request with equal id (77) and then crashes before answering tools/call:
+      //    because the tool's request must NOT delete inFlight['77'], failPendingFor must immediately fail id 77!
+      c.send({ id: 77, method: 'tools/call', params: { name: 'lazy_ask', arguments: { dieBeforeReply: true } } });
+      const toolReq77 = await c.nextMatching((m) => m.id === 77 && m.method === 'roots/list', 'tool request id=77');
+      assert.equal(toolReq77.method, 'roots/list');
+      const fail77 = await c.nextMatching((m) => m.id === 77 && m.method === undefined, 'crash error for id=77', 4000);
+      assert.ok(fail77.error, `inFlight entry for id=77 must still exist and fail on child exit, got ${JSON.stringify(fail77)}`);
+
+      // 4) notifications/tools/list_changed from the running child drops the cache entry for this key,
+      //    so the next tools/list asks the running child instead of answering from the stale cache.
+      c.send({ id: 80, method: 'tools/call', params: { name: 'lazy_add_tool', arguments: {} } });
+      const note = await c.nextMatching((m) => m.method === 'notifications/tools/list_changed', 'list_changed notification');
+      assert.equal(note.method, 'notifications/tools/list_changed');
+      await c.nextMatching((m) => m.id === 80 && m.method === undefined, 'lazy_add_tool reply');
+      c.send({ id: 81, method: 'tools/list', params: {} });
+      const updated = await c.nextMatching((m) => m.id === 81 && m.method === undefined, 'updated tools/list');
+      assert.deepEqual(
+        updated.result?.tools?.map((t: any) => t.name),
+        ['lazy_echo', 'lazy_die', 'lazy_extra'],
+        'tools/list after list_changed must query the running child, not return the stale cached list',
+      );
+    } finally {
+      await c.close();
+    }
   });
 });
 

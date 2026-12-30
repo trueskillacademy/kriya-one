@@ -153,6 +153,18 @@ function saveCacheEntry(file: string, key: string, entry: CachedMcp) {
   } catch {}
 }
 
+function deleteCacheEntry(file: string, key: string) {
+  const all = loadCacheFile(file);
+  if (!(key in all)) return;
+  delete all[key];
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {}
+}
+
 function killProc(c: ChildProcess | null) {
   if (!c) return;
   try {
@@ -312,7 +324,7 @@ function attachLazyProxy(
         } catch {
           continue;
         }
-        if (initId !== null && m.id === initId) {
+        if (initId !== null && typeof m.method !== 'string' && m.id === initId) {
           const rslv = resolveInit;
           const rjct = rejectInit;
           resolveInit = rejectInit = null;
@@ -320,7 +332,12 @@ function attachLazyProxy(
           else rslv?.(m.result ?? {});
           continue;
         }
-        if (m.id !== undefined && m.id !== null) {
+        if (m.method === 'notifications/tools/list_changed') {
+          deleteCacheEntry(cacheFile, cacheKey);
+          sendClient(m);
+          continue;
+        }
+        if (m.id !== undefined && m.id !== null && typeof m.method !== 'string') {
           const k = JSON.stringify(m.id);
           const req = inFlight.get(k);
           if (req && req.proc === c) {
@@ -362,8 +379,15 @@ function attachLazyProxy(
 
   const handleMessage = (m: any) => {
     if (ended || !m || typeof m !== 'object') return;
-    const isReq = m.id !== undefined && m.id !== null;
-    const method = m.method;
+    const hasId = m.id !== undefined && m.id !== null;
+    const method = typeof m.method === 'string' ? m.method : null;
+    // Client answer to a tool-initiated request (id, no method): send straight to the running child, never via forward()/inFlight, never start a child.
+    if (!method) {
+      if (hasId && child && child.exitCode === null && child.signalCode === null) {
+        child.stdin?.write(JSON.stringify(m) + '\n');
+      }
+      return;
+    }
     if (method === 'initialize') {
       const initParams: Record<string, unknown> = m.params && typeof m.params === 'object' ? m.params : {};
       clientInit = initParams;
@@ -391,7 +415,7 @@ function attachLazyProxy(
       }
       return;
     }
-    if (!isReq) {
+    if (!hasId) {
       if (child && childInited && child.exitCode === null && child.signalCode === null) {
         child.stdin?.write(JSON.stringify(m) + '\n');
       }
