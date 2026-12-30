@@ -994,6 +994,21 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     return json(res, 200, { ok: true, ...canvas.closeTemporaryItems(Array.isArray(ids) ? ids.map(String) : null) });
   }
 
+  // CV3: "Recently closed" and opening one again: the owner, in the panel itself, as Recently deleted.
+  m = p.match(/^\/api\/canvas\/(?:closed|([\w-]+)\/reopen)$/);
+  if (m) {
+    if (entered || !panelAuth.fromPanel(req) || who.role === 'shared') throw new HttpError(403, 'only the owner, in the panel itself');
+    if (method !== (m[1] ? 'POST' : 'GET')) throw new HttpError(405, m[1] ? 'POST' : 'GET');
+    if (!m[1]) return json(res, 200, { items: canvas.closedView() });
+    try {
+      canvas.reopenItem(m[1]);
+    } catch (e) {
+      if (e instanceof canvas.CanvasError) throw new HttpError(404, e.message);
+      throw e;
+    }
+    return json(res, 200, { ok: true });
+  }
+
   // CV2: user sets a canvas item's lifecycle (temporary | permanent | undecided); sticky over future updates.
   m = p.match(/^\/api\/canvas\/([\w-]+)\/lifecycle$/);
   if (m) {

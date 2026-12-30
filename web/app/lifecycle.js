@@ -1,6 +1,7 @@
 // CV2: Automatic Canvas Lifecycle Tagging UI (temporary | permanent | undecided).
 // Renders the compact lifecycle pill & one-click segmented popover in .item-bar, plus the Canvas switcher/list drawer
 // (#btn-canvases) with filter chips (All / Temporary / Permanent / Undecided) and non-destructive "Close all temporary".
+// CV3: below the open ones that list has "Recently closed": the last 20, each opened again with one click.
 import { icon } from '/ui/icons.js';
 import { api } from '/ui/app/api.js';
 import { focusItem, hasVersions, registerItemLifecycle, registerTabsUpdate } from '/ui/app/canvas.js';
@@ -187,6 +188,9 @@ const $btn = document.getElementById('btn-canvases');
 let drawer = null; // DOM node when open
 let activeFilter = 'all'; // 'all' | 'temporary' | 'permanent' | 'undecided'
 let closingTemp = false;
+const CLOSED_MAX = 20;
+let closed = []; // CV3: the last closed ones, as the server has them (GET /api/canvas/closed)
+let closedAsked = 0;
 
 function countsOf(items) {
   const c = { all: items.length, temporary: 0, permanent: 0, undecided: 0 };
@@ -221,6 +225,58 @@ async function closeAllTemporary() {
     closingTemp = false;
     renderDrawerBody();
   }
+}
+
+const ago = (iso) => {
+  const m = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  return !(m >= 1) ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+
+/** CV3: asked for when the list opens and with each change of the canvas while it is open; drawn anew only when it changed. */
+async function loadClosed() {
+  if (!drawer || S.viewer?.role === 'shared') return;
+  const n = ++closedAsked;
+  const r = await api('/api/canvas/closed').catch(() => null);
+  if (!r || !drawer || n !== closedAsked) return;
+  const list = r.items.filter((i) => place.shows(i)).slice(0, CLOSED_MAX);
+  if (JSON.stringify(list) === JSON.stringify(closed)) return;
+  closed = list;
+  keepingPlace(() => drawer.querySelector('.cd-closed').replaceWith(closedSection()));
+  place.listed(drawer);
+}
+
+/** Draws in the open list, and leaves the focus and the scroll position where they were. */
+function keepingPlace(draw) {
+  const had = drawer.contains(document.activeElement) ? document.activeElement : null;
+  const id = had?.closest('[data-id]')?.dataset.id;
+  const at = had && (id ? `[data-id="${CSS.escape(id)}"]${had.dataset.id ? '' : ` .${had.classList[0]}`}` : had.dataset.filter ? `[data-filter="${had.dataset.filter}"]` : null);
+  const top = drawer.querySelector('.cd-list')?.scrollTop ?? 0;
+  draw();
+  const list = drawer.querySelector('.cd-list');
+  if (list.scrollTop !== top) list.scrollTop = top;
+  if (at && !drawer.contains(document.activeElement)) drawer.querySelector(at)?.focus({ preventScroll: true });
+}
+
+function closedSection() {
+  const open = new Set(S.canvas.items.map((i) => i.id));
+  const list = closed.filter((i) => !open.has(i.id)).filter((i) => activeFilter === 'all' || lifecycleOf(i) === activeFilter);
+  return h('section', { class: 'cd-closed', hidden: !list.length, 'aria-labelledby': 'cd-closed-t' },
+    h('h3', { id: 'cd-closed-t' }, 'Recently closed'),
+    list.map((it) => h('button', {
+      type: 'button',
+      class: 'cd-row cd-was',
+      'data-id': it.id,
+      title: `Open ${it.title} again`,
+      onclick: (e) => {
+        const keys = e.detail === 0;
+        e.currentTarget.disabled = true;
+        api(`/api/canvas/${it.id}/reopen`, {}).then(() => closeDrawer(keys), (err) => (toast(err.message, 4000), void loadClosed(), renderDrawerBody()));
+      },
+    },
+      h('span', { class: 'cd-main' },
+        h('span', { class: 'cd-title' }, it.title),
+        h('span', { class: 'cd-sub' }, `${it.kind === 'tool' ? `tool · ${it.tool || 'app'}` : it.versions > 1 ? `${it.kind} · v${it.current}` : it.kind} · closed ${ago(it.closedAt)}`)),
+      h('span', { class: 'cd-again' }, icon('rotate-ccw'), 'Reopen'))));
 }
 
 function renderDrawerBody() {
@@ -319,7 +375,7 @@ function renderDrawerBody() {
       )
     : null;
 
-  drawer.replaceChildren(
+  keepingPlace(() => drawer.replaceChildren(
     h('div', { class: 'cd-head' },
       h('div', { class: 'cd-head-title' },
         icon('layers'),
@@ -329,15 +385,16 @@ function renderDrawerBody() {
       h('button', { type: 'button', class: 'ghost icon-btn cd-x', title: 'Close list', 'aria-label': 'Close canvas list', onclick: () => closeDrawer(true) }, icon('x')),
     ),
     filters,
-    h('div', { class: 'cd-list' }, rows),
-    foot,
-  );
+    h('div', { class: 'cd-list' }, rows, closedSection()),
+    ...(foot ? [foot] : []), // (a null here would be written out as a word)
+  ));
   place.listed(drawer);
 }
 
 function openDrawer() {
   if (!$btn) return;
   if (drawer) return closeDrawer(true);
+  closed = [];
   drawer = h('div', { id: 'canvas-drawer', class: 'cd-drawer', role: 'dialog', 'aria-label': 'Open canvases' });
   renderDrawerBody();
   place.popups.append(drawer);
@@ -348,6 +405,7 @@ function openDrawer() {
   $btn.setAttribute('aria-expanded', 'true');
   $btn.classList.add('active');
   drawer.querySelector('.cd-chip.on')?.focus({ preventScroll: true });
+  void loadClosed();
 }
 
 function syncDrawer() {
@@ -363,7 +421,7 @@ function syncDrawer() {
       ? `Open canvases (${n}: ${counts.temporary} temporary, ${counts.permanent} permanent, ${counts.undecided} undecided)`
       : 'Open canvases: filter by Temporary, Permanent or Undecided';
   }
-  if (drawer) renderDrawerBody();
+  if (drawer) renderDrawerBody(), void loadClosed();
 }
 registerTabsUpdate(syncDrawer);
 place.shut = () => (closePopover(false), closeDrawer(false));

@@ -204,7 +204,8 @@ address or an app. Each item has its own tab:
 - A **vN** badge means it has several versions. The item bar above it has a version picker (“v2 · shorter intro”).
   Only the newest 5 versions are kept, plus any you reviewed or approved.
 - A **dot** on a tab means it waits for your approval.
-- **×** closes a tab (its files stay).
+- **×** closes a tab (its files stay). To get it back, open the list of canvases (the layers button at the end of the tabs):
+  **Recently closed** has the last 20. One click opens an item again, at the version it had. Deleted items are not there.
 - The item bar also has **Point** (see below), **Reload** and **Open** (in a new browser tab).
 
 When you ask for a change, the assistant publishes the next version of the same item; it shows by itself.
@@ -974,7 +975,7 @@ on the right. Your work and your conversation are the same in both.
   other Indian scripts for now. A .csv keeps only values: choose **Save a copy** to keep charts and formulas. Keep a copy
   of important files.
 - **Whiteboard:** what Kriya made, one tab each, as in Classic, with the older versions. **Point** (Point & say) lets you click on a page
-  and say what to change; **Review** collects several such notes. Apps that have a window of their own are not shown here.
+  and say what to change; **Review** collects several such notes. The layers button lists what is open and what was **recently closed**. Apps that have a window of their own are not shown here.
 - **When Kriya shows you a page**, the Whiteboard comes to the front with it. While you type or talk it waits until you have
   finished. Automations and background jobs only show a note: press **Open** to see the page.
 - **See what Kriya is doing:** press the state in Kriya's window ("Ready", "Working", with a small eye). AI Workforce opens at

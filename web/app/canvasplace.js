@@ -33,6 +33,8 @@ export const place = {
   frames: null,
   /** Only a part of the canvas's items is shown here: what is meant for all of them names those. */
   part: false,
+  /** Is this item shown here? In the OS view an app with a window of its own is not. */
+  shows: (_item) => true,
   /** Called with the list of canvases each time it is drawn. */
   listed: (_drawer) => {},
   /** Closes the lifecycle choice and the list (lifecycle.js puts it in). */

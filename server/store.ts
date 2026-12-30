@@ -74,6 +74,8 @@ export interface CanvasItem {
   createdAt: string;
   updatedAt: string;
   closed: boolean;
+  /** CV3: when it was closed last (one closed before this was kept has none). */
+  closedAt?: string;
   // CV2: automatic canvas lifecycle tagging (temporary | permanent | undecided); optional for backward compatibility.
   lifecycle?: CanvasLifecycle;
   lifecycleSource?: CanvasLifecycleSource;

@@ -49,7 +49,7 @@ api · dom · state · worker-strip-model
 | [terminal.js](terminal.js) | the Agent console view (⋯ → Agent console; "Terminal" before 0.4.17); the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
 | [devterm.js](devterm.js) | ⋯ → Terminal, the developer terminal (server/devterm.ts): the first-time warning, then xterm.js over its WebSocket | api, canvas, dom, state, icons, panelauth |
 | [tools.js](tools.js) | the Tools view | canvas, dom, state |
-| [lifecycle.js](lifecycle.js) | CV2: canvas lifecycle pill & one-click selector popover on `.item-bar`, plus the canvas switcher drawer (`#btn-canvases`) with lifecycle filter chips and non-destructive "Close all temporary" | api, canvas, dom, state |
+| [lifecycle.js](lifecycle.js) | CV2: canvas lifecycle pill & one-click selector popover on `.item-bar`, plus the canvas switcher drawer (`#btn-canvases`) with lifecycle filter chips non-destructive "Close all temporary" and CV3's "Recently closed" (`GET /api/canvas/closed`, `POST /api/canvas/<id>/reopen`) | api, canvas, dom, state |
 | [publish.js](publish.js) | PUB1: per-app Publish / Status button on `.item-bar`, `⋯` menu entry, and docked panel ON THE APP for publishable apps (`app.json`); hidden for personal Kriya tools | api, canvas, dom, state |
 | [memory.js](memory.js) | the Memory view | api, canvas, dom, state |
 | [master-status.js](master-status.js) | the top bar's status chips (full and compact), the thinking strip, Compact / Clear / Interrupt / Restart | api, canvas, dom, layout, render, state, status-dot |
