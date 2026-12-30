@@ -266,6 +266,7 @@ export interface AccountView {
 
 interface WizardSession {
   appId: string;
+  agents?: boolean;
   title: string;
   folder: string;
   createdAt: string;
@@ -1023,6 +1024,7 @@ export function openAppWizard(
     description?: string;
     folder?: string;
     defaults?: Partial<rules.AppWizardAnswers>;
+    agents?: boolean;
   },
   cloudProjects?: WizardCloudProject[],
 ) {
@@ -1037,7 +1039,7 @@ export function openAppWizard(
   const desc = String(a.description ?? '').trim();
   const analysis = rules.analyzeAppDescription(desc || title);
   const mergedDefaults: Partial<rules.AppWizardAnswers> = { ...analysis.inferred, ...(a.defaults ?? {}) };
-  const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title });
+  const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title, agents: a.agents });
 
   const projects: WizardCloudProject[] = Array.isArray(cloudProjects)
     ? cloudProjects
@@ -1051,6 +1053,7 @@ export function openAppWizard(
     description: desc || undefined,
     defaults: mergedDefaults,
     analysis,
+    agents: a.agents,
     providerConnected: s.provider.connected,
     providerMode: s.provider.mode,
     providerAccount: s.provider.account,
@@ -1065,6 +1068,7 @@ export function openAppWizard(
     appId,
     title,
     folder: a.folder ? path.resolve(a.folder) : '',
+    ...(a.agents ? { agents: true } : {}),
     createdAt: now(),
   };
   writeState(s);
@@ -1096,6 +1100,7 @@ export async function openAppWizardWithCloud(a: {
   description?: string;
   folder?: string;
   defaults?: Partial<rules.AppWizardAnswers>;
+  agents?: boolean;
 }) {
   const s = readState();
   const cloudProjects: WizardCloudProject[] = [];
@@ -1159,7 +1164,7 @@ export function acceptAppWizard(a: {
   agents?: boolean;
 }): AppRecord {
   const id = cleanAppId(a.app_id);
-  const proposal = rules.recommendAppStack(a.answers);
+  const proposal = rules.recommendAppStack(a.answers, { agents: a.agents });
   const chosenId = a.chosen_stack || proposal.recommended.id;
   const chosen = rules.stackById(chosenId);
   if (!chosen) throw new PublishError(`Unknown stack "${chosenId}".`);
@@ -1198,6 +1203,8 @@ export function acceptAppWizard(a: {
       }
     } catch {}
   }
+
+  if (a.agents && isAllowedFolder(folder)) agentServer.place(realOr(folder), writeInFolder);
 
   const projectMode: 'existing' | 'create' = a.project_mode === 'create' ? 'create' : 'existing';
   const isT2 = chosen.tier === 'T2';
@@ -1607,6 +1614,7 @@ function previewErrorHint(err: unknown, plan: PublishPlan): { code?: string; hin
           : 'Site ID is globally taken in Firebase. Pick another site ID in Target config.',
       };
     }
+    if (err.status === 402) return { code: 'PLAN_NEEDED', hint: 'The part “AI agents” below shows where to switch the plan.' };
     if (err.status === 401 || err.status === 403) {
       return {
         code: err.status === 401 ? 'AUTH_EXPIRED' : 'PERMISSION_DENIED',
@@ -2798,6 +2806,7 @@ bus.on('event', (e: any) => {
         create_web_app: typeof e.state.createWebApp === 'boolean' ? e.state.createWebApp : undefined,
         enable_auth: typeof e.state.enableAuth === 'boolean' ? e.state.enableAuth : undefined,
         auth_providers: Array.isArray(e.state.authProviders) ? e.state.authProviders : undefined,
+        ...(wiz.agents ? { agents: true } : {}), // as it was opened; the page can't change it
       });
     } catch (err) {
       console.error(`publish: wizard accept ${appId}: ${(err as Error).message}`);
@@ -3115,7 +3124,7 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
       if (!app) return ctx.json(res, 404, { error: 'app not found' }), true;
       return ctx.json(res, 200, { app, provider: accountView() }), true;
     }
-    const act = p.match(/^\/api\/publish\/apps\/([^/]+)\/(config|refresh|rollback)$/);
+    const act = p.match(/^\/api\/publish\/apps\/([^/]+)\/(config|refresh|rollback|plan)$/);
     if (act && method === 'POST') {
       const appId = decodeURIComponent(act[1]!);
       const kind = act[2]!;
@@ -3123,6 +3132,11 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
         const b = await ctx.readJson(req);
         const app = updateAppConfig(appId, b);
         return ctx.json(res, 200, { app, ...panelAppsView() }), true;
+      }
+      if (kind === 'plan') {
+        const app = getApp(appId);
+        if (!app?.agents || !app.projectId) throw new PublishError('This app has no server for AI agents.', 404);
+        return ctx.json(res, 200, { plan: await agentServer.billing({ token: await getAccessToken(), projectId: app.projectId, bases: apiBases() }) }), true;
       }
       if (kind === 'refresh') {
         const app = await refreshAppReleases(appId);

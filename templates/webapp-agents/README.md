@@ -4,7 +4,7 @@ A small server next to a web app on Firebase: an AI agent signs in for a person 
 app's verbs. Kriya puts these files into `agents/` of the app. **Only `verbs.mjs` is the app's own.** When the app is
 published, Kriya takes everything else from its own copy again.
 
-    npm ci --ignore-scripts && node check.mjs     # can verbs.mjs be read, and what will agents see
+    node check.mjs     # can verbs.mjs be read, and what will agents see (with npm ci: the inputs too)
 
 ## Whose rights count
 

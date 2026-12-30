@@ -6,9 +6,11 @@ import { getOAuthProtectedResourceMetadataUrl, oauthMetadataResponse, OAuthError
 import { createClients } from './server/client.mjs';
 import { createGrants } from './server/grants.mjs';
 import { createLimiter, listener, originFor } from './server/http.mjs';
-import { createMcp, readVerbs } from './server/mcp.mjs';
+import * as z from 'zod';
+import { createMcp } from './server/mcp.mjs';
 import { createOauth, SCOPES } from './server/oauth.mjs';
 import { createPeople } from './server/person.mjs';
+import { readVerbs } from './server/verbs.mjs';
 
 // Lets AI agents use this app, for a person who signed in and agreed. Kriya's own template (templates/webapp-agents):
 // at publishing Kriya takes these files from itself, and only verbs.mjs from the app. No secret is needed or kept.
@@ -25,7 +27,7 @@ export function createServer(env, { about = {}, verbs, clients = createClients()
   const auth = getAuth(admin);
   const grants = createGrants({ db: getFirestore(admin) });
   const oauth = createOauth({ name, grants, clients, auth, config, emulator });
-  const mcp = createMcp({ name, instructions: about.instructions, verbs: readVerbs(verbs), people: createPeople({ auth, config, emulator }) });
+  const mcp = createMcp({ name, instructions: about.instructions, verbs: readVerbs(verbs, z), people: createPeople({ auth, config, emulator }) });
   const limit = createLimiter();
 
   const verifier = {

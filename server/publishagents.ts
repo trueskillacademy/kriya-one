@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ export const TEMPLATE = path.join(import.meta.dirname, '..', 'templates', 'webap
 export const VERBS = 'agents/verbs.mjs';
 /** Its documents are what people allowed. No rule of an app may reach them. */
 export const COLLECTION = 'kriya_agents';
-const FILES = ['package.json', 'package-lock.json', 'index.mjs', 'server/client.mjs', 'server/grants.mjs', 'server/http.mjs', 'server/mcp.mjs', 'server/oauth.mjs', 'server/person.mjs', 'server/pages/page.css', 'server/pages/page.js'];
+const FILES = ['package.json', 'package-lock.json', 'index.mjs', 'server/client.mjs', 'server/grants.mjs', 'server/http.mjs', 'server/mcp.mjs', 'server/oauth.mjs', 'server/person.mjs', 'server/verbs.mjs', 'server/pages/page.css', 'server/pages/page.js'];
 /** The addresses of the site that the server answers. */
 const PATHS = ['/mcp', '/oauth/**', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/**', '/.well-known/oauth-authorization-server'];
 export const PLAN_NEEDED = 'AI agents can use this app only when its Google project is on the pay-as-you-go plan (Blaze)';
@@ -79,6 +80,33 @@ export function source(verbs: string | null, webPaths: string[]): AgentSource {
   const h = crypto.createHash('sha256');
   for (const [f, b] of files) h.update(`${f}:${crypto.createHash('sha256').update(b).digest('hex')}\n`);
   return { digest: h.digest('hex'), files };
+}
+
+/**
+ * The template in a new app's folder, so that its builder has something to write into. What is there of verbs.mjs stays.
+ * `write` is publish.ts writeInFolder: it follows no link.
+ */
+export function place(folder: string, write: (folder: string, name: string, data: Buffer) => unknown) {
+  for (const f of [...FILES, 'README.md', 'check.mjs', 'verbs.mjs']) {
+    const to = path.join(folder, 'agents', f);
+    if (f === 'verbs.mjs' && fs.existsSync(to)) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    write(path.dirname(to), path.basename(to), fs.readFileSync(path.join(TEMPLATE, f)));
+  }
+}
+/** Kriya's own look at a finished app: null, or what is wrong with its verbs. The file is read and parsed, not run. */
+export async function problemIn(folder: string, verbs: string | null): Promise<string | null> {
+  try {
+    if (verbs === fs.readFileSync(path.join(TEMPLATE, 'verbs.mjs'), 'utf8')) throw refuse(`${VERBS} is still the example. Write the verbs of this app.`);
+    source(verbs, ['mcp', 'mcp.html', 'oauth'].filter((n) => fs.existsSync(path.join(folder, n))).map((n) => `/${n}`));
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return new Promise((ok) => {
+    const c = execFile(process.execPath, ['--check', '--input-type=module', '-'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 20_000 }, (e, _out, err) => ok(e ? `${VERBS} can't be read: ${err.match(/^\w*Error: .*/m)?.[0] ?? 'a mistake in it'}` : null));
+    c.stdin!.on('error', () => {});
+    c.stdin!.end(verbs);
+  });
 }
 
 /** What Hosting is told: the server's addresses, each with the version of the server it belongs to. */

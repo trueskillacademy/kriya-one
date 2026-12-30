@@ -35,6 +35,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
         })
         .optional()
         .describe('Optional overrides on top of what was inferred from description'),
+      agents: z.boolean().optional().describe('AI agents shall use the app too (MCP)'),
     },
     roles: masterOnly,
     run: (a) => publish.openAppWizardWithCloud(a),

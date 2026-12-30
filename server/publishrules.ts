@@ -657,6 +657,10 @@ export interface AppStackProposal {
   analysis?: DescriptionAnalysis;
 }
 
+/** Why an app that AI agents use too is this and nothing else. On the wizard's page as well. */
+export const AGENTS_WHY =
+  'AI agents are to use this app too. They can only work with data that is online and belongs to people who sign in, so it keeps its data in Firestore with Google sign-in; an agent sees and changes only what the person it works for can. Building and trying it is free. When it goes online, its small server for the agents needs Google’s pay-as-you-go plan (Blaze); Kriya says so first and never turns billing on.';
+
 export function normalizeWizardAnswers(input: Partial<AppWizardAnswers> = {}): AppWizardAnswers {
   const audience: AppAudience = input.audience === 'my-team' || input.audience === 'anyone' ? input.audience : 'only-me';
   const data: AppDataMode =
@@ -671,9 +675,9 @@ export function normalizeWizardAnswers(input: Partial<AppWizardAnswers> = {}): A
  * Map the New App Wizard answers (plus optional description analysis) to a proposed stack,
  * explicit "why", honest cost (free tier vs paid), and curated alternatives.
  */
-export function recommendAppStack(input: Partial<AppWizardAnswers> = {}, opts: { description?: string } = {}): AppStackProposal {
+export function recommendAppStack(input: Partial<AppWizardAnswers> = {}, opts: { description?: string; agents?: boolean } = {}): AppStackProposal {
   const analysis = opts.description ? analyzeAppDescription(opts.description) : undefined;
-  const answers = normalizeWizardAnswers(input);
+  const answers = normalizeWizardAnswers(opts.agents ? { ...input, data: 'shared', signIn: 'google' } : input);
   const { audience, data, signIn, offlineKriya, device } = answers;
   const needsStandalone = offlineKriya || device === 'phone';
 
@@ -681,7 +685,11 @@ export function recommendAppStack(input: Partial<AppWizardAnswers> = {}, opts: {
   let altIds: StackId[] = ['browser-only-hosting', 'canvas-page'];
   let reason = '';
 
-  if (data === 'relational') {
+  if (opts.agents) {
+    recId = 'web-firestore-auth';
+    altIds = [];
+    reason = AGENTS_WHY;
+  } else if (data === 'relational') {
     // Rule (3): Relational / structured SQL → Postgres variant
     if (audience === 'my-team') {
       recId = 'kriya-host-team';
