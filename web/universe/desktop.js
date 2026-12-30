@@ -323,14 +323,25 @@ export function makeDesktop(desk, el, page) {
   // ---- fresh data, only while someone can see it
   let turn = 0;
   const seen = () => !document.hidden && (!data || page.inView() || ++turn % 4 === 0);
+  let looks = 0;
+  let looked = 0;
   async function look() {
+    const n = ++looks;
     const d = await desk.api('/api/os/desk/widgets').catch(() => null); // away for a moment: what is there stays
-    if (!d) return;
+    if (!d || n < looked) return; // one asked later was answered before
+    looked = n;
     const was = data;
     data = d;
     drawWidgets();
     page.waiting(d.workers?.waiting ?? 0);
     if (was && was.tools !== d.tools) page.tools();
+  }
+  /** What waits for the person, as Kriya's window knows it: the card says the same at once, not at the next look. */
+  let waits = '';
+  function asks(ids) {
+    if (ids === waits || !data || document.hidden) return;
+    waits = ids;
+    void look();
   }
   setInterval(() => seen() && void look(), LOOK_MS);
   document.addEventListener('visibilitychange', () => seen() && void look());
@@ -347,7 +358,7 @@ export function makeDesktop(desk, el, page) {
   }).observe(el.stage);
 
   return {
-    layout, focus, menuFor, deskItems, save, heard, setScene,
+    layout, focus, asks, menuFor, deskItems, save, heard, setScene,
     get scene() {
       return kept.scene;
     },

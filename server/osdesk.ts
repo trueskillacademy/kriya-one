@@ -174,9 +174,10 @@ function workersNow() {
 }
 
 function approvalsNow() {
-  // One of an app of the OS view is asked and answered in Kriya's window (universe.ts), a Companion one in its own.
-  const list = store.state.approvals.filter((a) => a.status === 'pending' && !a.universe && !a.companion);
-  return { count: list.length, list: list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5).map((a) => ({ id: a.id, title: short(a.title, 200), details: short(a.details, 300), warned: !!a.warnings?.length || !!a.list?.length })) };
+  // What Kriya's window shows too. One of an app of the OS view (`app`) is answered there (universe.ts), where all its words are;
+  // a Companion one is asked in Companion's own window.
+  const list = store.state.approvals.filter((a) => a.status === 'pending' && !a.companion);
+  return { count: list.length, list: list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5).map((a) => ({ id: a.id, title: short(a.title, 200), details: short(a.details, 300), warned: !!a.warnings?.length || !!a.list?.length, ...(a.universe ? { app: true } : {}) })) };
 }
 
 const autosNow = () => ({

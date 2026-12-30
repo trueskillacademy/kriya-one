@@ -66,6 +66,7 @@ export const WIDGETS = {
     M: (d) => {
       const a = d.list[0];
       if (!a) return `${head('bell', 'Waiting for your yes')}<div class="grow"><b class="one">Nothing waits for you</b></div>`;
+      if (a.app) return head('bell', 'Waiting for your yes', d.count > 1 ? `1 of ${d.count}` : '') + asked(d.list, a) + '<small>Answer it in Kriya’s window.</small>';
       // One with a warning or a list has to be read whole, in Classic; here only what fits is decided.
       const acts = (a.warned ? '<button type="button" class="btn small" data-act="classic">Read it in Classic</button>' : `<button type="button" class="btn small go" data-act="yes" data-id="${esc(a.id)}">Approve</button><button type="button" class="btn small" data-act="no" data-id="${esc(a.id)}">Request changes</button>`) + `<button type="button" class="btn small deny" data-act="deny" data-id="${esc(a.id)}">Deny</button>`;
       return head('bell', 'Waiting for your yes', d.count > 1 ? `1 of ${d.count}` : '') + asked(d.list, a) + `<div class="row">${acts}</div>`;

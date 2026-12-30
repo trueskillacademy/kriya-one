@@ -1010,7 +1010,11 @@ async function setUpDesktop() {
   wireWake({ working: talkFor(desk).answering }); // keep the screen awake while it is used
   if (!$('gone').hidden) kWin.close(); // another window has the desk: that one listens
   phone.brain({ mountConversation, mountTalk });
-  talkFor(desk).on(() => (recording() && hands.done(), canvasNews.waits && canvasNews.look()));
+  const tellWaits = () => {
+    const t = talkFor(desk);
+    desktop.asks([t.S?.ask?.id, ...t.feed.approvals.keys()].filter(Boolean).join());
+  };
+  talkFor(desk).on(() => (recording() && hands.done(), canvasNews.waits && canvasNews.look(), tellWaits()));
   if (!first) (filled = st.layout.fill ?? {}), (kept = st.layout.wins ?? {}), arrange();
   for (const news of ['front', 'phone']) desk.on(news, () => tellRoom());
   desk.on('apps', newIcons);
