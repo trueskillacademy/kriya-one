@@ -144,7 +144,7 @@ function toolFingerprint(r: { command: string; args: string[]; cwd: string }): s
       if (e.isDirectory()) {
         if (FP_SKIP_DIRS.has(e.name) || e.name.startsWith('.')) continue;
         walk(path.join(dir, e.name), depth + 1);
-      } else if (e.isFile() && /\.(?:mjs|js|json)$/i.test(e.name)) {
+      } else if (e.isFile() && /\.(?:mjs|cjs|js|ts|json|py|sh)$/i.test(e.name)) {
         statFile(path.join(dir, e.name));
       }
     }

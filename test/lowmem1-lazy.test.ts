@@ -567,6 +567,61 @@ process.stdin.on('end', () => process.exit(0));
     fs.utimesSync(defsFile, future, future);
     assert.deepEqual(await listTools(), ['v1_tool', 'v2_tool'], 'editing lib/defs.mjs must invalidate cached tool list');
     assert.equal(libSpawns(), 2);
+
+    // 4) So does code in the other languages a tool may be written in.
+    let n = 2;
+    for (const f of ['lib/a.cjs', 'lib/b.ts', 'lib/c.py', 'run.sh']) {
+      fs.writeFileSync(path.join(libToolDir, f), 'one\n');
+      await listTools();
+      assert.equal(libSpawns(), ++n, `${f} is new`);
+      fs.writeFileSync(path.join(libToolDir, f), 'changed\n');
+      await listTools();
+      assert.equal(libSpawns(), ++n, `${f} changed`);
+    }
+    await listTools();
+    assert.equal(libSpawns(), n, 'nothing changed: from the cache');
+  });
+
+  test('a call is not repeated when the tool ends in the middle: one error, and the next call starts it again', async () => {
+    const before = spawns().length;
+    const c = spawnRpc(process.execPath, [RELAY, `http://127.0.0.1:${port}/api/tool-mcp/fake-lazy`], { UPA_TOKEN: TOKEN });
+    try {
+      c.send({ id: 1, ...INIT });
+      await c.next(1);
+      c.send({ method: 'notifications/initialized' });
+      c.send({ id: 2, method: 'tools/call', params: { name: 'lazy_die', arguments: {} } });
+      assert.match((await c.next(2)).error?.message ?? '', /exited \(code 42\)/);
+      await sleep(700);
+      assert.equal(spawns().length, before + 1, 'not started again by itself');
+      c.send({ id: 3, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: 'x' } } });
+      assert.match((await c.next(3)).result?.content?.[0]?.text ?? '', /^echo:x/);
+      assert.equal(spawns().length, before + 2);
+    } finally {
+      await c.close();
+    }
+  });
+
+  test('a tool that can not start says so although it starts late, and comes back once repaired (WORKERTOOL1)', async () => {
+    const file = path.join(libToolDir, 'mcp.mjs');
+    const good = fs.readFileSync(file, 'utf8');
+    const start = async () => {
+      const c = spawnRpc(process.execPath, [RELAY, `http://127.0.0.1:${port}/api/tool-mcp/fake-lib`], { UPA_TOKEN: TOKEN });
+      try {
+        c.send({ id: 1, ...INIT });
+        const r = await c.next(1);
+        if (r.error) return r.error.message as string;
+        c.send({ method: 'notifications/initialized' });
+        c.send({ id: 2, method: 'tools/list', params: {} });
+        return (await c.next(2)).result.tools.map((t: any) => t.name).join();
+      } finally {
+        await c.close();
+      }
+    };
+    assert.equal(await start(), 'v1_tool,v2_tool');
+    fs.writeFileSync(file, 'this is not a program at all (\n');
+    assert.match(await start(), /fake-lib: its MCP server exited \(code 1\)/, 'the earlier list does not hide it');
+    fs.writeFileSync(file, good + '// repaired\n');
+    assert.equal(await start(), 'v1_tool,v2_tool');
   });
 });
 
