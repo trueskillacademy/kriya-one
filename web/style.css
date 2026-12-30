@@ -1560,6 +1560,11 @@ body.review .review-dock {
 .app-pub-rels-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .app-pub-rel-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .app-pub-rel-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.app-pub-agents { display: grid; gap: 6px; padding: 10px; border-radius: var(--ts-radius-sm); background: var(--ts-surface-sunken, var(--ts-bg)); border: 1px solid var(--ts-border); color: var(--ts-text); }
+.app-pub-agents > * { margin: 0; min-width: 0; justify-self: start; overflow-wrap: anywhere; }
+.app-pub-agents .row { flex-wrap: wrap; }
+.app-pub-agents button { white-space: nowrap; }
+.app-pub-agents ol { padding-left: 20px; }
 .app-pub-foot { margin: 0; padding-top: 6px; border-top: 1px solid var(--ts-border); }
 
 /* CV2: canvas lifecycle pill, one-click selector popover, tab dot, and canvas switcher drawer (web/app/lifecycle.js). */

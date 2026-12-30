@@ -4,6 +4,7 @@
 import { icon } from '/ui/icons.js';
 import { chip, confirm } from '/ui/kit/kit.js';
 import { api } from '/ui/app/api.js';
+import { agentsFirst, agentsPart, agentsRev } from '/ui/app/publishagents.js';
 import { registerItemActions, registerItemMenuExtra, registerItemPanel, renderCanvas } from '/ui/app/canvas.js';
 import { h, toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
@@ -87,7 +88,7 @@ function itemPublishPanel(item) {
   const prov = S.publish?.provider ?? null;
   const rels = app.releases ?? [];
   const prevRelease = app.deployTarget !== 'emulator' ? rels.find((r) => r.versionName && r.versionName !== app.currentVersion) : null;
-  const rev = JSON.stringify({ app, connected: prov?.connected, account: prov?.account });
+  const rev = JSON.stringify({ app, connected: prov?.connected, account: prov?.account, agents: agentsRev(app) });
 
   const $proj = h('input', { type: 'text', class: 'text', name: 'app-project', value: app.projectId || '', placeholder: 'my-firebase-project', autocomplete: 'off' });
   const $site = h('input', { type: 'text', class: 'text', name: 'app-site', value: app.siteId || '', placeholder: app.id, autocomplete: 'off' });
@@ -110,7 +111,7 @@ function itemPublishPanel(item) {
           ? `Update and publish app "${app.title}" (app_id: ${app.id}) — run publish_plan, publish_preview, and ask my approval via publish_deploy.`
           : `Put app "${app.title}" (app_id: ${app.id}) online — run publish_plan, publish_preview, and ask my approval via publish_deploy.`;
     try {
-      await api(`/api/canvas/${item.id}/send`, { text: prompt });
+      await api(`/api/canvas/${item.id}/send`, { text: prompt + agentsFirst(app) });
       toast(`Asked assistant to publish “${app.title}”`);
     } catch (e) {
       toast(e.message);
@@ -218,6 +219,8 @@ function itemPublishPanel(item) {
       app.fileCount ? [h('dt', {}, 'Bundle'), h('dd', {}, `${app.fileCount} file${app.fileCount === 1 ? '' : 's'} (${fmtBytes(app.totalBytes)})`)] : null,
       app.rulesSummary ? [h('dt', {}, 'Firestore rules'), h('dd', {}, app.rulesSummary)] : null),
 
+    agentsPart(app, renderCanvas),
+
     rels.length
       ? h('div', { class: 'app-pub-rels' },
           h('div', { class: 'app-pub-rels-head small' },
@@ -236,7 +239,7 @@ function itemPublishPanel(item) {
                 r.message ? h('span', { class: 'muted' }, `· ${r.message}`) : null))))
       : null,
 
-    h('p', { class: 'app-pub-foot small muted' }, 'Free on Firebase Spark plan (Hosting 10 GB storage, 360 MB/day transfer). Every live publish previews first and asks for your approval card.'),
+    h('p', { class: 'app-pub-foot small muted' }, `${app.agents ? 'The app is free on the Firebase Spark plan; the server for AI agents needs pay-as-you-go (2 million calls a month free).' : 'Free on Firebase Spark plan (Hosting 10 GB storage, 360 MB/day transfer).'} Every live publish previews first and asks for your approval card.`),
   );
 }
 
