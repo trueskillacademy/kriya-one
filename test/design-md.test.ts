@@ -14,7 +14,7 @@ import { workerRules } from '../server/workers.ts';
 import { formatDesignMdAsData, parseDesignMd, validateDesignMd } from '../server/designmd.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const DESIGN_MD = path.join(REPO, 'DESIGN.md');
+const DESIGN_MD = path.join(REPO, 'brands', 'kriya', 'DESIGN.md');
 const SCRIPT = path.join(REPO, 'scripts', 'design-md.mjs');
 const TOKENS_CSS = path.join(REPO, 'brands', 'kriya', 'tokens.css');
 
@@ -33,6 +33,29 @@ describe('DS1: Kriya DESIGN.md generated from brands/kriya/tokens.css', () => {
 
     const chk = spawnSync(process.execPath, [SCRIPT, '--check'], { cwd: REPO, encoding: 'utf8' });
     assert.equal(chk.status, 0, chk.stderr + chk.stdout);
+  });
+
+  test('generated Kriya DESIGN.md lives in brands/kriya/DESIGN.md and is included by all three native packagers', () => {
+    const packDesign = path.join(REPO, 'brands', 'kriya', 'DESIGN.md');
+    assert.ok(fs.existsSync(packDesign), 'brands/kriya/DESIGN.md exists');
+    const tmpEmpty = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-ds1-pkg-'));
+    try {
+      const b = loadBrand({ brand: 'kriya', dir: tmpEmpty, business: '', agentName: 'Kriya' });
+      const resolved = designMdFile(b);
+      assert.equal(resolved, packDesign, 'Kriya fallback resolves to brands/kriya/DESIGN.md (not root DESIGN.md)');
+      const topDir = path.relative(REPO, resolved!).split(path.sep)[0];
+      assert.equal(topDir, 'brands');
+      for (const pkgScript of [
+        'scripts/package-linux-native.sh',
+        'scripts/package-macos-native.sh',
+        'scripts/package-windows-native.ps1',
+      ]) {
+        const src = fs.readFileSync(path.join(REPO, pkgScript), 'utf8');
+        assert.match(src, /\bbrands\b/, `${pkgScript} copies the brands directory`);
+      }
+    } finally {
+      fs.rmSync(tmpEmpty, { recursive: true, force: true });
+    }
   });
 
   test('scripts/design-md.mjs --check fails when DESIGN.md drifts from tokens.css', () => {

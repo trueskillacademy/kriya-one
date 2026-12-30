@@ -657,9 +657,7 @@ export function designMdFile(b: Brand = loadBrand()): string | null {
   }
   if (!isKriyaOwnBrand(b)) return null;
   const packDesign = path.join(BRANDS_DIR, THEME, 'DESIGN.md');
-  if (fs.existsSync(packDesign) && fs.statSync(packDesign).isFile()) return packDesign;
-  const rootDesign = path.join(REPO, 'DESIGN.md');
-  return fs.existsSync(rootDesign) && fs.statSync(rootDesign).isFile() ? rootDesign : null;
+  return fs.existsSync(packDesign) && fs.statSync(packDesign).isFile() ? packDesign : null;
 }
 
 /**

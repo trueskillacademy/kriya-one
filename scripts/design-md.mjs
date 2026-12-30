@@ -175,7 +175,7 @@ Kriya One wears a calm, crisp interface built around navy (${core.navy || '#1126
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const tokensPath = arg('--tokens', path.join(REPO, 'brands', 'kriya', 'tokens.css'));
-  const outPath = arg('--out', path.join(REPO, 'DESIGN.md'));
+  const outPath = arg('--out', path.join(REPO, 'brands', 'kriya', 'DESIGN.md'));
   const expected = renderDesignMd(fs.readFileSync(tokensPath, 'utf8'));
   if (process.argv.includes('--write')) {
     fs.writeFileSync(outPath, expected, 'utf8');
