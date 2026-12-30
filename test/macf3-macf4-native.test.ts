@@ -14,6 +14,7 @@ import { after, before, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { freePort, tmpDir } from './harness.ts';
 import { makeCert } from './inst1-channel.ts';
+import * as nativeUpdater from '../server/nativeupdater.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const INSTALL_SH = path.join(REPO, 'deploy', 'one', 'install.sh');
@@ -240,6 +241,97 @@ describe('MACF3: native Mac uninstall --purge removes only empty folders Kriya c
       fs.mkdirSync(existingDir);
       desktopLib.ensureKriyaDir(existingDir);
       assert.equal(fs.existsSync(path.join(existingDir, '.kriya-created')), false);
+
+      // 5. R3-4: install via real install.sh -> in-place update via real stageAndApply -> --uninstall --purge removes app/
+      const v2 = '9.7.2';
+      const v2Dir = fs.mkdtempSync(path.join(ROOT, 'macf3-v2-'));
+      const v2App = path.join(v2Dir, `kriya-one-${v2}`);
+      fs.mkdirSync(path.join(v2App, 'server'), { recursive: true });
+      fs.mkdirSync(path.join(v2App, 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(v2App, 'deploy', 'one'), { recursive: true });
+      fs.writeFileSync(path.join(v2App, 'package.json'), JSON.stringify({ name: 'kriya-one', version: v2 }));
+      fs.writeFileSync(path.join(v2App, 'server', 'main.ts'), '// v2\n');
+      fs.writeFileSync(path.join(v2App, 'scripts', 'native-start.mjs'), 'process.exit(0);\n');
+      fs.copyFileSync(NATIVE_SH, path.join(v2App, 'deploy', 'one', 'kriya-native.sh'));
+      fs.chmodSync(path.join(v2App, 'deploy', 'one', 'kriya-native.sh'), 0o755);
+      const v2Tgz = path.join(v2Dir, `kriya-one-${v2}-source.tar.gz`);
+      assert.equal(spawnSync('tar', ['-czf', v2Tgz, '-C', v2Dir, `kriya-one-${v2}`]).status, 0);
+      const v2Sha = crypto.createHash('sha256').update(fs.readFileSync(v2Tgz)).digest('hex');
+
+      // 5a. Install -> stageAndApply (with verified releaseSha256) -> --uninstall --purge: app/ is gone
+      const h5 = fs.mkdtempSync(path.join(ROOT, 'macf3-upd1-'));
+      const k5 = path.join(h5, 'Kriya');
+      await runInstall(h5, ['--name', 't2-upd1', '--data', k5, '--no-open']);
+      const appDir5 = path.join(k5, 'app', ver);
+      nativeUpdater.stageAndApply({
+        instDir: path.join(k5, 't2-upd1'),
+        appDir: appDir5,
+        fromVersion: ver,
+        toVersion: v2,
+        sourcePath: v2Tgz,
+        releaseSha256: v2Sha,
+      });
+      assert.equal(fs.readFileSync(path.join(appDir5, '.release-sha256'), 'utf8').trim(), v2Sha, 'stageAndApply writes exact verified archive SHA-256');
+      assert.equal(fs.existsSync(path.join(`${appDir5}.prev`, '.release-sha256')), true, '.prev keeps its .release-sha256');
+      const u5 = await runInstall(h5, ['--uninstall', '--purge', '--name', 't2-upd1', '--data', k5]);
+      assert.equal(u5.status, 0, u5.stderr + u5.stdout);
+      assert.equal(fs.existsSync(path.join(k5, 'app')), false, '--purge removes $KDIR/app after stageAndApply update');
+      assert.equal(fs.existsSync(k5), false, '--purge removes empty $KDIR after stageAndApply update');
+
+      // 5b. User's file beside releases still keeps $KDIR/app after stageAndApply
+      const h6 = fs.mkdtempSync(path.join(ROOT, 'macf3-upd2-'));
+      const k6 = path.join(h6, 'Kriya');
+      await runInstall(h6, ['--name', 't2-upd2', '--data', k6, '--no-open']);
+      nativeUpdater.stageAndApply({
+        instDir: path.join(k6, 't2-upd2'),
+        appDir: path.join(k6, 'app', ver),
+        fromVersion: ver,
+        toVersion: v2,
+        sourcePath: v2Tgz,
+        releaseSha256: v2Sha,
+      });
+      fs.writeFileSync(path.join(k6, 'app', 'keep-me.txt'), 'user file\n');
+      const u6 = await runInstall(h6, ['--uninstall', '--purge', '--name', 't2-upd2', '--data', k6]);
+      assert.equal(u6.status, 0, u6.stderr + u6.stdout);
+      assert.equal(fs.existsSync(path.join(k6, 'app', 'keep-me.txt')), true, 'user file beside releases keeps $KDIR/app');
+
+      // 5c. After rollbackUpdate to .prev, --uninstall --purge still removes $KDIR/app
+      const h7 = fs.mkdtempSync(path.join(ROOT, 'macf3-upd3-'));
+      const k7 = path.join(h7, 'Kriya');
+      await runInstall(h7, ['--name', 't2-upd3', '--data', k7, '--no-open']);
+      nativeUpdater.stageAndApply({
+        instDir: path.join(k7, 't2-upd3'),
+        appDir: path.join(k7, 'app', ver),
+        fromVersion: ver,
+        toVersion: v2,
+        sourcePath: v2Tgz,
+        releaseSha256: v2Sha,
+      });
+      const rb = nativeUpdater.rollbackUpdate(path.join(k7, 't2-upd3'), 'test rollback');
+      assert.equal(rb.action, 'rolled_back');
+      const u7 = await runInstall(h7, ['--uninstall', '--purge', '--name', 't2-upd3', '--data', k7]);
+      assert.equal(u7.status, 0, u7.stderr + u7.stdout);
+      assert.equal(fs.existsSync(path.join(k7, 'app')), false, '--purge removes $KDIR/app after rollback to .prev');
+      assert.equal(fs.existsSync(k7), false);
+
+      // 5d. No verified hash -> no .release-sha256 written
+      const h8 = fs.mkdtempSync(path.join(ROOT, 'macf3-nohash-'));
+      const app8 = path.join(h8, 'app');
+      fs.mkdirSync(path.join(app8, 'server'), { recursive: true });
+      fs.writeFileSync(path.join(app8, 'package.json'), JSON.stringify({ name: 'kriya-one', version: ver }));
+      fs.writeFileSync(path.join(app8, 'server', 'main.ts'), '// v1\n');
+      nativeUpdater.stageAndApply({ instDir: path.join(h8, 'inst'), appDir: app8, fromVersion: ver, toVersion: v2, sourcePath: v2Tgz });
+      assert.equal(fs.existsSync(path.join(app8, '.release-sha256')), false, 'no marker written when releaseSha256 is omitted');
+
+      // 5e. Source checkout (.git present) -> NEVER writes .release-sha256 even if releaseSha256 is passed
+      const h9 = fs.mkdtempSync(path.join(ROOT, 'macf3-git-'));
+      const app9 = path.join(h9, 'checkout');
+      fs.mkdirSync(path.join(app9, 'server'), { recursive: true });
+      fs.mkdirSync(path.join(app9, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(app9, 'package.json'), JSON.stringify({ name: 'kriya-one', version: ver }));
+      fs.writeFileSync(path.join(app9, 'server', 'main.ts'), '// git\n');
+      nativeUpdater.stageAndApply({ instDir: path.join(h9, 'inst'), appDir: app9, fromVersion: ver, toVersion: v2, sourcePath: v2Tgz, releaseSha256: v2Sha });
+      assert.equal(fs.existsSync(path.join(app9, '.release-sha256')), false, 'never writes .release-sha256 on a source checkout');
     } finally {
       await new Promise<void>((r) => srv.close(() => r()));
     }

@@ -337,6 +337,16 @@ function moveDirAtomicOrCopy(src: string, dest: string): void {
   }
 }
 
+/** True when `dir` is a git source checkout (never write release markers on a checkout). */
+function isSourceCheckout(dir: string): boolean {
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Step 3: Stage a verified update into `<instDir>/update-staging`, back up `appDir` to `<appDir>.prev`,
  * write `update-pending.json`, perform an atomic directory swap, and trigger exit code 75 restart.
@@ -348,6 +358,8 @@ export function stageAndApply(opts: {
   toVersion: string;
   /** Either an already-unpacked directory containing package.json + server/main.ts, or a verified .tar.gz archive. */
   sourcePath: string;
+  /** Verified 64-char hex SHA-256 of the downloaded release archive (written to .release-sha256 before swap). */
+  releaseSha256?: string;
   maxAttempts?: number;
   /** Restart callback invoked after the atomic swap (default: exits with code 75 if not overridden). */
   onRestart?: (exitCode: number) => void;
@@ -392,6 +404,13 @@ export function stageAndApply(opts: {
   const newNm = path.join(candidateRoot, 'node_modules');
   if (opts.preserveNodeModules && fs.existsSync(oldNm) && !fs.existsSync(newNm)) {
     fs.cpSync(oldNm, newNm, { recursive: true, verbatimSymlinks: true });
+  }
+
+  // MACF3: write .release-sha256 into the new release folder before the swap when a verified archive hash is known
+  // and neither the target nor the staged folder is a git source checkout.
+  const verifiedSha = typeof opts.releaseSha256 === 'string' ? opts.releaseSha256.trim().toLowerCase() : '';
+  if (/^[a-f0-9]{64}$/.test(verifiedSha) && !isSourceCheckout(candidateRoot) && !isSourceCheckout(appDir)) {
+    fs.writeFileSync(path.join(candidateRoot, '.release-sha256'), `${verifiedSha}\n`, { mode: 0o644 });
   }
 
   // Clean up any stale .prev backup before swapping.
@@ -893,6 +912,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         fromVersion: chk.current,
         toVersion: chk.latest!,
         sourcePath: dl.filePath,
+        releaseSha256: dl.sha256,
         preserveNodeModules: true,
         onRestart: () => ctx.restartSelf(`to apply update ${chk.latest}`),
       });
