@@ -25,7 +25,7 @@ import { telegramCard } from './cards/telegram.js';
 import { appsCard } from './cards/apps.js';
 import { backupCard, sharesCard, systemCard } from './cards/system.js';
 import { progToolsCard } from './cards/progtools.js';
-import { otpCard, vaultCard } from './cards/vault.js';
+import { otpCard, vaultCard, vaultPage } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { dictationCard } from './cards/dictation.js';
@@ -106,6 +106,7 @@ export const MAKERS = {
 export const PAGES = {
   automations: automationsPage,
   secrets: secretsPage,
+  vault: vaultPage,
   skills: skillsPage,
 };
 

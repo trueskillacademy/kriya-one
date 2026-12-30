@@ -1,5 +1,5 @@
 // SET1: the lists in Settings that grow (skills, automations, words, keys, saved logins). Their card shows a count and
-// a button; the list itself has a page of its own, #settings/<section>/<subsection>/all[?q=…&f=…&sort=…]. This module
+// a button; the list itself has a page of its own, #settings/<section>/<subsection>/all[?view=…&q=…&f=…&sort=…]. This module
 // is pure (no DOM, no imports): what a query finds, the filters, the order, the address. web/one/manage.js draws it;
 // test/set1-lists.test.ts runs it in node.
 
@@ -27,15 +27,16 @@ export const byDate = (get, { soonest = false } = {}) => (a, b) => {
   return soonest ? x - y : y - x;
 };
 
-/** What a list's address asks for: the query, the filter and the order ('' when it does not say). */
+/** What a list's address asks for: the view (a page with two lists), the query, the filter and the order ('' when it does not say). */
 export function readList(hash) {
   const h = String(hash ?? '');
   const p = new URLSearchParams(h.includes('?') ? h.slice(h.indexOf('?') + 1) : '');
-  return { q: p.get('q') ?? '', f: p.get('f') ?? '', sort: p.get('sort') ?? '' };
+  return { view: p.get('view') ?? '', q: p.get('q') ?? '', f: p.get('f') ?? '', sort: p.get('sort') ?? '' };
 }
 /** The address of a list as it shows now. */
-export function listHash(hash, { q = '', f = '', sort = '' }) {
+export function listHash(hash, { view = '', q = '', f = '', sort = '' }) {
   const p = new URLSearchParams();
+  if (view) p.set('view', view);
   if (q.trim()) p.set('q', q);
   if (f) p.set('f', f);
   if (sort) p.set('sort', sort);

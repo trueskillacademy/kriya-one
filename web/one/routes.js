@@ -81,6 +81,7 @@ export const CARDS = {
 export const LISTS = {
   automations: { title: 'All automations', summary: 'What Kriya does by itself: when it runs next, how it went last time. To change one, ask Kriya in the chat.', words: 'schedule webhook manage' },
   secrets: { title: 'All keys for tools', summary: 'By name. The values are never shown again; to change one, save it again under the same name.', words: 'secrets tokens manage' },
+  vault: { title: 'All saved logins', summary: 'What Kriya’s browser types into a website for you, and every time it did. Kriya itself never sees the values.', words: 'website sites recent uses manage' },
   skills: { title: 'All skills', summary: 'How Kriya does the jobs that come back. Turn one off to leave it out; Open shows its steps to read or edit.', words: 'skill workflows manage' },
 };
 

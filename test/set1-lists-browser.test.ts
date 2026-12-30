@@ -147,6 +147,9 @@ before(async () => {
   await call('/api/one/brand', { name: 'Asha', org: 'Acme Bakes' });
   await call('/api/one/setup/finish', {});
   for (let i = 1; i <= 14; i++) await call('/api/one/secrets', { name: i === 14 ? 'GH_TOKEN' : `SHOP_${i}_KEY`, value: `not-a-real-value-${i}` }, 'PUT');
+  for (let i = 0; i < 62; i++) await call('/api/one/vault', { name: i ? `${JOBS[i % 10]} site ${i}` : 'Tax portal', domains: i ? `shop${i}.example.test` : 'tax.example.test', fields: [{ label: 'Username', value: 'nobody' }, { label: 'Password', value: `vault-value-${i}` }] });
+  const typed = Array.from({ length: 12 }, (_, i) => ({ ts: at(-i - 1), kind: 'fill', entry: 'x', entryName: 'Tax portal', field: 'Password', session: 'master', host: i ? 'tax.example.test' : 'evil.example.test', result: i ? 'typed' : 'refused: wrong site' }));
+  fs.appendFileSync(path.join(AGENT, '.one', 'vault-audit.jsonl'), typed.map((x) => JSON.stringify(x)).join('\n') + '\n');
   await mode('advanced');
   const { chromium } = await import('playwright-core');
   browser = await chromium.launch({ executablePath: CHROME });
@@ -344,6 +347,74 @@ test('Keys: the card adds one and counts them; the page lets commands use one an
   await p.waitForSelector(`${card} a[href$="?f=commands"]`);
   await shots('keys-card', '#settings/shield/secrets', '[data-summary=secrets]');
   await shots('keys-page', '#settings/shield/secrets/all', `${list('secrets')} li`);
+});
+
+// ---------------------------------------------------------------- Saved website logins
+
+test('Logins: the card adds one, counts and shows ten uses; the page finds, edits and deletes, and has every use', { skip, timeout: 60_000 }, async () => {
+  await go(p, '#settings/shield/vault');
+  await p.waitForSelector('#vault [data-summary]');
+  assert.equal(await p.textContent('#vault [data-summary]'), '62 logins · used 11 times this weekManage logins');
+  await p.click('#vault details summary');
+  assert.equal(await p.locator('#vault li').count(), 10);
+  await p.click('#vault [name=new-entry]');
+  assert.equal(await p.evaluate(() => (document.activeElement as HTMLInputElement).name), 'name');
+  await p.fill('#vault [name=name]', 'Bakery till');
+  await p.fill('#vault [name=domains]', 'till.example.test');
+  await p.locator('#vault [name=field-value]').first().fill('asha');
+  await p.locator('#vault [name=field-value]').nth(1).fill('vault-value-new');
+  await p.click('#vault [name=save-entry]');
+  await p.waitForFunction(() => /^63 logins/.test(document.querySelector('#vault [data-summary]')?.textContent ?? ''));
+  assert.match((await p.textContent('#vault .msg'))!, /^Saved Bakery till/);
+  await p.click('[data-manage=vault]');
+  await p.waitForSelector(`${list('vault')} li`);
+  assert.equal(await rowsOf(p, 'vault'), 50);
+  await p.fill('[data-list-search]', 'TILL.example');
+  assert.equal(await rowsOf(p, 'vault'), 1);
+  // Edit: the form opens over the list with the caret in it; what is typed stays while the list is searched.
+  await p.click(`${list('vault')} [name=edit]`);
+  assert.equal(await p.evaluate(() => (document.activeElement as HTMLInputElement).name), 'name');
+  await p.fill(`${list('vault')} [name=name]`, 'Bakery till 2');
+  await p.fill('[data-list-search]', 'till');
+  assert.equal(await p.inputValue(`${list('vault')} [name=name]`), 'Bakery till 2');
+  await p.click(`${list('vault')} [name=save-entry]`);
+  await p.waitForSelector(`${list('vault')} li b:has-text("Bakery till 2")`);
+  assert.equal(await p.evaluate(() => (document.activeElement as HTMLButtonElement).name), 'edit', 'the keyboard is back at its row');
+  await p.click(`${list('vault')} li [name=delete]`);
+  await p.click('dialog[open] button:has-text("Delete")');
+  await p.waitForSelector('.k-empty');
+  assert.equal((await call('/api/one/vault')).entries.length, 62);
+  // Every use, more than the 100 of before; a link opens it too.
+  await p.click('[name=list-view-uses]');
+  assert.match(await hashOf(p), /all\?view=uses$/);
+  assert.equal(await p.textContent('[data-count]'), `${(await call('/api/one/vault/audit?limit=2000')).entries.length} uses`);
+  await p.click('[data-f=refused]');
+  assert.equal(await rowsOf(p, 'vault'), 1);
+  await go(p, '#settings/shield/vault');
+  await p.click('#vault details summary');
+  await p.click('#vault details a');
+  await p.waitForSelector('[name=list-view-uses][aria-pressed=true]');
+  assert.ok(!(await p.content()).includes('vault-value-'));
+  await shots('logins-card', '#settings/shield/vault', '#vault [data-summary]', (q) => q.click('#vault details summary'));
+  await shots('logins-page', '#settings/shield/vault/all', `${list('vault')} li`);
+  await shots('logins-page-uses', '#settings/shield/vault/all?view=uses', `${list('vault')} li`);
+});
+
+test('Express has the logins too: the same page in its own section, without a banner', { skip, timeout: 30_000 }, async () => {
+  await mode('express');
+  const e = await open();
+  await goList(e, '#settings/safety/vault/all', 'vault');
+  assert.equal(await e.locator('[data-adv-banner]').count(), 0);
+  await e.click('[data-list-back]');
+  await e.waitForSelector('#vault [data-manage=vault]');
+  assert.equal(await hashOf(e), '#settings/safety/vault');
+  // One only Advanced has opens with the banner; the switch stays on the list.
+  await goList(e, '#settings/work/skills/all', 'skills');
+  await e.click('[data-adv-banner] [data-act=switch-advanced]');
+  await e.waitForFunction(() => document.documentElement.dataset.settingsMode === 'advanced' && !document.querySelector('[data-adv-banner]'));
+  assert.equal(await hashOf(e), '#settings/work/skills/all');
+  await e.context().close();
+  await mode('advanced');
 });
 
 // ---------------------------------------------------------------- the pages, all

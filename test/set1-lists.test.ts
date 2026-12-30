@@ -78,8 +78,8 @@ test('filter and order: unknown ones count as none; what has no date comes last;
 test('the address of a list as it shows: written and read back, odd characters too', () => {
   const base = '#settings/work/skills/all';
   assert.equal(L.listHash(`${base}?q=old`, {}), base);
-  for (const st of [{ q: '50% & more #1', f: 'off', sort: 'new' }, { q: 'résumé', f: '', sort: '' }]) assert.deepEqual(L.readList(L.listHash(base, st)), st);
-  assert.deepEqual(L.readList('#settings/work/skills/all?q=%'), { q: '%', f: '', sort: '' });
+  for (const st of [{ view: 'uses', q: '50% & more #1', f: 'off', sort: 'new' }, { view: '', q: 'résumé', f: '', sort: '' }]) assert.deepEqual(L.readList(L.listHash(base, st)), st);
+  assert.deepEqual(L.readList('#settings/work/skills/all?q=%'), { view: '', q: '%', f: '', sort: '' });
   assert.equal(L.plural(1, 'skill'), '1 skill');
   assert.equal(L.plural(0, 'skill'), '0 skills');
 });

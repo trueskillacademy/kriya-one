@@ -35,29 +35,36 @@ export function summaryRow({ key, count, facts = [], label }) {
  *   back                  the words of the link to the card ("Skill settings")
  *   $m                    the message line of its actions
  *   refresh()             read the items again; true when they changed
+ *   views                 more than one list on the page: [{ id: '' | …, label, …what differs from the above }]
  * → the page, with .draw() to show the items again after an action.
  */
-export function listPage(def) {
+export function listPage(all) {
   let st = readList(place.hash);
+  let def; // the list that shows: the page's only one, or the view the address names
+  const view = () => (def = { ...all, ...(all.views?.find((v) => v.id === st.view) ?? all.views?.[0]) });
+  view();
   let seen = place.hash;
   let limit = PAGE;
   let failed = '';
   const href = listHref(def.key, modeOf());
-  const $q = h('input', { type: 'search', name: 'list-search', 'data-list-search': '', placeholder: def.search ?? `Search ${def.many}`, 'aria-label': `Search ${def.many}`, autocomplete: 'off', enterkeyhint: 'search', value: st.q });
-  const $sort = (def.sorts?.length ?? 0) > 1 ? h('select', { name: 'list-sort', 'aria-label': 'Sort by', onchange: () => set({ sort: $sort.value === def.sorts[0].id ? '' : $sort.value }) }, def.sorts.map((s) => h('option', { value: s.id }, s.label))) : null;
+  const $q = h('input', { type: 'search', name: 'list-search', 'data-list-search': '', autocomplete: 'off', enterkeyhint: 'search', value: st.q });
+  const $sort = h('select', { name: 'list-sort', 'aria-label': 'Sort by', onchange: () => set({ sort: $sort.value === def.sorts[0].id ? '' : $sort.value }) });
+  const $sortBox = h('label', { class: 'lp-sort' }, h('span', {}, 'Sort'), $sort);
+  const $views = all.views ? h('div', { class: 'lp-chips', role: 'group', 'aria-label': 'List' }) : null;
   const $count = h('b', { 'data-count': '' });
   const $chips = h('div', { class: 'lp-chips', role: 'group', 'aria-label': 'Show' });
   const $status = h('p', { class: 'small', role: 'status', tabindex: '-1', 'data-list-status': '' });
   const $list = h('div', { class: 'lp-list' });
-  const $tools = h('div', { class: 'lp-tools', 'data-transient': '' }, h('label', { class: 'search' }, icon('search'), $q, h('kbd', { 'aria-hidden': 'true', title: 'Press / to search' }, '/')), $sort ? h('label', { class: 'lp-sort' }, h('span', {}, 'Sort'), $sort) : null);
+  const $tools = h('div', { class: 'lp-tools', 'data-transient': '' }, h('label', { class: 'search' }, icon('search'), $q, h('kbd', { 'aria-hidden': 'true', title: 'Press / to search' }, '/')), $sortBox);
   const el = h('section', { class: 'card list-page', 'data-list': def.key },
     h('div', { class: 'lp-head' }, h('p', {}, $count, ' · ', h('a', { href: href.replace(/\/all$/, ''), 'data-list-back': '' }, def.back)), def.tools ?? null),
-    def.top ?? null, $tools, $chips, $status, def.$m ?? null, $list);
+    def.top ?? null, $views, $tools, $chips, $status, def.$m ?? null, $list);
 
   /** Something in the address changed (typing, a chip, the order): kept in it, so a reload or a link shows the same. */
   function set(next) {
     st = { ...st, ...next };
     limit = PAGE;
+    view();
     try {
       place.rewrite(listHash(place.hash, st));
       seen = place.hash;
@@ -76,11 +83,17 @@ export function listPage(def) {
 
   function draw() {
     const items = def.items();
-    if ($sort) $sort.value = def.sorts.find((s) => s.id === st.sort)?.id ?? def.sorts[0].id;
+    const sorts = def.sorts ?? [];
+    $sortBox.hidden = sorts.length < 2;
+    if ([...$sort.options].map((o) => o.value).join() !== sorts.map((s) => s.id).join()) $sort.replaceChildren(...sorts.map((s) => h('option', { value: s.id }, s.label)));
+    $sort.value = (sorts.find((s) => s.id === st.sort) ?? sorts[0])?.id ?? '';
+    if ($views) patch($views, all.views.map((v) => h('button', { type: 'button', name: `list-view-${v.id || 'first'}`, 'aria-pressed': String(v.label === def.label), onclick: () => (($q.value = ''), set({ view: v.id, q: '', f: '', sort: '' })) }, v.label)));
+    $q.placeholder = def.search ?? `Search ${def.many}`;
+    $q.setAttribute('aria-label', `Search ${def.many}`);
     $count.textContent = items ? plural(items.length, def.one, def.many) : '';
     const none = !items?.length;
     $tools.hidden = !!items && none; // (there while they load: the caret is in it already)
-    $chips.hidden = none;
+    $chips.hidden = none || !def.filters;
     if (!items) return void patch($list, [h('p', { class: failed ? 'msg err' : 'muted small' }, failed || 'Loading…')]);
     const f = def.filters?.find((x) => x.id === st.f) ? st.f : '';
     if (def.filters) patch($chips, [{ id: '', label: 'All', test: () => true }, ...def.filters].map((x) => h('button', { type: 'button', name: `list-filter-${x.id || 'all'}`, 'data-f': x.id, 'aria-pressed': String(x.id === f), onclick: () => set({ f: x.id }) }, x.label, ' ', h('span', { class: 'n' }, items.filter(x.test).length))));
@@ -123,6 +136,7 @@ export function listPage(def) {
       st = readList(seen);
       $q.value = st.q;
       limit = PAGE;
+      view();
       draw();
     }
     try {

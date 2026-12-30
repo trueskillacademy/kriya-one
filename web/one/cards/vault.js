@@ -2,6 +2,10 @@
 import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
+import { byDate, byText, plural } from '../lists.js';
+import { listPage, summaryRow } from '../manage.js';
+import { listHref } from '../routes.js';
+import { modeOf } from '../state.js';
 import { busy, h, live, msg, say } from '../ui.js';
 
 // A row of a form that is drawn again in place (web/kit/live.js): one key per object, so a row stays the node of its
@@ -12,9 +16,11 @@ const keyFor = (o) => rowKeys.get(o) ?? (rowKeys.set(o, `r${++rowKey}`), rowKeys
 
 // The browser vault (server/onevault.ts): logins and details the assistant's browser types for the user without the
 // assistant seeing them. Values go in and never come back: a saved one shows as "saved"; to change it, type a new one.
-export function vaultCard() {
-  const box = h('div', { class: 'card', id: 'vault' });
-  let entries = [];
+// What the card and the page of all logins share: the entries and their uses, "+ New entry" and the form ($top).
+// `changed()`: something was saved, or the form opened or closed. `limit`: how many uses to read.
+function vaultParts(changed, limit) {
+  const $top = h('div', { class: 'vtop' });
+  let entries = null;
   let uses = [];
   let editing = null; // {id?, name, domains, fields: [{label, was?, value, saved, type, shown}]}
   let $form = null; // the form of `editing`: made once per edit, so a redraw (new uses, another card's save) keeps it as it is
@@ -25,7 +31,7 @@ export function vaultCard() {
 
   /** The entries and their uses from the server. True: they differ from what is shown. */
   async function load() {
-    [entries, uses] = await Promise.all([api('/api/one/vault').then((r) => r.entries), api('/api/one/vault/audit').then((r) => r.entries).catch(() => [])]);
+    [entries, uses] = await Promise.all([api('/api/one/vault').then((r) => r.entries), api(`/api/one/vault/audit?limit=${limit}`).then((r) => r.entries).catch(() => [])]);
     const now = JSON.stringify([entries, uses]);
     const changed = now !== shown;
     shown = now;
@@ -43,6 +49,7 @@ export function vaultCard() {
       edit(null);
       await load();
       draw();
+      back(f.id);
       say($m, `Saved ${name}: the values are encrypted and never shown again.`, 'ok');
     } catch (err) {
       say($m, err.message, 'err');
@@ -96,9 +103,12 @@ export function vaultCard() {
       rows,
       h('div', { class: 'row' }, h('button', { type: 'button', name: 'add-field', onclick: () => (f.fields.push({ label: '', value: '', saved: false }), drawRows()) }, '+ Field')),
       h('p', { class: 'muted small' }, 'Values are encrypted on this machine and never shown again; to change one, type the new value. An Authenticator field holds a 2-step secret (the key, or the otpauth:// link of the QR code): the assistant gets only its current code, while One-time codes → Authenticator codes is on.'),
-      h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', name: 'save-entry', onclick: (e) => busy(e.currentTarget, save) }, 'Save'), h('button', { type: 'button', name: 'cancel-entry', onclick: () => (edit(null), draw()) }, 'Cancel')),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', name: 'save-entry', onclick: (e) => busy(e.currentTarget, save) }, 'Save'), h('button', { type: 'button', name: 'cancel-entry', onclick: () => (edit(null), draw(), back(f.id)) }, 'Cancel')),
     );
   }
+
+  // The form is gone: the keyboard goes on where it was opened.
+  const back = (id) => $top.closest('.card')?.querySelector(id ? `[data-key="${id}"] [name=edit]` : '[name=new-entry]')?.focus({ preventScroll: !id });
 
   const ago = (iso) => {
     const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -113,48 +123,95 @@ export function vaultCard() {
         h('span', { class: 'vpills' }, e.fields.map((f) => h('span', { class: 'pill' }, f.label, ' ', h('span', { class: 'muted' }, f.type === 'totp' ? 'authenticator' : '••••••')))),
       ),
       h('span', { class: 'row' },
-        h('button', { type: 'button', name: 'edit', onclick: () => {
+        h('button', { type: 'button', name: 'edit', 'aria-label': `Edit ${e.name}`, onclick: () => {
           const c = entry(e);
           edit({ id: c.id, name: c.name, domains: c.domains.join(', '), fields: c.fields.map((f) => ({ label: f.label, was: f.label, value: '', saved: true, type: f.type })) });
           say($m, '');
           draw();
+          $form.scrollIntoView({ block: 'center' });
+          $form.querySelector('[name=name]').focus({ preventScroll: true });
         } }, 'Edit'),
-        h('button', { type: 'button', name: 'delete', class: 'danger', onclick: (ev) => remove(entry(e), ev.currentTarget) }, 'Delete'),
+        h('button', { type: 'button', name: 'delete', class: 'danger', 'aria-label': `Delete ${e.name}`, onclick: (ev) => remove(entry(e), ev.currentTarget) }, 'Delete'),
       ),
     );
   }
 
-  // In place (web/kit/live.js): only what differs changes; the open form, the message line and "Recent uses" (open
-  // or not) stay the nodes they are.
+  const use = (u) => h('li', { class: 'small' }, h('span', {}, h('b', {}, `${u.entryName ?? '?'}${u.field ? ` · ${u.field}` : ''}`), ' ', h('span', { class: 'muted' }, u.kind === 'settings' ? 'by you' : `${u.session || 'the assistant'} on ${u.host || '—'}`)), h('span', { class: refused(u) ? 'bad' : 'muted', title: u.ts }, `${u.result} · ${ago(u.ts)}`));
+
+  // In place (web/kit/live.js): only what differs changes; the open form and the message line stay the nodes they are.
   function draw() {
-    patch(box, [
-      h('h2', {}, 'Vault'),
-      h('p', { class: 'muted small' }, 'Logins and other confidential details the assistant’s browser types into a web page for you, without the assistant ever seeing them. The first use in a conversation asks you, and every use is logged below.'),
-      editing ? $form : h('div', { class: 'row', 'data-key': 'vault-new' }, h('button', { type: 'button', class: 'primary', name: 'new-entry', onclick: () => (edit(blank()), say($m, ''), draw()) }, '+ New entry')),
-      $m,
-      entries.length ? h('ul', { class: 'list' }, entries.map(row)) : h('p', { class: 'muted small' }, 'Nothing saved yet.'),
-      h('details', { class: 'uses' },
-        h('summary', {}, `Recent uses (${uses.length})`),
-        uses.length
-          ? h('ul', { class: 'list' }, uses.slice(0, 30).map((u) => h('li', { class: 'small' }, h('span', {}, h('b', {}, `${u.entryName ?? '?'}${u.field ? ` · ${u.field}` : ''}`), ' ', h('span', { class: 'muted' }, u.kind === 'settings' ? 'by you' : `${u.session || 'the assistant'} on ${u.host || '—'}`)), h('span', { class: /^refused|^not/.test(u.result) ? 'bad' : 'muted', title: u.ts }, `${u.result} · ${ago(u.ts)}`))))
-          : h('p', { class: 'muted small' }, 'No uses yet.'),
-      ),
-    ]);
+    patch($top, [editing ? $form : h('div', { class: 'row', 'data-key': 'vault-new' }, h('button', { type: 'button', class: 'primary', name: 'new-entry', onclick: () => (edit(blank()), say($m, ''), draw(), $form.querySelector('[name=name]').focus()) }, '+ New entry'))]);
+    changed();
   }
+  return { $m, $top, load, draw, row, use, entries: () => entries, uses: () => uses };
+}
+const refused = (u) => /^refused|^not/.test(u.result);
+const WEEK = 7 * 86_400_000;
+
+export function vaultCard() {
+  const box = h('div', { class: 'card', id: 'vault' });
+  const $list = h('div', {});
+  const V = vaultParts(() => {
+    const [n, uses] = [V.entries().length, V.uses()];
+    const week = uses.filter((u) => u.kind !== 'settings' && !refused(u) && Date.now() - Date.parse(u.ts) < WEEK).length;
+    patch($list, [
+      n
+        ? summaryRow({ key: 'vault', count: plural(n, 'login'), facts: [week ? { text: `used ${week >= 100 ? 'over 100 times' : week === 1 ? 'once' : `${week} times`} this week` } : null], label: 'Manage logins' })
+        : summaryRow({ key: 'vault', count: 'Nothing saved yet.', label: 'Open logins' }),
+      h('details', { class: 'uses' },
+        h('summary', {}, 'Recent uses'),
+        uses.length
+          ? [h('ul', { class: 'list' }, uses.slice(0, 10).map(V.use)), h('p', { class: 'small' }, h('a', { href: `${listHref('vault', modeOf())}?view=uses` }, 'All uses'))]
+          : h('p', { class: 'muted small' }, 'No uses yet.')),
+    ]);
+  }, 100);
 
   let ready = false;
-  const failed = (err) => patch(box, [h('h2', {}, 'Vault'), h('p', { class: 'msg err' }, err.message)]);
-  // Another card saved, or the page asks for a repaint: the lists again, and only if they changed.
+  // Another card saved, or the page asks for a repaint: the numbers again, and only if they changed.
   const refresh = async () => {
     try {
-      if ((await load()) || !ready) (ready = true), draw();
+      if (!(await V.load()) && ready) return;
+      V.draw();
+      if (!ready) box.replaceChildren(h('h2', {}, 'Vault'), h('p', { class: 'muted small' }, 'Logins and other confidential details the assistant’s browser types into a web page for you, without the assistant ever seeing them. The first use in a conversation asks you, and every use is logged below.'), V.$top, V.$m, $list);
+      ready = true;
     } catch (err) {
-      if (!ready) failed(err);
+      if (!ready) patch(box, [h('h2', {}, 'Vault'), h('p', { class: 'msg err' }, err.message)]);
     }
   };
   box.append(h('h2', {}, 'Vault'), h('p', { class: 'muted small' }, 'Loading…'));
   refresh();
   return live(box, refresh);
+}
+
+/** All saved logins, and every use of them (#settings/…/vault/all, ?view=uses). */
+export function vaultPage() {
+  let page = null;
+  const V = vaultParts(() => page?.draw(), 2000);
+  page = listPage({
+    key: 'vault', back: 'About saved logins', $m: V.$m, top: V.$top,
+    refresh: async () => {
+      const changed = await V.load();
+      if (changed) V.draw();
+      return changed;
+    },
+    views: [
+      {
+        id: '', label: 'Logins', one: 'login', many: 'logins', items: V.entries, row: V.row,
+        search: 'Search by name or site',
+        text: (e) => [e.name, ...e.domains, ...e.fields.map((f) => f.label)], // never a value: the page has none
+        sorts: [{ id: 'name', label: 'Name', cmp: byText((e) => e.name) }, { id: 'used', label: 'Last used', cmp: byDate((e) => V.uses().find((u) => u.entry === e.id && u.kind !== 'settings')?.ts) }],
+        empty: { title: 'Nothing saved yet.', text: 'Add a login with “+ New entry”: Kriya’s browser types it for you and never sees it.' },
+      },
+      {
+        id: 'uses', label: 'Uses', one: 'use', many: 'uses', items: () => V.entries() && V.uses(), row: V.use,
+        text: (u) => [u.entryName, u.field, u.host, u.session, u.result, u.kind === 'settings' ? 'by you' : null],
+        filters: [{ id: 'refused', label: 'Refused', test: refused }, { id: 'you', label: 'Changed by you', test: (u) => u.kind === 'settings' }],
+        empty: { title: 'No uses yet.', text: 'Every time a login is typed, refused or changed, it is noted here.' },
+      },
+    ],
+  });
+  V.draw();
+  return page;
 }
 
 // One-time codes (server/onevault.ts): where the assistant's browser may get a code by itself. All off by default.
