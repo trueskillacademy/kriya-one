@@ -144,7 +144,7 @@ export function codeToolsCard() {
           ]
         : [];
       const sv = g.supervisor;
-      const SUP = { up: ['ok', 'running'], starting: ['', 'starting'], backoff: ['warn', 'restarting'], memory: ['warn', 'waiting for memory'], off: ['', 'stopped'] };
+      const SUP = { up: ['ok', 'running'], standby: ['', 'ready (starts on first use)'], starting: ['', 'starting'], backoff: ['warn', 'restarting'], memory: ['warn', 'waiting for memory'], off: ['', 'stopped'] };
       const [supCls, supText] = SUP[sv?.state] ?? SUP.off;
       const memLine = g.on && g.installed && sv ? h('p', { class: 'small', 'data-gortex': 'memory' }, `Memory: ${sv.rssMB !== null ? `${sv.rssMB} MB now, ` : ''}${sv.peakMB ? `${sv.peakMB} MB at most, ` : ''}soft limit ${g.limits.goMemLimitMB} MB, stopped and restarted above ${g.limits.maxMB} MB${sv.restarts ? ` · restarted ${sv.restarts}×` : ''}${sv.lastKill ? ` · last stop: ${sv.lastKill}` : ''}${sv.note && sv.state !== 'up' ? ` · ${sv.note}` : ''}.`) : null;
       return [

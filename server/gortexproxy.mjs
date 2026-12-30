@@ -43,6 +43,8 @@ export function statusText(state, now = Date.now()) {
   const at = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : 'shortly');
   const tail = ' Use Read/Grep meanwhile.';
   switch (s.state) {
+    case 'standby':
+      return 'The code graph (gortex) is on standby and starts automatically on your first code-graph call.';
     case 'starting':
       return `The code graph (gortex) is warming up (started ${ago(s.since) || 'just now'}); try again in a minute.${tail}`;
     case 'backoff':
@@ -109,11 +111,32 @@ const STATUS_TOOL = {
 // ---------------------------------------------------------------- the child (`gortex mcp`)
 
 let child = null; // { p, ready: Promise<boolean>, buf }
+let wakingDaemon = null; // single-flight Promise<boolean> when waking gortex from standby
 let clientInit = null; // the client's initialize params
 let clientInitialized = false;
 let listedWithout = false; // tools/list was answered without gortex: tell the client when its tools come
 const pending = new Map(); // id (JSON) → { timer }
 let seq = 0;
+
+function wakeDaemon() {
+  if (wakingDaemon) return wakingDaemon;
+  try {
+    fs.writeFileSync(WANT, String(Date.now()));
+  } catch {}
+  wakingDaemon = (async () => {
+    const until = Date.now() + CALL_MS;
+    while (Date.now() < until) {
+      if (await daemonUp()) return true;
+      const st = readState()?.state;
+      if (st === 'backoff' || st === 'memory' || st === 'off') return false;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return daemonUp();
+  })().finally(() => {
+    wakingDaemon = null;
+  });
+  return wakingDaemon;
+}
 
 function startChild() {
   if (child) return child.ready;
@@ -237,10 +260,15 @@ async function handle(m) {
       return reply(m.id, { content: [{ type: 'text', text: up ? 'The code graph (gortex) is ready.' : statusText(readState()) }], isError: !up });
     }
     if (!(await daemonUp())) {
-      try {
-        fs.writeFileSync(WANT, String(Date.now()));
-      } catch {}
-      return reply(m.id, unavailable());
+      const st = readState()?.state;
+      if (st === 'standby' || wakingDaemon) {
+        if (!(await wakeDaemon())) return reply(m.id, unavailable());
+      } else {
+        try {
+          fs.writeFileSync(WANT, String(Date.now()));
+        } catch {}
+        return reply(m.id, unavailable());
+      }
     }
     // startChild() starts gortex mcp when there is none (replaying initialize), else waits for the one there.
     if (!(await startChild()) || !child) return reply(m.id, unavailable());
@@ -289,15 +317,17 @@ if (isMain()) {
     log('usage: gortexproxy.mjs <gortex> [mcp args…]');
     process.exit(2);
   }
-  // Start gortex at once when its daemon is there (the usual case), so the first call doesn't wait for it.
-  void daemonUp().then((up) => {
-    if (up && !child) void startChild();
-    else {
-      try {
-        fs.writeFileSync(WANT, String(Date.now()));
-      } catch {}
-    }
-  });
+  // Start gortex at once when its daemon is there (the usual case), unless it is on standby waiting for first use (LOWMEM1).
+  if (readState()?.state !== 'standby') {
+    void daemonUp().then((up) => {
+      if (up && !child) void startChild();
+      else {
+        try {
+          fs.writeFileSync(WANT, String(Date.now()));
+        } catch {}
+      }
+    });
+  }
   let buf = '';
   let chain = Promise.resolve();
   process.stdin.setEncoding('utf8');

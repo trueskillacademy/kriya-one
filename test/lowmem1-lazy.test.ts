@@ -1,0 +1,387 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { freePort, tmpDir } from './harness.ts';
+
+// LOWMEM1:
+// 1. Built-in tool MCP servers start lazily on first tools/call (complete tools/list at start without keeping servers
+//    alive; first call never fails or gets lost; two concurrent first calls start ONE server; a dead server restarts).
+// 2. jobsworker exits cleanly when idle and restarts seamlessly on the next call (without counting as a crash).
+// 3. gortex stays on standby at boot (no daemon or gortex mcp process), answers tools/list from cache, and wakes on
+//    first tools/call so concurrent first calls succeed without failing or getting lost.
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RELAY = path.join(REPO, 'bin', 'kriya-tool-relay.mjs');
+const GX_PROXY = path.join(REPO, 'server', 'gortexproxy.mjs');
+
+const ROOT = tmpDir('kriya-lowmem1-');
+const HOME = path.join(ROOT, 'agent');
+fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
+process.env.UPA_HOME = HOME;
+process.env.UPA_TOOLS = 'none';
+process.env.UPA_JOBS_IDLE_MS = '300';
+delete process.env.UPA_SESSION_USER;
+
+// ---------------------------------------------------------------- helper: JSON-RPC stdio client
+
+type RpcClient = {
+  proc: ChildProcess;
+  send: (m: object) => void;
+  next: (id: unknown, ms?: number) => Promise<any>;
+  close: () => Promise<void>;
+};
+
+function spawnRpc(cmd: string, args: string[], env: Record<string, string>): RpcClient {
+  const proc = spawn(cmd, args, { env: { PATH: process.env.PATH ?? '', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const got: any[] = [];
+  const waiters: (() => void)[] = [];
+  let buf = '';
+  let stderr = '';
+  proc.stderr!.on('data', (d) => (stderr = (stderr + d).slice(-2000)));
+  proc.stdout!.setEncoding('utf8');
+  proc.stdout!.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      try {
+        got.push(JSON.parse(line));
+        waiters.splice(0).forEach((w) => w());
+      } catch {}
+    }
+  });
+  const send = (m: object) => proc.stdin!.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  const next = (id: unknown, ms = 15_000) =>
+    new Promise<any>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`timeout waiting for id=${JSON.stringify(id)}; stderr=${stderr}`)), ms);
+      const look = () => {
+        const idx = got.findIndex((m) => m.id === id);
+        if (idx >= 0) return (clearTimeout(t), resolve(got.splice(idx, 1)[0]));
+        waiters.push(look);
+      };
+      look();
+    });
+  const close = () =>
+    new Promise<void>((resolve) => {
+      if (proc.exitCode !== null) return resolve();
+      const t = setTimeout(() => {
+        try {
+          proc.kill('SIGKILL');
+        } catch {}
+        resolve();
+      }, 2000);
+      proc.once('exit', () => {
+        clearTimeout(t);
+        resolve();
+      });
+      proc.stdin!.end();
+    });
+  return { proc, send, next, close };
+}
+
+const INIT = { method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'lowmem1-test', version: '1' } } };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// ---------------------------------------------------------------- 1. Lazy tool servers (toolbroker.ts)
+
+describe('LOWMEM1 · lazy tool MCP servers in toolbroker.ts', () => {
+  const toolDir = path.join(ROOT, 'fake-tool');
+  const spawnLog = path.join(ROOT, 'tool-spawns.log');
+  const livePidFile = path.join(ROOT, 'tool-live.pid');
+  fs.mkdirSync(toolDir, { recursive: true });
+  fs.writeFileSync(path.join(toolDir, 'manifest.json'), JSON.stringify({ slug: 'fake-lazy', name: 'Fake Lazy', description: 'test' }));
+  // Fake MCP server: logs its PID on start, takes 150ms before answering initialize (to expose concurrency races!),
+  // exposes echo + die tools, and removes its PID file on exit.
+  const mcpScript = path.join(toolDir, 'mcp.mjs');
+  fs.writeFileSync(
+    mcpScript,
+    `import fs from 'node:fs';
+fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + '\\n');
+fs.writeFileSync(${JSON.stringify(livePidFile)}, String(process.pid));
+let inited = false;
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    const m = JSON.parse(line);
+    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
+    if (m.method === 'initialize') {
+      setTimeout(() => {
+        inited = true;
+        reply({ protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake-lazy', version: '1.0.0' } });
+      }, 150);
+    } else if (m.method === 'tools/list') {
+      reply({ tools: [
+        { name: 'lazy_echo', description: 'Echo text', inputSchema: { type: 'object', properties: { v: { type: 'string' } } } },
+        { name: 'lazy_die', description: 'Crash server', inputSchema: { type: 'object', properties: {} } },
+      ] });
+    } else if (m.method === 'tools/call') {
+      if (!inited) return reply({ content: [{ type: 'text', text: 'not initialized' }], isError: true });
+      if (m.params?.name === 'lazy_die') process.exit(42);
+      reply({ content: [{ type: 'text', text: 'echo:' + (m.params?.arguments?.v ?? '') + ':pid=' + process.pid }] });
+    }
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`,
+  );
+
+  let srv: http.Server;
+  let port = 0;
+  const TOKEN = 'lowmem1-tok';
+  const spawns = () => (fs.existsSync(spawnLog) ? fs.readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean).map(Number) : []);
+
+  after(() => {
+    srv?.closeAllConnections?.();
+    srv?.close();
+  });
+
+  test('cold cache discovers complete tools/list and retires idle child; warm cache starts 0 servers; concurrent first calls start 1 server; dead server restarts', async () => {
+    const tb = await import('../server/toolbroker.ts');
+    const { refuseUpgrade } = await import('../server/ws.ts');
+    port = await freePort(1);
+    const resolve: typeof tb.upgrade extends (a: any, b: any, c: any, r: infer R) => any ? R : never = (token, slug) => {
+      if (token !== TOKEN) return { status: 401, error: 'bad token' };
+      if (slug !== 'fake-lazy') return { status: 404, error: 'no such tool' };
+      return { command: process.execPath, args: [mcpScript], env: { UPA_HOME: HOME, UPA_TOOL_DIR: toolDir }, cwd: toolDir };
+    };
+    srv = http.createServer((_q, r) => r.writeHead(404).end());
+    srv.on('upgrade', (req, sock, head) => tb.upgrade(req, sock, head, resolve) || refuseUpgrade(sock, 404, 'no'));
+    await new Promise<void>((r) => srv.listen(port, '127.0.0.1', () => r()));
+    const url = `http://127.0.0.1:${port}/api/tool-mcp/fake-lazy`;
+
+    // 1) Cold cache: initialize + tools/list discovers full list, caches it, and retires the idle discovery child.
+    const c1 = spawnRpc(process.execPath, [RELAY, url], { UPA_TOKEN: TOKEN });
+    try {
+      c1.send({ id: 1, ...INIT });
+      const init1 = await c1.next(1);
+      assert.equal(init1.result?.serverInfo?.name, 'fake-lazy');
+      c1.send({ method: 'notifications/initialized' });
+      c1.send({ id: 2, method: 'tools/list', params: {} });
+      const list1 = await c1.next(2);
+      assert.deepEqual(
+        list1.result?.tools?.map((t: any) => t.name),
+        ['lazy_echo', 'lazy_die'],
+      );
+      // Give discovery child a moment to retire while relay c1 remains connected idle.
+      await sleep(600);
+      const firstSpawns = spawns();
+      assert.equal(firstSpawns.length, 1, 'cold cache spawned once to discover tools');
+      assert.equal(pidAlive(firstSpawns[0]!), false, 'discovery child must exit once idle with no tools/call');
+    } finally {
+      await c1.close();
+    }
+
+    // 2) Warm cache: initialize + tools/list answers with complete list WITHOUT spawning ANY child process!
+    const beforeWarm = spawns().length;
+    const c2 = spawnRpc(process.execPath, [RELAY, url], { UPA_TOKEN: TOKEN });
+    try {
+      c2.send({ id: 1, ...INIT });
+      const init2 = await c2.next(1);
+      assert.equal(init2.result?.serverInfo?.name, 'fake-lazy');
+      c2.send({ method: 'notifications/initialized' });
+      c2.send({ id: 2, method: 'tools/list', params: {} });
+      const list2 = await c2.next(2);
+      assert.deepEqual(
+        list2.result?.tools?.map((t: any) => t.name),
+        ['lazy_echo', 'lazy_die'],
+      );
+      await sleep(200);
+      assert.equal(spawns().length, beforeWarm, 'warm cache must NOT spawn the tool server on initialize/tools/list');
+
+      // 3) Two concurrent first calls at once start ONE server, and BOTH succeed without failing or getting lost.
+      c2.send({ id: 10, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: 'first' } } });
+      c2.send({ id: 11, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: 'second' } } });
+      const [r10, r11] = await Promise.all([c2.next(10), c2.next(11)]);
+      assert.equal(r10.result?.isError, undefined, JSON.stringify(r10));
+      assert.equal(r11.result?.isError, undefined, JSON.stringify(r11));
+      assert.match(r10.result?.content?.[0]?.text ?? '', /^echo:first:pid=(\d+)$/);
+      assert.match(r11.result?.content?.[0]?.text ?? '', /^echo:second:pid=(\d+)$/);
+      assert.equal(spawns().length, beforeWarm + 1, 'two concurrent first calls must start exactly ONE server');
+      const pidA = spawns().at(-1)!;
+      assert.ok(r10.result.content[0].text.endsWith(`pid=${pidA}`));
+      assert.ok(r11.result.content[0].text.endsWith(`pid=${pidA}`));
+
+      // 4) Server dies: the call fails cleanly (never hangs), the relay stays up, and the NEXT call restarts the server!
+      c2.send({ id: 12, method: 'tools/call', params: { name: 'lazy_die', arguments: {} } });
+      const r12 = await c2.next(12);
+      assert.ok(r12.error || r12.result?.isError, `expected error when tool server dies, got ${JSON.stringify(r12)}`);
+      c2.send({ id: 13, method: 'tools/call', params: { name: 'lazy_echo', arguments: { v: 'after-crash' } } });
+      const r13 = await c2.next(13);
+      assert.equal(r13.result?.isError, undefined, JSON.stringify(r13));
+      assert.match(r13.result?.content?.[0]?.text ?? '', /^echo:after-crash:pid=(\d+)$/);
+      assert.equal(spawns().length, beforeWarm + 2, 'dead server must be started again on next call');
+      assert.notEqual(spawns().at(-1), pidA);
+    } finally {
+      await c2.close();
+    }
+  });
+
+  test('stateful background tools (file-downloader with open items, android-device with recent phone) stay eager; empty ones are lazy', async () => {
+    const tb = (await import('../server/toolbroker.ts')) as any;
+    assert.equal(typeof tb.mustStartEager, 'function', 'toolbroker exports mustStartEager');
+    assert.equal(tb.mustStartEager('web-browser', { UPA_HOME: HOME }), false);
+    assert.equal(tb.mustStartEager('file-downloader', { UPA_HOME: HOME }), false);
+    assert.equal(tb.mustStartEager('android-device', { UPA_HOME: HOME }), false);
+
+    // Active download item -> file-downloader must start eager
+    const fdDir = path.join(HOME, 'tool-data', 'file-downloader');
+    fs.mkdirSync(fdDir, { recursive: true });
+    fs.writeFileSync(path.join(fdDir, 'db.json'), JSON.stringify({ items: { i1: { updated: new Date().toISOString() } } }));
+    assert.equal(tb.mustStartEager('file-downloader', { UPA_HOME: HOME }), true);
+    fs.rmSync(fdDir, { recursive: true, force: true });
+
+    // Recent phone live view -> android-device must start eager
+    const phDir = path.join(HOME, 'tool-data', 'android-device', 'phones');
+    fs.mkdirSync(phDir, { recursive: true });
+    fs.writeFileSync(path.join(phDir, 'd1234.json'), JSON.stringify({ shownAt: Date.now() }));
+    assert.equal(tb.mustStartEager('android-device', { UPA_HOME: HOME }), true);
+    fs.rmSync(path.join(HOME, 'tool-data', 'android-device'), { recursive: true, force: true });
+  });
+});
+
+// ---------------------------------------------------------------- 2. jobsworker idle exit (jobs.ts / jobsworker.ts)
+
+describe('LOWMEM1 · jobsworker exits cleanly when idle and restarts on demand', () => {
+  test('jobsworker exits after UPA_JOBS_IDLE_MS without incrementing restarts, and restarts cleanly on concurrent calls', async () => {
+    const jobs = await import('../server/jobs.ts');
+    jobs._reset();
+    try {
+      const p1 = await jobs.call<{ pid: number }>('ping');
+      assert.ok(p1.pid > 0);
+      assert.equal(jobs.view().up, true);
+      assert.equal(jobs.view().restarts, 0);
+
+      // Wait past UPA_JOBS_IDLE_MS (300ms) for clean idle exit
+      for (let i = 0; i < 40 && (jobs.view().up || pidAlive(p1.pid)); i++) await sleep(50);
+      assert.equal(jobs.view().up, false, 'jobsworker should exit when idle');
+      assert.equal(jobs.view().pid, null);
+      assert.equal(jobs.view().restarts, 0, 'clean idle exit must not count as a crash restart');
+      assert.equal(pidAlive(p1.pid), false, 'old jobsworker PID should be gone');
+
+      // Two concurrent calls after idle exit start ONE fresh worker and both succeed
+      const [a, b] = await Promise.all([jobs.call<{ pid: number }>('ping'), jobs.call<{ pid: number }>('ping')]);
+      assert.equal(a.pid, b.pid, 'concurrent calls share one jobsworker');
+      assert.notEqual(a.pid, p1.pid, 'new jobsworker PID after idle exit');
+    } finally {
+      jobs.stop();
+    }
+  });
+});
+
+// ---------------------------------------------------------------- 3. gortex lazy-start (onecodetools.ts + gortexproxy.mjs)
+
+describe('LOWMEM1 · gortex stays on standby at boot and wakes on first tool call', () => {
+  const gxRoot = path.join(ROOT, 'gx');
+  const callsLog = path.join(gxRoot, 'calls.log');
+  const mcpSpawnsLog = path.join(gxRoot, 'mcp-spawns.log');
+  fs.mkdirSync(gxRoot, { recursive: true });
+
+  const sockdCode = `const net=require('node:net'),fs=require('node:fs');const s=process.argv[1];try{fs.rmSync(s)}catch{};net.createServer(c=>c.end()).listen(s);setInterval(()=>{},60000);`;
+  const mcpCode = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(mcpSpawnsLog)},process.pid+'\\n');let b='';process.stdin.setEncoding('utf8');process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const l=b.slice(0,i).trim();b=b.slice(i+1);if(!l)continue;const m=JSON.parse(l);const r=(x)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:x})+'\\n');if(m.method==='initialize')r({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'gortex',version:'fake'}});else if(m.method==='tools/list')r({tools:[{name:'explore',inputSchema:{type:'object'}}]});else if(m.method==='tools/call')r({content:[{type:'text',text:'gx:'+m.params.name+':'+(m.params.arguments?.q??'')+':pid='+process.pid}]});}});`;
+
+  const fakeGx = `#!/bin/sh
+echo "$*" >> ${JSON.stringify(callsLog)}
+C="$HOME/.gortex/cache"; mkdir -p "$C"
+alive() { [ -f "$C/daemon.pid" ] && kill -0 "$(cat "$C/daemon.pid")" 2>/dev/null; }
+case "$1" in
+  daemon) case "$2" in
+    status) alive && exit 0; exit 1 ;;
+    start) alive && exit 1
+      nohup "${process.execPath}" -e ${JSON.stringify(sockdCode)} "$C/daemon.sock" </dev/null >/dev/null 2>&1 &
+      echo $! > "$C/daemon.pid"
+      echo '[gortex daemon] detached' ;;
+    stop) alive && kill "$(cat "$C/daemon.pid")" 2>/dev/null; rm -f "$C/daemon.pid" "$C/daemon.sock" ;;
+  esac ;;
+  mcp) [ -S "$C/daemon.sock" ] || { echo 'Error: gortex daemon is unavailable and embedded MCP mode is disabled' >&2; exit 1; }
+    exec "${process.execPath}" -e ${JSON.stringify(mcpCode)} ;;
+  repos) echo '[]' ;;
+esac
+`;
+
+  test('boot with gortex already installed stays in standby (0 daemon starts); first concurrent proxy calls wake daemon once and succeed', async () => {
+    const ct = await import('../server/onecodetools.ts');
+    const pkgDir = path.join(gxRoot, 'pkg');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'gortex'), fakeGx, { mode: 0o755 });
+    const tgz = path.join(gxRoot, 'g.tgz');
+    execFileSync('tar', ['-czf', tgz, '-C', pkgDir, 'gortex']);
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
+
+    const arch = ct.archName()!;
+    ct._reset();
+    ct._setRelease({ version: '0.0.1', sha256: { [arch]: sha }, url: () => 'http://127.0.0.1:9/unused' });
+    // Pre-install binary & cached tools list as on a reboot of an existing install.
+    const optDir = path.dirname(ct.gortexBin());
+    fs.mkdirSync(optDir, { recursive: true });
+    fs.writeFileSync(ct.gortexBin(), fakeGx, { mode: 0o755 });
+    fs.writeFileSync(path.join(optDir, '.sha256'), sha + '\n');
+    fs.mkdirSync(ct.gortexHome(), { recursive: true });
+    fs.writeFileSync(path.join(ct.gortexHome(), 'kriya-tools.json'), JSON.stringify({ tools: [{ name: 'explore', inputSchema: { type: 'object' } }] }));
+
+    const files = new Map<string, unknown>([['codetools.json', { graphviz: true, gortex: true, gortexEmbeddings: false, devtools: 'off', repos: [], excludesV: 2 }]]);
+    const store = { read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n: string, d: unknown) => void files.set(n, JSON.parse(JSON.stringify(d))) };
+
+    try {
+      ct.init(store);
+      await sleep(300);
+      assert.equal(ct.supervisorState().state, 'standby', 'boot with installed gortex must stay on standby');
+      assert.equal(await ct.daemonRunning(), false, 'gortex daemon must NOT start at boot');
+      const bootCalls = fs.existsSync(callsLog) ? fs.readFileSync(callsLog, 'utf8') : '';
+      assert.doesNotMatch(bootCalls, /daemon start/, 'no daemon start at boot');
+
+      // Start gortexproxy.mjs while on standby: initialize + tools/list answer from cache without starting daemon or gortex mcp!
+      const p = spawnRpc(process.execPath, [GX_PROXY, ct.gortexBin(), 'mcp', '--tools', 'nav'], { HOME: ct.gortexHome() });
+      try {
+        p.send({ id: 1, ...INIT });
+        const initRes = await p.next(1);
+        assert.equal(initRes.result?.serverInfo?.name, 'code-graph');
+        p.send({ method: 'notifications/initialized' });
+        p.send({ id: 2, method: 'tools/list', params: {} });
+        const listRes = await p.next(2);
+        const names = listRes.result?.tools?.map((t: any) => t.name) ?? [];
+        assert.ok(names.includes('explore'), `cached tool list must be complete: ${JSON.stringify(names)}`);
+        await sleep(300);
+        assert.equal(await ct.daemonRunning(), false, 'initialize/tools/list must NOT wake gortex daemon');
+        assert.equal(fs.existsSync(mcpSpawnsLog), false, 'initialize/tools/list must NOT spawn gortex mcp');
+
+        // Two concurrent first calls wake gortex daemon once, start ONE gortex mcp, and BOTH succeed!
+        p.send({ id: 20, method: 'tools/call', params: { name: 'explore', arguments: { q: 'a' } } });
+        p.send({ id: 21, method: 'tools/call', params: { name: 'explore', arguments: { q: 'b' } } });
+        const [r20, r21] = await Promise.all([p.next(20, 15_000), p.next(21, 15_000)]);
+        assert.equal(r20.result?.isError, undefined, JSON.stringify(r20));
+        assert.equal(r21.result?.isError, undefined, JSON.stringify(r21));
+        assert.match(r20.result?.content?.[0]?.text ?? '', /^gx:explore:a:pid=\d+$/);
+        assert.match(r21.result?.content?.[0]?.text ?? '', /^gx:explore:b:pid=\d+$/);
+        const mcpPids = fs.readFileSync(mcpSpawnsLog, 'utf8').trim().split('\n').filter(Boolean);
+        assert.equal(mcpPids.length, 1, `two concurrent first calls must start ONE gortex mcp, got ${mcpPids.length}`);
+        assert.equal(ct.supervisorState().state, 'up');
+      } finally {
+        await p.close();
+      }
+    } finally {
+      await ct.setGortex(false).catch(() => {});
+      ct._stopSupervisor();
+    }
+  });
+});

@@ -701,7 +701,7 @@ Advanced only.
   Copied-in libraries (three.js, jQuery, bundles) and files over 256 KB are left out (listed in the repo's
   `.gortexignore`). **Use my embedding service for code search** builds its search vectors in the background the
   first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
-  answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
+  answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. To save memory when Kriya is idle, gortex and built-in tool servers start on their first use rather than at boot. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
   errors, network, Lighthouse), with no logins and no access to your browser or the vault.
 - **Code graph savings**: what the code graph saved.

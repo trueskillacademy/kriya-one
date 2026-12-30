@@ -35,6 +35,8 @@ export interface Deps {
 }
 
 export const PROBE_TTL_MS = 60_000;
+/** LOWMEM1: a verified browser stays cached longer so idle /healthz polls do not spawn chrome --version every minute. */
+export const PROBE_OK_TTL_MS = 30 * 60_000;
 
 type Failure = { why: string; detail: string | null; fixCmd: string | null };
 /** A failed state as saved; a reason 0.5.8 wrote loses the command in it (there is no npx under sudo): the check says it anew. */
@@ -101,7 +103,8 @@ export function browserView(deps: Deps = defaultDeps(), now = Date.now()): Brows
   } else if (b) {
     const key = probeKey(deps.stateDir, b.path);
     const probed = probeCache.get(key);
-    const fresh = probed && now - probed.at < PROBE_TTL_MS;
+    const ttl = probed?.ok ? PROBE_OK_TTL_MS : PROBE_TTL_MS;
+    const fresh = probed && now - probed.at < ttl;
     if (!fresh && !probeInFlight.has(key)) void probeBrowser(deps, now).catch(() => {});
     const failedStatusForThis = s?.state === 'failed' && (!s.browser?.path || s.browser.path === b.path || b.kind === 'kriya');
     if (probed && !probed.ok) {
