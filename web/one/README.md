@@ -30,6 +30,8 @@ A module imports only from modules to its **left** (and from the shared modules 
 | [`feedback.js`](feedback.js) | An action's result where the action was started: `track(btn)` (what `busy()` calls), `announce()` (what `say()` calls: the inline status at the button, the toast), `onAction(fn)` (the header's save state listens), `actingIn(el)` | kit |
 | [`../kit/live.js`](../kit/live.js) | (the kit's, shared with the panel) Updates in place: `patch(parent, kids)` (change only what differs), `swap(old, next)` (replace, carrying over the focus, typed text and open `<details>`), `same(a, b)`, `seed(root)`, `dirty(field)`, `carried` | nothing |
 | [`ui.js`](ui.js) | `$app`, `h`, `msg()`, `say()`, `busy()`, `live()`, `every()`, `pwEye`, `copyBtn`, `restartNotice`, `appWindow` | core, feedback |
+| [`lists.js`](lists.js) | SET1, pure: what a list's search finds, its filters and orders, its address (`readList`, `listHash`, `pick`) | nothing |
+| [`manage.js`](manage.js) | SET1: `summaryRow()` (a growing list in its card: how many, and the button) and `listPage()` (the list's own page) | lists, routes, state, live, ui |
 | [`settings.css`](settings.css) | The Settings layout and look: the left nav (a strip on a phone), the card grid (container queries), group headers, the save state, the inline results, the mono accents and the dot grid. Linked by `web/one.html` after its own `<style>` | |
 | [`cards/brand.js`](cards/brand.js) | `brandCard` | core, state, live, ui |
 | [`cards/engine.js`](cards/engine.js) | `engineCard`, `engineOf`; inside: `ENGINE_TEXT`, `signInBox`, `usageView` (`pct`, `resetText`), `agyModelsBox`, `localModelBox` | core, state, live, ui |
@@ -44,10 +46,10 @@ A module imports only from modules to its **left** (and from the shared modules 
 | [`cards/machines.js`](cards/machines.js) | `machinesCard` (fills `M`) | core, state, live, ui |
 | [`cards/https.js`](cards/https.js) | `httpsCard` | core, state, live, ui |
 | [`cards/network.js`](cards/network.js) | `networkCard` | core, state, live, ui |
-| [`cards/security.js`](cards/security.js) | `passwordChange`, `secretsCard` | core, state, live, ui |
-| [`cards/vault.js`](cards/vault.js) | `vaultCard`, `otpCard` | core, live, ui |
-| [`cards/work.js`](cards/work.js) | `automationsCard` (with `hooksForm`), `agentsCard`, `boardCard` | core, state, live, ui |
-| [`cards/skills.js`](cards/skills.js) | `skillsCard` | core, live, ui |
+| [`cards/security.js`](cards/security.js) | `passwordChange`, `secretsCard`, `secretsPage` | core, state, live, ui |
+| [`cards/vault.js`](cards/vault.js) | `vaultCard`, `vaultPage`, `otpCard` | core, live, ui |
+| [`cards/work.js`](cards/work.js) | `automationsCard` (with `hooksForm`), `automationsPage`, `boardCard` | core, state, live, ui |
+| [`cards/skills.js`](cards/skills.js) | `skillsCard`, `skillsPage` | core, state, lists, manage, live, ui |
 | [`cards/codetools.js`](cards/codetools.js) | `codeToolsCard`, `fileSearchCard` (a self-refreshing `liveCard`) | core, live, ui |
 | [`cards/system.js`](cards/system.js) | `systemCard`, `sharesCard`, `deferredCard` | core, state, live, ui |
 | [`sections.js`](sections.js) | `SECTIONS` (id, icon, name, summary, hint, cards `[{key, group, title, words, make, also}]`), `OLD_IDS`, `cardAt`. The one module that imports every card | state, cards |
@@ -69,6 +71,9 @@ header.top    brand · name · [save state] · chips · ? · ◐ · ⛶ · Open 
 - **A section's page** is a grid of its cards (`repeat(auto-fill, minmax(420px, 1fr))`, measured on the page itself
   with a container query); `group` in `sections.js` puts a header between groups of cards. Cards stay direct children
   of `#app` with `data-setting`, `data-section`.
+- **A list that grows** (SET1: skills, automations, keys, saved logins) is not drawn in its card. The card has
+  `summaryRow()`; the list is `listPage()` at `#settings/<section>/<subsection>/all[?view=&q=&f=&sort=]`. To give a card
+  one: its words in `LISTS` (`routes.js`), its maker in `PAGES` (`sections.js`), the row and the rest in the card's file.
 - **The save state** (`#save-state[data-state]`, a pill in the header): `saved`, `saving` (an action runs: `busy()`),
   `dirty` (a text field was changed and its Save not pressed yet; it clears when an action of that form or card
   ends, or the text is put back), `error` (the last action failed; the words are its `title`).
