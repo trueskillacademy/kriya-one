@@ -612,6 +612,7 @@ function moveKeys(id, at) {
 function swap(from, id, first, still) {
   const several = !desk.phone && [...wins.keys()].filter(visible).length > 1;
   $('wins').classList.toggle('several', several);
+  syncFrameWatch();
   for (const [k, w] of wins) {
     const on = visible(k);
     if (k === id || !on) w.el.getAnimations().forEach((a) => a.cancel());
@@ -676,7 +677,14 @@ function watchFrames() {
   if (now) raise(idOfWin(now.closest('.win')));
 }
 addEventListener('blur', () => setTimeout(watchFrames));
-setInterval(() => $('wins').classList.contains('several') && watchFrames(), 120); // from one frame to another there is no news at all
+// Only poll for cross-frame focus changes while >= 2 windows are open on screen (0 timers when idle on desktop or with 1 window).
+let frameWatchT = null;
+function syncFrameWatch() {
+  const need = $('wins').classList.contains('several') && !document.hidden;
+  if (need && !frameWatchT) frameWatchT = setInterval(watchFrames, 120);
+  else if (!need && frameWatchT) (clearInterval(frameWatchT), (frameWatchT = null));
+}
+document.addEventListener('visibilitychange', syncFrameWatch);
 /** The next one that is on the screen; on a phone the one before. */
 const nextFront = (but) => recent.find((x) => x !== but && wins.get(x)?.on && (desk.phone || !wins.get(x).min)) ?? null;
 function minimise(id) {
@@ -1077,9 +1085,22 @@ $('focus').onclick = () => {
   desktop.focus();
   $('focus').setAttribute('aria-pressed', String(desktop.quiet));
 };
-const tick = () => text($('s-time'), `${dayText()}  ${clockText()}`);
-setInterval(tick, 1000);
-tick();
+let lastTimeText = '';
+let clockT = null;
+const tick = () => {
+  const s = `${dayText()}  ${clockText()}`;
+  if (s !== lastTimeText) ((lastTimeText = s), text($('s-time'), s));
+};
+// #s-time shows HH:MM (no seconds): align to the next minute boundary and pause while hidden.
+function armClock() {
+  clearTimeout(clockT);
+  clockT = null;
+  if (document.hidden) return;
+  tick();
+  clockT = setTimeout(armClock, 60_000 - (Date.now() % 60_000) + 50);
+}
+document.addEventListener('visibilitychange', armClock);
+armClock();
 new ResizeObserver(() => ((resizedAt = performance.now()), tellRoom())).observe($('wins')); // the page's size, or Kriya's window at a side
 addEventListener('ts-themechange', () => {
   for (const w of wins.values()) w.tell && void w.ready.then(() => w.tell({ t: 'look', ...theme() })).catch(() => {});

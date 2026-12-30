@@ -12,7 +12,7 @@ import { api } from '/ui/app/api.js';
 import { setView } from '/ui/app/canvas.js';
 import { h, toast } from '/ui/app/dom.js';
 import { clearChat, compactChat, ctxLevel, ctxTitle, opLabel } from '/ui/app/housekeeping.js';
-import { reveal } from '/ui/app/layout.js';
+import { reveal, syncClock } from '/ui/app/layout.js';
 import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, S, workersTitle } from '/ui/app/state.js';
 import { renderBlob } from '/ui/app/status-dot.js';
@@ -30,6 +30,7 @@ export function setCompactBar(on) {
     localStorage.setItem('upa.compactBar', on ? '1' : '0');
   } catch {}
   document.body.classList.toggle('compact-bar', on);
+  syncClock();
   invalidate('master');
 }
 

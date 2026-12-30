@@ -697,13 +697,21 @@ export function updateChip({ cls = 'chip', bridge = globalThis.window?.kriyaDesk
       busy = UPDATE_BUSY.includes(st?.state);
     } catch {}
   };
-  poll();
-  // Every 3 s while an update runs (its progress), else every minute (the app checks the channel once a day).
-  let tick = 0;
-  setInterval(() => document.visibilityState === 'visible' && (busy || ++tick % 20 === 0) && poll(), 3000);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && poll());
-  addEventListener('focus', poll);
+  // Every 3 s while an update runs (its progress), else every minute (the app checks the channel once a day); paused while hidden.
+  let timer = null;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (document.visibilityState !== 'visible') return;
+    timer = setTimeout(async () => {
+      await poll();
+      arm();
+    }, busy ? 3000 : 60_000);
+  };
+  void poll().finally(arm);
+  document.addEventListener('visibilitychange', () => (document.visibilityState === 'visible' ? void poll().finally(arm) : (clearTimeout(timer), (timer = null))));
+  addEventListener('focus', () => document.visibilityState === 'visible' && void poll().finally(arm));
   // Settings → System says what it just drew (a click on Update, a check): the chip follows at once.
-  addEventListener('kriya:update-status', (e) => (draw(e.detail), (busy = UPDATE_BUSY.includes(e.detail?.state))));
+  addEventListener('kriya:update-status', (e) => (draw(e.detail), (busy = UPDATE_BUSY.includes(e.detail?.state)), arm()));
   return [$u];
 }

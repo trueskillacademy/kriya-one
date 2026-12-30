@@ -7,7 +7,7 @@
 .help-btn.fresh::after {
   content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%;
   background: var(--ts-amber, #F5A524); box-shadow: 0 0 0 2px var(--bar-bg, var(--ts-surface, #fff));
-  animation: help-pulse 1.8s ease-out infinite;
+  animation: help-pulse 1.8s ease-out 3;
 }
 .help-btn.fresh { color: var(--bar-fg, inherit); border-color: color-mix(in srgb, var(--ts-amber, #F5A524) 55%, transparent) !important; }
 @keyframes help-pulse {

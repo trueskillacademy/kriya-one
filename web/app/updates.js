@@ -263,5 +263,6 @@ export function wireUpdates() {
   // This browser chose (or stopped choosing) a machine's clicker: the server hears it, then Settings → Clicker shows
   // where that machine's presses go now.
   onClickerPins(() => void reportActive(true)?.then(() => refreshHostClicker()));
-  setInterval(focusChanged, 1000);
+  // Only needed when framed (legacy launchpad iframe, where focus changes fire no events); top-level windows use the listeners above.
+  if (window.top !== window) setInterval(focusChanged, 1000);
 }
