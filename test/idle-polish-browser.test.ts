@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import { after, before, describe, test } from 'node:test';
+import { freePort } from './harness.ts';
 import { kriyaOne } from './universe-one.ts';
 
 // IDLE1: the pulsing Help badge stops after a few pulses (still from the start with reduced motion); idle timers that
@@ -166,5 +168,204 @@ describe('IDLE1 · idle animations and timers in Classic and OS view', () => {
     });
     assert.deepEqual(offenders, [], `idle OS view timers still running: ${JSON.stringify(offenders)}`);
     await ctx.close();
+  });
+
+  test('Classic: focused same-origin and cross-origin iframes poll focus changes without top-window events, re-arm idle focus return, and stop polling once focus leaves', { skip, timeout: 90_000 }, async () => {
+    // Serve a genuine cross-origin page on a separate local port so Chromium enforces real cross-origin iframe isolation.
+    const xPort = await freePort(1);
+    const xSrv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><button id="xbtn" style="width:100px;height:40px">Cross</button>');
+    });
+    await new Promise<void>((r) => xSrv.listen(xPort, '127.0.0.1', () => r()));
+    const ctx = await k.ctx.browser()!.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light', storageState: await k.ctx.storageState() });
+    const p = await ctx.newPage();
+    try {
+      await p.addInitScript(() => {
+        const realNow = Date.now.bind(Date);
+        (window as any).__clockOffset = 0;
+        Date.now = () => realNow() + (window as any).__clockOffset;
+
+        const origHasFocus = Document.prototype.hasFocus;
+        (window as any).__hasFocusOverride = null;
+        Document.prototype.hasFocus = function () {
+          if (typeof (window as any).__hasFocusOverride === 'boolean') return (window as any).__hasFocusOverride;
+          return origHasFocus.call(this);
+        };
+        // Network-isolated sandboxes only have loopback up, which makes Chromium report navigator.onLine = false.
+        Object.defineProperty(Navigator.prototype, 'onLine', { get: () => true, configurable: true });
+
+        const origSetInterval = window.setInterval.bind(window);
+        const origClearInterval = window.clearInterval.bind(window);
+        const active = new Map<number, { ms: number; stack: string }>();
+        (window as any).__activeIntervals = active;
+        window.setInterval = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+          const stack = new Error().stack || '';
+          const id = origSetInterval(fn, ms, ...args);
+          active.set(id, { ms: Number(ms) || 0, stack });
+          return id;
+        }) as typeof window.setInterval;
+        window.clearInterval = ((id?: number) => {
+          if (id != null) active.delete(id);
+          return origClearInterval(id);
+        }) as typeof window.clearInterval;
+
+        // Compress only idle.js's 2-minute one-shot timeout so the test doesn't sleep 120s; keep real 1s/5s polls.
+        const origSetTimeout = window.setTimeout.bind(window);
+        window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+          const stack = new Error().stack || '';
+          const delay = /idle\.js/.test(stack) && Number(ms) >= 60_000 ? 250 : ms;
+          return origSetTimeout(fn, delay, ...args);
+        }) as typeof window.setTimeout;
+
+        const origFetch = window.fetch.bind(window);
+        (window as any).__activeReports = [];
+        (window as any).__updateClaims = [];
+        window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url.includes('/api/panel/active') && init?.body) {
+            try {
+              (window as any).__activeReports.push(JSON.parse(String(init.body)));
+            } catch {}
+          }
+          if (url.includes('/api/voice/updates/claim') && init?.body) {
+            try {
+              (window as any).__updateClaims.push(JSON.parse(String(init.body)));
+            } catch {}
+            return new Response(JSON.stringify({ ids: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          return origFetch(input, init);
+        }) as typeof window.fetch;
+      });
+
+      await p.goto(`${k.base}/?classic=1`);
+      await p.waitForSelector('#input', { timeout: 20_000 });
+      await p.waitForTimeout(300);
+
+      const getPolls = () =>
+        p.evaluate(() => {
+          const out: { file: string; ms: number }[] = [];
+          for (const v of (window as any).__activeIntervals.values()) {
+            const m = /(updates|idle)\.js/.exec(v.stack);
+            if (m) out.push({ file: `${m[1]}.js`, ms: v.ms });
+          }
+          return out.sort((a, b) => a.file.localeCompare(b.file));
+        });
+
+      // Baseline: focus on #input -> NO updates.js or idle.js intervals.
+      await p.locator('#input').focus();
+      await p.waitForTimeout(100);
+      assert.deepEqual(await getPolls(), [], 'no updates.js or idle.js poll while non-iframe element is focused');
+
+      // Test both a same-origin iframe and a cross-origin iframe.
+      for (const kind of ['same-origin', 'cross-origin'] as const) {
+        const frameId = `test-frame-${kind}`;
+        const src = kind === 'same-origin' ? 'about:blank' : `http://127.0.0.1:${xPort}/`;
+        await p.evaluate(
+          ({ frameId, src, kind }) => {
+            document.getElementById(frameId)?.remove();
+            const f = document.createElement('iframe');
+            f.id = frameId;
+            f.style.cssText = 'position:fixed;left:40px;top:80px;width:160px;height:80px;z-index:9999;background:#fff;border:1px solid #888';
+            f.src = src;
+            document.body.append(f);
+            if (kind === 'same-origin') {
+              f.contentDocument!.open();
+              f.contentDocument!.write('<!doctype html><button id="sbtn" style="width:100px;height:40px">Same</button>');
+              f.contentDocument!.close();
+            }
+          },
+          { frameId, src, kind },
+        );
+        if (kind === 'cross-origin') {
+          await p.waitForFunction((id) => {
+            const el = document.getElementById(id) as HTMLIFrameElement | null;
+            return !!el && el.getBoundingClientRect().width > 0;
+          }, frameId);
+          await p.waitForTimeout(300);
+        }
+
+        // Click inside the iframe so the browser genuinely moves focus into it (fires window blur in top window).
+        const box = await p.locator(`#${frameId}`).boundingBox();
+        assert.ok(box, `${kind} iframe has bounding box`);
+        await p.mouse.click(box.x + 40, box.y + 20);
+        await p.waitForTimeout(150);
+        const activeTag = await p.evaluate(() => document.activeElement?.tagName);
+        assert.equal(activeTag, 'IFRAME', `${kind} iframe must hold focus`);
+
+        // Both polls must now be running: updates.js at 1000ms and idle.js at 5000ms.
+        const polls = await getPolls();
+        assert.deepEqual(
+          polls,
+          [
+            { file: 'idle.js', ms: 5000 },
+            { file: 'updates.js', ms: 1000 },
+          ],
+          `${kind}: updates.js (1s) and idle.js (5s) polls must run while iframe is focused`,
+        );
+
+        // Simulate switching to another OS program: document.hasFocus() -> false with NO top-window event.
+        await p.evaluate(() => {
+          (window as any).__activeReports.length = 0;
+          (window as any).__updateClaims.length = 0;
+          (window as any).__hasFocusOverride = false;
+        });
+        await p.waitForFunction(() => (window as any).__activeReports.some((r: any) => r.focused === false), null, { timeout: 3500 });
+
+        // Let the 2-minute idle timer fire while another program has focus: focus must stay in the iframe.
+        await p.evaluate(() => {
+          (window as any).__clockOffset += 125_000;
+        });
+        await p.waitForTimeout(450);
+        assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'IFRAME', `${kind}: idle.js must not steal focus while another app has focus`);
+
+        // Seed a waiting spoken update, then return from the other OS program: hasFocus() -> true with NO top-window event.
+        await p.evaluate(async (uid) => {
+          const stMod = '/ui/app/state.js';
+          const { S } = await import(stMod);
+          S.speakOn = true;
+          S.updates = [{ id: uid, title: 'Worker', text: 'Finished task', stale: false }];
+          (window as any).__activeReports.length = 0;
+          (window as any).__updateClaims.length = 0;
+          (window as any).__hasFocusOverride = true;
+        }, `u-${kind}`);
+
+        // updates.js (1s poll) must report focused:true AND start spoken updates claim.
+        await p.waitForFunction(() => (window as any).__activeReports.some((r: any) => r.focused === true), null, { timeout: 3500 });
+        await p.waitForFunction((uid) => (window as any).__updateClaims.some((c: any) => Array.isArray(c.ids) && c.ids.includes(uid)), `u-${kind}`, { timeout: 4500 });
+
+        // idle.js (5s poll) must detect return of focus and take focus back out of the iframe to focusSink.
+        await p.waitForFunction(() => document.activeElement?.tagName !== 'IFRAME', null, { timeout: 7500 });
+        await p.waitForTimeout(150);
+        assert.deepEqual(await getPolls(), [], `${kind}: polls must stop once focus leaves the iframe`);
+
+        await p.evaluate((id) => {
+          document.getElementById(id)?.remove();
+          (window as any).__hasFocusOverride = null;
+        }, frameId);
+      }
+
+      // Key-capture re-arm: idle timer fires on an element with data-kriya-keys="capture" -> leaves focus alone,
+      // then re-arms every 5s so once capture is removed (without input), focus returns to focusSink.
+      await p.evaluate(() => {
+        const ta = document.createElement('textarea');
+        ta.id = 'cap-test';
+        ta.setAttribute('data-kriya-keys', 'capture');
+        document.body.append(ta);
+        ta.focus();
+      });
+      await p.evaluate(() => {
+        (window as any).__clockOffset += 125_000;
+      });
+      await p.waitForTimeout(450);
+      assert.equal(await p.evaluate(() => document.activeElement?.id), 'cap-test', 'key-captured element keeps focus when idle timer fires');
+      await p.evaluate(() => {
+        document.getElementById('cap-test')!.removeAttribute('data-kriya-keys');
+      });
+      await p.waitForFunction(() => document.activeElement?.id !== 'cap-test', null, { timeout: 7500 });
+    } finally {
+      await ctx.close();
+      xSrv.close();
+    }
   });
 });

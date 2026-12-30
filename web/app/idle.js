@@ -11,6 +11,7 @@ const IDLE_MS = 2 * 60_000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
 let lastInput = Date.now();
 let idleTimer = null;
+let iframePoll = null;
 let watching = false;
 function scheduleIdle() {
   if (!watching) return;
@@ -19,6 +20,18 @@ function scheduleIdle() {
   if (document.hidden || !document.hasFocus()) return;
   const wait = Math.max(0, IDLE_MS - (Date.now() - lastInput));
   idleTimer = setTimeout(checkIdle, wait);
+}
+function syncIframePoll() {
+  const need = watching && !document.hidden && document.activeElement?.tagName === 'IFRAME';
+  if (need && !iframePoll) {
+    iframePoll = setInterval(() => {
+      if (document.activeElement?.tagName !== 'IFRAME') return syncIframePoll();
+      if (!document.hidden && document.hasFocus() && !idleTimer) checkIdle();
+    }, 5000);
+  } else if (!need && iframePoll) {
+    clearInterval(iframePoll);
+    iframePoll = null;
+  }
 }
 function checkIdle() {
   idleTimer = null;
@@ -29,9 +42,14 @@ function checkIdle() {
     return;
   }
   const el = document.activeElement;
-  if (el === focusSink || isKeyCaptured(el)) return;
+  if (el === focusSink) return;
+  if (isKeyCaptured(el)) {
+    idleTimer = setTimeout(checkIdle, 5000);
+    return;
+  }
   if (el && el !== document.body) el.blur();
   focusSink.focus({ preventScroll: true });
+  syncIframePoll();
 }
 // It is also screen time for the break reminders (the usage timers' heartbeat).
 export const markActive = () => ((lastInput = Date.now()), activityBeat.poke(), scheduleIdle());
@@ -50,9 +68,27 @@ export const focusSink = h('div', { tabindex: '-1', 'aria-hidden': 'true', style
 export function watchIdle() {
   watching = true;
   for (const ev of ACTIVITY) window.addEventListener(ev, markActive, { capture: true, passive: true });
-  window.addEventListener('blur', () => document.activeElement?.tagName === 'IFRAME' && markActive());
-  window.addEventListener('focus', scheduleIdle);
-  document.addEventListener('visibilitychange', () => (document.hidden ? (clearTimeout(idleTimer), (idleTimer = null)) : scheduleIdle()));
+  window.addEventListener('blur', () => {
+    if (document.activeElement?.tagName === 'IFRAME') markActive();
+    setTimeout(() => {
+      if (document.activeElement?.tagName === 'IFRAME') markActive();
+      syncIframePoll();
+    }, 0);
+  });
+  window.addEventListener('focus', () => (scheduleIdle(), setTimeout(syncIframePoll, 0)));
+  document.addEventListener('focusin', () => {
+    if (!idleTimer && document.activeElement && document.activeElement !== focusSink) scheduleIdle();
+    setTimeout(syncIframePoll, 0);
+  });
+  document.addEventListener('focusout', () => setTimeout(syncIframePoll, 0));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    } else scheduleIdle();
+    syncIframePoll();
+  });
   document.body.append(focusSink);
   scheduleIdle();
+  syncIframePoll();
 }
