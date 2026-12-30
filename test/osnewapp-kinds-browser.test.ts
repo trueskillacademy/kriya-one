@@ -48,7 +48,7 @@ for (const system of ['darwin', 'linux'] as const)
             if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `${system === 'darwin' ? 'mac' : 'linux'}-${kind}-${theme}-${width}-${at}.png`) });
           }
           await p.keyboard.press('Escape');
-          await p.locator('dialog').waitFor({ state: 'detached' });
+          await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
         }
         assert.deepEqual(errors, []);
         await p.close();

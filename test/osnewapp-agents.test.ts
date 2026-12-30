@@ -112,11 +112,14 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
         await p.getByRole('button', { name: 'Add New App' }).click();
         await p.getByRole('button', { name: kind }).click();
       };
+      // Every dialog: a step that was replaced stands beside the new one until the browser has told it that it is closed.
+      const gone = () => p.waitForFunction(() => !document.querySelector('dialog'));
       const box = p.getByLabel(/AI agents can use this app \(MCP\)/);
       await open(/Kriya desktop app/);
       await p.getByLabel('What should it do?').waitFor();
       assert.equal(await box.count(), 0);
       await p.keyboard.press('Escape');
+      await gone();
       await open(/Publishable web app/);
       assert.equal(await box.isChecked(), false);
       await p.getByText('People sign in and agree first. Going online then needs Google’s pay-as-you-go plan.').waitFor();
@@ -124,7 +127,7 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
       await p.keyboard.press('Space');
       await p.getByLabel('What should it do?').fill(LIST);
       await p.keyboard.press('Escape');
-      await p.locator('dialog').waitFor({ state: 'detached' });
+      await gone();
       await open(/Publishable web app/);
       assert.equal(await box.isChecked(), true, 'still ticked');
       const name = `List ${theme} ${size.width}`;
