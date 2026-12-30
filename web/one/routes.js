@@ -73,6 +73,15 @@ export const CARDS = {
   backup: { title: 'Backup', words: 'backup back up export restore download move another computer settings skills memory instructions' },
 };
 
+/**
+ * SET1: the cards whose list has a page of its own (#settings/<section>/<subsection>/all): the card shows how many
+ * there are and a button. `title`, `summary`: the page's; `words`: what the search finds the page by. Its maker is in PAGES
+ * (web/one/sections.js).
+ */
+export const LISTS = {
+  skills: { title: 'All skills', summary: 'How Kriya does the jobs that come back. Turn one off to leave it out; Open shows its steps to read or edit.', words: 'skill workflows manage' },
+};
+
 // ---------------------------------------------------------------- the older Settings: its 36 cards, by category
 
 /** Every card key of the Settings before SET2 (#settings/<category>/<card>), by its category then. */
@@ -261,9 +270,22 @@ export const inExpress = (key, ctx = {}) => !!homeOf(key, 'express', ctx);
  *  - #settings/<category>/<card> (every older address) and #settings/<anything>/<card>: the card's home in this mode;
  *    a card only Advanced has, in Express: its Advanced home with adv (the banner; the mode does not change).
  *  - #<card> (an old anchor): the same, and the address is rewritten (replace).
+ *  - any of those with a card, then /all[?…]: that card's list on its own page (`all`: the card), else the card.
  * `key`: the card (or sub-setting) to scroll to, null for the top. `replace`: the address to put in its place.
  */
 export function resolve(hash, mode, ctx = {}) {
+  const [, card, query = ''] = String(hash ?? '').match(/^(#?settings\/[\w-]+\/[\w-]+)\/all(\?.*)?$/) ?? [];
+  if (!card) return resolveCard(hash, mode, ctx);
+  const r = resolveCard(card, mode, ctx);
+  const all = r.home ? null : LISTS[r.key] ? r.key : r.sub.cards.find((k) => LISTS[k]);
+  return all ? { ...r, key: null, all, replace: r.replace ? `${r.replace}/all${query}` : null } : r;
+}
+/** The address of a card's list, in a mode. */
+export function listHref(key, mode, ctx = {}) {
+  const at = homeOf(key, mode, ctx) ?? homeOf(key, 'advanced', ctx);
+  return `#settings/${at.sec.id}/${at.sub.key}/all`;
+}
+function resolveCard(hash, mode, ctx) {
   const h = String(hash ?? '').replace(/^#/, '');
   const m = h.match(/^settings(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
   // Every subsection, flags or not: a deep link to one the flags hide still opens (with the banner).
@@ -320,6 +342,7 @@ export function resolve(hash, mode, ctx = {}) {
 /** Where a switch to `to` lands from a route: the same subsection when that mode has it, else the nearest. */
 export function switchTarget(r, to, ctx = {}) {
   if (!r || r.home) return '#settings';
+  if (r.all && homeOf(r.all, to, ctx)) return listHref(r.all, to, ctx);
   const secs = sectionsFor(to, ctx);
   const sec = secs.find((s) => s.id === r.sec.id);
   if (sec?.subs.some((s) => s.key === r.sub.key)) return `#settings/${sec.id}/${r.sub.key}`;
@@ -351,6 +374,7 @@ function entries(mode, ctx) {
         const ex = mode === 'express' ? c.express : null;
         out.push({ sec, sub, key, title: ex?.title ?? (sub.cards.length === 1 ? sub.title : c.title), words: `${ex?.words ?? ''} ${c.words} ${c.title}` });
         for (const a of c.also ?? []) out.push({ sec, sub, key: a.key, title: a.title, words: a.words, inside: c.title });
+        if (LISTS[key]) out.push({ sec, sub, key: `${key}/all`, title: LISTS[key].title, words: LISTS[key].words, list: key });
       }
     }
   }
@@ -361,7 +385,8 @@ const hits = (list, q) => {
   const whole = q.toLowerCase().trim();
   return list
     .filter((e) => {
-      const hay = `${e.title} ${e.words} ${e.sec.name} ${e.sub.title} ${e.inside ?? ''}`.toLowerCase();
+      // (A list's page is found by its own words only: the section's would show it next to its card every time.)
+      const hay = (e.list ? `${e.title} ${e.words}` : `${e.title} ${e.words} ${e.sec.name} ${e.sub.title} ${e.inside ?? ''}`).toLowerCase();
       return words.every((w) => hay.includes(w));
     })
     .sort((x, y) => Number(!x.title.toLowerCase().includes(whole)) - Number(!y.title.toLowerCase().includes(whole)));
@@ -373,7 +398,7 @@ const hits = (list, q) => {
  */
 export function search(q, mode, ctx = {}) {
   if (!String(q ?? '').trim()) return { here: [], more: [] };
-  const at = (e) => ({ ...e, href: `#settings/${e.sec.id}/${e.sub.cards.includes(e.key) && e.sub.key !== e.key && e.sub.cards[0] === e.key ? e.sub.key : e.key}` });
+  const at = (e) => ({ ...e, href: e.list ? `#settings/${e.sec.id}/${e.sub.key}/all` : `#settings/${e.sec.id}/${e.sub.cards.includes(e.key) && e.sub.key !== e.key && e.sub.cards[0] === e.key ? e.sub.key : e.key}` });
   const here = hits(entries(mode, ctx), q).map(at);
   if (mode !== 'express') return { here, more: [] };
   const inHere = new Set(here.map((e) => e.key));

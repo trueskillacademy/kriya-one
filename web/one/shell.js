@@ -11,7 +11,8 @@ import { M, modeOf, S, setM, setMode } from './state.js';
 import { actingIn, onAction } from './feedback.js';
 import { carried, same, seed, swap } from '../kit/live.js';
 import { $app, advancedBanner, appWindow, h, modeSwitch } from './ui.js';
-import { cardAt, hintOf, MAKERS, resolve, search, sections, switchTarget, titleOf } from './sections.js';
+import { cardAt, hintOf, MAKERS, PAGES, resolve, search, sections, switchTarget, titleOf } from './sections.js';
+import { LISTS } from './routes.js';
 import { keepTheme } from '../themeprefs.js';
 import { byId, place } from './place.js';
 
@@ -65,7 +66,8 @@ export function header(v) {
 let current = { home: true }; // the route on the page
 /** The route in the hash, for the mode in force (web/one/routes.js resolve); an older address is rewritten. */
 function route() {
-  const r = resolve(decodeURIComponent(place.hash));
+  const [at, ...query] = place.hash.split('?'); // (a list's query keeps its own encoding)
+  const r = resolve([decodeURIComponent(at), ...query].join('?'));
   if (r.replace) place.rewrite(r.replace);
   return r;
 }
@@ -147,7 +149,8 @@ function searchBox({ name, value = '', placeholder = 'Search settings, e.g. voic
 // "/" puts the caret in the search that is on the page (not while typing somewhere).
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  const box = [...place.body.querySelectorAll('.search input[type=search]')].find((x) => x.getClientRects().length);
+  const boxes = [...place.body.querySelectorAll('.search input[type=search]')].filter((x) => x.getClientRects().length);
+  const box = boxes.find((x) => x.matches('[data-list-search]')) ?? boxes[0]; // a list's own search first
   if (box) (e.preventDefault(), box.focus());
 });
 
@@ -196,8 +199,10 @@ function nav(r) {
   $nav.hidden = false;
   // The home page has its own, bigger search.
   navSearch.$label.hidden = !!r.home;
+  const $key = navSearch.$label.querySelector('kbd');
+  if ($key) $key.hidden = !!r.all; // "/" is the list's there
   // A followed result (or any other move) leaves the list showing again, with the new page highlighted.
-  const rt = r.home ? '' : `${r.sec.id}/${r.sub.key}`;
+  const rt = r.home ? '' : `${r.sec.id}/${r.sub.key}${r.all ? '/all' : ''}`;
   if (r.home || rt !== navRoute) navSearch.clear();
   navRoute = rt;
   const at = r.home || r.sec.id === 'glance' ? 'home' : r.sec.id;
@@ -293,12 +298,15 @@ if ($save) {
 // ---------------------------------------------------------------- the settings: home, a section's subsection
 
 /** The page's head: where it is, its name and line, the Express | Advanced switch, and (on a phone) the search. */
-function sechead({ sec = null, sub = null, kicker, title, summary }) {
-  const back = () => (prevRoute === 'home' ? place.back() : (place.hash = '#settings'));
-  const box = sec ? searchBox({ name: 'settings-sec-search', placeholder: 'Search settings' }) : null;
+function sechead({ sec = null, sub = null, all = null, kicker, title, summary }) {
+  // A list's page goes back to its card; it has a search of its own.
+  const card = all ? `#settings/${sec.id}/${sub.key}` : null;
+  const back = () => (card ? (place.hash = card) : prevRoute === 'home' ? place.back() : (place.hash = '#settings'));
+  const sep = () => h('span', { 'aria-hidden': 'true' }, ' › ');
+  const box = sec && !all ? searchBox({ name: 'settings-sec-search', placeholder: 'Search settings' }) : null;
   return h('div', { class: 'sechead' },
-    sec ? h('nav', { class: 'crumbs small', 'aria-label': 'Breadcrumb' }, h('a', { href: '#settings' }, 'Settings'), h('span', { 'aria-hidden': 'true' }, ' › '), sec.subs.length > 1 ? h('a', { href: `#settings/${sec.id}` }, sec.name) : h('span', { 'aria-current': 'page' }, sec.name), sec.subs.length > 1 ? [h('span', { 'aria-hidden': 'true' }, ' › '), h('span', { 'aria-current': 'page' }, sub.title)] : null) : null,
-    sec ? h('div', { class: 'row s-back' }, h('button', { type: 'button', class: 'backbtn', name: 'settings-back', onclick: back }, icon('chevron-left'), 'All settings')) : null,
+    sec ? h('nav', { class: 'crumbs small', 'aria-label': 'Breadcrumb' }, h('a', { href: '#settings' }, 'Settings'), h('span', { 'aria-hidden': 'true' }, ' › '), sec.subs.length > 1 ? h('a', { href: `#settings/${sec.id}` }, sec.name) : h('span', { 'aria-current': 'page' }, sec.name), sec.subs.length > 1 ? [sep(), all ? h('a', { href: card }, sub.title) : h('span', { 'aria-current': 'page' }, sub.title)] : null, all ? [sep(), h('span', { 'aria-current': 'page' }, title)] : null) : null,
+    sec ? h('div', { class: 'row s-back' }, h('button', { type: 'button', class: 'backbtn', name: 'settings-back', onclick: back }, icon('chevron-left'), all ? sub.title : 'All settings')) : null,
     h('div', { class: 's-headrow' },
       h('div', { class: 's-headtext' }, h('p', { class: 's-kicker' }, kicker), h('h1', { tabindex: '-1' }, title), h('p', { class: 'muted' }, summary)),
       modeSwitch((m) => pickMode(m))),
@@ -337,9 +345,9 @@ function dress(el, key, sec, sub) {
   seed(el);
   return el;
 }
-const make = (key) => {
+const make = (key, makers = MAKERS) => {
   try {
-    return MAKERS[key]();
+    return makers[key]();
   } catch (err) {
     console.warn(`settings: the ${key} card could not be drawn`, err);
     return h('section', { class: 'card' }, h('h2', {}, titleOf(key)), h('p', { class: 'msg err' }, `This part could not be shown: ${err.message}`));
@@ -350,12 +358,20 @@ function settingsSection(r) {
   const numbered = sections().filter((x) => x.id !== 'glance');
   const i = numbered.findIndex((x) => x.id === sec.id);
   const idx = i < 0 ? 'adv' : String(i + 1).padStart(2, '0');
+  const kicker = `${idx} / ${String(numbered.length).padStart(2, '0')} · ${sec.name}`;
+  if (r.all) {
+    return [
+      sechead({ sec, sub, all: r.all, kicker, title: LISTS[r.all].title, summary: LISTS[r.all].summary }),
+      r.adv ? advancedBanner(() => pickMode('advanced', `#settings/${sec.id}/${sub.key}/all`)) : null,
+      dress(make(r.all, PAGES), r.all, sec, sub),
+    ].filter(Boolean);
+  }
   const pills = sec.subs.length > 1
     ? h('nav', { class: 's-pills', 'aria-label': `${sec.name}: parts` },
         h('ul', {}, sec.subs.map((x) => h('li', {}, h('a', { href: `#settings/${sec.id}/${x.key}`, 'data-sub': x.key, ...(x.key === sub.key ? { 'aria-current': 'page' } : {}) }, x.title, advOnly(sec, x) ? h('span', { class: 'adv-tag' }, 'Adv') : null)))))
     : null;
   return [
-    sechead({ sec, sub, kicker: `${idx} / ${String(numbered.length).padStart(2, '0')} · ${sec.name}`, title: sec.subs.length > 1 ? sub.title : sec.name, summary: sec.subs.length > 1 ? `${sec.name} · ${sec.summary}` : sec.summary }),
+    sechead({ sec, sub, kicker, title: sec.subs.length > 1 ? sub.title : sec.name, summary: sec.subs.length > 1 ? `${sec.name} · ${sec.summary}` : sec.summary }),
     pills,
     r.adv ? advancedBanner(() => pickMode('advanced', `#settings/${sec.id}/${sub.key}`)) : null,
     ...sub.cards.map((k) => dress(make(k), k, sec, sub)),
@@ -369,7 +385,7 @@ function settingsSection(r) {
  */
 function repaintSub(r) {
   const olds = new Map([...$app.querySelectorAll(':scope > [data-setting]')].map((el) => [el.dataset.setting, el]));
-  const keys = r.home ? ['glance'] : r.sub.cards;
+  const keys = r.home ? ['glance'] : r.all ? [r.all] : r.sub.cards;
   if (olds.size !== keys.length || keys.some((k) => !olds.has(k))) return false;
   const secs = sections();
   for (const k of keys) {
@@ -399,7 +415,7 @@ export function renderSettings() {
   // An Advanced setting opened in Express (its banner says so) shows whole: its technical parts too.
   $app.dataset.mode = r.adv ? 'advanced' : mode;
   const view = r.home ? 'home' : r.sec.id;
-  const page = r.home ? 'home' : `${r.sec.id}/${r.sub.key}`;
+  const page = r.home ? 'home' : `${r.sec.id}/${r.sub.key}${r.all ? '/all' : ''}`;
   const now = r.home ? 'home' : `${page}/${r.key ?? ''}`;
   const moved = now !== shownRoute;
   const first = !shownRoute;
@@ -410,7 +426,7 @@ export function renderSettings() {
   $app.dataset.page = `${mode}:${page}`;
   if (r.home) delete $app.dataset.sub;
   else $app.dataset.sub = r.sub.key;
-  place.titled(pageTitle(r.home ? null : r.sec), r.home ? 'Settings' : r.sec.subs.length > 1 ? r.sub.title : r.sec.name);
+  place.titled(r.all && !appWindow() ? `${LISTS[r.all].title} · ${pageTitle(r.sec)}` : pageTitle(r.home ? null : r.sec), r.home ? 'Settings' : r.all ? LISTS[r.all].title : r.sec.subs.length > 1 ? r.sub.title : r.sec.name);
   nav(r);
   // The same page: in place. (Another card of the same subsection: the page stays, and scrolls to it.)
   const kept = samePage && repaintSub(r);
@@ -435,7 +451,10 @@ export function renderSettings() {
     }
   } else {
     place.toTop();
+    // A list's page: the search is what it is for (not on a phone: its keyboard would cover the list).
+    const search = r.all && !matchMedia('(pointer: coarse)').matches && $app.querySelector('[data-list-search]');
+    if (search && search.getClientRects().length) search.focus({ preventScroll: true });
     // A page change by the keyboard or a screen reader lands on the new page's heading.
-    if (!first) $app.querySelector('h1')?.focus({ preventScroll: true });
+    else if (!first) $app.querySelector('h1')?.focus({ preventScroll: true });
   }
 }
