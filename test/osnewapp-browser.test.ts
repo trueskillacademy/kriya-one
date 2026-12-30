@@ -67,7 +67,7 @@ describe('Add New App: the page', { skip: needsChromium }, () => {
     await shot(p, 'form-light');
     await p.getByRole('button', { name: 'Build it' }).click();
     await state(p, 'Packing list', 'building');
-    await p.locator('dialog').waitFor({ state: 'detached' });
+    await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
     const bar = icon(p, 'Packing list').locator('progress');
     const at = await bar.evaluate((e: any) => e.value);
     f.job.say('2/4 The first screen works');

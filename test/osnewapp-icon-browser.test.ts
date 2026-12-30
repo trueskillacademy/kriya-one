@@ -67,7 +67,7 @@ describe('An icon that Kriya makes: the page', { skip: needsChromium }, () => {
     assert.equal(await p.locator('.na-look img').getAttribute('src'), await named(p, 'making'));
     await shot(p, 'icon-form-make-light');
     await p.keyboard.press('Escape');
-    await p.locator('dialog').waitFor({ state: 'detached' });
+    await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
     await form(p);
     assert.equal(await make(p).getAttribute('aria-pressed'), 'true', 'the form was closed: still chosen');
     await p.getByRole('button', { name: 'Star' }).click();
@@ -115,7 +115,7 @@ describe('An icon that Kriya makes: the page', { skip: needsChromium }, () => {
     await p.getByText('Kriya is drawing a new icon.').waitFor();
     draw(drawing('#2030C0'));
     f.job.end('done');
-    await p.locator('dialog').waitFor({ state: 'detached' });
+    await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
     await isPng(p, 'Order basket', old);
     assert.match((await p.locator('#toast').textContent())!, /has its new icon/);
     await change(p, id);
@@ -123,7 +123,7 @@ describe('An icon that Kriya makes: the page', { skip: needsChromium }, () => {
     await p.keyboard.press('Enter');
     assert.equal(await p.getByLabel('What should it show?').isVisible(), false);
     await p.getByRole('button', { name: 'Use this icon' }).click();
-    await p.locator('dialog').waitFor({ state: 'detached' });
+    await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
     assert.match((await src(p, 'Order basket'))!, /^data:image\/svg\+xml/);
     await p.close();
   });

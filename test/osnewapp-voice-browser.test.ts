@@ -133,7 +133,7 @@ describe('Add New App: speaking', { skip: needsChromium }, () => {
         assert.equal(await p.locator('dialog[open]').count(), 1, 'the form stays');
         await free(p);
         await p.keyboard.press('Escape');
-        await p.locator('dialog').waitFor({ state: 'detached' });
+        await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
         break;
       }
       await say(p);

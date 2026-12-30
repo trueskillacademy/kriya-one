@@ -88,7 +88,7 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
     assert.equal(await p.locator('.ai-pic').getAttribute('aria-label'), 'Where Packing list will be');
     await shot(p, 'offer-light');
     await p.keyboard.press('Enter'); // the button has the keyboard
-    await p.locator('dialog').waitFor({ state: 'detached' });
+    await p.waitForFunction(() => !document.querySelector('dialog')); // every one: a replaced step may still be there
     const at = `${f.url}/window/packing-list/`;
     assert.deepEqual(await p.evaluate('window.asked'), [[[at, at], true]]);
     assert.match(await p.locator('#toast').innerText(), /Packing list is on this computer now\./);

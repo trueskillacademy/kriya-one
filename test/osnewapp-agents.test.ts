@@ -100,11 +100,19 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
   before(async () => void (b = await launchChromium()));
   after(() => b?.close());
   const shot = async (p: Page, n: string) => void (SHOTS && (await p.screenshot({ path: path.join(SHOTS, `${n}.png`) })));
+  // The switch in the position the test is about, whatever ships.
+  const offered = (p: Page, on: boolean) =>
+    p.route('**/help/offered.js', async (r) => {
+      const body = (await (await r.fetch()).text()).replace(/export const OFFERED = (true|false);/, `export const OFFERED = ${on};`);
+      assert.ok(body.includes(`OFFERED = ${on};`));
+      await r.fulfill({ contentType: 'text/javascript', body });
+    });
   for (const [theme, size] of [['light', { width: 1280, height: 900 }], ['dark', { width: 390, height: 844 }], ['dark', { width: 1280, height: 900 }], ['light', { width: 390, height: 844 }]] as const)
     test(`the form, ${theme}, ${size.width}: off at first, only for the web app, kept when the form is closed, sent`, async () => {
       const p = await b.newPage({ viewport: size, reducedMotion: 'reduce', colorScheme: theme });
       p.setDefaultTimeout(8000);
       p.on('pageerror', (e) => errors.push(e.message));
+      await offered(p, true);
       await p.goto(`${f.url}/?theme=${theme}`);
       await p.waitForFunction('window.deskReady');
       const open = async (kind: RegExp) => {
@@ -148,11 +156,7 @@ describe('the tick: what the person sees', { skip: needsChromium }, () => {
     const p = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     p.setDefaultTimeout(8000);
     p.on('pageerror', (e) => errors.push(e.message));
-    await p.route('**/help/offered.js', async (r) => {
-      const was = await (await r.fetch()).text();
-      const off = was.replace('export const OFFERED = true;', 'export const OFFERED = false;');
-      await r.fulfill({ contentType: 'text/javascript', body: off });
-    });
+    await offered(p, false);
     await p.goto(`${f.url}/`);
     await p.waitForFunction('window.deskReady');
     await p.mouse.click(1200, 780, { button: 'right' });
