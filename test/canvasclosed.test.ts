@@ -89,4 +89,24 @@ describe('CV3: recently closed, the server', () => {
     assert.equal((await panel('/api/canvas/c-old/reopen')).status, 405);
     assert.equal((await panel('/api/canvas/c-tool/reopen', { body: {} })).status, 404);
   });
+
+  test('someone a canvas item was shown to can neither list nor open again what was closed', async () => {
+    const shown = tmpDir('kriya-closed-shown-');
+    const s = await agentServer({ home: shown, port: await freePort(2), token: TOKEN, env: { UPA_PASSWORD: 'owner-only' }, state: { canvas: { focus: null, items: [{ ...item('c-old', 'Closed long ago', { closed: true }) }] } } });
+    try {
+      const at = async (to: string, headers: Record<string, string>, method = 'GET') => (await fetch(`${s.base}${to}`, { method, headers: { 'content-type': 'application/json', ...headers }, redirect: 'manual', ...(method === 'POST' ? { body: '{}' } : {}) })).status;
+      const own = await fetch(`${s.base}/login`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=owner-only' });
+      const cookie = own.headers.get('set-cookie')!.split(';')[0]!;
+      const mine = await panelToken(s.base, cookie);
+      assert.equal(await at('/api/canvas/closed', { cookie, 'x-upa-panel': mine }), 200, 'the owner can');
+      // Not signed in, signed in as nobody, with the owner's page token but no sign-in, or the sign-in but not the panel.
+      for (const headers of [{}, { cookie: 'x=1' }, { 'x-upa-panel': mine }, { cookie: cookie.replace(/=.*/, '=0000') , 'x-upa-panel': mine }, { cookie }] as Record<string, string>[]) {
+        for (const [to, method] of [['/api/canvas/closed', 'GET'], ['/api/canvas/c-old/reopen', 'POST']] as const) assert.ok([401, 403].includes(await at(to, headers, method)), `${to} ${JSON.stringify(Object.keys(headers))}`);
+      }
+      const kept = JSON.parse(fs.readFileSync(path.join(shown, 'state', 'state.json'), 'utf8')).canvas.items[0];
+      assert.equal(kept.closed, true, 'still closed');
+    } finally {
+      await s.stop();
+    }
+  });
 });
