@@ -339,6 +339,7 @@ function spec(w: Worker): SessionSpec {
     allowTools: [],
     addDirs: w.extraDirs,
     userTools: userToolsOf(w.tools),
+    howTos: true,
     autoMemory: false, // DT3
     ...(slim(ts) ? { toolset: ts } : {}),
     appendSystemPrompt: workerInstructions(harnessOf(w), !slim(ts) && w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${rules}\n\n${oss.GORTEX_LINE}` : rules, WORKER_PROTOCOL),

@@ -40,6 +40,8 @@ export interface SessionSpec {
   addDirs: string[];
   // WORKERTOOL1: the tools the user added that this worker was given: the guard opens their folders (engineguard.ts).
   userTools?: string[];
+  // GUARD-RELAX1 (b): a normal worker: it may read Kriya's how-tos and the skills (workerreads.ts).
+  howTos?: boolean;
   appendSystemPrompt?: string;
   // An untrusted worker (guard.ts): the built-in tools it may use instead of the usual set, and more it may not.
   builtinAllow?: string[];
@@ -591,6 +593,7 @@ export class Session {
       shellToken: slim(spec.toolset),
       alone: spec.files,
       userTools: spec.userTools,
+      howTos: spec.howTos,
     });
     let nativeEnv: Record<string, string> = guard.env;
     // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.
