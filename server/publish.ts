@@ -11,6 +11,7 @@ import * as guard from './guard.ts';
 import { enqueue } from './inbox.ts';
 import { trustedOwner } from './ownfile.ts';
 import { suggestWindow, windowRule } from './oswindow.ts';
+import * as agentServer from './publishagents.ts';
 import * as fb from './publishfirebase.ts';
 import * as rules from './publishrules.ts';
 import { renderAppWizardHtml } from './publishwizard.ts';
@@ -76,7 +77,7 @@ export interface ProvisionIntent {
 }
 
 export interface ProvisionStep {
-  step: 'create_project' | 'hosting_site' | 'web_app' | 'firestore' | 'auth';
+  step: 'create_project' | 'hosting_site' | 'web_app' | 'firestore' | 'auth' | 'agents';
   status: 'done' | 'skipped' | 'failed';
   detail?: string;
   error?: string;
@@ -114,6 +115,7 @@ export interface ProvisionSpec {
   createWebApp: boolean;
   enableAuth: boolean;
   authProviders: fb.AuthProviderName[];
+  enableAgents?: boolean;
   parent?: string;
 }
 
@@ -165,6 +167,8 @@ export interface AppRecord {
   rulesRelease: { rulesetName: string; releaseName: string } | null;
   releases: fb.HostingReleaseSummary[];
   deployTarget: 'firebase' | 'emulator' | null;
+  /** AI agents can use this app (publishagents.ts). */
+  agents?: agentServer.AgentsRecord;
   createdAt: string;
   updatedAt: string;
 }
@@ -187,6 +191,8 @@ export interface PublishPlan {
   moreFiles: boolean;
   rulesPath: string | null;
   rulesCheck: rules.RulesCheckResult | null;
+  /** The server for AI agents, as it was built for the preview. */
+  agents?: agentServer.AgentServer;
   preview: {
     channelId: string;
     url: string;
@@ -260,6 +266,7 @@ export interface AccountView {
 
 interface WizardSession {
   appId: string;
+  agents?: boolean;
   title: string;
   folder: string;
   createdAt: string;
@@ -675,6 +682,8 @@ export interface ScannedFolder {
   fingerprint: string;
   rulesPath: string | null;
   rulesSource: string | null;
+  /** The server for AI agents, when the app has one. */
+  agents: agentServer.AgentSource | null;
 }
 
 export const fmtBytes = (b: number) =>
@@ -684,7 +693,7 @@ export const fmtBytes = (b: number) =>
 export const deployHooks: { files?: (folder: string, files: fb.DeployFileEntry[]) => fb.DeployFileEntry[] } = {};
 
 /** Validate and scan an app folder before planning or deploying. Refuses traversal, protected paths, symlinks out, secret files, and excludes app.json metadata. */
-export function scanDeployFolder(rawFolder: string, rulesOverride?: string): ScannedFolder {
+export function scanDeployFolder(rawFolder: string, rulesOverride?: string, withAgents = false): ScannedFolder {
   if (typeof rawFolder !== 'string' || !rawFolder.trim() || rawFolder.includes('\0')) {
     throw new PublishError('Give the absolute path of the app folder to publish.');
   }
@@ -740,7 +749,7 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
         continue;
       }
       if (cst.isDirectory()) {
-        if (SKIP_DIRS.has(d.name)) continue;
+        if (SKIP_DIRS.has(d.name) || (withAgents && childRel === 'agents')) continue;
         queue.push(childRel);
         continue;
       }
@@ -805,6 +814,9 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
     hash.update(`__firestore_rules__:${crypto.createHash('sha256').update(rulesSource).digest('hex')}\n`);
   }
 
+  const agents = withAgents ? agentServer.source(readTextInside(real, agentServer.VERBS, 200_000), entries.map((e) => e.webPath)) : null;
+  if (agents) hash.update(`__agents__:${agents.digest}\n`);
+
   const sampleFiles = entries.slice(0, 12).map((e) => e.webPath.replace(/^\//, ''));
   return {
     folder: real,
@@ -816,8 +828,13 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
     fingerprint: hash.digest('hex'),
     rulesPath,
     rulesSource,
+    agents,
   };
 }
+
+/** The rules of a project belong to all its apps: once one of them lets AI agents in, none may open what people allowed. */
+const checkRules = (s: PublishState, projectId: string, src: string) =>
+  rules.checkFirestoreRules(src, Object.values(s.apps).some((x) => x.agents && x.projectId === projectId) ? agentServer.COLLECTION : undefined);
 
 // ---------------------------------------------------------------- per-app record storage (app.json / tool manifest.json)
 
@@ -836,6 +853,7 @@ function persistAppToFolder(app: AppRecord) {
         publishable: app.publishable,
         provider: app.provider,
         wizard: app.wizard,
+        ...agentServer.keep(app),
         projectId: app.projectId || undefined,
         siteId: app.siteId || undefined,
         liveUrl: app.liveUrl || undefined,
@@ -887,6 +905,7 @@ function readAppFromFolder(folder: string): AppRecord | null {
           rulesRelease: raw.rulesRelease ?? null,
           releases: Array.isArray(raw.releases) ? raw.releases : [],
           deployTarget: raw.deployTarget === 'firebase' || raw.deployTarget === 'emulator' ? raw.deployTarget : null,
+          ...agentServer.keep({ agents: agentServer.readRecord(raw.agents) }),
           createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now(),
           updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now(),
         };
@@ -921,6 +940,7 @@ function readAppFromFolder(folder: string): AppRecord | null {
           rulesRelease: null,
           releases: [],
           deployTarget: null,
+          ...agentServer.keep({ agents: agentServer.readRecord(p.agents) }),
           createdAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
           updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
         };
@@ -1004,6 +1024,7 @@ export function openAppWizard(
     description?: string;
     folder?: string;
     defaults?: Partial<rules.AppWizardAnswers>;
+    agents?: boolean;
   },
   cloudProjects?: WizardCloudProject[],
 ) {
@@ -1018,7 +1039,7 @@ export function openAppWizard(
   const desc = String(a.description ?? '').trim();
   const analysis = rules.analyzeAppDescription(desc || title);
   const mergedDefaults: Partial<rules.AppWizardAnswers> = { ...analysis.inferred, ...(a.defaults ?? {}) };
-  const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title });
+  const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title, agents: a.agents });
 
   const projects: WizardCloudProject[] = Array.isArray(cloudProjects)
     ? cloudProjects
@@ -1032,6 +1053,7 @@ export function openAppWizard(
     description: desc || undefined,
     defaults: mergedDefaults,
     analysis,
+    agents: a.agents,
     providerConnected: s.provider.connected,
     providerMode: s.provider.mode,
     providerAccount: s.provider.account,
@@ -1046,6 +1068,7 @@ export function openAppWizard(
     appId,
     title,
     folder: a.folder ? path.resolve(a.folder) : '',
+    ...(a.agents ? { agents: true } : {}),
     createdAt: now(),
   };
   writeState(s);
@@ -1077,6 +1100,7 @@ export async function openAppWizardWithCloud(a: {
   description?: string;
   folder?: string;
   defaults?: Partial<rules.AppWizardAnswers>;
+  agents?: boolean;
 }) {
   const s = readState();
   const cloudProjects: WizardCloudProject[] = [];
@@ -1136,15 +1160,19 @@ export function acceptAppWizard(a: {
   auth_providers?: fb.AuthProviderName[];
   item_id?: string;
   tool_slug?: string;
+  /** The tick "AI agents can use this app". Left out: as it was. */
+  agents?: boolean;
 }): AppRecord {
   const id = cleanAppId(a.app_id);
-  const proposal = rules.recommendAppStack(a.answers);
+  const proposal = rules.recommendAppStack(a.answers, { agents: a.agents });
   const chosenId = a.chosen_stack || proposal.recommended.id;
   const chosen = rules.stackById(chosenId);
   if (!chosen) throw new PublishError(`Unknown stack "${chosenId}".`);
   if (chosen.status !== 'ready') {
     throw new PublishError(`${chosen.name} is coming soon. Pick one of the ready options (e.g. Web app + Firestore + Google sign-in, Browser-only web app, or Kriya tool) to start building today.`);
   }
+
+  if (a.agents && chosen.id !== 'web-firestore-auth') throw new PublishError(`AI agents can use an app only when it keeps its data in Firestore with Google sign-in, not as ${chosen.name}.`);
 
   // dev.6 review: an app's folder is one the assistant may publish from (workspaces, drafts, tools…), never .one/ or /.
   if (a.folder && !isAllowedFolder(a.folder)) {
@@ -1175,6 +1203,8 @@ export function acceptAppWizard(a: {
       }
     } catch {}
   }
+
+  if (a.agents && isAllowedFolder(folder)) agentServer.place(realOr(folder), writeInFolder);
 
   const projectMode: 'existing' | 'create' = a.project_mode === 'create' ? 'create' : 'existing';
   const isT2 = chosen.tier === 'T2';
@@ -1238,6 +1268,7 @@ export function acceptAppWizard(a: {
     rulesRelease: existing?.rulesRelease ?? null,
     releases: existing?.releases ?? [],
     deployTarget: existing?.deployTarget ?? null,
+    ...(a.agents === false ? {} : agentServer.keep(a.agents ? { agents: existing?.agents ?? {} } : existing)),
     createdAt: existing?.createdAt ?? ts,
     updatedAt: ts,
   };
@@ -1418,7 +1449,8 @@ export function createPlan(a: {
   if (!fb.validProjectId(projectId)) throw new PublishError(`Invalid Firebase project_id "${projectId}".`);
   if (!fb.validSiteId(siteId)) throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`);
 
-  const scanned = scanDeployFolder(folder, a.rules_file);
+  if (app?.agents && tierId !== 'T2') throw new PublishError('AI agents can use an app only when it keeps its data in Firestore with Google sign-in (T2): without that there is nothing they could reach.');
+  const scanned = scanDeployFolder(folder, a.rules_file, Boolean(app?.agents));
   let rulesCheck: rules.RulesCheckResult | null = null;
   if (tierId === 'T2') {
     if (!scanned.rulesSource) {
@@ -1427,7 +1459,7 @@ export function createPlan(a: {
           "Generate safe Google sign-in rules (rules_version = '2'; require request.auth != null) and re-run publish_plan.",
       );
     }
-    rulesCheck = rules.checkFirestoreRules(scanned.rulesSource);
+    rulesCheck = checkRules({ ...s, apps: { ...s.apps, ...(app ? { [appId]: { ...app, projectId } } : {}) } }, projectId, scanned.rulesSource);
     if (!rulesCheck.ok) {
       throw new PublishError(`Firestore security rules check failed — deploy blocked:\n${rulesCheck.errors.map((e) => `  · line ${e.line}: ${e.message}`).join('\n')}`);
     }
@@ -1467,6 +1499,7 @@ export function createPlan(a: {
     rulesRelease: app?.rulesRelease ?? null,
     releases: app?.releases ?? [],
     deployTarget: app?.deployTarget ?? null,
+    ...agentServer.keep(app),
     createdAt: app?.createdAt ?? ts,
     updatedAt: ts,
   };
@@ -1581,6 +1614,7 @@ function previewErrorHint(err: unknown, plan: PublishPlan): { code?: string; hin
           : 'Site ID is globally taken in Firebase. Pick another site ID in Target config.',
       };
     }
+    if (err.status === 402) return { code: 'PLAN_NEEDED', hint: 'The part “AI agents” below shows where to switch the plan.' };
     if (err.status === 401 || err.status === 403) {
       return {
         code: err.status === 401 ? 'AUTH_EXPIRED' : 'PERMISSION_DENIED',
@@ -1634,12 +1668,12 @@ export async function runPreview(a: {
 
   let scanned: ScannedFolder;
   try {
-    scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+    scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined, Boolean(s.apps[plan.appId]?.agents));
     if (scanned.fingerprint !== plan.fingerprint) {
       throw new PublishError('Files in the app folder changed after publish_plan. Run publish_plan again before previewing.', 409);
     }
     if (plan.tier === 'T2') {
-      const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+      const check = checkRules(s, plan.projectId, scanned.rulesSource ?? '');
       if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
     }
   } catch (e) {
@@ -1679,7 +1713,7 @@ export async function runPreview(a: {
       preview_url: emu.url,
       status: emu.status,
       checks: emu.checks,
-      note: 'Verified locally against the Firebase Hosting emulator (nothing was uploaded to the cloud).',
+      note: `Verified locally against the Firebase Hosting emulator (nothing was uploaded to the cloud).${scanned.agents ? ' The server for AI agents is not part of this local try-out.' : ''}`,
     };
   }
 
@@ -1706,7 +1740,26 @@ export async function runPreview(a: {
 
   let res: fb.HostingDeployResult;
   try {
+    if (scanned.agents) {
+      const app = s.apps[plan.appId]!;
+      const c = { token, projectId: plan.projectId, bases: apiBases() };
+      await agentServer.needPlan(c);
+      if (app.agents?.project !== plan.projectId || !app.agents.region || !app.firebaseConfig)
+        throw new PublishError(`The server for AI agents is not set up in "${plan.projectId}" yet, and nothing was changed. Call publish_provision({ app_id: "${plan.appId}", project_id: "${plan.projectId}", enable_agents: true }): the user approves it once.`, 409);
+      // The preview's server uses the database of the live app, and the rules that are online there now.
+      const online = await fb.currentFirestoreRules(c);
+      if (online && !checkRules(s, plan.projectId, online).ok)
+        throw new PublishError(`The Firestore rules that are online in "${plan.projectId}" now are too open for a server that people sign in to. Replace them with the app's firestore.rules (Firebase console, Firestore, Rules), then preview again. Nothing was changed.`, 409);
+      try {
+        plan.agents = await agentServer.putOnline({ ...c, siteId: plan.siteId, title: plan.title, config: app.firebaseConfig, region: app.agents.region, source: scanned.agents });
+      } finally {
+        // That took minutes: what others wrote meanwhile stays.
+        Object.assign(s, readState());
+        s.plans = s.plans.map((x) => (x.id === plan.id ? plan : x));
+      }
+    }
     res = await fb.deployHosting({
+      hostingConfig: agentServer.hostingConfig(plan.agents),
       token,
       projectId: plan.projectId,
       siteId: plan.siteId,
@@ -1783,6 +1836,7 @@ export interface ProvisionRequestArgs {
   create_web_app?: boolean;
   enable_auth?: boolean;
   auth_providers?: fb.AuthProviderName[];
+  enable_agents?: boolean;
   approval_id?: string;
 }
 
@@ -1831,7 +1885,15 @@ export async function requestProvision(
     throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`, 400);
   }
 
-  const enableFirestore = Boolean(a.enable_firestore);
+  const enableAgents = Boolean(a.enable_agents);
+  let plan: agentServer.Plan = 'on';
+  if (enableAgents) {
+    if (!app?.agents) throw new PublishError('enable_agents needs app_id of an app that AI agents may use (the tick in Add New App).', 400);
+    if (createProject) throw new PublishError(`${agentServer.PLAN_NEEDED}, and a new project never is. Create the project first, without enable_agents; then the user switches its plan (${agentServer.planLink(projectId)}) and sets a budget alert; then set the server up.`, 409);
+    plan = await agentServer.billing({ token: await getAccessToken(), projectId, bases: apiBases() });
+    if (plan === 'off') throw new PublishError(agentServer.planOff(projectId), 402);
+  }
+  const enableFirestore = Boolean(a.enable_firestore) || enableAgents;
   const firestoreLocation = String(a.firestore_location || 'asia-south1').trim().toLowerCase();
   if (enableFirestore && !fb.validFirestoreLocation(firestoreLocation)) {
     throw new PublishError(`Invalid Firestore location "${firestoreLocation}": use a region ID such as "asia-south1" or "us-central1".`, 400);
@@ -1840,7 +1902,7 @@ export async function requestProvision(
   if (parent && !fb.validGcpParent(parent)) {
     throw new PublishError(`Invalid GCP parent "${parent}": expected "organizations/<id>" or "folders/<id>".`, 400);
   }
-  const enableAuth = Boolean(a.enable_auth);
+  const enableAuth = Boolean(a.enable_auth) || enableAgents;
   const authProviders: fb.AuthProviderName[] =
     Array.isArray(a.auth_providers) && a.auth_providers.length
       ? a.auth_providers
@@ -1862,6 +1924,7 @@ export async function requestProvision(
     createWebApp,
     enableAuth,
     authProviders,
+    ...(enableAgents ? { enableAgents } : {}),
     ...(parent ? { parent } : {}),
   };
 
@@ -1879,13 +1942,15 @@ export async function requestProvision(
     );
   }
 
+  if (enableAgents) resources.push(...agentServer.setUpLines(projectId, `the region of its database (${agentServer.regionFor(firestoreLocation)} for a new one)`, plan));
+
   const summary =
     `${createProject ? 'Create Firebase project' : 'Provision Firebase resources'} "${projectId}"` +
     (createSite ? `, Hosting site https://${siteId}.web.app` : '') +
     (createWebApp ? ', Web App config' : '') +
     (enableFirestore ? `, Firestore (${firestoreLocation})` : '') +
     (enableAuth ? `, Auth (${authProviders.join(', ') || 'init'})` : '') +
-    ' · Free Spark tier ($0/mo)';
+    (enableAgents ? ', server for AI agents · pay-as-you-go plan (Blaze)' : ' · Free Spark tier ($0/mo)');
 
   const details = [
     createProject
@@ -1903,7 +1968,7 @@ export async function requestProvision(
     'Resources to create / ensure:',
     ...resources,
     '',
-    'Estimated cost: Free Spark tier ($0/month — no credit card required; Hosting 10 GB / 360 MB/day, Firestore 1 GiB / 50k reads/day, Auth 50k MAUs/month).',
+    enableAgents ? `Cost: ${agentServer.COST}` : 'Estimated cost: Free Spark tier ($0/month — no credit card required; Hosting 10 GB / 360 MB/day, Firestore 1 GiB / 50k reads/day, Auth 50k MAUs/month).',
     'Safety: Kriya runs this server-side using your signed-in Google account; tokens are never exposed to the assistant or workers.',
   ].join('\n');
 
@@ -2094,6 +2159,10 @@ async function performProvision(spec: ProvisionSpec): Promise<ProvisionExecResul
     return failAt('create_project', e);
   }
   const bases = apiBases();
+  if (spec.enableAgents) {
+    const plan = await agentServer.billing({ token, projectId: spec.projectId, bases }).catch(() => 'unknown' as const);
+    if (plan === 'off') return failAt('agents', new PublishError(agentServer.planOff(spec.projectId), 402));
+  }
 
   // Step 1: Create GCP Project + Add Firebase (idempotent resume if already created in an earlier attempt)
   if (spec.createProject) {
@@ -2219,6 +2288,20 @@ async function performProvision(spec: ProvisionSpec): Promise<ProvisionExecResul
     }
   }
 
+  // Step 6: the server for AI agents (asks for the plan again before it changes anything of its own)
+  if (spec.enableAgents) {
+    try {
+      const { region } = await agentServer.setUp({ token, projectId: spec.projectId, bases, firestoreLocation: progress.firestoreDatabase?.locationId ?? spec.firestoreLocation });
+      const sNow = readState();
+      const app = sNow.apps[spec.appId ?? ''];
+      if (app?.agents) app.agents = { ...app.agents, project: spec.projectId, region };
+      writeState(sNow);
+      steps.push({ step: 'agents', status: 'done', detail: `Ready for the server for AI agents in ${region}. publish_preview builds it.` });
+    } catch (e) {
+      return failAt('agents', e);
+    }
+  }
+
   persistProgress('ready');
   return {
     ok: true,
@@ -2262,18 +2345,23 @@ export async function requestLiveDeploy(
     );
   }
 
-  const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+  const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined, Boolean(s.apps[plan.appId]?.agents));
   if (scanned.fingerprint !== plan.fingerprint) {
     throw new PublishError('Files changed after publish_plan. Re-run publish_plan and publish_preview so the user approves the exact files going live.', 409);
   }
   if (plan.tier === 'T2') {
-    const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+    const check = checkRules(s, plan.projectId, scanned.rulesSource ?? '');
     if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
   }
 
   const target: 'firebase' | 'emulator' = a.target === 'emulator' || plan.target === 'emulator' ? 'emulator' : 'firebase';
   const tierSpec = rules.tierById(plan.tier)!;
   const stackSpec = rules.stackById(plan.stack);
+  const live = scanned.agents && target === 'firebase';
+  if (live) {
+    if (!plan.agents) throw new PublishError('Run publish_preview (not dry_run) first: it builds the server for AI agents that goes live with the app.');
+    await agentServer.needPlan({ token: await getAccessToken(), projectId: plan.projectId, bases: apiBases() });
+  }
   const liveUrl = target === 'emulator' ? `http://127.0.0.1:${a.emulator_port || 18996}` : `https://${plan.siteId}.web.app`;
   const workerLabel = callerWorkerId ? workerBridge.workerName(callerWorkerId) || callerWorkerId : null;
   const fileLines = [
@@ -2294,8 +2382,9 @@ export async function requestLiveDeploy(
     ...(plan.tier === 'T2'
       ? ['', `Firestore rules: ${plan.rulesCheck?.summary || 'Checked — no open read/write'}`]
       : []),
+    ...(live ? ['', `Server for AI agents: ${plan.agents!.service} in ${plan.agents!.region}, version ${plan.agents!.tag}`, `  Agents use ${liveUrl}/mcp. Each person signs in and agrees first; an agent can do only what that person can.`] : []),
     '',
-    `Cost: ${tierSpec.costNote}`,
+    `Cost: ${live ? agentServer.COST : tierSpec.costNote}`,
     'Rollback: open Publish / Status on this app to view release history or roll back in one click.',
   ].join('\n');
 
@@ -2476,7 +2565,7 @@ async function executePending(approval: { id: string; status: string; comment?: 
     }
 
     try {
-      const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+      const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined, Boolean(sCur.apps[plan.appId]?.agents));
       if (scanned.fingerprint !== pend.fingerprint) {
         throw new PublishError('Files changed after the approval card was shown — aborted for safety. Re-plan and ask again.');
       }
@@ -2534,6 +2623,7 @@ async function executePending(approval: { id: string; status: string; comment?: 
           rulesRelease: null,
           releases: [relEntry, ...(prevApp?.releases ?? [])].slice(0, 10),
           deployTarget: 'emulator',
+          ...agentServer.keep(prevApp),
           createdAt: prevApp?.createdAt ?? releaseTime,
           updatedAt: releaseTime,
         };
@@ -2563,10 +2653,15 @@ async function executePending(approval: { id: string; status: string; comment?: 
       }
 
       const token = await getAccessToken();
+      const server = scanned.agents ? plan.agents : undefined;
+      if (scanned.agents) {
+        if (!server) throw new PublishError('The server for AI agents was not built. Run publish_preview again.');
+        await agentServer.needPlan({ token, projectId: plan.projectId, bases: apiBases() });
+      }
 
       let rulesRelease: { rulesetName: string; releaseName: string } | null = null;
       if (plan.tier === 'T2') {
-        const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+        const check = checkRules(sCur, plan.projectId, scanned.rulesSource ?? '');
         if (!check.ok) throw new PublishError(`Firestore rules check failed: ${check.summary}`);
         rulesRelease = await fb.deployFirestoreRules({
           token,
@@ -2584,8 +2679,10 @@ async function executePending(approval: { id: string; status: string; comment?: 
         files: scanned.files,
         message: `${plan.title} (${plan.tier})`,
         createSiteIfMissing: Boolean(pend.createSite),
+        hostingConfig: agentServer.hostingConfig(server),
         bases: apiBases(),
       });
+      const problem = server ? await agentServer.after.look(deployed.url) : null;
       const releases = await fb.listHostingReleases({ token, siteId: plan.siteId, channelId: 'live', pageSize: 10, bases: apiBases() }).catch(() => [
         {
           releaseName: deployed.releaseName,
@@ -2628,6 +2725,7 @@ async function executePending(approval: { id: string; status: string; comment?: 
         rulesRelease,
         releases,
         deployTarget: 'firebase',
+        ...agentServer.keep(server && prevApp?.agents ? { agents: agentServer.wentLive(prevApp.agents, deployed.versionName, problem) } : prevApp),
         createdAt: prevApp?.createdAt ?? deployed.releaseTime,
         updatedAt: now(),
       };
@@ -2708,6 +2806,7 @@ bus.on('event', (e: any) => {
         create_web_app: typeof e.state.createWebApp === 'boolean' ? e.state.createWebApp : undefined,
         enable_auth: typeof e.state.enableAuth === 'boolean' ? e.state.enableAuth : undefined,
         auth_providers: Array.isArray(e.state.authProviders) ? e.state.authProviders : undefined,
+        ...(wiz.agents ? { agents: true } : {}), // as it was opened; the page can't change it
       });
     } catch (err) {
       console.error(`publish: wizard accept ${appId}: ${(err as Error).message}`);
@@ -3025,7 +3124,7 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
       if (!app) return ctx.json(res, 404, { error: 'app not found' }), true;
       return ctx.json(res, 200, { app, provider: accountView() }), true;
     }
-    const act = p.match(/^\/api\/publish\/apps\/([^/]+)\/(config|refresh|rollback)$/);
+    const act = p.match(/^\/api\/publish\/apps\/([^/]+)\/(config|refresh|rollback|plan)$/);
     if (act && method === 'POST') {
       const appId = decodeURIComponent(act[1]!);
       const kind = act[2]!;
@@ -3033,6 +3132,11 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
         const b = await ctx.readJson(req);
         const app = updateAppConfig(appId, b);
         return ctx.json(res, 200, { app, ...panelAppsView() }), true;
+      }
+      if (kind === 'plan') {
+        const app = getApp(appId);
+        if (!app?.agents || !app.projectId) throw new PublishError('This app has no server for AI agents.', 404);
+        return ctx.json(res, 200, { plan: await agentServer.billing({ token: await getAccessToken(), projectId: app.projectId, bases: apiBases() }) }), true;
       }
       if (kind === 'refresh') {
         const app = await refreshAppReleases(appId);

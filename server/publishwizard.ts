@@ -1,5 +1,6 @@
 import { FIRESTORE_LOCATIONS } from './publishfirebase.ts';
 import {
+  AGENTS_WHY,
   ALL_WIZARD_QUESTIONS,
   BLAZE_NOTE,
   normalizeWizardAnswers,
@@ -33,6 +34,8 @@ export interface WizardPageOpts {
   providerAccount?: string | null;
   defaultProjectId?: string;
   projects?: WizardProjectOption[];
+  /** AI agents use it too: then only one stack will do, and the page says why. */
+  agents?: boolean;
 }
 
 const escHtml = (s: string) =>
@@ -41,8 +44,9 @@ const escHtml = (s: string) =>
 const safeJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 export function renderAppWizardHtml(opts: WizardPageOpts): string {
-  const inferred = opts.analysis?.inferred ?? {};
-  const initialAnswers = normalizeWizardAnswers({ ...inferred, ...(opts.defaults ?? {}) });
+  // What the description says about data and sign-in no longer counts once AI agents are to use the app.
+  const inferred = Object.fromEntries(Object.entries(opts.analysis?.inferred ?? {}).filter(([k]) => !opts.agents || (k !== 'data' && k !== 'signIn')));
+  const initialAnswers = normalizeWizardAnswers({ ...inferred, ...(opts.defaults ?? {}), ...(opts.agents ? { data: 'shared', signIn: 'google' } : {}) });
   const remaining = opts.analysis ? opts.analysis.remainingQuestions : [...ALL_WIZARD_QUESTIONS];
   const bootstrap = {
     appId: opts.appId,
@@ -51,11 +55,11 @@ export function renderAppWizardHtml(opts: WizardPageOpts): string {
     initialAnswers,
     inferred,
     inferredReasons: opts.analysis?.inferredReasons ?? {},
-    conflicts: opts.analysis?.conflicts ?? {},
+    conflicts: (!opts.agents && opts.analysis?.conflicts) || {},
     pwa: opts.analysis?.pwa ?? false,
     offlineCapable: opts.analysis?.offlineCapable ?? false,
     dataLayer: opts.analysis?.dataLayer ?? null,
-    dataLayerWhy: opts.analysis?.dataLayerWhy ?? '',
+    dataLayerWhy: (!opts.agents && opts.analysis?.dataLayerWhy) || '',
     remainingQuestions: remaining,
     providerConnected: opts.providerConnected,
     providerMode: opts.providerMode ?? null,
@@ -66,6 +70,7 @@ export function renderAppWizardHtml(opts: WizardPageOpts): string {
     stacks: STACKS,
     quotas: SPARK_QUOTAS,
     blazeNote: BLAZE_NOTE,
+    ...(opts.agents ? { agentsWhy: AGENTS_WHY } : {}),
   };
 
   return `<!doctype html>
@@ -600,6 +605,8 @@ code {
 <script>
 const BOOT = ${safeJson(bootstrap)};
 const STACK_MAP = Object.fromEntries(BOOT.stacks.map((s) => [s.id, s]));
+// The server for AI agents is not free of the paid plan, whatever the app alone would cost.
+if (BOOT.agentsWhy) Object.assign(STACK_MAP['web-firestore-auth'], { costPlan: 'Blaze (pay-as-you-go) once online', cost: { freeTier: 'Building and trying it: $0. Online, small use mostly stays within Google\u2019s free monthly amounts (2 million calls to the server for AI agents; the usual free amounts of Hosting and Firestore).', paid: 'Google\u2019s pay-as-you-go plan (Blaze) with a billing account is needed to go online. Above the free amounts Google charges for use. Set a budget alert first.' } });
 
 const QUESTIONS = [
   {
@@ -648,9 +655,12 @@ const QUESTIONS = [
   },
 ];
 
+if (BOOT.agentsWhy) QUESTIONS.splice(0, QUESTIONS.length, ...QUESTIONS.filter((q) => q.key !== 'data' && q.key !== 'signIn'));
+
 const LABEL_MAP = Object.fromEntries(QUESTIONS.map((q) => [q.key, Object.fromEntries(q.options.map((o) => [String(o.value), o.label]))]));
 
 function recommend(a) {
+  if (BOOT.agentsWhy) return { recommended: STACK_MAP['web-firestore-auth'], alternatives: [], reason: BOOT.agentsWhy, pwaNote: '' };
   const needsStandalone = !!a.offlineKriya || a.device === 'phone';
   let recId = 'kriya-tool';
   let altIds = ['browser-only-hosting', 'canvas-page'];
@@ -875,7 +885,7 @@ function buildProvisionPreviewHtml(chosen) {
   return (
     '<strong>One-click provisioning plan (runs after your approval card)</strong>' +
     '<ul>' + items.join('') + '</ul>' +
-    '<div class="prov-cost">Estimated cost: Free Spark tier ($0/month — no credit card required)</div>'
+    '<div class="prov-cost">Estimated cost: Free Spark tier ($0/month — no credit card required)' + (BOOT.agentsWhy ? '. The server for AI agents comes later and needs the pay-as-you-go plan.' : '') + '</div>'
   );
 }
 
@@ -1183,6 +1193,7 @@ function renderProposal() {
           } else {
             msg += '. Proceed to build it.';
           }
+          if (BOOT.agentsWhy) msg += ' AI agents use it too: write agents/verbs.mjs (agents/README.md in its folder).';
           await window.UPA.send(msg, { data: payload }).catch(() => {});
         }
       } catch (err) {

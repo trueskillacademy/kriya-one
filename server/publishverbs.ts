@@ -35,6 +35,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
         })
         .optional()
         .describe('Optional overrides on top of what was inferred from description'),
+      agents: z.boolean().optional().describe('AI agents shall use the app too (MCP)'),
     },
     roles: masterOnly,
     run: (a) => publish.openAppWizardWithCloud(a),
@@ -177,6 +178,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
         .max(5)
         .optional()
         .describe('Auth sign-in providers to enable'),
+      enable_agents: z.boolean().optional().describe('Once for an app that AI agents may use: its server. Needs the pay-as-you-go plan (Blaze); says so before anything changes'),
       approval_id: z.string().max(64).optional().describe('Only on the second call after the user approves the provisioning card'),
     },
     roles: everyone,
@@ -199,7 +201,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
       create_site: z.boolean().optional().describe('true: create the target Firebase Hosting site in the project if it does not exist yet'),
     },
     roles: everyone,
-    timeoutMs: 5 * 60_000,
+    timeoutMs: 13 * 60_000, // the first build of a server for AI agents takes some minutes
     run: (a) => publish.runPreview(a),
   },
 

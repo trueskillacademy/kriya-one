@@ -9,6 +9,7 @@
 
 import { aiLine } from './ai.js';
 import { appIconPng, PICTURES } from './glyphs.js';
+import * as agents from './agents.js';
 import * as put from './desktop.js';
 import { iconOf, iconPicker, srcOf, wireIcon } from './icon.js';
 
@@ -193,9 +194,9 @@ function form(desk, kind) {
   const s = stateOf(desk);
   const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
   const K = KINDS[kind];
-  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false };
+  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false, agents: had.agents ?? false };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${agents.tick(kind, pick.agents)}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
   want.value = had.want ?? '';
   want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
@@ -238,6 +239,7 @@ function form(desk, kind) {
   wireIcon(el, pick, look);
   const ai = aiLine(desk, el.querySelector('[data-ai]'));
   put.wireTick(el, pick);
+  agents.wireTick(el, pick);
   el.oninput = (e) => {
     look();
     count();
@@ -267,7 +269,7 @@ function form(desk, kind) {
     if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      const { app } = await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice() });
+      const { app } = await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice(), ...(pick.agents ? { agents: true } : {}) });
       if (pick.put) put.wish(app.id);
       sent = true;
       delete s.drafts[kind];
