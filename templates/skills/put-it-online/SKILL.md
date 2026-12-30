@@ -3,7 +3,7 @@ name: put-it-online
 description: "Puts an app or site online on Firebase or Google Cloud, with approval before it goes live. Use to publish, deploy, host or share an app by a public link, add Google sign-in to it, or roll back."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-29T00:00:00.000Z"
+  kriya-updated: "2026-12-30T00:00:00.000Z"
 ---
 # Put an app online (per-app publishing)
 
@@ -71,6 +71,8 @@ Never use a shared or Kriya-owned cloud project. The user owns their project and
   - Use Firebase Web SDK with **Google sign-in** (`GoogleAuthProvider` + `signInWithPopup`).
   - Include a `firestore.rules` file using `rules_version = '2';` with default-deny and explicit per-user or group ownership checks (`request.auth != null`).
   - **Never** ship open rules (`allow read, write: if true;`, `allow write: if true;`, or test-mode `request.time < timestamp.date(...)`). `publish_plan` and `publish_deploy` block unsafe rules before anything goes live.
+
+- **AI agents use the app too** (`agents` in `app.json`): you write only `agents/verbs.mjs` (`agents/README.md`). Once per project: `publish_provision({ app_id, project_id, enable_agents: true })`; it needs Blaze and says so first. Then plan, preview, deploy as always; agents get `https://<site>.web.app/mcp`.
 
 ## 5. The safe per-app end-to-end loop (provision → build → plan → preview → approval → live)
 

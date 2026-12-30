@@ -3,7 +3,7 @@ name: canvas-app
 description: "Builds an app or tool with app_wizard and checks it. Use for a tracker, calculator, CRM, dashboard or any app that saves data, and when an app on the canvas is blank or doesn't work."
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-29T00:00:00.000Z"
+  kriya-updated: "2026-12-30T00:00:00.000Z"
 ---
 # Building an app or tool
 
@@ -26,7 +26,7 @@ Whenever the user asks to build an app, tracker, calculator, form, list, dashboa
    - **(3) Relational / structured SQL → Postgres:** joins across many connected entities (e.g. inventory with suppliers, orders, invoices, and monthly reports), transactions, aggregations/reporting, strict schemas, existing SQL data, or heavy server logic.
      - **Personal (inside Kriya One):** **Kriya tool with its own Postgres (T3)** ($0 cloud bill; bundled per-tool Postgres coming soon — build today as a local Kriya tool with SQLite).
      - **Public online:** **Cloud Run + Cloud SQL (Postgres) (T5, "coming")** — be honest about cost: **an always-on instance costs money every month** on Google Cloud Blaze (no always-free Cloud SQL tier).
-2. Call **`app_wizard({ title, description })`** passing the user's description in their own words. Kriya infers what is already clear (data layer, audience, sign-in, device, offline need), displays what it understood + why, and **only asks the remaining questions it couldn't infer** on the canvas (with an "Edit all answers" button if they want to change any inferred pick).
+2. Call **`app_wizard({ title, description })`** passing the user's description in their own words. Kriya infers what is already clear (data layer, audience, sign-in, device, offline need), displays what it understood + why, and **only asks the remaining questions it couldn't infer** on the canvas (with an "Edit all answers" button if they want to change any inferred pick). If AI agents (Claude, MCP) shall use the app too: `agents: true`.
 3. The canvas **Proposal card** shows:
    - **The chosen variant** (stack & where it runs)
    - **Why** (matching the 3-rule decision above)
