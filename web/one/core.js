@@ -50,6 +50,25 @@ if (!token && !lent && window.top === window && navigator.serviceWorker?.control
   }
 }
 
+/** The boot ID embedded in this page's HTML ('' when none). */
+export const pageBoot = () => pageBootId;
+
+/** If a server response carries a different x-upa-boot than this page, reload once for a fresh panel token. */
+export function reloadIfRestarted(r) {
+  const serverBoot = r?.headers?.get?.('x-upa-boot') || '';
+  if (!serverBoot || !pageBootId || serverBoot === pageBootId) return false;
+  return renewToken(true, false);
+}
+
+/** Whether an error looks like a transient connection / restart failure (safe to retry automatically). */
+export function isTransientError(e) {
+  if (!e) return false;
+  if (e.transient === true) return true;
+  if (e instanceof TypeError) return true;
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
+  return typeof e.status === 'number' && (e.status >= 500 || e.status === 408 || e.status === 429);
+}
+
 /**
  * May this page change settings? Not without a token (R9): the assistant's web browser (plain http under a name that
  * isn't localhost gets no Sec-Fetch headers, so no token), a framed page. The page says so (web/one.js); the server
@@ -81,9 +100,12 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   if (r.status === 403 && j.code === 'panel-token') {
     const serverBoot = r.headers.get('x-upa-boot') || '';
     const restarted = !!(serverBoot && pageBootId && serverBoot !== pageBootId);
-    if (renewToken(restarted, true)) await new Promise(() => {});
+    if (renewToken(restarted, true)) await new Promise((res) => setTimeout(res, 5000));
   }
-  if (!r.ok) throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status });
+  if (!r.ok) {
+    const transient = r.status >= 500 || r.status === 408 || r.status === 429;
+    throw Object.assign(new Error(j.error || `failed (${r.status})`), { status: r.status, transient });
+  }
   return j;
 }
 

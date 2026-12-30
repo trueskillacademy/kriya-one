@@ -2292,7 +2292,10 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 
     // No sign-in (kriya-one open, the installer's wait): also whether an app was installed from this machine's browser, and
     // its name, for the desktop shortcut's launcher (appinstall.ts; deploy/one/install.sh shortcut_launcher).
-    if (p === '/api/one/status') return ctx.json(res, 200, { mode: 'one', ...(isNative() ? { runtime: 'native' } : {}), pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
+    if (p === '/api/one/status') {
+      res.setHeader('x-upa-boot', panelAuth.BOOT_ID);
+      return ctx.json(res, 200, { mode: 'one', ...(isNative() ? { runtime: 'native' } : {}), pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
+    }
     // L4: Loopback-only graceful shutdown endpoint for native supervisors/stop scripts (authenticated via per-boot 0600 token).
     if (p === '/api/one/shutdown' && method === 'POST') {
       if (!isNative()) return ctx.json(res, 404, { error: 'not available' }), true;

@@ -1187,7 +1187,9 @@ opens. The steps:
    tests them. **Skip for now — finish in background** opens the chat at once; when the three checks pass,
    **Ready to experience the future →** opens it.
 
-The name, logo, theme and voice are in ⋯ → Kriya One settings (Your assistant, Look, Voice) any time.
+The name, logo, theme and voice are in ⋯ → Kriya One settings (Your assistant, Look, Voice) any time. If Kriya
+restarts in the middle of setup, the page waits and continues by itself once Kriya is back (or offers **Try again**
+and **Reload page**).
 
 ### Linux: allow the safety sandbox
 

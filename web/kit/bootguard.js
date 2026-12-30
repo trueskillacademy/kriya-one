@@ -20,13 +20,48 @@
   function count() {
     try { return Number(sessionStorage.getItem(KEY)) || 0; } catch (e) { return TRIES; }
   }
+  function showStuck() {
+    var app = document.getElementById("app");
+    if (!app || app.querySelector("[data-bootguard-failed]")) return;
+    var txt = (app.textContent || "").trim();
+    if (txt && txt !== "Loading…" && txt !== "Loading...") return;
+    var card = document.createElement("section");
+    card.className = "card";
+    card.setAttribute("data-bootguard-failed", "");
+    card.setAttribute("role", "alert");
+    var h2 = document.createElement("h2");
+    h2.textContent = "Kriya didn\u2019t finish loading";
+    var p = document.createElement("p");
+    p.className = "muted small";
+    p.textContent = "Kriya may still be restarting. Wait a moment, then reload this page.";
+    var row = document.createElement("div");
+    row.className = "row";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "primary";
+    btn.textContent = "Reload page";
+    btn.onclick = function () {
+      try { sessionStorage.removeItem(KEY); } catch (e) {}
+      location.reload();
+    };
+    row.appendChild(btn);
+    card.appendChild(h2);
+    card.appendChild(p);
+    card.appendChild(row);
+    app.textContent = "";
+    app.appendChild(card);
+  }
   addEventListener("error", function (e) {
     var el = e.target;
     if (failed || !el || el.tagName !== "SCRIPT" || !el.src) return;
     try { if (new URL(el.src, location.href).origin !== location.origin) return; } catch (err) { return; }
     failed = true;
     var n = count();
-    if (n >= TRIES) return; // it keeps failing: leave the page as it is (the browser's console says why)
+    if (n >= TRIES) {
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", showStuck, { once: true });
+      else showStuck();
+      return;
+    }
     try { sessionStorage.setItem(KEY, String(n + 1)); } catch (err) { return; }
     setTimeout(function () { location.reload(); }, 400 * Math.pow(3, n));
   }, true);
