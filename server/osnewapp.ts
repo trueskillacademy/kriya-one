@@ -468,7 +468,7 @@ workerHooks.end.push((w, how, detail) => {
 /** The builder left the window's size out, or wrote one that can't be: Kriya's own first guess goes into the manifest. */
 function giveWindow(r: Rec) {
   try {
-    const m = publish.readJsonInside(folderOf(r), 'manifest.json');
+    const m = publish.readJsonInside(fs.realpathSync(folderOf(r)), 'manifest.json'); // Kriya's data may lie behind a link
     if (!m || typeof m !== 'object' || Array.isArray(m) || windowOf(m.window)?.width) return; // no proper manifest: the check says so
     publish.writeInFolder(folderOf(r), 'manifest.json', `${JSON.stringify({ ...m, window: { ...suggestWindow(`${r.name} ${r.want}`), ...(m.window?.fill === true ? { fill: true } : {}) } }, null, 2)}\n`);
   } catch (e) {
