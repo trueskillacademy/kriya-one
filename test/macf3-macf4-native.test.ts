@@ -11,12 +11,15 @@ import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { freePort, tmpDir } from './harness.ts';
 import { makeCert } from './inst1-channel.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
+const INSTALL_SH = path.join(REPO, 'deploy', 'one', 'install.sh');
 const NATIVE_SH = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
 const INSTALL_APP_SH = path.join(REPO, 'deploy', 'one', 'install-app.sh');
+const desktopLib: any = await import(pathToFileURL(path.join(REPO, 'desktop', 'lib.mjs')).href);
 const ROOT = tmpDir('kriya-macf34-');
 const skip = process.platform === 'win32' ? 'POSIX shell scripts' : false;
 
@@ -118,6 +121,128 @@ describe('MACF3: native Mac uninstall --purge removes only empty folders Kriya c
     assert.equal(un.status, 0, un.stderr + un.stdout);
     assert.equal(fs.existsSync(path.join(data, 't2-macf3c')), false);
     assert.equal(fs.existsSync(data), true, 'pre-existing folder is never removed');
+  });
+
+  test('real install.sh path sets .kriya-created and --purge removes $KDIR/app + empty $KDIR (but keeps user files or when another instance exists)', async () => {
+    const tls = makeCert(ROOT);
+    const ver = '9.7.1';
+    const relDir = fs.mkdtempSync(path.join(ROOT, 'macf3-rel-'));
+    const appSrc = path.join(relDir, `kriya-one-${ver}`);
+    fs.mkdirSync(path.join(appSrc, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(appSrc, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(appSrc, 'deploy', 'one'), { recursive: true });
+    fs.writeFileSync(path.join(appSrc, 'package.json'), JSON.stringify({ name: 'kriya-one', version: ver }));
+    fs.writeFileSync(path.join(appSrc, 'server', 'main.ts'), '// mock\n');
+    fs.writeFileSync(path.join(appSrc, 'scripts', 'native-start.mjs'), 'process.exit(0);\n');
+    fs.copyFileSync(NATIVE_SH, path.join(appSrc, 'deploy', 'one', 'kriya-native.sh'));
+    fs.chmodSync(path.join(appSrc, 'deploy', 'one', 'kriya-native.sh'), 0o755);
+
+    const tgzName = `kriya-one-${ver}-source.tar.gz`;
+    const tgzPath = path.join(relDir, tgzName);
+    assert.equal(spawnSync('tar', ['-czf', tgzPath, '-C', relDir, `kriya-one-${ver}`]).status, 0);
+    const tgzBuf = fs.readFileSync(tgzPath);
+    const digest = crypto.createHash('sha256').update(tgzBuf).digest('hex');
+
+    const port = await freePort(1);
+    const manifest = {
+      version: ver,
+      assets: Object.fromEntries(
+        ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'].map((k) => [
+          k,
+          { url: `https://127.0.0.1:${port}/rel/${tgzName}`, sha256: digest, size: tgzBuf.length, filename: tgzName },
+        ]),
+      ),
+    };
+    const srv = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+      if (req.url === '/rel/latest.json') {
+        const b = Buffer.from(JSON.stringify(manifest));
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': b.length });
+        return void res.end(b);
+      }
+      if (req.url === '/rel/SHA256SUMS') {
+        const b = Buffer.from(`${digest}  ${tgzName}\n`);
+        res.writeHead(200, { 'content-type': 'text/plain', 'content-length': b.length });
+        return void res.end(b);
+      }
+      if (req.url === `/rel/${tgzName}`) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': tgzBuf.length });
+        return void res.end(tgzBuf);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(port, '127.0.0.1', r));
+
+    const runInstall = async (home: string, args: string[]) => {
+      const launchDir = path.join(home, 'Library', 'LaunchAgents');
+      fs.mkdirSync(launchDir, { recursive: true });
+      const copy = path.join(home, 'install.sh');
+      fs.copyFileSync(INSTALL_SH, copy);
+      return await runAsync(
+        'sh',
+        [copy, ...args],
+        cleanEnv({
+          HOME: home,
+          TMUX_TMPDIR: home,
+          CURL_CA_BUNDLE: tls.certFile,
+          KRIYA_NATIVE_OS: 'Darwin',
+          KRIYA_LAUNCH_AGENTS_DIR: launchDir,
+          KRIYA_UPDATE_MANIFEST_URL: `https://127.0.0.1:${port}/rel/latest.json`,
+          KRIYA_NO_OPEN: '1',
+          KRIYA_NO_BROWSER_INSTALL: '1',
+          KRIYA_NO_NODE_DOWNLOAD: '1',
+          KRIYA_NODE_BIN: process.execPath,
+          KRIYA_POLL_S: '0',
+        }),
+      );
+    };
+
+    try {
+      // 1. Fresh ~/Kriya via real install.sh -> .kriya-created is written -> --uninstall --purge cleans app/ and ~/Kriya
+      const h1 = fs.mkdtempSync(path.join(ROOT, 'macf3-real1-'));
+      const k1 = path.join(h1, 'Kriya');
+      await runInstall(h1, ['--name', 't2-real1', '--data', k1, '--no-open']);
+      assert.equal(fs.existsSync(path.join(k1, '.kriya-created')), true, 'install.sh sets .kriya-created when it first makes $KDIR');
+      assert.equal(fs.existsSync(path.join(k1, 'app', ver, '.release-sha256')), true);
+      const u1 = await runInstall(h1, ['--uninstall', '--purge', '--name', 't2-real1', '--data', k1]);
+      assert.equal(u1.status, 0, u1.stderr + u1.stdout);
+      assert.equal(fs.existsSync(path.join(k1, 'app')), false, '--purge removes $KDIR/app when no other instance remains and only Kriya releases are inside');
+      assert.equal(fs.existsSync(k1), false, '--purge removes empty $KDIR created by Kriya');
+
+      // 2. User places a file in $KDIR/app/ -> --purge refuses to delete $KDIR/app and keeps $KDIR
+      const h2 = fs.mkdtempSync(path.join(ROOT, 'macf3-real2-'));
+      const k2 = path.join(h2, 'Kriya');
+      await runInstall(h2, ['--name', 't2-real2', '--data', k2, '--no-open']);
+      fs.writeFileSync(path.join(k2, 'app', 'user-note.txt'), 'do not delete\n');
+      const u2 = await runInstall(h2, ['--uninstall', '--purge', '--name', 't2-real2', '--data', k2]);
+      assert.equal(u2.status, 0, u2.stderr + u2.stdout);
+      assert.equal(fs.existsSync(path.join(k2, 'app', 'user-note.txt')), true, 'never deletes anything a person put in $KDIR/app');
+      assert.equal(fs.existsSync(k2), true);
+
+      // 3. Second instance exists -> --purge on first keeps $KDIR/app and second instance
+      const h3 = fs.mkdtempSync(path.join(ROOT, 'macf3-real3-'));
+      const k3 = path.join(h3, 'Kriya');
+      await runInstall(h3, ['--name', 't2-real3a', '--data', k3, '--no-open']);
+      fs.mkdirSync(path.join(k3, 't2-real3b'), { recursive: true });
+      fs.writeFileSync(path.join(k3, 't2-real3b', 'kriya-one.env'), 'KRIYA_ONE_NAME=t2-real3b\n');
+      const u3 = await runInstall(h3, ['--uninstall', '--purge', '--name', 't2-real3a', '--data', k3]);
+      assert.equal(u3.status, 0, u3.stderr + u3.stdout);
+      assert.equal(fs.existsSync(path.join(k3, 'app', ver)), true, 'keeps $KDIR/app while another instance exists');
+      assert.equal(fs.existsSync(path.join(k3, 't2-real3b', 'kriya-one.env')), true);
+
+      // 4. Mac app first start (desktop/lib.mjs ensureKriyaDir): marks fresh folder, never marks pre-existing folder
+      assert.equal(typeof desktopLib.ensureKriyaDir, 'function', 'desktop/lib.mjs exports ensureKriyaDir');
+      const h4 = fs.mkdtempSync(path.join(ROOT, 'macf3-desk-'));
+      const freshDir = path.join(h4, 'Kriya');
+      desktopLib.ensureKriyaDir(freshDir);
+      assert.equal(fs.existsSync(path.join(freshDir, '.kriya-created')), true);
+      const existingDir = path.join(h4, 'PreExisting');
+      fs.mkdirSync(existingDir);
+      desktopLib.ensureKriyaDir(existingDir);
+      assert.equal(fs.existsSync(path.join(existingDir, '.kriya-created')), false);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
   });
 });
 

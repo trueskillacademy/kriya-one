@@ -262,6 +262,7 @@ fi
 if [ -z "$APP" ] && [ "$ACTION" = install ]; then
   MANIFEST="${KRIYA_UPDATE_MANIFEST_URL:-$REPO_URL/releases/latest/download/latest.json}"
   [ -z "$VERSION" ] || MANIFEST="${KRIYA_UPDATE_MANIFEST_URL:-$REPO_URL/releases/download/v$VERSION/latest.json}"
+  if [ ! -d "$KDIR" ]; then mkdir -p "$KDIR" && : >"$KDIR/.kriya-created"; fi
   mkdir -p "$KDIR/app"
   TMP=$(mktemp -d "$KDIR/app/.download.XXXXXX")
   trap 'rm -rf "$TMP"' EXIT INT TERM

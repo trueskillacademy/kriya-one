@@ -56,6 +56,7 @@ let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
 const coachStateFile = path.join(inst.instDir, 'coach-window.json'); // MEET-CARDS1: the coach window's shape and places
 // NAT-WIN2: every backend start, its output and why it failed go to logs\shell.log (the dialog points there).
+lib.ensureKriyaDir(inst.dataDir);
 const logsDir = path.join(inst.instDir, 'logs');
 const slog = lib.shellLogger(path.join(logsDir, 'shell.log'));
 slog(`KriyaOne ${app.getVersion()} pid ${process.pid} (${process.platform}/${process.arch}) appRoot=${paths.appRoot || '(none)'} instance=${inst.instDir} cwd=${process.cwd()}`);

@@ -246,6 +246,7 @@ ensure_node() {
   _base="${NODE_DIST_URL%/}/v${_ver}"
   _engine_dir="$KDIR/engine"
   _node_dest="$_engine_dir/node"
+  ensure_kdir
   mkdir -p "$_engine_dir"
   _tmp_dir=$(mktemp -d "$_engine_dir/.node-dl.XXXXXX")
   _sums="$_tmp_dir/SHASUMS256.txt"
@@ -471,11 +472,16 @@ load_native_env() {
   return 0
 }
 
+ensure_kdir() {
+  if [ ! -d "$KDIR" ]; then
+    mkdir -p "$KDIR"
+    : >"$KDIR/.kriya-created"
+  fi
+}
+
 save_native_env() {
-  _kdir_new=0
-  [ -d "$KDIR" ] || _kdir_new=1
+  ensure_kdir
   mkdir -p "$INSTDIR" "$INSTDIR/agent/.one" "$INSTDIR/agent/state" "$INSTDIR/shared" "$INSTDIR/logs"
-  [ "$_kdir_new" != 1 ] || : >"$KDIR/.kriya-created"
   chmod 700 "$INSTDIR/agent/.one" "$INSTDIR/agent/state"
   (
     umask 077
@@ -1510,6 +1516,30 @@ cmd_uninstall() {
   sandbox_uninstall_offer
   if [ "$PURGE" = 1 ]; then
     rm -rf "$INSTDIR"
+    # MACF3: if no other instance remains in $KDIR, remove $KDIR/app ONLY when every entry in it is Kriya's own
+    # release directory (.release-sha256 + server/main.ts) or the `current` symlink (never anything a user placed there).
+    _other_inst=""
+    for _e in "$KDIR"/*/kriya-one.env; do
+      [ -f "$_e" ] && _other_inst="$_e" && break
+    done
+    if [ -z "$_other_inst" ] && [ -d "$KDIR/app" ] && [ ! -L "$KDIR/app" ]; then
+      _app_safe=1
+      for _ae in "$KDIR/app"/* "$KDIR/app"/.[!.]* "$KDIR/app"/..?*; do
+        [ -e "$_ae" ] || [ -L "$_ae" ] || continue
+        if [ "$(basename "$_ae")" = current ] && [ -L "$_ae" ]; then
+          continue
+        elif [ -d "$_ae" ] && [ ! -L "$_ae" ] && [ -f "$_ae/.release-sha256" ] && [ -f "$_ae/server/main.ts" ]; then
+          continue
+        else
+          _app_safe=0
+          break
+        fi
+      done
+      if [ "$_app_safe" = 1 ]; then
+        rm -rf "$KDIR/app"
+        note "removed $KDIR/app (Kriya releases only, no other instance left)"
+      fi
+    fi
     # MACF3: remove the parent Kriya data folder only if Kriya itself created it and nothing else remains in it.
     if [ -f "$KDIR/.kriya-created" ]; then
       _other=$(find "$KDIR" -mindepth 1 -maxdepth 1 ! -name '.kriya-created' 2>/dev/null | head -n 1 || true)
