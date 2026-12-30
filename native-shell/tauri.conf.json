@@ -11,5 +11,5 @@
       "capabilities": ["shell"]
     }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"], "macOS": { "minimumSystemVersion": "11.0" } }
 }
