@@ -559,7 +559,13 @@ function createTalk(desk) {
   // Secure dictation (web/dictate.js): it records and sends by itself, to its own address. Nobody listens or speaks here
   // meanwhile, so what is said for it is no sentence for Kriya, and nothing of it is shown or kept.
   const secret = { name: 'Secure dictation', stop: (why) => stopDictating({ close: why === 'hidden' || why === 'locked' }) };
-  initDictate({ focusedItem: () => feed.canvas.items.find((i) => i.id === desk.canvasItem?.()), toast: note, onlyLive: true, lend: () => lend(secret), giveBack: () => giveBack(secret) });
+  async function lendSecret() {
+    // A text box that is being spoken into: it ends first, or the secret would be written into it.
+    if (lent && lent !== secret) lent.stop('dictation');
+    for (const end = Date.now() + 5000; lent && lent !== secret && Date.now() < end; ) await new Promise((r) => setTimeout(r, 40));
+    await lend(secret);
+  }
+  initDictate({ focusedItem: () => feed.canvas.items.find((i) => i.id === desk.canvasItem?.()), toast: note, onlyLive: true, lend: lendSecret, giveBack: () => giveBack(secret) });
   heardOf.push(desk.on('touched', watchLive), desk.on('apps', watchLive), desk.on('front', watchLive), feed.on((what) => what === 'all' && watchLive()));
 
   // A TV: its computer's clicker helper gives the presses (web/clicker.js), as with Classic's TV layout. One stored choice.

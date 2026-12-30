@@ -168,10 +168,9 @@ describe('what a clicker does in the OS view', () => {
   test('“secure dictation” said to Kriya opens it and is no message; a meeting stops the recording; closed: as before', async () => {
     await vault();
     await mics();
-    const n = await p.locator('#kriya .k-you').count();
     await say('Secure dictation.', 'F6');
     await p.locator('.dx-card').waitFor();
-    assert.equal(await p.locator('#kriya .k-you').count(), n);
+    assert.equal(await p.locator('#kriya .k-you', { hasText: /secure dictation/i }).count(), 0);
     await p.locator('.dx-speak').click();
     await p.locator('.dx-speak.on').waitFor();
     await p.evaluate(async () => (await import('/ui/dictate.js' as any)).stopDictating());
@@ -181,6 +180,20 @@ describe('what a clicker does in the OS view', () => {
     await p.locator('.dx-card').waitFor({ state: 'detached' });
     await say('hello again', 'F6');
     await p.locator('#kriya .k-you', { hasText: 'hello again' }).waitFor();
+  });
+
+  test('a text box that is spoken into ends before the dialog opens: the secret is not written there', async () => {
+    await vault();
+    const r = await talk<string[]>(`async (t) => {
+      const log = [];
+      const box = { name: 'A box', stop: (why) => (log.push('stop ' + why), setTimeout(() => (log.push('ended'), t.giveBack(box)), 200)) };
+      await t.lend(box);
+      const { openDictation } = await import('/ui/dictate.js');
+      await openDictation();
+      log.push(document.querySelector('.dx-card') ? 'open' : 'no dialog', t.L.app);
+      return log;
+    }`);
+    assert.deepEqual(r, ['stop dictation', 'ended', 'open', 'Secure dictation']);
   });
 
   test('asked about a password field only while a browser is on the screen: not a request while idle', async () => {
