@@ -100,7 +100,7 @@ describe('what the OS view says aloud', () => {
     const focus: string[] = [];
     p.on('request', (r) => /\/api\/voice\/(focus|unheard)/.test(r.url()) && focus.push(r.url()));
     await p.goto(`${k.base}/universe`);
-    await p.waitForFunction(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded);
+    await k.until(() => p.evaluate(async () => !!(await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded), 'there');
     await p.evaluate(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow().setWay('press'));
     await k.focus(p, false); // another program is in front
     await k.talk(p, 'watch job9');

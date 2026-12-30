@@ -154,6 +154,8 @@ describe('what a clicker does in the OS view', () => {
     if (await p.locator('.dx-speak.on').count()) await p.keyboard.press('F10');
     const seen = () => p.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
     assert.ok(!(await seen()).includes(SECRET), 'masked');
+    // Looked at while the dialog is open: afterwards hands-free hears the made-up microphone again.
+    assert.equal(await p.evaluate(async () => (await (await import('/ui/voicekeep.js' as any)).keptTakes()).length), 0);
     await p.locator('.dx-count', { hasText: /characters|Press Speak/ }).waitFor();
     await p.locator('[name="dx-enter"]').click();
     await p.locator('.dx-card').waitFor({ state: 'detached' });
@@ -161,7 +163,6 @@ describe('what a clicker does in the OS view', () => {
     await k.until(() => talk<boolean>('(t) => t.L.mic === "listening"'), 'hands-free goes on');
     assert.equal(k.st.transcribed, was, 'never the ordinary way');
     assert.ok(![...bodies, ...logs, await seen(), fs.readFileSync(path.join(k.home, 'state', 'state.json'), 'utf8')].some((t) => t.includes(SECRET)));
-    assert.equal(await p.evaluate(async () => (await (await import('/ui/voicekeep.js' as any)).keptTakes()).length), 0);
     await talk('(t) => t.setWay("press")');
   });
 

@@ -68,7 +68,7 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
   };
   const os = async (at = '/universe') => {
     const p = await k.page(at);
-    await p.waitForFunction(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded);
+    await until(() => p.evaluate(async () => !!(await import('/ui/universe/kriya/talknow.js' as any)).talkNow()?.feed.loaded), 'the OS view is there', 15_000);
     await p.evaluate(async () => (await import('/ui/universe/kriya/talknow.js' as any)).talkNow().setWay('press'));
     return p;
   };
@@ -91,7 +91,7 @@ export async function voiceKriya({ replyWindow = 60, prepare }: { replyWindow?: 
     texts: (p?: Page) => said.filter((s) => !p || s.by === p).map((s) => s.text),
     busy: (p: Page, on: boolean) => p.evaluate((o) => (window as any).__es.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'master', status: { status: o ? 'working' : 'idle' } }) })), on),
     focus: (p: Page, on: boolean) => p.evaluate((f) => (((window as any).__focus = f), dispatchEvent(new Event(f ? 'focus' : 'blur'))), on),
-    idle: (p: Page) => p.waitForFunction(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'),
+    idle: (p: Page) => until(() => p.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'idle'), 'not recording, not sending'),
     /** Said to Kriya's window with the round button: press, talk, press. */
     async talk(p: Page, words: string) {
       st.words = words;
