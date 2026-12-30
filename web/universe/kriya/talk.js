@@ -1,14 +1,17 @@
 // Talking and typing to Kriya in the OS view: the microphone (web/companion/listening.js), the three ways to talk, the keys,
 // the clicker, reading a reply aloud, and the requests to the server (server/universe.ts). One of these per page, whatever
 // is drawn: the window on a computer, the conversation and the round button on a phone (window.js).
-import { clickerFromHost, initClicker, onClickerPins } from '/ui/clicker.js';
+import { bridgeTv, clickerFromHost, initClicker, onClickerPins } from '/ui/clicker.js';
+import { createMusicVolume } from '/ui/clickervolume.js';
 import { earView, meaning } from '/ui/companion/companionlib.js';
 import { UNCLEAR, wireListening } from '/ui/companion/listening.js';
 import { readCueSettings } from '/ui/cue.js';
 import { onDeskAction } from '/ui/desk.js';
+import { dictateAction, dictationHas, initDictate, isDictatePhrase, openDictation, stopDictating, watchLive } from '/ui/dictate.js';
 import { onScreen } from '/ui/onscreen.js';
 import { activeReport } from '/ui/panelactive.js';
 import { denyBody } from '/ui/pendingapprovals.js';
+import { saveTv, tvParam, tvSaved } from '/ui/tvchoice.js';
 import { cued, nothingStarts, turnStarted, wireTurnCues } from '/ui/turncues.js';
 import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api, ORIGIN } from '/ui/app/api.js';
@@ -209,16 +212,27 @@ function createTalk(desk) {
     paint();
   }
   const listenDone = () => ((next = null), (L.asks = ''));
-  /** The clicker's double press: the answer to what waits for one, else it talks. */
+  /**
+   * The clicker's double press: the answer to what waits for one, or something about the page or the app that is on the
+   * screen, as in Classic; else it talks. With both, a clear decision is the answer and all else is about the page.
+   */
   function answer() {
     const waits = feed.pending();
-    if (L.take || voice.state !== 'idle' || S?.ask || !waits.length) return toggle();
+    const at = onDesk();
+    const item = at && !waits.some((a) => a.itemId === at) ? feed.canvas.items.find((i) => i.id === at) : null;
+    if (L.take || voice.state !== 'idle' || S?.ask || (!waits.length && !item)) return toggle();
     const ids = new Set(waits.map((a) => a.id));
-    listenFor('Say “approve”, or “request changes” and what to change', async (said) => {
+    const how = 'Say “approve”, or “request changes” and what to change';
+    const about = item && `About “${gist(item.title)}”`;
+    listenFor(!waits.length ? about : item ? `${about}, or “approve”` : how, async (said) => {
       const only = (a) => ids.has(a.id);
       const r = await approvalFromChat(said, { only });
       if (r) return ''; // it has said so itself (tell)
-      return feed.pending().some(only) ? 'Nothing was decided. Say “approve”, or “request changes” and what to change.' : 'That was decided already.';
+      if (item) {
+        await cued(desk.api(`/api/canvas/${encodeURIComponent(item.id)}/send`, { method: 'POST', body: { text: said, voice: true } }), true);
+        return `Sent about ${item.title}.`;
+      }
+      return feed.pending().some(only) ? `Nothing was decided. ${how}.` : 'That was decided already.';
     });
   }
   /** A question of an app is answered in the window, where its words are: never by the clicker, and no other one meanwhile. */
@@ -230,6 +244,7 @@ function createTalk(desk) {
     heard = true;
     if (take && wasSaid.has(take)) return spoken(said, take);
     if (ways.shut() && !L.muted) return ''; // muted: it was said before that
+    if (isDictatePhrase(said)) return listenDone(), note(''), void openDictation(), '';
     const to = next && began() >= next.at - 300 && (L.way !== 'hands' || began() - next.at < NEXT_MS) ? next : null;
     if (to || (next && performance.now() - next.at > NEXT_MS)) listenDone();
     const m = meaning(said, { ask: S?.ask, askAt, began: began(), phase: S?.phase });
@@ -346,6 +361,7 @@ function createTalk(desk) {
   // ---- the two actions every button, key and clicker does
   let wake = false;
   function down() {
+    if (dictationHas()) return;
     if (L.muted) return (wake = true), mute(false);
     wake = false;
     if (L.way === 'hands') return mute(true);
@@ -358,6 +374,7 @@ function createTalk(desk) {
   }
   /** For what has no "let go": the clicker, and the shortcut that works everywhere. */
   function toggle() {
+    if (dictationHas()) return;
     if (L.muted || L.way === 'hands') return mute(!L.muted);
     if (L.take) end();
     else begin();
@@ -444,7 +461,7 @@ function createTalk(desk) {
     if (!combo) (combo = true), down();
   }
   addEventListener('keydown', (e) => {
-    if (e.isTrusted === false) return;
+    if (e.isTrusted === false || dictationHas()) return; // secure dictation has the keys (web/dictate.js)
     if (e.key === 'Tab' || e.key.startsWith('Arrow')) walks = true;
     if (K(e)) {
       e.preventDefault();
@@ -481,7 +498,8 @@ function createTalk(desk) {
   // the listener above: a menu that is open has it first.
   initClicker({
     tab: ORIGIN, talkToAssistant: toggle, talkToItem: answer, toast: note, step: (by) => act({ do: 'next', by }), paneFullscreen: () => !!L.full && !isBusy(S, L, master()) && !isSpeaking(), cancel: () => cancel() || void stop(),
-    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: pressed(clickerApprove), changes: pressed(clickerChanges), playUpdates: updates.toggle, dictating: () => false,
+    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), approve: pressed(clickerApprove), changes: pressed(clickerChanges), playUpdates: updates.toggle, dictate: () => void openDictation(), dictating: dictationHas, dictateAction,
+    volume: createMusicVolume({ items: () => feed.canvas.items, focus: () => desk.canvasItem?.() ?? feed.canvas.focus, api }),
     keeps: (e) => (e.key === 'Enter' ? !!e.target.closest?.('.k-ask') : e.key === 'Escape' && (voice.state === 'rec' || menuOpen())),
   });
 
@@ -538,6 +556,18 @@ function createTalk(desk) {
     lent = null;
     appHasMic();
   }
+  // Secure dictation (web/dictate.js): it records and sends by itself, to its own address. Nobody listens or speaks here
+  // meanwhile, so what is said for it is no sentence for Kriya, and nothing of it is shown or kept.
+  const secret = { name: 'Secure dictation', stop: (why) => stopDictating({ close: why === 'hidden' || why === 'locked' }) };
+  initDictate({ focusedItem: () => feed.canvas.items.find((i) => i.id === desk.canvasItem?.()), toast: note, onlyLive: true, lend: () => lend(secret), giveBack: () => giveBack(secret) });
+  heardOf.push(desk.on('touched', watchLive), desk.on('apps', watchLive), desk.on('front', watchLive), feed.on((what) => what === 'all' && watchLive()));
+
+  // A TV: its computer's clicker helper gives the presses (web/clicker.js), as with Classic's TV layout. One stored choice.
+  const tv = () => tvParam() ?? tvSaved();
+  const setTv = (on) => (saveTv(on), bridgeTv(tv()), paint());
+  bridgeTv(tv());
+  hear(window, ['storage'], (e) => e.key === 'upa.tv' && (bridgeTv(tv()), paint()));
+
   shell?.onEvent((m) => {
     if (m.type === 'talk') m.hidden ? talkOutside() : toggle();
     if (m.type === 'hold') {
@@ -578,6 +608,7 @@ function createTalk(desk) {
   })();
 
   const me = {
+    tv, setTv,
     sendNow: () => ways.finish(),
     L, feed, updates, lend, giveBack, micTaken, say, borrow, stop, decide, approve, ask, down, up, toggle, cancel, finish, recording, mute, recalibrate, setWay, key, note, paint,
     get S() {

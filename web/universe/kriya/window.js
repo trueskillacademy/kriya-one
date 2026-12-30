@@ -47,7 +47,7 @@ const bars = () => h('span', { class: 'k-lv' }, h('i'), h('i'), h('i'), h('i'));
 const mark = () => h('img', { class: 'k-mark', src: document.querySelector('link[rel="icon"]')?.href ?? '/favicon.ico', alt: '', draggable: 'false' });
 function style() {
   if (document.getElementById('kriya-css')) return;
-  document.head.append(h('link', { rel: 'stylesheet', href: '/ui/voicefailed.css' }), h('link', { id: 'kriya-css', rel: 'stylesheet', href: '/ui/universe/kriya/kriya.css' }));
+  document.head.append(...['voicefailed', 'dictate', 'clicker'].map((f) => h('link', { rel: 'stylesheet', href: `/ui/${f}.css` })), h('link', { id: 'kriya-css', rel: 'stylesheet', href: '/ui/universe/kriya/kriya.css' }));
   // In this order, as on Classic's page.
   void borrowStyles('/ui/style.css', ['.lp-menu', '.vo-menu', '.vo-opt', '.model-menu', '.attachments', '.compose-note', 'dialog.settings', '.set-head', '.set-body']).then(() => borrowStyles('/ui/onechrome.css', ['.one-menu', '.one-engine-full']));
 }

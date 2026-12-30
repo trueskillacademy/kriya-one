@@ -116,7 +116,7 @@ export function createTools(desk, talk) {
     const auto = sw('data-updates-auto', 'Auto-play spoken updates', 'As they arrive, in focus or not, while Kriya is open', () => up.setAuto(!up.choices().auto));
     const mute = h('button', { type: 'button', role: 'switch', 'data-mute': '', onclick: (e) => trusted(e) && talk.mute(!L.muted) }, h('span', {}, h('b', {}, 'Microphone off'), h('small', {}, 'I cannot hear you until you turn it on')), h('i', { class: 'k-sw', 'aria-hidden': 'true' }));
     folds = [beepsPart(), formatPart()];
-    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, focusAloud, auto, mute, h('hr'), folds.map((f) => f.el),
+    pop = h('div', { class: 'kw-pop', role: 'dialog', 'aria-label': 'Voice settings' }, h('h2', {}, 'How you talk to Kriya'), ways, h('p', { class: 'k-say', role: 'status' }), h('hr'), aloud, focusAloud, auto, mute, sw('data-tv', 'TV mode', 'This screen is a TV: the clicker plugged into its computer works here. Classic shows its TV layout', () => talk.setTv(!talk.tv())), h('hr'), folds.map((f) => f.el),
       h('button', { type: 'button', 'data-voice-only': '', onclick: () => (shut(false), talk.voiceOnly.set(true)) }, h('span', {}, h('b', {}, 'Voice-only mode'), h('small', {}, 'One big button over the whole screen'))),
       failedCount() ? h('button', { type: 'button', onclick: () => (shut(), openFailedRecordings()) }, `Recordings not sent (${failedCount()})`) : null,
       h('button', { type: 'button', class: 'k-more', onclick: () => (shut(), desk.openApp('settings', { tab: 'voice' })) }, 'More voice settings'));
@@ -183,6 +183,7 @@ export function createTools(desk, talk) {
     focusAloud.setAttribute('aria-checked', String(up.aloud));
     focusAloud.querySelector('small').textContent = L.aloud ? 'A chime, then each update, then they clear on every device' : '“Read replies aloud” is off, so nothing is read';
     pop.querySelector('[data-updates-auto]').setAttribute('aria-checked', String(up.auto));
+    pop.querySelector('[data-tv]').setAttribute('aria-checked', String(talk.tv()));
     folds.forEach((f) => f.draw());
     pop.querySelector('[data-mute]').setAttribute('aria-checked', String(L.muted));
   }

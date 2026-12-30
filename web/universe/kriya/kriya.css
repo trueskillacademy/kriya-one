@@ -192,6 +192,9 @@
 .kw .k-engine { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 9px 0 7px; border-radius: 9px; background: var(--k-well); font-size: 12.5px; } .kw .k-engine:hover { background: var(--k-well2); }
 .k-engine b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .kw .k-engine svg { width: 16px; height: 16px; stroke: none; } .kw .k-engine svg g[stroke] { stroke: currentColor; } .one-engine-full { display: none !important; }
 
+/* Secure dictation (web/dictate.css) lies over everything here, voice-only mode too. */
+body > .dx-back { z-index: 1060; }
+
 /* ---- behind the gear ---- */
 .kw-pop { position: fixed; z-index: 1001; width: min(300px, calc(100vw - 16px)); overflow-y: auto; padding: 6px; border-radius: 14px; background: var(--ts-surface-raised, var(--ts-surface)); border: 1px solid var(--ts-border-strong); box-shadow: var(--k-drop); }
 .kw-pop h2 { margin: 6px 9px 4px; font: 600 13px/1.4 var(--ts-font-sans); color: var(--ts-text-muted); } .kw-pop hr { border: 0; border-top: 1px solid var(--k-hair); margin: 5px 4px; }
