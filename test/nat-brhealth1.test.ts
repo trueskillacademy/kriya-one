@@ -130,3 +130,23 @@ test('NAT-BRHEALTH1: a reason written by 0.5.8 loses its command that does not w
   assert.doesNotMatch(v.why || '', /npx/);
   assert.equal(v.fixCmd, null);
 });
+
+test('LOWMEM1: /healthz keeps a browser that started for half an hour, one that failed only for a minute', async () => {
+  const { probeBrowser, PROBE_TTL_MS, PROBE_OK_TTL_MS } = await import('../server/browserinstall.ts');
+  const soon = () => new Promise((r) => setTimeout(r, 5)); // the check starts beside the view
+  const m = makeDeps();
+  const t0 = 1_000_000;
+  await probeBrowser(m.deps, t0);
+  browserView(m.deps, t0 + PROBE_OK_TTL_MS - 1, PROBE_OK_TTL_MS);
+  await soon();
+  assert.equal(m.verifyCalls, 1, 'not started again');
+  browserView(m.deps, t0 + PROBE_OK_TTL_MS + 1, PROBE_OK_TTL_MS);
+  await soon();
+  assert.equal(m.verifyCalls, 2);
+  const bad = makeDeps();
+  bad.setVerify({ ok: false, why: 'spawn EACCES' });
+  await probeBrowser(bad.deps, t0);
+  browserView(bad.deps, t0 + PROBE_TTL_MS + 1, PROBE_OK_TTL_MS);
+  await soon();
+  assert.equal(bad.verifyCalls, 2);
+});
