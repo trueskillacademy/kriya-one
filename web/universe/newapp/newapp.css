@@ -87,6 +87,17 @@
 .na-err:empty { display: none; }
 .na-form .na-row { justify-content: space-between; }
 
+/* how a native app is made (lang.js) */
+.na-lang { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
+.na-lang legend { padding: 0; }
+.na-form .na-how { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--ts-border-strong); color: var(--ts-text); cursor: pointer; }
+.na-form .na-how:first-of-type { border-radius: 10px 10px 0 0; }
+.na-form .na-how:last-of-type { border-top: 0; border-radius: 0 0 10px 10px; }
+.na-how:has(:checked) { background: var(--ts-surface-sunken); }
+.na-form .na-how[data-off] { font-weight: 500; cursor: default; }
+.na .na-form .na-how input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--ts-primary); }
+.na-how small { display: block; font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+
 /* on the person's own desktop (desktop.js) */
 .na-form .na-tick { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0 0; cursor: pointer; }
 .na .na-form .na-tick input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ts-primary); }

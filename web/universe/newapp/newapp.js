@@ -11,6 +11,7 @@ import { aiLine } from './ai.js';
 import { appIconPng, PICTURES } from './glyphs.js';
 import * as put from './desktop.js';
 import { iconOf, iconPicker, srcOf, wireIcon } from './icon.js';
+import { langHtml, wireLang } from './lang.js';
 
 const KINDS = {
   desk: { name: 'Kriya desktop app', line: 'Lives here on your desktop. Only you use it.', ex: 'A packing list that checks itself', ask: 'A list for each order: what goes in the box, and a tick when it is packed.', pick: ['check', 'leaf'] },
@@ -160,9 +161,10 @@ export async function openNewApp(desk) {
   }
   const p = base(s);
   // The third kind is offered once its parts are published for this system (server/osshellparts.ts), without a change here.
-  const note = p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
-  const el = show(desk, 'What kind of app?', `<p class="na-sub">Pick one. Kriya builds it, you say what it should do.</p><div class="na-kinds">${Object.entries(KINDS).filter(([k]) => k !== 'native' || p.state !== 'unavailable').map(([k, d]) => `<button type="button" data-kind="${k}"><div class="pic">${PICTURES[k]}</div><div class="tx"><h3>${d.name}</h3><p>${desk.phone && k === 'native' ? `Made for ${HOST}, not for this phone.` : d.line}</p><p class="ex"><b>For example:</b> ${d.ex}</p>${k === 'native' && note ? `<p class="dn">${note}</p>` : ''}</div></button>`).join('')}</div>`);
-  el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => (b.dataset.kind === 'native' && !['have', 'loading'].includes(base(s).state) ? ready(desk) : form(desk, b.dataset.kind))));
+  const swift = !!s.data.swift?.ready; // needs no download
+  const note = swift ? '' : p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
+  const el = show(desk, 'What kind of app?', `<p class="na-sub">Pick one. Kriya builds it, you say what it should do.</p><div class="na-kinds">${Object.entries(KINDS).filter(([k]) => k !== 'native' || swift || p.state !== 'unavailable').map(([k, d]) => `<button type="button" data-kind="${k}"><div class="pic">${PICTURES[k]}</div><div class="tx"><h3>${d.name}</h3><p>${desk.phone && k === 'native' ? `Made for ${HOST}, not for this phone.` : d.line}</p><p class="ex"><b>For example:</b> ${d.ex}</p>${k === 'native' && note ? `<p class="dn">${note}</p>` : ''}</div></button>`).join('')}</div>`);
+  el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => (b.dataset.kind === 'native' && !swift && !['have', 'loading'].includes(base(s).state) ? ready(desk) : form(desk, b.dataset.kind))));
 }
 
 /** The first native app only: how large, and may Kriya. */
@@ -174,7 +176,7 @@ function ready(desk) {
   const el = show(desk, cannot ? `${sys} apps` : `Get ready to make ${sys} apps`, `${cannot ? '' : `<p class="na-sub">${desk.phone ? `The app is made for ${HOST}, and the download goes there. Not onto this phone.` : 'You do this once. After that, you start right away.'}</p>`}<div class="na-ready"><div class="pic">${PICTURES.native}</div><div>${
     cannot
       ? `<p>Making ${sys} apps is not available yet. It comes with a later version of Kriya.</p><p>A Kriya desktop app or a web app can be made today.</p><div class="na-row"><button type="button" class="na-btn go" data-later>Pick another kind</button></div>`
-      : `<p>Kriya needs a few more parts for this. They did not come with Kriya, so people who never make such an app never have to download them.</p><p class="size">${size(p.size)}</p><p>You can describe your app while they arrive.</p>${p.note ? `<p class="na-note">${esc(p.note)}</p>` : ''}<div class="na-row"><button type="button" class="na-btn go" data-get>Download</button><button type="button" class="na-btn" data-later>Not now</button><p class="na-err" role="alert"></p></div>`
+      : `<p>Kriya needs a few more parts for this. They did not come with Kriya, so people who never make such an app never have to download them.</p><p class="size">${size(p.size)}</p><p>You can describe your app while they arrive.</p>${s.data.swift && !s.data.swift.ready ? `<p>To make it in Swift instead: ${esc(s.data.swift.note)}</p>` : ''}${p.note ? `<p class="na-note">${esc(p.note)}</p>` : ''}<div class="na-row"><button type="button" class="na-btn go" data-get>Download</button><button type="button" class="na-btn" data-later>Not now</button><p class="na-err" role="alert"></p></div>`
   }</div></div>`);
   el.querySelector('[data-later]').onclick = () => openNewApp(desk);
   const g = el.querySelector('[data-get]');
@@ -193,9 +195,9 @@ function form(desk, kind) {
   const s = stateOf(desk);
   const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
   const K = KINDS[kind];
-  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false };
+  const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false, lang: had.lang, own: had.own };
   const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${kind === 'native' ? langHtml(s.data, pick) : ''}${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
   want.value = had.want ?? '';
   want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
@@ -233,13 +235,17 @@ function form(desk, kind) {
   };
   // Esc while it listens stops that, and does not close the form.
   el.addEventListener('keydown', (e) => e.key === 'Escape' && !e.defaultPrevented && mic?.on && (e.preventDefault(), e.stopPropagation(), void mic.stop()));
-  el.addEventListener('spoken', () => (count(), want.removeAttribute('aria-invalid'), (el.querySelector('.na-err').textContent = '')));
+  el.addEventListener('spoken', () => (count(), chosen(), want.removeAttribute('aria-invalid'), (el.querySelector('.na-err').textContent = '')));
   const look = () => void (el.querySelector('.na-look span').textContent = name.value.trim() || 'New app');
   wireIcon(el, pick, look);
   const ai = aiLine(desk, el.querySelector('[data-ai]'));
   put.wireTick(el, pick);
+  const lang = wireLang(el, s.data, pick);
+  const chosen = () => lang.words(`${name.value} ${want.value}`);
+  chosen();
   el.oninput = (e) => {
     look();
+    chosen();
     count();
     e.target.removeAttribute('aria-invalid');
     el.querySelector('.na-err').textContent = '';
@@ -267,7 +273,7 @@ function form(desk, kind) {
     if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      const { app } = await post(desk, 'create', { kind, want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice() });
+      const { app } = await post(desk, 'create', { kind, ...(kind === 'native' ? { lang: pick.lang } : {}), want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice() });
       if (pick.put) put.wish(app.id);
       sent = true;
       delete s.drafts[kind];
@@ -324,6 +330,8 @@ function failed(desk, a) {
 function question(desk, a) {
   const s = stateOf(desk);
   const t = s.data.parts.find((p) => p.id === 'tools');
+  if (a.lang === 'swift')
+    return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. An app made on this Mac can’t do that: Apple allows it only to registered developers, or a Mac has no such part.</p><p>Kriya can make the app without it.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
   const can = t.state !== 'unavailable';
   one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. For that Kriya needs the ${esc(t.name.replace(/^E/, 'e'))}${can && t.size ? `, ${size(t.size)}` : ''}.</p><p>${can ? 'May Kriya download them?' : 'Kriya can’t get them yet. It can make the app without that part today.'}</p><div></div>`,
     `<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p>${can ? '<button type="button" class="na-btn" data-do="answer" data-how="without">Without that part</button><button type="button" class="na-btn go" data-do="answer" data-how="tools">Download</button>' : '<button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>'}`);
