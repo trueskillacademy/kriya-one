@@ -111,15 +111,45 @@ export function mustStartEager(slug: string, env: Record<string, string> = {}): 
   return false;
 }
 
+const FP_SKIP_DIRS = new Set(['node_modules', 'state', 'test', 'tests', '.git']);
+const FP_MAX_FILES = 200;
+const FP_MAX_DEPTH = 4;
+
 function toolFingerprint(r: { command: string; args: string[]; cwd: string }): string {
   const parts = [config.build || config.version || '', r.command, r.cwd, ...r.args];
+  const seen = new Set<string>();
+  let count = 0;
   const statFile = (p: string) => {
+    const abs = path.resolve(p);
+    if (seen.has(abs) || count >= FP_MAX_FILES) return;
+    seen.add(abs);
     try {
-      const s = fs.statSync(p);
-      if (s.isFile()) parts.push(`${p}:${s.size}:${Math.trunc(s.mtimeMs)}`);
+      const s = fs.statSync(abs);
+      if (s.isFile()) {
+        count++;
+        parts.push(`${abs}:${s.size}:${Math.trunc(s.mtimeMs)}`);
+      }
     } catch {}
   };
-  statFile(path.join(r.cwd, 'manifest.json'));
+  const walk = (dir: string, depth: number) => {
+    if (depth > FP_MAX_DEPTH || count >= FP_MAX_FILES) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (count >= FP_MAX_FILES) return;
+      if (e.isDirectory()) {
+        if (FP_SKIP_DIRS.has(e.name) || e.name.startsWith('.')) continue;
+        walk(path.join(dir, e.name), depth + 1);
+      } else if (e.isFile() && /\.(?:mjs|js|json)$/i.test(e.name)) {
+        statFile(path.join(dir, e.name));
+      }
+    }
+  };
+  walk(r.cwd, 0);
   for (const a of r.args) {
     if (!a || a.startsWith('-')) continue;
     statFile(path.isAbsolute(a) ? a : path.join(r.cwd, a));

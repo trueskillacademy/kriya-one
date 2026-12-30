@@ -105,6 +105,8 @@ const pidAlive = (pid: number) => {
 
 describe('LOWMEM1 · lazy tool MCP servers in toolbroker.ts', () => {
   const toolDir = path.join(ROOT, 'fake-tool');
+  const libToolDir = path.join(ROOT, 'fake-lib-tool');
+  const libSpawnLog = path.join(ROOT, 'lib-tool-spawns.log');
   const spawnLog = path.join(ROOT, 'tool-spawns.log');
   const livePidFile = path.join(ROOT, 'tool-live.pid');
   fs.mkdirSync(toolDir, { recursive: true });
@@ -194,8 +196,9 @@ process.stdin.on('end', () => process.exit(0));
     port = await freePort(1);
     const resolve: typeof tb.upgrade extends (a: any, b: any, c: any, r: infer R) => any ? R : never = (token, slug) => {
       if (token !== TOKEN) return { status: 401, error: 'bad token' };
-      if (slug !== 'fake-lazy') return { status: 404, error: 'no such tool' };
-      return { command: process.execPath, args: [mcpScript], env: { UPA_HOME: HOME, UPA_TOOL_DIR: toolDir }, cwd: toolDir };
+      if (slug === 'fake-lazy') return { command: process.execPath, args: [mcpScript], env: { UPA_HOME: HOME, UPA_TOOL_DIR: toolDir }, cwd: toolDir };
+      if (slug === 'fake-lib') return { command: process.execPath, args: ['mcp.mjs'], env: { UPA_HOME: HOME, UPA_TOOL_DIR: libToolDir }, cwd: libToolDir };
+      return { status: 404, error: 'no such tool' };
     };
     srv = http.createServer((_q, r) => r.writeHead(404).end());
     srv.on('upgrade', (req, sock, head) => tb.upgrade(req, sock, head, resolve) || refuseUpgrade(sock, 404, 'no'));
@@ -492,6 +495,78 @@ process.stdin.on('end', () => process.exit(0));
     } finally {
       await c.close();
     }
+  });
+
+  test('toolFingerprint tracks tool lib/ source files and ignores node_modules, state, and test', async () => {
+    fs.mkdirSync(path.join(libToolDir, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(libToolDir, 'node_modules'), { recursive: true });
+    fs.mkdirSync(path.join(libToolDir, 'state'), { recursive: true });
+    fs.mkdirSync(path.join(libToolDir, 'test'), { recursive: true });
+    fs.writeFileSync(path.join(libToolDir, 'manifest.json'), JSON.stringify({ slug: 'fake-lib', name: 'Fake Lib', description: 'test' }));
+    fs.writeFileSync(path.join(libToolDir, 'node_modules', 'dep.js'), 'export const dep = 1;\n');
+    fs.writeFileSync(path.join(libToolDir, 'state', 'cache.json'), '{"v":1}\n');
+    fs.writeFileSync(path.join(libToolDir, 'test', 'unit.mjs'), 'export const t = 1;\n');
+    const defsFile = path.join(libToolDir, 'lib', 'defs.mjs');
+    fs.writeFileSync(defsFile, `export const tools = [{ name: 'v1_tool', description: 'v1', inputSchema: { type: 'object', properties: {} } }];\n`);
+    fs.writeFileSync(
+      path.join(libToolDir, 'mcp.mjs'),
+      `import fs from 'node:fs';
+import { tools } from './lib/defs.mjs';
+fs.appendFileSync(${JSON.stringify(libSpawnLog)}, process.pid + '\\n');
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    const m = JSON.parse(line);
+    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
+    if (m.method === 'initialize') reply({ protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake-lib', version: '1.0.0' } });
+    else if (m.method === 'tools/list') reply({ tools });
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`,
+    );
+    const libSpawns = () => (fs.existsSync(libSpawnLog) ? fs.readFileSync(libSpawnLog, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+    const url = `http://127.0.0.1:${port}/api/tool-mcp/fake-lib`;
+    const listTools = async () => {
+      const c = spawnRpc(process.execPath, [RELAY, url], { UPA_TOKEN: TOKEN });
+      try {
+        c.send({ id: 1, ...INIT });
+        await c.next(1);
+        c.send({ method: 'notifications/initialized' });
+        c.send({ id: 2, method: 'tools/list', params: {} });
+        const r = await c.next(2);
+        return (r.result?.tools ?? []).map((t: any) => t.name);
+      } finally {
+        await c.close();
+      }
+    };
+
+    // 1) Initial discovery caches v1_tool.
+    assert.deepEqual(await listTools(), ['v1_tool']);
+    assert.equal(libSpawns(), 1);
+
+    // 2) Changes in node_modules/, state/, and test/ do NOT invalidate the cache.
+    fs.writeFileSync(path.join(libToolDir, 'node_modules', 'dep.js'), 'export const dep = 22222;\n');
+    fs.writeFileSync(path.join(libToolDir, 'state', 'cache.json'), '{"v":22222}\n');
+    fs.writeFileSync(path.join(libToolDir, 'test', 'unit.mjs'), 'export const t = 22222;\n');
+    assert.deepEqual(await listTools(), ['v1_tool']);
+    assert.equal(libSpawns(), 1, 'node_modules/state/test edits must not bust tool cache');
+
+    // 3) Editing a file under lib/ invalidates the cache and discovers the new tool list.
+    fs.writeFileSync(
+      defsFile,
+      `export const tools = [\n  { name: 'v1_tool', description: 'v1', inputSchema: { type: 'object', properties: {} } },\n  { name: 'v2_tool', description: 'v2', inputSchema: { type: 'object', properties: {} } },\n];\n`,
+    );
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(defsFile, future, future);
+    assert.deepEqual(await listTools(), ['v1_tool', 'v2_tool'], 'editing lib/defs.mjs must invalidate cached tool list');
+    assert.equal(libSpawns(), 2);
   });
 });
 
