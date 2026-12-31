@@ -2,14 +2,20 @@
 
 ## Unreleased
 
-## 0.5.13 (2026-12-30)
+## 0.5.14 (2026-12-31)
 
-Kriya's built-in tools connect again in new Claude Code conversations.
+Two fixes: Kriya's built-in tools connect again in new Claude Code conversations, and keep working after an update. There was no
+public 0.5.13. If you come from 0.5.11, you also get everything listed under 0.5.12.
 
 - **Built-in tools connect again**: with a current Claude Code, tools such as the web browser, file search, file downloader and music
   player could fail to connect in a new conversation, above all after an update or a new install. Claude Code now first asks a tool
   which protocol it speaks. Kriya answers that question correctly and then connects as before. Tools still start only when they are
   first used.
+- **New conversations use the updated Kriya (Linux and Mac)**: the terminal program (tmux) that keeps your conversations open also runs
+  on during an update, and it still named the program folder of the older version. New conversations then loaded parts of Kriya from
+  that folder, and tools broke once it was removed. Kriya now corrects this before each new conversation. Open conversations are not
+  ended, and your own settings there stay as they are. After **Update now** or **Roll back**, the `kriya` commands are also those of
+  the version that runs, not of the one before.
 
 ## 0.5.12 (2026-12-30)
 

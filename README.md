@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.13](https://img.shields.io/badge/version-0.5.13-informational)](CHANGELOG.md)
+[![Version 0.5.14](https://img.shields.io/badge/version-0.5.14-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,13 +28,14 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.13
+## What's new in 0.5.14
 
 - **Built-in tools connect again**: with a current Claude Code, the web browser, file search, file downloader and music player could fail to connect in a new conversation, above all after an update or a new install.
+- **New conversations use the updated Kriya (Linux and Mac)**: after an update they could still load parts from the older version's folder, and tools broke once that folder was removed. Open conversations are not ended.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.13 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.13) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.14 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.14) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

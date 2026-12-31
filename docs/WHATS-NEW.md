@@ -11,13 +11,14 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
-## 0.5.13 (2026-12-30)
+## 0.5.14 (2026-12-31)
 
-> A fix: Kriya's built-in tools, such as the web browser and file search, connect again in new Claude Code conversations.
+> Two fixes: Kriya's built-in tools, such as the web browser and file search, connect again in new Claude Code conversations, and they keep working after an update. If you come from 0.5.11, you also get everything new in 0.5.12.
 
 ### Workers & engines
 
 - **Built-in tools connect again**: with a current Claude Code, the web browser, file search, file downloader and music player could fail to connect in a new conversation, above all after an update or a new install.
+- **New conversations use the updated Kriya (Linux and Mac)**: after an update they could still load parts from the older version's folder, and tools broke once that folder was removed. Open conversations are not ended.
 
 ## 0.5.12 (2026-12-30)
 
