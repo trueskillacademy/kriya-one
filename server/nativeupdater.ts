@@ -725,6 +725,8 @@ export function launchRollback(c: { cmd: string; args: string[] }, instDir: stri
   const bus: Record<string, string> = process.platform === 'linux' ? linuxUpdate.busEnv(env) : {};
   const childEnv: NodeJS.ProcessEnv = { ...env, ...bus, KRIYA_NODE_BIN: env.KRIYA_NODE_BIN || process.execPath };
   delete childEnv.INVOCATION_ID;
+  // The older version starts with this PATH and puts its own commands last: this version's would come before them.
+  if (process.platform !== 'win32' && env.PATH) childEnv.PATH = env.PATH.split(':').filter((d) => d !== path.join(paths.appRoot, 'bin', 'kriya-cli')).join(':');
   if (process.platform === 'linux' && env.INVOCATION_ID) {
     const unit = `kriya-rollback-${path.basename(instDir).replace(/[^A-Za-z0-9_-]/g, '_')}-${Date.now()}`;
     const keep = ['PATH', 'HOME', 'KRIYA_NODE_BIN', 'KRIYA_DIR', 'XDG_RUNTIME_DIR', 'LANG'].filter((k) => childEnv[k]).map((k) => `--setenv=${k}=${childEnv[k]}`);

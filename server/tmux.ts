@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { config, paths } from './config.ts';
 import { cliPathShellSnippet } from './kriyatool.ts';
 import { progToolsPathShellSnippet } from './progtools.ts';
-import { insideAppDirs, isNative, stableCwd } from './runtime.ts';
+import { FOLDER_LISTS, insideAppDirs, isNative, otherVersion, stableCwd, versionFolder } from './runtime.ts';
 import { inheritable, scrubbedEnv } from './safeenv.ts';
 import { getSessionHost, registerTmuxHostFactory, resolveTmux, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
 import { endForeignServer, FOREIGN_SERVER_RE } from './tmuxforeign.ts';
@@ -214,16 +214,44 @@ async function ensureServer() {
   }
 }
 
+/** Inheritable names whose value belongs to the running Kriya version: a session gets this server's, or none. */
+const VERSION_BOUND = ['KRIYA_APP_ROOT', 'UPA_NODE_MODULES', 'UPA_VERSION'];
+
+/** `list` with each folder of another version exchanged, in its place, for this server's same one, or left out if it has none. */
+function currentFolders(list: string, own: string): string {
+  const ours = own.split(':');
+  const out: string[] = [];
+  for (const d of list.split(':')) {
+    if (!otherVersion(d, config.appRoot)) out.push(d);
+    else {
+      const rel = versionFolder(d)!.rel;
+      const now = ours.find((o) => o === path.join(config.appRoot, rel) || versionFolder(o)?.rel === rel);
+      if (now && !out.includes(now)) out.push(now);
+    }
+  }
+  return out.some(Boolean) ? out.join(':') : '';
+}
+
 /**
  * A tmux server started before (by an older server, or by hand from a full shell) may still carry other variables in
- * its global environment, which every new session would inherit: drop everything that isn't on the allow-list.
+ * its global environment, which every new session would inherit: drop everything that isn't on the allow-list. It also
+ * outlives an update, so what names the version that started it is set to this server's; the user's own values stay.
  */
 export async function scrubServerEnv() {
   const r = await tmux(['show-environment', '-g']);
   if (r.code !== 0) return;
+  const has = new Map<string, string>();
   for (const line of r.stdout.split('\n')) {
     const name = line.startsWith('-') ? '' : line.split('=')[0];
     if (name && !inheritable(name)) await tmux(['set-environment', '-g', '-u', name]);
+    else if (name) has.set(name, line.slice(name.length + 1));
+  }
+  for (const name of [...VERSION_BOUND, ...FOLDER_LISTS]) {
+    const old = has.get(name);
+    const own = process.env[name];
+    const now = old !== undefined && FOLDER_LISTS.includes(name) ? currentFolders(old, own ?? '') : own;
+    if ((now || undefined) === old) continue;
+    await tmux(now ? ['set-environment', '-g', name, now] : ['set-environment', '-g', '-u', name]);
   }
 }
 

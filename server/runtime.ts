@@ -136,6 +136,41 @@ export function insideAppDirs(dir: string, appRoot: string): boolean {
   return appReplacedDirs(appRoot).some((r) => d === r || d.startsWith(r + path.sep));
 }
 
+const realDir = (p: string) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+/**
+ * The version's program folder that `dir` lies in, under Kriya's own app folder (~/Kriya/app/0.5.12, or an AppImage's
+ * copy, app/desktop-<id>), and where in the program it is; null for any other folder.
+ */
+export function versionFolder(dir: string, env: NodeJS.ProcessEnv = process.env): { version: string; rel: string } | null {
+  const apps = path.join(kriyaBaseDir(env), 'app');
+  for (const a of [apps, realDir(apps)]) {
+    const m = dir.startsWith(`${a}/`) && /^(\d+\.\d+\.\d+[^/]*|desktop-[0-9a-f]{16})\/(?:kriya\/)?(.+)$/.exec(dir.slice(a.length + 1));
+    if (m) return { version: m[1]!, rel: m[2]! };
+  }
+  return null;
+}
+
+/** `dir` belongs to another version of Kriya than the one at `appRoot`. */
+export function otherVersion(dir: string, appRoot: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = versionFolder(dir, env);
+  return !!v && v.version !== versionFolder(path.join(realDir(appRoot), 'server'), env)?.version;
+}
+
+/** Folder lists that hold some of Kriya's own folders among the user's. */
+export const FOLDER_LISTS = ['PATH', 'TERMINFO_DIRS'];
+
+/** At server start: "Update now" and Roll back start this version with the PATH of the one before; its folders leave the lists. */
+export function dropOtherVersions(appRoot: string, env: NodeJS.ProcessEnv = process.env): void {
+  for (const k of FOLDER_LISTS) if (env[k]) env[k] = env[k]!.split(':').filter((d) => !otherVersion(d, appRoot, env)).join(':');
+}
+
 /** Cross-OS PATH lookup supporting both POSIX and Windows (with injectable exists for tests). */
 export function findOnPath(
   name: string,

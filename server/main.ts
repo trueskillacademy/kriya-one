@@ -23,7 +23,7 @@ import { syncPlugin } from './skills.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { recordServerPid } from './nativepid.ts';
-import { isNative, stableCwd } from './runtime.ts';
+import { dropOtherVersions, isNative, stableCwd } from './runtime.ts';
 import { activateProgTools } from './progtools.ts';
 import { onPath } from './safeenv.ts';
 import { activateBundledTmux, getDirectSessionHost, resolveSessionHostKind, sessionHostLine } from './sessionhost.ts';
@@ -95,6 +95,7 @@ if (!local && !config.password) {
   console.error(`Refusing to listen on ${config.host} without UPA_PASSWORD.`);
   process.exit(1);
 }
+if (isNative() && process.platform !== 'win32') dropOtherVersions(config.appRoot);
 // NAT-NOTMUX1: the Mac and Linux apps bundle tmux (vendor/tmux): first on this process's PATH, so the sessions run on it
 // whether or not the computer has its own.
 const tmuxFound = activateBundledTmux();
