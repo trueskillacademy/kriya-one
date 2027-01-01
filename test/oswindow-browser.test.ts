@@ -245,4 +245,31 @@ describe('The size of an app’s window', { skip: needsChromium }, () => {
     await p.waitForFunction((s) => document.querySelector(s)!.getBoundingClientRect().width === 360, CALC);
     assert.deepEqual(k.errors, []);
   });
+
+  // The last one: where it leaves the window is kept.
+  test('the icon in the title bar: a mouse click opens the window’s menu, pulling it moves the window and opens nothing', async () => {
+    const p = await open();
+    await start(p, 'tool:calculator');
+    const icon = await box(p, `${CALC} .win-menu`);
+    const at = [icon.x + icon.width / 2, icon.y + icon.height / 2] as const;
+    const menus = () => p.locator('[role="menu"]:visible').count();
+    await p.mouse.move(...at);
+    await p.mouse.down();
+    await p.mouse.up();
+    await p.locator('[role="menu"]').waitFor();
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('[role="menu"]'));
+    const was = await box(p, CALC);
+    await p.mouse.move(...at);
+    await p.mouse.down();
+    await p.mouse.move(at[0] + 60, at[1] + 30, { steps: 4 });
+    await p.mouse.up();
+    await p.waitForTimeout(150);
+    const is = await box(p, CALC);
+    assert.ok(Math.abs(is.x - was.x - 60) < 3 && Math.abs(is.y - was.y - 30) < 3, JSON.stringify([was, is]));
+    assert.equal(await menus(), 0);
+    // And the next click counts again.
+    await p.mouse.click(at[0] + 60, at[1] + 30);
+    await p.locator('[role="menu"]').waitFor();
+  });
 });

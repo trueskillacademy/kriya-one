@@ -605,7 +605,16 @@ function handsOn(id, el) {
       e.preventDefault();
       if (!e.button && !el.contains(document.activeElement)) void focusApp(id);
     }
-    pull(e, bar, { cursor: 'grabbing', ...holdWin(id, 'move', e) });
+    // The icon is a button too. It keeps the pointer itself, or a mouse click on it would reach the title bar and open no menu.
+    const menu = e.target.closest('.win-menu');
+    const hold = holdWin(id, 'move', e);
+    pull(e, menu ?? bar, { cursor: 'grabbing', ...hold, end: (done) => {
+      hold.end(done);
+      if (!menu) return;
+      const no = (c) => c.stopImmediatePropagation(); // the window was moved by it: that is no click
+      menu.addEventListener('click', no, { capture: true, once: true });
+      setTimeout(() => menu.removeEventListener('click', no, true), 50);
+    } });
   });
 }
 function moveBy(id, d) {
