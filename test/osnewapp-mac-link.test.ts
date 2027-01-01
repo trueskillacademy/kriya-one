@@ -147,6 +147,20 @@ describe('REMOTENATIVE1: with a joined Mac', () => {
     assert.equal((await m.create({ want: 'Reads my barcode scanner' })).body.code, 'apple_tools');
   });
 
+  test('another owner’s Mac is refused, also with its own true key', async () => {
+    await m.again(() => m.ownerOf(m.mac.id, 'somebody-else'));
+    const other = await m.page();
+    const s = (await m.call('newapp/mac/secret', {}, { panel: other })).body.secret;
+    assert.equal(await m.here(s), 403);
+    assert.equal((await m.call('newapp/list', undefined, { panel: other })).body.mac.state, 'none');
+    assert.equal((await m.create({}, { panel: other })).body.code, 'no_mac');
+    // The same Mac, the owner's own again: what was refused was its owner, nothing else.
+    await m.again(() => m.ownerOf(m.mac.id, null));
+    const mine = await m.page();
+    assert.equal(await m.here((await m.call('newapp/mac/secret', {}, { panel: mine })).body.secret), 200);
+    await m.here((await m.call('newapp/mac/secret', {})).body.secret);
+  });
+
   test('a Mac that was removed is none', async () => {
     await m.remove(m.mac.id);
     assert.equal((await m.call('newapp/list')).body.mac.state, 'none');

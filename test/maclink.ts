@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { writePng } from '../server/osnewappicon.ts';
 import { freePort, killTracked, spawnTracked, tmpDir } from './harness.ts';
 import { until as wait } from './machinerig.ts';
+import { ownHome } from './ownhome.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 export const PNG = writePng({ size: 256, data: Buffer.alloc(256 * 256 * 4, 200) });
@@ -22,7 +23,7 @@ export async function machine() {
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
   fs.writeFileSync(path.join(home, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'maclink-master', configHash: null, turn: null } } }));
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(UPA_|LP_|HW_)/.test(k) && k !== 'KRIYA_DATA'));
-  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: home, UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(root, 'shared'), KRIYA_HOST_DIST: path.join(root, 'dist') });
+  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: home, ...ownHome(home), UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(root, 'shared'), KRIYA_HOST_DIST: path.join(root, 'dist') });
   let server: ChildProcess;
   let out = '';
   const start = async () => {
@@ -96,6 +97,7 @@ export async function machine() {
     await me.connect();
     return me;
   }
+  let owner: string | null = null;
   const mac = await join('studio', 'darwin');
   const linux = await join('rack', 'linux');
 
@@ -104,6 +106,15 @@ export async function machine() {
     call: (name: string, body?: unknown, o: { panel?: string; near?: boolean } = {}) => ask(`/api/os/${name}`, { ...o, body }),
     create: (b: object, o: { panel?: string; near?: boolean } = {}) => ask('/api/os/newapp/create', { ...o, body: { kind: 'native', where: 'mac', name: 'Tea Timer', want: 'A tea timer', icon: { glyph: 'star', colour: 'sea', png: `data:image/png;base64,${PNG.toString('base64')}` }, ...b } }),
     here: async (secret: string, key = mac.key) => (await ask('/host/here', { key, body: { secret } })).status,
+    /** While Kriya is off: the machine belongs to somebody else (null: to the owner again). */
+    ownerOf(id: string, who: string | null) {
+      const f = path.join(home, '.one', 'hosts', 'agents', '_launchpad', 'host-machines.json');
+      const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const j = s.machines.find((x: any) => x.id === id);
+      owner ??= j.owner;
+      j.owner = who ?? owner;
+      fs.writeFileSync(f, JSON.stringify(s));
+    },
     remove: (id: string) => ask(`/api/one/machines/${id}/remove`, { near: true, body: {} }),
     until: (fn: () => Promise<unknown>) => wait('the Mac', fn),
     /** Kriya ends, `change` happens to its data, Kriya starts again. The page is loaded again too. */
