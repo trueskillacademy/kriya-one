@@ -16,7 +16,7 @@ test('tic tac toe in Swift, made by a real Kriya One with a stand-in engine', { 
   const own = tmpDir('t2-swift-kriya');
   Object.assign(process.env, { HOME: own, TMUX_TMPDIR: own, KRIYA_HOST_HOME: path.join(own, 'host'), KRIYA_LAUNCH_AGENTS_DIR: path.join(own, 'agents'), KRIYA_NATIVE_GUARD: 'guard', NODE_OPTIONS: `--import=${path.join(import.meta.dirname, 'fixtures', 'osswift', 'preload.mjs')}` });
   const { kriyaOne } = await import('./universe-one.ts');
-  const k = await kriyaOne();
+  const k = await kriyaOne({ userHome: own }); // the app is looked for in its Applications
   try {
     const p = await k.page('/universe');
     const list = () => p.evaluate(async () => (await (await import('/ui/panelauth.js' as any)).panelFetch('/api/os/newapp/list')).json());
