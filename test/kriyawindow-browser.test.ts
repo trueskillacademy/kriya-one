@@ -133,15 +133,14 @@ describe('Kriya’s window', () => {
     await until(() => p.locator('.k-look', { hasText: 'your desktop' }).isVisible(), 'the desktop');
   });
 
-  test('a Classic message during app work: both are done, one after the other, and Undo is only for the request here', async () => {
+  test('a Classic message during app work goes into it: one reply for both, and Undo is for the request here', async () => {
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
     d.play(async (t, verb) => {
-      if (/weather/.test(t.prompt)) return 'It is sunny.';
       await verb('app_open', { app: 'test' });
       await verb('app_do', { app: 'test', rev: 1, label: 'Adding one', commands: [{ add: 'one' }] });
       await gate;
-      return 'One is in.';
+      return t.steered.some((x) => /weather/.test(x)) ? 'One is in. It is sunny.' : 'One is in.';
     });
     await type('Add one');
     await until(async () => (await lines()).length === 1, 'the first change');
@@ -154,7 +153,8 @@ describe('Kriya’s window', () => {
     await p.waitForTimeout(150);
     assert.equal(d.kriya.turns.length, 1);
     go();
-    await until(() => p.locator('.k-kri', { hasText: 'sunny' }).isVisible(), 'Classic’s answer');
+    await until(() => p.locator('.k-kri', { hasText: 'sunny' }).isVisible(), 'the answer to both');
+    assert.equal(d.kriya.turns.length, 1, 'no second turn');
     await p.waitForTimeout(420);
     await p.click('[data-act="undo"]');
     await until(async () => !(await lines()).length, 'undone');
