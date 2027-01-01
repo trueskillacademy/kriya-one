@@ -231,16 +231,29 @@ const JS_FIND = `((o) => {
     return parts.join(' ');
   };
   // In the viewport AND not clipped away by a scroll container around it (a drawer's list scrolled past it).
-  const shown = (e, r) => {
-    if (!(r.bottom > 0 && r.top < H && r.right > 0 && r.left < W)) return false;
+  // part: what is left of it, [left, top, right, bottom], or null.
+  const part = (e, r) => {
+    if (!(r.bottom > 0 && r.top < H && r.right > 0 && r.left < W)) return null;
+    let [x1, y1, x2, y2] = [Math.max(0, r.left), Math.max(0, r.top), Math.min(W, r.right), Math.min(H, r.bottom)];
     for (let x = e.parentElement; x && x !== document.body && x !== document.documentElement; x = x.parentElement) {
       const cs = getComputedStyle(x);
       if (cs.overflowY === 'visible' && cs.overflowX === 'visible') continue;
       const c = x.getBoundingClientRect();
-      if (r.bottom <= c.top + 1 || r.top >= c.bottom - 1 || r.right <= c.left + 1 || r.left >= c.right - 1) return false;
+      if (r.bottom <= c.top + 1 || r.top >= c.bottom - 1 || r.right <= c.left + 1 || r.left >= c.right - 1) return null;
+      [x1, y1, x2, y2] = [Math.max(x1, c.left), Math.max(y1, c.top), Math.min(x2, c.right), Math.min(y2, c.bottom)];
       if (cs.position === 'fixed') break;
     }
-    return true;
+    return [x1, y1, x2, y2];
+  };
+  const shown = (e, r) => !!part(e, r);
+  // Where to click it: its centre. Cut off by the edge of the screen or of its list, the centre can lie in the part that
+  // does not show, where a click hits nothing or something else (BROWSERCLICK1): then the middle of what shows, and cut.
+  const aim = (e, r) => {
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const hit = x >= 0 && y >= 0 && x < W && y < H ? document.elementFromPoint(x, y) : null;
+    const p = hit && (hit === e || e.contains(hit)) ? null : part(e, r);
+    if (!p || (x >= p[0] && x < p[2] && y >= p[1] && y < p[3])) return { x, y, cut: false }; // (covered by a pop-up: coverCheck)
+    return { x: (p[0] + p[2]) / 2, y: (p[1] + p[3]) / 2, cut: true };
   };
   const out = [];
   const seen = new Set();
@@ -316,12 +329,13 @@ const JS_FIND = `((o) => {
   const best = out.slice(0, 3);
   if (o.scroll && best[0]) {
     const r = best[0].e.getBoundingClientRect();
-    if (!shown(best[0].e, r)) best[0].e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    if (!shown(best[0].e, r) || aim(best[0].e, r).cut) best[0].e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   }
   return best.map(({ e, s, kind, label }) => {
     const r = e.getBoundingClientRect();
     const tag = e.tagName.toLowerCase() + (e.tagName === 'INPUT' ? '[' + e.type + ']' : '');
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2, box: [r.left, r.top, r.right, r.bottom], score: Math.round(s), kind, under: tag + (label ? ' "' + label + '"' : ''),
+    const { x, y } = aim(e, r);
+    return { x, y, box: [r.left, r.top, r.right, r.bottom], score: Math.round(s), kind, under: tag + (label ? ' "' + label + '"' : ''),
       inView: shown(e, r) };
   });
 })`;

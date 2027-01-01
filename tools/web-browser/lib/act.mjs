@@ -302,6 +302,23 @@ async function changed(tab, before, f) {
   return p ? ` → ${p}` : '';
 }
 
+// What the page itself got of a click: asked for before the press, read when nothing seems to have come of it, so the
+// result tells "it did not get there" from "it did, and the page did nothing" (BROWSERCLICK1). It only tells: a click is
+// never repeated, a second one could buy twice. Into a frame it can't see: nothing is said then.
+const JS_LISTEN = `(([x, y]) => {
+  const s = window.__kriyaClick ??= {};
+  s.down = s.click = null; s.frame = /^I?FRAME$/.test(document.elementFromPoint(x, y)?.tagName ?? '');
+  if (!s.on) { s.on = true; for (const t of ['mousedown', 'click']) addEventListener(t, (e) => { if (e.isTrusted) s[t === 'click' ? 'click' : 'down'] = e.target?.tagName ?? 'page'; }, true); }
+})`;
+const JS_HEARD = '(({ down, click, frame } = window.__kriyaClick ?? { frame: true }) => ({ down, click, frame }))()';
+async function heard(tab, what, s) {
+  if (s.button !== 'left' || !/^ → (?:nothing changed|page changed \(\d+ DOM)/.test(what)) return what;
+  const h = await tab.js(JS_HEARD, undefined, 2000).catch(() => null);
+  if (!h || h.frame) return what;
+  const note = !h.down ? 'the page saw no mouse press' : !h.click ? 'it was pressed, but the page made no click of it: what was there changed or moved' : /^(HTML|BODY)$/.test(h.click) ? 'the click landed on the empty page' : '';
+  return note && (!h.click || /nothing changed/.test(what)) ? `${what} (${note})` : what;
+}
+
 async function selectAllAndType(tab, text) {
   await tab.key('a', 2); // Ctrl+A with the selectAll editing command: replace what's in the field
   if (text) await tab.insertText(text);
@@ -623,10 +640,11 @@ async function step(tab, s) {
       mark(tab, { kind: 'click', text: `(${s.x},${s.y})`, x: f.x, y: f.y, box: null, via: 'point' });
       const under = await underAt(tab, f.x, f.y, JS_AT).catch(() => '');
       const before = await snap(tab, f);
+      await tab.js(JS_LISTEN, [f.x, f.y], 2000).catch(() => {});
       const id0 = tab.id;
       await tab.mouse(f.x, f.y, { clicks: s.clicks, button: s.button });
       await tab.settle(500);
-      const what = tab.id === id0 ? await changed(tab, before, f) : '';
+      const what = tab.id === id0 ? await heard(tab, await changed(tab, before, f), s) : '';
       return `${s.clicks === 2 ? 'double-clicked' : s.button === 'right' ? 'right-clicked' : 'clicked'} ${under || 'the page'} at (${Math.round(s.x)},${Math.round(s.y)}) [point]${what}`;
     }
     case 'click': {
@@ -635,10 +653,11 @@ async function step(tab, s) {
       mark(tab, { kind: 'click', text: s.target, x: f.x, y: f.y, box: f.box, via: f.via });
       const under = (f.exact && f.under) || (await tab.js(JS_AT, [f.x, f.y]).catch(() => '')) || f.under;
       const before = await snap(tab, f);
+      await tab.js(JS_LISTEN, [f.x, f.y], 2000).catch(() => {});
       const id0 = tab.id;
       await tab.mouse(f.x, f.y, { clicks: s.clicks, button: s.button });
       await tab.settle(500);
-      const what = tab.id === id0 ? await changed(tab, before, f) : ''; // the pop-up it was in closed: the next part says so
+      const what = tab.id === id0 ? await heard(tab, await changed(tab, before, f), s) : ''; // the pop-up it was in closed: the next part says so
       await noteOwn(tab, popsBefore, s.target).catch(() => {}); // a dialog this click opened is the task's: never auto-closed
       return `${notes.map((n) => `${n}; `).join('')}${s.clicks === 2 ? 'double-clicked' : s.button === 'right' ? 'right-clicked' : 'clicked'} ${at({ ...f, under })}${what}`;
     }
