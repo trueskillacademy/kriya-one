@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // 0.4.5 N4, after the merge of feat/045-ui (oneservices.checkAll no longer notifies) and feat/045-voice (the title-bar
 // voice chip, N4b): the founder wants NO agent notification for service health, from any path.
@@ -81,7 +82,7 @@ before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER, configHash: null, turn: null } } }));
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && k !== 'KRIYA_DATA'));
-  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_ONE_HEALTH_MS: '300' });
+  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_ONE_HEALTH_MS: '300' });
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {

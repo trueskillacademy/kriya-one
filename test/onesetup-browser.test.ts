@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One's first run, two instances on this machine in ONE browser (0.4.8-rc.4), at http://localhost:<port> as the
 // installer opens them: no setup code on this machine; a tab that remembers step "5. Done" still shows the password
@@ -25,7 +26,7 @@ let browser: Browser;
 let ctx: BrowserContext;
 
 async function startOne(o: One) {
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: o.home, UPA_PORT: String(o.port), UPA_CANVAS_PORT: String(o.port + 1), KRIYA_ONE_PORT: String(o.port), UPA_COOKIE_NAME: 'kriya_one_auth', UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: path.join(o.home, '..', `claude-${o.port}`), UPA_TMUX_SOCKET: o.socket, KRIYA_ONE_HEALTH_MS: '0', KRIYA_ONE_CLI: '0' };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: o.home, ...ownHome(o.home), UPA_PORT: String(o.port), UPA_CANVAS_PORT: String(o.port + 1), KRIYA_ONE_PORT: String(o.port), UPA_COOKIE_NAME: 'kriya_one_auth', UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: path.join(o.home, '..', `claude-${o.port}`), UPA_TMUX_SOCKET: o.socket, KRIYA_ONE_HEALTH_MS: '0', KRIYA_ONE_CLI: '0' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_MODEL_URL', 'KRIYA_ONE_MODEL', 'KRIYA_ONE_CONTAINER', 'KRIYA_ONE_BIND']) delete env[k];
   o.out = '';
   o.proc = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

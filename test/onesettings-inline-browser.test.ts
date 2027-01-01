@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 // @ts-expect-error: a plain .mjs fixture
 import { start as fakeAnthropic } from './fixtures/fake-anthropic.mjs';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One's Settings (web/one/shell.js, feedback.js, live.js) in a real Chromium on the real server: an action's
 // result shows at the button that started it (Services → Test: on that row, and a toast); a live status update (a
@@ -84,7 +85,7 @@ before(async () => {
   await new Promise<void>((r) => tts.listen(0, '127.0.0.1', () => r()));
   TTS_PORT = (tts.address() as { port: number }).port;
   llm = await fakeAnthropic({ models: ['qwen3-coder:30b', 'gpt-oss:20b'] });
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: CLAUDE_DIR, UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '1000' };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: CLAUDE_DIR, UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '1000' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));

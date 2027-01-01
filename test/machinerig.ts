@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, spawnTracked, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // A Kriya One (KRIYA_MODE=one, no agents, a password set) with machines joined over the real /host/connect WebSocket,
 // and Chromium signed in to it: for the browser tests of Settings → Machines and → Disk.
@@ -22,7 +23,7 @@ export async function rig(o: { env?: Record<string, string> } = {}) {
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
   fs.writeFileSync(path.join(home, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: 'mrig-master', configHash: null, turn: null } } }));
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(UPA_|LP_|HW_)/.test(k) && k !== 'KRIYA_DATA'));
-  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: home, UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(root, 'shared'), KRIYA_HOST_DIST: path.join(root, 'dist'), ...o.env });
+  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: home, ...ownHome(home), UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: socket, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(root, 'shared'), KRIYA_HOST_DIST: path.join(root, 'dist'), ...o.env });
   let out = '';
   const server: ChildProcess = spawnTracked('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));

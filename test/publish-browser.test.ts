@@ -9,6 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { launchChromium, needsChromium } from './fixtures.ts';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // PUB1 per-app rework in real Chromium (light + dark):
 //   1. Settings → Work has NO "Put it online" card; Settings → Accounts has "Firebase / Google Cloud" card ONLY
@@ -189,7 +190,7 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       KRIYA_MODE: 'one',
-      UPA_HOME: HOME,
+      UPA_HOME: HOME, ...ownHome(HOME),
       UPA_PORT: String(PORT),
       UPA_CANVAS_PORT: String(PORT + 1),
       UPA_NO_AGENTS: '1',

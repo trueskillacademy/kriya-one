@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
 // @ts-expect-error: a plain browser module without types (web/one/routes.js has no DOM and no imports)
 import * as R from '../web/one/routes.js';
+import { ownHome } from './ownhome.ts';
 
 // SET2: Settings in two modes, Express (plain business words) and Advanced (every technical control), over one
 // registry (web/one/routes.js), and the account's choice on the server (server/one.ts prefs.settingsMode, POST
@@ -172,7 +173,7 @@ async function call(p: string, body?: unknown, method = body === undefined ? 'GE
   return { status: r.status, body: await r.json().catch(() => ({})) };
 }
 async function start() {
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_MASTER_HARNESS: 'agy', UPA_AGY_BIN: FAKE, UPA_AGY_HOME: path.join(ROOT, 'agyhome'), KRIYA_ONE_HEALTH_MS: '0' };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_MASTER_HARNESS: 'agy', UPA_AGY_BIN: FAKE, UPA_AGY_HOME: path.join(ROOT, 'agyhome'), KRIYA_ONE_HEALTH_MS: '0' };
   for (const k of ['UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'UPA_BRAND', 'INVOCATION_ID', 'XPC_SERVICE_NAME']) delete env[k];
   out = '';
   server = spawn(process.execPath, [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

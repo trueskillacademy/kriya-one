@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser } from 'playwright-core';
 import { freePort, tmpDir } from '../harness.ts';
+import { ownHome } from '../ownhome.ts';
 
 // Red team, 0.4.11 (redteam-0411, finding M6, the residual of F1): a TOP-LEVEL page on another port of the host
 // (any localhost or LAN service, another instance's page in a tab of its own) could frame the panel one level deep,
@@ -29,7 +30,7 @@ let evil: http.Server;
 async function start(port: number, extra: Record<string, string>) {
   const home = tmpDir('upa-fa-');
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: home, UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: `upa-fa-${port}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', ...extra };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: home, ...ownHome(home), UPA_PORT: String(port), UPA_CANVAS_PORT: String(port + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: `upa-fa-${port}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', ...extra };
   for (const k of ['UPA_PASSWORD', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', ...(extra.UPA_FRAME_ANCESTORS ? [] : ['UPA_FRAME_ANCESTORS'])]) delete env[k];
   const s = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   servers.push(s);

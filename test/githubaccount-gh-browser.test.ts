@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { fakeGithub } from './fake-github.ts';
 import { freePort, tmpDir, watchPanel } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // GH2 · Settings → Accounts → GitHub with GitHub CLI (web/one/cards/accounts.js, server/githubaccount.ts) on the real
 // server (KRIYA_MODE=one, the stub master) with a fake gh (test/fake-gh.sh: gh 2.45's own output) and a fake GitHub for
@@ -75,7 +76,7 @@ before(async () => {
   const now = new Date().toISOString();
   const worker = { id: 'gh2u', name: 'reader', task: 'read', approach: '', verification: '', folder: path.join(HOME, 'workspaces', 'gh2u'), model: 'sonnet', effort: 'low', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'x', verification: '', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0, createdAt: now, finishedAt: now, untrusted: true };
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER, configHash: null, turn: null }, 'w-gh2u': { sessionId: '00000000-0000-4000-8000-000000000001', token: UNTRUSTED, configHash: null, turn: null } }, workers: [worker] }));
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, KRIYA_GITHUB_URL: gh.url, KRIYA_GITHUB_API: gh.url, KRIYA_GH_BIN: path.join(BIN, 'gh'), KRIYA_TERMINAL_HOME: TERM_HOME, KRIYA_ONE_CLI: '0', GH_TOKEN: 'gho_ServerEnvTokenMustNotReachGh00000003' };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, KRIYA_GITHUB_URL: gh.url, KRIYA_GITHUB_API: gh.url, KRIYA_GH_BIN: path.join(BIN, 'gh'), KRIYA_TERMINAL_HOME: TERM_HOME, KRIYA_ONE_CLI: '0', GH_TOKEN: 'gho_ServerEnvTokenMustNotReachGh00000003' };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'UPA_SHARED_DIR', 'KRIYA_GITHUB_CLIENT_ID', 'KRIYA_GITHUB_APP', 'UPA_SESSION_USER']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));

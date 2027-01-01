@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // 0.4.9 R8, on a real Kriya One server: what setup and a migration need from the host CLI, with no clicking. As
 // `services` and `voice` (onecli.test.ts), each goes through server/onecli-run.ts → the server's socket (one.ts
@@ -45,7 +46,7 @@ const kriya = (args: string[], input?: string | Buffer) =>
 before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && !k.startsWith('KRIYA_') && k !== 'KRIYA_DATA'));
-  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: TMUX, UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_ONE_CLI_SOCK: SOCK, KRIYA_ONE_PUBLIC_URL: 'https://one.example.test', KRIYA_ONE_ACCENT: '#1971c2', KRIYA_ONE_DISPLAY_NAME: 'Studio' });
+  Object.assign(env, { KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: TMUX, UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_ONE_CLI_SOCK: SOCK, KRIYA_ONE_PUBLIC_URL: 'https://one.example.test', KRIYA_ONE_ACCENT: '#1971c2', KRIYA_ONE_DISPLAY_NAME: 'Studio' });
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {

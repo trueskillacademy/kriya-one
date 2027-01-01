@@ -8,6 +8,7 @@ import { agentPorts, freePort, killTracked, spawnTracked, tmpDir } from './harne
 import { localEnv, seedScript } from '../server/localproto.ts';
 // @ts-expect-error: a plain .mjs fixture
 import { start as fakeAnthropic } from './fixtures/fake-anthropic.mjs';
+import { ownHome } from './ownhome.ts';
 
 // The local harness (item 37 phase 2a, docs/HARNESSES.md): Claude Code on the agent's llm service. Through the real
 // server: the master spawns a worker with harness local; a fake `claude` (test/fixtures/fake-claude-local.mjs) in real
@@ -203,7 +204,7 @@ test('Kriya One: a local model added in Settings and "all workers by default": a
   const SOCKET1 = `upa-test-local-one-${PORT1}`;
   fs.mkdirSync(path.join(HOME1, 'state'), { recursive: true });
   fs.writeFileSync(path.join(HOME1, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }));
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), KRIYA_MODE: 'one', KRIYA_ONE_SETUP_CODE: 'ABCD-2345', UPA_HOME: HOME1, UPA_PORT: String(PORT1), UPA_CANVAS_PORT: String(PORT1 + 1), UPA_NO_AGENTS: '1', UPA_TMUX_SOCKET: SOCKET1, UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-local.mjs'), UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: CLAUDE_HOME };
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), KRIYA_MODE: 'one', KRIYA_ONE_SETUP_CODE: 'ABCD-2345', UPA_HOME: HOME1, ...ownHome(HOME1), UPA_PORT: String(PORT1), UPA_CANVAS_PORT: String(PORT1 + 1), UPA_NO_AGENTS: '1', UPA_TMUX_SOCKET: SOCKET1, UPA_CLAUDE_BIN: path.join(REPO, 'test', 'fixtures', 'fake-claude-local.mjs'), UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: CLAUDE_HOME };
   for (const k of ['UPA_SESSION_USER', 'UPA_LAUNCHPAD_URL', 'UPA_PASSWORD', 'UPA_SERVICES_FILE', 'UPA_SECRETS_FILE', 'UPA_MASTER_HARNESS', 'UPA_ASR_URL', 'UPA_TTS_URL']) delete env[k];
   const one = spawnTracked('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   try {

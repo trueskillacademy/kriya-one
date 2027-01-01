@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One and Kriya Desktop (gap 2, server/onedesktop.ts): the real server in KRIYA_MODE=one. /api/brand says what
 // Kriya Desktop checks (product, kind "one"); Kriya One settings → Kriya Desktop makes a one-time pairing code that
@@ -26,7 +27,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: path.join(ROOT, 'agent'),
+    UPA_HOME: path.join(ROOT, 'agent'), ...ownHome(path.join(ROOT, 'agent')),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

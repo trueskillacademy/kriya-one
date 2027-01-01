@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // FG1: GET /api/one/fleet end to end: a real Kriya One server (KRIYA_MODE=one), machines joined over the real
 // /host/join and /host/connect (kriya-host's protocol), services saved through Settings' API. The machine that reaches
@@ -59,7 +60,7 @@ before(async () => {
     workers: [{ id: 'w1', name: 'keys', task: '## Rotate the key sk-ant-api03-abcdefghijklmnopqrstuvwx\nthen the rest', approach: '', verification: '', folder: '/agent/master/drafts/keys', model: 'sonnet', effort: 'medium', tools: [], extraDirs: [], status: 'working', progress: [], result: null, pending: [], briefSent: true, nudges: 0, createdAt: ago, finishedAt: null }],
   }));
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && k !== 'KRIYA_DATA'));
-  Object.assign(env, { KRIYA_MODE: 'one', KRIYA_ONE_VERSION: '0.4.14', KRIYA_ONE_NAME: 'professional', KRIYA_PORTAL_URL: 'http://127.0.0.1:1', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_HOST_DIST: path.join(ROOT, 'dist') });
+  Object.assign(env, { KRIYA_MODE: 'one', KRIYA_ONE_VERSION: '0.4.14', KRIYA_ONE_NAME: 'professional', KRIYA_PORTAL_URL: 'http://127.0.0.1:1', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_HOST_DIST: path.join(ROOT, 'dist') });
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {

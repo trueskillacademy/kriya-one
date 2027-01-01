@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 import { chooseClassic } from './welcome.ts';
+import { ownHome } from './ownhome.ts';
 
 // Desktop control (Beta), the whole way: a real Kriya One server (native), the assistant's token calling desktop_link,
 // a stand-in for agent-desktop, and the panel: the bar "Kriya is using the computer" comes with the first action, its
@@ -48,7 +49,7 @@ before(async () => {
   chooseClassic(HOME);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(UPA_|LP_|XDG_SESSION_ID$|KRIYA_DATA$)/.test(k)));
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], {
-    env: { ...env, PATH: `${path.join(ROOT, 'bin')}:${process.env.PATH}`, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_AGENT_DESKTOP_BIN: path.join(REPO, 'tools/desktop/test/fake-agent-desktop.mjs'), KRIYA_HOST_HOME: path.join(ROOT, 'host'), KRIYA_LAUNCH_AGENTS_DIR: path.join(ROOT, 'la'), KRIYA_HOST_DIST: path.join(ROOT, 'dist'), UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared') },
+    env: { ...env, PATH: `${path.join(ROOT, 'bin')}:${process.env.PATH}`, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_AGENT_DESKTOP_BIN: path.join(REPO, 'tools/desktop/test/fake-agent-desktop.mjs'), KRIYA_HOST_HOME: path.join(ROOT, 'host'), KRIYA_LAUNCH_AGENTS_DIR: path.join(ROOT, 'la'), KRIYA_HOST_DIST: path.join(ROOT, 'dist'), UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr!.on('data', (d) => (out += d));

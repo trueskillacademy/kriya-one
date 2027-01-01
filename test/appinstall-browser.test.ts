@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 import { chooseClassic } from './welcome.ts';
+import { ownHome } from './ownhome.ts';
 
 // 0.4.7 N16 in a real Chromium against the real server (KRIYA_MODE=one): the first open of the chat after setup shows
 // the "Install Kriya One as an app" dialog once (web/appinstall.js); any close is kept per user on the server
@@ -87,7 +88,7 @@ const record = () => (fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, '
 before(async () => {
   if (skip) return;
   chooseClassic(HOME);
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_ONE_NAME: 'therapist', KRIYA_ONE_DISPLAY_NAME: 'Therapist', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_MASTER_HARNESS: 'agy', UPA_MASTER_HARNESS_MODEL: 'gemini-4-hydrogen-low', UPA_AGY_BIN: FAKE, UPA_AGY_HOME: path.join(ROOT, 'agyhome') };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_ONE_NAME: 'therapist', KRIYA_ONE_DISPLAY_NAME: 'Therapist', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_MASTER_HARNESS: 'agy', UPA_MASTER_HARNESS_MODEL: 'gemini-4-hydrogen-low', UPA_AGY_BIN: FAKE, UPA_AGY_HOME: path.join(ROOT, 'agyhome') };
   for (const k of ['UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_ACCENT']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));

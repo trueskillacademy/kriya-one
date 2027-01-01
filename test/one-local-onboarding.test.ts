@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
 // @ts-expect-error: a plain .mjs fixture
 import { start as fakeAnthropic } from './fixtures/fake-anthropic.mjs';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One with no cloud account (server/one.ts connectLocal, web/one/cards/engine.js localModelBox): first-run setup on a Local
 // model typed right in the Engine step — its models, Test (a real message and a tool call), Test and use (the same
@@ -42,7 +43,7 @@ async function start(home: string, extra: Record<string, string> = {}) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: home,
+    UPA_HOME: home, ...ownHome(home),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

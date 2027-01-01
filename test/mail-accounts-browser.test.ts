@@ -14,6 +14,7 @@ import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 import { OWNER, seed } from '../tools/mail/test/fixtures.mjs';
 // @ts-ignore
 import { CLIENT_ID, startFakeMicrosoft } from '../tools/mail/test/fake-microsoft.mjs';
+import { ownHome } from './ownhome.ts';
 
 // MAIL1 on the real server (KRIYA_MODE=one) with a Gmail set up earlier, a second fake Gmail and two fake Microsofts:
 // Settings → Sign-ins → Email ("not set up yet", add Outlook by redirect, Microsoft 365 by code, the administrator's
@@ -105,7 +106,7 @@ before(async () => {
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER, configHash: null, turn: null } } }));
   const env: NodeJS.ProcessEnv = {
-    ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'gmail', UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_CLI: '0',
+    ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'gmail', UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_CLI: '0',
     UPA_IMAP_HOST: '127.0.0.1', UPA_IMAP_PORT: String(g.imapPort), UPA_IMAP_TLS: '0', UPA_SMTP_HOST: '127.0.0.1', UPA_SMTP_PORT: String(g.smtpPort), UPA_SMTP_TLS: '0', UPA_IMAP_USER: OWNER, UPA_IMAP_PASSWORD: APP_PW,
     KRIYA_GMAIL_IMAP: `127.0.0.1:${g2.imapPort}`, KRIYA_GMAIL_SMTP: `127.0.0.1:${g2.smtpPort}`, KRIYA_MICROSOFT_LOGIN_URL: FRONT, KRIYA_GRAPH_URL: FRONT, KRIYA_MICROSOFT_POLL_UNIT_MS: '100',
   };

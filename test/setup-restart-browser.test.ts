@@ -6,6 +6,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { launchChromium, needsChromium } from './fixtures.ts';
 import { agentPorts, freePort, killTracked, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // SETUP2: the Setup page never hangs on "Loading…" when Kriya restarts in the middle of setup — it shows a clear
 // waiting/recovery card and recovers automatically when Kriya comes back (with a fresh panel token), or tells the user
@@ -28,7 +29,7 @@ async function startServer() {
     ...process.env,
     KRIYA_MODE: 'one',
     KRIYA_RUNTIME: 'native',
-    UPA_HOME: home,
+    UPA_HOME: home, ...ownHome(home),
     ...agentPorts(port),
     KRIYA_ONE_PORT: String(port),
     KRIYA_ONE_HEALTH_MS: '0',

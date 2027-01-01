@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { agentPorts, freePort, killTracked, spawnTracked, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // NAT-SHELL1 end-to-end integration test:
 // Spawns real Kriya One (server/main.ts) with a user MCP tool (`t2-echo`), fake Claude Code (vision=true) and
@@ -306,7 +307,7 @@ process.stdout.write(lines.join('\\n') + '\\n');
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     KRIYA_MODE: 'one',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     ...agentPorts(PORT),
     UPA_NO_AGENTS: '1',
     UPA_PASSWORD: 't2-pw-shell-e2e',

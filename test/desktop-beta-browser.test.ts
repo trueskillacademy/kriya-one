@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { AGENT_DESKTOP_VERSION, agentDesktopAsset } from '../tools/desktop/lib/agent-desktop-bin.mjs';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // End-to-end Settings → Devices → Machines → Companion (Beta), with the set-up of working in the user's apps (NAT-DESKCTL1)
 // browser + HTTP auth test. Verifies:
@@ -139,7 +140,7 @@ before(async () => {
   Object.assign(env, {
     KRIYA_MODE: 'one',
     KRIYA_RUNTIME: 'native',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

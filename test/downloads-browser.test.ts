@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // NAT-PROG1: end-to-end browser verification in headless Chromium against a real Kriya One server (KRIYA_MODE=one).
 // Verifies:
@@ -121,7 +122,7 @@ before(async () => {
       ...process.env,
       KRIYA_MODE: 'one',
       KRIYA_RUNTIME: 'native',
-      UPA_HOME: HOME,
+      UPA_HOME: HOME, ...ownHome(HOME),
       UPA_PORT: String(PORT),
       UPA_CANVAS_PORT: String(PORT + 1),
       UPA_NO_AGENTS: '1',

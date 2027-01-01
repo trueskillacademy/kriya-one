@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { PARADEE_VOICE_FILES } from '../server/voicemodels.ts';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // NAT-TINYTTS1: Paradee (Heart v3 bundled offline + 9 optional voices downloaded from our own release via
 // server/voicemodels.ts) in a real Chromium against a real Kriya One server + local release test server.
@@ -78,7 +79,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

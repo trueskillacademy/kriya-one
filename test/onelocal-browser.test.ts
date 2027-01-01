@@ -9,6 +9,7 @@ import type { Browser } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 // @ts-expect-error: a plain .mjs fixture
 import { start as fakeAnthropic } from './fixtures/fake-anthropic.mjs';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One's first-run setup with no cloud account, in a real Chromium (web/one/cards/engine.js engineCard → localModelBox): the
 // Engine step offers Local model before any is added; its address, protocol, Fetch models, Test (a real message and
@@ -47,7 +48,7 @@ function navigate(p: string): Promise<string> {
 before(async () => {
   if (skip) return;
   llm = await fakeAnthropic({ models: ['qwen3-coder:30b', 'gpt-oss:20b'], text: 'ready' });
-  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude-never'), UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0' };
+  const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, ...ownHome(HOME), UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', CLAUDE_CONFIG_DIR: path.join(ROOT, 'claude-never'), UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_MODEL_URL', 'KRIYA_ONE_MODEL', 'KRIYA_ONE_CONTAINER']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));

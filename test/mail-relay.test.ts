@@ -10,6 +10,7 @@ import { freePort, panelToken, tmpDir } from './harness.ts';
 import { startFakeGmail } from '../tools/mail/test/fake-gmail.mjs';
 // @ts-ignore
 import { CLIENT_ID, startFakeMicrosoft } from '../tools/mail/test/fake-microsoft.mjs';
+import { ownHome } from './ownhome.ts';
 
 // The mail tool over the relay (LOWMEM1 with MAIL1): its server starts with the first call only. The real Kriya server,
 // the real relay and the real mail tool; the mail servers are pretend ones. An approved mail goes out once, also when the
@@ -99,7 +100,7 @@ describe('the mail tool over the relay', { skip: process.platform !== 'linux' &&
     server = await agentServer({
       home: HOME, port: await freePort(2), token: TOKEN,
       env: {
-        KRIYA_MODE: 'one', UPA_TOOLS: 'mail', UPA_GUARD_LLM_SCAN: '0', UPA_IMAP_HOST: '127.0.0.1', UPA_IMAP_TLS: '0', UPA_IMAP_PORT: String(g.imapPort), UPA_SMTP_HOST: '127.0.0.1', UPA_SMTP_TLS: '0', UPA_SMTP_PORT: String(g.smtpPort),
+        ...ownHome(HOME), KRIYA_MODE: 'one', UPA_TOOLS: 'mail', UPA_GUARD_LLM_SCAN: '0', UPA_IMAP_HOST: '127.0.0.1', UPA_IMAP_TLS: '0', UPA_IMAP_PORT: String(g.imapPort), UPA_SMTP_HOST: '127.0.0.1', UPA_SMTP_TLS: '0', UPA_SMTP_PORT: String(g.smtpPort),
         UPA_IMAP_USER: OWNER, UPA_IMAP_PASSWORD: 'pw', MICROSOFT_CLIENT_ID: CLIENT_ID, KRIYA_MICROSOFT_LOGIN_URL: ms.url, KRIYA_GRAPH_URL: ms.url,
       },
     });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // NAT-LANG1 browser test: Language picker in Settings → Models & services (Add + per-row edit)
 // and in Voice (Settings → Voice / Setup → Voice), backed by fake local TTS & ASR HTTP servers.
@@ -95,7 +96,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

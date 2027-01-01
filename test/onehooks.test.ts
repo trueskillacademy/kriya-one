@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One's webhook triggers (server/onehooks.ts): POST /hooks/<au_…> with the automation's secret starts it; a
 // wrong or missing secret is refused and counted; the settings pick the public address (off, Tailscale Funnel, own
@@ -29,7 +30,7 @@ async function start() {
     KRIYA_MODE: 'one',
     KRIYA_ONE_SETUP_CODE: CODE,
     KRIYA_ONE_URL: BASE,
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

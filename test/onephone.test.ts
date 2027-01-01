@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { hashToken, newDeviceToken } from '../server/devices.ts';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 const FAKE_PHONE = '../tools/android-device/test/fake-phone.mjs';
 const { fakePhone } = await import(FAKE_PHONE);
@@ -55,7 +56,7 @@ async function start() {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

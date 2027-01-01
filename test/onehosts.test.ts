@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One gap 3 (server/onehosts.ts): a machine joins Kriya One directly with Kriya Host, no launchpad. The real
 // Kriya One server (KRIYA_MODE=one, no agents started) runs the launchpad's own hostlink.ts and hostworkers.ts in its
@@ -142,7 +143,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

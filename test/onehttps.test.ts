@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Kriya One over HTTPS for other devices (server/onehttps.ts, deploy/one/kriya-native.sh https): the Caddyfile for
 // the local CA and the own-domain modes, the Cloudflare token check against a fake Cloudflare API, the public Trust page
@@ -47,7 +48,7 @@ async function start() {
     KRIYA_ONE_SETUP_CODE: CODE,
     KRIYA_ONE_URL: `http://localhost:${PORT}`,
     KRIYA_ONE_CLOUDFLARE_API: CF,
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

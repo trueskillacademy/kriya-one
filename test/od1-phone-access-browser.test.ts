@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // OD1: Settings → Devices → Open Kriya from other devices: "Turn on phone access" via Kriya Host (no Terminal),
 // guided Tailscale MagicDNS + HTTPS Certificates switch with direct link, active state with HTTPS address + QR code,
@@ -74,7 +75,7 @@ before(async () => {
     KRIYA_MODE: 'one',
     KRIYA_ONE_NAME: 'assistant',
     KRIYA_ONE_URL: `http://localhost:${PORT}`,
-    UPA_HOME: HOME,
+    UPA_HOME: HOME, ...ownHome(HOME),
     UPA_PORT: String(PORT),
     UPA_CANVAS_PORT: String(PORT + 1),
     UPA_NO_AGENTS: '1',

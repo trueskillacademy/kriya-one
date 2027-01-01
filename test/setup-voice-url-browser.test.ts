@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
+import { ownHome } from './ownhome.ts';
 
 // Regression for SETUP-VOICE-URL1:
 // 1. In /setup Voice step (browser or off mode), hidden input[name="tts-url"] / input[name="asr-url"]
@@ -38,7 +39,7 @@ before(async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
-    UPA_HOME: home,
+    UPA_HOME: home, ...ownHome(home),
     UPA_PORT: String(port),
     UPA_CANVAS_PORT: String(port + 1),
     KRIYA_ONE_PORT: String(port),
