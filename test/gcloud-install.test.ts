@@ -121,7 +121,7 @@ test('an archive that reaches outside its folder is refused, with nothing writte
   const top = 'google-cloud-sdk';
   const evil: Entry[][] = [
     [{ name: `${top}/../../../escaped`, data: 'x' }],
-    [{ name: '/tmp/kriya-escaped', data: 'x' }],
+    [{ name: path.join(ROOT, 'absolute', 'escaped'), data: 'x' }],
     [{ name: `${top}/out`, type: '2', link: '../../../..' }, { name: `${top}/out/escaped`, data: 'x' }],
     [{ name: `${top}/abs`, type: '2', link: '/etc' }],
     [{ name: `${top}/hard`, type: '1', link: `${top}/../../../home/.config/gcloud/credentials.db` }],
@@ -132,7 +132,7 @@ test('an archive that reaches outside its folder is refused, with nothing writte
     assert.equal(version(), null);
     clean();
   }
-  for (const p of [path.join(ROOT, 'escaped'), path.join(process.env.KRIYA_DIR!, 'escaped'), path.join(TOOLS, 'escaped'), '/tmp/kriya-escaped']) assert.ok(!fs.existsSync(p), p);
+  for (const p of [path.join(ROOT, 'escaped'), path.join(process.env.KRIYA_DIR!, 'escaped'), path.join(TOOLS, 'escaped'), path.join(ROOT, 'absolute')]) assert.ok(!fs.existsSync(p), p);
 });
 
 test('a newer version replaces the old one; one that fails or doesn’t start leaves the old one working', { skip }, async () => {
