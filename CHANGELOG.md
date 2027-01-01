@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's `gcloud` into Kriya's own folder,
+  with progress, and signs you in with a link and a code, also from another device. Your assistant can then look things up in your Google
+  Cloud; every command that isn't a common read command waits for your approval of the exact command. A `gcloud` you already have isn't touched.
+- **Networks where IPv6 doesn't work**: commands your assistant runs now reach sites over IPv4 there instead of waiting until they fail.
+
 ## 0.5.14 (2026-12-31)
 
 Two fixes: Kriya's built-in tools connect again in new Claude Code conversations, and keep working after an update. There was no

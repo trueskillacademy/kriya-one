@@ -14,6 +14,7 @@ import { desktopCard, thisDeviceCard } from './cards/desktop.js';
 import { engineOf } from './cards/engine.js';
 import { enginesCard } from './cards/engines.js';
 import { firebaseCard } from './cards/firebase.js';
+import { gcloudCard } from './cards/gcloud.js';
 import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
@@ -84,6 +85,7 @@ export const MAKERS = {
   'coach-packs': coachPacksCard,
   github: githubCard,
   firebase: firebaseCard,
+  gcloud: gcloudCard,
   password: passwordChange,
   shield: shieldCard,
   jail: jailCard,

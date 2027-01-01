@@ -54,6 +54,8 @@ Settings keeps **only** provider sign-ins (`web/one/cards/firebase.js`, under **
 - **Sign out** deletes the sealed credentials and isolated configstore; already-published apps stay online. Tokens are
   never returned by any HTTP route, view, or verb, and are unreadable by the assistant or its workers.
 
+The **Google Cloud CLI** card under it is a separate tool with a separate sign-in: [GOOGLE-CLOUD.md](GOOGLE-CLOUD.md).
+
 ## 3. Per-app records & Publish / Status panel
 
 - **Workspace web apps** keep their wizard choices, stack, tier, Firebase project/site, live/preview URLs, last deploy,
