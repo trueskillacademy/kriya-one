@@ -4,8 +4,8 @@ import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { kriyaOne } from './universe-one.ts';
 
-// What the OS view cut off at an edge: the letters at the corners of the user's words in Kriya's small window (KWINCLIP1).
-// SHOTS=<folder>: pictures, light and dark.
+// What the OS view cut off at an edge: the letters at the corners of the user's words in Kriya's small window (KWINCLIP1),
+// and the title row of an open app under a phone's status bar (PHONETOP1). SHOTS=<folder>: pictures, light and dark.
 
 describe('The edges of the OS view', () => {
   let k: Awaited<ReturnType<typeof kriyaOne>>;
@@ -38,5 +38,43 @@ describe('The edges of the OS view', () => {
     });
     assert.deepEqual(cut, { lines: 2, cut: [] });
     await p.close();
+  });
+
+  test('on a phone the title row of an open app is clear of the status bar, and has no gap where there is none', async () => {
+    const p = await k.page('/universe');
+    await p.setViewportSize({ width: 390, height: 844 });
+    const cdp = await k.ctx.newCDPSession(p);
+    const insets = (o: object) => (cdp as any).send('Emulation.setSafeAreaInsetsOverride', { insets: o });
+    await p.waitForSelector('.d-ico');
+    for (const [name, top, bottom] of [['plain', 0, 0], ['inset', 47, 34]] as const) {
+      await insets({ top, bottom, left: 0, right: 0 });
+      for (const m of ['light', 'dark']) {
+        await mode(p, m);
+        await p.waitForTimeout(250);
+        await shot(p, `phone-home-${name}-${m}`);
+      }
+      const strip = await p.locator('.strip').evaluate((e) => e.getBoundingClientRect().height);
+      assert.equal(strip, 52 + top, 'the home screen’s own line');
+      for (const id of ['workforce', 'settings', 'whiteboard']) {
+        await p.locator(`.d-ico[data-id="${id}"], .dock [data-id="${id}"]`).first().click();
+        await p.locator(`#win-${id} .win-top .p-home`).waitFor();
+        for (const m of ['light', 'dark']) {
+          await mode(p, m);
+          await p.waitForTimeout(250);
+          await shot(p, `phone-${id}-${name}-${m}`);
+        }
+        const at = await p.locator(`#win-${id}`).evaluate((w) => {
+          const y = (s: string) => w.querySelector(s)!.getBoundingClientRect();
+          return { win: w.getBoundingClientRect().top, bar: y('.win-top').top, home: y('.p-home').top, body: y('.win-body').top };
+        });
+        // The bar's own ground reaches up under the status bar; its buttons start below it, 5 px down as without one.
+        assert.deepEqual(at, { win: 0, bar: 0, home: at.home, body: 54 + top }, `${id}, ${name}`);
+        assert.ok(Math.abs(at.home - top - 5) <= 1, `${id}, ${name}: the Home button at ${at.home}`);
+        await p.click(`#win-${id} [data-win="close"]`);
+        await p.waitForFunction(() => !document.querySelector('.area.apps'));
+      }
+    }
+    await p.close();
+    assert.deepEqual(k.errors, []);
   });
 });
