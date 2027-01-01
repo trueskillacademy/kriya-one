@@ -34,6 +34,8 @@ import * as otp from './otp.ts';
 import * as playbooks from './playbooks.ts';
 import * as publish from './publish.ts';
 import { PublishFirebaseError } from './publishfirebase.ts';
+import { GcloudError } from './gcloudaccount.ts';
+import { GCLOUD_VERBS } from './gcloudverbs.ts';
 import { PUBLISH_VERBS } from './publishverbs.ts';
 import * as skills from './skills.ts';
 import { TELEGRAM_VERBS } from './telegram.ts';
@@ -1072,6 +1074,7 @@ export const VERBS: Record<string, Verb> = {
   ...TELEGRAM_VERBS,
   // PUB1 ("Put it online", publish.ts, publishverbs.ts): guide, plan, preview channel, approval-gated live deploy, status, rollback.
   ...PUBLISH_VERBS,
+  ...GCLOUD_VERBS,
   progress: {
     description: 'Tell the master where you are (one line, at milestones).',
     input: { text: z.string() },
@@ -1278,7 +1281,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
     if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
     if (e instanceof vscode.VsCodeError || e instanceof PackError) throw new VerbError(e.message, e.status);
-    if (e instanceof UniverseError || e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError) throw new VerbError(e.message, e.status);
+    if (e instanceof UniverseError || e instanceof companion.CompanionError || e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError || e instanceof publish.PublishError || e instanceof PublishFirebaseError || e instanceof GcloudError) throw new VerbError(e.message, e.status);
     throw e;
   } finally {
     if (timer) clearTimeout(timer);

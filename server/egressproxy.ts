@@ -28,6 +28,8 @@ export interface EgressDecision {
   ok: boolean;
   reason: string;
   address?: string;
+  /** All of them, each checked. */
+  addresses?: string[];
 }
 
 const METADATA_HOSTS = new Set(['metadata.google.internal', 'metadata.goog', 'metadata', 'instance-data', 'instance-data.ec2.internal', 'metadata.azure.com']);
@@ -94,7 +96,7 @@ export function decideEgress(host: string, port: number, addresses: string[], po
   const isIp = net.isIP(h) !== 0;
   if (!isIp && !hostAllowed(h, policy.allow)) return { ok: false, reason: `${h} is not on the egress allowlist` };
   if (isIp && policy.allow.length && classifyAddress(h) === 'public') return { ok: false, reason: `${h}: raw IP destinations are not on the egress allowlist` };
-  return { ok: true, reason: '', address: addresses[0] };
+  return { ok: true, reason: '', address: addresses[0], addresses };
 }
 
 export function egressPolicyFromEnv(env: NodeJS.ProcessEnv = process.env, panelPort?: number): EgressPolicy {
@@ -106,6 +108,20 @@ export function egressPolicyFromEnv(env: NodeJS.ProcessEnv = process.env, panelP
     loopbackPorts: [...new Set(ports)],
   };
 }
+
+/**
+ * Connect to one of the addresses that were just checked, in turn: on a network whose IPv6 doesn't work, the first one
+ * (IPv6) never answers. The name is not looked up again, so nothing unchecked can come in between.
+ */
+const checkedOnly = (d: EgressDecision) => ({
+  autoSelectFamily: true,
+  autoSelectFamilyAttemptTimeout: 1000,
+  lookup: ((_host, o, cb) => {
+    const all = (d.addresses ?? []).map((address) => ({ address, family: net.isIP(address) }));
+    if (o.all) cb(null, all);
+    else cb(null, all[0]!.address, all[0]!.family);
+  }) as net.LookupFunction,
+});
 
 export type Resolver = (host: string) => Promise<string[]>;
 const defaultResolver: Resolver = async (host) => {
@@ -169,7 +185,7 @@ export async function startEgressProxy(policy: EgressPolicy, opts: { port?: numb
     const headers = { ...req.headers };
     delete headers['proxy-connection'];
     delete headers['proxy-authorization'];
-    const up = http.request({ host: d.address, port, method: req.method, path: `${target.pathname}${target.search}`, headers, servername: host } as http.RequestOptions, (r) => {
+    const up = http.request({ host, ...checkedOnly(d), port, method: req.method, path: `${target.pathname}${target.search}`, headers, servername: host } as http.RequestOptions, (r) => {
       res.writeHead(r.statusCode || 502, r.headers);
       r.pipe(res);
     });
@@ -192,7 +208,7 @@ export async function startEgressProxy(policy: EgressPolicy, opts: { port?: numb
       sock.end(`HTTP/1.1 403 Forbidden\r\nX-Kriya-Egress: blocked\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nkriya egress proxy: blocked: ${d.reason}\n`);
       return;
     }
-    const up = net.connect(port, d.address!, () => {
+    const up = net.connect({ port, host, ...checkedOnly(d) }, () => {
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head?.length) up.write(head);
       up.pipe(sock);

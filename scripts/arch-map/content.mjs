@@ -61,6 +61,9 @@ export const SERVER_GROUPS = [
     'publishrules.ts': 'Put it online: 5-question New App Wizard stack mapping, T1–T5 tiers, Spark/Blaze cost notes, least-privilege IAM guide and Firestore security rules checker',
     'publishwizard.ts': 'Put it online: self-contained interactive 5-question New App Wizard rendered on the canvas',
     'publishfirebase.ts': 'Put it online: firebase login --no-localhost, Service Account JWT OAuth2, Hosting v1beta1 & Rules v1 APIs, Hosting emulator dry-run',
+    'gcloudtool.ts': 'Google Cloud CLI on demand: the pinned archives, unpacked and swapped in safely, its starter on the PATH, update and remove',
+    'gcloudaccount.ts': 'Google Cloud CLI: the sealed sign-in, which commands need an approval, and the sandboxed signed-in run',
+    'gcloudverbs.ts': 'Google Cloud CLI: the assistant’s gcloud_run verb',
     'publishagents.ts': 'the server that lets AI agents use a published web app: its set-up, build, versions and address',
     'publishverbs.ts': 'Put it online: the assistant’s app_wizard, publish_guide, publish_plan, publish_create_site, publish_preview, publish_deploy, publish_status and publish_rollback verbs' } },
   { id: 'hosts', name: 'Kriya Host link · server/hosts/', kind: 'host', what: 'Machines that join with one command and dial out to Kriya; the workers and task jobs it runs on them.', files: {

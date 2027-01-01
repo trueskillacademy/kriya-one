@@ -613,7 +613,7 @@ lists the models your Claude Code offers; if you never picked one, the assistant
 - **Chat apps**: [Telegram](#telegram).
 - **Email**: the mail accounts your assistant may use, below.
 - **Developer accounts** (Advanced): GitHub, below.
-- **Google Cloud** (Advanced): Firebase / Google Cloud, below; also in Files & publishing → **Publish websites &
+- **Google Cloud** (Advanced): Firebase / Google Cloud and the Google Cloud CLI, below. Firebase is also in Files & publishing → **Publish websites &
   apps**.
 
 **Email**: the list has every mail account your assistant can use; add as many as you like.
@@ -651,6 +651,16 @@ connect a single-project JSON key. Credentials stay encrypted on this machine (A
 readable by the assistant. **Sign out** (on the Firebase / Google Cloud card) deletes the saved credentials (your live
 apps stay online). Each app sets its own Firebase project, Hosting site, preview, and rollback from its own **Publish /
 Status** panel on the app itself.
+
+**Google Cloud CLI** (Advanced): Google's `gcloud` tool, for looking things up in your Google Cloud and changing them
+when you approve. It is not part of Kriya's own download. **Install** gets it from Google into Kriya's own folder
+(about 70 to 105 MB, 500 MB on disk), with progress; no administrator is needed, and a `gcloud` of your own and its
+sign-in stay as they are. Then press **Sign in**, open the link on any device, sign in with Google, and paste the code
+Google shows. The card shows the version, the account and the project; type or choose another **Project ID** and press
+**Save**. Common commands that only read (lists, descriptions, logs) run at once. Every other command waits for an
+approval card that shows the exact command, account and project. The sign-in is kept encrypted on this computer and the
+assistant never sees it. **Update to …** appears when a newer Kriya brings a newer version. **Sign out** deletes the
+sign-in here and ends it at Google; **Remove** also deletes the tool. The Firebase sign-in is separate.
 
 **AI engines on your other computers**: each computer joined with Kriya Host has its own Claude Code, Codex and
 Antigravity sign-ins, in its dialog under Your computers (the **Engines** tab). **Sign in** there shows the engine's own

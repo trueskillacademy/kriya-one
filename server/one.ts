@@ -45,6 +45,7 @@ import * as memcap from './memcap.ts';
 import * as oneSkills from './oneskills.ts';
 import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
+import * as gcloudAccount from './gcloudaccount.ts';
 import * as githubAccount from './githubaccount.ts';
 import * as mailAccounts from './mailaccounts.ts';
 import { RelayError } from './phonerelay.ts';
@@ -509,6 +510,8 @@ export function init() {
   memcap.init({ read: readOwn, write: writeOwn }); // the memory index's limit: .one/memory.json
   // PUB1 ("Put it online", publish.ts): Firebase & GCP sign-in (server-only in .one/publish*), tier wizard, deployed sites.
   publish.init({ read: readOwn, write: writeOwn, dir });
+  // Settings → Sign-ins → Google Cloud CLI (gcloudaccount.ts): who is signed in in .one/gcloud.json, the sign-in sealed in .one/gcloud-secrets.json.
+  gcloudAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }), dir });
   https.init({ read: readOwn, write: writeOwn, dir });
   codetools.init({ read: readOwn, write: writeOwn });
   filesearch.init({ read: readOwn, write: writeOwn });
@@ -3020,6 +3023,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/oss')) { const r = await ossEngines.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/skills')) { const r = await oneSkills.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/accounts/firebase') || p.startsWith('/api/one/publish')) { const r = await publish.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/accounts/gcloud')) { const r = await gcloudAccount.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/codetools')) { const r = await codetools.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/files')) { const r = await filesearch.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/network')) { const r = await oneNetwork.route(req, res, p, method, ctx); if (r) return true; }

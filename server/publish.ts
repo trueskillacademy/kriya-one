@@ -657,7 +657,7 @@ function protectedRoots(): string[] {
   ].map((p) => path.resolve(p));
 }
 
-function isAllowedFolder(dir: string): boolean {
+export function isAllowedFolder(dir: string): boolean {
   if (!dir || !path.isAbsolute(dir) || dir.split(/[\\/]+/).includes('..')) return false;
   const real = realOr(dir);
   if (real === '/') return false;

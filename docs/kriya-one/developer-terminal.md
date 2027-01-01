@@ -72,7 +72,7 @@ tools the user-level way (below), or ask for them in the image.
 | Ubuntu packages | `apt install <name>` | yes: installed again on every start (`/agent/.provision`) |
 | Python packages | `pip install --user <pkg>` | yes: `~/.packages` (in `/home/agent`, a volume) |
 | npm CLIs | `npm install -g <pkg>` | yes: `~/.packages` |
-| gcloud | the tar.gz from Google, unpacked in `~/.packages/google-cloud-sdk`, `install.sh --path-update false`, then `ln -s ../google-cloud-sdk/bin/gcloud ~/.packages/bin/` | yes |
+| gcloud (in the container; on your own computer use Settings → Sign-ins → Google Cloud CLI, [GOOGLE-CLOUD.md](GOOGLE-CLOUD.md)) | the tar.gz from Google, unpacked in `~/.packages/google-cloud-sdk`, `install.sh --path-update false`, then `ln -s ../google-cloud-sdk/bin/gcloud ~/.packages/bin/` | yes |
 | AWS CLI v2 | `./aws/install -i ~/.packages/aws-cli -b ~/.packages/bin` (from Amazon's zip) | yes |
 | GitHub CLI | already in the image: `gh auth login` | the sign-in: yes (`~/.config/gh`) |
 | Files you edit | anywhere you can write | in `/agent`, `/home/agent`, `/shared`: yes; anywhere else: no |
