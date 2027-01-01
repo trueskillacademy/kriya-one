@@ -301,6 +301,8 @@ export type TgMessage = {
   forward_from?: unknown;
   forward_sender_name?: string;
   forward_from_chat?: unknown;
+  /** Written by another bot, which the user called in this chat (an inline bot). */
+  via_bot?: unknown;
 };
 
 const poller: { ac: AbortController | null; running: Promise<void> | null; status: 'off' | 'starting' | 'ok' | 'retrying' | 'stopped'; error: string | null } = { ac: null, running: null, status: 'off', error: null };
@@ -483,7 +485,7 @@ async function deliver(m: TgMessage, text: string) {
   s.last = { at: new Date().toISOString(), dir: 'in', what: saved.length ? `${saved.length} file${saved.length === 1 ? '' : 's'}` : 'a message' };
   save();
   const msg = store.postChat('user', text || (saved.length ? '(a file)' : ''), { telegram: true, ...(saved.length ? { attachments: saved } : {}), ...(forwarded ? { forwarded: true } : {}) });
-  origin.run(`telegram:${s.owner!.chatId}`, () => enqueue('you (telegram)', inboxText, { chat: msg.id, waits: !!(saved.length || notes.length || forwarded) })); // files and others' words wait for the next turn
+  origin.run(`telegram:${s.owner!.chatId}`, () => enqueue('you (telegram)', inboxText, { chat: msg.id, waits: !!(saved.length || notes.length || forwarded || m.via_bot) })); // files and others' words wait for the next turn
   // Approvals are decided in the panel only: say so right away (the assistant hears the message too).
   if (APPROVALISH.test(text) && store.state.approvals.some((a) => a.status === 'pending')) {
     await sendText(m.chat.id, 'Approvals can’t be given from Telegram. Open the panel (or the Kriya app) and press Approve there; nothing outward happens until you do.').catch(() => {});

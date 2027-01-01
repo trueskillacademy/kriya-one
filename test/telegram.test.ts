@@ -287,6 +287,12 @@ test('a forwarded message is someone else’s words: wrapped as untrusted conten
   assert.equal(item.waits, true, 'it waits for the next turn');
 });
 
+test('what another bot wrote into the chat waits for the next turn', async () => {
+  dm(OWNER, { text: 'A card from a bot', via_bot: { id: 99, is_bot: true, first_name: 'Cards' } });
+  const item = await until(() => inbox.find((i) => i.text.includes('A card from a bot')), 'the bot’s message');
+  assert.equal(item.waits, true);
+});
+
 test('files out: telegram_send_file sends a document; secrets, Kriya’s own folder, outside files and over 50 MB are refused', async () => {
   assert.ok(verbsFor('master').some(([n]) => n === 'telegram_send_file'));
   assert.ok(!verbsFor('worker').some(([n]) => n === 'telegram_send_file'), 'workers can’t');
