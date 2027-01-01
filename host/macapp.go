@@ -338,16 +338,22 @@ func macPut(c *Config, a map[string]any, id, slug, name, target string) (any, er
 		return nil, macBad("no_write", "%v", err)
 	}
 	defer os.RemoveAll(stage)
-	if err := macFetch(c, a, stage); err != nil {
+	// What the server sends has a folder of its own: beside it stand "name" and "before.app", which macHeal trusts after a
+	// build that was cut off. Were they to come from the server, an app nobody looked at could get into Applications.
+	sent := filepath.Join(stage, "sent")
+	if err := os.Mkdir(sent, 0o700); err != nil {
+		return nil, macBad("no_write", "%v", err)
+	}
+	if err := macFetch(c, a, sent); err != nil {
 		return nil, err
 	}
-	bundle := filepath.Join(stage, name)
-	if err := macCheck(stage, bundle, id, slug, kind); err != nil {
+	bundle := filepath.Join(sent, name)
+	if err := macCheck(sent, bundle, id, slug, kind); err != nil {
 		return nil, err
 	}
 	exe := filepath.Join(bundle, "Contents", "MacOS", slug)
 	if kind == "swift" {
-		if err := macCompile(stage, exe, dirs, major); err != nil {
+		if err := macCompile(sent, exe, dirs, major); err != nil {
 			return nil, err
 		}
 	}

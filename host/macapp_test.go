@@ -254,6 +254,40 @@ func TestMacAppInterrupted(t *testing.T) {
 	}
 }
 
+// The server sends, beside the app, what the Mac itself keeps there during a build ("name" and "before.app"), and the Mac is
+// switched off in the middle of the download: nothing of it may become a program at the next start.
+func TestMacAppInterruptedDownload(t *testing.T) {
+	m := playMac(t)
+	m.files = map[string]string{
+		"name":                                       tName,
+		"before.app/Contents/Info.plist":             tPlist(""),
+		"before.app/Contents/MacOS/" + tSlug:         "another program",
+		"before.app/Contents/Resources/app/app.json": `{"id":"` + tID + `"}`,
+	}
+	fetch := macFetch
+	macFetch = func(c *Config, a map[string]any, dest string) error {
+		if err := fetch(c, a, dest); err != nil {
+			return err
+		}
+		// Out of reach of the clean-up: what a Mac that is switched off now has when it starts again.
+		l, _ := filepath.Glob(filepath.Join(m.apps, macStage+"*"))
+		if len(l) != 1 {
+			t.Fatal(l)
+		}
+		if err := os.Rename(l[0], filepath.Join(m.apps, macStage+tSlug+".off")); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("switched off")
+	}
+	if r := callApp(t, nil); r["ok"] != false {
+		t.Fatal(r)
+	}
+	macHealAll()
+	if l, _ := os.ReadDir(m.apps); len(l) != 0 {
+		t.Fatalf("an app nobody looked at is there: %v", l)
+	}
+}
+
 func TestMacAppSwift(t *testing.T) {
 	m := playMac(t)
 	m.files[tName+"/Contents/MacOS/"+tSlug] = ""
