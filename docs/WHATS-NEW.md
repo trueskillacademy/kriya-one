@@ -11,6 +11,33 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.15 (2027-01-01)
+
+> Add to a request while Kriya works: one reply covers it all. From a Mac, make apps for that Mac, also when Kriya runs on another computer. Your phone looks like a phone in the OS view. New: usage widgets, desktop shortcuts to your apps, and Google Cloud's command line tool.
+
+### Workers & engines
+
+- **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and from Telegram. One reply covers all of it, and under each message you see whether it was taken in. Stop ends all of it. With Codex and Antigravity it waits as before.
+- **See how much of your plan is used (in the OS view)**: two desktop widgets, Gemini usage and Codex usage, show what is used and when it is new again. Reading the numbers doesn't use your plan.
+- **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's tool and signs you in with a link and a code. Your assistant can look things up; every command that isn't a common read command waits for your approval.
+
+### Browser & devices
+
+- **Apps for your MacBook from a Kriya on another computer**: Add New App asks where the app should run. On this MacBook makes a Mac app that works offline and without Kriya. It needs Kriya's Mac program and Kriya Host from this version.
+- **The phone looks like a phone (in the OS view on a computer)**: a thin edge with the live picture, and its buttons in a strip beside it. The edge is amber while Kriya uses the phone, with Take over beside it.
+- **A shortcut to your app on your computer**: tick Also put a shortcut on my computer when you make an app, or right-click its icon later. Kriya's desktop program asks you first.
+- **Clicks at the edge of the screen**: the web browser tool scrolls a link or button that is cut off into view before it clicks. Before, such a click could do nothing or press the wrong button.
+- **Small repairs in the OS view**: a message sent while the page loads no longer goes missing, app titles on a phone stay clear of the status bar, and a click on the icon in a title bar opens its menu.
+
+### Security
+
+- **Blocked addresses stay blocked**: a command your assistant runs can no longer reach the local network by writing a blocked address in another way.
+
+### Install
+
+- **Networks where IPv6 doesn't work**: commands your assistant runs reach sites over IPv4 there instead of waiting until they fail.
+- **Known limits**: this version was tested on Linux only. Apps for your MacBook and the desktop shortcuts have not been tried on a real Mac or Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
+
 ## 0.5.14 (2026-12-31)
 
 > Two fixes: Kriya's built-in tools, such as the web browser and file search, connect again in new Claude Code conversations, and they keep working after an update. If you come from 0.5.11, you also get everything new in 0.5.12.

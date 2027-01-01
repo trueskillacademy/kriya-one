@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.5.14](https://img.shields.io/badge/version-0.5.14-informational)](CHANGELOG.md)
+[![Version 0.5.15](https://img.shields.io/badge/version-0.5.15-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,14 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.5.14
+## What's new in 0.5.15
 
-- **Built-in tools connect again**: with a current Claude Code, the web browser, file search, file downloader and music player could fail to connect in a new conversation, above all after an update or a new install.
-- **New conversations use the updated Kriya (Linux and Mac)**: after an update they could still load parts from the older version's folder, and tools broke once that folder was removed. Open conversations are not ended.
+- **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and from Telegram. One reply covers all of it, and under each message you see whether it was taken in. Stop ends all of it. With Codex and Antigravity it waits as before.
+- **See how much of your plan is used (in the OS view)**: two desktop widgets, Gemini usage and Codex usage, show what is used and when it is new again. Reading the numbers doesn't use your plan.
+- **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's tool and signs you in with a link and a code. Your assistant can look things up; every command that isn't a common read command waits for your approval.
+- **Apps for your MacBook from a Kriya on another computer**: Add New App asks where the app should run. On this MacBook makes a Mac app that works offline and without Kriya. It needs Kriya's Mac program and Kriya Host from this version.
+- **The phone looks like a phone (in the OS view on a computer)**: a thin edge with the live picture, and its buttons in a strip beside it. The edge is amber while Kriya uses the phone, with Take over beside it.
+- **A shortcut to your app on your computer**: tick Also put a shortcut on my computer when you make an app, or right-click its icon later. Kriya's desktop program asks you first.
+- **Clicks at the edge of the screen**: the web browser tool scrolls a link or button that is cut off into view before it clicks. Before, such a click could do nothing or press the wrong button.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.5.14 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.14) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.15 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.15) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

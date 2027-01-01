@@ -1,38 +1,60 @@
 # Changelog
 
-## Unreleased
+## 0.5.15 (2027-01-01)
 
-- **Apps for your MacBook from a Kriya on another computer** (REMOTENATIVE1): when Kriya runs on a server and you look at it from a Mac, **Add
-  New App** asks **Where should it run?** **On this MacBook** makes a Mac app in your own Applications folder that works without Kriya and
+Add to a request while Kriya works, make apps for the Mac you look from, and see your phone as a phone. There are also usage widgets, desktop
+shortcuts to your apps, and Google's command line tool on demand.
+
+### Talking to Kriya
+
+- **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and
+  from Telegram, instead of waiting until all is done. One reply covers the request and what you added. Under the message you see whether it
+  was taken in or still waits. In the OS view the additions belong to the same request, with one Undo. Stop ends all of it, and a message
+  that was not read yet says so and is not run later. Codex and Antigravity can't take a message during a turn: there it waits as before, and says so.
+  From Telegram, files, forwarded messages and text written by another bot wait for the next turn.
+- **No lost message at the start**: a message sent in the OS view while the page was still loading no longer goes missing from the chat.
+
+### Apps
+
+- **Apps for your MacBook from a Kriya on another computer**: when Kriya runs on a server and you look at it from a Mac, **Add New App** asks
+  **Where should it run?** **On this MacBook** makes a Mac app in the Applications folder of your home folder that works without Kriya and
   offline, **In Kriya** one for all your devices, **On the web** one with its own address. The first time, one button sets the Mac up, after
   Kriya's own program there has asked you. Later changes go to the same Mac; if it sleeps, Kriya waits for it. Needs Kriya's Mac program and
   Kriya Host from this version. Where Kriya runs on the computer you sit at, nothing changes.
-- **The phone looks like a phone** (PHONEFRAME1): in the OS view on a computer, your phone is now only a thin edge with its live picture, without a
-  title bar or a page around it. Hold the edge to move it, pull a corner to resize it; it turns when the phone turns. Its buttons stand in a strip beside
-  it that comes when you move near, tap it or press F6. The edge is amber while Kriya uses the phone, with **Take over** beside it.
-- **Add to a request while Kriya works** (SENDNOW1): what you type or say goes into the running work at once, in Classic, in the OS view, on
-  the phone and from Telegram, instead of waiting until all is done. One reply covers the request and what you added. Under the message you
-  see whether it was taken in or still waits. In the OS view the additions belong to the same request, with one Undo. Stop ends all of it.
-  Codex and Antigravity can't take a message during a turn: there it waits as before, and says so.
-- **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
-  new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
-  only on a joined machine, the numbers come from there: update Kriya Host on that machine first.
-- **A shortcut to your app on your computer** (SHORTCUT1): when you make an app, tick **Also put a shortcut on my computer**. This now works in
-  Kriya's own desktop program too: it asks you, then puts the shortcut on the desktop of the computer you sit at. For an app you have already,
-  right-click its icon → **Put a shortcut on this computer**. A phone is offered this only where it can work.
-- **The plain shortcut file opens on Windows and on GNOME**: browsers on Windows renamed the old file so that it opened nothing, and GNOME's desktop
-  did not accept it.
-- **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's `gcloud` into Kriya's own folder,
+- **A shortcut to your app on your computer**: when you make an app, tick **Also put a shortcut on my computer**. In Kriya's own desktop
+  program it asks you, then puts the shortcut on the desktop of the computer you sit at. For an app you have already, right-click its icon →
+  **Put a shortcut on this computer**. A phone is offered this only where it can work.
+- **The plain shortcut file has the right kind for each system**: for Windows it is now a web page file, because browsers there renamed the
+  old one so that it opened nothing. GNOME's desktop did not accept the old file either.
+
+### OS view
+
+- **The phone looks like a phone**: on a computer, your phone is now only a thin edge with its live picture, without a title bar or a page
+  around it. Hold the edge to move it, pull a corner to resize it; it turns when the phone turns. Its buttons stand in a strip beside it that
+  comes when you move near, tap it or press F6. The edge is amber while Kriya uses the phone, with **Take over** beside it.
+- **Gemini usage and Codex usage**: two new widgets for the desktop show how much of each plan is used and when it is new again. Kriya reads
+  the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in only on a joined
+  machine, the numbers come from there: update Kriya Host on that machine first.
+- **Small repairs**: on a phone, an open app's title row stays clear of the status bar. The small Kriya window no longer cuts off letters. A
+  mouse click on the icon in a window's title bar opens its menu.
+
+### Google Cloud, web browser and network
+
+- **Google Cloud CLI on demand**: Settings → **Sign-ins** → **Google Cloud CLI** (Advanced) installs Google's `gcloud` into Kriya's own folder,
   with progress, and signs you in with a link and a code, also from another device. Your assistant can then look things up in your Google
   Cloud; every command that isn't a common read command waits for your approval of the exact command. A `gcloud` you already have isn't touched.
-- **Networks where IPv6 doesn't work**: commands your assistant runs now reach sites over IPv4 there instead of waiting until they fail.
 - **Clicks at the edge of the screen**: the web browser tool scrolls a link or button that is cut off at the edge into view before it clicks.
   Before, such a click could do nothing or press the wrong button. When a click seems to change nothing, the answer now also says if the page
   got no mouse press, or got the click beside everything. Some clicks on a slow computer that changed nothing, on a link in full view, are
   not explained by this and are still open.
-- **OS view**: on a phone, an open app's title row stays clear of the status bar; the small Kriya window no longer cuts off letters. A message
-  sent while the page was still loading no longer goes missing from the chat. A mouse click on the icon in a window's title bar opens its menu.
+- **Networks where IPv6 doesn't work**: commands your assistant runs now reach sites over IPv4 there instead of waiting until they fail.
 - **Guarded commands and the local network**: a blocked address written in another way (an IPv4 address inside an IPv6 one) is now blocked too.
+
+### Known limits
+
+- Tested on Linux only. Apps for your MacBook and the desktop shortcuts have not been tried on a real Mac or Windows PC, the phone's new look
+  not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- An app that hangs can still freeze the OS view. Reload the page.
 
 ## 0.5.14 (2026-12-31)
 
