@@ -45,7 +45,7 @@ for (const lost of [1, 3]) {
     if (!n) master.startMaster();
     enqueue('you', `question ${lost}`);
     await until('the turn', () => lines('prompts.jsonl').length === n + 1);
-    enqueue('you', `follow-up ${lost}`);
+    enqueue('you', `follow-up ${lost}`, { waits: true }); // not into the turn that runs (sendnow.ts): this is about the prompt after the compaction
     await until('the follow-up in the fresh session', () => lines('prompts.jsonl').length === n + 3);
     const [, summary, next] = lines('prompts.jsonl').slice(n);
     assert.match(summary!.text, /housekeeping/);

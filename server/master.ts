@@ -15,6 +15,7 @@ import { config, paths, REPO } from './config.ts';
 import { guardSection } from './guard.ts';
 import { hostWorkersReference, hostWorkersSection } from './hostworkers.ts';
 import { drain, formatInbox, inboxEvents, requeue, turnEvents, turnOrigin } from './inbox.ts';
+import * as sendnow from './sendnow.ts';
 import { agentHarnessLabel, harnessInfo, newHarnessSession, type HarnessSession } from './harness.ts';
 import { hasSession, killSession, paneInfo } from './tmux.ts';
 import { instructionFile } from './instructions.ts';
@@ -432,6 +433,7 @@ Each prompt is your inbox: items tagged with where they came from, e.g. \`[you �
 \`[approval · …]\` (a decision on something you asked to approve), \`[canvas c3 "Post" v2 · …]\` (sent from inside a
 canvas page), \`[worker "seo" (wab12) finished: done · …]\`, \`[worker … asks · …]\`, \`[worker … stalled · …]\`,
 \`[watchdog · …]\` and \`[setup changed · …]\` (the user's setup changed: what is new, and what to read). Handle all of them.
+What the user sends while you work reaches you between two steps, tagged the same way: usually it adds to the request.
 
 ## Show work on the canvas, get approval
 
@@ -770,6 +772,28 @@ function takenBack() {
   if (items.length) requeue(items);
 }
 
+/** The items of the turn that runs: messages join them while it runs (sendnow.ts). */
+interface Live {
+  items: InboxItem[];
+}
+
+/**
+ * A turn is over, and the engine never read some of the messages handed to it. Stopped: they were stopped with it, and the
+ * chat says so. Else they are in front of the inbox again and come with the next turn.
+ */
+function notRead(items: InboxItem[], reason: string) {
+  const ids = masterSession.unread ?? [];
+  const left = items.filter((i) => ids.includes(i.id));
+  if (!left.length) return;
+  warm = false; // its program was ended with them in its queue
+  const stopped = reason === 'cancelled';
+  sendnow.mark(left, stopped ? 'stopped' : 'waits');
+  if (stopped) return;
+  for (const i of left) items.splice(items.indexOf(i), 1);
+  requeue(left);
+  turnEvents.emit('back', left);
+}
+
 async function loop() {
   if (running) return;
   running = true;
@@ -785,7 +809,11 @@ async function loop() {
       const r = await runTurn(null);
       // It had never gone in: again. Else the summary that went ahead of it is in too.
       if (!r.sent) takenBack();
-      else store.update((s) => (s.carryOver = null));
+      else {
+        notRead(store.state.inTurn ?? [], r.reason);
+        store.update((s) => (s.carryOver = null));
+      }
+      sendnow.mark(store.state.inTurn ?? [], null);
     }
     store.update((s) => (s.inTurn = []));
     for (;;) {
@@ -837,15 +865,20 @@ async function loop() {
         continue;
       }
       if (store.state.inbox.length && agentsOn()) {
-        const items = drain();
+        const turn: Live = { items: drain() };
+        const items = turn.items;
         // Saved with the drain: they are in one place or the other, whenever the server ends.
         store.update((s) => (s.inTurn = items));
         // The first prompt after a compaction carries the summary and the last messages.
         const carry = store.state.carryOver;
+        sendnow.mark(items, null);
         turnEvents.emit('start', items);
-        const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { items });
+        const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { turn });
+        // turn.items: with what joined, or what runs since as a turn of its own (runTurn).
+        if (r.sent) notRead(turn.items, r.reason);
         store.update((s) => (s.inTurn = []));
-        turnEvents.emit('end', { items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
+        sendnow.mark(turn.items, null);
+        turnEvents.emit('end', { items: turn.items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
         // What the turn changed in memory/ (a harness without the guard hook, or a write the hook missed): logged as the assistant's.
         try {
           memlog.scan('assistant');
@@ -858,7 +891,7 @@ async function loop() {
         if (problem === NO_ENGINE_READY && startProblem !== NO_ENGINE_READY && r.reason !== 'signed-out') store.postChat('event', NO_ENGINE_READY, { kind: 'no-engine', error: true });
         startProblem = problem;
         if (!r.sent) {
-          requeue(items);
+          requeue(turn.items);
           // Don't spin on a session that won't start; the next inbox item (or Restart) tries again. A prompt that was
           // lost on its way in gets one more try by itself, in a session started afresh.
           if (r.error === PROMPT_LOST && !lostOnce) {
@@ -907,7 +940,7 @@ export function startProblemOf(reason: string | undefined, error: string | undef
   return error ? `The assistant can’t start: ${error}` : null;
 }
 
-async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: InboxItem[] } = {}) {
+async function runTurn(prompt: string | null, opts: { quiet?: boolean; turn?: Live } = {}) {
   // The CLAUDE.md follows the setup (the tools, a phone, a machine …), so it's rewritten before every turn; a running
   // session hears what changed in a note at the top of the prompt (setupNote, N17).
   writeMasterFiles();
@@ -918,23 +951,63 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
   if (indexTold?.note) prompt = `${indexTold.note}\n\n${prompt}`;
   let activity: ChatMessage | null = null;
   // A watchdog check is silent unless it finds something: its steps reach the chat only with a real reply.
-  const watchdogOnly = !!opts.items?.length && opts.items.every(isWatchdogItem);
-  const steps: { tool: string; text: string; ts: string; ok?: boolean }[] = [];
+  const watchdogOnly = () => !!opts.turn?.items.length && opts.turn.items.every(isWatchdogItem);
+  let steps: { tool: string; text: string; ts: string; ok?: boolean }[] = [];
   let said: string | null = null; // the SAY line already sent early (one per turn)
   // The "stay free" guard counts this turn's tool calls (not housekeeping's).
   delegateGuard.turnStart();
   const nudgeAt = opts.quiet ? 0 : nudgeAfter();
   const begun = Date.now();
-  const turn = masterSession.runTurn(masterSpec(), prompt, {
+  /** What a turn said, in the chat. */
+  const settle = (text: string): { text: string; silent: boolean } => {
+    const settled = opts.turn ? settleTurn(opts.turn.items, text) : { silent: false, text };
+    if (settled.silent) return { text: '', silent: true };
+    if (watchdogOnly() && steps.length) store.postChat('activity', '', { steps });
+    if (settled.text && !opts.quiet) {
+      // A reply to something said aloud starts with "SAY: …", the line the UI reads out (hands-free).
+      const { say, body } = splitSay(settled.text);
+      store.postChat('assistant', body, { ...(say ? { say } : {}), ...turnOrigin(true) });
+    }
+    return settled;
+  };
+  const session = masterSession;
+  let reached = false;
+  const turn = session.runTurn(masterSpec(), prompt, {
     timeoutMs: 60 * 60_000,
+    onReached: () => {
+      reached = true;
+      sendnow.pull();
+    },
+    onRead: (ids) => sendnow.mark((opts.turn?.items ?? store.state.inTurn ?? []).filter((i) => ids.includes(i.id)), 'in'),
+    // A message came too late for the turn: that one ends here with its reply, and the next one begins with the message.
+    onNext: (ids, reply) => {
+      const items = opts.turn?.items ?? store.state.inTurn ?? [];
+      const later = items.filter((i) => ids.includes(i.id) || session.owes?.(i.id));
+      if (!later.length || opts.quiet) return;
+      for (const i of later) items.splice(items.indexOf(i), 1);
+      sendnow.mark(items, null);
+      const settled = settle(reply);
+      if (opts.turn) {
+        turnEvents.emit('end', { items, sent: true, ok: true, text: settled.text, reason: 'done', ...(settled.silent ? { silent: true } : {}) });
+        opts.turn.items = later;
+      }
+      store.update((s) => (s.inTurn = later));
+      activity = null;
+      steps = [];
+      said = null;
+      delegateGuard.turnStart();
+      if (!opts.turn) return;
+      turnEvents.emit('start', later);
+      open();
+    },
     onEvent: (e) => {
       // A spoken reply's SAY line goes out as soon as the transcript has it (voice.ts earlySay).
-      if (e.kind === 'text' && !said && !watchdogOnly && !opts.quiet) said = earlySay(e.text, { ...turnOrigin() });
+      if (e.kind === 'text' && !said && !watchdogOnly() && !opts.quiet) said = earlySay(e.text, { ...turnOrigin() });
       if (e.kind === 'tool') {
         delegateGuard.toolEvent(e.name, nudgeAt);
         steps.push({ tool: e.name, text: e.summary, ts: new Date().toISOString() });
         bus.publish({ type: 'activity', who: 'master', text: e.summary, tool: e.name });
-        if (watchdogOnly) return;
+        if (watchdogOnly()) return;
         if (!activity) activity = store.postChat('activity', '', { steps });
         else store.updateChat(activity.id, { meta: { steps } });
       } else if (e.kind === 'tool_result' && !e.ok) {
@@ -943,24 +1016,24 @@ async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: I
       }
     },
   });
+  // The user's messages go into it from now on, once the engine has the prompt. Not into housekeeping, nor into a turn that a
+  // restart of the server found running: nobody here waits for the end of that one.
+  const open = () => opts.turn && session.steer && sendnow.openTurn({
+    items: opts.turn.items,
+    takes: () => reached && !!session.takes,
+    hand: (text, id) => void session.steer!(text, id).catch((e) => console.error(`master: a message did not go in: ${(e as Error).message}`)),
+  });
+  open();
   void publishView(true);
-  const r0 = await turn.finally(() => void publishView(true));
+  const r0 = await turn.finally(() => (sendnow.closeTurn(), void publishView(true)));
   const r = notSignedInExit(r0, masterHarness);
   if (r.ok) {
     noteStart(begun, prompt ?? '');
     setupTold?.commit();
     indexTold?.commit();
-    const settled = opts.items ? settleTurn(opts.items, r.text) : { silent: false, text: r.text };
-    if (settled.silent) return { ...r, text: '', silent: true };
-    if (watchdogOnly && steps.length) store.postChat('activity', '', { steps });
-    if (settled.text && !opts.quiet) {
-      // A reply to something said aloud starts with "SAY: …", the line the UI reads out (hands-free).
-      const { say, body } = splitSay(settled.text);
-      store.postChat('assistant', body, { ...(say ? { say } : {}), ...turnOrigin(true) });
-    }
-    return { ...r, text: settled.text, silent: false };
+    return { ...r, ...settle(r.text) };
   }
-  if (opts.items) noteFailed(opts.items, r.sent ? `the turn ended early (${r.error ?? r.reason})` : `couldn't reach the assistant (${r.error ?? r.reason})`);
+  if (opts.turn) noteFailed(opts.turn.items, r.sent ? `the turn ended early (${r.error ?? r.reason})` : `couldn't reach the assistant (${r.error ?? r.reason})`);
   if (r.reason === 'cancelled') {
     store.postChat('event', 'Interrupted.');
   } else {
@@ -1167,7 +1240,7 @@ export function harnessView() {
   return {
     harness: masterHarness,
     harnessLabel: agentHarnessLabel(masterHarness, masterModel()),
-    ...(masterHarness === 'codex' || masterHarness === 'agy' ? { midTurn: `${harnessInfo(masterHarness).label} takes a new message at its next turn, not during this one.` } : {}),
+    ...(!harnessInfo(masterHarness).caps.midTurnInput ? { midTurn: `${harnessInfo(masterHarness).label} takes a new message at its next turn, not during this one.` } : {}),
     // NAT-SW1: an engine switch waiting for the old engine's reply.
     ...(harnessSwitch ? { harnessSwitch: { from: harnessSwitch.from, to: harnessSwitch.to, note: `Switches to ${harnessInfo(harnessSwitch.to).label} after this reply` } } : {}),
   };
@@ -1337,7 +1410,8 @@ async function runHarnessSwitch() {
         masterSession = old;
         store.postChat('event', `Switching to ${harnessInfo(sw.to).label} after this reply: ${harnessInfo(sw.from).label} finishes the turn it is on first.`, { kind: 'engine-switch', pending: true, from: sw.from, to: sw.to });
         void publishView();
-        await runTurn(null);
+        const r = await runTurn(null);
+        if (r.sent) notRead(store.state.inTurn ?? [], r.reason);
       } else {
         // Its session is gone (the turn died with it): nothing to wait for, and nothing for the new engine to resume.
         console.log(`master: the ${harnessInfo(sw.from).label} turn in flight ended with its session; switching to ${harnessInfo(sw.to).label}`);
@@ -1373,7 +1447,11 @@ export function startMaster() {
   const was = (store.state.masterHarness ?? 'claude') as MasterHarness;
   if (was !== masterHarness) harnessSwitch = { from: was, to: masterHarness };
   writeMasterFiles();
-  inboxEvents.on('item', kickMaster);
+  sendnow.settleMarks();
+  inboxEvents.on('item', (i: InboxItem) => {
+    kickMaster();
+    sendnow.arrived(i, masterSession.isBusy || !!currentOp);
+  });
   kickMaster();
   // Busy: a turn (or a compaction / clear) is running or about to.
   startWatchdog(() => running || masterSession.isBusy || !!currentOp || !!pendingOp || !!pendingSwitch);

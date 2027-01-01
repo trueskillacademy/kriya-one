@@ -9,6 +9,7 @@ import * as guard from './guard.ts';
 import { harnessInfo, newHarnessSession } from './harness.ts';
 import { enqueue, turnEvents, type TurnEnd } from './inbox.ts';
 import * as ws from './linkws.ts';
+import { mark, wentIn, type Sent } from './sendnow.ts';
 import { newId, store, type Approval, type InboxItem, type Worker } from './store.ts';
 import { claimTake } from './takes.ts';
 import { listTools } from './tools.ts';
@@ -23,10 +24,10 @@ import { splitSay } from './voice.ts';
 // This file is Kriya's side of it: the requests, the calls app_open, app_look, app_do and app_show, Stop and Undo, the
 // HTTP calls and the page's socket.
 //
-//   - There is one Kriya. A request goes into the main session's inbox like any chat message (or, when that session is
-//     busy with something else and its engine can take it, into the turn that runs). Nothing here starts an engine.
+//   - There is one Kriya. A request goes into the main session's inbox like any chat message, and from there into the turn
+//     that runs, when its engine can take it (sendnow.ts). Nothing here starts an engine.
 //   - A `turn` is one turn of that session; a `job` is one request: its steps, one Undo. The calls of a turn belong to
-//     its job. A Classic message whose turn works in an app gets a job too.
+//     its job. What is said while it runs adds to it: the same job. A Classic message whose turn works in an app gets a job too.
 //   - An ordinary worker may be given one app for a longer job (spawn_worker with `app`). Its steps are a job of their own.
 //   - The apps live in the open page. A call goes there and back over the page's socket (universebridge.ts).
 //   - Stop: the calls are refused from that moment and the open step is rolled back; the session's turn is interrupted
@@ -64,6 +65,8 @@ interface Job {
   worker: string | null;
   /** The person asked for it here, not in Classic. */
   here: boolean;
+  /** What was added while it ran, in the person's words. */
+  adds?: string[];
   /** Milliseconds from the request to the first change on the screen, and to the end. */
   at: number;
   first: number | null;
@@ -77,8 +80,6 @@ interface Turn {
   /** It holds something else too (a Classic message, a worker's report): closing the OS view leaves it running. */
   shared: boolean;
   stopped: boolean; stoppedAt?: number;
-  /** The engine is being asked to take a request into this turn. */
-  joining?: boolean;
   /** Its beginning was not seen here: the server was restarted in the middle. */
   unseen: boolean;
 }
@@ -226,6 +227,8 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   if (listening) return;
   listening = true;
   turnEvents.on('start', (items: InboxItem[]) => f.on && began(items));
+  turnEvents.on('join', (items: InboxItem[]) => f.on && joined(items));
+  turnEvents.on('back', (items: InboxItem[]) => f.on && back(items));
   turnEvents.on('end', (e: TurnEnd) => f.on && ended(e));
   bus.on('event', (e: UpaEvent) => void (e.type === 'workers' && settleGiven()));
 }
@@ -283,40 +286,26 @@ async function ask(said: string, via: Via, id = newId('u'), words = message(said
   if (!live()) before = { job, undone, note };
   note = null;
   cutOff = null;
-  store.postChat('user', said, { ...(files.length ? { attachments: files } : {}), universe: { via, id }, ...(via === 'voice' ? { voice: true } : {}) });
-  // Busy with something that is not a request from here: the turn that runs can take it, with some engines.
-  if (turn && !turn.unseen && (!turn.job || (turn.shared && turn.job.state !== 'running'))) {
-    const t = turn;
-    const j = newJob(said || nameOfFiles(files), via, id);
-    Object.assign(t, { job: j, shared: true, stopped: false, joining: true });
-    const took = await deps.main.steer(`[you${via === 'voice' ? ' (spoken)' : ''}, in the ${NAME}, while you work] ${words}`).catch(() => false);
-    t.joining = false;
-    if (took) {
-      f.open = [...f.open, { id, said, via, files, item: '' }];
-      if (turn === t && t.job === j) show(j);
-      changed();
-      return { how: 'started' };
-    }
-    if (t.job === j) t.job = null;
-  }
+  const m = store.postChat('user', said, { ...(files.length ? { attachments: files } : {}), universe: { via, id }, ...(via === 'voice' ? { voice: true } : {}) });
   const soon = !turn && !waiting.length;
   const r: Request = { id, said, via, files, item: '' };
   waiting.push(r);
   f.open = [...f.open, r];
-  put(via === 'voice' ? 'you (spoken)' : 'you', words, r, same);
+  const item = put(via === 'voice' ? 'you (spoken)' : 'you', words, r, same, m.id);
   changed();
-  return { how: soon ? 'started' : 'next' };
+  return { how: soon ? 'started' : wentIn(item) ? 'joined' : 'next' };
 }
 const nameOfFiles = (files: Attachment[] = []) => files.map((a) => a.name).join(', ');
 const heardOf = (r: Request) => r.said || nameOfFiles(r.files);
 /** Into Kriya's inbox. An idle Kriya begins with it inside enqueue, before its id is known here: `adding` is it then. */
 let adding: { r?: Request; same?: Job } | null = null;
-function put(from: string, words: string, r?: Request, same?: Job) {
+function put(from: string, words: string, r?: Request, same?: Job, chat?: string) {
   adding = { r, same };
   try {
-    const item = enqueue(from, words);
+    const item = enqueue(from, words, { chat });
     if (r) r.item = item.id;
     if (same && adding) goesOn.set(item.id, same);
+    return item;
   } finally {
     adding = null;
   }
@@ -333,7 +322,8 @@ const forget = (ids: string[]) => void (f.open = f.open.filter((r) => !ids.inclu
 function began(items: InboxItem[]) {
   const now = adding;
   adding = null; // taken: put() has nothing to remember for later
-  const mine = waiting.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
+  // Also one that had joined the turn before, and came too late for it.
+  const mine = f.open.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
   waiting = waiting.filter((r) => !mine.includes(r));
   turn = { job: null, shared: items.length > mine.length, stopped: false, unseen: false };
   // Stop was pressed again while the turn before this one was ending: it was meant for this one too.
@@ -349,11 +339,46 @@ function began(items: InboxItem[]) {
   } else if (mine.length) show((turn.job = newJob(mine.map(heardOf).join(' '), mine.at(-1)!.via, mine[0]!.id)));
   changed();
 }
+/** Messages went into the turn that runs (sendnow.ts). */
+function joined(items: InboxItem[]) {
+  const now = adding;
+  const t = turn;
+  const mine = waiting.filter((r) => r === now?.r || items.some((i) => i.id === r.item));
+  const on = now?.same ?? items.map((i) => goesOn.get(i.id)).find((j) => j);
+  adding = null;
+  for (const i of items) goesOn.delete(i.id);
+  waiting = waiting.filter((r) => !mine.includes(r));
+  if (!t) return;
+  if (items.length > mine.length) t.shared = true;
+  if (!mine.length) return changed();
+  const words = mine.map(heardOf);
+  if (t.job?.state === 'running') {
+    // It adds to the request that runs: one job, one Undo, one reply.
+    t.job.adds = [...(t.job.adds ?? []), ...words];
+    t.job.here = true;
+    t.job.via = mine.at(-1)!.via;
+  } else {
+    // Kriya was busy with something else.
+    if (on) jobs = jobs.filter((j) => j !== on);
+    const j = on ? Object.assign(on, { state: 'running', title: 'Going on', at: Date.now(), first: null, total: null }) : newJob(words.join(' '), mine.at(-1)!.via, mine[0]!.id);
+    Object.assign(t, { job: j, shared: true, stopped: false });
+    show(j);
+  }
+  changed();
+}
+/** The turn ended before it read them: they wait again, in front. */
+function back(items: InboxItem[]) {
+  const mine = f.open.filter((r) => !waiting.includes(r) && items.some((i) => i.id === r.item));
+  waiting = [...mine, ...waiting];
+  const words = mine.map(heardOf);
+  if (turn?.job?.adds) turn.job.adds = turn.job.adds.filter((w) => !words.includes(w));
+  changed();
+}
 function ended(e: TurnEnd) {
   const t = turn;
   turn = null;
   const ids = e.items.map((i) => i.id);
-  const mine = f.open.filter((r) => !waiting.includes(r) && (ids.includes(r.item) || (!r.item && t?.job?.id === r.id)));
+  const mine = f.open.filter((r) => !waiting.includes(r) && ids.includes(r.item));
   if (!e.sent) {
     // The words are in the inbox again and come with a later turn (master.ts requeue); one Stop was pressed on is taken out.
     if (t?.stopped) drop(mine);
@@ -363,7 +388,7 @@ function ended(e: TurnEnd) {
   }
   forget(mine.map((r) => r.id));
   const j = t?.job;
-  if (!j || j.state !== 'running' || t!.joining) return changed();
+  if (!j || j.state !== 'running') return changed();
   // Stopped from Classic: what is half done in an app is taken back here too.
   if (e.reason === 'cancelled') void halt('Stopped', true);
   else if (!e.ok) finish(j, 'failed', e.reason === 'timeout' ? 'It took too long and was ended.' : 'Kriya’s turn ended early. The chat says why.');
@@ -695,8 +720,9 @@ function answer(b: any) {
 const working = (): Job[] => [...(live() ? [job!] : []), ...[...workerJobs.values()].filter((j) => j.state === 'running')];
 
 /** Take these requests out of Kriya's inbox: they were never begun. */
-function drop(rs: Request[]) {
+function drop(rs: Request[], sent: Sent = 'stopped') {
   if (!rs.length) return;
+  mark(store.state.inbox.filter((i) => rs.some((r) => r.item === i.id)), sent);
   waiting = waiting.filter((r) => !rs.includes(r));
   store.update((s) => (s.inbox = s.inbox.filter((i) => !rs.some((r) => r.item === i.id))));
   forget(rs.map((r) => r.id));
@@ -745,7 +771,7 @@ function goOn() {
   if (!canGoOn()) throw new UniverseError(409, 'nothing', 'There is nothing to go on with.');
   const j = job!;
   const did = j.steps.length ? `Finished and still there: ${j.steps.map((s) => `${nameOf(s.app)}: ${s.label}`).join('; ')}.` : 'Nothing of it was finished.';
-  return ask('Go on', 'typed', newId('u'), `Go on with this request, it was cut off: ${JSON.stringify(j.said)}. ${did} Look at what is there first, then do only the rest.\n${onScreen(seen())}`, j);
+  return ask('Go on', 'typed', newId('u'), `Go on with this request, it was cut off: ${JSON.stringify([j.said, ...(j.adds ?? [])].join('\n'))}. ${did} Look at what is there first, then do only the rest.\n${onScreen(seen())}`, j);
 }
 
 let turning: Promise<unknown> = Promise.resolve();
@@ -840,7 +866,7 @@ async function small(said: string, m: { app: string; label: string; commands: Re
 }
 
 function remove(b: any) {
-  drop(waiting.filter((r) => r.id === b?.id));
+  drop(waiting.filter((r) => r.id === b?.id), 'out');
   changed();
   return {};
 }
@@ -871,7 +897,7 @@ export function state() {
     error: null,
     selection: selection && { app: selection.app, label: selection.label },
     front: view.front && { id: view.front, name: nameOf(view.front), file: view.files[view.front] ?? '' },
-    joins: harnessInfo(config.masterHarness).name === 'claude' || harnessInfo(config.masterHarness).name === 'local',
+    joins: harnessInfo(config.masterHarness).caps.midTurnInput,
     undo: LAST()?.name ?? null,
     redo: canRedo(undone.at(-1)) ? undone.at(-1)!.name : null,
   };
@@ -923,7 +949,7 @@ export function restore() {
     show(newJob(rest.map(heardOf).join(' '), rest[0]!.via, rest[0]!.id, { title: 'Kriya was restarted and goes on' }));
     turn = { job, shared: false, stopped: false, unseen: true };
     watchUnseen();
-  } else if (rest.length) cutOff = rest.at(-1)!;
+  } else if (rest.length) cutOff = { ...rest.at(-1)!, said: rest.map((r) => r.said).filter(Boolean).join('\n'), files: rest.flatMap((r) => r.files ?? []) };
   save();
 }
 

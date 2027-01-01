@@ -53,6 +53,7 @@ import * as activityLog from './activitylog.ts';
 import * as hostWorkers from './hostworkers.ts';
 import * as mailbox from './mailbox.ts';
 import { DEFAULT_WINDOW_MS, enqueue, noteActivity, origin, panelActive, panelConnected } from './inbox.ts';
+import { wentIn } from './sendnow.ts';
 import { harnessView, interruptMaster, masterModel, masterSession, masterView, requestHousekeeping, requestModelSwitch, restartMaster } from './master.ts';
 import { claudeModels, claudeModelsLive } from './claudemodels.ts';
 import { modelChoices, ModelSwitchError } from './modelswitch.ts';
@@ -832,8 +833,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const meta = { ...(attachments.length ? { attachments } : {}), ...(voice ? { voice: true } : {}), ...(panelAuth.fromPanel(req) ? {} : { fromPage: true }) };
     const msg = store.postChat('user', text, Object.keys(meta).length ? meta : undefined);
     // Spoken messages are tagged so the master answers with a line to read aloud.
-    enqueue(voice ? 'you (spoken)' : 'you', withFiles(text, attachments));
-    return json(res, 200, { message: msg });
+    const item = enqueue(voice ? 'you (spoken)' : 'you', withFiles(text, attachments), { chat: msg.id, waits: !panelAuth.fromPanel(req) });
+    return json(res, 200, { message: msg, joined: wentIn(item) });
   }
   // The desk panel's answer to a desk-action it was sent (desk.ts): {id, ok, result?, error?, file?: {name, base64}}.
   if (p === '/api/desk/result' && method === 'POST') {

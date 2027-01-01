@@ -28,7 +28,7 @@ const reg = await import('../server/universeapps.ts');
 const { TIME, SIZE, PAGE_WAIT, fit } = await import('../server/universebridge.ts');
 const canvas = await import('../server/canvas.ts');
 const guard = await import('../server/guard.ts');
-const { enqueue } = await import('../server/inbox.ts');
+const { enqueue, turnEvents } = await import('../server/inbox.ts');
 const { callVerb, inputOf, verbsFor, VERBS } = await import('../server/verbs.ts');
 PAGE_WAIT.ms = 200;
 
@@ -56,7 +56,7 @@ const call = async (name: string, body: unknown = {}) => {
   return { status: r.status, ...((await r.json()) as any) };
 };
 let n = 0;
-const say = (text: string) => call('say', { text, via: 'typed', id: `m${++n}` });
+const say = (text: string, more: { via?: string } = {}) => call('say', { text, via: 'typed', id: `m${++n}`, ...more });
 const until = async (f: () => unknown, what = String(f)) => {
   for (let i = 0; i < 300; i++) {
     if (await f()) return;
@@ -242,7 +242,58 @@ test('what costs context comes once per conversation: how a message is meant, ho
   assert.ok((await K.verb('app_open', { app: 'cards' })).guide);
 });
 
-test('Classic writes during app work: it waits and is the next turn; its own work in an app gets a Stop and an Undo here', async () => {
+test('more words during the request join it: one job, one Undo, one reply; a message from Classic goes in too', async () => {
+  const p = await desk('cards');
+  await say('Add one');
+  const t = await turnAt();
+  await add('one');
+  enqueue('you', 'What is the weather?');
+  assert.equal((await say('Also add two')).how, 'joined');
+  assert.equal((await say('said aloud', { via: 'voice' })).how, 'joined');
+  assert.deepEqual([p.state.phase, p.state.job.state, p.state.heard, p.state.waiting], ['working', 'running', 'Add one', []]);
+  assert.equal(K.turns.length, 1);
+  assert.deepEqual(t.steered.map((x) => x.split('\n')[1]), ['What is the weather?', 'Also add two', 'said aloud']);
+  assert.match(t.steered[1]!, /^\[you · .*sent while you work.*\]\nAlso add two\n\[on the screen\]/);
+  assert.match(t.steered[2]!, /^\[you \(spoken\) · /);
+  assert.equal(p.state.job.via, 'voice', 'the reply is said aloud');
+  const marks = () => store.chatMessages(20).filter((m) => m.role === 'user').slice(-2).map((m) => m.meta?.sent);
+  assert.deepEqual(marks(), ['soon', 'soon']);
+  await add('two');
+  t.end('SAY: Done.\nOne, two, sunny.');
+  await until(() => p.state.phase === 'done');
+  assert.deepEqual([K.turns.length, store.state.inbox.length, universe._test.saved().open.length], [1, 0, 0]);
+  await call('undo');
+  assert.deepEqual(items(p, 'cards'), [], 'one Undo for all of it');
+});
+
+test('Stop with words that joined: all of it is stopped, and “Go on” knows them', async () => {
+  const p = await desk('cards');
+  await say('Add one');
+  await turnAt();
+  await say('and two');
+  await call('stop');
+  await until(() => p.state.phase === 'stopped');
+  assert.deepEqual([K.interrupts, K.turns.length, store.state.inbox.length], [1, 1, 0]);
+  await call('go-on');
+  assert.match((await turnAt(1)).prompt, /cut off: "Add one\\nand two"/);
+});
+
+test('words the turn never read wait again, and are the next request', async () => {
+  const p = await desk('cards');
+  await say('Add one');
+  const t = await turnAt();
+  await say('Add two');
+  const late = t.items.pop()!; // as master.ts notRead does it
+  store.update((s) => s.inbox.unshift(late));
+  turnEvents.emit('back', [late]);
+  await until(() => p.state.waiting[0]?.text === 'Add two');
+  t.end('One.');
+  assert.match((await turnAt(1)).prompt, /Add two/);
+  await until(() => p.state.heard === 'Add two');
+});
+
+test('an engine that takes nothing during a turn: Classic’s words wait and are the next turn; its own work in an app gets a Stop and an Undo here', async () => {
+  K.steers = false;
   const p = await desk('cards');
   await say('Add one');
   const t = await turnAt();
@@ -251,7 +302,6 @@ test('Classic writes during app work: it waits and is the next turn; its own wor
   assert.equal((await say('Add two')).how, 'next');
   assert.deepEqual(p.state.waiting.map((w: any) => w.text), ['Add two']);
   assert.equal(K.turns.length, 1);
-  assert.deepEqual(t.steered, [], 'never pushed into the running request: each keeps its own Undo');
   t.end('One.');
   const t2 = await turnAt(1);
   assert.match(t2.prompt, /weather[\s\S]*Add two/);
@@ -273,9 +323,9 @@ test('Kriya is busy with something else: Claude Code takes the request into that
   const p = await desk('cards');
   enqueue('you', 'Write a long letter');
   const t = await turnAt();
-  assert.equal((await say('Add one')).how, 'started');
+  assert.equal((await say('Add one')).how, 'joined');
   assert.equal(t.steered.length, 1);
-  assert.match(t.steered[0]!, /^\[you, in the OS view, while you work\] Add one\n\[on the screen\]/);
+  assert.match(t.steered[0]!, /^\[you · .*sent while you work.*\]\nAdd one\n\[on the screen\]/);
   assert.equal(p.state.phase, 'working');
   await add('one');
   t.end('The letter is done, and one is added.');
@@ -389,6 +439,7 @@ test('Stop before Kriya has begun: the words are taken out of its inbox; Classic
 });
 
 test('Stop in Classic: the half-done step in the app is taken back too, what waits stays', async () => {
+  K.steers = false;
   const p = await desk('cards');
   await say('Add one');
   const t = await turnAt();
@@ -429,6 +480,7 @@ test('no page open: said at once and plainly, so that Kriya does it another way'
 });
 
 test('a restart in the middle: a turn that goes on is shown and can be stopped; a waiting one stays; a lost one asks', async () => {
+  K.steers = false;
   const p = await desk('cards');
   await say('Add one');
   const t = await turnAt();
@@ -459,6 +511,25 @@ test('a restart in the middle: a turn that goes on is shown and can be stopped; 
   await call('cut', { again: true });
   await until(() => /Add three/.test(K.turns.at(-1)!.prompt) && !K.turns.at(-1)!.over);
   void p;
+});
+
+test('a restart in the middle, with words that had joined: they belong to the turn that goes on, or to what is asked', async () => {
+  await desk('cards');
+  await say('Add one');
+  await turnAt();
+  await say('Add two');
+  universe._test.crash();
+  init();
+  universe.restore();
+  let q = await desk('cards');
+  assert.deepEqual([q.state.phase, q.state.heard, q.state.waiting.length], ['working', 'Add one Add two', 0]);
+  await say('Add three'); // joins the turn; then that is lost
+  universe._test.crash();
+  K.now = null;
+  init();
+  universe.restore();
+  q = await desk('cards');
+  assert.equal(q.state.cut, 'Add one\nAdd two\nAdd three');
 });
 
 test('an engine that is not ready: the words are kept and said so; one that fails: said, and it can go on', async () => {

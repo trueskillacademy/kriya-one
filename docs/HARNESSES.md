@@ -417,7 +417,7 @@ drives it only through `HarnessSession`:
 | auto-compact | at the threshold | skipped: the context % is unknown (`caps.contextPct`) | skipped | skipped |
 | busy detection (item 43) | ✓ | ✓ (the Claude adapter) | the turn process | the turn process |
 | plan limits (item 44) | ✓ | none (`rateLimits: null`) | none; a usage-limit message is the reply | none; a quota message is the reply |
-| a message mid-turn | next turn | next turn | next turn; the panel's header says so (`midTurn`) | the same |
+| the user's message mid-turn (server/sendnow.ts) | into the running turn, at its next step | the same | next turn; the panel's header says so (`midTurn`) | the same |
 | signed out | "Claude Code is not signed in" | n/a (no login used) | Codex's sign-in message; the message is kept | Antigravity's sign-in message; the message is kept |
 
 `masterView()` adds `harness`, `harnessLabel` ("Claude", "Codex · <model>", "Antigravity · <model>", "Local ·

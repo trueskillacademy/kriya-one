@@ -107,6 +107,11 @@ export class Tail {
     this.offset = offset;
   }
 
+  /** Where the next whole line begins: to go on from here later. */
+  get next() {
+    return this.offset - Buffer.byteLength(this.carry);
+  }
+
   async read(): Promise<string[]> {
     if (!this.file) return [];
     const fh = await fs.open(this.file, 'r').catch(() => null);
