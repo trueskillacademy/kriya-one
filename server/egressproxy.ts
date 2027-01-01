@@ -114,6 +114,8 @@ export function egressPolicyFromEnv(env: NodeJS.ProcessEnv = process.env, panelP
  * (IPv6) never answers. The name is not looked up again, so nothing unchecked can come in between.
  */
 const checkedOnly = (d: EgressDecision) => ({
+  // Never a kept-open connection: those are shared by name, so it could lead to an address of an earlier check.
+  agent: false as const,
   autoSelectFamily: true,
   autoSelectFamilyAttemptTimeout: 1000,
   lookup: ((_host, o, cb) => {
