@@ -186,6 +186,9 @@ and on every device at once, in the OS view and in Classic, also minimised or be
   the person's click. A web app gets a manifest and icons when it is published (`deployHooks`), unless it has its own. A Kriya app has a
   window at `/window/<slug>/`: Kriya's page, with the sign-in and without a panel token, around the same sandboxed frame. Its id and scope lie
   under Kriya's own (`/`), so Chromium keeps both apps, but it sends no `beforeinstallprompt` there once Kriya is installed: hence `navigator.install()`, the steps, or a shortcut file.
+  Kriya's desktop program installs nothing from a page: it writes the shortcut itself (`desktop/shortcut.mjs`, `kriyaDesktop.putShortcut({ name, url })`).
+  It takes only `/window/<slug>/` of the Kriya it shows, gets the icon from there, asks in a window of the system's own, and never writes over a file. A program
+  without that call, and a web app's own address, get the shortcut file through its Save window.
 - **Voice** (`newapp/speak.js`, `newapp/spoken.js`): one listener for the whole page. The form borrows the microphone from
   Kriya's window (`lend` / `giveBack` in `kriya/talk.js`), and each part is put where it belongs when it is written down.
 - **Icon** (`newapp/icon.js`, `server/osnewappsvg.ts`): the worker leaves `icon.svg` at the top of the app's folder. It is not

@@ -74,7 +74,9 @@ before(async () => {
   await post('/api/one/setup/password', { code: out.match(/setup code: ([\w-]+)/)?.[1], password: PASSWORD });
   await post('/api/one/setup/finish', {});
   const { chromium } = await import('playwright-core');
-  ctx = await chromium.launchPersistentContext(path.join(ROOT, 'profile'), { executablePath: CHROME, headless: false, args: ['--headless=new', '--bypass-app-banner-engagement-checks'], viewport: { width: 1280, height: 860 } });
+  // Its own home: what is installed puts an icon on the desktop and in the list of apps of whoever runs this test.
+  const own = { ...Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^XDG_(DATA|CONFIG|DESKTOP)/.test(k))), HOME: ROOT } as Record<string, string>;
+  ctx = await chromium.launchPersistentContext(path.join(ROOT, 'profile'), { executablePath: CHROME, env: own, headless: false, args: ['--headless=new', '--bypass-app-banner-engagement-checks'], viewport: { width: 1280, height: 860 } });
   page = ctx.pages()[0]!;
   page.setDefaultTimeout(10_000);
   cdp = await ctx.newCDPSession(page);
@@ -188,11 +190,11 @@ test('in the OS view: the entry in the icon’s menu opens the offer', { skip },
     await page.evaluate((t) => ((window as any).TSKit?.setMode(t), localStorage.removeItem('kriya-app-put:/window/packing-list/')), theme);
     const icon = page.locator('.d-ico[data-id="newapp:na1"]'); // not the tool's own, which stands there until the apps are known
     await icon.click({ button: 'right' });
-    const entry = page.getByText('Put on this computer’s desktop', { exact: true });
+    const entry = page.getByText('Put a shortcut on this computer', { exact: true });
     await entry.waitFor();
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `menu-${phone ? 'phone' : 'desktop'}-${theme}.png`) });
     await entry.click();
-    await page.getByRole('heading', { name: 'Put Packing list on this computer’s desktop' }).waitFor();
+    await page.getByRole('heading', { name: 'Put a shortcut to Packing list on this computer' }).waitFor();
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `os-offer-${phone ? 'phone' : 'desktop'}-${theme}.png`) });
     assert.equal(await page.getByRole('button', { name: 'Put it there' }).count(), 1, 'this Chromium can be asked');
   }
@@ -216,7 +218,7 @@ test('a web app that is not online: its Publish panel opens on the whiteboard', 
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto(`${BASE}/universe`);
   await page.locator('.d-ico[data-id="newapp:na2"]').click({ button: 'right' });
-  await page.getByText('Put on this computer’s desktop', { exact: true }).click();
+  await page.getByText('Put a shortcut on this computer', { exact: true }).click();
   await page.getByText('has to be online first').waitFor();
   await page.getByRole('button', { name: 'Open the Publish panel' }).click();
   await page.locator('[data-app-publish-panel="workshop"]').waitFor();
