@@ -43,6 +43,7 @@ name=""
 root=""
 claude=""
 clicker=""
+apps=""
 replace=""
 portal=""
 version=""
@@ -57,6 +58,7 @@ while [ $# -gt 0 ]; do
     --root) root=$2; shift 2 ;;
     --claude) claude=$2; shift 2 ;;
     --clicker | --clicker-only) clicker=$1; shift ;;
+    --apps-only) apps=$1; shift ;; # only apps made in Kriya are put here (Kriya's Mac program uses it)
     --replace) replace=--replace; shift ;;
     --portal) portal=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
@@ -132,7 +134,7 @@ case "$(uname -m)" in
   aarch64 | arm64) arch=arm64 ;;
   *) die "no build for $(uname -m)" ;;
 esac
-[ "$clicker" = --clicker-only ] || command -v tmux >/dev/null 2>&1 || echo "Note: tmux is not installed; jobs need it (sudo apt install tmux / brew install tmux)." >&2
+[ "$clicker" = --clicker-only ] || [ -n "$apps" ] || command -v tmux >/dev/null 2>&1 || echo "Note: tmux is not installed; jobs need it (sudo apt install tmux / brew install tmux)." >&2
 # KRIYA_HOST_HOME: a second Kriya Host beside this machine's own (another Kriya One on it: its join command sets it).
 # Without it (NAT-HOST3): the folder already joined to this Kriya; else ~/.kriya-host when it is free; else (it is
 # joined to another Kriya) one of this Kriya's own, so that join, its key and its service are left alone.
@@ -343,6 +345,7 @@ if [ -n "$join" ]; then
   [ -n "$root" ] && set -- "$@" --root "$root"
   [ -n "$claude" ] && set -- "$@" --claude "$claude"
   [ -n "$clicker" ] && set -- "$@" "$clicker"
+  [ -n "$apps" ] && set -- "$@" "$apps"
   "$bin" "$@"
 fi
 if [ -n "$journal" ]; then

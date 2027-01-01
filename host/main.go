@@ -240,6 +240,7 @@ func cmdJoin(args []string) {
 	replace := fs.Bool("replace", false, "take over a login service of this name that belongs to another Kriya Host folder")
 	clicker := fs.Bool("clicker", false, "read the presenter here and send its buttons to Kriya (then: kriya-host clicker learn)")
 	clickerOnlyF := fs.Bool("clicker-only", false, "this machine only does the clicker: no jobs, desktop or phone (install.sh --clicker-only, or the kriya-clicker.tgz launcher)")
+	appsOnlyF := fs.Bool("apps-only", false, "this Mac only gets the apps made in Kriya: no jobs, desktop or phone (the setup in Kriya's Mac program)")
 	pos := parseInterspersed(fs, args)
 	u, c, err := joinTarget(pos, *url, *code, os.Getenv("KRIYA_URL"))
 	if err != nil {
@@ -284,7 +285,7 @@ func cmdJoin(args []string) {
 	if err := os.MkdirAll(r, 0o755); err != nil {
 		fail("can't create %s: %v", r, err)
 	}
-	cfg := &Config{URL: u, Root: r, Claude: expand(*claude), ClaudeTokenFile: expand(*tokenFile)}
+	cfg := &Config{URL: u, Root: r, Claude: expand(*claude), ClaudeTokenFile: expand(*tokenFile), AppsOnly: *appsOnlyF}
 	if *clicker || *clickerOnlyF {
 		cfg.Clicker = &ClickerConfig{Enabled: true, Only: *clickerOnlyF}
 		if old, err := loadConfig(); err == nil && old.Clicker != nil {

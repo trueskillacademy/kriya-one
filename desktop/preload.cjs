@@ -54,6 +54,8 @@ const appMic = Object.freeze({
 const putShortcut = (a) => ipcRenderer.invoke('kriya:put-shortcut', { name: String(a?.name ?? ''), url: String(a?.url ?? '') });
 // REMOTENATIVE1: apps for this Mac, from a Kriya elsewhere (desktop/appsmac.mjs): a one-time secret goes in, yes or no comes out.
 const appsHere = (secret) => ipcRenderer.invoke('kriya:apps-here', String(secret ?? ''));
+// … and the one-time set-up (desktop/appssetup.mjs, which asks the person): a join code goes in.
+const appsSetup = (code) => ipcRenderer.invoke('kriya:apps-setup', String(code ?? ''));
 const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
 // The coach window's "Hide from screen sharing": true / false sets it, nothing asks.
 const coachHide = (on) => ipcRenderer.invoke('kriya:coach-hide', typeof on === 'boolean' ? on : null);
@@ -132,6 +134,7 @@ if (isCompanion) {
       appMic,
       putShortcut,
       appsHere,
+      appsSetup,
       dictation,
     }),
   );

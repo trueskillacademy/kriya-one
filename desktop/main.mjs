@@ -15,6 +15,7 @@ import { installCompanion } from './companionwin.mjs';
 import { installUniverse } from './universewin.mjs';
 import { installShortcut } from './shortcut.mjs';
 import { installAppsMac } from './appsmac.mjs';
+import { installAppsSetup } from './appssetup.mjs';
 import { beforeReady as dictationBeforeReady, hasCommand, installDictation, runQuiet } from './dictation.mjs';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
@@ -859,6 +860,7 @@ app.whenReady().then(() => {
   );
   installShortcut({ app, dialog, ipcMain, nativeImage }, { target: () => activeTarget, allowed: fromActivePanel, owner: (ev) => BrowserWindow.fromWebContents(ev.sender) || mainWindow, log: slog, run: runQuiet }); // SHORTCUT1
   installAppsMac({ ipcMain }, { target: () => activeTarget, allowed: fromActivePanel, log: slog }); // REMOTENATIVE1
+  installAppsSetup({ app, dialog, ipcMain }, { target: () => activeTarget, server: () => activeServer?.name || '', appRoot: () => paths.appRoot, allowed: fromActivePanel, owner: (ev) => BrowserWindow.fromWebContents(ev.sender) || mainWindow, log: slog }); // REMOTENATIVE1, the one button
   createTray();
   createWindow();
   boot();

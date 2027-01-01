@@ -1089,7 +1089,9 @@ on the right. Your work and your conversation are the same in both.
 - **Where should it run?** Kriya asks this instead when it runs on another computer and you look at it from a Mac.
   - **On this MacBook**: a Mac app in the **Applications** folder inside your home folder on that Mac. Kriya writes it, the Mac
     builds it, opens it and keeps its data. It works offline and without Kriya. This needs Kriya's Mac program (not only a
-    browser). The Mac has to be joined once under Settings → Devices → Machines.
+    browser). The first time, press **Set up this MacBook**: Kriya's program shows which server asks, and adds a small helper
+    only if you say yes. The helper can only put in and open apps made in this Kriya. To take it away, remove the Mac under
+    Settings → Devices → Machines.
   - **In Kriya**: runs on the server and opens on all your devices. **On the web**: gets its own address.
 
   Kriya chooses web pages or Swift itself. Write "Swift" if you want that; it needs Apple's tools on your Mac, and your Mac asks
