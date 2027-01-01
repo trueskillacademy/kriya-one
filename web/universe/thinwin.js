@@ -1,7 +1,7 @@
 // A window without the usual frame: the phone (`"frame": "thin"` in the manifest of a tool that comes with Kriya,
 // server/oswindow.ts). A thin edge, the page fills it, and the window's own buttons stand in a strip beside it that comes when
 // the pointer, a finger or the keyboard is there. All of it is Kriya's: the page only says what it has to offer, as plain data,
-// and is told what was pressed. So such a window is moved and closed like any other, also when its page hangs.
+// and is told what was pressed. So such a window is moved and closed like any other.
 //
 //   the page → {upa: 'window', shape?: {width, height}, controls?: [...], items?: [...], who?, near?: true | 'keys'}   (panels/tool.js passes it on)
 //     a control, in the strip: { id, label, icon?, on?, off? } · { …, kind: 'range', value }

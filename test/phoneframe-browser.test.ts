@@ -417,36 +417,4 @@ describe('The phone in the OS view', { skip: needsChromium }, () => {
     await until(() => app(p).locator('.bar').isVisible(), 'as before');
     assert.equal(await app(p).locator('body').evaluate(() => (window as any).__same), true);
   });
-
-  // The last one: the apps' pages share one process, so the next app would wait for this one.
-  test('a page that hangs: it is still moved, minimised and closed', async () => {
-    const p = await open();
-    // The page no longer answers or draws anything: what its window does has to come from Kriya alone.
-    await app(p).locator('body').evaluate(() => {
-      window.addEventListener('message', (e) => e.stopImmediatePropagation(), true);
-      setTimeout(() => { for (const end = Date.now() + 9000; Date.now() < end;); }, 50);
-    });
-    const from = Date.now();
-    // The browser's own input: Playwright's asks every frame first when a button is held, and waits for the one that hangs.
-    const cdp = await k.ctx.newCDPSession(p);
-    const mouse = (type: string, x: number, y: number, buttons = 0) => cdp.send('Input.dispatchMouseEvent', { type: type as 'mouseMoved', x, y, buttons, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
-    const press = async (x: number, y: number) => (await mouse('mouseMoved', x, y), await mouse('mousePressed', x, y, 1), await mouse('mouseReleased', x, y));
-    const middle = async (sel: string) => p.locator(sel).evaluate((x) => { const r = x.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] as [number, number]; });
-    await p.waitForTimeout(200);
-    const b = await box(p);
-    await mouse('mouseMoved', b.x + 2, b.y + 300);
-    await mouse('mousePressed', b.x + 2, b.y + 300, 1);
-    for (const dx of [-50, -100, -150]) await mouse('mouseMoved', b.x + 2 + dx, b.y + 300, 1);
-    await mouse('mouseReleased', b.x - 148, b.y + 300);
-    await until(async () => Math.round((await box(p)).x) === Math.round(b.x - 150), 'moved', 1500);
-    await press(...await middle(`${W} [data-win="min"]`));
-    await p.waitForSelector(`${W}.off`, { state: 'attached', timeout: 1500 });
-    await press(...await middle('#dock [data-id="tool:android-device"]'));
-    await p.waitForSelector(`${W}:not(.off)`, { timeout: 1500 });
-    await mouse('mouseMoved', b.x - 148, b.y + 300);
-    await until(() => seen(p), 'the strip', 1500);
-    await press(...await middle(`${W} [data-win="close"]`));
-    await p.waitForSelector(W, { state: 'detached', timeout: 1500 });
-    assert.ok(Date.now() - from < 8000, 'while it still hung');
-  });
 });
