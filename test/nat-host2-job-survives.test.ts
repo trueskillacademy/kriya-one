@@ -50,6 +50,30 @@ describe('NAT-HOST2 the server: a task job is lost only when the machine keeps s
   });
 });
 
+/**
+ * The pid another program writes to a file, once it is there: a whole number above 1, on a line of its own. Read while it
+ * is being written the file is empty, and kill(0) or kill(1) is not the process: 0 is this test's own process group.
+ */
+async function pidIn(file: string, ms: number): Promise<number> {
+  for (const end = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 100))) {
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const pid = /^\d+\r?\n$/.test(text) ? Number(text) : 0;
+    if (Number.isSafeInteger(pid) && pid > 1) return pid;
+    if (Date.now() > end) throw new Error(`no process id in ${path.basename(file)}: ${JSON.stringify(text)}`);
+  }
+}
+
+test('a pid is read only when it is whole: not from an empty file, and never 0 or 1', async () => {
+  const file = path.join(ROOT, 'some.pid');
+  for (const bad of ['', '\n', '0\n', '1\n', '-5\n', '12', '12.5\n', 'x\n']) {
+    fs.writeFileSync(file, bad);
+    await assert.rejects(pidIn(file, 0), /no process id/, JSON.stringify(bad));
+  }
+  fs.writeFileSync(file, '');
+  setTimeout(() => fs.writeFileSync(file, '4321\r\n'), 150);
+  assert.equal(await pidIn(file, 5000), 4321);
+});
+
 const PWSH = [process.env.PWSH, path.join(os.homedir(), '.cache', 'kriya-formal', 'pwsh', 'pwsh'), ...(process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, 'pwsh'))].find((p) => p && fs.existsSync(p)) ?? '';
 
 describe('NAT-HOST2 kriya-native.ps1 stop kills only Kriya\'s own processes (pwsh)', { skip: !PWSH ? 'no PowerShell (pwsh) here' : false }, () => {
@@ -71,9 +95,7 @@ describe('NAT-HOST2 kriya-native.ps1 stop kills only Kriya\'s own processes (pws
     const job = spawn(PWSH, ['-NoProfile', '-Command', `$c = Start-Process -PassThru sleep 120; Set-Content -Path ${JSON.stringify(path.join(ROOT, 'jobchild.pid'))} -Value $c.Id; Start-Sleep 120`], { stdio: 'ignore' });
     const strangerNode = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { stdio: 'ignore' });
     kids.push(job, strangerNode);
-    const t0 = Date.now();
-    while (!fs.existsSync(path.join(ROOT, 'jobchild.pid')) && Date.now() - t0 < 20_000) await new Promise((r) => setTimeout(r, 100));
-    const jobChild = Number(fs.readFileSync(path.join(ROOT, 'jobchild.pid'), 'utf8').trim());
+    const jobChild = await pidIn(path.join(ROOT, 'jobchild.pid'), 20_000);
     fs.writeFileSync(path.join(inst, 'kriya-supervisor.pid'), `${job.pid}\r\n`);
     fs.writeFileSync(path.join(inst, 'kriya-native.pid'), `${strangerNode.pid}\r\n`);
     const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', ps1, 'stop', '-Name', 'assistant', '-Data', data, '-AppRoot', REPO, '-Port', '18897'], { encoding: 'utf8', timeout: 45_000 });
