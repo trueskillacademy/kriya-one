@@ -279,6 +279,7 @@ describe('NAT-UPG3 install-app.sh: download, check, refuse', { skip: REAL_APP_RU
       assert.ok(!fs.existsSync(m.kdir), 'no Kriya data written on a fresh install (the app\'s first start asks)');
       assert.deepEqual(fs.readdirSync(m.apps), ['Kriya One.app'], 'nothing staged or kept aside');
       assert.deepEqual(r.progress.map((p) => p.phase).filter((p, i, a) => a.indexOf(p) === i), ['check', 'download', 'verify', 'trust', 'install', 'done']);
+      assert.doesNotMatch(r.out + r.err, /No such file|Doesn't Exist|\(over /, 'no stray line about the app that is not there yet');
       for (const p of shellPids(m.target)) pidsToKill.add(p);
     } finally {
       ch.close();

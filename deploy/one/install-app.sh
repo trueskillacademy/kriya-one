@@ -144,11 +144,12 @@ sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '
 # with codesign/spctl) and fail closed.
 verify_signature() { :; }
 
-plist_get() { # plist_get FILE KEY
+plist_get() { # plist_get FILE KEY (PlistBuddy says "File Doesn't Exist, Will Create" on stdout: a first install has no app yet)
+  [ -f "$1" ] || return 0
   if [ -x /usr/libexec/PlistBuddy ]; then /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
   else sed -n "/<key>$2<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$1" 2>/dev/null | head -1; fi
 }
-build_of() { tr -d ' \r\n' <"$1/Contents/Resources/kriya/BUILD_ID" 2>/dev/null || true; }
+build_of() { [ ! -f "$1/Contents/Resources/kriya/BUILD_ID" ] || tr -d ' \r\n' <"$1/Contents/Resources/kriya/BUILD_ID" 2>/dev/null || true; }
 
 # ---------------------------------------------------------------- what runs now: Kriya's server and its window
 PORT=$(sed -n 's/^KRIYA_ONE_PORT=["'\'']*\([0-9]*\).*/\1/p' "$INST/kriya-one.env" 2>/dev/null | head -1)
