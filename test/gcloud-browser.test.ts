@@ -148,6 +148,7 @@ globalThis.fetch = (u, o) => String(u).startsWith('https://oauth2.googleapis.com
     assert.match((await p.locator('#gcloud a[data-gcloud-open], #gcloud [data-gcloud-open] a').first().getAttribute('href'))!, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?/);
     await shot('6-waiting-for-code');
     const code = p.getByLabel('Code from Google');
+    assert.equal(await code.getAttribute('autocomplete'), 'one-time-code');
     await code.fill('4/0Half');
     await p.waitForTimeout(5_500); // the card looks again every 5 seconds
     assert.equal(await code.inputValue(), '4/0Half', 'a refresh keeps what was typed');

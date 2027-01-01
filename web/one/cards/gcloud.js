@@ -17,7 +17,7 @@ export function gcloudCard() {
   const $m = msg();
   const $dl = liveDownloadSlot({ id: 'tool:gcloud', call: panelCall, onDone: () => void refresh(true).catch(() => {}), compact: true, dataKey: 'dl-gcloud' });
   // Kept, so that a refresh never drops the focus or what was typed.
-  const $code = h('input', { id: 'gcloud-code', name: 'gcloud-code', 'data-transient': '', enterkeyhint: 'done', 'aria-describedby': 'gcloud-code-help', ...EXACT });
+  const $code = h('input', { id: 'gcloud-code', name: 'gcloud-code', 'data-transient': '', enterkeyhint: 'done', 'aria-describedby': 'gcloud-code-help', ...EXACT, autocomplete: 'one-time-code' });
   const $project = h('input', { id: 'gcloud-project', name: 'gcloud-project', list: 'gcloud-projects', enterkeyhint: 'done', 'aria-describedby': 'gcloud-project-help', ...EXACT });
   const $projects = h('datalist', { id: 'gcloud-projects' });
   let V = null;
