@@ -98,6 +98,39 @@
 .na .na-form .na-how input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--ts-primary); }
 .na-how small { display: block; font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
 
+/* where it should run, when Kriya runs on another computer (where.js) */
+.na-gl { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.na-far { grid-template-columns: minmax(0, 1fr) 180px; gap: 16px 24px; width: 860px; }
+.na-place { grid-column: 1 / -1; min-width: 0; }
+.na-where { min-width: 0; margin: 0; padding: 0; border: 0; }
+.na-where legend { padding: 0; }
+.na-where > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.na .na-where label { display: grid; grid-template-columns: 20px minmax(0, 1fr) 22px; gap: 2px 10px; align-content: start; margin: 0; padding: 11px 13px 12px; border: 1px solid var(--ts-border-strong); border-radius: 12px; cursor: pointer; }
+.na .na-where label:hover { background: var(--ts-surface-sunken); }
+.na .na-where label:has(:checked) { border-color: var(--ts-focus); box-shadow: 0 0 0 1px var(--ts-focus); background: var(--ts-surface-sunken); }
+.na .na-where label:has(:focus-visible) { outline: 2px solid var(--ts-focus); outline-offset: 3px; }
+.na .na-where input { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ts-primary); outline: none; }
+.na-where small { grid-column: 2 / -1; font-size: 13px; font-weight: 400; }
+.na-where .na-gl { width: 22px; height: 22px; }
+.na-after { margin: 10px 0 0 !important; font-size: 13px; }
+.na-ready :is(ol, ul) { display: grid; gap: 7px; margin: 10px 0; padding-left: 20px; font-size: 15px; }
+.na-ready p + p { margin-top: 8px; }
+.na-ready .na-ld { margin-top: 16px; }
+/* nobody knows how long: it moves, and says no number */
+.na-ld .bar[data-open] i { width: 35%; animation: na-open 1.6s ease-in-out infinite alternate; }
+@keyframes na-open { from { margin-left: 0; } to { margin-left: 65%; } }
+.na .na-row [hidden] { display: none; }
+.na-full { grid-column: 1 / -1; display: grid; gap: 12px; margin-top: 10px; }
+.na-who { display: grid; margin: 0; padding: 0; border: 1px solid var(--ts-border); border-radius: 12px; overflow: hidden; list-style: none; }
+.na-who li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 10px 14px; }
+.na-who li + li { border-top: 1px solid var(--ts-border); }
+.na-who li[data-s="now"] { background: var(--ts-surface-sunken); }
+.na-who .na-gl { width: 24px; height: 24px; }
+.na-who b { display: block; font-size: 13px; font-weight: 600; }
+.na-who span { font-size: 15px; }
+.na-who em { font-style: normal; font-size: 13px; font-weight: 600; }
+.na-who li[data-s="done"] em { color: var(--na-good); }
+
 /* on the person's own desktop (desktop.js) */
 .na-form .na-tick { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0 0; cursor: pointer; }
 .na .na-form .na-tick input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ts-primary); }
@@ -142,6 +175,8 @@
 .na-phone .na-ready { grid-template-columns: 1fr; gap: 16px; }
 .na-phone .na-ready .pic { height: 150px; }
 .na-phone .na-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.na.na-phone .na-form .na-where input { min-height: 0; }
+.na-phone .na-where > div { grid-template-columns: 1fr; }
 .na-phone .na-err { flex-basis: 100%; order: -1; }
 .na-phone .na-form :is(textarea, input) { font-size: 16px; }
 .na-phone .na-form input { min-height: 46px; }
@@ -151,4 +186,5 @@
 .na-phone .na-pick .col { display: grid; place-items: center; width: 44px; height: 44px; }
 .na-phone .na-look { grid-template-columns: 56px minmax(0, 1fr); justify-content: start; justify-items: start; gap: 0 14px; padding: 10px 14px; text-align: left; }
 .na-phone .na-look img { grid-row: span 2; width: 56px; }
-@media (prefers-reduced-motion: reduce) { .na-lv i { transition: none; } .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }
+@media (max-width: 700px) { .na-where > div { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .na-ld .bar[data-open] i { width: 100%; animation: none; } .na-lv i { transition: none; } .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }
