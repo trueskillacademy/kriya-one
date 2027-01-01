@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -285,6 +288,55 @@ func TestMacAppInterruptedDownload(t *testing.T) {
 	macHealAll()
 	if l, _ := os.ReadDir(m.apps); len(l) != 0 {
 		t.Fatalf("an app nobody looked at is there: %v", l)
+	}
+}
+
+// A Kriya Host killed during a Swift build leaves the compiler's folder: gone at the next start, nobody else's is touched.
+func TestMacAppSwiftLeftovers(t *testing.T) {
+	m := playMac(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if runtime.GOOS == "windows" {
+		t.Setenv("TMP", tmp)
+	}
+	gone := exec.Command(os.Args[0], "-test.run=^$")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	other := os.Getppid() // a process that runs: another Kriya Host on this Mac
+	id := strconv.Itoa
+	for _, d := range []string{id(gone.Process.Pid) + "-1", id(os.Getpid()) + "-2", id(other) + "-3", "mine-4", "5"} {
+		if err := os.MkdirAll(filepath.Join(tmp, macWork+d, "0", "modules"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(tmp, macWork+id(gone.Process.Pid)+"-file"), nil, 0o600)
+	macHealAll()
+	left := []string{}
+	l, _ := os.ReadDir(tmp)
+	for _, e := range l {
+		left = append(left, strings.TrimPrefix(e.Name(), macWork))
+	}
+	want := []string{id(gone.Process.Pid) + "-file", id(other) + "-3", "5", "mine-4"}
+	sort.Strings(want)
+	if strings.Join(left, " ") != strings.Join(want, " ") {
+		t.Fatalf("left: %v, want %v", left, want)
+	}
+	// A build names its folder after this process, and takes it away when it ends.
+	m.files[tName+"/Contents/MacOS/"+tSlug] = ""
+	m.files["src/App.swift"] = "@main struct A {}"
+	m.on["osascript"] = func(string, []string) res { return res{0, "button returned:Build it, gave up:false", ""} }
+	seen := false
+	m.on["xcrun"] = func(string, []string) res {
+		now, _ := filepath.Glob(filepath.Join(tmp, macWork+id(os.Getpid())+"-*"))
+		seen = len(now) == 1
+		return res{1, "./App.swift:1:2: error: no", ""}
+	}
+	if r := callApp(t, map[string]any{"kind": "swift"}); r["code"] != "compile" || !seen {
+		t.Fatal(r, seen)
+	}
+	if now, _ := os.ReadDir(tmp); len(now) != len(want) {
+		t.Fatal(now)
 	}
 }
 

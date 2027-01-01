@@ -267,6 +267,9 @@ func macOwner(target string) (string, bool) {
 
 const macStage = ".kriya-app-"
 
+// macWork: the compiler's folder in the temp folder, kriya-swift-PID-…: 62 MB that a service killed during a build leaves there.
+const macWork = "kriya-swift-"
+
 // macHeal: what a build that was cut off left behind. Its old program goes back if it had been moved away already.
 func macHeal(dir, slug, target string) {
 	l, _ := filepath.Glob(filepath.Join(dir, macStage+slug+".*"))
@@ -280,6 +283,21 @@ func macHeal(dir, slug, target string) {
 	}
 }
 
+// macHealWork: compiler folders whose Kriya Host is gone. Another Kriya Host on this Mac may be building in its own right now.
+// With macAppLock held, so none is this process's: one with its number is from before the Mac was restarted.
+func macHealWork() {
+	l, _ := filepath.Glob(filepath.Join(os.TempDir(), macWork+"*-*"))
+	for _, d := range l {
+		n, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(d), macWork), "-")
+		pid, err := strconv.Atoi(n)
+		fi, serr := os.Lstat(d)
+		if err != nil || pid <= 0 || serr != nil || !fi.IsDir() || (pid != os.Getpid() && pidRunning(pid)) {
+			continue
+		}
+		_ = os.RemoveAll(d)
+	}
+}
+
 // macHealAll: at the start of the service, for every app.
 func macHealAll() {
 	if macOS != "darwin" {
@@ -287,6 +305,7 @@ func macHealAll() {
 	}
 	macAppLock.Lock()
 	defer macAppLock.Unlock()
+	macHealWork()
 	l, _ := filepath.Glob(filepath.Join(macAppsDir(), macStage+"*"))
 	for _, d := range l {
 		slug, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(d), macStage), ".")
@@ -565,7 +584,7 @@ func macCompile(stage, exe string, dirs []string, major int) error {
 	if runtime.GOARCH == "arm64" {
 		arch = "arm64"
 	}
-	work, err := os.MkdirTemp("", "kriya-swift-")
+	work, err := os.MkdirTemp("", macWork+strconv.Itoa(os.Getpid())+"-")
 	if err != nil {
 		return err
 	}
