@@ -6,7 +6,7 @@
 // `fail` (an API error: no Stop hook). `slow`: while it is there, the start takes until it is gone.
 // A prompt with “answer at once” ends by itself right away.
 // prompts.jsonl: every prompt of a turn; queued.jsonl: what came while it worked; read.jsonl: what was read between two steps.
-// Esc: interrupted, and what was queued is put back into the input box, where the next Enter would send it.
+// Esc: interrupted, and what was queued runs at once as a new prompt (seen with the real 2.1.358).
 import fs from 'node:fs';
 import path from 'node:path';
 process.title = 'claude';
@@ -75,9 +75,9 @@ process.stdin.on('data', (d) => {
         buf = '';
         if (turn) {
           turn = null;
-          input = queue.splice(0).join('\n');
           say('user', '[Request interrupted by user]');
           draw(['  ⎿ Interrupted']);
+          if (queue.length) begin(queue.splice(0).join('\n'));
         }
       }
       return;

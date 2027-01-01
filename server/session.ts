@@ -911,7 +911,7 @@ export class Session {
         }
         if (Date.now() > deadline) {
           reason = 'timeout';
-          await sendKeys(this.tmuxName, 'Escape').catch(() => {});
+          await this.stopKey();
           break;
         }
         await sleep(spec.quick ? 120 : 400);
@@ -1040,7 +1040,15 @@ export class Session {
   /** Stop the turn in progress (Esc in the TUI). */
   async interrupt() {
     this.cancelled = true;
-    await sendKeys(this.tmuxName, 'Escape').catch(() => {});
+    await this.stopKey();
+  }
+
+  /**
+   * Esc. But Claude Code answers Esc by running what waits in its queue at once, as a new prompt: with a message of the
+   * user's in there that was not read, the program is ended instead (settleOwed() would come a moment too late).
+   */
+  private async stopKey() {
+    await (this.owed.some((m) => m.id) ? killSession(this.tmuxName) : sendKeys(this.tmuxName, 'Escape')).catch(() => {});
   }
 
   /** End the session and start the next one on a new, empty conversation. */
