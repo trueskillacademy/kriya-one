@@ -48,12 +48,15 @@ shortcuts to your apps, and Google's command line tool on demand.
   got no mouse press, or got the click beside everything. Some clicks on a slow computer that changed nothing, on a link in full view, are
   not explained by this and are still open.
 - **Networks where IPv6 doesn't work**: commands your assistant runs now reach sites over IPv4 there instead of waiting until they fail.
+- **First install on a Mac**: the installer no longer prints two stray lines about files that are not there yet.
 - **Guarded commands and the local network**: a blocked address written in another way (an IPv4 address inside an IPv6 one) is now blocked too.
 
 ### Known limits
 
-- Tested on Linux only. Apps for your MacBook and the desktop shortcuts have not been tried on a real Mac or Windows PC, the phone's new look
-  not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- Tested on Linux, and by scripts on one Mac with Apple silicon. Nobody has gone through apps for your MacBook or the desktop shortcuts by
+  hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud
+  sign-in not with a real Google account.
+- When you add a message while a long command runs, Claude Code moves that command to the background, so Kriya may answer before it has ended.
 - An app that hangs can still freeze the OS view. Reload the page.
 
 ## 0.5.14 (2026-12-31)

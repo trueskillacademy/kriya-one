@@ -36,7 +36,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Install
 
 - **Networks where IPv6 doesn't work**: commands your assistant runs reach sites over IPv4 there instead of waiting until they fail.
-- **Known limits**: this version was tested on Linux only. Apps for your MacBook and the desktop shortcuts have not been tried on a real Mac or Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- **Known limits**: this version was tested on Linux, and by scripts on one Mac with Apple silicon. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
 
 ## 0.5.14 (2026-12-31)
 

@@ -35,7 +35,8 @@ the assistant works: say one thing in several messages, or add what you forgot. 
 at once, and one reply covers all of it. Under the message you see where it is:
 
 - **Goes in at the next step**: the assistant reads it as soon as the step it is on is done.
-- **Taken in**: it has read it.
+- **Taken in**: it has read it. If a long command runs just then, Claude Code moves that command to the background, so Kriya may
+  answer before it has ended.
 - **Waits until this is done**: it comes after the work that runs now. Codex and Antigravity take messages only then,
   and so does a conversation that is being compacted.
 - **Not read: you pressed Stop**: send it again if you still want it. **Stop** ends the work and what you added to it.
