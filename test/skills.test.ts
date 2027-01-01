@@ -174,6 +174,17 @@ test('bundled skills are copied in when missing, and never over one the user cha
 const OLD_CANVAS = path.join(REPO_ROOT, 'test', 'fixtures', 'skills', 'canvas-app-3cd09bf');
 const freshBundled = () => fs.rmSync(path.join(paths.state, 'skills-bundled.json'), { force: true });
 
+/** The bundled skills as a new install copies them in: two are without their words on AI agents while those are not offered
+ *  (agents-switch.test.ts has both forms). */
+const GIVEN = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-skills-given-'));
+const given = (n: string) => path.join(GIVEN, n);
+test('a new install: each bundled skill as it is copied in, for the upgrades below', () => {
+  freshBundled();
+  for (const n of fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills'))) fs.rmSync(path.join(HOME, 'skills', n), { recursive: true, force: true });
+  for (const n of skills.installBundled(log)) fs.cpSync(path.join(HOME, 'skills', n), given(n), { recursive: true }), fs.rmSync(path.join(HOME, 'skills', n), { recursive: true });
+  assert.deepEqual(fs.readdirSync(GIVEN).sort(), fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills')).sort());
+});
+
 test('upgrade: a bundled skill unchanged since an earlier Kriya is replaced with the new one (no record yet: a 0.4.15 install)', () => {
   freshBundled();
   // The older install: its skills-bundled.json in the old shape (names only) and canvas-app as an SB1 pre-release copied it.
@@ -185,13 +196,13 @@ test('upgrade: a bundled skill unchanged since an earlier Kriya is replaced with
 
   skills.installBundled(log);
   const now = fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8');
-  assert.equal(now, fs.readFileSync(path.join(REPO_ROOT, 'templates', 'skills', 'canvas-app', 'SKILL.md'), 'utf8'), 'the new canvas-app');
+  assert.equal(now, fs.readFileSync(path.join(given('canvas-app'), 'SKILL.md'), 'utf8'), 'the new canvas-app');
   assert.ok(now.includes('tool or a page'));
   assert.ok(logs.some((l) => /canvas-app.*updated/.test(l)), logs.join('\n'));
   assert.ok(!fs.existsSync(path.join(HOME, 'skills', '.updates')));
   // Recorded: what was shipped is remembered, and a second start changes nothing.
   const rec = JSON.parse(fs.readFileSync(path.join(paths.state, 'skills-bundled.json'), 'utf8'));
-  assert.equal(rec.shipped['canvas-app'], skills.skillFingerprint(path.join(REPO_ROOT, 'templates', 'skills', 'canvas-app')));
+  assert.equal(rec.shipped['canvas-app'], skills.skillFingerprint(given('canvas-app')));
   logs.length = 0;
   assert.deepEqual(skills.installBundled(log), []);
   assert.deepEqual(logs, []);
@@ -212,7 +223,7 @@ test('upgrade: a bundled skill the user edited is kept; the new version is offer
   skills.installBundled(log, tpl);
   assert.equal(fs.readFileSync(mine, 'utf8'), edited, 'the edited one stays');
   const offered = path.join(HOME, 'skills', '.updates', 'canvas-app', 'SKILL.md');
-  assert.equal(fs.readFileSync(offered, 'utf8'), fs.readFileSync(path.join(tpl, 'canvas-app', 'SKILL.md'), 'utf8'));
+  assert.equal(fs.readFileSync(offered, 'utf8'), fs.readFileSync(path.join(given('canvas-app'), 'SKILL.md'), 'utf8'));
   assert.ok(logs.some((l) => /canvas-app.*changed here.*\.updates\/canvas-app/.test(l)), logs.join('\n'));
   assert.deepEqual(skills.takeBundledNotices().length, 1);
   // Not a second skill: .updates isn't listed or linked into the plugin.
@@ -368,7 +379,7 @@ test('3d-studio: bundled occt.js passes by exact SHA-256 only; modified or user 
   freshBundled();
   // 1. Upgrade from 0.5.8 when the user already has a learned 3d-studio: must not overwrite it.
   const pre059 = ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'write-a-skill'];
-  for (const n of pre059) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
+  for (const n of pre059) fs.cpSync(given(n), path.join(HOME, 'skills', n), { recursive: true });
   fs.mkdirSync(paths.state, { recursive: true });
   fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: pre059 }) + '\n');
   const learnedMd = skillMd('3d-studio', 'My custom learned 3D workflow.', 'metadata:\n  kriya-source: learned\n  kriya-updated: "2026-12-20T00:00:00.000Z"\n', '# Mine\n');
