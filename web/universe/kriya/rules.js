@@ -145,14 +145,19 @@ export function row(m, state) {
   if (meta.kind === 'compact') return { id: m.id, who: 'line', text: 'Older messages are folded into a summary.' };
   return m.text ? { id: m.id, who: 'line', text: m.text, bad: !!meta.error, worker: meta.workerId ?? null, ...(FIX[meta.kind] ? { fix: FIX[meta.kind] } : {}) } : null;
 }
-export const rows = (chat, state) => chat.map((m) => row(m, state)).filter(Boolean);
+/** A message sent while Kriya works has a row of its own under it: taken in, or waiting (web/sentmark.js). */
+export const rows = (chat, state) => chat.flatMap((m) => {
+  const r = row(m, state);
+  return !r ? [] : r.who === 'you' && m.meta?.sent ? [r, { id: `${m.id}:sent`, who: 'sent', sent: m.meta.sent, here: r.here }] : [r];
+});
 /** The small window: the last words of each side, and the steps between them. */
 export function lastTwo(all) {
   const i = all.findLastIndex((r) => r.who === 'you');
-  const after = all.slice(i + 1).filter((r) => r.who !== 'line' || r.bad);
+  const sent = all[i + 1]?.who === 'sent' ? [all[i + 1]] : [];
+  const after = all.slice(i + 1).filter((r) => r.who !== 'sent' && (r.who !== 'line' || r.bad));
   const steps = after.findLast((r) => r.who === 'steps');
   const last = after.at(-1);
-  return [...(i >= 0 ? [all[i]] : []), ...(steps && steps !== last ? [steps] : []), ...(last ? [last] : [])];
+  return [...(i >= 0 ? [all[i], ...sent] : []), ...(steps && steps !== last ? [steps] : []), ...(last ? [last] : [])];
 }
 
 /**

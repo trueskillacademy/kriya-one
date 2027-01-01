@@ -10,6 +10,7 @@ import { icon } from '/ui/icons.js';
 import { isSpeaking, stopSpeaking, voice } from '/ui/voice.js';
 import { followScroll } from '/ui/kit/live.js';
 import { trusted } from '/ui/panelauth.js';
+import { sentMark } from '/ui/sentmark.js';
 import { failedNodes } from '/ui/voicefailed.js';
 import { replayButton, spokenPart } from '/ui/voicereplay.js';
 import { micTrouble } from '/ui/companion/companionlib.js';
@@ -130,6 +131,7 @@ function parts(desk, talk, phone = false) {
   const drawn = new Map(); // id → { key, el }
   function rowEl(r) {
     if (r.who === 'you') return h('div', { class: 'k-you' }, r.text, (r.files ?? []).map((f) => h('a', { class: 'k-file', href: fileLink(f.path), target: '_blank', rel: 'noopener' }, f.name)));
+    if (r.who === 'sent') return sentMark(r.sent) ?? h('div', { class: 'sent-mark' });
     if (r.who === 'kriya') {
       const el = h('div', { class: `k-kri${r.soft ? ' soft' : ''}`, html: md(r.text) });
       const m = talk.feed.chat.find((x) => x.id === r.id);

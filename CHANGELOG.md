@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Add to a request while Kriya works** (SENDNOW1): what you type or say goes into the running work at once, in Classic, in the OS view, on
+  the phone and from Telegram, instead of waiting until all is done. One reply covers the request and what you added. Under the message you
+  see whether it was taken in or still waits. In the OS view the additions belong to the same request, with one Undo. Stop ends all of it.
+  Codex and Antigravity can't take a message during a turn: there it waits as before, and says so.
 - **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
   new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
   only on a joined machine, the numbers come from there: update Kriya Host on that machine first.

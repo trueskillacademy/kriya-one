@@ -4,6 +4,7 @@ import { capChat } from '/ui/chatcap.js';
 import { icon } from '/ui/icons.js';
 import { followScroll, keyed } from '/ui/kit/live.js';
 import { failedNodes } from '/ui/voicefailed.js';
+import { sentMark } from '/ui/sentmark.js';
 import { replayButton, spokenPart } from '/ui/voicereplay.js';
 import { api } from '/ui/app/api.js';
 import { patchActivity } from '/ui/app/steps.js';
@@ -41,6 +42,7 @@ function renderMessage(m) {
         : from(meta.voice ? 'mic' : 'user', meta.voice ? 'spoken' : 'you', m.ts),
       h('div', { class: 'body' }, m.text),
       meta.attachments ? h('div', {}, meta.attachments.map((a) => h('a', { class: 'att', href: fileLink(a.path), target: '_blank' }, isImage(a.path) ? h('img', { src: fileUrl(a.path) }) : [icon('paperclip'), a.name]))) : null,
+      sentMark(meta.sent), // while Kriya works: taken in, or waiting
     );
   }
   if (m.role === 'assistant') {

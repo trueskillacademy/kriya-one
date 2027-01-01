@@ -6,7 +6,7 @@ export const STEPS = [
   {
     id: 'chat',
     title: 'Chat with your assistant',
-    text: 'Type in the message box at the bottom left and press Enter (Shift+Enter starts a new line). You can keep typing while it works: your message waits for its turn.',
+    text: 'Type in the message box at the bottom left and press Enter (Shift+Enter starts a new line). You can keep typing while it works: what you send goes into the running work.',
     keys: ['Enter', 'Shift+Enter'],
     prompt: 'What can you help me with? Give me five ideas for this week.',
     more: 'chat',
