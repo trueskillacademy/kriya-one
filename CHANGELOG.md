@@ -31,7 +31,8 @@
   Before, such a click could do nothing or press the wrong button. When a click seems to change nothing, the answer now also says if the page
   got no mouse press, or got the click beside everything. Some clicks on a slow computer that changed nothing, on a link in full view, are
   not explained by this and are still open.
-- **OS view**: on a phone, an open app's title row stays clear of the status bar; the small Kriya window no longer cuts off letters.
+- **OS view**: on a phone, an open app's title row stays clear of the status bar; the small Kriya window no longer cuts off letters. A message
+  sent while the page was still loading no longer goes missing from the chat. A mouse click on the icon in a window's title bar opens its menu.
 - **Guarded commands and the local network**: a blocked address written in another way (an IPv4 address inside an IPv6 one) is now blocked too.
 
 ## 0.5.14 (2026-12-31)
