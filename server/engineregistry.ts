@@ -7,13 +7,14 @@ import { codexSeen } from './codexlock.ts';
 import { config, paths } from './config.ts';
 import { claudeModels } from './claudemodels.ts';
 import * as engines from './enginelogin.ts';
+import * as engineUsage from './engineusage.ts';
 import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { canonicalSlug, installedOf, listTools, unreadableOf } from './tools.ts';
 import { parseToolset, savedToolset, softShellSupported, ToolsetError, toolsetText, type Toolset } from './toolset.ts';
-import { rateLimits, type RateLimits } from './usage.ts';
+import { rateLimits, type RateLimits, type UsageLimit } from './usage.ts';
 
 // Kriya One's engine registry (0.4.5, N2b/N2/N2c/N2d/N9): what is installed and signed in INSIDE the container (Claude
 // Code, Codex, Antigravity, the local model), with the account (never a secret), the models, the effort options and the
@@ -21,7 +22,8 @@ import { rateLimits, type RateLimits } from './usage.ts';
 // use by default per kind of task. Settings → Assistant → Engines shows it (web/one/cards/engines.js), and the master's
 // CLAUDE.md gets it as "## Engines and delegation" (enginesSection), with the rules for handing work to an engine.
 // Checked at start, every 15 minutes, and at once (agy asked again: refresh's `fresh`) after an install or upgrade of
-// an engine's CLI, a sign-in or sign-out, or when asked; the state view never waits for a check.
+// an engine's CLI, a sign-in or sign-out, or when asked; the state view never waits for a check. What Codex and Antigravity
+// used of their limits has its own clock (engineusage.ts: after a turn, else hourly): a check reads it only when that is due.
 // Its settings live in $UPA_HOME/.one/engines.json: workerDefaults (per task kind), engineDefaults (0.4.7: the model and
 // effort a worker on an engine gets when the master names none) and nudgeAfter (the soft guard that keeps the main agent
 // free: delegateguard.ts), and (JAIL3 c) workerTools: the tools a worker gets by default per kind of task (absent: the
@@ -165,6 +167,11 @@ export function init(d: Deps) {
   if (!oss.deleteHooks.includes(dropDefaultsOf)) oss.deleteHooks.push(dropDefaultsOf);
   conf = cleanConf(d.read<Partial<Conf>>(FILE));
   applyCompact();
+  engineUsage.init({
+    read: d.read, write: d.write, changed: usageChanged,
+    signedIn: (e) => records.find((r) => r.id === e)?.signedIn ?? null,
+    ask: (e) => (e === 'codex' ? engines.codexUsage() : engines.agyUsage(true)),
+  });
 }
 const save = () => deps?.write(FILE, conf);
 function dropDefaultsOf(id: string) {
@@ -409,6 +416,15 @@ export function claudeQuota(rl: RateLimits | null): Quota | null {
   return { line: [part('5-hour window', rl.fiveHour), part('weekly', rl.sevenDay)].filter(Boolean).join(' · '), leftPct: left.length ? Math.round(Math.min(...left)) : null, resetsAt: first?.resetsAt ? new Date(first.resetsAt * 1000).toISOString() : null };
 }
 
+/** Codex's limits as one line, in the same words: "5-hour window 94% left (resets 14:00 UTC) · weekly 88% left". */
+export function codexQuota(limits: UsageLimit[]): Quota | null {
+  if (!limits.length) return null;
+  const name = (m: number | null) => (!m ? 'limit' : m === 10_080 ? 'weekly' : m % 1440 ? `${Math.round(m / 60)}-hour window` : `${m / 1440}-day window`);
+  const resets = (l: UsageLimit) => (l.resetsAt ? ` (resets ${(l.minutes ?? 0) > 1440 ? `${new Date(l.resetsAt * 1000).toISOString().slice(0, 10)} ` : ''}${hhmm(l.resetsAt)})` : '');
+  const least = limits.reduce((a, b) => (b.usedPct > a.usedPct ? b : a));
+  return { line: limits.map((l) => `${name(l.minutes)} ${Math.round(100 - l.usedPct)}% left${resets(l)}`).join(' · '), leftPct: Math.round(100 - least.usedPct), resetsAt: least.resetsAt ? new Date(least.resetsAt * 1000).toISOString() : null };
+}
+
 const IMAGE_QUOTA_GROUP = /\b(image|images|imagen|nano\s*banana)\b/i;
 
 /**
@@ -470,13 +486,15 @@ async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
     // means a session can use it, and its "Logged in using …" is the account (no model turn).
     const [st, v] = await Promise.all([engines.codexStatus(fresh), version(config.codexBin)]);
     codexSeen(v);
+    const why = st.signedIn && (fresh || engineUsage.due('codex')) ? await engines.codexUsage() : null;
+    const q = st.signedIn ? codexQuota(engineUsage.here('codex')?.limits ?? []) : null;
     const cache = codexCache(config.codexAuthDir);
     const list = [...models, ...cache.models.filter((m) => !models.some((x) => x.id === m)).map((m) => ({ id: m, label: m }))];
-    return { ...base, version: v ?? (engines.VERSION.codex || null), pinned: engines.VERSION.codex || null, ...(st.note ? { note: st.note } : {}), signedIn: st.signedIn, account: st.account, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
+    return { ...base, version: v ?? (engines.VERSION.codex || null), pinned: engines.VERSION.codex || null, ...(st.note ? { note: st.note } : {}), signedIn: st.signedIn, account: st.account, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: q, quotaWhy: q ? null : st.signedIn === false ? 'sign in to see it' : why ? `Codex gave no limits: ${why}` : 'not known yet' };
   }
   if (id === 'agy') {
     const m = await engines.agyModels(fresh);
-    const u = m.signedIn ? await engines.agyUsage(fresh) : null;
+    const u = m.signedIn ? ((!fresh && !engineUsage.due('agy') && engines.agyUsageKnown()) || (await engines.agyUsage(fresh))) : null;
     const q = agyQuota(u?.usage ?? null);
     // NAT-AGY7: the version of the agy the probe ran (it updates itself outside Kriya), the pin second.
     const note = engines.agyNote();
@@ -497,6 +515,8 @@ export function refresh(reason = 'asked', o: { fresh?: boolean } = {}): Promise<
     .then((r) => {
       records = r;
       if (reason !== 'timer') console.log(`kriya-one: engines checked (${reason}): ${r.map((x) => `${x.id} ${x.signedIn === true ? 'signed in' : x.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ')}`);
+      // Signed out here: what it said of its limits goes, and a joined machine is asked.
+      for (const e of engineUsage.USAGE_ENGINES) if (usageOn && engineUsage.here(e) && r.find((x) => x.id === e)?.signedIn === false) void engineUsage.read(e);
       emit();
       return r;
     })
@@ -507,9 +527,19 @@ export function refresh(reason = 'asked', o: { fresh?: boolean } = {}): Promise<
 /** The last check (empty before the first one ends). */
 export const list = (): EngineRecord[] => records;
 
+/** A reading of an engine's limits came between two checks: its quota line follows. */
+function usageChanged(id: engineUsage.UsageEngine) {
+  const q = id === 'codex' ? codexQuota(engineUsage.here('codex')?.limits ?? []) : agyQuota(engines.agyUsageKnown()?.usage ?? null);
+  const r = records.find((x) => x.id === id);
+  if (!q || !r || r.signedIn !== true || r.quota?.line === q.line) return;
+  records = records.map((x) => (x === r ? { ...x, quota: q, quotaWhy: null } : x));
+  emit();
+}
+let usageOn = false;
+
 /** At start, then every 15 minutes. */
 export function start() {
-  void refresh('start');
+  void refresh('start').then(() => ((usageOn = true), engineUsage.start()));
   timer ??= setInterval(() => void refresh('timer'), EVERY_MS);
   timer.unref?.();
 }
@@ -616,8 +646,8 @@ instead.
 ${(Object.keys(GOOD_FOR) as EngineId[]).map((id) => `- ${engines.LABEL[id]} (\`${id}\`): ${GOOD_FOR[id]}`).join('\n')}
 
 Images → Antigravity's Nano Banana; plain coding → Codex; bounded mechanical jobs → the local model; keep Claude for
-what needs it. Below about 15% quota left on one, move work off it. Codex does not report its quota to Kriya (a turn
-that reaches the limit says so); Claude's shows after a Claude turn (Pro/Max plans).
+what needs it. Below about 15% quota left on one, move work off it. Codex's and Antigravity's are read after their turns
+and every hour (Codex: a ChatGPT sign-in only); Claude's shows after a Claude turn (Pro/Max plans).
 `;
 }
 

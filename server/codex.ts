@@ -9,6 +9,7 @@ import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import * as engineUsage from './engineusage.ts';
 import { engineGuard, engineToolServers } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
@@ -251,6 +252,7 @@ export class CodexSession {
       fs.rmSync(file('prompt.txt'), { force: true });
       store.update(() => (rec.turn = null));
       this.busy = false;
+      if (sent && !this.engine) engineUsage.ran('codex');
     }
   }
 

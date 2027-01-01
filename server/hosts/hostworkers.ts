@@ -9,6 +9,7 @@ import { ApiErrors, apiErrorView, DELIVERY_NOTE, graceMs as apiErrorGraceMs, HEL
 import * as limits from '../limits.ts';
 import { LOGIN_EXPIRED_TEXT, promptHead, promptLostMs, promptOnScreen, PROMPT_TRIES, promptStillPending, readScreen, ScreenAge, unstick, type ScreenRead } from '../screen.ts';
 import { rateLimits } from '../usage.ts';
+import * as engineUsage from '../engineusage.ts';
 import { emit } from './bus.ts';
 import * as users from './users.ts';
 import { config, HOME, paths } from './config.ts';
@@ -1181,6 +1182,7 @@ async function pump(id: string, resume = false) {
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
       const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt, prompt === NUDGE);
+      if (r.sent && w.machine && !w.endpoint) engineUsage.ran(w.harness ?? '', w.machine);
       releaseShellAsk(w);
       if (stopped()) break;
       if (r.sent || (r.ok && prompt === NUDGE)) arrived(w);

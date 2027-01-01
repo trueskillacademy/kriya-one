@@ -109,6 +109,10 @@
 .rings .five { stroke: var(--blue); }
 .rings .week { stroke: #F5A524; }
 .rings small { display: block; }
+/* small, with the line that says when they were read under it */
+.wg:has(.late) { padding-block: 9px; }
+.late .rings { line-height: 1.08; }
+.late .rings svg { width: 56px; height: 56px; }
 .face { display: block; margin: auto; }
 .face line { stroke-linecap: round; }
 .wg .line { flex: 1; width: 100%; min-width: 0; height: 30px; max-height: 56px; margin-top: 7px; }

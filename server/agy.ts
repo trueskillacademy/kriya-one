@@ -13,6 +13,7 @@ import { lockAgyHome } from './engineconf.ts';
 import { resolveBin } from './engineinstall.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import * as engineUsage from './engineusage.ts';
 import { engineGuard, engineToolServers } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
@@ -366,6 +367,7 @@ export class AgySession {
       fs.rmSync(file('prompt.jsonl'), { force: true });
       store.update(() => (rec.turn = null));
       this.busy = false;
+      if (sent) engineUsage.ran('agy');
     }
   }
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { UsageLimit } from './usage.ts';
 
 // Codex CLI's side of the harness layer (docs/HARNESSES.md): the config.toml a worker's CODEX_HOME gets, the shell
 // line of one turn (`codex exec --json`), and the following of its JSONL events in the state folder. The agent's
@@ -127,6 +128,33 @@ export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: 
     ...(o.ownProvider ? [] : [`if [ -f "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ]; then mv -f "$CODEX_HOME/auth.json" ${auth} && ln -sfn ${auth} "$CODEX_HOME/auth.json"; fi`]),
     done('$rc'),
   ].join('\n');
+}
+
+/**
+ * Codex's plan limits, asked of `codex app-server` (its JSON-RPC over stdio, in one go): `account/rateLimits/read`, what its own
+ * /status shows. No thread and no turn is started, so nothing of the plan is used. It ends when its input closes, so that
+ * stays open until the answer (RATE_LIMITS_SAID) is there.
+ */
+export const RATE_LIMITS_ASK = [
+  { id: 1, method: 'initialize', params: { clientInfo: { name: 'kriya', title: null, version: '1' } } },
+  { method: 'initialized' },
+  { id: 2, method: 'account/rateLimits/read' },
+].map((m) => `${JSON.stringify(m)}\n`).join('');
+export const RATE_LIMITS_SAID = /"id":\s*2\b.*\n/;
+/** Its answer: the limits, the short one first; or why there are none (not signed in, an API key). */
+export function codexLimits(out: string): { limits: UsageLimit[]; why: string | null } {
+  for (const l of out.split('\n')) {
+    if (!l.startsWith('{')) continue;
+    try {
+      const j = JSON.parse(l);
+      if (j.id !== 2) continue;
+      if (j.error) return { limits: [], why: String(j.error.message ?? 'an error').slice(0, 200) };
+      const r = j.result?.rateLimits;
+      const limits = [r?.primary, r?.secondary].filter((w) => typeof w?.usedPercent === 'number' && Number.isFinite(w.usedPercent)).map((w): UsageLimit => ({ minutes: w.windowDurationMins || null, usedPct: Math.min(100, Math.max(0, w.usedPercent)), resetsAt: w.resetsAt || null }));
+      return { limits: limits.sort((a, b) => (a.minutes ?? 1e9) - (b.minutes ?? 1e9)), why: limits.length ? null : 'its plan has no limits to show' };
+    } catch {}
+  }
+  return { limits: [], why: 'it did not answer' };
 }
 
 export type CodexEvent = { kind: 'text'; text: string } | { kind: 'tool'; id: string; name: string; summary: string } | { kind: 'tool_result'; id: string; name: string; ok: boolean; summary: string };
