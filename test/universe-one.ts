@@ -39,6 +39,10 @@ export async function kriyaOne({ fresh = false, engine = false, pace = 1, testAp
   prepare?.(home);
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', KRIYA_RUNTIME: 'native', KRIYA_UNIVERSE_TEST: '1', UPA_HOME: home, KRIYA_DIR: path.join(home, 'Kriya'), ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: tools, UPA_TMUX_SOCKET: socket };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
+  // A home of its own for the engines: the check at the start would else run Codex and Antigravity on the real sign-ins of who runs the tests.
+  const own = path.join(home, 'engine-home');
+  fs.mkdirSync(path.join(own, '.codex'), { recursive: true });
+  Object.assign(env, { HOME: own, USERPROFILE: own, UPA_CODEX_AUTH_DIR: path.join(own, '.codex'), UPA_AGY_HOME: own });
   let out = '';
   if (!testApps) delete env.KRIYA_UNIVERSE_TEST;
   if (engine) {

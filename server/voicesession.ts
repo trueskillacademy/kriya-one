@@ -119,6 +119,8 @@ export class VoiceSession {
     ws.on('binary', (b) => this.onAudio(b));
     ws.on('close', () => this.dispose());
     this.listen(turnEvents, 'start', (items: InboxItem[]) => this.onTurnStart(items));
+    this.listen(turnEvents, 'join', (items: InboxItem[]) => items.forEach((i) => this.joined(i)));
+    this.listen(turnEvents, 'back', (items: InboxItem[]) => this.ours(items).forEach((i) => this.send({ type: 'thinking', turn: this.awaiting.get(i.id)!, state: 'queued' })));
     this.listen(turnEvents, 'end', (e: TurnEnd) => void this.onTurnEnd(e));
     this.listen(bus, 'event', (e: UpaEvent) => this.onBus(e));
     this.listen(updateEvents, 'update', (u: Update) => this.send(updateEvent(u)));
@@ -392,7 +394,7 @@ export class VoiceSession {
     }
     const device = this.auth.kind === 'device' ? this.auth.name : null;
     const msg = store.postChat('user', text, { voice: true, ...(device ? { device } : {}), ...(attachments.length ? { attachments } : {}) });
-    const item = enqueue('you (spoken)', withFiles(text, attachments));
+    const item = enqueue('you (spoken)', withFiles(text, attachments), { chat: msg.id });
     void activityLog.note(null).catch(() => {}); // screen time for the break reminders (activitylog.ts)
     this.awaiting.set(item.id, turn);
     this.send({ type: 'transcript', turn, text, chat_id: msg.id, inbox_id: item.id, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, path: a.path })) } : {}) });
@@ -405,7 +407,17 @@ export class VoiceSession {
    * start (and its "working", and the progress notes) would be missed. Caught up here.
    */
   private startedAlready(item: InboxItem) {
-    if (current.items?.some((i) => i.id === item.id)) this.onTurnStart(current.items);
+    if (!current.items?.some((i) => i.id === item.id)) return;
+    if (this.ours(current.items).length > 1) this.joined(item);
+    else this.onTurnStart(current.items);
+  }
+
+  /** A message of this session went into the running turn (sendnow.ts): it is worked on now. */
+  private joined(item: InboxItem) {
+    const turn = this.awaiting.get(item.id);
+    if (!turn) return;
+    this.activeTurn = turn;
+    this.send({ type: 'thinking', turn, state: 'working' });
   }
 
   private answer(m: any) {
@@ -497,6 +509,8 @@ export class VoiceSession {
     this.activeTurn = null;
     // Never reached Claude: the items are back in the inbox and come again in a later turn.
     if (!e.sent) return this.send({ type: 'thinking', turn, state: 'queued' });
+    // One reply for all that was said: the other turns are over with it.
+    const also = new Set(mine.map((i) => this.awaiting.get(i.id)!).filter((t) => t !== turn));
     for (const i of mine) this.awaiting.delete(i.id);
     const gen = this.gen;
     if (!e.ok || !e.text.trim()) {
@@ -523,7 +537,7 @@ export class VoiceSession {
     this.handoff = null;
     this.enqueueOut(gen, async () => {
       if (handoff) this.send({ type: 'handoff', turn, ...(handoff as object) });
-      this.send({ type: 'done', turn });
+      for (const t of [turn, ...also]) this.send({ type: 'done', turn: t });
     });
   }
 

@@ -11,7 +11,9 @@ inboxEvents.setMaxListeners(100);
 
 /**
  * The master's turns, for listeners that wait for the reply to something they queued (the voice session):
- * 'start' (items) when a drained inbox is sent, 'end' (TurnEnd) when that turn is over.
+ * 'start' (items) when a drained inbox is sent, 'end' (TurnEnd) when that turn is over. A message that goes into the
+ * running turn (sendnow.ts) is added to that turn's `items`, the same array: 'join' (items that joined). One the turn
+ * never read is taken out again before its end: 'back' (items), and it comes with a later turn.
  */
 export const turnEvents = new EventEmitter();
 turnEvents.setMaxListeners(100);
@@ -327,9 +329,10 @@ export function turnClass(items: InboxItem[]): TurnClass {
   return settled?.items === items ? settled.cls : classify(items, Date.now(), activity, originLive);
 }
 
-export function enqueue(from: string, text: string): InboxItem {
+/** o.chat: the chat message it is; o.waits: it must not go into a running turn (sendnow.ts). */
+export function enqueue(from: string, text: string, more: { chat?: string; waits?: boolean } = {}): InboxItem {
   const o = origin.getStore();
-  const item: InboxItem = { id: newId('i'), ts: now(), from, text, ...(o ? { origin: o } : {}) };
+  const item: InboxItem = { id: newId('i'), ts: now(), from, text, ...(o ? { origin: o } : {}), ...(more.chat ? { chat: more.chat } : {}), ...(more.waits ? { waits: true } : {}) };
   if (USER_FROM.test(from)) noteActivity(o ?? null);
   store.update((s) => s.inbox.push(item));
   inboxEvents.emit('item', item);

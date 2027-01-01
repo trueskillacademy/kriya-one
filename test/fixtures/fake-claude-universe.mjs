@@ -38,12 +38,16 @@ function tui() {
   const book = path.join(state, `transcript-${sid}.jsonl`); // in the throwaway's own folder: status.json says where
   const status = () => fs.writeFileSync(path.join(state, 'status.json'), JSON.stringify({ session_id: sid, transcript_path: book, model: { id: 'sonnet', display_name: 'Sonnet' }, cost: { total_cost_usd: 0 }, context_window: { used_percentage: used } }));
   const note = (type, content) => fs.appendFileSync(book, JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } }) + '\n');
+  // What comes while it works: read at the next step, or run as a turn of its own, as Claude Code does.
+  const queue = [];
+  let busy = false;
   let steps = 0;
   const step = async (name, input, ms, ok = true) => {
     const id = `tool-${Date.now()}-${++steps}`;
     note('assistant', [{ type: 'tool_use', id, name, input }]);
     await sleep(ms);
     note('user', [{ type: 'tool_result', tool_use_id: id, content: ok ? 'ok' : 'failed', is_error: !ok }]);
+    for (const q of queue.splice(0)) fs.appendFileSync(book, JSON.stringify({ type: 'attachment', timestamp: new Date().toISOString(), attachment: { type: 'queued_command', prompt: q } }) + '\n');
   };
   let ended = 0; // Escape was pressed: what still runs of that turn says nothing any more
   let used = 41;
@@ -133,6 +137,8 @@ function tui() {
         if (!pasting && /\x1b(?!\[)/.test(buf)) {
           buf = '';
           ended++;
+          queue.length = 0;
+          busy = false;
           process.stdout.write('\x1b[1A\x1b[2K  ⎿ Interrupted by user\n\n'); // the line that said Thinking goes, as in Claude Code
           box();
         }
@@ -143,15 +149,24 @@ function tui() {
       const text = prompt.trim();
       prompt = '';
       if (!text) continue;
-      process.stdout.write('✢ Thinking… (1s)\n');
-      const mine = ended;
-      fs.rmSync(book, { force: true }); // each turn's own steps only
-      const reply = await turn(text).catch((e) => `error: ${e.message}`);
-      if (mine !== ended) continue;
-      process.stdout.write(`● ${reply}\n\n`);
-      box();
-      status();
-      fs.writeFileSync(path.join(state, 'stop.json'), JSON.stringify({ session_id: sid, last_assistant_message: reply }));
+      if (busy) queue.push(text);
+      else void run(text);
     }
   });
+  async function run(text, late = false) {
+    busy = true;
+    process.stdout.write('✢ Thinking… (1s)\n');
+    const mine = ended;
+    if (!late && !/sent while you work/.test(text)) fs.rmSync(book, { force: true }); // each turn's own steps only; a message handed over belongs to the turn before it
+    status(); // says where the transcript is
+    note('user', text);
+    const reply = await turn(text).catch((e) => `error: ${e.message}`);
+    if (mine !== ended) return;
+    process.stdout.write(`● ${reply}\n\n`);
+    box();
+    status();
+    fs.writeFileSync(path.join(state, 'stop.json'), JSON.stringify({ session_id: sid, last_assistant_message: reply }));
+    busy = false;
+    if (queue.length) setTimeout(() => !busy && queue.length && void run(queue.shift(), true), 300);
+  }
 }

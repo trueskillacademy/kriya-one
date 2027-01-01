@@ -306,6 +306,12 @@ body.compact-bar .clock { display: none; }
 .att .icon { width: 13px; height: 13px; }
 .att img { max-height: 120px; border-radius: var(--ts-radius-xs); display: block; }
 
+/* Where a message is that was sent during a turn (web/sentmark.js). */
+.sent-mark { display: flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 12px; line-height: 1.3; }
+.sent-mark .icon { width: 13px; height: 13px; flex: none; }
+.msg.user .sent-mark { color: var(--you-from); }
+.msg.user.src-canvas .sent-mark { color: var(--ts-text-muted); }
+
 /* From the assistant: a reply, or a short "say" note during a turn. */
 .msg.assistant { align-self: flex-start; line-height: 1.6; word-wrap: break-word; padding-left: 12px; border-left: 2px solid var(--ts-border); }
 .msg.assistant .from { color: var(--ts-link); }

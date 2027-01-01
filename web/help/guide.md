@@ -30,9 +30,17 @@ Canvas means something new is there.
 
 ### Sending a message
 
-Type in the message box and press **Enter**. **Shift+Enter** starts a new line. While the assistant is working the
-Send button reads **Queue**: your message waits and goes in at its next turn. You don't need special commands: say
-what you want in plain words (“compact the conversation”, “switch to Sonnet”).
+Type in the message box and press **Enter**. **Shift+Enter** starts a new line. You can go on writing or talking while
+the assistant works: say one thing in several messages, or add what you forgot. What you send goes into the running work
+at once, and one reply covers all of it. Under the message you see where it is:
+
+- **Goes in at the next step**: the assistant reads it as soon as the step it is on is done.
+- **Taken in**: it has read it.
+- **Waits until this is done**: it comes after the work that runs now. Codex and Antigravity take messages only then,
+  and so does a conversation that is being compacted.
+- **Not read: you pressed Stop**: send it again if you still want it. **Stop** ends the work and what you added to it.
+
+You don't need special commands: say what you want in plain words (“compact the conversation”, “switch to Sonnet”).
 
 ### What you see in the chat
 

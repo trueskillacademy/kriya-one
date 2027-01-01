@@ -25,6 +25,10 @@ export interface InboxItem {
   text: string;
   // The client that queued it (inbox.ts origin), so only that one speaks the reply.
   origin?: string;
+  // The chat message it is, which shows whether it was taken in (sendnow.ts).
+  chat?: string;
+  // From the user's side but not surely their own words (a page, a file, a forwarded message): never into a running turn.
+  waits?: true;
 }
 
 export interface SessionRecord {
@@ -33,7 +37,8 @@ export interface SessionRecord {
   configHash: string | null;
   // The turn in flight: the server resumes waiting for it after a restart.
   // head: how its prompt begins (screen.ts promptHead), to see after a restart whether it ever arrived.
-  turn: { sentAt: number; transcriptOffset: number; head?: string } | null;
+  // owed: messages handed to it while it runs (sendnow.ts) that it has not read yet.
+  turn: { sentAt: number; transcriptOffset: number; head?: string; owed?: { id: string; text: string }[] } | null;
   // Codex (codex.ts): the thread the next turn resumes; Antigravity (agy.ts): its conversation id. None before the
   // first turn and after a compaction.
   threadId?: string | null;

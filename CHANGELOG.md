@@ -11,6 +11,10 @@
   title bar or a page around it. Hold the edge to move it, pull a corner to resize it; it turns when the phone turns. Its buttons stand in a strip beside
   it that comes when you move near, tap it or press F6. The edge is amber while Kriya uses the phone, with **Take over** beside it.
 - **An app that hangs no longer holds up the OS view** (Chrome and Edge, over https or on the computer itself): its window can still be moved and closed.
+- **Add to a request while Kriya works** (SENDNOW1): what you type or say goes into the running work at once, in Classic, in the OS view, on
+  the phone and from Telegram, instead of waiting until all is done. One reply covers the request and what you added. Under the message you
+  see whether it was taken in or still waits. In the OS view the additions belong to the same request, with one Undo. Stop ends all of it.
+  Codex and Antigravity can't take a message during a turn: there it waits as before, and says so.
 - **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
   new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
   only on a joined machine, the numbers come from there: update Kriya Host on that machine first.

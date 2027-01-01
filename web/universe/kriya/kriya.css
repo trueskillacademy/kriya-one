@@ -125,6 +125,9 @@
 .k-log > :first-child { margin-top: auto; } .k-log > * { flex: none; }
 .k-you { align-self: flex-end; max-width: 88%; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--ts-primary); color: #fff; overflow-wrap: anywhere; white-space: pre-wrap; }
 .k-file { display: block; color: inherit; font-size: 13px; }
+/* Under a message sent while Kriya works: taken in, or waiting (web/sentmark.js). */
+.k-log > .sent-mark { align-self: flex-end; display: flex; align-items: center; gap: 5px; margin-top: -4px; font-size: 12px; line-height: 1.3; color: var(--ts-text-muted); } .sent-mark .icon { width: 13px; height: 13px; flex: none; }
+.kw:is([data-form="float"], [data-form="mini"]) .sent-mark { align-self: flex-start; }
 .k-kri { line-height: 1.45; overflow-wrap: anywhere; } .k-kri.soft { color: var(--ts-text-muted); }
 .k-kri > :first-child { margin-top: 0; } .k-kri > :last-child { margin-bottom: 0; }
 .k-kri :is(p, ul, ol, pre, table, blockquote) { margin: 6px 0; } .kw .k-kri :is(ul, ol) { padding-left: 20px; list-style: revert; }

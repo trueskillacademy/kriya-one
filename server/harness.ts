@@ -37,7 +37,13 @@ export interface HarnessSession {
   screen(lines?: number): Promise<string>;
   interrupt(): Promise<void>;
   /** Hand a message to the turn that is running (Claude Code only). False, or no such method: it waits for the next turn. */
-  steer?(text: string): Promise<boolean>;
+  steer?(text: string, id?: string): Promise<boolean>;
+  /** The running turn takes messages now. */
+  readonly takes?: boolean;
+  /** After a turn: the ids handed to it that it never read. Nothing will run them any more. */
+  readonly unread?: string[];
+  /** Handed to the running turn and not read yet. */
+  owes?(id: string): boolean;
   /** Start the program ahead of its first turn (Claude Code only; never at the same time as runTurn). */
   warm?(spec: SessionSpec): Promise<void>;
   /** A fresh conversation next turn (compaction carries a summary). */
@@ -53,13 +59,13 @@ export interface HarnessInfo {
 }
 
 const INFO: Record<HarnessName, HarnessInfo> = {
-  claude: { name: 'claude', label: 'Claude Code', caps: { contextPct: true, cost: true, planLimits: true, hooks: true, midTurnInput: false } },
+  claude: { name: 'claude', label: 'Claude Code', caps: { contextPct: true, cost: true, planLimits: true, hooks: true, midTurnInput: true } },
   codex: { name: 'codex', label: 'Codex', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   // agy reports tokens per run, not the window, a cost or the plan's quota (its /usage is interactive-only data).
   // NAT-AGY1: agy's context % is the last model call's prompt against the model's window (agyproto.ts agyContextPct).
   agy: { name: 'agy', label: 'Antigravity', caps: { contextPct: true, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   // Claude Code's hooks work as ever; cost, plan limits and the context % (it assumes a 200k window) are not the local model's.
-  local: { name: 'local', label: 'Local', caps: { contextPct: false, cost: false, planLimits: false, hooks: true, midTurnInput: false } },
+  local: { name: 'local', label: 'Local', caps: { contextPct: false, cost: false, planLimits: false, hooks: true, midTurnInput: true } },
   opencode: { name: 'opencode', label: 'OpenCode', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   pi: { name: 'pi', label: 'Pi', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   qwen: { name: 'qwen', label: 'Qwen Code', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },

@@ -19,6 +19,7 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
   // The server's modules read their data folder when they load: only after the test has named a temporary one.
   if (!process.env.UPA_HOME?.startsWith(os.tmpdir())) throw new Error('Set UPA_HOME to a temporary folder first.');
   const { drain, formatInbox, inboxEvents, requeue, turnEvents } = await import('../server/inbox.ts');
+  const sendnow = await import('../server/sendnow.ts');
   const { store } = await import('../server/store.ts');
   const { callVerb } = await import('../server/verbs.ts');
   const verb: Verb = (n, a = {}) => callVerb(n, a, { session: 'master', role: 'master', workerId: null }, 'mcp') as Promise<any>;
@@ -34,6 +35,7 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
           if (t.over) return;
           t.over = true;
           m.now = null;
+          sendnow.closeTurn();
           const e = { items, sent: true, ok: true, text, reason: 'done', ...r };
           if (e.ok && text) store.postChat('assistant', text.replace(/^\s*SAY:.*\n?/, '').trim() || text.replace(/^\s*SAY:\s*/, ''), /^\s*SAY:/.test(text) ? { say: text.match(/SAY:\s*(.*)/)![1] } : {});
           else if (e.reason === 'cancelled') store.postChat('event', 'Interrupted.');
@@ -45,6 +47,7 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
       m.now = t;
       m.turns.push(t);
       turnEvents.emit('start', items);
+      if (m.steers) sendnow.openTurn({ items, takes: () => m.now === t, hand: (text) => void t.steered.push(text) });
       const s = m.script;
       if (s) {
         // A turn that was ended makes no more calls: its program is gone.
@@ -65,10 +68,14 @@ export async function fakeMain(o: { script?: MainScript | null; steers?: boolean
       const t = m.now;
       m.now = null;
       if (t) t.over = true;
+      sendnow.closeTurn();
       Object.assign(m, { turns: [], script: null, steers: true, conv: `c${Math.random()}`, interrupts: 0, auto: true });
     },
   };
   // At once, inside enqueue, as master.ts does when it is idle.
-  inboxEvents.on('item', () => m.pump());
+  inboxEvents.on('item', (i: InboxItem) => {
+    m.pump();
+    sendnow.arrived(i);
+  });
   return m;
 }

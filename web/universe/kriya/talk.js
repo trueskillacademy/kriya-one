@@ -164,13 +164,12 @@ function createTalk(desk) {
     try {
       for (let i = 0; i < 4; i++) {
         try {
-          const busy = feed.busy;
           const r = await post('say', { text: said, id, via, ...(files.length ? { attachments: files.map((a) => ({ path: a.path, name: a.name })) } : {}), ...(from ? { take: from } : {}) });
           if (r.act) act(r.act);
           else if (r.how === 'small' && r.stopped === false) note('Nothing is running.');
           else if (r.how === 'small' && r.done === false) note(r.title);
           if (r.how === 'small' || r.how === 'duplicate') landed.nothing = true;
-          else if (r.how === 'started' && busy) landed.joins = true; // the turn that runs takes it: no other one starts for it
+          else if (r.how === 'joined') (landed.joins = true), S?.job && mine.add(S.job.id); // the turn that runs takes it: no other one starts for it
           return true;
         } catch (e) {
           if (e?.code || e?.status) return note(plainError(e)), false;

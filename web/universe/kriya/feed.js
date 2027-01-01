@@ -23,15 +23,19 @@ export function createFeed(desk) {
   let es = null;
   let closed = false;
   let asked = 0;
+  let came = null; // what the stream brought of the chat while load() waits for its answer
   const alive = (l) => (l ?? []).filter((w) => !w.universe && !w.companion);
 
   /** All of it: at the start, and after a break in the stream (messages may have been missed). */
   async function load() {
     const n = ++asked;
+    came = [];
     try {
       const s = await desk.api('/api/state');
       if (closed || n !== asked) return;
       feed.chat = s.chat.slice(-KEEP);
+      for (const e of came ?? []) put(e); // the answer was made before these
+      came = null;
       feed.workers = alive(s.workers);
       feed.hostWorkers = s.hostWorkers ?? feed.hostWorkers;
       feed.approvals = new Map((s.approvals ?? []).map((a) => [a.id, a]));
@@ -46,13 +50,18 @@ export function createFeed(desk) {
       if (!closed) setTimeout(load, 3000);
     }
   }
+  /** What an event changes in the chat. True: a message that was not there. */
+  function put(e) {
+    if (e.type === 'chat.reset') return (feed.chat = e.messages.slice(-KEEP)), false;
+    const i = feed.chat.findIndex((m) => m.id === e.message.id);
+    if (i >= 0) feed.chat[i] = e.message;
+    else if (e.type === 'chat') feed.chat = [...feed.chat, e.message].slice(-KEEP);
+    return i < 0 && e.type === 'chat';
+  }
   function take(e) {
-    if (e.type === 'chat' || e.type === 'chat.update') {
-      const i = feed.chat.findIndex((m) => m.id === e.message.id);
-      if (i >= 0) feed.chat[i] = e.message;
-      else if (e.type === 'chat') feed.chat = [...feed.chat, e.message].slice(-KEEP);
-      tell(i < 0 && e.type === 'chat' ? 'new' : 'chat', e.message);
-    } else if (e.type === 'chat.reset') (feed.chat = e.messages.slice(-KEEP)), tell('all');
+    if (e.type === 'chat' || e.type === 'chat.update' || e.type === 'chat.reset') came?.push(e);
+    if (e.type === 'chat' || e.type === 'chat.update') tell(put(e) ? 'new' : 'chat', e.message);
+    else if (e.type === 'chat.reset') put(e), tell('all');
     else if (e.type === 'say.early') tell('early', e);
     else if (e.type === 'master') {
       if (e.status?.status === 'working' && !feed.busy && !e.first) tell('turn');

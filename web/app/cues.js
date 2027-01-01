@@ -2,7 +2,7 @@
 // button that turns all beeps on or off.
 import { cueSettings } from '/ui/cue.js';
 import { icon } from '/ui/icons.js';
-import { cued, setBeeps as beeps, wireTurnCues } from '/ui/turncues.js';
+import { cued, setBeeps as beeps, turnStarted, wireTurnCues } from '/ui/turncues.js';
 import { onTake } from '/ui/voice.js';
 import { toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
@@ -14,7 +14,8 @@ export let lastSent = 0; // when this tab last sent something (the conversation 
 /** Wrap a request that hands the assistant something to do (voice: it was said): thinking at its turn. */
 export function sent(p, voice = false) {
   lastSent = S.askedAt = Date.now();
-  return cued(p, voice);
+  // It went into the turn that runs: no other one starts for it.
+  return cued(p, voice).then((r) => (r?.joined && turnStarted(), r));
 }
 
 // The bell: all the beeps on or off (the details are in the voice settings menu).

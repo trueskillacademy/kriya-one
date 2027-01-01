@@ -482,8 +482,8 @@ async function deliver(m: TgMessage, text: string) {
   const inboxText = lines.filter(Boolean).join('\n').trim();
   s.last = { at: new Date().toISOString(), dir: 'in', what: saved.length ? `${saved.length} file${saved.length === 1 ? '' : 's'}` : 'a message' };
   save();
-  store.postChat('user', text || (saved.length ? '(a file)' : ''), { telegram: true, ...(saved.length ? { attachments: saved } : {}), ...(forwarded ? { forwarded: true } : {}) });
-  origin.run(`telegram:${s.owner!.chatId}`, () => enqueue('you (telegram)', inboxText));
+  const msg = store.postChat('user', text || (saved.length ? '(a file)' : ''), { telegram: true, ...(saved.length ? { attachments: saved } : {}), ...(forwarded ? { forwarded: true } : {}) });
+  origin.run(`telegram:${s.owner!.chatId}`, () => enqueue('you (telegram)', inboxText, { chat: msg.id, waits: !!(saved.length || notes.length || forwarded) })); // files and others' words wait for the next turn
   // Approvals are decided in the panel only: say so right away (the assistant hears the message too).
   if (APPROVALISH.test(text) && store.state.approvals.some((a) => a.status === 'pending')) {
     await sendText(m.chat.id, 'Approvals can’t be given from Telegram. Open the panel (or the Kriya app) and press Approve there; nothing outward happens until you do.').catch(() => {});
@@ -646,7 +646,7 @@ const turnIsMine = (items: InboxItem[]) => {
 };
 
 // "Typing…" while the master works on a message from Telegram.
-turnEvents.on('start', (items: InboxItem[]) => {
+for (const begins of ['start', 'join']) turnEvents.on(begins, (items: InboxItem[]) => {
   if (!linked() || !items.some((i) => i.origin === ownerOrigin())) return;
   void call('sendChatAction', { chat_id: load().owner!.chatId, action: 'typing' }, { timeoutMs: 10_000 }).catch(() => {});
 });

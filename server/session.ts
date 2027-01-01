@@ -113,6 +113,10 @@ export const PROMPT_LOST = 'Claude Code did not take the message in';
 export interface TurnOpts {
   onEvent?: (e: TranscriptEvent) => void;
   onReached?: () => void;
+  /** Messages handed over with an id (steer) were read by the model, in this turn. */
+  onRead?: (ids: string[]) => void;
+  /** These came too late for the turn: it ended with `reply`, and they run now as a turn of their own, which runTurn follows too. */
+  onNext?: (ids: string[], reply: string) => void;
   timeoutMs?: number;
 }
 
@@ -421,8 +425,11 @@ export class Session {
   // Companion (steer): the turn takes messages now, those Claude Code has not taken in yet, and since when a message
   // that came too late for the turn runs as one of its own (that turn's Stop counts, not the one before).
   private open = false;
-  private owed: string[] = [];
+  private owed: { id: string; text: string }[] = [];
   private stopAfter = 0;
+  private pasting: Promise<unknown> = Promise.resolve();
+  /** The last turn's messages with an id that it never read: its program was ended, so they can be sent again. */
+  unread: string[] = [];
 
   constructor(name: string) {
     this.name = name;
@@ -710,7 +717,8 @@ export class Session {
     this.busy = true;
     this.cancelled = false;
     this.companion = spec.companion === true;
-    this.owed = [];
+    this.owed = prompt === null ? [...(this.record.turn?.owed ?? [])] : [];
+    this.unread = [];
     this.stopAfter = 0;
     const rec = this.record;
     let sent = false;
@@ -781,12 +789,13 @@ export class Session {
         else await enterAgain();
       }
 
-      const parser = new TranscriptParser();
+      let parser = new TranscriptParser();
       const deadline = sentAt + (opts.timeoutMs ?? 60 * 60_000);
       let lastCheck = 0;
       let reason: TurnResult['reason'] = 'done';
       let expired = false;
       let stop: StopFile | null = null;
+      let stopAt = 0;
       // Item 93: an API error on an idle screen, no Stop hook: the turn is over once it has stayed there a moment.
       let apiSince = 0;
       let apiError = '';
@@ -804,12 +813,32 @@ export class Session {
       let lastLine = Date.now();
       let interrupted = false;
       this.open = !this.cancelled;
+      const feed = (line: string) => {
+        const { read, own } = this.taken(line);
+        if (own.length && opts.onNext) {
+          // The turn before it ended: its Stop was seen, or is there to be read.
+          const s = this.stopFile();
+          if (!stop && s && s.mtimeMs >= sentAt - 500) (stop = s.data), (stopAt = s.mtimeMs);
+          if (stop) {
+            const before = stopAt <= this.stopAfter;
+            const reply = ((before ? stop.last_assistant_message : null) ?? parser.lastText ?? '').trim();
+            if (s && s.mtimeMs <= this.stopAfter) fs.rmSync(path.join(this.dir, 'stop.json'), { force: true }); // a later one is this message's own, answered already
+            stop = null;
+            parser = new TranscriptParser();
+            store.update(() => rec.turn && Object.assign(rec.turn, { sentAt: this.stopAfter, transcriptOffset: tail.next, head: promptHead(own[0]!.text) }));
+            store.flush();
+            opts.onNext(own.map((m) => m.id), reply);
+          }
+        }
+        const ids = [...read, ...own].map((m) => m.id).filter(Boolean);
+        if (ids.length) opts.onRead?.(ids);
+      };
       while (true) {
         // A resumed conversation may continue in a new transcript file; the status line knows which.
         const live = this.status()?.transcript_path;
         if (live && live !== tail.file && !fileExists(tail.file!)) tail = new Tail(live, 0);
         for (const line of await tail.read()) {
-          this.taken(line);
+          feed(line);
           lastLine = Date.now();
           if (TALK_LINE.test(line)) {
             reach();
@@ -821,10 +850,11 @@ export class Session {
         if (s && s.mtimeMs >= sentAt - 500) {
           reach();
           stop = s.data;
+          stopAt = s.mtimeMs;
           // A message still owed, or taken as a turn of its own: Claude Code goes on by itself, so this isn't the end.
-          if (!this.owed.length && s.mtimeMs >= this.stopAfter) break;
+          if (!this.owed.length && stopAt >= this.stopAfter) break;
           fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
-        }
+        } else if (stop && !this.owed.length && stopAt >= this.stopAfter) break; // it was read before that Stop, and its line came after
         if (this.cancelled) {
           reason = 'cancelled';
           break;
@@ -889,7 +919,13 @@ export class Session {
       this.open = false;
       // Let the transcript and status line catch up.
       await sleep(spec.quick ? 150 : 600);
-      for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
+      await this.settleOwed();
+      for (const line of await tail.read()) {
+        const { read, own } = this.taken(line);
+        const ids = [...read, ...own].map((m) => m.id).filter(Boolean);
+        if (ids.length) opts.onRead?.(ids);
+        for (const e of parser.feed(line)) opts.onEvent?.(e);
+      }
       if (stop?.session_id && stop.session_id !== rec.sessionId) store.update(() => (rec.sessionId = stop!.session_id!));
       const text = (stop?.last_assistant_message ?? parser.lastText ?? '').trim();
       // A Claude Code that does fire the Stop hook on an API error: the same case.
@@ -906,8 +942,10 @@ export class Session {
     } catch (e) {
       return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };
     } finally {
-      store.update(() => (rec.turn = null));
       this.open = false;
+      await this.settleOwed();
+      this.unread = this.owed.map((m) => m.id).filter(Boolean);
+      store.update(() => (rec.turn = null));
       this.busy = false;
     }
   }
@@ -916,29 +954,77 @@ export class Session {
    * Hand a message to the turn that is running: Claude Code gives it to the model between two steps, or, when the turn
    * ends first, runs it as a turn of its own (runTurn waits for that one too). False: no turn takes it now.
    */
-  async steer(text: string): Promise<boolean> {
-    const t = text.replace(/\s+/g, ' ').trim();
-    if (!this.open || this.cancelled || !t) return false;
-    this.owed.push(t);
-    await pasteAndSubmit(this.tmuxName, t);
-    return true;
+  async steer(text: string, id = ''): Promise<boolean> {
+    // The user's own message (it has an id) keeps its lines; a word from Companion or from Kriya itself is one line, as before.
+    const t = (id ? text.replace(/\r\n?/g, '\n') : text.replace(/\s+/g, ' ')).trim();
+    if (!this.takes || !t) return false;
+    this.owed = [...this.owed, { id, text: t }];
+    this.saveOwed();
+    // One after the other: two pastes at once would mix in the input box.
+    const mine = this.pasting.then(async () => {
+      if (!this.takes) return false;
+      await pasteAndSubmit(this.tmuxName, t);
+      return true;
+    });
+    this.pasting = mine.catch(() => {});
+    return mine;
   }
 
-  /** A transcript line that shows a message handed over by steer() was taken in. */
-  private taken(line: string) {
-    if (!this.owed.length) return;
+  /** Between the moment the prompt is in and the end of the turn. */
+  get takes() {
+    return this.open && !this.cancelled;
+  }
+
+  owes(id: string) {
+    return this.owed.some((m) => m.id === id);
+  }
+
+  private saveOwed() {
+    store.update(() => this.record.turn && (this.record.turn.owed = this.owed));
+  }
+
+  /**
+   * The turn is over (stopped, failed, or idle) and messages handed to it were not read. They sit in the program's own
+   * queue or in its input box, and it could still run them: it is ended, and the conversation goes on in a new one.
+   */
+  private async settleOwed() {
+    if (!this.owed.some((m) => m.id) || !(await hasSession(this.tmuxName))) return;
+    await this.pasting;
+    await killSession(this.tmuxName);
+  }
+
+  /**
+   * A transcript line that shows messages handed over by steer() were taken in. read: between two steps of the turn; own:
+   * as a prompt of their own. By the text, or by the id in the line above it (sendnow.ts): an engine may write a text its own way.
+   */
+  private taken(line: string): { read: { id: string; text: string }[]; own: { id: string; text: string }[] } {
+    const none = { read: [], own: [] };
+    if (!this.owed.length) return none;
     let ev: any;
     try {
       ev = JSON.parse(line);
     } catch {
-      return;
+      return none;
     }
-    const c = ev.message?.content;
-    const inTurn = ev.type === 'attachment' && ev.attachment?.type === 'queued_command' ? String(ev.attachment.prompt ?? '') : '';
-    const own = ev.type === 'user' ? (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: any) => (x.type === 'text' ? x.text : '')).join('\n') : '') : '';
-    const left = this.owed.filter((t) => inTurn.replace(/\s+/g, ' ').trim() !== t && own.replace(/\s+/g, ' ').trim() !== t);
-    if (own && left.length < this.owed.length) this.stopAfter = Date.parse(ev.timestamp) || Date.now();
-    this.owed = left;
+    const textOf = (c: any) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: any) => (x?.type === 'text' ? x.text : '')).join('\n') : '');
+    const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+    const inTurn = ev.type === 'attachment' && ev.attachment?.type === 'queued_command' ? flat(textOf(ev.attachment.prompt)) : '';
+    let said = inTurn || (ev.type === 'user' && !ev.isSidechain ? flat(textOf(ev.message?.content)) : '');
+    // Stop was pressed while the message was on its way in: the program took it for a new prompt. It still counts as not read,
+    // so that settleOwed() ends the program and it doesn't run after Stop.
+    if (!said || (!inTurn && this.cancelled)) return none;
+    const hit = this.owed.filter((m) => {
+      const t = flat(m.text);
+      if (!m.id) return said === t;
+      if (said.includes(t)) return (said = said.replace(t, () => ' ')), true; // the same words twice are two messages
+      return said.includes(`#${m.id},`);
+    });
+    if (!hit.length) return none;
+    this.owed = this.owed.filter((m) => !hit.includes(m));
+    this.saveOwed();
+    if (inTurn) return { read: hit, own: [] };
+    this.stopAfter = Date.parse(ev.timestamp) || Date.now();
+    return { read: [], own: hit };
   }
 
   /** The OS view: the program is up and waits for its first message, so that a turn starts without that wait. */
