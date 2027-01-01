@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
+  new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
+  only on a joined machine, the numbers come from there: update Kriya Host on that machine first.
 - **A shortcut to your app on your computer** (SHORTCUT1): when you make an app, tick **Also put a shortcut on my computer**. This now works in
   Kriya's own desktop program too: it asks you, then puts the shortcut on the desktop of the computer you sit at. For an app you have already,
   right-click its icon → **Put a shortcut on this computer**. A phone is offered this only where it can work.
@@ -11,6 +14,12 @@
   with progress, and signs you in with a link and a code, also from another device. Your assistant can then look things up in your Google
   Cloud; every command that isn't a common read command waits for your approval of the exact command. A `gcloud` you already have isn't touched.
 - **Networks where IPv6 doesn't work**: commands your assistant runs now reach sites over IPv4 there instead of waiting until they fail.
+- **Clicks at the edge of the screen**: the web browser tool scrolls a link or button that is cut off at the edge into view before it clicks.
+  Before, such a click could do nothing or press the wrong button. When a click seems to change nothing, the answer now also says if the page
+  got no mouse press, or got the click beside everything. Some clicks on a slow computer that changed nothing, on a link in full view, are
+  not explained by this and are still open.
+- **OS view**: on a phone, an open app's title row stays clear of the status bar; the small Kriya window no longer cuts off letters.
+- **Guarded commands and the local network**: a blocked address written in another way (an IPv4 address inside an IPv6 one) is now blocked too.
 
 ## 0.5.14 (2026-12-31)
 
