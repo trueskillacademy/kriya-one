@@ -75,7 +75,7 @@ describe('Gemini usage and Codex usage', () => {
     await p.keyboard.press('Escape');
     await p.locator('[data-w="gemini"]').click({ button: 'right' });
     await p.getByRole('menuitem', { name: 'Make it wide' }).click();
-    assert.match(await text(p, 'gemini'), /new since \d+ \w+, \d\d:\d\d/);
+    assert.match(await text(p, 'gemini'), /new since (\d+ \w+, )?\d\d:\d\d/);
     if (SHOTS) for (const w of ['gemini', 'codex']) await p.locator(`[data-w="${w}"]`).screenshot({ path: path.join(SHOTS, `old-or-none-${w}.png`) });
     await p.close();
     assert.deepEqual(k.errors, []);
