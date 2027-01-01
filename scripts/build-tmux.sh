@@ -167,6 +167,9 @@ if [ ! -x "$BUILT/bin/tmux" ]; then
     export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig" PKG_CONFIG_PATH=""
     export CPPFLAGS="-I$DEPS/include -I$DEPS/include/ncursesw"
     export LDFLAGS="$LDFLAGS -L$DEPS/lib"
+    # Without pkg-config (a Mac has none) configure would take the system's ncurses: name ours.
+    command -v "${PKG_CONFIG:-pkg-config}" >/dev/null 2>&1 ||
+      export LIBNCURSESW_CFLAGS="-I$DEPS/include -I$DEPS/include/ncursesw" LIBNCURSESW_LIBS="-L$DEPS/lib -lncursesw"
     # shellcheck disable=SC2086
     step configure ./configure --prefix=/opt/kriya-tmux --disable-dependency-tracking $TMUX_EXTRA
     step make make -j"$JOBS"
