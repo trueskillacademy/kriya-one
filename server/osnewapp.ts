@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
@@ -10,9 +11,10 @@ import { knownEngines } from './coach.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
 import * as ai from './osnewappai.ts';
-import { cleanName, cleanWant, iconSay, withWebIcon, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, SWIFT_PERMISSIONS, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
+import { appIdOf, cleanName, cleanWant, iconSay, macKind, withWebIcon, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, SWIFT_PERMISSIONS, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng, resize, writePng, type Picture } from './osnewappicon.ts';
 import { drawIcon, SVG_MAX } from './osnewappsvg.ts';
+import * as mac from './osnewappmac.ts';
 import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
 import { createParts, systemName, type Parts } from './osshellparts.ts';
 import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
@@ -36,6 +38,8 @@ import { knownRedactor, spawnWorker, stopWorker, workerHooks } from './workers.t
 //   - A worker's "done" is not the end: Kriya starts the app and looks at its files itself. Only then is the icon ready.
 //   - Its icon is one of the ready-made ones, or the worker draws it (ICON, osnewappsvg.ts). The picture is one PNG here,
 //     and useIcon() brings it everywhere. A drawing that is missing or refused never fails the app.
+//   - Kriya runs on another computer than the one people look from: the app can be for the Mac in front of them
+//     (osnewappmac.ts). It is written here, and put together, signed, opened and kept there. Changes go there again.
 //   - Every state is kept, so a restart of Kriya loses nothing.
 
 /**
@@ -85,6 +89,10 @@ interface Rec {
   drawing?: string | null;
   /** AI agents can use it too (web only; publishagents.ts). */
   agents?: boolean;
+  /** A native app for this joined Mac, not for the computer Kriya runs on. */
+  on?: mac.Target;
+  /** That Mac is not there now: what was to be done is done when it is back. */
+  waits?: boolean;
   createdAt: string;
 }
 
@@ -100,9 +108,15 @@ export interface Deps {
   compile: typeof compileSwift;
   /** Is what was built live both ways (livecheck.ts)? null: it can't be looked at here. */
   live: (url: string) => ReturnType<typeof liveOf>;
+  /** The ready-made program for a Mac elsewhere, kept here. */
+  macParts: () => Parts;
+  mac: Pick<typeof mac, 'put' | 'open' | 'isOnline' | 'macMinimum' | 'machineOf' | 'macView' | 'canSwift' | 'elsewhere'>;
+  /** How often a Mac that is away is looked for. */
+  awayMs: number;
 }
 let list: Rec[] | null = null;
 let parts: Parts | null = null;
+let macParts: Parts | null = null;
 const deps: Deps = {
   parts: () => (parts ??= createParts({ dir: path.join(paths.home, '.one', 'app-parts') })),
   spawn: spawnWorker,
@@ -115,6 +129,9 @@ const deps: Deps = {
   live: liveOf,
   swift: swiftHere,
   compile: compileSwift,
+  macParts: () => (macParts ??= createParts({ dir: path.join(paths.home, '.one', 'app-parts'), platform: 'darwin', arch: 'arm64' })),
+  mac,
+  awayMs: 4000,
 };
 export const _setDeps = (d: Partial<Deps>) => void Object.assign(deps, d);
 
@@ -135,13 +152,14 @@ function all(): Rec[] {
     if (r.state === 'checking') void check(r);
     else if (r.state === 'waiting') void begin(r);
     else if (r.state === 'building' && !workerOf(r)) fail(r, 'The worker is gone. Try again.');
+    if (r.waits && r.state === 'ready') lookForMacs();
     if (r.drawing && !drawerOf(r)) set(r, { drawing: null, iconNote: 'Kriya ended before the new icon was drawn.' });
   }
   return list!;
 }
 /** After store.load(), so that a worker that goes on finds its app. Also done by the first call. */
 export const init = () => void all();
-export const _reset = () => void ((list = null), (parts = null));
+export const _reset = () => void ((list = null), (parts = macParts = null));
 
 const find = (id: unknown): Rec => {
   const r = all().find((x) => x.id === id);
@@ -195,15 +213,38 @@ function pickedIcon(icon: any): { glyph: string; colour: string; png: Buffer } {
   return { glyph: icon.glyph, colour: icon.colour, png };
 }
 
-function create(b: any): Rec {
+/** Who asks: the page's own token, and whether it is looked at from another computer than this one. */
+interface From {
+  panel: string;
+  elsewhere: boolean;
+}
+const NOBODY: From = { panel: '', elsewhere: false };
+
+/** "On this MacBook": only for the joined Mac the page is proven to be on. Swift or web pages is chosen here. */
+function forMac(b: any, text: string, from: From): { on: mac.Target; swift: boolean } {
+  const m = from.elsewhere ? deps.mac.machineOf(from.panel) : null;
+  const v = deps.mac.macView(m);
+  if (!m || v.state === 'none') throw new NewAppError(409, 'no_mac', 'Kriya does not know this Mac yet. Set it up first.');
+  if (v.state === 'off') throw new NewAppError(409, 'mac_off', `${v.name} is not connected to Kriya right now.`);
+  if (v.state === 'old') throw new NewAppError(409, 'mac_old', `Kriya’s part on ${v.name} is from an older version.`);
+  const k = macKind(text, v, b.lang === 'web');
+  if (k.missing === 'tools') throw new NewAppError(409, 'apple_tools', k.needs ? `This app needs something only Apple’s own tools can make (${k.needs}), and they are not on ${v.name} yet.` : `An app in Swift needs Apple’s own tools, and they are not on ${v.name} yet.`);
+  if (k.missing === 'macos') throw new NewAppError(409, 'mac_macos', `This app needs macOS 12 or newer on ${v.name}.`);
+  if (k.missing === 'intel') throw new NewAppError(409, 'mac_intel', `${v.name} has an Intel processor. Kriya can make apps for it only with Apple’s own tools, and they are not there yet.`);
+  return { on: { id: m.id, name: m.label }, swift: k.swift };
+}
+
+function create(b: any, from: From = NOBODY): Rec {
   if (!KINDS.includes(b?.kind)) throw new NewAppError(400, 'bad_request', 'Pick one of the three kinds.');
   const kind = b.kind as Kind;
   const name = cleanName(b.name);
   const want = cleanWant(b.want);
   const icon = pickedIcon(b.icon);
   if (kind === 'native' && b.lang !== undefined && b.lang !== 'swift' && b.lang !== 'web') throw new NewAppError(400, 'bad_request', 'Pick how it is made.');
-  const swift = kind === 'native' && b.lang === 'swift';
-  if (swift) mustSwift();
+  const there = kind === 'native' && b.where === 'mac' ? forMac(b, `${name} ${want}`, from) : null;
+  const swift = there ? there.swift : kind === 'native' && b.lang === 'swift';
+  if (there) void 0; // what it needs is on that Mac
+  else if (swift) mustSwift();
   else if (kind === 'native') {
     const p = deps.parts().list()[0]!;
     if (p.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(deps.parts().platform)} apps is not available yet.`);
@@ -218,6 +259,7 @@ function create(b: any): Rec {
     accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want, swift) : null, ...(swift ? { lang: 'swift' as const } : {}), without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}), ...(b.icon.make === true ? { make: true } : {}),
   };
   if (kind === 'web' && b.agents === true) r.agents = true;
+  if (there) (r.on = there.on), (r.without = b.without === true);
   keepPicture(r, icon.png);
   l.push(r);
   save();
@@ -301,10 +343,10 @@ function changeOver(r: Rec) {
 }
 /** Someone else's worker is done with the folder of a finished app. If it drew an icon, that was asked for. */
 function folderDone(r: Rec) {
-  const swift = r.lang === 'swift';
+  const swift = r.lang === 'swift' || !!r.on;
   if (swift && changing.has(r.id)) late.add(r.id);
   else if (!r.drawing && newDrawing(r)) void nextIcon(r).then(() => swift && changed(r)); // also if the drawing can't be used
-  else if (swift) void changed(r);
+  else if (swift || r.on) void changed(r);
 }
 /** Another picture for a finished app, everywhere it is shown. A native app is put together again from what is there. */
 async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
@@ -366,6 +408,9 @@ function drawAnother(r: Rec, say: string) {
   }
 }
 
+/** The ready-made program this app is made with. */
+const partsOf = (r: Rec) => (r.on ? deps.macParts() : deps.parts());
+
 /** From the start, or from where it stopped. */
 async function begin(r: Rec) {
   try {
@@ -376,10 +421,11 @@ async function begin(r: Rec) {
     }
     if (r.kind === 'native') {
       if (r.more && !r.without) return set(r, { state: 'question', why: null });
-      if (r.lang === 'swift') mustSwift();
-      else if (!deps.parts().have()) {
+      const p = partsOf(r);
+      if (r.lang === 'swift') r.on || mustSwift();
+      else if (!p.have()) {
         set(r, { state: 'waiting', why: null });
-        await deps.parts().get();
+        await p.get();
         if (r.state !== 'waiting') return; // stopped or removed meanwhile
       }
     } else if (!r.accepted && !(await decide(r))) return;
@@ -473,11 +519,11 @@ function brief(r: Rec): { task: string; approach: string; verification: string }
   if (r.lang === 'swift')
     return {
       task: `Build a real Mac app in Swift, in ${f}: its Swift sources and one list.\n\n${DATA(r)}${without}`,
-      approach: `${swiftRules(f, mustSwift(), size, SWIFT_SAY)}\nIf what the person wants can't be done like this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
-      verification: 'The check above passes without errors, and you have read every action of every button once more. Report "4/4 …" then. Kriya compiles it itself and makes the program; what the compiler does not accept comes back to a worker.',
+      approach: `${swiftRules(f, r.on ? { minimum: deps.mac.macMinimum(r.on) } : mustSwift(), size, SWIFT_SAY)}\nIf what the person wants can't be done like this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
+      verification: `${r.on ? 'You have read every line once more for mistakes the compiler would find' : 'The check above passes without errors'}, and you have read every action of every button once more. Report "4/4 …" then. Kriya compiles it itself and makes the program; what the compiler does not accept comes back to a worker.`,
     };
   return {
-    task: `Build the web files of an app that becomes a normal program on this computer (${systemName(deps.parts().platform)}), in ${f}/web.\n\n${DATA(r)}${without}`,
+    task: `Build the web files of an app that becomes a normal program on ${r.on ? 'the person’s own computer, not on this one' : 'this computer'} (${systemName(partsOf(r).platform)}), in ${f}/web.\n\n${DATA(r)}${without}`,
     approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone", "computer-sound"\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":${JSON.stringify(size)}}. Nothing else goes in it. "window" is the size its window opens at: decide it for this app (${size.width} x ${size.height} is a first guess; a calculator is about 360 x 560), at least 320 x 240.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
     verification: 'Open web/index.html through a small local server with a stand-in for window.app and use every button, also with every request refused. Kriya checks the files and the list itself and makes the program.',
   };
@@ -511,7 +557,7 @@ workerHooks.folderAi = (folder) => {
 workerHooks.folderNote = (folder) => {
   const r = all().find((x) => x.state === 'ready' && !x.drawing && folder === folderOf(x));
   if (r) seen(r);
-  const swift = r?.lang === 'swift' && deps.swift();
+  const swift = r?.lang === 'swift' && (r.on ? { minimum: deps.mac.macMinimum(r.on) } : deps.swift());
   return r ? `${swift ? `This app is made in Swift and stays that way.\n${swiftRules(folder, swift, suggestWindow(`${r.name} ${r.want}`), SWIFT_SAY)}\nWhen you are done, Kriya makes the program again from it.\n\n` : ''}About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}${r.agents ? `\nAI agents use this app too: what you add or change in it, add or change in agents/verbs.mjs as well (README.md there).` : ''}` : null;
 };
 
@@ -533,7 +579,11 @@ workerHooks.end.push((w, how, detail) => {
   else if (w.result?.status === 'done') void check(r);
   else {
     const more = r.kind === 'native' && w.result?.status === 'blocked' ? detail.match(/^\s*NEEDS MORE:\s*(.{2,80}?)(?:[.\n]|$)/i)?.[1] : null;
-    if (more && !r.without) set(r, { state: 'question', more: knownRedactor()(more).trim(), why: null });
+    if (more && r.on && !r.lang && !r.without && deps.mac.canSwift(r.on)) {
+      // Kriya chooses how it is made: what web pages can't do, Swift on that Mac can.
+      set(r, { lang: 'swift', state: 'waiting', why: null, again: 0 });
+      void begin(r);
+    } else if (more && !r.without) set(r, { state: 'question', more: knownRedactor()(more).trim(), why: null });
     else fail(r, detail || 'The worker could not build it.');
   }
   return true;
@@ -604,15 +654,78 @@ async function changed(r: Rec) {
   if (changing.has(r.id)) return void late.add(r.id);
   changing.add(r.id);
   try {
-    if (hashOf(readSources(folderOf(r)), listOf(r)) === r.src) return;
+    if (hashOf(r.lang === 'swift' ? readSources(folderOf(r)) : { swift: webFilesOf(r), resources: [] }, listOf(r)) === r.src) return;
     r.open = (await packNative(r, readPng(fs.readFileSync(iconFile(r))))).open;
     save();
-    store.postChat('event', `${r.name} is made again with the change. If it is open, close it and open it again.`, { kind: 'newapp', app: r.id });
+    store.postChat('event', `${r.name} is made again with the change${r.on ? ` and is on ${r.on.name}` : ''}. If it is open, close it and open it again.`, { kind: 'newapp', app: r.id });
   } catch (e) {
+    if (isAway(e) && all().includes(r)) {
+      set(r, { waits: true });
+      lookForMacs();
+      return void store.postChat('event', `${r.name} was changed. ${r.on!.name} is asleep or not connected: the change goes there when it is back.`, { kind: 'newapp', app: r.id });
+    }
     store.postChat('event', `${r.name} was changed, but the program stays as it was: ${plainError(e, 'it could not be made again.').slice(0, 400)}`, { kind: 'newapp', app: r.id, error: true });
   } finally {
     changeOver(r);
   }
+}
+
+/**
+ * The same for a Mac elsewhere. What can be made here is made here, by the same code; that Mac looks at it, compiles
+ * Swift, signs it and puts it into its own Applications folder (host/macapp.go).
+ */
+async function packAway(r: Rec, icon: Picture, raw: unknown) {
+  const swift = r.lang === 'swift';
+  const app = readAppFile(raw, { name: r.name, slug: r.slug }, swift ? SWIFT_PERMISSIONS : PERMISSIONS);
+  const src = swift ? readSources(folderOf(r)) : { swift: webFilesOf(r), resources: [] };
+  if (!deps.mac.isOnline(r.on!)) throw new NewAppError(503, mac.AWAY, `${r.on!.name} is asleep or not connected.`);
+  fs.mkdirSync(own('newapp-build'), { recursive: true, mode: 0o700 });
+  const dir = fs.mkdtempSync(path.join(own('newapp-build'), `${r.id}-`));
+  try {
+    const out = path.join(dir, 'out');
+    let shell = path.join(dir, 'none'); // compiled there
+    if (swift) fs.writeFileSync(shell, '');
+    else {
+      await deps.macParts().get(); // may have been removed since
+      shell = await deps.macParts().file();
+    }
+    const made = await deps.pack({
+      system: 'darwin', shell, app, files: swift ? [] : src.swift, ...(swift ? { swift: { resources: src.resources, minimum: deps.mac.macMinimum(r.on!) } } : {}), icon,
+      places: { programs: out, menu: '' }, run: async () => ({ ok: true, out: '' }),
+    });
+    if (swift)
+      for (const f of src.swift) {
+        const to = path.join(out, 'src', ...f.rel.split('/'));
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, f.data);
+      }
+    const file = path.basename(made.path);
+    await deps.mac.put(r.on!, { id: app.id, file, kind: swift ? 'swift' : 'web', folder: out, open: !r.open });
+    r.src = hashOf(src, listOf(r));
+    return { path: file, open: file };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+function webFilesOf(r: Rec) {
+  const web = path.join(folderOf(r), 'web');
+  if (fs.lstatSync(web, { throwIfNoEntry: false })?.isDirectory() !== true) throw new NewAppError(422, 'check', 'The app has no web files.');
+  return readWebFiles(web);
+}
+const isAway = (e: unknown) => e instanceof NewAppError && e.code === mac.AWAY;
+let looking: NodeJS.Timeout | null = null;
+/** While an app waits for its Mac: is it back? Then it goes on by itself. */
+function lookForMacs() {
+  looking ??= setInterval(() => {
+    const waiting = all().filter((r) => r.waits && r.on);
+    if (!waiting.length) return clearInterval(looking!), void (looking = null);
+    for (const r of waiting)
+      if (deps.mac.isOnline(r.on!)) {
+        set(r, { waits: false });
+        if (r.state === 'checking') void check(r);
+        else if (r.state === 'ready') void changed(r);
+      }
+  }, deps.awayMs).unref();
 }
 
 /** The program, from the web files (or the Swift ones), the list and the icon. */
@@ -624,10 +737,10 @@ async function packNative(r: Rec, icon: Picture) {
   } catch {
     throw new NewAppError(422, 'check', 'The app’s list of what it uses (native.json) is missing or can’t be read.');
   }
+  if (r.on) return packAway(r, icon, raw);
   if (r.lang === 'swift') return packSwift(r, icon, readAppFile(raw, { name: r.name, slug: r.slug }, SWIFT_PERMISSIONS), listOf(r));
   const app = readAppFile(raw, { name: r.name, slug: r.slug });
-  if (fs.lstatSync(path.join(f, 'web'), { throwIfNoEntry: false })?.isDirectory() !== true) throw new NewAppError(422, 'check', 'The app has no web files.');
-  const files = readWebFiles(path.join(f, 'web'));
+  const files = webFilesOf(r);
   const p = deps.parts();
   if (!p.have()) throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
   return deps.pack({ system: p.system, shell: await p.file(), app, files, icon });
@@ -662,12 +775,13 @@ async function check(r: Rec) {
       r.open = (await packNative(r, readPng(fs.readFileSync(iconFile(r))))).open;
     }
     if (!still()) return;
-    set(r, { state: 'ready' });
-    store.postChat('event', `${r.name} is ready. Its icon is on the desktop.${r.iconNote ? ` ${r.iconNote}` : ''}`, { kind: 'newapp', app: r.id });
+    set(r, { state: 'ready', waits: false });
+    store.postChat('event', `${r.name} is ready. ${r.on ? `It is in the Applications folder on ${r.on.name}.` : 'Its icon is on the desktop.'}${r.iconNote ? ` ${r.iconNote}` : ''}`, { kind: 'newapp', app: r.id });
   } catch (e) {
+    if (still() && isAway(e)) return set(r, { waits: true }), lookForMacs();
     if (still() && r.lang === 'swift' && e instanceof NewAppError && REPAIR.includes(e.code)) {
-      // Twice at most, as for an app that is not live.
-      if ((r.again ?? 0) >= 2) return fail(r, `The Swift code still has a mistake after three tries, so there is no program yet. Try again, or say it more simply. The first mistake: ${e.message.split('\n')[0]}`);
+      // Twice at most, as for an app that is not live. Where the worker can't try the compiler itself: four times.
+      if ((r.again ?? 0) >= (r.on ? 4 : 2)) return fail(r, `The Swift code still has a mistake after ${r.on ? 'five' : 'three'} tries, so there is no program yet. Try again, or say it more simply. The first mistake: ${e.message.split('\n')[0]}`);
       try {
         r.again = (r.again ?? 0) + 1;
         r.why = `${e.code === 'compile' ? 'The Swift compiler says:\n' : 'Kriya looked at it: '}${knownRedactor()(e.message).slice(0, 3000)}`;
@@ -694,17 +808,17 @@ export function fill(state: State, notes: string[], download: number): number {
   return Math.min(0.9, 0.1 + at * 0.2 + 0.18 * (1 - 0.7 ** since));
 }
 
-function view(r: Rec) {
+function view(r: Rec, from: From = NOBODY) {
   const w = workerOf(r);
   if (r.state === 'building' && w?.status === 'stopped') set(r, { state: 'stopped', why: 'You stopped it.' });
   if (r.drawing && drawerOf(r)?.status === 'stopped') set(r, { drawing: null, iconNote: 'You stopped it. The icon stays as it was.' });
-  const base = r.kind === 'native' && !r.lang ? deps.parts().list()[0]! : null;
+  const base = r.kind === 'native' && !r.lang ? partsOf(r).list()[0]! : null;
   const notes = r.state === 'building' && w ? w.progress.map((p) => p.text) : [];
   const last = notes.at(-1)?.replace(/^\s*[1-4]\s*\/\s*4\s*[:.,-]?\s*/, '');
   const step =
     r.state === 'asking' ? 'Has a question for you' : r.state === 'question' ? 'Has a question for you'
       : r.state === 'waiting' ? (base ? 'Waits for the download' : 'Getting started')
-        : r.state === 'checking' ? (r.lang ? 'Kriya makes the program' : 'Kriya tries it')
+        : r.waits ? `Waits for ${r.on!.name}` : r.state === 'checking' ? (r.on ? `${r.on.name} builds it` : r.lang ? 'Kriya makes the program' : 'Kriya tries it')
           : r.state === 'building' ? (w?.limitWait ? 'Waits until the plan’s limit is free again' : last ? knownRedactor()(last).slice(0, 90) : 'Getting started') : null;
   return {
     id: r.id, kind: r.kind, lang: r.kind === 'native' ? (r.lang ?? 'web') : null, name: r.name, ...(r.agents ? { agents: true } : {}), ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
@@ -712,6 +826,7 @@ function view(r: Rec) {
     // made: ask for its picture (icon/get), `at` names it. waits: none yet, the page shows a neutral one.
     icon: { made: r.made ? r.iconAt! : null, waits: !!r.make && !r.made && r.state !== 'ready', drawing: r.drawing ? { worker: r.drawing } : null, note: r.iconNote ?? null },
     tool: r.tool ? r.slug : null,
+    ...(r.on ? { on: { name: r.on.name, here: deps.mac.machineOf(from.panel)?.id === r.on.id, waits: !!r.waits } } : {}),
     put: putAt(r),
     // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
     open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
@@ -722,18 +837,25 @@ const swiftView = () => {
   const s = deps.swift();
   return s && { ready: s.ready, note: s.note };
 };
-export const overview = () => ({ swift: swiftView(), system: systemName(deps.parts().platform), apps: all().map(view), parts: deps.parts().list(), may: PERMISSIONS, wantMax: WANT_MAX });
+/** `mac`: only when it is looked at from another computer. Its being there is what makes the page ask where the app should run. */
+export const overview = (from: From = NOBODY) => ({ swift: swiftView(), system: systemName(deps.parts().platform), apps: all().map((r) => view(r, from)), parts: deps.parts().list(), may: PERMISSIONS, wantMax: WANT_MAX, ...(from.elsewhere ? { mac: deps.mac.macView(deps.mac.machineOf(from.panel)), server: os.hostname().split('.')[0]!.slice(0, 40) || 'the server' } : {}) });
 
-const CALLS: Record<string, (b: any) => unknown> = {
-  create: (b) => {
-    const r = create(b);
+const CALLS: Record<string, (b: any, from: From) => unknown> = {
+  create: (b, from) => {
+    const r = create(b, from);
     void begin(r);
-    return { app: view(r) };
+    return { app: view(r, from) };
+  },
+  /** A one-time secret: with it, the Mac this page is on can say so (osnewappmac.ts). */
+  'mac/secret': (_b, from) => {
+    if (!from.elsewhere) throw new NewAppError(409, 'same', 'Kriya runs on this computer.');
+    return { secret: mac.secretFor(from.panel) };
   },
   retry: (b) => {
     const r = find(b?.id);
     if (r.state !== 'failed' && r.state !== 'stopped') throw new NewAppError(409, 'busy', 'It is being built already.');
-    if (r.lang === 'swift') mustSwift();
+    if (r.on) void 0; // that Mac says what it lacks
+    else if (r.lang === 'swift') mustSwift();
     else if (r.kind === 'native' && deps.parts().list()[0]!.state === 'none') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
     const chosen = b.ai === undefined || b.ai === null ? null : ai.check(b.ai, ai.engines());
     if (chosen) ai.remember(chosen, ai.engines());
@@ -772,12 +894,20 @@ const CALLS: Record<string, (b: any) => unknown> = {
     void begin(r);
     return { app: view(r) };
   },
+  /** It was for a Mac that is away, or did not take it: the same wish as an app in Kriya. */
+  'in-kriya': (b) => {
+    const r = find(b?.id);
+    if (!r.on || r.open || !(r.state === 'failed' || r.state === 'stopped' || r.waits)) throw new NewAppError(409, 'busy', 'It is being built already.');
+    set(r, { kind: 'desk', tool: true, on: undefined, lang: undefined, src: undefined, accepted: false, waits: false, more: null, without: false, again: 0, state: 'waiting', why: null, workerId: null });
+    void begin(r);
+    return { app: view(r) };
+  },
   stop: async (b) => {
     const r = find(b?.id);
-    if (!['asking', 'question', 'waiting', 'building'].includes(r.state)) throw new NewAppError(409, 'late', 'There is nothing to stop.');
+    if (!['asking', 'question', 'waiting', 'building'].includes(r.state) && !(r.state === 'checking' && r.waits)) throw new NewAppError(409, 'late', 'There is nothing to stop.');
     const w = r.state === 'building' ? workerOf(r) : null;
     if (r.state === 'asking') closeWizard(r);
-    set(r, { state: 'stopped', why: 'You stopped it.' });
+    set(r, { state: 'stopped', why: 'You stopped it.', waits: false });
     if (w) await stopWorker(w.id);
     return { app: view(r) };
   },
@@ -792,9 +922,15 @@ const CALLS: Record<string, (b: any) => unknown> = {
     if (w) await stopWorker(w.id);
     return {};
   },
-  open: (b) => {
+  open: async (b, from) => {
     const r = find(b?.id);
     if (r.kind !== 'native' || r.state !== 'ready' || !r.open) throw new NewAppError(409, 'not_ready', 'It is not ready.');
+    if (r.on) {
+      // Nobody starts a program on a Mac they are not at.
+      if (deps.mac.machineOf(from.panel)?.id !== r.on.id) throw new NewAppError(409, 'elsewhere', `${r.name} is on ${r.on.name}. Open it there.`);
+      await deps.mac.open(r.on, appIdOf(r.slug), r.open);
+      return {};
+    }
     if (!fs.existsSync(r.open)) throw new NewAppError(410, 'gone', `${r.name} was moved or deleted. Try again makes it anew.`);
     deps.start(...startCommand(deps.parts().system, r.open));
     return {};
@@ -830,16 +966,17 @@ type ReadJson = (req: http.IncomingMessage, limit?: number) => Promise<any>;
 /** /api/os/newapp/…, from os.ts, after its sign-in, token and origin checks (looked at again here). */
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, url: URL, who: { owner: boolean; panel: boolean }, json: Json, readJson: ReadJson): Promise<void> {
   res.setHeader('cache-control', 'no-store');
+  const from: From = req.headers ? { panel: String(req.headers['x-upa-panel'] ?? ''), elsewhere: deps.mac.elsewhere(req) } : NOBODY;
   try {
     if (!who.owner) throw new NewAppError(401, 'signed_out', 'Sign in to Kriya first.');
     if (!who.panel) throw new NewAppError(403, 'refused', 'Only Kriya’s own window may do this.');
     const name = url.pathname.replace(/^\/api\/os\/newapp\//, '');
-    if (name === 'list' && req.method === 'GET') return json(res, 200, overview());
+    if (name === 'list' && req.method === 'GET') return json(res, 200, overview(from));
     if (name === 'ai' && req.method === 'GET') return await knownEngines(3000), json(res, 200, ai.view(ai.engines()));
     const call = req.method === 'POST' && Object.hasOwn(CALLS, name) ? CALLS[name]! : null;
     if (!call) throw new NewAppError(404, 'not_found', 'not found');
     // Only the icon's picture is large.
-    json(res, 200, await call(await readJson(req, name === 'create' || name === 'icon/pick' ? 4 * 1024 * 1024 : 16 * 1024)));
+    json(res, 200, await call(await readJson(req, name === 'create' || name === 'icon/pick' ? 4 * 1024 * 1024 : 16 * 1024), from));
   } catch (e) {
     const c = e as NewAppError & { status?: number };
     const status = typeof c.status === 'number' ? c.status : 500;

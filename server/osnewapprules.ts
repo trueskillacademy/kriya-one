@@ -223,4 +223,17 @@ const MORE = /\b(usb|serial port|com port|bluetooth|label printer|receipt printe
  * cards and NFC readers (PCSC), MIDI, cameras. Not: pins a Mac does not have, and code inside macOS (Apple must allow it).
  */
 const MORE_SWIFT = /\b(gpio|kernel (?:extension|module|driver)|(?:device|usb|printer|graphics|audio|system) driver|driverkit)\b/i;
+/** The person names Swift themselves (the same words as in web/universe/newapp/lang.js). */
+export const saysSwift = (text: string) => /(?<!\btaylor )\b(swift|swiftui|appkit)\b/i.test(text);
+/**
+ * An app for the Mac somebody looks from (osnewappmac.ts): Kriya chooses how it is made. Web pages in the ready-made
+ * window, Swift when it is asked for or needed, or when this Mac has no such window. `missing`: what it lacks.
+ */
+export function macKind(text: string, has: { web: boolean; swift: 'ready' | 'none' | 'old' }, web = false): { swift: boolean; missing: null | 'tools' | 'macos' | 'intel'; needs: string | null } {
+  const needs = needsMore(text);
+  const wants = !web && (saysSwift(text) || (!!needs && !needsMore(text, true)));
+  if (!wants && has.web) return { swift: false, missing: null, needs };
+  if (has.swift === 'ready') return { swift: true, missing: null, needs };
+  return { swift: true, missing: has.swift === 'old' ? 'macos' : has.web ? 'tools' : 'intel', needs };
+}
 export const needsMore = (want: string, swift = false): string | null => want.match(swift ? MORE_SWIFT : MORE)?.[0] ?? null;

@@ -106,7 +106,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // desktop/universewin.mjs, outside this count).
     // SHORTCUT1 a shortcut to an app on the desktop (import, installShortcut, preload key): 6 lines (its own logic is
     // desktop/shortcut.mjs, outside this count).
-    assert.ok(loc < 2460, `the shell stays thin (${loc} lines)`);
+    // REMOTENATIVE1 apps for this Mac from a Kriya elsewhere (imports, installAppsMac, a preload key of
+    // the remote role): ~5 lines (its own logic is desktop/appsmac.mjs, outside this count).
+    assert.ok(loc < 2470, `the shell stays thin (${loc} lines)`);
   });
 
   test('every module the shell imports is in each packager\'s list of its files', () => {
@@ -331,7 +333,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'putShortcut', 'quitApp', 'serverName', 'switchMode', 'universe']);
+    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'appsHere', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'putShortcut', 'quitApp', 'serverName', 'switchMode', 'universe']);
     assert.equal(api.mode, 'remote');
     assert.equal(api.serverName, 'DGX Spark');
     assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');

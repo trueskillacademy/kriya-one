@@ -57,6 +57,8 @@ type Config struct {
 	Clicker *ClickerConfig `json:"clicker,omitempty"`
 	// HW-CAP: optional per-machine worker scope limits (limits.go); nil = liberal defaults (TasksMax=4096, MemoryMax=off).
 	Limits *JobLimits `json:"limits,omitempty"`
+	// REMOTENATIVE1: only apps made in Kriya are put here (macapp.go); no jobs, desktop or phone.
+	AppsOnly bool `json:"appsOnly,omitempty"`
 }
 
 func home() string {
@@ -195,6 +197,8 @@ func main() {
 		cmdUninstall(os.Args[2:])
 	case "status":
 		cmdStatus()
+	case "here": // macapp.go: this is the computer Kriya's page is on
+		cmdHere(os.Args[2:])
 	case "hook":
 		cmdHook(os.Args[2:])
 	case "jobd":
@@ -548,9 +552,12 @@ func cmdRun() {
 	}
 	updateGuardStart(c) // updateguard.go: an update that was cut off is finished or undone
 	go trashKeeper(c)   // leftovers.go: what the owner put in the trash is deleted for good after 7 days
-	go healLoop(c)
-	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
-	go reapLoop()    // HW-CAP (limits.go): reap stale finished worker scopes periodically
+	go macHealAll()     // macapp.go: an app whose build was cut off
+	if !appsOnly(c) {
+		go healLoop(c)
+		go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
+	}
+	go reapLoop() // HW-CAP (limits.go): reap stale finished worker scopes periodically
 	backoff := time.Second
 	for {
 		start := time.Now()
@@ -617,7 +624,9 @@ func session(c *Config) error {
 		engState.onChange = nil
 		engState.Unlock()
 	}()
-	enginesRefresh(c, nil)
+	if !appsOnly(c) {
+		enginesRefresh(c, nil)
+	}
 	clickerStart(ctx, c, func(ev any) { _ = send(msg{T: "clicker", Ev: ev}) }) // clicker.go (when it is on)
 	go func() {
 		t := time.NewTicker(30 * time.Second)
