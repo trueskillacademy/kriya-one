@@ -29,6 +29,13 @@ export function mount(el, desk, opts = {}) {
   const none = (t) => root.replaceChildren(make('p', { className: 'pv-none tool-none', textContent: t }));
 
   let own = false;
+  // Its window has a thin edge instead of a title bar (thinwin.js): the page is told, and may say what it has to offer there.
+  const thin = () => own && !desk.phone && opts.thin?.() === true;
+  const tell = (m) => frame?.contentWindow?.postMessage(m, '*');
+  const frameNews = () => own && opts.thin?.() && tell({ upa: 'window-frame', thin: thin() });
+  const offPhone = desk.on('phone', frameNews);
+  const said = (e) => e.data?.upa === 'window' && frame && e.source === frame.contentWindow && thin() && el.dispatchEvent(new CustomEvent('os-window', { detail: e.data }));
+  addEventListener('message', said);
   const mic = (el) => micFrame(el, { slug, name: () => title, url: urlOf });
   // VS Code's folder is in its item's address (server/canvas.ts itemUrl), as on Classic's canvas: without it VS Code opens
   // on no folder, or the one it had last, and never takes what code_open has for this one.
@@ -39,7 +46,7 @@ export function mount(el, desk, opts = {}) {
   let folder = null; // the one the page was loaded with
   const urlOf = () => {
     const f = folderOf(itemId) ?? folder;
-    const q = new URLSearchParams({ ...(f ? { folder: f } : {}), ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}) }).toString();
+    const q = new URLSearchParams({ ...(f ? { folder: f } : {}), ...(itemId ? { item: itemId } : {}), ...(own ? { os: '1' } : {}), ...(thin() ? { frame: 'thin' } : {}) }).toString();
     return `/tools/${encodeURIComponent(slug)}/app/${q && `?${q}`}`;
   };
   /** Its page from the start, at its address as it is now. */
@@ -94,8 +101,9 @@ export function mount(el, desk, opts = {}) {
       if (frame !== was || !was.isConnected) return el.remove();
       const had = document.activeElement === was;
       el.removeAttribute('style');
-      el.addEventListener('load', () => greet(el));
+      el.addEventListener('load', () => (greet(el), frameNews()));
       frame = el;
+      frameNews();
       was.remove();
       if (had) el.focus({ preventScroll: true }), refocus(el, e.data.keep);
     });
@@ -121,7 +129,7 @@ export function mount(el, desk, opts = {}) {
     if (frame !== el) return; // it became another page meanwhile
     mic(el);
     loadFrame(el, urlOf());
-    el.addEventListener('load', () => greet(el));
+    el.addEventListener('load', () => (greet(el), frameNews()));
     root.replaceChildren(el);
   }
 
@@ -152,8 +160,11 @@ export function mount(el, desk, opts = {}) {
       if (!on) later.splice(0).forEach((f) => f());
     },
     focus: () => frame?.focus(),
+    press: (id, value) => thin() && tell({ upa: 'window-press', id, value }),
     close() {
       removeEventListener('message', again);
+      removeEventListener('message', said);
+      offPhone?.();
       live?.stop();
       frame?.remove();
     },

@@ -12,9 +12,10 @@ export async function fakeAdbd({ auth = true, onCommand = () => '', video = null
   const S = { commands: [], files: new Map(), controls: [], keys: [], conns: 0, scrcpy: null, onCommand, video };
   const socks = new Set();
   const server = net.createServer((sock) => {
+    if (S.gone) return void sock.destroy(); // switched off
     S.conns++;
     socks.add(sock);
-    sock.on('close', () => socks.delete(sock));
+    sock.on('close', () => { socks.delete(sock); if ([...streams.values()].some((st) => S.scrcpy?.sockets.includes(st))) S.scrcpy.closed = true; });
     const streams = new Map();
     let nextId = 100;
     let authed = !auth;
@@ -58,6 +59,7 @@ export async function fakeAdbd({ auth = true, onCommand = () => '', video = null
           S.commands.push(cmd);
           if (/com\.genymobile\.scrcpy\.Server/.test(cmd)) {
             const scid = /scid=([0-9a-f]+)/.exec(cmd)?.[1];
+            if (S.scrcpy) S.scrcpy.closed = true; // started anew (with sound, without)
             S.scrcpy = { scid, sockets: [], cmd, audio: /audio=true/.test(cmd) };
             streams.set(local, st);
             send(A.OKAY, local, st.remote);
@@ -129,12 +131,15 @@ function startScrcpy(S, [video]) {
   const codec = Buffer.alloc(4);
   codec.writeUInt32BE(0x68323634);
   video.write(Buffer.concat([name, codec]));
-  const v = S.video ?? { w: 720, h: 1280, packets: [] };
-  const session = Buffer.alloc(12);
-  session[0] = 0x80;
-  session.writeUInt32BE(v.w, 4);
-  session.writeUInt32BE(v.h, 8);
-  video.write(session);
+  let v = S.video ?? { w: 720, h: 1280, packets: [] };
+  const size = (x) => {
+    const session = Buffer.alloc(12);
+    session[0] = 0x80;
+    session.writeUInt32BE(x.w, 4);
+    session.writeUInt32BE(x.h, 8);
+    video.write(session);
+  };
+  size(v);
   S.sendPacket = (p) => {
     const h = Buffer.alloc(12);
     let flags = BigInt(p.pts ?? 0);
@@ -145,8 +150,13 @@ function startScrcpy(S, [video]) {
     video.write(Buffer.concat([h, p.data]));
   };
   let i = 0;
+  let now = v;
+  const mine = S.scrcpy;
   const tick = () => {
-    if (S.scrcpy?.closed || !v.packets.length) return;
+    if (mine.closed) return;
+    // `S.video` is another one: the phone was turned. A new session, as scrcpy's, in the same stream.
+    if (S.video && S.video !== now) (now = v = S.video), size(v), (i = 0);
+    if (!v.packets.length) return;
     S.sendPacket(v.packets[i % v.packets.length]);
     i++;
     if (i < v.packets.length || v.loop) setTimeout(tick, v.intervalMs ?? 0);

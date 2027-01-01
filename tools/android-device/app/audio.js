@@ -18,6 +18,8 @@ window.__audioStats = () => ({ on: A.on, frames: A.frames, rms: A.rms, freq: A.f
 
 export const playing = () => A.on;
 export const running = () => A.ctx?.state === 'running'; // started with a gesture (or where none is needed)
+/** Started without a gesture in this page (its button is in the window around it): some browsers wait for one. */
+export const resume = () => A.ctx?.state === 'suspended' && A.ctx.resume().catch(() => {});
 export const setVolume = (v) => { if (A.gain) A.gain.gain.value = v; };
 
 export function stop() {

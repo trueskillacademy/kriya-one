@@ -21,7 +21,7 @@ export interface Manifest {
   mcp?: { command: string; args?: string[] };
   app?: { static?: string; start?: string };
   /** The size its app's window opens at in the OS view (server/oswindow.ts checks it). */
-  window?: { width?: number; height?: number; fill?: boolean };
+  window?: { width?: number; height?: number; fill?: boolean; frame?: string };
   secrets?: string[];
   /** Service kinds the tool uses (asr, tts, video, vision, other): it gets those endpoints and tokens, no others. */
   services?: string[];

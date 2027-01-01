@@ -7,6 +7,10 @@
   offline, **In Kriya** one for all your devices, **On the web** one with its own address. The first time, one button sets the Mac up, after
   Kriya's own program there has asked you. Later changes go to the same Mac; if it sleeps, Kriya waits for it. Needs Kriya's Mac program and
   Kriya Host from this version. Where Kriya runs on the computer you sit at, nothing changes.
+- **The phone looks like a phone** (PHONEFRAME1): in the OS view on a computer, your phone is now only a thin edge with its live picture, without a
+  title bar or a page around it. Hold the edge to move it, pull a corner to resize it; it turns when the phone turns. Its buttons stand in a strip beside
+  it that comes when you move near, tap it or press F6. The edge is amber while Kriya uses the phone, with **Take over** beside it.
+- **An app that hangs no longer holds up the OS view** (Chrome and Edge, over https or on the computer itself): its window can still be moved and closed.
 - **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
   new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
   only on a joined machine, the numbers come from there: update Kriya Host on that machine first.

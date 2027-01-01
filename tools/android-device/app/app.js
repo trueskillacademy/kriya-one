@@ -10,6 +10,7 @@ import * as Sound from './audio.js';
 import { CONFIG, DELTA, IMAGE, INFO, KEY, STATE, WireReader } from './video-wire.js';
 import { imageFrames } from './snapframe.js';
 import { initKeyScroll } from './keyscroll.js';
+import { initWindow, SIGNS } from './thin.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('screen'), stage = $('stage'), phone = $('phone');
@@ -21,28 +22,59 @@ const api = (p) => (PHONE.id ? `api/${p}${p.includes('?') ? '&' : '?'}device=${e
 window.__stats = () => ({ snaps: V.snaps ?? 0, phone: PHONE.id, phoneState: PHONE.state, mode: V.mode, frames: V.frames, decoded: V.decoded, errors: V.errors, w: V.w, h: V.h, fps: V.fps, latency: V.latency, latencies: [...V.latencies], codec: V.codec, ctl: V.ctl, device: V.device, lastFrameAt: V.lastFrameAt });
 
 // ---------------------------------------------------------------- fit the phone to the stage
+let thin = null; // its window has only a thin edge (thin.js): then the picture is the whole page
 function fit() {
+  if (thin?.on) return void phone.removeAttribute('style');
   const r = stage.getBoundingClientRect();
-  const pad = innerWidth < 600 ? 28 : 40;
+  const pad = innerWidth >= 600 ? 40 : 'os' in document.documentElement.dataset ? 0 : 28; // on a phone's screen no phone is drawn round it
   const k = Math.min((r.width - pad) / V.w, (r.height - pad) / V.h);
   if (!(k > 0)) return;
   phone.style.width = `${Math.floor(V.w * k)}px`;
   phone.style.height = `${Math.floor(V.h * k)}px`;
 }
 new ResizeObserver(fit).observe(stage);
-const over = (msg, power = false) => {
-  $('overtext').textContent = msg ?? '';
+/**
+ * o: how it is said inside a thin edge { head, text, sign: SIGNS, wait: it goes on by itself, again: it can be tried again by
+ * hand, last: the last picture stays behind it, off: nothing to start }.
+ */
+let covered = [$('overtext').textContent, false, { head: 'Connecting…', text: '', sign: 'phone', wait: true }];
+const over = (msg, power = false, o = {}) => {
+  if (!msg && !covered[0]) return; // with every picture
+  const same = msg === covered[0];
+  covered = [msg, power, o];
+  const on = thin?.on;
+  const head = on ? o.head ?? msg ?? '' : '';
+  const text = on && o.head ? o.text ?? '' : on ? '' : msg ?? '';
+  if (!same || $('overtext').textContent !== text) $('overtext').textContent = text;
+  $('overhead').textContent = head;
+  $('overicon').innerHTML = (on && msg && SIGNS[o.sign]) || '';
   $('over').classList.toggle('show', !!msg);
-  $('power').hidden = !power;
+  $('over').classList.toggle('wait', !!msg && o.wait === true);
+  $('over').classList.toggle('last', !!msg && o.last === true && V.decoded > 0);
+  $('power').hidden = !power || (on && o.off === true);
+  $('again').hidden = !(on && o.again);
+  thin?.tell(); // what its strip offers
 };
-const say = (t) => { $('action').textContent = t; };
+let noteT = 0;
+/** In the status line; inside a thin edge for a moment over the picture. */
+const say = (t, take = false) => {
+  $('action').textContent = t;
+  if (!thin?.on) return;
+  $('notetext').textContent = t;
+  $('notectl').hidden = !take;
+  $('note').hidden = false;
+  clearTimeout(noteT);
+  noteT = setTimeout(() => ($('note').hidden = true), take ? 5000 : 3200);
+};
 
 // ---------------------------------------------------------------- video
 function setSize(w, h) {
-  if (w === V.w && h === V.h) return;
+  V.sized = true;
+  if (w === V.w && h === V.h) return thin?.tell();
   V.w = w; V.h = h;
   canvas.width = w; canvas.height = h;
   fit();
+  thin?.tell();
 }
 function configure(info, config) {
   try { V.dec?.close(); } catch {}
@@ -74,6 +106,7 @@ function shown() {
     V.fps = Math.round((V.fpsN * 1000) / (V.lastFrameAt - V.fpsAt));
     V.fpsN = 0; V.fpsAt = V.lastFrameAt;
     $('stats').textContent = `${V.fps} fps${V.latency != null ? ` · input→next frame ${V.latency} ms` : ''}`;
+    thin?.tell();
   }
   if (!phoneOff()) over(null);
   const l = $('live'); l.classList.add('on');
@@ -97,7 +130,11 @@ function chunk(type, data) {
 }
 
 const drawImage = imageFrames({ ctx: ctx2d, view: () => V, setSize, shown: () => { V.frames++; V.snaps = (V.snaps ?? 0) + 1; if (!phoneOff()) over(null); }, note: (t) => { $('sub').textContent = `${PHONE.state?.model ?? 'phone'} · ${t}`; } });
+const LOST = { head: 'Connection lost', text: 'Connecting again…', sign: 'lost', last: true, again: true };
+const CONNECTING = { head: 'Connecting…', sign: 'phone', wait: true };
+let streamT = 0;
 async function stream() {
+  clearTimeout(streamT);
   const ac = (V.abort = new AbortController());
   const wire = new WireReader();
   let info = null;
@@ -120,7 +157,7 @@ async function stream() {
     if (e.name === 'AbortError') return;
   }
   $('live').classList.remove('on');
-  if (V.abort === ac) { over('Reconnecting…'); setTimeout(stream, 1500); }
+  if (V.abort === ac) { over('Reconnecting…', false, LOST); streamT = setTimeout(stream, 1500); }
 }
 
 // No WebCodecs (an http:// page that is not a secure context, an old browser): screenshots instead.
@@ -137,7 +174,7 @@ async function snapshots() {
         bmp.close?.();
         V.frames++;
         shown();
-      } else over('The phone does not answer', true);
+      } else over('The phone does not answer', true, { head: 'The phone does not answer', sign: 'lost', last: true });
     } catch {}
     await new Promise((r) => setTimeout(r, 700));
   }
@@ -154,23 +191,30 @@ function phoneState(s) {
   const err = s.error;
   const bridge = ph?.kind === 'bridge';
   bridgeUi(ph);
-  if (s.phone === null || (ph && !ph.online)) over(bridge ? 'The phone bridge is offline (the computer it runs on is off, or kriya-phone-bridge stopped).' : 'Your phone is offline. Open Kriya on the phone and turn on Agent mode to let the assistant use it.');
-  else if (bridge && !ph.agentMode) over(ph.bridge?.line || 'Your phone is not connected.');
-  else if (ph && !ph.agentMode) over('Agent mode is off on your phone. Turn it on in the Kriya app to let the assistant use it.');
-  else if (err === 'needs_consent') over('Share the screen on your phone to see it here: pick “Share entire screen”, then “Share screen” (or “Start now”).');
-  else if (err === 'locked') over('Your phone is locked. Unlock it to share its screen.');
-  else if (err === 'no_ticket') over('This view has expired. Ask the assistant to show your phone again.');
-  else if (err === 'no_phone') over('This phone is no longer paired with your account.');
-  else if (err) over(`Can't reach your phone: ${err}`);
-  else if (s.mirror === true && !V.decoded) over('Waiting for the screen…');
+  if (s.phone === null || (ph && !ph.online)) over(bridge ? 'The phone bridge is offline (the computer it runs on is off, or kriya-phone-bridge stopped).' : 'Your phone is offline. Open Kriya on the phone and turn on Agent mode to let the assistant use it.', false, bridge ? { ...LOST, text: 'The computer that connects your phone is off.' } : { ...LOST, head: 'Your phone is offline', text: 'Open Kriya on it and turn on Agent mode.' });
+  else if (bridge && !ph.agentMode) over(ph.bridge?.line || 'Your phone is not connected.', false, BRIDGE[ph.bridge?.state]?.(ph.bridge.line) ?? { head: 'Your phone is not connected', text: ph.bridge?.line, sign: 'lost' });
+  else if (ph && !ph.agentMode) over('Agent mode is off on your phone. Turn it on in the Kriya app to let the assistant use it.', false, { head: 'Agent mode is off', text: 'Turn it on in the Kriya app on your phone.', sign: 'phone' });
+  else if (err === 'needs_consent') over('Share the screen on your phone to see it here: pick “Share entire screen”, then “Share screen” (or “Start now”).', false, { head: 'Share the screen', text: 'On your phone, pick “Share entire screen”, then “Share screen” or “Start now”.', sign: 'share' });
+  else if (err === 'locked') over('Your phone is locked. Unlock it to share its screen.', false, { head: 'Phone is locked', text: 'Unlock it on the phone to see it here.', sign: 'lock' });
+  else if (err === 'no_ticket') over('This view has expired. Ask the assistant to show your phone again.', false, { head: 'This view has expired', text: 'Ask Kriya to show your phone again.', sign: 'phone' });
+  else if (err === 'no_phone') over('This phone is no longer paired with your account.', false, { head: 'No longer paired', text: 'Pair this phone again in Settings → Phone & devices.', sign: 'phone' });
+  else if (err) over(`Can't reach your phone: ${err}`, false, { ...LOST, head: 'Can’t reach your phone', text: 'Check that it is on and has Wi-Fi.' });
+  else if (s.mirror === true && !V.decoded) over('Waiting for the screen…', false, CONNECTING);
   if (ph?.online === false || ph?.agentMode === false || s.mirror === false) $('live').classList.remove('on');
   document.body.classList.toggle('agentoff', !!ph && (!ph.online || !ph.agentMode));
 }
 
+/** What a phone bridge without its phone says, by its state. */
+const BRIDGE = {
+  no_phone: () => ({ head: 'No phone yet', text: 'Connect your Android phone to see and use it here.', sign: 'phone' }),
+  disconnected: () => ({ head: 'Disconnected', text: 'Kriya can’t use the phone now.', sign: 'lost' }),
+  unreachable: () => ({ ...LOST, text: 'Check that the phone is on and has Wi-Fi.', again: false }), // it has its own Connect
+};
 // The phone bridge (kriya-host phone-bridge, Wireless debugging): the pairing form when no phone is paired (or it
 // needs the connect address), Connect after a disconnect or when the phone was unreachable, Disconnect while connected.
 // They go to the bridge as input events {t: 'bridge'}; the outcome shows as its state line.
 function bridgeUi(ph) {
+  queueMicrotask(() => thin?.tell());
   const bridge = ph?.kind === 'bridge' && ph.online;
   const st = ph?.bridge?.state;
   $('disc').hidden = !(bridge && ph.agentMode);
@@ -184,11 +228,13 @@ $('pair').addEventListener('submit', (e) => {
   if (!/^[\w.:[\]-]+:\d{2,5}$/.test(host)) return say('Give the IP address & port shown under the code, like 10.0.0.20:37123');
   send({ t: 'bridge', action: 'pair', code, host, ...(connect ? { connect } : {}) });
   $('pcode').value = '';
-  over('Pairing with your phone…');
+  over('Pairing with your phone…', false, { ...CONNECTING, head: 'Pairing with your phone…' });
 });
-$('bconn').onclick = () => { send({ t: 'bridge', action: 'connect' }); over('Connecting to your phone…'); };
+$('bconn').onclick = () => { send({ t: 'bridge', action: 'connect' }); over('Connecting to your phone…', false, CONNECTING); };
+$('again').onclick = () => { over('Connecting to the phone…', false, { ...CONNECTING, last: true }); V.abort?.abort(); void stream(); };
 $('disc').onclick = () => { send({ t: 'bridge', action: 'disconnect' }); say('Disconnecting your phone'); };
 
+const STARTING = { head: 'Starting the phone…', text: 'About 25 seconds.', sign: 'phone', wait: true };
 function onState(s) {
   if (PHONE.id) {
     if (s.control !== undefined && s.control !== V.ctl) setCtl(s.control, false);
@@ -199,29 +245,38 @@ function onState(s) {
   }
   if (s.device) V.device = s.device;
   if (s.mirror === false) {
-    if (s.device === 'stopped') over('The phone is off.', true);
-    else if (s.device === 'starting') over('The phone is starting… (about 25 s)');
-    else over(s.error ? `Can't reach the phone: ${s.error}` : 'Reconnecting to the phone…', !!s.error && s.device !== 'running');
+    if (s.device === 'stopped') over('The phone is off.', true, { head: 'Phone is off', sign: 'power' });
+    else if (s.device === 'starting') over('The phone is starting… (about 25 s)', false, STARTING);
+    else {
+      const none = !!s.error && s.device === 'unknown'; // neither a phone nor the program that runs one answers
+      over(s.error ? `Can't reach the phone: ${s.error}` : 'Reconnecting to the phone…', !!s.error && s.device !== 'running', !none || V.sized ? { ...LOST, off: none, text: s.error ? 'Check that the phone is on.' : LOST.text } : { head: 'No phone yet', text: 'Connect your Android phone in Settings → Phone & devices. Then ask Kriya to show it.', sign: 'phone', off: true, again: true });
+    }
     $('live').classList.remove('on');
   }
-  if (s.mirror === true) over('Waiting for the screen…');
+  if (s.mirror === true) over('Waiting for the screen…', false, CONNECTING);
   if (s.control !== undefined && s.control !== V.ctl) setCtl(s.control, false);
   if (s.grounding) showGrounding(s.grounding);
   if (s.mark) showMark(s.mark);
 }
 $('power').onclick = async () => {
   $('power').disabled = true;
-  over('Starting the phone… (about 25 s)');
+  over('Starting the phone… (about 25 s)', false, STARTING);
   try {
     const r = await fetch(api('power'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start' }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  } catch (e) { over(`Could not start it: ${e.message}`, true); }
+  } catch (e) { over(`Could not start it: ${e.message}`, true, { head: 'The phone did not start', text: e.message, sign: 'power' }); }
   $('power').disabled = false;
 };
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+let driving = 0; // the assistant did something just now
 function showMark(m) {
+  if (!m.replay && m.kind !== 'warn') {
+    clearTimeout(driving);
+    driving = setTimeout(() => ((driving = 0), thin?.tell()), 6000);
+    thin?.tell();
+  }
   if (m.kind === 'warn') { $('injtext').textContent = m.text; $('inj').hidden = false; return; }
   if (m.kind === 'status') $('inj').hidden = true;
   if (m.text) $('action').innerHTML = m.kind === 'status' ? esc(m.text) : `<b>Tapping</b> ${esc(m.text)}${m.via ? ` <span title="grounding">· ${esc(m.via)}</span>` : ''}`;
@@ -250,8 +305,11 @@ function showMark(m) {
   setTimeout(() => els.forEach((e) => e.remove()), 3400);
 }
 
+let grounding = null;
 function showGrounding(g) {
   const sel = $('ground');
+  grounding = g;
+  thin?.tell();
   if (document.activeElement === sel) return;
   sel.replaceChildren(...g.options.map((o) => Object.assign(document.createElement('option'), { value: o.id, textContent: o.name, selected: o.id === g.choice })));
   sel.value = g.choice;
@@ -260,15 +318,19 @@ function showGrounding(g) {
   $('groundwrap').title = vision ? `The assistant finds things on the screen with ${g.name}` : `${g.name}: things are found by the screen's text`;
 }
 $('ground').addEventListener('change', async (e) => {
+  await ground(e.target.value);
+  e.target.blur();
+});
+async function ground(choice) {
   try {
-    const r = await fetch(api('grounding'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ choice: e.target.value }) });
+    const r = await fetch(api('grounding'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ choice }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
-    e.target.blur();
+    $('ground').blur(); // it is not drawn anew while it has the keyboard
     showGrounding(j);
     say(`Grounding: ${j.name}`);
   } catch (err) { say(`Grounding not changed: ${err.message}`); }
-});
+}
 
 // ---------------------------------------------------------------- input (take control)
 let queue = [], flushing = false;
@@ -289,7 +351,9 @@ function setCtl(on, tell = true) {
   stage.classList.toggle('controlling', on);
   // Focus only on the user's own click: a state restored on load (tell false) has no user activation, and a sandboxed
   // frame refuses focus() then with a console error (Permissions policy focus-without-user-activation).
-  if (on && (tell || navigator.userActivation?.isActive)) stage.focus();
+  if (on && (navigator.userActivation?.isActive || (tell && (document.hasFocus() || !thin?.on)))) stage.focus();
+  $('note').hidden = true;
+  thin?.tell();
   if (tell) fetch(api('control'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
   if (tell && window.UPA?.setState) UPA.setState({ user_control: on }).catch(() => {});
 }
@@ -297,7 +361,7 @@ $('ctl').onclick = () => setCtl(!V.ctl);
 const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
 let down = null, lastMove = 0;
 canvas.addEventListener('pointerdown', (e) => {
-  if (!V.ctl) { say('Press "Take control" to use the phone'); return; }
+  if (!V.ctl) { thin?.near(); say(thin?.on ? 'You are only watching.' : 'Press "Take control" to use the phone', true); return; }
   e.preventDefault();
   canvas.setPointerCapture(e.pointerId);
   down = e.pointerId;
@@ -331,15 +395,56 @@ for (const [id, key] of [['kback', 'back'], ['khome', 'home'], ['krecents', 'rec
 initKeyScroll({ url: () => api('input'), controlling: () => V.ctl, where: $('stats').parentElement, before: $('stats') });
 
 // ---------------------------------------------------------------- sound (off until pressed: a user gesture)
-function audioOff() { Sound.stop(); $('spk').textContent = '🔇'; $('spk').setAttribute('aria-pressed', 'false'); $('audio').classList.remove('on'); }
+function audioOff() { Sound.stop(); $('spk').textContent = '🔇'; $('spk').setAttribute('aria-pressed', 'false'); $('audio').classList.remove('on'); thin?.tell(); }
 $('spk').onclick = () => {
   if (Sound.playing()) return audioOff();
   if (!Sound.start('api/audio', Number($('vol').value) / 100, (t) => { say(t); if (!Sound.playing()) audioOff(); })) return;
   $('spk').textContent = '🔊'; $('spk').setAttribute('aria-pressed', 'true'); $('audio').classList.add('on');
   say('Sound on: the phone\'s sound plays here (it starts in about a second)');
+  thin?.tell();
+  if (thin?.on) setTimeout(() => Sound.playing() && !Sound.running() && say('Tap the phone once to hear it.'), 1500);
 };
+addEventListener('pointerdown', () => Sound.resume(), true);
+/** Nothing to press: there is no picture, or it is an old one. */
+const idle = () => !!covered[0];
 $('vol').oninput = () => Sound.setVolume(Number($('vol').value) / 100);
 addEventListener('pagehide', audioOff);
+
+// ---------------------------------------------------------------- a window with only a thin edge: its strip has the buttons
+const KEYS = { back: 'kback', home: 'khome', recents: 'krecents' };
+thin = initWindow({
+  changed: () => (fit(), over(...covered), V.ctl && stage.focus()),
+  report: () => ({
+    ...(V.sized ? { shape: { width: V.w, height: V.h } } : {}),
+    who: V.ctl ? { tone: 'mine', text: 'You have the phone', id: 'ctl', action: 'Hand back' }
+      : driving ? { tone: 'kriya', text: 'Kriya is using it', id: 'ctl', action: 'Take over' }
+      : idle() ? null : { tone: 'free', text: 'You are watching', id: 'ctl', action: 'Take control' },
+    controls: [
+      ...[['back', 'Back'], ['home', 'Home'], ['recents', 'Recent apps']].map(([id, label]) => ({ id, label, icon: `nav-${id}`, off: idle() })),
+      ...($('audio').hidden ? [] : [
+        { id: 'sound', label: 'Play the phone’s sound here', icon: Sound.playing() ? 'volume-2' : 'volume-x', on: Sound.playing(), off: idle() && !Sound.playing() },
+        { id: 'volume', label: 'Volume', icon: 'level', kind: 'range', value: Number($('vol').value), off: !Sound.playing() },
+      ]),
+    ],
+    items: [
+      { label: [PHONE.id ? PHONE.name || PHONE.state?.model || 'Your phone' : 'Android phone', V.sized ? `${V.w} × ${V.h}` : '', idle() ? 'not live' : $('stats').textContent].filter(Boolean).join(' · ') },
+      ...(grounding?.options ?? []).map((g) => ({ id: `ground:${g.id}`, label: `Kriya finds things with ${g.name}`, on: g.id === grounding.choice })),
+      ...($('disc').hidden ? [] : [{ id: 'disc', label: 'Disconnect the phone' }]),
+    ],
+  }),
+  press(id, value) {
+    if (KEYS[id]) $(KEYS[id]).click();
+    else if (id === 'ctl') setCtl(!V.ctl);
+    else if (id === 'sound') $('spk').click();
+    else if (id === 'volume') ($('vol').value = value), Sound.setVolume(Number($('vol').value) / 100);
+    else if (id === 'disc') $('disc').click();
+    else if (id.startsWith('ground:')) void ground(id.slice(7));
+  },
+});
+if (thin.on) fit(), over(...covered); // from its address on
+$('notectl').onclick = () => setCtl(true);
+// The keyboard came into this page from the strip: it goes to the phone.
+addEventListener('focus', () => thin.on && (document.activeElement ?? document.body) === document.body && stage.focus({ preventScroll: true, focusVisible: V.ctl }));
 
 // ---------------------------------------------------------------- start
 /** Which device this view shows: ?device= in the URL, else the item's state (device_show with device), else the emulator. */
@@ -364,8 +469,8 @@ whichDevice().then((d) => {
     $('name').textContent = `Your phone · ${d.name ?? 'phone'}`;
     $('kind').hidden = false;
     $('audio').hidden = true;
-    over('Connecting to your phone…');
-    if (!('VideoDecoder' in window)) return over('This browser can\'t show your phone\'s video (no WebCodecs): open it in Chrome, Edge or Safari.');
+    over('Connecting to your phone…', false, CONNECTING);
+    if (!('VideoDecoder' in window)) return over('This browser can\'t show your phone\'s video (no WebCodecs): open it in Chrome, Edge or Safari.', false, { head: 'No live picture here', text: 'Open Kriya in Chrome, Edge or Safari.', sign: 'lost' });
     return stream();
   }
   if ('VideoDecoder' in window && !new URLSearchParams(location.search).has('snapshots')) stream();
