@@ -176,6 +176,72 @@
 .pull-shield { position: fixed; inset: 0; z-index: 3000; outline: none; touch-action: none; }
 .pulling iframe { pointer-events: none !important; }
 
+/* A thin edge instead of the title bar (thinwin.js; the phone): the page fills it, the edge moves it, the corners change its
+   size. The title bar's buttons stand in a strip beside it, which is there when the pointer, a finger or the keyboard is.
+   --e: the edge (winrect.js EDGE), 2px of it metal, the rest black · --round: the picture's corners · data-metal: thinwin.js */
+.win.thin { --r: calc(var(--round, 32px) + var(--e)); --grab: 11px; padding: var(--e); border-radius: var(--r); background: #020306; box-shadow: 0 26px 60px rgb(6 10 34 / .46), 0 6px 16px rgb(6 10 34 / .3); }
+.several .win.thin:not(.front) { box-shadow: 0 8px 22px rgb(6 10 34 / .34); }
+.thin[data-metal="dark"] { --metal: linear-gradient(135deg, #8A909E, #3A3F4A 22%, #23262E 50%, #4A505D 78%, #7C8291); --shine: rgb(255 255 255 / .22); }
+.thin[data-metal="light"] { --metal: linear-gradient(135deg, #FFF, #C3C8D2 22%, #E9ECF1 50%, #AEB4C0 78%, #F7F8FA); --shine: rgb(40 48 70 / .28); }
+.thin > .win-body { z-index: 1; border-radius: var(--round); background: #020306; }
+.thin-edge { position: absolute; inset: calc(-1 * var(--grab)); padding: 0; border: 0; border-radius: calc(var(--r) + var(--grab)); background: none; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.thin-edge:focus-visible { outline: 2px dashed #fff; outline-offset: -6px; filter: drop-shadow(0 0 1.5px rgb(6 10 34 / .9)); } /* white and dashed: not taken for Kriya's amber */
+.thin-edge i { position: absolute; background: var(--metal); pointer-events: none; }
+.thin-edge .metal { inset: var(--grab); border-radius: var(--r); }
+.thin-edge .metal::before { content: ""; position: absolute; inset: 2px; border-radius: calc(var(--r) - 2px); background: #020306; }
+.thin-edge .metal::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .75px var(--shine); }
+.thin-edge .key { right: calc(var(--grab) - 2px); width: 3px; border-radius: 0 2px 2px 0; }
+.thin-edge .k1 { top: 21%; height: 12%; } .thin-edge .k2 { top: 36%; height: 7%; }
+.thin[data-turn="side"] .key { right: auto; top: calc(var(--grab) - 2px); height: 3px; border-radius: 2px 2px 0 0; }
+.thin[data-turn="side"] .k1 { left: 21%; width: 12%; } .thin[data-turn="side"] .k2 { left: 36%; width: 7%; }
+/* Kriya at work in it: the edge itself is lit, nothing lies on the picture */
+.thin.busy::after { display: none; }
+.thin:is(.busy, [data-who="kriya"]):not([data-who="mine"]) { --metal: var(--mark); --shine: transparent; box-shadow: 0 26px 60px rgb(6 10 34 / .46), 0 0 18px rgb(245 165 36 / .5); }
+.thin > :is(.rs-n, .rs-s, .rs-e, .rs-w) { display: none; }
+.thin > .rs { z-index: 0; width: 34px; height: 34px; rotate: none; clip-path: none; touch-action: none; }
+.thin > .rs-ne { left: auto; right: -13px; top: -13px; bottom: auto; } .thin > .rs-nw { left: -13px; right: auto; top: -13px; bottom: auto; }
+.thin > .rs-sw { left: -13px; right: auto; top: auto; bottom: -13px; } .thin > .rs-se { left: auto; right: -13px; top: auto; bottom: -13px; }
+.thin > .rs-se::after { left: auto; right: 7px; bottom: 7px; width: 24px; height: 24px; border: solid #fff; border-width: 0 3px 3px 0; border-radius: 0 0 26px; filter: drop-shadow(0 0 1.5px rgb(6 10 34 / .9)); opacity: 0; }
+.thin.near > .rs-se::after, .thin.pulled > .rs-se::after, .thin > .rs-se:focus-visible::after { opacity: 1; }
+.thin > .rs-se:focus-visible::after { border-width: 0 5px 5px 0; }
+/* the strip, and who has the phone */
+.win.thin > .win-top, .thin-who { position: absolute; z-index: 6; box-sizing: border-box; background: var(--glass-2); box-shadow: var(--drop), 0 0 0 1px var(--edge), inset 0 0 0 1px var(--rim); opacity: 0; visibility: hidden; }
+.win.thin > .win-top { container: none; flex-direction: column; gap: 2px; width: 44px; height: auto; padding: 4px; border: 0; border-radius: 16px; }
+.win.thin > .win-top:is([data-side="top"], [data-side="bottom"]) { flex-direction: row; width: max-content; height: 44px; }
+.win.thin.near:not(.pulled) > :is(.win-top, .thin-who), .thin:not(.pulled)[data-who="kriya"] > .thin-who { opacity: 1; visibility: visible; }
+.several .win.thin > .win-top::before { display: none; }
+.thin > .win-top :is(.win-name, .busy-tag) { position: absolute; display: block !important; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.thin:not(.busy) > .win-top .busy-tag { display: none !important; }
+.thin > .win-top :is(.sp, .view-only, [data-win="fill"], [data-win="own"]) { display: none !important; } /* in its menu */
+.thin > .win-top :is(.icon-btn, .win-menu) { display: grid; place-items: center; flex: none; width: 36px; height: 36px; margin: 0; padding: 0; border-radius: 11px; opacity: 1; }
+.thin > .win-top .win-menu:hover { background: var(--well); }
+.thin > .win-top .win-menu .icon { width: 18px; height: 18px; }
+.thin > .win-top .ph-only { display: none; }
+.thin > .win-top [aria-disabled] { opacity: .38; cursor: default; background: none; }
+.thin-own { display: flex; flex-direction: inherit; gap: 2px; }
+.thin-own:not(:empty) { margin-bottom: 3px; padding-bottom: 5px; border-bottom: 1px solid var(--hair); }
+:is([data-side="top"], [data-side="bottom"]) > .thin-own:not(:empty) { margin: 0 3px 0 0; padding: 0 5px 0 0; border-width: 0 1px 0 0; border-right: 1px solid var(--hair); }
+.thin-own [aria-pressed="true"] { background: var(--ts-primary); color: var(--ts-text-on-brand); }
+.thin-who { display: flex; align-items: center; gap: 9px; width: max-content; height: 34px; padding: 0 4px 0 13px; border-radius: 17px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.thin-who i { width: 8px; height: 8px; border-radius: 50%; background: var(--ts-text-muted); }
+[data-who="kriya"] > .thin-who i { background: var(--mark); } [data-who="mine"] > .thin-who i { background: var(--ts-success); }
+.thin-who button { height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--ts-primary); color: var(--ts-text-on-brand); font-weight: 600; }
+.thin-fly { position: fixed; inset: auto; margin: 0; padding: 8px 14px; border: 0; border-radius: 16px; background: var(--glass-2); color: var(--ts-text); box-shadow: var(--drop), 0 0 0 1px var(--edge); font-size: 14px; font-weight: 500; }
+.thin-fly:popover-open { display: flex; align-items: center; gap: 11px; }
+.thin-fly input { width: 168px; height: 28px; accent-color: var(--ts-primary); }
+.thin-fly output { min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) { .win.thin > .win-top, .thin-who { transition: opacity .14s, visibility .14s; } }
+@media (pointer: coarse) {
+  .win.thin { --grab: 18px; }
+  .win.thin > .win-top { width: 52px; } .win.thin > .win-top:is([data-side="top"], [data-side="bottom"]) { height: 52px; }
+  .thin > .win-top :is(.icon-btn, .win-menu) { width: 44px; height: 44px; }
+  .thin-who { height: 44px; border-radius: 22px; } .thin-who button { height: 36px; border-radius: 18px; }
+}
+/* the comments' bar stands beside it too */
+.thin > .pn-bar { position: absolute; z-index: 5; flex-wrap: wrap; width: 340px; max-width: calc(100vw - 20px); border: 0; border-radius: 16px; box-shadow: var(--drop), 0 0 0 2px var(--pn); }
+.thin.pointing > .win-body, .thin > .pn { border-radius: var(--round); }
+@media (forced-colors: active) { .thin-edge .metal { border: 2px solid CanvasText; } .win.thin > .win-top, .thin-who, .thin-fly { border: 1px solid CanvasText; } .thin[data-who="kriya"] .metal { border-color: Highlight; } }
+
 /* the bar of apps */
 .dock { position: absolute; z-index: 950; left: calc(50% + var(--kriya-left, 0px) / 2 - var(--kriya-right, 0px) / 2); bottom: 10px; translate: -50% 0; max-width: calc(100% - 12px); padding: 8px 10px 9px; border: 1px solid var(--rim); border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--drop); }
 .dock ul { display: flex; align-items: flex-end; gap: 6px; margin: 0; padding: 0; list-style: none; }

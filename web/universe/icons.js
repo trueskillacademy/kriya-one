@@ -109,6 +109,7 @@ const LINE = {
   next: '<path d="M5 4.5v15l10-7.5zM19 5v14"/>', prev: '<path d="M19 4.5v15L9 12zM5 5v14"/>',
   image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
   tidy: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 6h6M14 9h4M14 16h6M14 19h4"/>',
+  'nav-back': '<path d="m15 18-6-6 6-6"/>', 'nav-home': '<circle cx="12" cy="12" r="7"/>', 'nav-recents': '<rect x="5.5" y="5.5" width="13" height="13" rx="3"/>', level: '<path d="M3 12h6M15 12h6"/><circle cx="12" cy="12" r="3"/>',
   desktop: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
 };
 export const glyph = (name) => (Object.hasOwn(LINE, name) ? `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${LINE[name]}</svg>` : icon(name).outerHTML);

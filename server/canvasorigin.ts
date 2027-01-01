@@ -152,6 +152,9 @@ export async function enter<V>(req: http.IncomingMessage, res: http.ServerRespon
   if (!m) return url.pathname.startsWith(PREFIX) ? { error: 404, message: 'not found' } : null;
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-expose-headers', '*');
+  // A process of their own (Chrome; elsewhere it does nothing): a page that hangs doesn't stop the window it is in, which has
+  // to stay movable and closable. On every page here, since the browser decides it with the first one of an origin.
+  if (side === 'canvas') res.setHeader('origin-agent-cluster', '?1');
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'access-control-allow-methods': 'GET, HEAD, POST, PUT, PATCH, DELETE',

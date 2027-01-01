@@ -102,7 +102,7 @@ export function cleanLayout(p: any, was: Layout): Layout {
     out.fill = Object.fromEntries(Object.entries(p.fill).filter((x): x is [string, boolean] => /^[\w:.-]{1,80}$/.test(x[0]) && typeof x[1] === 'boolean').slice(0, 300));
   }
   if (p?.wins && typeof p.wins === 'object' && !Array.isArray(p.wins)) {
-    out.wins = Object.fromEntries(Object.entries(p.wins).filter(([k]) => /^[\w:.-]{1,80}$/.test(k)).map(([k, v]) => [k, keptOf(v)] as const).filter((x): x is [string, Kept] => !!x[1]).slice(0, 300));
+    out.wins = Object.fromEntries(Object.entries(p.wins).filter(([k]) => /^[\w:.-]{1,80}$/.test(k)).map(([k, v]) => [k, keptOf(v, () => toolApps().some((t) => `tool:${t.slug}` === k && t.window?.frame === 'thin'))] as const).filter((x): x is [string, Kept] => !!x[1]).slice(0, 300));
   }
   if (p?.widgets === null) out.widgets = null;
   else if (Array.isArray(p?.widgets)) {
@@ -118,7 +118,7 @@ export function cleanLayout(p: any, was: Layout): Layout {
 // ---------------------------------------------------------------- the tools
 
 /** Every installed tool with an app of its own. */
-export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '', window: windowOf(t.window) }));
+export const toolApps = () => listTools().filter((t) => t.app && !t.error).map((t) => ({ slug: t.slug, name: t.name, about: t.description ?? '', window: windowOf(t.window, t.source === 'builtin') }));
 
 /** MAIL1: what stands where, by the names the tools have now (an icon or window kept for "tool:gmail" is Mail's). */
 const newNames = <T,>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.startsWith('tool:') ? `tool:${canonicalSlug(k.slice(5))}` : k, v]));

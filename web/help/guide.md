@@ -985,6 +985,9 @@ on the right. Your work and your conversation are the same in both.
   size. The four corners fill the desktop, the line puts the window away, and its icon in the dock brings it back. **Show
   desktop** in the dock puts all windows away; press it again to bring them back. Press the app's icon in the title bar for
   a menu you can also use with the keyboard. On a phone, an app always has the whole screen.
+- **Your phone on the desktop:** on a computer, the phone's window is only a thin edge with its live picture. Hold the edge to move it,
+  pull a corner to resize it. Move near it, tap it or press **F6**: a strip beside it has Back, Home, Recent apps, sound, **More** and
+  Close. **Take control** lets you tap and type on the phone. An amber edge means Kriya is using it: **Take over** gives the phone to you.
 - **Comment on any app:** press the target button in the title bar and choose **Send notes**. Then tap where something should
   change and write what, or say it with the microphone in the box. The app does not react while you do this. Add as many as
   you want; tap a number to change or delete its comment, drag it to move it. **Send all** sends everything to Kriya as one

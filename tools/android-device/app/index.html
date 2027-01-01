@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Android phone</title>
 <!-- In a window of the OS view its title bar has the name: the page leaves its own out (app.css [data-os]). -->
-<script>if (new URLSearchParams(location.search).has('os')) document.documentElement.dataset.os = '';</script>
+<!-- frame=thin: its window has no title bar at all and the picture fills the page (thin.js, app.css [data-thin]). -->
+<script>{ const q = new URLSearchParams(location.search), d = document.documentElement.dataset; if (q.has('os')) d.os = ''; if (q.has('os') && q.get('frame') === 'thin') d.thin = ''; }</script>
 <script src="/_upa/bridge.js"></script>
 <link rel="stylesheet" href="/_upa/fonts/fonts.css">
 <link rel="icon" href="kriya-favicon.svg" type="image/svg+xml">
@@ -30,7 +31,7 @@
   <div id="phone" class="phone">
     <canvas id="screen" width="720" height="1280" aria-label="Live view of the phone"></canvas>
     <div id="marks" class="marks"></div>
-    <div id="over" class="over show"><div class="overbox"><span id="overtext">Connecting to the phone…</span><button id="power" class="pbtn" type="button" hidden>Start the phone</button>
+    <div id="over" class="over show"><div class="overbox"><span id="overicon" class="overicon" aria-hidden="true"></span><b id="overhead" class="overhead"></b><span id="overtext">Connecting to the phone…</span><button id="power" class="pbtn" type="button" hidden>Start the phone</button>
       <form id="pair" class="pair" hidden autocomplete="off" novalidate>
         <div class="pairhelp">On the phone: Settings → System → Developer options → <b>Wireless debugging</b> → <b>Pair device with pairing code</b>.</div>
         <label>Wi-Fi pairing code <input id="pcode" name="code" inputmode="numeric" maxlength="9" placeholder="123456"></label>
@@ -38,7 +39,9 @@
         <label>IP address &amp; port on the Wireless debugging screen <span class="dim">(only if asked)</span> <input id="pconn" name="connect" placeholder="10.0.0.20:41234"></label>
         <button class="pbtn" type="submit">Pair your phone</button>
       </form>
-      <button id="bconn" class="pbtn" type="button" hidden>Connect</button></div></div>
+      <button id="bconn" class="pbtn" type="button" hidden>Connect</button>
+      <button id="again" class="pbtn" type="button" hidden>Connect again</button></div></div>
+    <div id="note" class="note" hidden><span id="notetext" role="status"></span><button id="notectl" type="button" hidden>Take control</button></div>
   </div>
 </main>
 
