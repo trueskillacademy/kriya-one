@@ -45,11 +45,28 @@ function inV4(ip: string, cidr: string): boolean {
 
 export type AddressClass = 'metadata' | 'loopback' | 'private' | 'unspecified' | 'public';
 
-/** What kind of address this is, for the egress rules. IPv4-mapped IPv6 is judged as its IPv4. */
+/** An IPv6 address as its eight numbers, however it is written (long, short, with an IPv4 tail, with a %zone). */
+function ipv6Groups(ip: string): number[] {
+  const [head = '', tail] = new URL(`http://[${ip.replace(/%.*$/, '')}]`).hostname.slice(1, -1).split('::');
+  const nums = (s: string) => (s ? s.split(':').map((g) => parseInt(g, 16)) : []);
+  const [h, t] = [nums(head), nums(tail ?? '')];
+  return [...h, ...Array<number>(8 - h.length - t.length).fill(0), ...t];
+}
+
+/** The IPv4 address an IPv6 one stands for: mapped (::ffff:), translated (64:ff9b::, ::ffff:0:), 6to4 (2002::) or the old ::a.b.c.d. */
+function ipv4Within(g: number[]): string {
+  const v4 = (hi: number, lo: number) => [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
+  const start = g.slice(0, 6).map((n) => n.toString(16)).join(':');
+  if (['0:0:0:0:0:ffff', '0:0:0:0:ffff:0', '64:ff9b:0:0:0:0'].includes(start)) return v4(g[6]!, g[7]!);
+  if (start === '0:0:0:0:0:0' && g[6]) return v4(g[6]!, g[7]!);
+  return g[0] === 0x2002 ? v4(g[1]!, g[2]!) : '';
+}
+
+/** What kind of address this is, for the egress rules, however it is written. IPv6 that stands for an IPv4 is judged as that. */
 export function classifyAddress(addr: string): AddressClass {
   let ip = addr.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) ip = mapped[1]!;
+  const g = net.isIPv6(ip) ? ipv6Groups(ip) : null;
+  if (g) ip = ipv4Within(g) || ip;
   if (net.isIPv4(ip)) {
     if (inV4(ip, '169.254.0.0/16') || ip === '100.100.100.200') return 'metadata';
     if (inV4(ip, '127.0.0.0/8')) return 'loopback';
@@ -58,13 +75,14 @@ export function classifyAddress(addr: string): AddressClass {
     if (inV4(ip, '224.0.0.0/4') || inV4(ip, '240.0.0.0/4')) return 'private';
     return 'public';
   }
-  if (net.isIPv6(ip)) {
-    if (ip === '::1') return 'loopback';
-    if (ip === '::') return 'unspecified';
-    if (ip === 'fd00:ec2::254') return 'metadata';
-    if (/^fe[89ab]/.test(ip)) return 'metadata'; // fe80::/10 link-local
-    if (/^f[cd]/.test(ip)) return 'private'; // fc00::/7 ULA
-    if (/^ff/.test(ip)) return 'private'; // multicast
+  if (g) {
+    const first = g[0]!;
+    if (g.slice(0, 7).every((n) => n === 0)) return g[7] === 1 ? 'loopback' : 'unspecified'; // ::1, ::, and the unused rest
+    if (g.map((n) => n.toString(16)).join(':') === 'fd00:ec2:0:0:0:0:0:254') return 'metadata';
+    if ((first & 0xffc0) === 0xfe80) return 'metadata'; // fe80::/10 link-local
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfec0) return 'private'; // fc00::/7 ULA, and the old fec0::/10
+    if (first === 0x64 && g[1] === 0xff9b) return 'private'; // 64:ff9b:1::/48: a network's own translation
+    if (first >= 0xff00) return 'private'; // multicast
     return 'public';
   }
   return 'public';
