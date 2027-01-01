@@ -18,7 +18,7 @@
 [data-phone] .strip .icon { width: 24px; height: 24px; }
 [data-phone] .desk:has(.area.apps) .strip { display: none; }
 [data-phone] .area { grid-row: 2; }
-[data-phone] .desk:has(.area.apps) .area { grid-row: 1 / 3; padding-top: env(safe-area-inset-top); }
+[data-phone] .desk:has(.area.apps) .area { grid-row: 1 / 3; }
 .n-apps { display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid currentColor; border-radius: 7px; font-size: 13px; font-weight: 600; line-height: 1; }
 
 /* the tabs, always at the bottom, the talk button between them */
@@ -62,7 +62,9 @@
 
 /* an app fills the tab */
 [data-phone] .win { inset: 0; border-radius: 0; box-shadow: none; }
-[data-phone] .win-top { height: 54px; gap: 6px; padding: 0 4px; }
+/* its title row reaches up under the phone's status bar, its buttons start below it (the windows are placed absolutely: room
+   above them in .area would not move them) */
+[data-phone] .win-top { height: calc(54px + env(safe-area-inset-top)); gap: 6px; padding: env(safe-area-inset-top) 4px 0; }
 [data-phone] .win-top .p-home { display: flex; align-items: center; gap: 1px; height: 44px; padding: 0 8px 0 2px; border: 0; border-radius: 12px; background: none; color: var(--blue); font-weight: 600; }
 [data-phone] .win-top .icon-btn.ph-only:not([hidden]) { display: grid; }
 [data-phone] .win-top .sp { display: none; }
