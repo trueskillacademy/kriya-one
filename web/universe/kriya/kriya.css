@@ -220,7 +220,7 @@ body > .dx-back { z-index: 1060; }
 
 /* ---- small window: the last words of each side ---- */
 .kw[data-form="float"] .k-logbox { flex: 0 1 auto; } .kw[data-form="float"] .k-log { max-height: 124px; padding-top: 0; } .kw[data-form="float"] .k-log > :first-child { margin-top: 0; } .kw[data-form="float"] .k-log:empty { display: none; }
-.kw:is([data-form="float"], [data-form="mini"]) .k-you { align-self: flex-start; max-width: 100%; padding: 0; background: none; color: inherit; font-weight: 600; font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex: none; }
+.kw:is([data-form="float"], [data-form="mini"]) .k-you { align-self: flex-start; max-width: 100%; padding: 0; border-radius: 0; background: none; color: inherit; font-weight: 600; font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex: none; }
 .kw:is([data-form="float"], [data-form="mini"]) .k-you::before { content: '“'; } .kw:is([data-form="float"], [data-form="mini"]) .k-you::after { content: '”'; }
 
 /* ---- the icon ---- */
