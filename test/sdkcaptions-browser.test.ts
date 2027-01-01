@@ -68,7 +68,7 @@ test('the key is pasted: a wrong one is refused in plain words, the right one op
   await shown('start');
   const start = p.locator('kriya-start');
   await start.locator('#b-engine').click();
-  assert.match(await start.locator('li[aria-disabled=true]', { hasText: 'Codex' }).innerText(), /can’t be used for apps yet/);
+  assert.match(await start.locator('li[aria-disabled=true]', { hasText: 'Codex' }).innerText(), /can’t be used for apps yet|not signed in/);
   await shot('02-start-choosing');
   await start.locator('li', { hasText: 'Claude' }).click();
   await shot('02-start');

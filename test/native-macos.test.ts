@@ -22,6 +22,12 @@ import {
 import { hasClaudeDescendant } from '../server/session.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// On a Mac the packager also builds tmux from source (about two minutes): once for this whole file, in a cache it shares.
+const PACK_MS = process.platform === 'darwin' ? 400_000 : 30_000;
+if (process.platform === 'darwin' && !process.env.KRIYA_TMUX_CACHE) {
+  const cache = (process.env.KRIYA_TMUX_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-test-tmux-')));
+  after(() => fs.rmSync(cache, { recursive: true, force: true }));
+}
 const { buildNativeEnv, checkNodeVersion, mergeStripTypesNodeOptions, renderLaunchdPlist, renderSystemdUnit, xmlEscape } = await import(
   path.join(REPO, 'scripts', 'native-start.mjs')
 );
@@ -623,7 +629,7 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     const r = spawnSync(
       'bash',
       [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules'],
-      { encoding: 'utf8', timeout: 30_000 },
+      { encoding: 'utf8', timeout: PACK_MS },
     );
     assert.equal(r.status, 0, `packager failed:\n${r.stdout}\n${r.stderr}`);
 
@@ -689,10 +695,12 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     const shSyntax = spawnSync('sh', ['-n', launcherPath], { encoding: 'utf8' });
     assert.equal(shSyntax.status, 0, `launcher sh -n failed: ${shSyntax.stderr}`);
 
-    // Archive created and 1-line hdiutil hint printed on Linux
-    const tarPath = path.join(outDir, `Kriya-One-${ver}-arm64-unsigned.app.tar.gz`);
-    assert.ok(fs.existsSync(tarPath), 'expected .app.tar.gz archive on Linux');
-    assert.ok(r.stdout.includes('hdiutil create'), 'expected 1-line hdiutil create hint on Linux');
+    // Archive created and 1-line hdiutil hint printed on Linux (a Mac makes the .dmg and the .zip itself)
+    if (process.platform !== 'darwin') {
+      const tarPath = path.join(outDir, `Kriya-One-${ver}-arm64-unsigned.app.tar.gz`);
+      assert.ok(fs.existsSync(tarPath), 'expected .app.tar.gz archive on Linux');
+      assert.ok(r.stdout.includes('hdiutil create'), 'expected 1-line hdiutil create hint on Linux');
+    }
 
     // Also verify Darwin DMG packaging branch via mock hdiutil (checking /Applications symlink in DMG staging!)
     const mockBin = path.join(tmp, 'mock-hdiutil-bin');
@@ -725,7 +733,7 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_PACKAGE_OS: 'Darwin', PATH: `${mockBin}:${process.env.PATH || '/usr/bin:/bin'}` },
-        timeout: 30_000,
+        timeout: PACK_MS,
       },
     );
     assert.equal(dmgRun.status, 0, `mock Darwin DMG failed:\n${dmgRun.stdout}\n${dmgRun.stderr}`);
@@ -861,7 +869,7 @@ exit 0
     const pkg = spawnSync(
       'bash',
       [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
-      { encoding: 'utf8', timeout: 30_000 },
+      { encoding: 'utf8', timeout: PACK_MS },
     );
     assert.equal(pkg.status, 0, `packager failed: ${pkg.stderr}`);
     const launcher = path.join(pkgOut, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
@@ -968,7 +976,7 @@ exec "${process.execPath}" "$@"
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
-        timeout: 30_000,
+        timeout: PACK_MS,
       },
     );
     assert.equal(pkg.status, 0, `bundled macOS packager failed:\n${pkg.stdout}\n${pkg.stderr}`);
@@ -1033,7 +1041,7 @@ exit 0
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
-        timeout: 30_000,
+        timeout: PACK_MS,
       },
     );
     assert.notEqual(badPkg.status, 0, 'SHA-256 mismatch must fail');
@@ -1167,7 +1175,7 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
     const pkgRun = spawnSync(
       'bash',
       [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
-      { encoding: 'utf8', timeout: 30_000 },
+      { encoding: 'utf8', timeout: PACK_MS },
     );
     assert.equal(pkgRun.status, 0, `packager failed:\n${pkgRun.stderr}`);
     const launcher = path.join(outDir, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
@@ -1228,7 +1236,7 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
       // 1) Discovers Google Chrome.app and launches --app= + --user-data-dir=<instDir>/ui-profile
       const r1 = await runAsync([launcher], baseEnv);
       assert.equal(r1.status, 0, `launcher failed: ${r1.stderr}`);
-      await new Promise((r) => setTimeout(r, 300));
+      for (let i = 0; i < 100 && !(fs.existsSync(chromeLog) && fs.statSync(chromeLog).size); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(fs.existsSync(chromeLog), 'Chrome must be launched in --app= mode');
       const args1 = fs.readFileSync(chromeLog, 'utf8').trim().split('\n');
       assert.ok(args1.includes(`--app=http://127.0.0.1:${port}/`), `missing --app arg: ${args1}`);

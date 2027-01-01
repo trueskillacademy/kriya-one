@@ -531,6 +531,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
       assert.equal(badHealth.code, 'bad_status');
     } finally {
       srv.close();
+      srv.closeAllConnections();
     }
 
     // Invalid URL
@@ -713,6 +714,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
       assert.equal(await lib.healthy('http://127.0.0.1:1/'), false);
     } finally {
       srv.close();
+      srv.closeAllConnections();
     }
   });
 });
@@ -801,8 +803,9 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
   const runMac = (outDir: string, args: string[], env: NodeJS.ProcessEnv) =>
     spawnSync('bash', [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg', ...args], {
       encoding: 'utf8',
-      env: { ...process.env, ...env },
-      timeout: 60_000,
+      // On a Mac the packager also builds tmux from source (about two minutes): one cache for all the runs here.
+      env: { KRIYA_TMUX_CACHE: path.join(tmpRoot, 'tmux-cache'), ...process.env, ...env },
+      timeout: process.platform === 'darwin' ? 400_000 : 60_000,
     });
 
   test('macOS packager end to end with a SHA-256-verified (fake) Electron release', (t) => {
@@ -909,6 +912,7 @@ describe('NAT-SHELL1 kriya-native open prefers the desktop app', () => {
       assert.equal(fs.existsSync(shellLog), false);
     } finally {
       srv.close();
+      srv.closeAllConnections();
     }
   });
 
