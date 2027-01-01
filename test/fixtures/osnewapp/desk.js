@@ -33,7 +33,7 @@ const desk = (window.desk = {
     return () => d.close();
   },
   async api(p, o = {}) {
-    const r = await fetch(p, { method: o.method, body: o.body && JSON.stringify(o.body) });
+    const r = await fetch(p, { headers: { 'x-upa-panel': 'the-page' }, method: o.method, body: o.body && JSON.stringify(o.body) });
     const j = await r.json();
     if (!r.ok) throw j;
     return j;

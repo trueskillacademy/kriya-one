@@ -57,6 +57,8 @@ type Config struct {
 	Clicker *ClickerConfig `json:"clicker,omitempty"`
 	// HW-CAP: optional per-machine worker scope limits (limits.go); nil = liberal defaults (TasksMax=4096, MemoryMax=off).
 	Limits *JobLimits `json:"limits,omitempty"`
+	// REMOTENATIVE1: only apps made in Kriya are put here (macapp.go); no jobs, desktop or phone.
+	AppsOnly bool `json:"appsOnly,omitempty"`
 }
 
 func home() string {
@@ -195,6 +197,8 @@ func main() {
 		cmdUninstall(os.Args[2:])
 	case "status":
 		cmdStatus()
+	case "here": // macapp.go: this is the computer Kriya's page is on
+		cmdHere(os.Args[2:])
 	case "hook":
 		cmdHook(os.Args[2:])
 	case "jobd":
@@ -236,6 +240,7 @@ func cmdJoin(args []string) {
 	replace := fs.Bool("replace", false, "take over a login service of this name that belongs to another Kriya Host folder")
 	clicker := fs.Bool("clicker", false, "read the presenter here and send its buttons to Kriya (then: kriya-host clicker learn)")
 	clickerOnlyF := fs.Bool("clicker-only", false, "this machine only does the clicker: no jobs, desktop or phone (install.sh --clicker-only, or the kriya-clicker.tgz launcher)")
+	appsOnlyF := fs.Bool("apps-only", false, "this Mac only gets the apps made in Kriya: no jobs, desktop or phone (the setup in Kriya's Mac program)")
 	pos := parseInterspersed(fs, args)
 	u, c, err := joinTarget(pos, *url, *code, os.Getenv("KRIYA_URL"))
 	if err != nil {
@@ -280,7 +285,7 @@ func cmdJoin(args []string) {
 	if err := os.MkdirAll(r, 0o755); err != nil {
 		fail("can't create %s: %v", r, err)
 	}
-	cfg := &Config{URL: u, Root: r, Claude: expand(*claude), ClaudeTokenFile: expand(*tokenFile)}
+	cfg := &Config{URL: u, Root: r, Claude: expand(*claude), ClaudeTokenFile: expand(*tokenFile), AppsOnly: *appsOnlyF}
 	if *clicker || *clickerOnlyF {
 		cfg.Clicker = &ClickerConfig{Enabled: true, Only: *clickerOnlyF}
 		if old, err := loadConfig(); err == nil && old.Clicker != nil {
@@ -548,9 +553,12 @@ func cmdRun() {
 	}
 	updateGuardStart(c) // updateguard.go: an update that was cut off is finished or undone
 	go trashKeeper(c)   // leftovers.go: what the owner put in the trash is deleted for good after 7 days
-	go healLoop(c)
-	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
-	go reapLoop()    // HW-CAP (limits.go): reap stale finished worker scopes periodically
+	go macHealAll()     // macapp.go: an app whose build was cut off
+	if !appsOnly(c) {
+		go healLoop(c)
+		go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
+	}
+	go reapLoop() // HW-CAP (limits.go): reap stale finished worker scopes periodically
 	backoff := time.Second
 	for {
 		start := time.Now()
@@ -617,7 +625,9 @@ func session(c *Config) error {
 		engState.onChange = nil
 		engState.Unlock()
 	}()
-	enginesRefresh(c, nil)
+	if !appsOnly(c) {
+		enginesRefresh(c, nil)
+	}
 	clickerStart(ctx, c, func(ev any) { _ = send(msg{T: "clicker", Ev: ev}) }) // clicker.go (when it is on)
 	go func() {
 		t := time.NewTicker(30 * time.Second)

@@ -74,6 +74,8 @@ export type Caps = {
   guard?: GuardCaps;
   // HW-CAP: machine health telemetry (conntrack, per-worker procs/RSS, scope availability & active limits; host/health.go).
   health?: MachineHealthCaps | null;
+  // REMOTENATIVE1: apps made in Kriya can be put on this Mac (host/macapp.go); only: it does nothing else.
+  apps?: { v: number; only: boolean; shell: boolean; swift: 'ready' | 'none' | 'old'; minimum: string };
 };
 
 /** One install or uninstall on a machine (host/harness.go), as it reports it. */
@@ -536,6 +538,9 @@ export function cleanCaps(raw: any): Caps {
     ...(raw?.harnessSetup ? { harnessSetup: cleanHarnessSetup(raw.harnessSetup) } : {}),
     ...(raw?.guard ? { guard: cleanGuardCaps(raw.guard) } : {}),
     ...(raw?.health ? { health: cleanHealthCaps(raw.health) } : {}),
+    ...(raw?.apps && Number.isInteger(raw.apps.v)
+      ? { apps: { v: raw.apps.v, only: raw.apps.only === true, shell: raw.apps.shell === true, swift: ['ready', 'old'].includes(raw.apps.swift) ? raw.apps.swift : 'none', minimum: /^\d{2}\.0$/.test(raw.apps.minimum) ? raw.apps.minimum : '14.0' } }
+      : {}),
   };
 }
 
@@ -829,11 +834,21 @@ type Ticket = { machine: string; dir: 'in' | 'out'; folder: string; expires: num
 const tickets = new Map<string, Ticket>();
 export const syncMax = () => config.hostSyncMaxBytes;
 
-function ticket(machine: string, dir: 'in' | 'out', folder: string) {
+function ticket(machine: string, dir: 'in' | 'out', folder: string, ttlMs = 10 * 60_000) {
   const t = crypto.randomBytes(24).toString('base64url');
   for (const [k, v] of tickets) if (v.expires < Date.now()) tickets.delete(k);
-  tickets.set(t, { machine, dir, folder, expires: Date.now() + 10 * 60_000 });
+  tickets.set(t, { machine, dir, folder, expires: Date.now() + ttlMs });
   return t;
+}
+
+/** While `f` runs, `machine` can fetch `folder` once (REMOTENATIVE1: an app for that Mac). */
+export async function give<T>(machine: string, folder: string, f: (path: string) => Promise<T>): Promise<T> {
+  const t = ticket(machine, 'in', folder, 30 * 60_000);
+  try {
+    return await f(`/host/files/${t}`);
+  } finally {
+    tickets.delete(t);
+  }
 }
 
 /**
@@ -1028,6 +1043,15 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     sendJson(res, r.status, r.body);
     return true;
   }
+  // REMOTENATIVE1: Kriya's own program on a joined computer says, with that computer's key, that the page with this
+  // one-time secret is on it (host/macapp.go cmdHere, osnewappmac.ts).
+  if (p === '/host/here' && method === 'POST') {
+    const mk = machineForKey(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+    if (!mk) throw new HostError('unknown or revoked machine key', 401);
+    if (!hereHook(mk, (await readBody(req, 1024))?.secret)) throw new HostError('no such page, or too late', 403);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
   m = p.match(/^\/host\/files\/([\w-]{20,64})$/);
   if (m) return await filesRoute(req, res, m[1]!, method), true;
   if (p === '/host/connect') throw new HostError('this is a WebSocket endpoint', 426);
@@ -1139,6 +1163,9 @@ let gitCredentialHook: (m: Joined, body: any) => Promise<CredAnswer> = async () 
 export function setGitCredentialHook(fn: typeof gitCredentialHook) {
   gitCredentialHook = fn;
 }
+
+let hereHook: (m: Joined, secret: unknown) => boolean = () => false;
+export const setHereHook = (fn: typeof hereHook) => void (hereHook = fn);
 
 let updateCheckHook: (token: string, method: string, body: any) => Promise<CheckAnswer> = async () => ({ status: 404, body: { error: 'not found' } });
 export function setUpdateHooks(fns: { hello: typeof helloHook; check: typeof updateCheckHook }) {

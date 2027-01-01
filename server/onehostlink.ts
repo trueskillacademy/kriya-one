@@ -17,6 +17,8 @@ export interface OneHostLink {
   online(id: string): boolean;
   /** One call on the machine's Kriya Host, e.g. call(id, 'desktop', {op, args}, ms). Rejects on transport errors. */
   call(id: string, call: string, args: Record<string, unknown>, timeoutMs: number): Promise<any>;
+  /** While `f` runs, the machine (and only it) can fetch `folder` once, from the path `f` gets. */
+  give?<T>(id: string, folder: string, f: (path: string) => Promise<T>): Promise<T>;
 }
 
 let link: OneHostLink | null = null;

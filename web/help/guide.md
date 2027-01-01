@@ -1074,7 +1074,7 @@ on the right. Your work and your conversation are the same in both.
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
 - **Native OS app** (only when Kriya runs on a Mac): a normal Mac program with its own window and Dock icon.
   It goes into the **Applications** folder inside your home folder and also works without Kriya and without the internet. The
-  app is made for the computer Kriya runs on, not for the phone or other computer you are looking from.
+  app is made for the computer Kriya runs on. For a Mac you look from, see **Where should it run?** below.
   Under **How it is made** you choose:
   - **Swift (a real Mac app)**: made with Apple's own tools, for macOS 12 or newer. They must be on this Mac: Xcode from the App
     Store, or the smaller Command Line Tools from Apple's developer site. Kriya does not install them. Such an app can do all a
@@ -1086,6 +1086,18 @@ on the right. Your work and your conversation are the same in both.
 
   The choice stays for another try and for later changes. **Remove** takes only the icon off Kriya's desktop; to
   delete the program, move it to the Trash in Finder.
+- **Where should it run?** Kriya asks this instead when it runs on another computer and you look at it from a Mac.
+  - **On this MacBook**: a Mac app in the **Applications** folder inside your home folder on that Mac. Kriya writes it, the Mac
+    builds it, opens it and keeps its data. It works offline and without Kriya. This needs Kriya's Mac program (not only a
+    browser). The first time, press **Set up this MacBook**: Kriya's program shows which server asks, and adds a small helper
+    only if you say yes. The helper can only put in and open apps made in this Kriya. To take it away, remove the Mac under
+    Settings → Devices → Machines.
+  - **In Kriya**: runs on the server and opens on all your devices. **On the web**: gets its own address.
+
+  Kriya chooses web pages or Swift itself. Write "Swift" if you want that; it needs Apple's tools on your Mac, and your Mac asks
+  once before it builds such an app. A Mac with an Intel processor always needs them. If the Mac sleeps, the app waits and goes
+  on when the Mac is back. To change the app, ask Kriya as for any other: the change goes to the same Mac. Close the app and
+  open it again to see it.
 - **Say what the app should do:** press **Speak** beside "What should it do?" and talk as long as you like; pauses are fine. Your
   words appear in the box, after what is there already. It goes on until you press **Stop**. You can correct the text before
   you press **Build it**. If a part could not be written down, press **Try again**: what you said is not lost. Hands-free

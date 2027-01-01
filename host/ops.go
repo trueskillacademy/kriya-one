@@ -70,7 +70,12 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 	if clickerOnly(c) && !clickerOnlyAllows(op) {
 		return nil, errClickerOnly
 	}
+	if appsOnly(c) && !appsOnlyAllows(op) {
+		return nil, errAppsOnly
+	}
 	switch op {
+	case "app": // macapp.go: an app made in Kriya, for this Mac
+		return opMacApp(c, a)
 	case "health":
 		return capabilities(c), nil
 	case "clicker": // clicker.go: the presenter's status

@@ -70,6 +70,8 @@ type Caps struct {
 	Guard *GuardInfo `json:"guard,omitempty"`
 	// HW-CAP: machine health telemetry (conntrack, per-worker procs/RSS, scope availability & active limits; health.go).
 	Health *MachineHealth `json:"health,omitempty"`
+	// Apps made in Kriya can be put on this Mac (macapp.go): what it can build.
+	Apps map[string]any `json:"apps,omitempty"`
 }
 
 type DiskInfo struct {
@@ -109,7 +111,12 @@ func claudeVersion(p string, found bool) string {
 var reVersion = regexp.MustCompile(`\b\d+\.\d+\.\d+\b`)
 
 func capabilities(c *Config) Caps {
-	caps := Caps{CPUs: runtime.NumCPU(), GPUs: []GPU{}}
+	caps := Caps{CPUs: runtime.NumCPU(), GPUs: []GPU{}, Apps: macAppCaps(c)}
+	if appsOnly(c) {
+		// Nothing else of this computer is told, and nothing else runs here.
+		caps.Jobs, caps.Claude = []string{}, ClaudeInfo{Login: "none"}
+		return caps
+	}
 	// GPUs, Docker and the CPU model change rarely and cost a process each: looked up every 5 minutes.
 	slow.Lock()
 	if time.Since(slow.at) > 5*time.Minute {

@@ -162,7 +162,11 @@ export async function init() {
     machines: () => m.hostlink.all().map((j) => ({ id: j.id, label: j.label, caps: (j.caps ?? null) as Record<string, unknown> | null, info: j.info, revokedAt: j.revokedAt })),
     online: (id) => m.hostlink.online(id),
     call: (id, op, args, timeoutMs) => m.hostlink.call(id, op, args, timeoutMs),
+    give: (id, folder, f) => m.hostlink.give(id, folder, f),
   });
+  // REMOTENATIVE1: which joined Mac Kriya's page is on. Only the owner's own machines count.
+  const { proven } = await import('./osnewappmac.ts');
+  m.hostlink.setHereHook((machine, secret) => machine.owner === USER_ID && proven(machine.id, secret));
   // A machine's presenter (Kriya Host --clicker): its buttons go to the panel on that machine, else the one the user is
   // at (oneclicker.ts, R20).
   (await import('./oneclicker.ts')).init(await import('./hosts/hostclicker.ts'), (id) => m.hostlink.find(id)?.label ?? id, (id) => m.hostlink.machineIp(id));

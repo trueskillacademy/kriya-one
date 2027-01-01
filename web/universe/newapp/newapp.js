@@ -13,6 +13,7 @@ import * as agents from './agents.js';
 import * as put from './desktop.js';
 import { iconOf, iconPicker, srcOf, wireIcon } from './icon.js';
 import { langHtml, wireLang } from './lang.js';
+import * as where from './where.js';
 
 const KINDS = {
   desk: { name: 'Kriya desktop app', line: 'Lives here on your desktop. Only you use it.', ex: 'A packing list that checks itself', ask: 'A list for each order: what goes in the box, and a tick when it is packed.', pick: ['check', 'leaf'] },
@@ -114,6 +115,8 @@ function draw(desk) {
 function turned(desk, a) {
   if (a.state === 'ready') {
     const note = a.icon.note ? ` ${a.icon.note}` : '';
+    // The Mac opened it itself.
+    if (a.on) return desk.toast(`${a.name} is ready. It is in Applications on ${a.on.here ? 'this MacBook' : a.on.name}.${note}`, a.on.here ? { action: { label: 'Open', run: () => open(desk, a) } } : undefined);
     const free = !desk.front() && !dialogOpen(desk);
     if (put.offer(desk, a, { free, note, now: () => putOnDesktop(desk, a.id), open: () => open(desk, a) })) return;
     if (free) void open(desk, a), note && desk.toast(`${a.name}:${note}`);
@@ -142,6 +145,7 @@ export const watchNewApps = (desk) => {
 };
 
 async function open(desk, a) {
+  if (a.on) return openThere(desk, a);
   if (a.kind !== 'native') return desk.openApp(a.open.app, { tab: a.open.tab });
   try {
     await post(desk, 'open', { id: a.id });
@@ -150,6 +154,30 @@ async function open(desk, a) {
     desk.toast(says(e));
   }
 }
+
+/** An app on a Mac that is not the computer Kriya runs on: it starts there, when this page is on that Mac. */
+async function openThere(desk, a) {
+  if (!a.on.here) await where.findMac(kit(desk));
+  try {
+    await post(desk, 'open', { id: a.id });
+    desk.toast(`${a.name} opens.`);
+  } catch (e) {
+    desk.toast(says(e));
+  }
+}
+/** What where.js needs of this page. */
+const kit = (desk) => ({
+  post: (call, body) => post(desk, call, body), api: desk.api, refresh: () => refresh(desk), data: () => stateOf(desk).data, show: (title, html) => show(desk, title, html), work, back: () => form(desk, 'where'),
+  async made(app) {
+    const s = stateOf(desk);
+    if (s.drafts.where?.put && app.kind !== 'native') put.wish(app.id);
+    delete s.drafts.where;
+    shut(desk);
+    await refresh(desk);
+    if (desk.front()) desk.showDesktop(true);
+    if (app.on) await openIcon(desk, iconId(app.id));
+  },
+});
 
 // ---------------------------------------------------------------- the three cards
 
@@ -160,6 +188,7 @@ export async function openNewApp(desk) {
   } catch (e) {
     return void desk.toast(says(e));
   }
+  if (where.asks(s.data)) return void form(desk, 'where');
   const p = base(s);
   // The third kind is offered once its parts are published for this system (server/osshellparts.ts), without a change here.
   const swift = !!s.data.swift?.ready; // needs no download
@@ -192,13 +221,16 @@ const loadHtml = (p) => (p.state === 'have' ? '<span class="ok">Downloaded</span
 
 // ---------------------------------------------------------------- what it should do, name, icon
 
-function form(desk, kind) {
+/** `of`: one of the kinds, or 'where': Kriya runs elsewhere, and where the app should run is asked in the form itself. */
+function form(desk, of) {
   const s = stateOf(desk);
-  const had = s.drafts[kind] ?? {}; // written or spoken before, and the form was closed: it is still there
+  const had = s.drafts[of] ?? {}; // written or spoken before, and the form was closed: it is still there
+  const far = of === 'where';
+  let kind = far ? (had.kind ?? 'native') : of;
   const K = KINDS[kind];
   const pick = { glyph: had.glyph ?? K.pick[0], colour: had.colour ?? K.pick[1], make: had.make ?? false, put: had.put ?? false, lang: had.lang, own: had.own, agents: had.agents ?? false };
-  const loading = kind === 'native' && base(s).state === 'loading';
-  const el = show(desk, 'Tell Kriya about it', `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p><form class="na-form" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${kind === 'native' ? langHtml(s.data, pick) : ''}${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${agents.tick(kind, pick.agents)}${put.tick(kind, pick.put)}</div><div class="na-look"><img alt=""><span></span><small>${K.name}</small></div><div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>Back</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
+  const loading = !far && kind === 'native' && base(s).state === 'loading';
+  const el = show(desk, 'Tell Kriya about it', `${far ? '' : `<p class="na-sub">${K.name}${kind === 'native' && desk.phone ? `, made for ${HOST}` : ''}</p>`}<form class="na-form${far ? ' na-far' : ''}" novalidate>${loading ? '<div class="na-ld" role="status"></div>' : ''}<div><div class="na-ask"><label for="na-want">What should it do?</label><button type="button" class="na-btn na-speak"></button></div><textarea id="na-want" rows="3" aria-describedby="na-said" placeholder="${esc(K.ask)}"></textarea><div class="na-said" id="na-said"></div><p class="na-long" role="status" hidden></p><label for="na-name">Name</label><input id="na-name" type="text" maxlength="40" autocomplete="off" value="${esc(had.name)}">${kind === 'native' && !far ? langHtml(s.data, pick) : ''}${iconPicker('Kriya draws it while it builds the app. You can change it later.')}${far ? '' : `${agents.tick(kind, pick.agents)}${put.tick(kind, pick.put)}`}</div><div class="na-look"><img alt=""><span></span><small>${far ? '' : K.name}</small></div>${far ? `<div class="na-place">${where.whereHtml(kind, s.data)}<div data-more></div></div>` : ''}<div data-ai></div><div class="na-row"><button type="button" class="na-btn" data-back>${far ? 'Cancel' : 'Back'}</button><p class="na-err" role="alert"></p><button type="submit" class="na-btn go">Build it</button></div></form>`);
   const [want, name] = ['#na-want', '#na-name'].map((q) => el.querySelector(q));
   want.value = had.want ?? '';
   want.setSelectionRange(want.value.length, want.value.length); // spoken words are added at the end, or where the person puts the cursor
@@ -222,17 +254,17 @@ function form(desk, kind) {
     button.hidden = false;
   });
   listens.catch(() => {}); // it can’t be loaded: typing works
-  const draft = () => (s.drafts[kind] = { ...pick, want: want.value, name: name.value });
+  const draft = () => (s.drafts[of] = { ...pick, kind, want: want.value, name: name.value });
   let sent = false;
   void s.last?.then(() => {
-    const w = s.drafts[kind]?.want ?? ''; // the form was opened again before they were there
+    const w = s.drafts[of]?.want ?? ''; // the form was opened again before they were there
     if (el.isConnected && w.length > want.value.length && w.startsWith(want.value)) (want.value = w), want.dispatchEvent(new Event('input', { bubbles: true }));
   });
   s.leave = () => {
     const over = mic?.close();
     if (sent) return;
     draft();
-    s.last = over?.then(() => void (s.drafts[kind] && draft())); // the last words come a moment later
+    s.last = over?.then(() => void (s.drafts[of] && draft())); // the last words come a moment later
   };
   // Esc while it listens stops that, and does not close the form.
   el.addEventListener('keydown', (e) => e.key === 'Escape' && !e.defaultPrevented && mic?.on && (e.preventDefault(), e.stopPropagation(), void mic.stop()));
@@ -240,8 +272,20 @@ function form(desk, kind) {
   const look = () => void (el.querySelector('.na-look span').textContent = name.value.trim() || 'New app');
   wireIcon(el, pick, look);
   const ai = aiLine(desk, el.querySelector('[data-ai]'));
-  put.wireTick(el, pick);
-  agents.wireTick(el, pick);
+  const ticks = () => (put.wireTick(el, pick), agents.wireTick(el, pick));
+  ticks();
+  const place = (to) => {
+    kind = to;
+    el.querySelector('.na-look small').textContent = where.nameOf(kind);
+    el.querySelector('[data-more]').innerHTML = kind !== 'native' ? `${agents.tick(kind, pick.agents)}${put.tick(kind, pick.put)}` : s.data.mac.state === 'none' ? `<p class="na-after">${where.first}</p>` : '';
+    ticks();
+  };
+  if (far) {
+    place(kind);
+    where.wireWhere(el, place);
+    // Is this Mac set up already? Then nothing is said about it.
+    if (s.data.mac.state === 'none') void where.findMac(kit(desk)).then((yes) => yes && el.isConnected && place(kind));
+  }
   const lang = wireLang(el, s.data, pick);
   const chosen = () => lang.words(`${name.value} ${want.value}`);
   chosen();
@@ -252,7 +296,7 @@ function form(desk, kind) {
     e.target.removeAttribute('aria-invalid');
     el.querySelector('.na-err').textContent = '';
   };
-  el.querySelector('[data-back]').onclick = () => openNewApp(desk);
+  el.querySelector('[data-back]').onclick = () => (far ? shut(desk) : openNewApp(desk));
   if (loading) (s.live = () => (el.querySelector('.na-ld').innerHTML = loadHtml(base(s))))();
   let warned = false;
   el.querySelector('form').onsubmit = async (e) => {
@@ -275,10 +319,12 @@ function form(desk, kind) {
     if (ai.none()) return void (el.querySelector('.na-err').textContent = NO_AI);
     void work(el, go, async () => {
       const png = await appIconPng(pick.glyph, pick.colour);
-      const { app } = await post(desk, 'create', { kind, ...(kind === 'native' ? { lang: pick.lang } : {}), want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice(), ...(pick.agents ? { agents: true } : {}) });
+      const body = { kind, ...(kind === 'native' && !far ? { lang: pick.lang } : {}), want: want.value, name: name.value, icon: { glyph: pick.glyph, colour: pick.colour, make: pick.make, png }, ai: ai.choice(), ...(pick.agents && (!far || kind === 'web') ? { agents: true } : {}) };
+      if (far && kind === 'native') return where.toMac(kit(desk), body);
+      const { app } = await post(desk, 'create', body);
       if (pick.put) put.wish(app.id);
       sent = true;
-      delete s.drafts[kind];
+      delete s.drafts[of];
       shut(desk);
       await refresh(desk);
       if (desk.front()) desk.showDesktop(true);
@@ -302,6 +348,7 @@ export async function openIcon(desk, id) {
   if (a.state === 'asking') return void desk.openApp('whiteboard', { tab: a.open.tab });
   if (a.state === 'question') return question(desk, a);
   if (a.state === 'failed' || a.state === 'stopped') return failed(desk, a);
+  if (a.on) return thereNow(desk, a);
   const el = one(desk, a, a.name, `<p data-step></p>${a.ai ? `<p class="na-by">Built by ${esc(a.ai.words)}</p>` : '<p hidden></p>'}<div class="na-ld"><span class="bar"><i></i></span></div>`, `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span>${a.workerId ? '<button type="button" class="na-btn go" data-work>See the work</button>' : ''}`);
   const w = el.querySelector('[data-work]');
   if (w) w.onclick = () => (shut(desk), desk.openApp('workforce', { tab: a.workerId }));
@@ -310,6 +357,27 @@ export async function openIcon(desk, id) {
     if (!x || !MOVING.includes(x.state)) return shut(desk);
     el.querySelector('[data-step]').textContent = x.step;
     el.querySelector('.bar i').style.width = `${Math.round(x.fill * 100)}%`;
+  })();
+}
+/** The same for a Mac elsewhere: who does what, and what to do while the Mac is asleep. */
+function thereNow(desk, a) {
+  const s = stateOf(desk);
+  const el = a.on.waits
+    ? one(desk, a, where.waiting.title(a), where.waiting.html, `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span><button type="button" class="na-btn" data-do="in-kriya">${where.insteadWords}</button>`)
+    : one(desk, a, a.name, `<p>Kriya is making your app.</p><p>It runs on ${a.on.here ? 'this MacBook' : esc(a.on.name)} and keeps its data ${a.on.here ? 'here' : 'there'}.</p><div class="na-full"><div data-who role="status"></div>${a.lang === 'swift' ? where.swiftAsks : ''}<div class="na-ld"><span class="bar"><i></i></span></div></div>`, `<button type="button" class="na-btn" data-do="stop">Stop</button><p class="na-err" role="alert"></p><span class="sp"></span><button type="button" class="na-btn" data-work hidden>See the work</button>`);
+  const w = el.querySelector('[data-work]');
+  let was = '';
+  (s.live = () => {
+    const x = s.data.apps.find((y) => y.id === a.id);
+    if (!x || !MOVING.includes(x.state)) return shut(desk);
+    if (x.on.waits !== a.on.waits) return thereNow(desk, x);
+    if (x.on.waits) return;
+    el.querySelector('.bar i').style.width = `${Math.round(x.fill * 100)}%`;
+    w.hidden = !x.workerId;
+    w.onclick = () => (shut(desk), desk.openApp('workforce', { tab: x.workerId }));
+    el.querySelector('[data-do="stop"]').hidden = x.state === 'checking'; // the Mac is at it: seconds
+    const html = where.building(x, s.data.server);
+    if (html !== was) el.querySelector('[data-who]').innerHTML = was = html;
   })();
 }
 /** The picture, a text and buttons; `data-do` is a call of the server about this app. */
@@ -324,7 +392,7 @@ function one(desk, a, title, html, buttons, more = () => ({})) {
 }
 function failed(desk, a) {
   let ai = null;
-  const el = one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div data-ai></div>`, '<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="retry">Try again</button>', (call) => (call === 'retry' ? { ai: ai?.choice() } : {}));
+  const el = one(desk, a, a.state === 'stopped' ? `${a.name} is stopped` : `${a.name} is not ready`, `<p>${esc(a.why)}</p><p>What was made so far is kept.</p><div data-ai></div>`, `<button type="button" class="na-btn" data-do="remove">Remove</button><p class="na-err" role="alert"></p>${a.on ? `<button type="button" class="na-btn" data-do="in-kriya">${where.insteadWords}</button>` : ''}<button type="button" class="na-btn go" data-do="retry">Try again</button>`, (call) => (call === 'retry' ? { ai: ai?.choice() } : {}));
   ai = aiLine(desk, el.querySelector('[data-ai]'), a.ai);
 }
 
@@ -334,6 +402,8 @@ function question(desk, a) {
   const t = s.data.parts.find((p) => p.id === 'tools');
   if (a.lang === 'swift')
     return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. An app made on this Mac can’t do that: Apple allows it only to registered developers, or a Mac has no such part.</p><p>Kriya can make the app without it.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
+  if (a.on)
+    return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. Only Apple’s own tools can make that, and they are not on ${esc(a.on.name)} yet.</p><p>Kriya can make the app without that part today.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
   const can = t.state !== 'unavailable';
   one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. For that Kriya needs the ${esc(t.name.replace(/^E/, 'e'))}${can && t.size ? `, ${size(t.size)}` : ''}.</p><p>${can ? 'May Kriya download them?' : 'Kriya can’t get them yet. It can make the app without that part today.'}</p><div></div>`,
     `<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p>${can ? '<button type="button" class="na-btn" data-do="answer" data-how="without">Without that part</button><button type="button" class="na-btn go" data-do="answer" data-how="tools">Download</button>' : '<button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>'}`);

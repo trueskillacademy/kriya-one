@@ -199,6 +199,7 @@ function selfUpdate(m: Joined): string | null {
   if (!m.info?.url) return `${m.label} hasn't said which Kriya address it uses`;
   if (m.info.os === 'windows') return `Windows: Kriya Host isn't updated automatically there yet. Use Update now, or run this in PowerShell on ${m.label}`;
   if (m.info.os !== 'linux' && m.info.os !== 'darwin') return `${m.info.os} can't update itself from here`;
+  if (m.caps?.apps?.only) return `${m.label} is set up for apps only. It is updated from Kriya’s own program there`;
   if (!m.caps?.jobs?.includes('task') || !m.info.root) return `Kriya Host ${v} there is too old to update itself from here. Run this on ${m.label}`;
   return null;
 }

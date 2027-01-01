@@ -135,27 +135,33 @@ export async function compileSwift(a: CompileArgs): Promise<string> {
     });
     if (r.ok && fs.existsSync(out)) return out;
     if (r.late) throw bad('compile', 'It took longer than 5 minutes to compile. Split long expressions and views into smaller ones.');
-    if (!TOOLS_FAULT.test(r.out)) throw bad('compile', errorsOf(r.out).join('\n') || `The compiler stopped: ${r.out.trim().slice(-300)}`);
+    if (!TOOLS_FAULT.test(r.out)) throw compileProblem(r.out);
     fault = r.out;
     console.error(`newapp: the Swift tools in ${dev} can't be used: ${(errorsOf(r.out)[0] ?? r.out.trim()).slice(0, 300)}`);
   }
-  throw new NewAppError(500, 'swift_tools', /license/i.test(fault) ? 'Apple’s licence for Xcode is not accepted on this Mac yet. Open Xcode once, agree to it, then try again.' : 'Apple’s Swift tools on this Mac are damaged or too old. Update Xcode or the Command Line Tools, then try again. What was written is kept.');
+  throw compileProblem(fault);
+}
+/** What the compiler said, as an error: "compile" for the worker, "swift_tools" for the person. Also for a Mac that is not this computer (osnewappmac.ts). */
+export function compileProblem(out: string): NewAppError {
+  if (!TOOLS_FAULT.test(out)) return bad('compile', errorsOf(out).join('\n') || `The compiler stopped: ${out.trim().slice(-300)}`);
+  return new NewAppError(500, 'swift_tools', /license/i.test(out) ? 'Apple’s licence for Xcode is not accepted on this Mac yet. Open Xcode once, agree to it, then try again.' : 'Apple’s Swift tools on this Mac are damaged or too old. Update Xcode or the Command Line Tools, then try again. What was written is kept.');
 }
 const FLAGS = (s: Swift, files: { rel: string }[]) => ['-target', s.target, '-swift-version', '5', '-module-name', 'KriyaApp', ...(files.some((f) => path.posix.basename(f.rel) === 'main.swift') ? [] : ['-parse-as-library'])];
 
 // ---------------------------------------------------------------- what the worker is told
 
 /** The rules of the sources: for the first build, and for whoever changes the app later. */
-export function swiftRules(folder: string, s: Swift, size: { width: number; height: number }, may: Record<string, string>): string {
+export function swiftRules(folder: string, s: Pick<Swift, 'minimum'> & Partial<Swift>, size: { width: number; height: number }, may: Record<string, string>): string {
   // -disable-sandbox: a worker is in Kriya's own sandbox already, and macOS allows no second one inside it.
-  const check = `find Sources -name '*.swift' -print0 | ${s.dirs[0] && s.dirs[0] !== defaultXcodeSelectPath() ? `DEVELOPER_DIR='${s.dirs[0].replace(/'/g, `'\\''`)}' ` : ''}xargs -0 xcrun --sdk macosx swiftc -typecheck -disable-sandbox ${FLAGS(s, []).join(' ')}`;
+  // No `dirs`: the app is for a Mac elsewhere, and nothing can be compiled where the worker is.
+  const check = !s.dirs ? '' : `find Sources -name '*.swift' -print0 | ${s.dirs[0] && s.dirs[0] !== defaultXcodeSelectPath() ? `DEVELOPER_DIR='${s.dirs[0].replace(/'/g, `'\\''`)}' ` : ''}xargs -0 xcrun --sdk macosx swiftc -typecheck -disable-sandbox ${FLAGS(s as Swift, []).join(' ')}`;
   return `Write Swift with SwiftUI, and AppKit where SwiftUI is not enough. Only these belong to the app:
 - ${folder}/Sources/*.swift: one file has the @main App. No Package.swift, Xcode project, Info.plist, asset catalog or packages from the internet: only Apple's own frameworks. No #Preview.
 - ${folder}/Resources/ if it needs pictures or sounds: they are found with Bundle.main. The app's icon is not among them.
 - ${folder}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when macOS asks them"},"window":${JSON.stringify(size)}}. Nothing else goes in it. "window" is the size the app's window opens at: decide it for this app and set the same one in the code (.defaultSize).
   The permissions there are: ${Object.entries(may).map(([k, v]) => `"${k}" (${v})`).join(', ')}. macOS ends an app that uses the microphone, the camera or anything else it asks about without being listed.
-Kriya, not you, compiles it for macOS ${s.minimum} and newer, makes the Info.plist, the icon and the .app, and signs it. Check your code as you go, in the app's folder:
-  ${check}
+Kriya, not you, compiles it for macOS ${s.minimum} and newer, makes the Info.plist, the icon and the .app, and signs it. ${check ? `Check your code as you go, in the app's folder:
+  ${check}` : 'You can NOT compile here: this computer is not the Mac the app is for. Write plain, well-known SwiftUI that is sure to compile, with types written out, and read every file once more before you are done. That Mac compiles it, and its errors come back to you.'}
 DON'T start the app or any part of it that opens a window, plays a sound or asks for a permission: it would happen on the person's screen.
 What the app keeps goes into UserDefaults or its own folder in Application Support (use Bundle.main.bundleIdentifier). It touches no other files unless the person picks them. The app is signed on this Mac without an Apple developer account: no iCloud, push messages, WeatherKit or Sign in with Apple.`;
 }

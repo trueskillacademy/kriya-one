@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Apps for your MacBook from a Kriya on another computer** (REMOTENATIVE1): when Kriya runs on a server and you look at it from a Mac, **Add
+  New App** asks **Where should it run?** **On this MacBook** makes a Mac app in your own Applications folder that works without Kriya and
+  offline, **In Kriya** one for all your devices, **On the web** one with its own address. The first time, one button sets the Mac up, after
+  Kriya's own program there has asked you. Later changes go to the same Mac; if it sleeps, Kriya waits for it. Needs Kriya's Mac program and
+  Kriya Host from this version. Where Kriya runs on the computer you sit at, nothing changes.
 - **Gemini usage and Codex usage** (USAGEWIDGET1): two new widgets for the OS view's desktop show how much of each plan is used and when it is
   new again. Kriya reads the numbers after a worker ran, and every hour otherwise, without using your plan. If Codex or Antigravity is signed in
   only on a joined machine, the numbers come from there: update Kriya Host on that machine first.
