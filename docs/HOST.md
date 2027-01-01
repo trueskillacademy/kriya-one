@@ -307,6 +307,11 @@ own host (docs/HARNESSES.md): one turn at a time, the same files, prompt and rea
   Codex spawn (`codexhost.ts` `hostCodexSandbox`, remembered for 10 minutes).
 - `enginestate`: Kriya follows the turn every 1.5 s (`turn.jsonl` from an offset, at most 512 KB a call; `turn.exit`;
   the end of `turn.err`); `jobkill` stops it. `get_host_worker` with `screen` renders the last turn's events.
+- `engineusage` (`host/engineusage.go`, `{engine: codex | agy}`): how much of Codex's or Antigravity's (Gemini) limits is used and
+  when each is new again, for the OS view's "Codex usage" and "Gemini usage" (`server/engineusage.ts`). Only those numbers
+  leave the machine. Codex's app-server (`account/rateLimits/read`) and agy's `/usage` answer it: no model turn. Asked after
+  a worker's turn there, else when the last reading is an hour old, and only when the engine is not signed in on Kriya's own
+  computer. An older Kriya Host doesn't know it: the next machine is asked, or the widget says to update it.
 - Readiness (`hostlink.jobReadiness`, and `harnesses` in `list_machines` and Settings → Machines): a kriya-host that
   reports `codex` / `agy` in its `jobs`, the engine found and not reported signed out (host/engines.go). Otherwise it
   is refused at spawn with a plain reason ("Codex on desk is not signed in: its owner runs `codex login` there…",

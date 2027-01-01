@@ -36,6 +36,23 @@ const ring = (l, r) => {
   return `<circle cx="36" cy="36" r="${r}"/><circle class="${l.cls}" cx="36" cy="36" r="${r}" stroke-dasharray="${L.toFixed(1)}" stroke-dashoffset="${(L * (1 - Math.min(100, l.pct) / 100)).toFixed(1)}"/>`;
 };
 
+// Gemini (Antigravity) and Codex: the same look, with the limits each plan has, when they were read and where (server/engineusage.ts).
+const words = (m) => (m === 10_080 ? ['This week', 'week'] : !m ? ['Limit', 'limit'] : m % 1440 ? [`${Math.round(m / 60)} hours`, `${Math.round(m / 60)} h`] : m === 1440 ? ['Today', 'day'] : [`${m / 1440} days`, `${m / 1440} days`]);
+const readLimits = (d) => (d?.limits ?? []).slice(0, 2).map((l) => ({ name: words(l.minutes)[0], short: words(l.minutes)[1], cls: l.minutes && l.minutes <= 1440 ? 'five' : 'week', pct: Math.round(l.usedPct), at: (l.resetsAt ?? 0) * 1000 }));
+/** Its reset has passed and nothing newer could be read: it says since when. */
+const renewed = (x) => (!x.at ? '' : x.at > Date.now() ? `new ${when(x.at)}` : `new since ${whenRead(x.at)}`);
+/** "14:30" today, else with its date. */
+const whenRead = (at) => (new Date(at).toDateString() === new Date().toDateString() ? time(at) : `${new Date(at).toLocaleDateString(LANG, { day: 'numeric', month: 'short' })}, ${time(at)}`);
+const rings = (l) => `<div class="rings"><svg width="66" height="66" viewBox="0 0 72 72" aria-hidden="true">${l.map((x, i) => ring(x, 31 - i * 11)).join('')}</svg><div>${l.map((x) => `<b>${x.pct}%</b><small>${x.short}</small>`).join('')}</div></div>`;
+const bars = (l, at) => l.map((x) => `<div>${row(`<b>${x.name}</b>`, `<span class="tx">${at(x)}</span>`, `<b>${x.pct}%</b>`)}<div class="track"><i class="${x.cls}" style="width:${Math.min(100, x.pct)}%"></i></div></div>`).join('');
+const engineUsage = (name) => ({
+  name,
+  has: (d) => d.limits?.length > 0,
+  keeps: true,
+  S: (d) => `${head('', name)}<div class="grow${d.late ? ' late' : ''}">${d.limits.length ? rings(readLimits(d)) : `<small>${esc(d.why)}</small>`}</div>${d.late ? `<small class="one">Read ${whenRead(d.at)}</small>` : ''}`,
+  M: (d) => head('', name) + (d.limits.length ? `<div class="grow list">${bars(readLimits(d), renewed)}</div><small class="one">Read ${whenRead(d.at)}${d.machine ? ` on ${esc(d.machine)}` : ''}</small>` : `<div class="grow"><small>${esc(d.why)}</small></div>`),
+});
+
 /** A line of the last readings; one reading is no line. */
 function line(all, w, h) {
   const lo = Math.min(...all.flatMap((s) => s.v)) - 3;
@@ -48,7 +65,7 @@ const heatOf = (h) => [{ name: 'Graphics chip', v: h?.gpu ?? [], cls: 'gpu' }, {
 const playBtn = (p) => `<button type="button" class="ib" data-act="play" aria-label="${p.playing ? 'Pause' : 'Play'}">${glyph(p.playing ? 'pause' : 'play')}</button>`;
 const asked = (list, a) => `<div class="grow"><b class="one">${esc(a.title)}</b>${a.details ? `<small class="two">${esc(a.details)}</small>` : ''}</div>`;
 
-// id → { name, opens?: the app a click goes to, S(data), M(data) }
+// id → { name, opens?: the app a click goes to, has?(data): it is offered, keeps?: once placed it stays and says why it is empty, S(data), M(data) }
 export const WIDGETS = {
   clock: {
     name: 'Clock', cls: 'w-clock',
@@ -76,11 +93,12 @@ export const WIDGETS = {
     name: 'Claude usage',
     has: (d) => limitsOf(d).length > 0,
     S: (d) => {
-      const l = limitsOf(d);
-      return `${head('', 'Claude usage')}<div class="grow"><div class="rings"><svg width="66" height="66" viewBox="0 0 72 72" aria-hidden="true">${l.map((x, i) => ring(x, 31 - i * 11)).join('')}</svg><div>${l.map((x) => `<b>${x.pct}%</b><small>${x.short}</small>`).join('')}</div></div></div>`;
+      return `${head('', 'Claude usage')}<div class="grow">${rings(limitsOf(d))}</div>`;
     },
-    M: (d) => `${head('', 'Claude usage')}<div class="grow list">${limitsOf(d).map((x) => `<div>${row(`<b>${x.name}</b>`, `<span class="tx">${x.at ? `new ${when(x.at)}` : ''}</span>`, `<b>${x.pct}%</b>`)}<div class="track"><i class="${x.cls}" style="width:${Math.min(100, x.pct)}%"></i></div></div>`).join('')}</div>`,
+    M: (d) => `${head('', 'Claude usage')}<div class="grow list">${bars(limitsOf(d), (x) => (x.at ? `new ${when(x.at)}` : ''))}</div>`,
   },
+  gemini: engineUsage('Gemini usage'),
+  codex: engineUsage('Codex usage'),
   autos: {
     name: 'Next automations',
     S: (d) => head('clock', 'Next') + (d.list[0] ? big(when(d.list[0].at), esc(d.list[0].name), 'less') : '<div class="grow"><small>None planned.</small></div>'),
@@ -104,3 +122,5 @@ export const WIDGETS = {
 
 /** The widgets this Kriya has a source for. */
 export const offered = (data) => Object.keys(WIDGETS).filter((id) => data?.[id] && (WIDGETS[id].has?.(data[id]) ?? true));
+/** …and those that stay on the desktop, once they are there. */
+export const shown = (data) => Object.keys(WIDGETS).filter((id) => data?.[id] && (WIDGETS[id].keeps || offered(data).includes(id)));

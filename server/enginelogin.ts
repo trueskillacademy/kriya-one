@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agyProbe, type ProbeLaunch } from './agy.ts';
-import { AGY_AUTH_ENV, AGY_KEYRING, AGY_VERSION, agyAuthDir, agyAuthEnvLine, agyHomeEnv, isAgyTokenFile, osStoreName, parseAgyModels, parseAgyUsage, type AgyModel, type AgyUsage } from './agyproto.ts';
+import { AGY_AUTH_ENV, AGY_KEYRING, AGY_VERSION, agyAuthDir, agyAuthEnvLine, agyHomeEnv, isAgyTokenFile, osStoreName, parseAgyModels, parseAgyUsage, geminiLimits, type AgyModel, type AgyUsage } from './agyproto.ts';
 import * as claudeLogin from './claudelogin.ts';
 import { claudeProblem } from './claudeplan.ts';
 import * as cli from './engineinstall.ts';
-import { CODEX_VERSION } from './codexproto.ts';
+import { CODEX_VERSION, codexLimits, RATE_LIMITS_ASK, RATE_LIMITS_SAID } from './codexproto.ts';
+import * as engineUsage from './engineusage.ts';
 import { config, paths, readSecretsFile } from './config.ts';
 import { engineGuard } from './engineguard.ts';
-import { placeSignInFile } from './nolinks.ts';
+import { placeSignInFile, syncFileBack } from './nolinks.ts';
 import { scrubbedEnv } from './safeenv.ts';
 
 // Kriya One's engines (server/one.ts, "Choose your agent engine"): the sign-in of each harness the master can run on,
@@ -148,7 +149,9 @@ export function codexProbe(bin: string, args: string[], authDir = codexHome(), g
   try {
     const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args, ...CODEX_FILE_STORE]);
-    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd };
+    // A sign-in Codex refreshed beside the link (or in the copy: Windows) goes back.
+    const after = () => void syncFileBack(path.join(home, 'auth.json'), path.join(authDir, 'auth.json'));
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd, after };
   } catch (e) {
     const why = (e as Error).message.split('\n')[0]!;
     console.log(`codex probe: the native guard is not usable (${why}): not asking Codex outside it`);
@@ -206,6 +209,22 @@ export async function codexStatus(fresh = false): Promise<CodexState> {
   })().finally(() => (codexAsking = null));
   return codexAsking;
 }
+let codexUsing: Promise<string | null> | null = null;
+/** Codex's plan limits (codexproto.ts RATE_LIMITS_ASK: no model turn), as a session runs Codex; they go to engineusage.ts. null, or why there are none. */
+export const codexUsage = (): Promise<string | null> =>
+  (codexUsing ??= (async () => {
+    fs.mkdirSync(paths.master, { recursive: true });
+    const l = codexProbeLaunch(resolveEngineBin('codex'), ['app-server']);
+    if (l.refused) return canNotCheck(LABEL.codex, l.refused);
+    try {
+      const r = await run(l.file, l.args, { timeoutMs: 30_000, env: l.env, cwd: l.cwd, stdin: RATE_LIMITS_ASK, until: RATE_LIMITS_SAID });
+      const u = codexLimits(r.out);
+      engineUsage.got('codex', u.limits);
+      return u.why;
+    } finally {
+      l.after?.();
+    }
+  })().finally(() => (codexUsing = null)));
 /** The last answer only (never waits for Codex). */
 export const codexKnown = () => codexLast;
 
@@ -220,7 +239,7 @@ export function available(e: EngineId, arch = process.arch): { ok: boolean; why?
 
 // ---------------------------------------------------------------- tmux and processes as the session user
 
-function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: number; env?: Record<string, string>; cwd?: string } = {}): Promise<{ code: number; out: string }> {
+function run(file: string, args: string[], opts: { stdin?: string; /** Its input stays open until it said this. */ until?: RegExp; timeoutMs?: number; env?: Record<string, string>; cwd?: string } = {}): Promise<{ code: number; out: string }> {
   const resolved = (cli.CLIS as readonly string[]).includes(file) ? (cli.resolveBin(file as cli.CliId) ?? file) : file;
   const c = { file: resolved, args: args, env: { ...sessionEnv(), ...(opts.env ?? {}) } };
   return new Promise((resolve) => {
@@ -235,7 +254,11 @@ function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: n
         resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0, out: String(stdout ?? '') + String(stderr ?? '') }),
     );
     p.stdin?.on('error', () => {}); // a CLI that ends without reading it: its exit code says so
-    if (opts.stdin !== undefined) p.stdin!.end(opts.stdin);
+    if (opts.until) {
+      let said = '';
+      p.stdout?.on('data', (d) => opts.until!.test((said += d)) && p.stdin!.end());
+      p.stdin!.write(opts.stdin ?? '');
+    } else if (opts.stdin !== undefined) p.stdin!.end(opts.stdin);
     else p.stdin?.end();
   });
 }
@@ -540,6 +563,8 @@ export async function agyModels(fresh = false): Promise<{ signedIn: boolean | nu
 const USAGE_MS = 60_000;
 let agyUsageCache: { at: number; usage: AgyUsage | null; why: string | null } | null = null;
 let agyUsing: Promise<void> | null = null;
+/** The last answer only (agyUsage asks). */
+export const agyUsageKnown = () => agyUsageCache;
 export const AGY_USAGE_NONE = 'usage not available from Antigravity';
 export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null; why: string | null; at: number | null }> {
   if (!fresh && agyUsageCache && Date.now() - agyUsageCache.at < USAGE_MS) return agyUsageCache;
@@ -551,6 +576,7 @@ export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null;
     .then((r) => {
       const usage = parseAgyUsage(r.out);
       agyUsageCache = { at: Date.now(), usage, why: usage ? null : `${AGY_USAGE_NONE}: its /usage gave no quota${r.code ? ` (exit ${r.code})` : ''}` };
+      engineUsage.got('agy', geminiLimits(usage));
     })
     .finally(() => (agyUsing = null));
   await agyUsing;

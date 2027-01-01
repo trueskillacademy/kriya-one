@@ -8,7 +8,7 @@ import { paintWall, SCENES } from './art.js';
 import { boxOf, cellAt, FIRST, gridOf, placeIcons, placeWidgets } from './desklayout.js';
 import { glyph, iconHtml } from './icons.js';
 import { putItem } from './newapp/desktop.js';
-import { offered, WIDGETS } from './widgets.js';
+import { offered, shown, WIDGETS } from './widgets.js';
 
 const LOOK_MS = 5000; // how often the widgets are asked for while the desktop is on the screen; behind an app every fourth time
 const make = (tag, cls, html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
@@ -57,7 +57,7 @@ export function makeDesktop(desk, el, page) {
   };
   const newApps = () => import('./newapp/newapp.js');
   const launch = async (id) => (desk.icons().some((i) => i.id === id && i.kind === 'newapp') ? (await newApps()).openIcon(desk, id) : desk.openApp(id));
-  const mine = () => (kept.widgets ?? FIRST).filter((w) => offered(data).includes(w.id)); // one whose source is away keeps its place for later
+  const mine = () => (kept.widgets ?? FIRST).filter((w) => shown(data).includes(w.id)); // one whose source is away keeps its place for later
 
   function drawWall() {
     if (el.stage.clientWidth) paintWall(el.wall, kept.scene, desk.theme === 'dark', el.stage.clientWidth, el.stage.clientHeight);
@@ -307,7 +307,7 @@ export function makeDesktop(desk, el, page) {
     const before = kept.widgets;
     const w = { id, size };
     const next = [...(kept.widgets ?? FIRST).filter((x) => x.id !== id), w];
-    if (!desk.phone && grid && !placeWidgets(next.filter((x) => offered(data).includes(x.id)), grid, page.kriyaHome())[id]) {
+    if (!desk.phone && grid && !placeWidgets(next.filter((x) => shown(data).includes(x.id)), grid, page.kriyaHome())[id]) {
       kept.widgets = before;
       return desk.toast('There is no room for one more widget. Remove one first, or make one small.');
     }

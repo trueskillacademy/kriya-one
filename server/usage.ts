@@ -14,6 +14,14 @@ export interface RateLimits {
   sevenDay: UsageWindow | null;
 }
 
+/** One limit of Codex's or Antigravity's plan (engineusage.ts): how long it runs (null: not said), used, and when it is new again. */
+export interface UsageLimit {
+  minutes: number | null;
+  usedPct: number;
+  /** Epoch seconds. */
+  resetsAt: number | null;
+}
+
 function window(w: unknown): UsageWindow | null {
   if (!w || typeof w !== 'object') return null;
   const { used_percentage: pct, resets_at: at } = w as Record<string, unknown>;

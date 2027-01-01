@@ -1,3 +1,4 @@
+import type { UsageLimit } from './usage.ts';
 import { clip, commandWords, consoleBlock, consoleBody, diffBody, fmtDur, retryAt as codexRetryAt, turnEnd, upaWords, usageWords, type CodexEvent, type ConsoleOpts, type ConsoleTurn, type Followed } from './codexproto.ts';
 
 // Google's Antigravity CLI (`agy`) on the harness layer (docs/HARNESSES.md): the files a session's own HOME gets, the
@@ -186,6 +187,18 @@ export function parseAgyUsage(out: string): AgyUsage | null {
     grp.buckets.push({ id: '', name: clean(b, 80), window: /five hour|5.?h/i.test(b) ? '5h' : /week/i.test(b) ? 'weekly' : '', remaining: fraction(Number(m[1]) / 100), resetsAt: resetAt(reset) });
   }
   return byName.size ? { groups: [...byName.values()], note: '' } : null;
+}
+
+/** The Gemini models' limits out of /usage, as used (agy says what is left), the short one first. */
+export function geminiLimits(u: AgyUsage | null): UsageLimit[] {
+  const minutes = (w: string) => {
+    const m = /^(\d+)\s*(h|d)/i.exec(w);
+    return m ? Number(m[1]) * (m[2]!.toLowerCase() === 'h' ? 60 : 1440) : /^week/i.test(w) ? 10_080 : /^(day|daily)/i.test(w) ? 1440 : null;
+  };
+  return (u?.groups.find((g) => /gemini/i.test(g.name))?.buckets ?? [])
+    .filter((b) => b.remaining !== null)
+    .map((b) => ({ minutes: minutes(b.window), usedPct: Math.round((1 - b.remaining!) * 1000) / 10, resetsAt: b.resetsAt ? Math.round(Date.parse(b.resetsAt) / 1000) : null }))
+    .sort((a, b) => (a.minutes ?? 1e9) - (b.minutes ?? 1e9));
 }
 
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

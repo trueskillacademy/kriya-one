@@ -114,6 +114,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opSignin(c, a)
 	case "gortex": // gortex.go: the code graph: install, uninstall, status, track, savings (GX)
 		return opGortex(c, a)
+	case "engineusage": // engineusage.go: how much of Codex's or Antigravity's limits is used
+		return opEngineUsage(a)
 	case "enginestate":
 		return opEngineState(a)
 	case "worker.transcript": // transcript.go: a host worker's Claude Code session, paged (0.4.15, proto 2)

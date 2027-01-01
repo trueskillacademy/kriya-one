@@ -5,6 +5,7 @@ import path from 'node:path';
 import * as automations from './automations.ts';
 import * as canvas from './canvas.ts';
 import { paths } from './config.ts';
+import * as engineUsage from './engineusage.ts';
 import { hostPanelView } from './hostworkers.ts';
 import { masterView } from './master.ts';
 import type { Route } from './os.ts';
@@ -26,7 +27,7 @@ import { workersView } from './workers.ts';
 
 export type View = 'classic' | 'os';
 export const SCENES = ['valley', 'blocks', 'paper', 'threads'] as const;
-export const WIDGETS = ['clock', 'heat', 'workers', 'approvals', 'usage', 'playing', 'autos'] as const;
+export const WIDGETS = ['clock', 'heat', 'workers', 'approvals', 'usage', 'gemini', 'codex', 'playing', 'autos'] as const;
 export interface Widget {
   id: string;
   size: 'S' | 'M';
@@ -255,7 +256,7 @@ export async function widgets() {
   const [u, h] = await Promise.all([usageNow(), heatNow()]);
   const playing = playingNow();
   // `tools`: changes when a tool is installed, renamed, given another size or removed; the page then asks for its icons again.
-  return { tools: toolApps().map((t) => `${t.slug}:${t.name}:${t.window ? Object.values(t.window).join('x') : ''}`).join('|'), clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
+  return { tools: toolApps().map((t) => `${t.slug}:${t.name}:${t.window ? Object.values(t.window).join('x') : ''}`).join('|'), clock: {}, workers: workersNow(), approvals: approvalsNow(), autos: autosNow(), gemini: engineUsage.view('agy'), codex: engineUsage.view('codex'), ...(u ? { usage: u } : {}), ...(h ? { heat: h } : {}), ...(playing ? { playing } : {}) };
 }
 
 /** Play, pause, next and previous: the state the music's page follows, as the canvas itself sets it. */
