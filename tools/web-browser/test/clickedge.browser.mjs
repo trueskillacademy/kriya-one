@@ -5,6 +5,8 @@
 //   - something fixed that hangs off the screen and can't be scrolled: clicked on the part that shows;
 //   - one mouse press for each of these, never a second one;
 //   - "nothing changed" stays as it is for a button that does nothing, and says more when the click did not get there;
+//   - the same for a link well inside the page, when the press gets lost or lands elsewhere; a click that the link did get
+//     and that did nothing stays a plain "nothing changed";
 //   - the same on a page lower than 800 px (on a slow machine the window is sometimes not fitted: other links are at the edge).
 // Usage: node test/clickedge.browser.mjs
 import fs from 'node:fs';
@@ -26,6 +28,7 @@ const got = [];
 const TELL = `<script>for (const t of ['mousedown', 'click']) addEventListener(t, (e) => navigator.sendBeacon('/log?' + t + ':' + (e.target.closest('[id]')?.id || e.target.tagName)), true)</script>`;
 const PAGES = {
   edge: (q) => `<body style="margin:0;height:843px"><a id="more" href="/there" style="position:absolute;left:594px;top:${q.get('top')}px;font:16px/19px sans-serif">Learn more</a>`,
+  dead: () => `<body style="margin:0;height:843px"><a id="more" href="/there" onclick="event.preventDefault()" style="position:absolute;left:594px;top:739px;font:16px/19px sans-serif">Learn more</a>`,
   list: () => `<body style="margin:0"><div style="height:210px;overflow:auto;width:400px">${Array.from({ length: 9 }, (_, i) => `<button id="r${i}" style="display:block;height:50px;width:300px" onclick="document.title='row ${i}'">Row ${i}</button>`).join('')}</div><button id="pay" style="display:block;height:80px;width:300px" onclick="document.title='paid'">Pay now</button>`,
   fixed: () => `<body><button id="help" style="position:fixed;left:600px;bottom:-34px;height:44px;width:120px" onclick="document.title='helped'">Help</button>`,
   idle: () => `<body><button id="idle">Does nothing</button>`,
@@ -77,6 +80,20 @@ try {
     got.length = 0;
     const line = await act(tab, 'click at 900,500');
     check(/nothing changed \(the click landed on the empty page\)/.test(line), 'a click beside everything: said so', line);
+  }
+  {
+    // The link's centre is at (640,749), in full view. What the page got is told, whatever the cause.
+    const mouse = tab.mouse;
+    const miss = async (how) => {
+      tab.mouse = how;
+      try { return await on('edge?top=739', "click the 'Learn more' link"); } finally { tab.mouse = mouse; }
+    };
+    let [line, page] = await miss(async () => {});
+    check(/^.*"Learn more" at \(6\d\d,749\) \[dom\] → nothing changed \(the page saw no mouse press\)/.test(line) && !page, 'a link in full view, the press never arrives: said so', `${line} || the page got: ${page}`);
+    [line, page] = await miss(function (x, y, o) { return mouse.call(this, x + 300, y, o); });
+    check(/nothing changed \(the click landed on the empty page\)/.test(line), 'a link in full view, the click lands beside it: said so', `${line} || the page got: ${page}`);
+    [line, page] = await on('dead', "click the 'Learn more' link");
+    check(/nothing changed(?! \()/.test(line) && page === 'mousedown:more click:more', 'a link that got the click and did nothing: a plain "nothing changed"', `${line} || the page got: ${page}`);
   }
   {
     const w = await tab.c.send('Browser.getWindowForTarget', { targetId: tab.id });
