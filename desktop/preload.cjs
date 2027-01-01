@@ -50,6 +50,8 @@ const appMic = Object.freeze({
   info: () => ipcRenderer.invoke('kriya:app-mic'),
   onHold: (f) => void ipcRenderer.on('kriya:app-mic', (_e, why) => f(typeof why === 'string' ? why : null)),
 });
+// SHORTCUT1: a shortcut to an app made here, on this computer's desktop. desktop/shortcut.mjs checks both and asks the person.
+const putShortcut = (a) => ipcRenderer.invoke('kriya:put-shortcut', { name: String(a?.name ?? ''), url: String(a?.url ?? '') });
 const coachMic = (on) => ipcRenderer.invoke('kriya:coach-mic', on === true);
 // The coach window's "Hide from screen sharing": true / false sets it, nothing asks.
 const coachHide = (on) => ipcRenderer.invoke('kriya:coach-hide', typeof on === 'boolean' ? on : null);
@@ -97,6 +99,7 @@ if (isCompanion) {
       companion,
       universe,
       appMic,
+      putShortcut,
       dictation,
       // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
       update: Object.freeze({
@@ -125,6 +128,7 @@ if (isCompanion) {
       companion,
       universe,
       appMic,
+      putShortcut,
       dictation,
     }),
   );

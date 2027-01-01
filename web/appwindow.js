@@ -51,7 +51,7 @@ if (frame) {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (clearTimeout(timer), void renew()));
 }
 
-// Opened from "Put it on this computer's desktop": where the browser offers to install this page, its button is here.
+// Opened from "Put a shortcut on this computer": where the browser offers to install this page, its button is here.
 if (new URLSearchParams(location.search).has('put')) {
   addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();

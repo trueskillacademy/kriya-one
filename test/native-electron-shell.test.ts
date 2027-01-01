@@ -104,7 +104,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // desktop/companionwin.mjs, outside this count).
     // The OS view's window (imports, installUniverse, tray item, preload keys): ~35 lines (its own logic is
     // desktop/universewin.mjs, outside this count).
-    assert.ok(loc < 2450, `the shell stays thin (${loc} lines)`);
+    // SHORTCUT1 a shortcut to an app on the desktop (import, installShortcut, preload key): 6 lines (its own logic is
+    // desktop/shortcut.mjs, outside this count).
+    assert.ok(loc < 2460, `the shell stays thin (${loc} lines)`);
   });
 
   test('every module the shell imports is in each packager\'s list of its files', () => {
@@ -277,7 +279,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'universe', 'update']);
+    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'pickFolder', 'platform', 'putShortcut', 'quitApp', 'restartBackend', 'switchMode', 'universe', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -296,7 +298,9 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     await api.openCoach();
     await api.coachOnTop(true);
     await api.coachOnTop('yes');
-    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install'], ['kriya:open-coach'], ['kriya:coach-on-top', true], ['kriya:coach-on-top', false]]);
+    // SHORTCUT1: a name and an address as text, nothing else.
+    await api.putShortcut({ name: 'A', url: 'http://127.0.0.1:8810/window/a/', path: '/etc/x' });
+    assert.deepEqual(JSON.parse(JSON.stringify(invoked)), [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install'], ['kriya:open-coach'], ['kriya:coach-on-top', true], ['kriya:coach-on-top', false], ['kriya:put-shortcut', { name: 'A', url: 'http://127.0.0.1:8810/window/a/' }]]);
   });
 
   test('exposes ONLY safe setup IPCs to welcome.html (never pickFolder or restartBackend)', async () => {
@@ -327,7 +331,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode', 'universe']);
+    assert.deepEqual(Object.keys(api).sort(), ['appMic', 'coachHide', 'coachMic', 'coachOnTop', 'coachOrientation', 'companion', 'dictation', 'isElectron', 'mode', 'openCoach', 'openExternal', 'platform', 'putShortcut', 'quitApp', 'serverName', 'switchMode', 'universe']);
     assert.equal(api.mode, 'remote');
     assert.equal(api.serverName, 'DGX Spark');
     assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');

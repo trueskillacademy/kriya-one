@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A shortcut to your app on your computer** (SHORTCUT1): when you make an app, tick **Also put a shortcut on my computer**. This now works in
+  Kriya's own desktop program too: it asks you, then puts the shortcut on the desktop of the computer you sit at. For an app you have already,
+  right-click its icon → **Put a shortcut on this computer**. A phone is offered this only where it can work.
+- **The plain shortcut file opens on Windows and on GNOME**: browsers on Windows renamed the old file so that it opened nothing, and GNOME's desktop
+  did not accept it.
+
 ## 0.5.14 (2026-12-31)
 
 Two fixes: Kriya's built-in tools connect again in new Claude Code conversations, and keep working after an update. There was no

@@ -9,7 +9,7 @@ import { launchChromium, needsChromium } from './fixtures.ts';
 import { tmpDir } from './harness.ts';
 import { fakeNewApp } from './osnewapp-fake.ts';
 
-// "Put on this computer's desktop" as a person sees it (web/universe/newapp/desktop.js): the tick box, the offer, asking the
+// "Put a shortcut on this computer" as a person sees it (web/universe/newapp/desktop.js): the tick box, the offer, asking the
 // browser, the steps, not online yet, Kriya's desktop program, a phone, the shortcut file. The browser's own window can't be
 // pressed here, so navigator.install is played; appdesk-install-browser.test.ts installs for real. APPDESK_SHOTS=<folder> keeps pictures.
 
@@ -63,7 +63,7 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
   const put = (p: Page, id: string) => p.evaluate(async (i) => (await import('/ui/universe/newapp/newapp.js' as any)).putOnDesktop((window as any).desk, i), id);
   const shot = async (p: Page, name: string) => void (SHOTS && (await p.screenshot({ path: path.join(SHOTS, `${name}.png`) })));
   const text = (p: Page) => p.locator('dialog').innerText();
-  const item = (p: Page, name: string, kept = true) => p.evaluate(async ([n, k]) => (await import('/ui/universe/newapp/desktop.js' as any)).putItem({ put: k, name: n }, () => {}).map((i: any) => i.label), [name, kept] as const);
+  const item = (p: Page, name: string, kept = true) => p.evaluate(async ([n, k]) => (await import('/ui/universe/newapp/desktop.js' as any)).putItem({ put: k, name: n, tool: true }, () => {}).map((i: any) => i.label), [name, kept] as const);
 
   before(async () => {
     f = await fakeNewApp({ home: tmpDir('appdesk-page-') });
@@ -80,7 +80,7 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
   test('a browser that can be asked: one button, asked straight from the click, for the app’s own address; then not offered again', async () => {
     const p = await desk({ ua: 'mac', install: 'yes' });
     await put(p, ids.desk!);
-    await p.getByRole('heading', { name: 'Put Packing list on this computer’s desktop' }).waitFor();
+    await p.getByRole('heading', { name: 'Put a shortcut to Packing list on this computer' }).waitFor();
     const t = await text(p);
     assert.match(t, /On a Mac it goes to Applications, not onto the desktop itself/);
     assert.match(t, /works only while Kriya runs/);
@@ -130,7 +130,7 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
       await (await page).waitForURL((u) => u.pathname === '/window/packing-list/' && u.search === '?put', { waitUntil: 'commit', timeout: 5000 });
       await p.context().close();
     });
-  for (const [ua, file, says] of [['mac', 'Packing list.webloc', /<string>(.*)<\/string>/], ['windows', 'Packing list.url', /URL=(.*)\r\n/], ['linux', 'Packing list.desktop', /\nURL=(.*)\n/]] as const)
+  for (const [ua, file, says] of [['mac', 'Packing list.webloc', /<string>(.*)<\/string>/], ['windows', 'Packing list.html', /content="0;url=(.*)"/], ['linux', 'Packing list.desktop', /\nExec=xdg-open (.*)\n/]] as const)
     test(`the shortcut file: ${file}, with the address and no more`, async () => {
       const p = await desk({ ua });
       await put(p, ids.desk!);
@@ -146,23 +146,79 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
     const of = (os: string, name: string, url: string) => p.evaluate(async (a) => (await import('/ui/universe/newapp/desktop.js' as any)).shortcut(a[0], { name: a[1], url: a[2] }), [os, name, url]);
     const bad = 'x\nExec=rm -rf ~\u202E/../<b>&"%';
     const d = await of('linux', bad, 'https://a.example/window/x/?key=secret#token');
-    assert.equal(d.text.split('\n').filter((l: string) => /^Exec/.test(l)).length, 0);
+    assert.deepEqual(d.text.split('\n').filter((l: string) => /^Exec/.test(l)), ['Exec=xdg-open https://a.example/window/x/']);
+    assert.equal(await of('linux', 'a', 'https://a.example/$(reboot)'), null, 'an address that would need quoting');
+    assert.doesNotMatch((await of('windows', '<script>"', 'https://a.example/"><script>')).text, /<script/);
     assert.doesNotMatch(d.text, /secret|token/);
     assert.doesNotMatch(d.file, /[<>:"/\\|?*\u202E\n]/);
     assert.match((await of('mac', 'a', 'https://a.example/?a&b')).text, /<string>https:\/\/a\.example\/<\/string>/);
-    assert.equal((await of('windows', 'CON', 'https://a.example/')).file, 'CON app.url');
+    assert.equal((await of('windows', 'CON', 'https://a.example/')).file, 'CON app.html');
     for (const u of ['javascript:alert(1)', 'file:///etc/passwd', 'https://user:pw@a.example/', 'no address']) assert.equal(await of('windows', 'a', u), null, u);
     for (const os of ['android', 'ios', 'chromeos']) assert.equal(await of(os, 'a', 'https://a.example/'), null);
     await p.context().close();
   });
-  test('Kriya’s own desktop program: no entry, no tick box, no dialog', async () => {
+  const program = (answer: object | null) => async (p: Page) => {
+    await p.addInitScript((a) => void ((window as any).kriyaDesktop = { isElectron: true, ...(a ? { putShortcut: async (x: any) => ((window as any).asked.push(x), a) } : {}) }), answer);
+    await p.reload();
+    await p.waitForFunction('window.deskReady');
+  };
+  test('Kriya’s own desktop program: the tick box, the entry, and it puts the shortcut there itself', async () => {
+    for (const theme of ['light', 'dark']) {
+      const p = await desk({ ua: 'electron', theme });
+      await program({ ok: true })(p);
+      assert.deepEqual(await item(p, 'Packing list'), ['Put a shortcut on this computer']);
+      await put(p, ids.desk!);
+      assert.match(await text(p), /the computer you are looking at now/);
+      assert.match(await text(p), /only while Kriya runs/);
+      await shot(p, `program-${theme}`);
+      await p.keyboard.press('Enter');
+      await p.waitForFunction(() => !document.querySelector('dialog'));
+      assert.deepEqual(await p.evaluate('window.asked'), [{ name: 'Packing list', url: `${f.url}/window/packing-list/` }]);
+      assert.match(await p.locator('#toast').innerText(), /A shortcut to Packing list is on this computer’s desktop now\./);
+      await put(p, ids.desk!);
+      assert.match(await text(p), /already, as far as Kriya knows/);
+      await p.keyboard.press('Escape');
+      await form(p);
+      await p.getByRole('checkbox', { name: /Also put a shortcut on my computer/ }).waitFor();
+      await p.context().close();
+    }
+  });
+  test('the desktop program says no or can’t: said plainly, not counted as there', async () => {
+    for (const [answer, says] of [[{ ok: false, cancelled: true }, 'It was not put there. You can try again.'], [{ ok: false, error: 'No desktop here.' }, 'No desktop here.']] as const) {
+      const p = await desk({ ua: 'electron' });
+      await program(answer)(p);
+      await put(p, ids.desk!);
+      await p.getByRole('button', { name: 'Put it there' }).click();
+      await p.getByText(says).waitFor();
+      assert.equal(await p.getByRole('button', { name: 'Put it there' }).isDisabled(), false);
+      assert.equal(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('kriya-app-put')).length), 0);
+      await p.context().close();
+    }
+  });
+  test('an older desktop program: the shortcut file, through its Save window', async () => {
     const p = await desk({ ua: 'electron', install: 'yes' });
-    assert.deepEqual(await item(p, 'Packing list'), []);
+    await program(null)(p);
     await put(p, ids.desk!);
-    assert.equal(await p.locator('dialog').count(), 0);
+    await shot(p, 'program-older-light');
+    const d = p.waitForEvent('download');
+    await p.getByRole('button', { name: 'Save the shortcut' }).click();
+    assert.equal((await d).suggestedFilename(), 'Packing list.webloc');
+    assert.deepEqual(await p.evaluate('window.asked'), [], 'the page is not installed there');
+    await p.context().close();
+  });
+  test('a phone where nothing would work is offered nothing; a computer without https still gets the file', async () => {
+    const p = await desk({ ua: 'android', phone: true });
+    const of = (own: boolean) => p.evaluate(async (o) => (await import('/ui/universe/newapp/desktop.js' as any)).cannot(o), own);
+    assert.deepEqual([await of(true), await of(false)], [false, false]);
+    await p.evaluate(() => Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false }));
+    assert.deepEqual([await of(true), await of(false)], [true, false], 'a web app has its own https address');
     await form(p);
     assert.equal(await p.locator('[data-put]').count(), 0);
     await p.context().close();
+    const c = await desk({ ua: 'windows' });
+    await c.evaluate(() => Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false }));
+    assert.deepEqual(await item(c, 'x'), ['Put a shortcut on this computer']);
+    await c.context().close();
   });
   test('a phone: "home screen", its steps, no shortcut file', async () => {
     for (const theme of ['light', 'dark']) {
@@ -188,7 +244,7 @@ describe('An app on the person’s own desktop: what is offered', { skip: needsC
     for (const [phone, theme] of [[false, 'light'], [false, 'dark'], [true, 'light'], [true, 'dark']] as const) {
       const p = await desk({ ua: phone ? 'android' : 'mac', phone, theme });
       await form(p);
-      const box = p.getByRole('checkbox', { name: phone ? /Also put it on my home screen/ : /Also put it on my computer’s desktop/ });
+      const box = p.getByRole('checkbox', { name: phone ? /Also put it on my home screen/ : /Also put a shortcut on my computer/ });
       assert.equal(await box.isChecked(), false);
       await box.focus();
       await p.keyboard.press('Space');
@@ -240,7 +296,7 @@ describe('An app on the person’s own desktop: at the end of a build', { skip: 
   test('ticked: the offer is there at the end, the browser is not asked before the click', async () => {
     const p = await desk();
     await make(p, /Kriya desktop app/, 'Ticked', true);
-    await p.getByRole('heading', { name: 'Put Ticked on this computer’s desktop' }).waitFor();
+    await p.getByRole('heading', { name: 'Put a shortcut to Ticked on this computer' }).waitFor();
     await p.close();
   });
   test('not ticked: the app opens as always, with a word and a button for it', async () => {
@@ -250,7 +306,7 @@ describe('An app on the person’s own desktop: at the end of a build', { skip: 
     assert.match(await p.locator('#toast').innerText(), /Plain is ready\. It can also have an icon on this computer\./);
     if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'toast-light.png') });
     await p.getByRole('button', { name: 'Put it there' }).click();
-    await p.getByRole('heading', { name: 'Put Plain on this computer’s desktop' }).waitFor();
+    await p.getByRole('heading', { name: 'Put a shortcut to Plain on this computer' }).waitFor();
     await p.close();
   });
   test('a web app: first the way to its Publish panel; once online the offer; what was published can be installed', async () => {
