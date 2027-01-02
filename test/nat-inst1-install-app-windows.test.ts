@@ -50,7 +50,7 @@ http.createServer((q, r) => {
 `;
 // kriya-native.ps1 (fake): stop = end the backend; start = start it from this app folder's BUILD_ID.
 const NATIVE_PS1 = `param([Parameter(Position=0)][string]$Action, [string]$AppRoot, [string]$Name, [string]$Data, [switch]$NoWait)
-Add-Content -LiteralPath $env:FAKE_CALLS -Value "kriya-native $Action -AppRoot $AppRoot"
+Add-Content -LiteralPath $env:FAKE_CALLS -Value "kriya-native $Action -AppRoot $AppRoot$(if ($Data) { " -Data $Data" })"
 $pidf = Join-Path $env:FAKE_DIR 'backend.pid'
 if ($Action -eq 'stop' -and (Test-Path $pidf)) { Stop-Process -Id ([int](Get-Content $pidf)) -Force -ErrorAction SilentlyContinue }
 if ($Action -eq 'start') { $b = (Get-Content (Join-Path $AppRoot 'BUILD_ID') -Raw).Trim(); Start-Process -FilePath $env:FAKE_NODE -ArgumentList @($env:FAKE_BACKEND, $env:FAKE_PORT, ($b -split '\\+')[0], $b, $env:FAKE_MASTER, $pidf) -RedirectStandardOutput (Join-Path $env:FAKE_DIR 'be.out') -RedirectStandardError (Join-Path $env:FAKE_DIR 'be.err') }
@@ -85,6 +85,7 @@ printf 'setup %s\\n' "$*" >> "$FAKE_CALLS"
 [ -f "$FAKE_DIR/backend.pid" ] && kill "$(cat "$FAKE_DIR/backend.pid")" 2>/dev/null; sleep 0.2
 n=$(awk '/^__PAYLOAD__$/ { print NR + 1; exit }' "$0")
 tail -n +"$n" "$0" | tar -xzf - -C "$KRIYA_APP_DIR" || exit 2
+[ ! -f "$FAKE_DIR/SLOW" ] || { sleep 2; if pgrep -f "$KRIYA_APP_DIR/shell/KriyaOne.exe" >/dev/null; then : > "$KRIYA_APP_DIR/unfinished"; exit 5; fi; }
 b=$(tr -d '\\r\\n' < "$KRIYA_APP_DIR/app/BUILD_ID")
 [ ! -f "$FAKE_DIR/BROKEN" ] || [ ! -d "$FAKE_PREFS_DIR" ] || echo 'MIGRATED by 0.5.0' > "$FAKE_PREFS_DIR/prefs.md"
 [ -f "$FAKE_DIR/BROKEN" ] || nohup "$FAKE_NODE" "$FAKE_BACKEND" "$FAKE_PORT" "\${b%%+*}" "$b" "$FAKE_MASTER" "$FAKE_DIR/backend.pid" >/dev/null 2>&1 &
@@ -383,6 +384,54 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     }
   });
 
+  // GitHub's Windows, 2 Jan 2027: the window of 0.5.14's installer was still open. Its stand-in does what that one does
+  // when Kriya stops: it opens Kriya again and removes the kept copy; Setup then finds a file in use (code 5).
+  test('the window of an older installer is still open: the update works, and it does not open Kriya in the middle', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-oldwin'), TLS);
+    release(path.join(ROOT, 'rel-oldwin'));
+    const m = await pc('oldwin');
+    fs.writeFileSync(m.f('SLOW'), '');
+    fs.writeFileSync(m.f('old.ps1'), `$t = Join-Path '${m.dir}/Local/Kriya/updates' ".run-$PID"; $null = New-Item -ItemType Directory -Force $t; Set-Content (Join-Path $t 'KriyaOne-Setup-0.4.19-x64-unsigned.exe') x
+$b = [int](Get-Content '${m.f('backend.pid')}'); Set-Content '${m.f('old.ready')}' 1
+while (Get-Process -Id $b -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }) { Start-Sleep -Milliseconds 50 }
+Start-Process '${m.app}/shell/KriyaOne.exe'; Remove-Item -Recurse -Force '${m.app}.rollback'; Start-Sleep 60`);
+    const old = spawn(PWSH!, ['-NoProfile', '-NonInteractive', '-File', m.f('old.ps1')], { stdio: 'ignore', env: { ...process.env, ...m.env } });
+    kids.add(old);
+    try {
+      while (!fs.existsSync(m.f('old.ready'))) await new Promise((r) => setTimeout(r, 50));
+      const r = await install(m, ch);
+      for (const p of running(m.app)) pids.add(p);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.match(r.out, /Closing the window of an earlier installer/);
+      assert.equal(await build(m.port), B2);
+      assert.equal(fs.readFileSync(m.f('shell.log'), 'utf8').split('\n').filter((l) => / start build 0\.4/.test(l)).length, 1, 'the old window opened once, before the update');
+    } finally {
+      ch.close();
+    }
+  });
+
+  test('half an installation with the new version’s number is repaired by the same line, and the data stays', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-mixed'), TLS);
+    release(path.join(ROOT, 'rel-mixed'), { backup: true });
+    const m = await pc('mixed', { installed: B2, backup: true });
+    process.kill(Number(fs.readFileSync(m.f('backend.pid'), 'utf8')), 'SIGKILL'); // it does not start any more
+    fs.writeFileSync(path.join(m.app, 'unfinished'), '');
+    fs.rmSync(path.join(m.app, 'app', 'server'), { recursive: true });
+    fs.rmSync(path.join(m.app, 'runtime', 'node', 'node.exe'));
+    try {
+      const r = await install(m, ch);
+      for (const p of running(m.app)) pids.add(p);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.doesNotMatch(r.out, /already installed/);
+      assert.ok(fs.existsSync(path.join(m.app, 'app', 'server', 'main.ts')));
+      assert.equal(await build(m.port), B2);
+      assert.equal(fs.readFileSync(path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md'), 'utf8'), 'likes short answers\n');
+      for (const f of [path.join(m.app, 'unfinished'), `${m.app}.rollback`, `${m.app}.previous`]) assert.ok(!fs.existsSync(f), f);
+    } finally {
+      ch.close();
+    }
+  });
+
   test('what can’t all be put back is not thrown away: the kept copy stays until it is whole', () => {
     const dir = path.join(ROOT, 'putback');
     const [app, keep] = [path.join(dir, 'One'), path.join(dir, 'One.rollback')];
@@ -450,6 +499,8 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
       assert.equal(buildAt(m.app), B1);
       assert.equal(await build(m.port), B1);
       assert.ok(!fs.existsSync(`${m.app}.previous`), 'nothing kept for a rollback that already happened');
+      // (It was started with -Data "your data is as it was before the update …": a new, empty Kriya in a folder of that name.)
+      assert.doesNotMatch(fs.readFileSync(m.f('calls.log'), 'utf8'), / -Data /, 'on the same data folder as before');
       await new Promise((res) => setTimeout(res, 500));
       for (const p of running(m.app)) pids.add(p);
     } finally {

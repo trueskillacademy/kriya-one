@@ -16,8 +16,9 @@
 # settings, automations, approvals, chat and session state, tool configs; not canvas history, workspaces or caches) goes
 # to %USERPROFILE%\Kriya\<name>\update-backups (the last 3 kept; app\server\updatebackup.mjs). Env: KRIYA_CHANNEL (the
 # folder with latest.json and SHA256SUMS), KRIYA_RELEASE_BASE, KRIYA_VERSION (with irm | iex), KRIYA_UPDATE_BACKUP=0.
+# -SetupStep, -App, -SetupExe: only for Setup, which carries this script (windows\kriya-one-native.iss, PrepareToInstall).
 [CmdletBinding()]
-param([string]$Version = $env:KRIYA_VERSION, [string]$Name = 'assistant', [string]$Data = '', [string]$Progress = '', [switch]$Force, [switch]$NoOpen, [switch]$FromApp, [switch]$Rollback)
+param([string]$Version = $env:KRIYA_VERSION, [string]$Name = 'assistant', [string]$Data = '', [string]$Progress = '', [switch]$Force, [switch]$NoOpen, [switch]$FromApp, [switch]$Rollback, [ValidateSet('', 'windows', 'leftovers')][string]$SetupStep = '', [string]$App = '', [string]$SetupExe = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $Channel = if ($env:KRIYA_CHANNEL) { $env:KRIYA_CHANNEL.TrimEnd('/') } else { 'https://github.com/trueskillacademy/kriya-one/releases/latest/download' }
@@ -44,7 +45,7 @@ $Cache = if ($env:KRIYA_UPDATE_CACHE) { $env:KRIYA_UPDATE_CACHE } else { Join-Pa
 $Poll = if ($env:KRIYA_POLL_S) { [double]$env:KRIYA_POLL_S } else { 2 }
 $HealthTimeout = if ($env:KRIYA_HEALTH_TIMEOUT_S) { [int]$env:KRIYA_HEALTH_TIMEOUT_S } else { 180 }
 # Where Setup installed Kriya One ({app}): its uninstall entry, else the default.
-$AppDir = $env:KRIYA_APP_DIR
+$AppDir = if ($App) { $App } else { $env:KRIYA_APP_DIR }
 if (-not $AppDir -and $RealWindows) {
   $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F6C4B9A-6D3E-4E21-9A2B-13D13A0E0001}_is1'
   $reg = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
@@ -199,14 +200,77 @@ function Wait-Turn {
   }
 }
 
+# Up to 0.5.15 this script waited with Start-Process -Wait, which waits for Kriya itself: its window stays open for as long
+# as Kriya runs, and when the next Setup stops Kriya it wakes, opens Kriya again in the middle of the update and removes
+# the copy kept for a roll back. Such a PowerShell is known by its folder (.run-<its pid>, with the Setup it ran), and it
+# is ended before Kriya is stopped. Kriya goes on without it. Gives back why this run has to stop, or ''.
+function Close-OldInstallers([string]$mine = '') {
+  foreach ($d in @(Get-ChildItem -LiteralPath $Cache -Directory -Force -Filter '.run-*' -ErrorAction SilentlyContinue)) {
+    if ($d.Name -notmatch '^\.run-(\d+)$' -or $d.Name -eq $mine) { continue }
+    $id = [int]$Matches[1]
+    if ($id -eq $PID) { continue }
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $p -or @('powershell', 'pwsh', 'powershell_ise') -notcontains $p.ProcessName) { continue }
+    # A folder left behind, and another PowerShell that got the number since. (An administrator's process tells no start.)
+    $since = $null; try { $since = $p.StartTime } catch {}
+    if ($since -and $since -gt $d.CreationTime.AddSeconds(2)) { continue }
+    $close = "Close that PowerShell window, then run this again. Nothing was changed."
+    $setup = @(Get-ChildItem -LiteralPath $d.FullName -Filter 'KriyaOne-Setup-*.exe' -ErrorAction SilentlyContinue)
+    $atWork = (-not $setup.Count) -or (Test-Path -LiteralPath (Join-Path $d.FullName 'waits-for-setup-only'))
+    foreach ($x in $setup) { if (Get-Process -Name $x.BaseName -ErrorAction SilentlyContinue) { $atWork = $true } }
+    if ($atWork) { return "another installer of Kriya One is at work in another window (process $id). Let it finish. If it hangs: $close" }
+    if ($p.ProcessName -eq 'powershell_ise') { return "an earlier installer of Kriya One still waits in PowerShell ISE (process $id). $close" } # (it may hold unsaved work)
+    Write-Host 'Closing the window of an earlier installer of Kriya One: it was still waiting, and would disturb this one.' -ForegroundColor Yellow
+    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    for ($n = 0; $n -lt 50 -and (Get-Process -Id $id -ErrorAction SilentlyContinue); $n++) { Start-Sleep -Milliseconds 100 }
+    if (Get-Process -Id $id -ErrorAction SilentlyContinue) { return "an earlier installer of Kriya One still waits in another window (process $id) and could not be ended. $close" }
+    Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  return ''
+}
+# After the stop: what still runs from Kriya's folder keeps its files in use, and no pid file names it (a server started
+# on another data folder, whose supervisor starts it again). The supervisors first, then the rest, until nothing is left.
+function Stop-Leftovers {
+  $fso = if ($RealWindows) { New-Object -ComObject Scripting.FileSystemObject } else { $null }
+  $roots = @($AppDir); if ($fso -and (Test-Path -LiteralPath $AppDir)) { $roots += $fso.GetFolder($AppDir).ShortPath } # (RUNNER~1 and its long name)
+  $ours = {
+    param([string]$file, [string]$line)
+    if ($file -and $fso) { try { $short = $fso.GetFile($file).ShortPath } catch { $short = $file } } else { $short = $file }
+    foreach ($r in $roots) {
+      foreach ($f in @($file, $short)) { if ($f -and $f.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return 2 } }
+      if ([IO.Path]::GetFileName($file) -match '^(powershell|pwsh)' -and $line -match '\ssupervise(\s|$)' -and $line -match 'kriya-native' -and $line.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 1 }
+    }
+    return 0
+  }
+  for ($n = 0; $n -lt 20; $n++) {
+    $all = if ($RealWindows) { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Id = [int]$_.ProcessId; File = "$($_.ExecutablePath)"; Line = "$($_.CommandLine)" } }) }
+    else { @(Get-Process | ForEach-Object { [pscustomobject]@{ Id = $_.Id; File = "$($_.Path)"; Line = "$($_.CommandLine)" } }) } # (a test run off Windows)
+    $found = @($all | Where-Object { $_.Id -ne $PID } | ForEach-Object { $k = & $ours $_.File $_.Line; if ($k) { [pscustomobject]@{ Id = $_.Id; Kind = $k } } } | Sort-Object Kind)
+    if (-not $found.Count) { return }
+    foreach ($f in $found) { Stop-Process -Id $f.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+  }
+}
+if ($SetupStep) {
+  if ($SetupStep -eq 'leftovers') { Stop-Leftovers; exit 0 }
+  $why = Close-OldInstallers $(if ($SetupExe) { Split-Path -Leaf (Split-Path -Parent $SetupExe) } else { '' })
+  if ($why) { Write-Host $why; exit 42 }
+  exit 0
+}
+
 # ---------------------------------------------------------------- 1. the release
 $null = New-Item -ItemType Directory -Force -Path $Cache
+$why = Close-OldInstallers
+if ($why) { Die $why }
 $Tmp = Join-Path $Cache ".run-$PID"
 $null = New-Item -ItemType Directory -Force -Path $Tmp
+Set-Content -LiteralPath (Join-Path $Tmp 'waits-for-setup-only') -Value '' # (this one never waits for Kriya: see Close-OldInstallers)
 $Keep = "$AppDir.rollback"
 $Previous = "$AppDir.previous"   # NAT-UPDBACKUP1: the app before the last good update, for "Roll back"
 $Parts = @('app', 'shell', 'runtime', 'bin')
 $BId = ''
+# There while {app} is half one version and half another: Setup writes it and takes it away at its end.
+$Unfinished = Join-Path $AppDir 'unfinished'
 # NAT-UPDBACKUP1: the light backup CLI (Node.js and server\updatebackup.mjs of an app folder: {app}, or a kept copy).
 function Backup-Cli([string]$root, [string[]]$cliArgs) {
   $node = Join-Path $root 'runtime/node/node.exe'
@@ -252,7 +316,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $Keep '.complete')) {
       Step 'recover' 'An earlier update stopped before the new version was checked: putting the previous version back first'
       $up = [bool](Healthz)
-      Stop-Shell; if ($up) { Native 'stop' }
+      Stop-Shell; if ($up) { Native 'stop' }; Stop-Leftovers
       Put-Back
       if (Test-Path -LiteralPath (Join-Path $Keep '.complete')) { Die "a file of Kriya One is in use, so the previous version could not be put back whole. Restart Windows, then run this again. Your data was not touched." }
       if ($up) { Native 'start' }
@@ -270,7 +334,7 @@ try {
     $WasUp = [bool](Healthz)
     $OldPids = @(Get-ShellPids)
     if ($WasUp) { Wait-Turn }
-    Stop-Shell; Native 'stop'
+    Stop-Shell; Native 'stop'; Stop-Leftovers
     if ($null -eq (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) {
       if ($WasUp) { Native 'start' }
       if ($OldPids.Count) { Start-Shell }
@@ -299,7 +363,10 @@ try {
   $Want = ''
   foreach ($l in (Get-Content -LiteralPath (Join-Path $Tmp 'SHA256SUMS'))) { if ($l -match '^([0-9a-f]{64}) [ *](.+)$' -and $Matches[2].Trim() -eq $File) { $Want = $Matches[1] } }
   if (-not $Want) { Die "the release $V has no $File in its SHA256SUMS (the release changed meanwhile? run this again)" }
-  if (-not $Force -and -not $FromApp -and $OldVer -eq $V) {
+  # Half an installation (Setup or a roll back was cut off): what its BUILD_ID says counts for nothing. It is repaired.
+  $Broken = (Test-Path -LiteralPath (Join-Path $AppDir 'app')) -and ((Test-Path -LiteralPath $Unfinished) -or -not (Test-Path -LiteralPath (Join-Path $AppDir 'app/server/main.ts')) -or -not (Test-Path -LiteralPath (Join-Path $AppDir 'runtime/node/node.exe')))
+  if ($Broken) { Step 'repair' "The installed Kriya One is not whole: installing $V over it. Your data is not touched." }
+  if (-not $Force -and -not $FromApp -and -not $Broken -and $OldVer -eq $V) {
     Step 'done' "Kriya One $V is already installed in $AppDir"
     if (-not $NoOpen -and -not (Get-ShellPids)) { Start-Shell }
     return
@@ -329,10 +396,9 @@ try {
   # NAT-UPDBACKUP1: the light backup of an installed instance's important pieces, before anything changes.
   if ((Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath (Join-Path $AppDir 'app/server/updatebackup.mjs')) -and $env:KRIYA_UPDATE_BACKUP -ne '0') {
     Step 'backup' 'Saving a light backup of your data (memory, skills, settings, chats) before the update'
-    if ($null -eq (Backup-Cli $AppDir @('create', '--inst', $Inst, '--from-version', $(if ($OldVer) { $OldVer } else { 'unknown' }), '--to-version', $V, '--from-app', $Previous, '--reason', 'app update'))) {
-      Die "the light backup of your data before the update failed (see $Cache\install-app.log): nothing was changed"
-    }
-    $BId = Backup-Cli $AppDir @('latest', '--inst', $Inst, '--field', 'id')
+    if ($null -eq (Backup-Cli $AppDir @('create', '--inst', $Inst, '--from-version', $(if ($OldVer) { $OldVer } else { 'unknown' }), '--to-version', $V, '--from-app', $Previous, '--reason', $(if ($Broken) { 'repair' } else { 'app update' })))) {
+      if (-not $Broken) { Die "the light backup of your data before the update failed (see $Cache\install-app.log): nothing was changed" }
+    } else { $BId = Backup-Cli $AppDir @('latest', '--inst', $Inst, '--field', 'id') }
   }
   if (Test-Path -LiteralPath (Join-Path $AppDir 'app')) {
     Step 'backup' "Keeping a copy of Kriya One $OldVer until the new one answers"
@@ -351,18 +417,20 @@ try {
   function Restore([string]$why) {
     if (-not (Test-Path -LiteralPath $Keep)) { Journal 'failed' $why; Die "Kriya One $V didn't install ($why). Setup's log: $log" }
     Step 'rollback' "Kriya One $V didn't start ($why): putting $OldVer back"
-    Stop-Shell; Native 'stop'
+    Stop-Shell; Native 'stop'; Stop-Leftovers
     # NAT-UPDBACKUP1: a migration the new version began is undone too (its server stopped first).
-    $data = 'your data was not touched'
-    if ($BId) { $data = if ($null -ne (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) { "your data is as it was before the update (light backup $BId)" } else { "the light backup $BId could not be put back (see $Cache\install-app.log)" } }
+    # (Never $data: PowerShell takes it for -Data, and Native then started Kriya on a data folder with this text as its name.)
+    $said = 'your data was not touched'
+    if ($BId) { $said = if ($null -ne (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) { "your data is as it was before the update (light backup $BId)" } else { "the light backup $BId could not be put back (see $Cache\install-app.log)" } }
     Put-Back
     if ($WasUp) { Native 'start'; $null = Wait-Build $OldBuild }
     if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
     Journal 'rolled_back' $why
-    Die "Kriya One $V didn't start ($why). The previous version ($OldVer) is back; $data."
+    Die "Kriya One $V didn't start ($why). The previous version ($OldVer) is back; $said."
   }
   if ("$code" -ne '0') { Restore "Setup ended with code $code" }
   if (-not $NewBuild.StartsWith("$V+")) { Restore "Setup left build '$NewBuild' in $AppDir" }
+  Remove-Item -LiteralPath $Unfinished -Force -ErrorAction SilentlyContinue # (a Setup before 0.5.16 does not know it)
   if ($OldPids.Count -or -not $NoOpen) { Step 'restart' 'Opening the new Kriya One'; Start-Shell }
 
   # ---------------------------------------------------------------- 4. healthy, or back to the old one
@@ -371,8 +439,8 @@ try {
     if (-not (Wait-Build $NewBuild)) { Restore "its server did not answer as build $NewBuild within $HealthTimeout s" }
   }
   # NAT-UPDBACKUP1: the old copy is kept (one) for "Roll back to $OldVer", when a light backup goes with it.
-  Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
-  if ($BId -and (Test-Path -LiteralPath (Join-Path $Keep '.complete'))) { Move-Item -LiteralPath $Keep -Destination $Previous } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
+  if (-not $Broken) { Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue } # (half a version is nothing to go back to)
+  if ($BId -and -not $Broken -and (Test-Path -LiteralPath (Join-Path $Keep '.complete'))) { Move-Item -LiteralPath $Keep -Destination $Previous } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
   Journal 'ok'
   Step 'done' "Kriya One $V is installed$(if ($WasUp) { ' and running' }).$(if ($BId) { " A light backup of your data from before the update is in $Inst\update-backups\$BId (to go back: Settings, Updates, or -Rollback)." })"
 } finally {

@@ -61,6 +61,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Start Kriya One automatically when I sign in to Windows (no admin required)"; GroupDescription: "Startup:"
 
 [Files]
+; First, so that it is taken out of Setup at once: PrepareToInstall runs it before any file is replaced.
+Source: "{#StageDir}\app\deploy\one\install-app.ps1"; Flags: dontcopy
 ; Embedded Node.js Windows x64 runtime
 Source: "{#StageDir}\runtime\node\*"; DestDir: "{app}\runtime\node"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Win32 Job-Object + Restricted-Token guard helper & CLI wrapper
@@ -92,6 +94,9 @@ Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Description: "O
 ; NAT-UPG3: a silent Setup run over an open Kriya One (closed in PrepareToInstall) opens the new one again.
 Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Flags: nowait; Check: ReopenShell
 
+[UninstallDelete]
+Type: files; Name: "{app}\unfinished"
+
 [UninstallRun]
 ; Close the Kriya One app (it lives in the system tray) so its files can be removed.
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM KriyaOne.exe /FI ""USERNAME eq {username}"""; Flags: runhidden waituntilterminated; RunOnceId: "KriyaOneDesktopClose"
@@ -111,12 +116,47 @@ begin
   Result := ShellWasOpen and WizardSilent();
 end;
 
+// One step of install-app.ps1 (the copy in this Setup). Its exit code; -1 when it could not run: Setup then goes on.
+function InstallerStep(const Args: String): Integer;
+var
+  Code: Integer;
+begin
+  Result := -1;
+  ExtractTemporaryFile('install-app.ps1');
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install-app.ps1') + '" ' + Args + ' -App "' + ExpandConstant('{app}') + '"',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code;
+  Log('install-app.ps1 ' + Args + ': ' + IntToStr(Result));
+end;
+
+// {app}\unfinished is there while the files are replaced: a Setup that is cut off or rolled back leaves half of each
+// version, and install-app.ps1 then repairs it instead of calling it installed.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then begin
+    ForceDirectories(ExpandConstant('{app}'));
+    SaveStringToFile(ExpandConstant('{app}\unfinished'), '', False);
+  end else if CurStep = ssPostInstall then
+    DeleteFile(ExpandConstant('{app}\unfinished'));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Ps1: String;
   ResultCode: Integer;
 begin
   Result := '';
+  // An installer up to 0.5.15 whose window is still open waits for Kriya to end. Stopped below, Kriya would be opened
+  // again by it in the middle of this Setup, and its safety copy removed: that installer is ended first. (Not for Kriya
+  // One Lab, which has its own folder.)
+  if '{#MyAppName}' = 'Kriya One' then begin
+    ResultCode := InstallerStep('-SetupStep windows -SetupExe "' + ExpandConstant('{srcexe}') + '"');
+    if ResultCode = 42 then begin
+      Result := 'Another installer of Kriya One is still open in a PowerShell window. Let it finish, or close that window, then run this again. Nothing was changed.';
+      Exit;
+    end;
+  end;
   // (taskkill answers 0 even when nothing matched its filter: tasklist | find says whether the window is open.)
   ShellWasOpen := Exec(ExpandConstant('{cmd}'), '/C tasklist /NH /FI "IMAGENAME eq KriyaOne.exe" /FI "USERNAME eq ' + GetUserNameString() + '" | find /I "KriyaOne.exe"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
@@ -134,4 +174,7 @@ begin
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "$f = New-Object -ComObject Scripting.FileSystemObject; $n = Join-Path $PWD.Path ''node.exe''; Get-CimInstance Win32_Process -Filter ''Name=''''node.exe'''''' | Where-Object { $_.CommandLine -match ''web-browser[\\/]lib[\\/](browserd|guard)\.mjs'' -and $_.ExecutablePath -and ($_.ExecutablePath -eq $n -or $f.GetFile($_.ExecutablePath).ShortPath -eq $f.GetFile($n).ShortPath) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2"',
       ExpandConstant('{app}\runtime\node'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // And whatever else still runs from {app} (a server whose pid file is gone, with a supervisor that starts it again).
+  if FileExists(Ps1) then
+    InstallerStep('-SetupStep leftovers');
 end;
