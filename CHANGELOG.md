@@ -62,6 +62,8 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
   it does. It also works on a PC without Git for Windows; Claude Code then uses PowerShell, under the same rules as its other shell.
 - **The one-line installer ends**: it waited for Kriya itself to end and so never gave the prompt back. It now says how long it has been
   installing, and ends when the installation is done.
+- **A drive that doesn't answer no longer freezes Kriya**: before, the OS view stayed empty and nothing worked. Starting, stopping, updating and
+  removing Kriya still need such a drive to answer or to be unplugged, because Windows PowerShell waits for it.
 - **Updates after using the web browser**: on Windows an update could fail and leave Kriya unable to start, once the assistant had used its web
   browser. Fixed. Putting the old version back works now too when a file is in use.
 - **Voice on a new PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable, which a new Windows doesn't have.

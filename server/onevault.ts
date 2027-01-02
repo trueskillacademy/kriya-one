@@ -79,7 +79,10 @@ function key(): Buffer {
     k = fs.readFileSync(f);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-    if (read().some((x) => x.fields.length)) throw new VaultStoreError('the vault key is missing, so the saved values can\'t be opened: restore .one/vault.key from a backup', 500);
+    const sealed = read().some((x) => x.fields.length);
+    // The OS store holds the key and did not hand it over (late, or it failed): it is not missing, and no backup is needed.
+    if (sealed && keyStoreFallbackNote) throw new VaultStoreError(`The vault’s key can’t be read right now (${keyStoreFallbackNote}). Nothing is lost: try again in ten minutes, or restart the computer.`, 503);
+    if (sealed) throw new VaultStoreError('the vault key is missing, so the saved values can\'t be opened: restore .one/vault.key from a backup', 500);
     k = crypto.randomBytes(32);
     fs.writeFileSync(f, k, { mode: 0o600, flag: 'wx' });
   }
