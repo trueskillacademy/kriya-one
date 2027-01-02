@@ -125,3 +125,24 @@ func TestWindowsJobObjectKillsOrphanGrandchild(t *testing.T) {
 		}
 	}
 }
+
+// GitHub's machines run this as administrator: there the list had only Administrators and SYSTEM, and Claude Code in the
+// guard could start neither its hooks nor its commands (EPERM), so each answer took two minutes.
+func TestWindowsRestrictedTokenOwnsWhatItStarts(t *testing.T) {
+	tok, err := createRestrictedUserToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tok.Close()
+	dacl, err := tokenDefaultDacl(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := tokenUserSID(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !aclHasAce(dacl, aceTypeAccessAllowed, user, genericAll, 0) {
+		t.Fatalf("the user may not open the processes the guarded program starts: %x", dacl)
+	}
+}
