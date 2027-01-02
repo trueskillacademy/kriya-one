@@ -1,13 +1,16 @@
 # The ready-made program for native apps on Windows (native-shell/BUILD.md): built for x64 and arm64, then the sample
 # "Voice notes" is made from it with Kriya's own code, started, looked at, changed and removed (native-shell/try/windows.mjs).
 #
-# By hand only (Actions → Native app shell (Windows) → Run workflow). Build only: no secrets, no signing, no publishing,
+# By hand (Actions → Native app shell (Windows) → Run workflow), or by a push to a branch ws/*-appshell: GitHub offers
+# "Run workflow" only once this file is on the default branch. Build only: no secrets, no signing, no publishing,
 # no release. The files and their SHA-256 are kept as a workflow artifact for 14 days. Publishing them and filling in
 # PINS (server/osshellparts.ts) is done by a person, with exactly these files.
 # NOT RUN YET: written and checked with actionlint on Linux.
 name: Native app shell (Windows)
 
 on:
+  push:
+    branches: ['ws/*-appshell']
   workflow_dispatch:
     inputs:
       arm:
@@ -96,7 +99,7 @@ jobs:
 
   try-arm64:
     name: try arm64
-    if: ${{ inputs.arm }}
+    if: ${{ github.event_name == 'push' || inputs.arm }}
     needs: build
     runs-on: windows-11-arm
     timeout-minutes: 15
