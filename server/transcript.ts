@@ -24,6 +24,7 @@ export function summarizeTool(name: string, input: any): string {
   if (!input || typeof input !== 'object') return prettyToolName(name);
   switch (name) {
     case 'Bash':
+    case 'PowerShell':
       return `$ ${short(input.description || input.command, 100)}`;
     case 'Read':
     case 'Write':

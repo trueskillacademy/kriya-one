@@ -5,6 +5,7 @@ import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './killtree.ts';
 import { addCliToPath } from './kriyatool.ts';
+import { winGuardBin } from './nativeguard.ts';
 import { onPath, scrubbedEnv, SYSTEM_PATH } from './safeenv.ts';
 
 // Cross-OS SessionHost abstraction (X1): supports both tmux (when available on POSIX) and a pure-Node
@@ -40,7 +41,7 @@ export interface DirectLaunchSpec {
    */
   wrap?: (argv: string[]) => string[];
   /**
-   * NAT-NOTMUX1: run on a pseudo-terminal (`script`), for an interactive program such as Claude Code: without a terminal
+   * NAT-NOTMUX1: run on a pseudo-terminal (`script`; on Windows kriya-win-guard's pty mode), for an interactive program such as Claude Code: without a terminal
    * it falls into `--print`, waits for stdin and exits. Its screen is then kept by a small terminal model (TermScreen)
    * and keys are sent as a terminal sends them (Enter = CR, bracketed paste).
    */
@@ -106,7 +107,8 @@ export const PTY_ROWS = 50;
 /**
  * NAT-NOTMUX1: the screen of a program on a pseudo-terminal, kept as lines of text (what `tmux capture-pane -p` gives):
  * printable text, CR/LF/BS/TAB, the cursor moves (CUU/CUD/CUF/CUB/CHA/CUP) and erases (EL/ED) that an inline renderer
- * (Claude Code's, with CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN) redraws with. Colours and modes are dropped.
+ * (Claude Code's, with CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN) redraws with, and what Windows' pseudo-console writes
+ * instead of them (ECH, VPA, ICH/DCH, IL/DL, rows counted from the top of the screen). Colours and modes are dropped.
  */
 export class TermScreen {
   lines: string[] = [''];
@@ -122,9 +124,10 @@ export class TermScreen {
     this.maxLines = maxLines;
   }
 
-  /** First line of the visible screen (CUP is relative to it). */
+  /** First line of the visible screen (CUP is relative to it): it only moves down, as lines scroll off. */
+  private first = 0;
   private get top(): number {
-    return Math.max(0, this.lines.length - this.rows);
+    return (this.first = Math.max(this.first, this.lines.length - this.rows));
   }
 
   private ensureRow(r: number): void {
@@ -173,6 +176,31 @@ export class TermScreen {
         else this.lines[this.row] = '';
         break;
       }
+      case 'd': this.row = this.top + Math.min(this.rows, n()) - 1; this.ensureRow(this.row); break;
+      case 'X': case 'P': case '@': {
+        this.ensureRow(this.row);
+        const l = line();
+        while (l.length < this.col) l.push(' ');
+        const k = Math.min(n(), this.cols - this.col);
+        if (final === 'X') l.splice(this.col, k, ...Array(Math.min(k, Math.max(0, l.length - this.col))).fill(' '));
+        else if (final === 'P') l.splice(this.col, k);
+        else l.splice(this.col, 0, ...Array(k).fill(' '));
+        this.lines[this.row] = l.slice(0, this.cols).join('');
+        break;
+      }
+      case 'L': case 'M': {
+        // Lines move within the screen: what goes past its last row is gone, and nothing scrolls.
+        const end = this.top + this.rows;
+        this.ensureRow(this.row);
+        const k = Math.min(n(), end - this.row);
+        if (final === 'M') this.lines.splice(this.row, k);
+        else {
+          this.lines.splice(this.row, 0, ...Array(k).fill(''));
+          if (this.lines.length > end) this.lines.length = end;
+        }
+        this.ensureRow(this.row);
+        break;
+      }
       case 'J': {
         this.ensureRow(this.row);
         const mode = Number.isFinite(nums[0]) ? nums[0] : 0;
@@ -185,6 +213,7 @@ export class TermScreen {
           this.row = this.top;
           if (mode === 3) {
             this.lines = Array(this.rows).fill('');
+            this.first = 0;
             this.row = 0;
           }
         }
@@ -250,6 +279,7 @@ export class TermScreen {
       const drop = this.lines.length - this.maxLines;
       this.lines.splice(0, drop);
       this.row = Math.max(0, this.row - drop);
+      this.first = Math.max(0, this.first - drop);
     }
   }
 
@@ -275,18 +305,26 @@ const shArg = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  */
 export const MAC_PTY_RELAY = '{ /bin/cat && kill -TERM -$$; } | { "$@"; rc=$?; /usr/bin/pkill -g $$ -x cat 2>/dev/null; exit $rc; }';
 
+const WIN_PTY_TOOL = 'kriya-win-guard';
+/** Where the program that gives a terminal is: `script` in the system's folders, on Windows Kriya's own helper. */
+const findPtyTool = (bin: string, dirs?: string) => (bin === WIN_PTY_TOOL ? winGuardBin() || null : onPath(bin, dirs));
+
 /**
  * NAT-NOTMUX1: argv that runs `argv` on a new pseudo-terminal of PTY_COLS x PTY_ROWS with the system's `script`
  * (util-linux on Linux, BSD on macOS: both always there), stdin/stdout passed through. null: no `script` here.
  * Its stdin is Node's pipe: util-linux script takes it as is; on macOS it goes through MAC_PTY_RELAY.
+ * Windows has no `script`: there it is `kriya-win-guard.exe pty` (host/cmd/kriya-win-guard/pty_windows.go, ConPTY).
  */
 export function ptyCommand(
   argv: string[],
   env: Record<string, string>,
   platform: NodeJS.Platform = process.platform,
-  find: (bin: string, dirs?: string) => string | null = onPath,
+  find: (bin: string, dirs?: string) => string | null = findPtyTool,
 ): { file: string; args: string[]; env: Record<string, string> } | null {
-  if (platform === 'win32') return null;
+  if (platform === 'win32') {
+    const helper = find(WIN_PTY_TOOL);
+    return helper ? { file: helper, args: ['pty', '--cols', String(PTY_COLS), '--rows', String(PTY_ROWS), '--', ...argv], env } : null;
+  }
   const script = find('script', SYSTEM_PATH);
   if (!script) return null;
   // The program's own SHELL back (util-linux script runs its -c command with $SHELL, so it gets /bin/sh here).
@@ -295,6 +333,11 @@ export function ptyCommand(
   if (platform === 'darwin') return { file: '/bin/sh', args: ['-c', MAC_PTY_RELAY, 'sh', script, '-q', '/dev/null', '/bin/sh', '-c', inner], env };
   return { file: script, args: ['-q', '-e', '-c', inner, '/dev/null'], env: { ...env, SHELL: '/bin/sh' } };
 }
+
+/** The same on Windows, where the terminal comes from a program of ours. */
+const NO_PTY_WINDOWS =
+  "Claude Code can't start: a part of Kriya One is missing (kriya-win-guard.exe, which gives it its terminal). Security software may have removed it. Reinstall Kriya One, then open it again.";
+export const noPtyMessage = (platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? NO_PTY_WINDOWS : NO_PTY_MESSAGE);
 
 /** What a direct Claude session says when it can't have a terminal (shown in the chat with "session not ready"). */
 export const NO_PTY_MESSAGE =
@@ -350,7 +393,7 @@ export class DirectSessionHost implements SessionHost {
   private readonly sessions = new Map<string, DirectEntry>();
   private readonly maxLines: number;
 
-  /** Finds `script` for a pseudo-terminal (tests replace it). */
+  /** Finds `script` (Windows: kriya-win-guard.exe) for a pseudo-terminal (tests replace it). */
   private readonly findBin: (bin: string, dirs?: string) => string | null;
 
   /** The OS whose `script` runs the pseudo-terminal (tests simulate macOS's on Linux). */
@@ -358,7 +401,7 @@ export class DirectSessionHost implements SessionHost {
 
   constructor(opts: { maxLines?: number; findBin?: (bin: string, dirs?: string) => string | null; platform?: NodeJS.Platform } = {}) {
     this.maxLines = Math.max(100, opts.maxLines ?? MAX_RING_LINES);
-    this.findBin = opts.findBin ?? onPath;
+    this.findBin = opts.findBin ?? findPtyTool;
     this.platform = opts.platform ?? process.platform;
   }
 
@@ -462,7 +505,8 @@ export class DirectSessionHost implements SessionHost {
     let spawnArgs = wrapped ? wrapped.slice(1) : spec.args;
     let spawnEnv: Record<string, string> = baseEnv;
 
-    if (isWin && !wrapped && /\.(cmd|bat)$/i.test(spec.file)) {
+    // (On a terminal the helper runs a .cmd through cmd.exe itself.)
+    if (isWin && !wrapped && !spec.tty && /\.(cmd|bat)$/i.test(spec.file)) {
       spawnFile = process.env.ComSpec || 'cmd.exe';
       spawnArgs = ['/d', '/s', '/c', `${quoteWinCmdArg(spec.file)} ${spec.args.map(quoteWinCmdArg).join(' ')}`.trim()];
     } else if (!isWin) {
@@ -474,7 +518,7 @@ export class DirectSessionHost implements SessionHost {
     // NAT-NOTMUX1: an interactive program gets a pseudo-terminal, or doesn't start (saying why), never a bare pipe.
     if (spec.tty) {
       const pty = ptyCommand([spawnFile, ...spawnArgs], { TERM: 'xterm-256color', ...spawnEnv }, this.platform, this.findBin);
-      if (!pty) return this.failStart(name, spec, NO_PTY_MESSAGE);
+      if (!pty) return this.failStart(name, spec, noPtyMessage(this.platform));
       spawnFile = pty.file;
       spawnArgs = pty.args;
       spawnEnv = pty.env;

@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
+import { winHookWord, withPowerShell } from './claudecode.ts';
 import { seedClaudeOnboarding } from './claudeseed.ts';
 import { explainClaudeExit, isPlanText, noteClaudeProblem, planText } from './claudeplan.ts';
 import { claudeDenyRules } from './jail.ts';
@@ -158,9 +159,10 @@ export function formatHookCommand(
   extraArgs: string[] = [],
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const parts = [quoteHookArg(nodeBin, platform), quoteHookArg(scriptPath, platform)];
+  const word = (a: string) => (platform === 'win32' ? winHookWord(a) : quoteHookArg(a, platform));
+  const parts = [word(nodeBin), word(scriptPath)];
   for (const a of extraArgs) {
-    parts.push(/^[A-Za-z0-9._-]+$/.test(a) ? a : quoteHookArg(a, platform));
+    parts.push(/^[A-Za-z0-9._-]+$/.test(a) ? a : word(a));
   }
   return parts.join(' ');
 }
@@ -363,7 +365,7 @@ export const askedForFolder = (folder: string) => `Claude Code asks if it may us
 export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
   const restrictSources = Boolean(o.jailed) && o.name !== 'master';
   // NAT-SHELL1: `--tools Bash[,Read]` (Read only as the image viewer, for a model that sees images); no skills plugin.
-  const tools = spec.noTools ? '' : spec.files ? FILE_TOOLS.join(',') : spec.toolset ? claudeToolsArg(spec.toolset) : null;
+  const tools = spec.noTools ? '' : spec.files ? FILE_TOOLS.join(',') : spec.toolset ? claudeToolsArg(spec.toolset, process.platform === 'win32') : null;
   const pluginDir = tools !== null ? null : o.pluginDir;
   return [
     config.claudeBin,
@@ -398,9 +400,10 @@ const SKILL_LIST_CHARS = '40000';
 export const claudeEnvOf = (spec: SessionSpec): Record<string, string> => ({ ...claudeToolsetEnv(spec), ...(spec.noBundledSkills ? { SLASH_COMMAND_TOOL_CHAR_BUDGET: SKILL_LIST_CHARS } : {}) });
 
 /** The permission rules' allow list: the usual set, or (NAT-SHELL1, not full) only the toolset's tools and the essentials. */
-export function claudeAllow(spec: SessionSpec): string[] {
-  if (slim(spec.toolset)) return [...claudeToolNames(spec.toolset!), ...claudeEssentialAllow()];
-  return [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools];
+export function claudeAllow(spec: SessionSpec, platform: NodeJS.Platform = process.platform): string[] {
+  const shells = platform === 'win32' ? withPowerShell : (t: string[]) => t;
+  if (slim(spec.toolset)) return [...shells(claudeToolNames(spec.toolset!)), ...claudeEssentialAllow()];
+  return [...shells(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools];
 }
 
 /** The MCP servers besides upa a session's mcp.json gets: none for a slim toolset (`--strict-mcp-config` keeps it so). */
@@ -538,7 +541,7 @@ export class Session {
         ],
         PreToolUse: [
           { matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] },
-          ...(spec.companion ? [{ matcher: 'Bash', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook, ['companion']), timeout: 15 }] }] : []),
+          ...(spec.companion ? [{ matcher: process.platform === 'win32' ? 'Bash|PowerShell' : 'Bash', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook, ['companion']), timeout: 15 }] }] : []),
         ],
       },
     };

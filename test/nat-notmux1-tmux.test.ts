@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   activateBundledTmux,
   DirectSessionHost,
-  NO_PTY_MESSAGE,
+  noPtyMessage,
   MAC_PTY_RELAY,
   ptyCommand,
   resolveSessionHostKind,
@@ -133,7 +133,7 @@ describe('NAT-NOTMUX1: tmux resolution order (bundled > system > direct)', () =>
 });
 
 describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
-  test('ptyCommand: util-linux script on Linux, BSD script on macOS, none on Windows or without script', () => {
+  test('ptyCommand: util-linux script on Linux, BSD script on macOS, none without script (Windows: win-terminal.test.ts)', () => {
     const find = (bin: string) => (bin === 'script' ? '/usr/bin/script' : null);
     const lin = ptyCommand(['/x/claude', '--model', "it's"], { SHELL: '/bin/zsh' }, 'linux', find)!;
     assert.equal(lin.file, '/usr/bin/script');
@@ -147,7 +147,7 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     assert.deepEqual(mac.args.slice(3, 8), ['/usr/bin/script', '-q', '/dev/null', '/bin/sh', '-c']);
     assert.match(mac.args[8]!, /^stty cols 200 rows 50 2>\/dev\/null; SHELL='\/bin\/zsh' exec '\/x\/claude' 'it'\\''s'$/);
     assert.equal(mac.args.length, 9);
-    assert.equal(ptyCommand(['/x/claude'], {}, 'win32', find), null);
+    assert.equal(ptyCommand(['/x/claude'], {}, 'win32', find), null, 'never script on Windows');
     assert.equal(ptyCommand(['/x/claude'], {}, 'linux', () => null), null);
   });
 
@@ -356,7 +356,7 @@ describe('NAT-NOTMUX1: the direct host gives Claude Code a terminal', () => {
     try {
       await host.startDirect('notmux1-nopty', { file: '/bin/true', args: [], cwd: dir, env: {}, tty: true, exitFile: path.join(dir, 'exit') });
       assert.equal(await host.hasSession('notmux1-nopty'), false);
-      assert.equal(await host.capturePane('notmux1-nopty'), NO_PTY_MESSAGE);
+      assert.equal(await host.capturePane('notmux1-nopty'), noPtyMessage());
       assert.equal(fs.readFileSync(path.join(dir, 'exit'), 'utf8').trim(), '127');
       await host.killSession('notmux1-nopty');
     } finally {

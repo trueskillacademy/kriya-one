@@ -409,7 +409,8 @@ function toolStep(name: string, input: any): Omit<Raw, 'n' | 'ts' | 'end' | 'sta
     case 'Task':
     case 'Agent':
       return { kind: 'agent', key: null, label: `Started a helper: ${clip(i.description, 80)}`, detail: { description: String(i.prompt ?? i.description ?? '') } };
-    case 'Bash': {
+    case 'Bash':
+    case 'PowerShell': {
       const b = bashLabel(String(i.command ?? ''), typeof i.description === 'string' ? i.description : undefined, i.run_in_background === true);
       const key = ['look', 'install', 'network', 'plan'].includes(b.kind) ? b.kind : b.kind === 'wait' ? 'wait' : null;
       // A command that looks at files is in "files"; every other command (ps, a version check…) in "commands".
@@ -582,7 +583,7 @@ export function summarize(lines: string[], o: { folder: string; redact: (s: stri
         if (c?.type !== 'tool_use') continue;
         counts.toolCalls++;
         const s = toolStep(String(c.name), c.input);
-        if (c.name === 'Bash') counts.commands++;
+        if (c.name === 'Bash' || c.name === 'PowerShell') counts.commands++;
         const r: Raw = { ...s, n: 0, ts, end: null, status: 'running', phase: null, gapS: 0, cat: s.cat ?? CAT[s.kind], extra: [] };
         raw.push(r);
         byId.set(String(c.id), r);

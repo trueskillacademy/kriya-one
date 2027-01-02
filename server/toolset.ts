@@ -10,6 +10,7 @@
 // stored with the worker, shown on its card. Only harnesses whose CLI takes a tool allow-list honour it (SHELL_SUPPORT);
 // the others run with their full tools and say so plainly ("shell toolset not supported"). Pure: no I/O, so every side
 // (container, hosts) can use it.
+import { withPowerShell } from './claudecode.ts';
 
 export type Toolset = 'full' | 'shell-web' | 'shell' | string[];
 /** Canonical internal value for the "Shell + image + web" preset (legacy `"shell"` resolves here). */
@@ -151,7 +152,7 @@ export const piToolNames = (r: Resolved) => names(PI, r);
 export const qwenToolNames = (r: Resolved) => names(QWEN, r);
 
 /** Claude Code's `--tools` value: "Bash,Read,WebSearch,WebFetch" or "Bash,WebSearch,WebFetch" for shell-web. null: full (no flag). */
-export const claudeToolsArg = (r: Resolved): string | null => (slim(r) ? claudeToolNames(r).join(',') : null);
+export const claudeToolsArg = (r: Resolved, windows = false): string | null => (slim(r) ? (windows ? withPowerShell(claudeToolNames(r)) : claudeToolNames(r)).join(',') : null);
 
 /**
  * The environment of a Claude Code worker on a non-full toolset (each checked in Claude Code 2.1.322 and 2.1.348: the

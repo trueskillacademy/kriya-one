@@ -4,6 +4,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"runtime"
 )
 
@@ -21,4 +23,9 @@ func probeOS() ProbeResult {
 
 func runGuarded(_ LaunchConfig) (int, error) {
 	return ExitGuardFailure, errors.New("kriya-win-guard can only execute guarded commands on Windows")
+}
+
+func ptyMain(_ []string) int {
+	fmt.Fprintln(os.Stderr, "kriya-win-guard pty: only on Windows")
+	return ExitGuardFailure
 }

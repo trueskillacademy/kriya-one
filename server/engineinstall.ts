@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -208,7 +209,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: FLOORS.agy,
     licence: "proprietary (Google's terms): not in the image, installed from Google's download on first use",
     host: 'storage.googleapis.com',
-    target: () => path.join(agyBinDir(), 'agy'),
+    target: () => path.join(agyBinDir(), process.platform === 'win32' ? 'agy.exe' : 'agy'),
     script: (l) =>
       l?.url && l.sha512
         ? `${agyLatestLines(agyBinDir(), { url: l.url, sha512: l.sha512, version: l.version })} && echo "Checked against the sha512 of Google's manifest and installed."`
@@ -497,6 +498,48 @@ const WIN_NPM_SPECS: Partial<Record<CliId, { pkg: string; extra?: string[] }>> =
   qwen: { pkg: QWEN_PACKAGE, extra: ['--omit=optional'] },
 };
 
+/**
+ * Antigravity on Windows: Google's own download (the file its install.ps1 takes), a plain .exe named by the release
+ * manifest with its sha512. It is written beside `target`, checked, and only then put in its place.
+ */
+export async function downloadAgyExe(latest: Latest | undefined, target: string, fetcher: typeof fetch = fetch, onBytes: (n: number) => void = () => {}): Promise<void> {
+  if (!latest?.url || !latest.sha512) throw new Error("Google's list of releases could not be read, and Kriya has no fixed version for Windows");
+  const part = `${target}.part`;
+  const old = `${target}.old`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    const r = await fetcher(latest.url, { signal: AbortSignal.timeout(30 * 60_000) });
+    if (!r.ok || !r.body) throw new Error(`${latest.url} answered HTTP ${r.status}`);
+    const hash = crypto.createHash('sha512');
+    const out = await fs.promises.open(part, 'w');
+    let n = 0;
+    let head = Buffer.alloc(0);
+    try {
+      for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
+        if (head.length < 2) head = Buffer.concat([head, c]).subarray(0, 2);
+        hash.update(c);
+        await out.writeFile(c);
+        onBytes((n += c.length));
+      }
+    } finally {
+      await out.close();
+    }
+    if (hash.digest('hex') !== latest.sha512) throw new Error(`Antigravity CLI ${latest.version}: the download does not match the sha512 of Google's manifest: not installed`);
+    if (head.toString('latin1') !== 'MZ') throw new Error(`Antigravity CLI ${latest.version}: the download is not a Windows program: not installed`);
+    // A running agy.exe can't be overwritten, but it can be moved aside.
+    fs.rmSync(old, { force: true, maxRetries: 3 });
+    if (fs.existsSync(target)) fs.renameSync(target, old);
+    fs.renameSync(part, target);
+  } finally {
+    fs.rmSync(part, { force: true });
+    try {
+      fs.rmSync(old, { force: true });
+    } catch {
+      /* still running: gone with the next update */
+    }
+  }
+}
+
 function runScript(id: CliId, latest?: Latest, totalBytes: number = EST_DOWNLOAD_BYTES[id]): Promise<{ code: number; tail: string }> {
   fs.mkdirSync(path.dirname(logFile(id)), { recursive: true, mode: 0o700 });
   const log = fs.createWriteStream(logFile(id), { flags: 'a', mode: 0o600 });
@@ -550,6 +593,16 @@ function runScript(id: CliId, latest?: Latest, totalBytes: number = EST_DOWNLOAD
     }
     if (shown) set(id, { progress: shown });
   };
+  if (process.platform === 'win32' && id === 'agy') {
+    stopPoll();
+    let shownAt = 0;
+    const done = (code: number, line: string) => (log.end(`${line}\n[exit ${code}]\n`), { code, tail: line });
+    return downloadAgyExe(latest, SPECS.agy.target(), _test.fetcher, (n) => {
+      if (Date.now() - shownAt < 250) return;
+      shownAt = Date.now();
+      downloads.progress(dlId(id), Math.min(n, totalBytes), totalBytes, `Downloading ${SPECS[id].label}…`);
+    }).then(() => done(0, "Checked against the sha512 of Google's manifest and installed."), (e: Error) => done(1, e.cause instanceof Error ? `${e.message}: ${e.cause.message}` : e.message));
+  }
   if (process.platform === 'win32') {
     const winNpm = WIN_NPM_SPECS[id];
     if (!winNpm) {

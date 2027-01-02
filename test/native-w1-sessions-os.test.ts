@@ -157,7 +157,7 @@ describe('X10 & X12: Quoted pure-Node hooks with spaces & Windows Git Bash detec
     );
     assert.equal(
       winCmd,
-      '"C:\\Program Files\\Kriya One\\runtime\\node\\node.exe" "C:\\Program Files\\Kriya One\\app\\bin\\upa-hook.mjs" stop',
+      "C:/Program' 'Files/Kriya' 'One/runtime/node/node.exe C:/Program' 'Files/Kriya' 'One/app/bin/upa-hook.mjs stop",
     );
 
     // Real end-to-end execution of bin/upa-hook.mjs from a path with spaces via /bin/sh -c (zero jq, zero bash)
@@ -419,7 +419,7 @@ describe('L5/L10/L11/L13/L15 & X3/X7/X9/X13/X14/X15/X20: Cross-OS lifecycle and 
   });
 
   test('seedClaudeOnboarding pre-seeds ~/.claude.json non-destructively and preserves user fields (L13)', async () => {
-    const { seedClaudeOnboarding } = await import('../server/claudeseed.ts');
+    const { claudeFolderName, seedClaudeOnboarding } = await import('../server/claudeseed.ts');
     const dir = tmpDir('kriya-seed-');
     try {
       const file = path.join(dir, '.claude.json');
@@ -430,7 +430,7 @@ describe('L5/L10/L11/L13/L15 & X3/X7/X9/X13/X14/X15/X20: Cross-OS lifecycle and 
       assert.equal(data.hasCompletedOnboarding, true);
       assert.equal(data.userTokenHint, 'keep-me');
       assert.equal(data.projects['/existing'].custom, 1);
-      assert.equal(data.projects[path.resolve('/work/master')].hasTrustDialogAccepted, true);
+      assert.equal(data.projects[claudeFolderName(path.resolve('/work/master'))].hasTrustDialogAccepted, true);
 
       // Idempotent second call
       const r2 = seedClaudeOnboarding(['/work/master'], { configDir: dir });

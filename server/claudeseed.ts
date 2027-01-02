@@ -14,6 +14,9 @@ export interface SeedClaudeOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** A folder as Claude Code spells it in .claude.json: on Windows with forward slashes. */
+export const claudeFolderName = (folder: string, platform: NodeJS.Platform = process.platform): string => (platform === 'win32' ? folder.replace(/\\/g, '/') : folder);
+
 /** The folder's names Claude Code may look for: as written and, behind a link (/tmp on a Mac, a folder on another disk), the real one. */
 function namesOf(folder: string): string[] {
   const written = path.resolve(folder);
@@ -66,7 +69,7 @@ export function seedClaudeOnboarding(
     changed = true;
   }
 
-  for (const resolved of folders.filter(Boolean).flatMap(namesOf)) {
+  for (const resolved of folders.filter(Boolean).flatMap(namesOf).map((f) => claudeFolderName(f))) {
     if (projects[resolved]?.hasTrustDialogAccepted === true) continue;
     projects[resolved] = { ...(projects[resolved] && typeof projects[resolved] === 'object' ? projects[resolved] : {}), hasTrustDialogAccepted: true };
     changed = true;

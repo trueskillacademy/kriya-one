@@ -2115,11 +2115,12 @@ export class VoiceHost {
           });
           const t0 = Date.now();
           try {
-            const ttsRes = await this.holding(ttsBackend, () => ttsBackend.tts({
+            // As a real request runs: one that fails on the graphics card moves to the processor.
+            const ttsRes = await this.runConcreteWithRetry(ttsBackend.id, (b) => b.tts({
               text: VOICE_SELF_TEST_PHRASE,
               model: activeTts,
               language: config.nativeVoice?.language || 'en',
-            }));
+            }), undefined, activeTts, 'tts');
             const audio = ttsRes?.audio;
             const isBareWavHeader =
               Buffer.isBuffer(audio) &&
@@ -2135,13 +2136,13 @@ export class VoiceHost {
               label: 'Testing voice recognition & speech synthesis…',
               pct: 95,
             });
-            const asrRes = await this.holding(asrBackend, () => asrBackend.transcribe({
+            const asrRes = await this.runConcreteWithRetry(asrBackend.id, (b) => b.transcribe({
               audio,
               mime: ttsRes.type || 'audio/wav',
               ext: 'wav',
               model: activeAsr,
               language: config.nativeVoice?.language || 'en',
-            }));
+            }), undefined, activeAsr, 'asr');
             const transcript = String(asrRes?.text ?? '').trim();
             if (!transcript) {
               throw new Error('speech recognition self-test returned empty transcript');

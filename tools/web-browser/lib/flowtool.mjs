@@ -261,9 +261,10 @@ const MCP_TEMPLATE = `// MCP server of a tool made by flow_to_tool from a record
 // runtime.mjs runs each one as fetch() inside the user's logged-in browser session (no credentials here), checks the
 // approval of every verb that changes data, and wraps the results as untrusted content.
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { browserFetcher, run, upaClient } from './runtime.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || new URL('../../../node_modules', import.meta.url).pathname;
+const SDK = process.env.UPA_NODE_MODULES ? pathToFileURL(process.env.UPA_NODE_MODULES).href : new URL('../../../node_modules', import.meta.url).href;
 const { McpServer } = await import(\`\${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js\`);
 const { StdioServerTransport } = await import(\`\${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js\`);
 const { z } = await import(\`\${SDK}/zod/index.js\`).catch(() => import(\`\${SDK}/zod/lib/index.mjs\`));

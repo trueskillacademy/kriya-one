@@ -19,6 +19,9 @@ func (s *stringList) Set(v string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pty" {
+		os.Exit(ptyMain(os.Args[2:]))
+	}
 	var (
 		probe             bool
 		planPath          string

@@ -126,9 +126,13 @@ function Fetch([string]$u, [string]$out) {
 function Test-ReleaseSignature([string]$file, [string]$sums) { }
 
 # ---------------------------------------------------------------- what runs now: Kriya's server and its window
-$Port = 8810
 $EnvFile = Join-Path $Inst 'kriya-one.env'
-if (Test-Path -LiteralPath $EnvFile) { foreach ($l in (Get-Content -LiteralPath $EnvFile)) { if ($l -match '^KRIYA_ONE_PORT=["'']?(\d+)') { $Port = [int]$Matches[1] } } }
+# The port of this Kriya: 8810, or what Setup chose when another program had that one.
+function Read-Port {
+  if (Test-Path -LiteralPath $EnvFile) { foreach ($l in (Get-Content -LiteralPath $EnvFile)) { if ($l -match '^KRIYA_ONE_PORT=["'']?(\d+)') { return [int]$Matches[1] } } }
+  return 8810
+}
+$Port = Read-Port
 # 0.5.0: Kriya One 0.4 (the image-based install) owns this instance (its kriya-one.env and port): never install over it.
 if ((Test-Path -LiteralPath $EnvFile) -and (Select-String -LiteralPath $EnvFile -Pattern '^KRIYA_ONE_IMAGE=' -Quiet) -and -not (Select-String -LiteralPath $EnvFile -Pattern '^KRIYA_RUNTIME=native' -Quiet)) {
   Die "$Inst belongs to Kriya One 0.4 (the image-based install, port $Port); this app won't change or reuse it. To move over: remove it (kriya-one uninstall; its files stay), move $Inst aside (e.g. to $Inst-0.4; your memory files stay in its data/master/memory), run this again, then sign in again. Nothing was changed."
@@ -152,6 +156,20 @@ function Native([string]$action) {
   if ($Data) { $a += @('-Data', $Data) }
   if ($action -eq 'start') { $a += '-NoWait' }
   & $ps @a *>> (Join-Path $Cache 'install-app.log')
+}
+# Setup starts Kriya, which stays: Start-Process's own waiting covers the whole process tree and so never ended. Only
+# Setup's own process is waited for here. Its exit code, or why it could not start.
+function Invoke-Setup([string]$exe, [string[]]$argv, [int]$every = 10) {
+  try {
+    $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
+    $null = $p.Handle # (Windows PowerShell 5.1 gives an exit code only when the handle was taken while it ran)
+    $t0 = [DateTime]::UtcNow; $next = $every
+    while (-not $p.WaitForExit(250)) {
+      $s = [int]([DateTime]::UtcNow - $t0).TotalSeconds
+      if ($s -ge $next) { Step 'install' "Still installing ($s s). This takes a minute or two."; $next = $s + $every }
+    }
+    $p.ExitCode
+  } catch { "could not start: $($_.Exception.Message)" }
 }
 function Journal([string]$status, [string]$reason = '') {
   if (-not (Test-Path -LiteralPath $Inst)) { return }
@@ -307,7 +325,8 @@ try {
   Stop-Shell
   $log = Join-Path $Cache "setup-$V.log"
   if (-not $RealWindows) { & chmod +x $Setup } # (a test run off Windows: the fake Setup is a script)
-  $code = try { (Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', "/LOG=`"$log`"") -Wait -PassThru).ExitCode } catch { "could not start: $($_.Exception.Message)" }
+  $code = Invoke-Setup $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', "/LOG=`"$log`"")
+  $Port = Read-Port
   $NewBuild = BuildOf $AppDir
   function Restore([string]$why) {
     if (-not (Test-Path -LiteralPath $Keep)) { Journal 'failed' $why; Die "Kriya One $V didn't install ($why). Setup's log: $log" }
