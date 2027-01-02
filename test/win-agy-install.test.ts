@@ -37,6 +37,20 @@ test('a wrong sha512, a page instead of a program, or an error: nothing is insta
   assert.deepEqual(left(dir), ['agy.exe']);
 });
 
+test('when the new one can’t be put in its place (a virus scanner holds it), the old one is back', async (t) => {
+  const dir = tmpDir('agy-');
+  const target = path.join(dir, 'agy.exe');
+  fs.writeFileSync(target, 'old');
+  const real = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (a: string, b: string) => {
+    if (a.endsWith('.part')) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    real(a, b);
+  });
+  await assert.rejects(downloadAgyExe({ version: '1.6.7', source: 'manifest', url, sha512 }, target, served(EXE)), /EPERM/);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old');
+  assert.deepEqual(left(dir), ['agy.exe']);
+});
+
 test('without the manifest it says so in plain words (there is no pinned Windows build)', async () => {
   await assert.rejects(downloadAgyExe(undefined, path.join(tmpDir('agy-'), 'agy.exe'), served(EXE)), /Google's list of releases could not be read/);
 });

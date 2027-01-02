@@ -31,6 +31,10 @@ test('deleting is seen, however it is written', () => {
   ]) assert.ok(d(c, docs) && !d(c, docs)!.own, c);
   assert.ok(d('del x', docs, 'win32'));
   assert.ok(d('powershell -c "Remove-Item x"', docs, 'win32'));
+  // Companion's shell on a PC without Git Bash is PowerShell.
+  for (const c of ['Get-ChildItem *.tmp | Remove-Item', 'gci | % { $_.Delete() }', "[System.IO.File]::Delete('x')", "[IO.Directory]::Delete('x', $true)", 'Re`move-Item x', 'Microsoft.PowerShell.Management\\Remove-Item x', 'Clear-Content x', 'clc x', 'Clear-RecycleBin -Force', 'ri x', 'RM x'])
+    assert.ok(d(c, docs, 'win32') && !d(c, docs, 'win32')!.own, c);
+  for (const c of ['Get-ChildItem', 'Get-Content form.txt', 'Write-Output deleted', 'Get-Process | Sort-Object CPU', 'Copy-Item a b']) assert.equal(d(c, docs, 'win32'), null, c);
 });
 
 test('its own folder needs no question; anything that might be elsewhere does', () => {

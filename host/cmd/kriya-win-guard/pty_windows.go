@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -126,7 +127,11 @@ func runPty(argv []string, cols, rows int) (int, error) {
 	envBlock := buildEnvBlock(env)
 	var pi syscall.ProcessInformation
 	const extendedStartupInfoPresent = 0x00080000
-	if err := syscall.CreateProcess(appp, linep, nil, nil, false, extendedStartupInfoPresent|createUnicodeEnvironment|createSuspended, envBlockPtr(envBlock), nil, &si.StartupInfo, &pi); err != nil {
+	err = syscall.CreateProcess(appp, linep, nil, nil, false, extendedStartupInfoPresent|createUnicodeEnvironment|createSuspended, envBlockPtr(envBlock), nil, &si.StartupInfo, &pi)
+	runtime.KeepAlive(list) // si holds its address as a number only
+	runtime.KeepAlive(si)
+	runtime.KeepAlive(envBlock)
+	if err != nil {
 		closeConsole()
 		if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) || errors.Is(err, syscall.ERROR_PATH_NOT_FOUND) {
 			return exitPtyNotFound, fmt.Errorf("%s: %w", app, err)

@@ -56,6 +56,8 @@ test('the hook of a Windows host worker is one word that both shells run', () =>
 test('winHookWord', () => {
   assert.equal(winHookWord('C:\\a\\node.exe'), 'C:/a/node.exe');
   assert.equal(winHookWord("C:\\O'Neil (x) & $y\\n.exe"), `C:/O"'"Neil' ('x') & $'y/n.exe`);
+  // PowerShell takes the typographic apostrophes for quotes too: inside '…' one would end the word.
+  assert.equal(winHookWord('C:\\Jane’s PC\\n.exe'), `C:/Jane"’"s' 'PC/n.exe`);
 });
 
 test('Kriya’s own chat on Windows: PowerShell wherever Bash is allowed', () => {
@@ -65,6 +67,13 @@ test('Kriya’s own chat on Windows: PowerShell wherever Bash is allowed', () =>
   assert.ok(!session.claudeAllow({ ...spec, builtinAllow: ['Read'] }, 'win32').includes('PowerShell'), 'no shell, no PowerShell');
   const slim = { ...spec, toolset: ts.resolveToolset('shell-web', 'claude', true) };
   assert.deepEqual(session.claudeAllow(slim, 'win32').slice(0, 2), ['Bash', 'PowerShell']);
+});
+
+test('a session that may not use Bash may not use PowerShell either (Live review, the meeting coach, untrusted reading)', () => {
+  const deny = session.claudeDeny({ deny: ['Bash', 'WebFetch', 'Bash(git push:*)'] } as any, 'win32');
+  for (const r of ['Bash', 'PowerShell', 'WebFetch', 'Bash(git push:*)', 'PowerShell(git push:*)']) assert.ok(deny.includes(r), r);
+  assert.ok(!session.claudeDeny({ deny: ['Bash'] } as any, 'linux').includes('PowerShell'));
+  assert.ok(!session.claudeDeny({} as any, 'win32').includes('PowerShell'), 'a session with a shell keeps it');
 });
 
 describe('for real, on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {

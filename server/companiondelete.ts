@@ -19,12 +19,14 @@ const SIGNS = [
   // Python, Node, Perl, Ruby in one line
   /\bos\.(?:remove|unlink|rmdir|removedirs)\b|\brmtree\b|\.unlink\b|\bunlink(?:Sync)?\s*\(|\brm(?:dir)?Sync\b|\bfs(?:\.promises)?\.rm(?:dir)?\b|\bsend2trash\b|\bFileUtils\.rm|\bFile\.delete\b/,
 ];
-const WINDOWS = word('del|erase|rd|ri|remove-item', 'i');
+// PowerShell too: its short names, a cmdlet with its module's name before it, emptying a file, and .NET's own Delete.
+const WINDOWS = [word(String.raw`(?:[\w.]+\\)?(?:rm|rmdir|del|erase|rd|ri|remove-item|clc|clear-content|clear-recyclebin)`, 'i'), /(?:::|\.)delete\s*\(/i];
 const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'trash', 'trash-put']);
 
 function deletes(s: string, platform: NodeJS.Platform) {
   const bare = s.replace(/\\\r?\n/g, ' ').replace(/["'\\]/g, ''); // r\m and 'rm' are rm
-  return [s, bare].some((t) => SIGNS.some((r) => r.test(t)) || (platform === 'win32' && WINDOWS.test(t)));
+  const win = platform === 'win32' ? [s, bare, s.replace(/[`^"']/g, '')] : []; // Re`move-Item and d^el are what they say
+  return [s, bare].some((t) => SIGNS.some((r) => r.test(t))) || win.some((t) => WINDOWS.some((r) => r.test(t)));
 }
 
 /** The command's parts as plain words; null when what it does can only be told by running it. */

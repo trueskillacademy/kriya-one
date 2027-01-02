@@ -529,7 +529,12 @@ export async function downloadAgyExe(latest: Latest | undefined, target: string,
     // A running agy.exe can't be overwritten, but it can be moved aside.
     fs.rmSync(old, { force: true, maxRetries: 3 });
     if (fs.existsSync(target)) fs.renameSync(target, old);
-    fs.renameSync(part, target);
+    try {
+      fs.renameSync(part, target);
+    } catch (e) {
+      if (fs.existsSync(old)) fs.renameSync(old, target); // (a virus scanner may hold the new one)
+      throw e;
+    }
   } finally {
     fs.rmSync(part, { force: true });
     try {

@@ -406,6 +406,9 @@ export function claudeAllow(spec: SessionSpec, platform: NodeJS.Platform = proce
   return [...shells(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools];
 }
 
+/** What the session may not use: on Windows a session without Bash has no PowerShell either. */
+export const claudeDeny = (spec: Pick<SessionSpec, 'deny'>, platform: NodeJS.Platform = process.platform): string[] => [...DENY, ...(platform === 'win32' ? withPowerShell(spec.deny ?? []) : (spec.deny ?? []))];
+
 /** The MCP servers besides upa a session's mcp.json gets: none for a slim toolset (`--strict-mcp-config` keeps it so). */
 export const claudeMcpServers = (spec: SessionSpec) => (slim(spec.toolset) ? {} : engineToolServers('claude', spec.mcpServers));
 
@@ -525,7 +528,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: claudeAllow(spec),
-        deny: [...DENY, ...(spec.deny ?? []), ...(isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
+        deny: [...claudeDeny(spec), ...(isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
