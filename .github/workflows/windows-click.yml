@@ -21,11 +21,13 @@ jobs:
     outputs:
       from: ${{ steps.p.outputs.from }}
       parts: ${{ steps.p.outputs.parts }}
+      rest: ${{ steps.p.outputs.rest }}
     steps:
       - uses: actions/checkout@v4
       - id: p
         run: |
           echo "from=$(jq -r .package_from_run ci/click/plan.json)" >> "$GITHUB_OUTPUT"
+          echo "rest=$(jq -c '.rest' ci/click/plan.json)" >> "$GITHUB_OUTPUT"
           echo "parts=$(jq -r '.parts | join(" ")' ci/click/plan.json)" >> "$GITHUB_OUTPUT"
 
   package:
@@ -257,3 +259,102 @@ jobs:
           name: click-update
           path: C:\click\out
           retention-days: 10
+
+  rest:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && needs.plan.outputs.rest != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.rest) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CLICK_OUT: C:\click\out
+      CLICK_STATE: C:\click\state
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ci
+            web
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright-core@1.64.1
+        working-directory: ci/click
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: C:\click\package
+          run-id: ${{ needs.plan.outputs.from || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: |
+          Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
+          ci\click\win.ps1 channel
+      - run: ci\click\win.ps1 install
+        timeout-minutes: 9
+      - name: Kriya answers after the install, else nothing is clicked
+        id: up
+        if: ${{ !cancelled() }}
+        run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
+      - run: ci\click\window.ps1
+        if: ${{ !cancelled() && steps.up.outcome == 'success' && matrix.part == 'window' }}
+        timeout-minutes: 5
+      - run: node ci\click\block1.mjs setup
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 9
+      - run: node ci\click\block3.mjs ${{ matrix.part }}
+        if: ${{ !cancelled() && steps.up.outcome == 'success' && matrix.part != 'window' }}
+        timeout-minutes: 14
+      - run: ci\click\win.ps1 restart
+        if: ${{ !cancelled() && steps.up.outcome == 'success' && matrix.part == 'newapp' }}
+        timeout-minutes: 5
+      - run: node ci\click\block3.mjs newapp-after
+        if: ${{ !cancelled() && steps.up.outcome == 'success' && matrix.part == 'newapp' }}
+        timeout-minutes: 3
+      - name: Every step once more (red when one failed or nothing was clicked)
+        if: always()
+        run: node ci\click\tally.mjs 0-01 3-02-1-07 ${{ matrix.ids }}
+      - name: Logs
+        if: always()
+        run: ci\click\win.ps1 logs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: click-${{ matrix.part }}
+          path: C:\click\out
+          retention-days: 10
+
+  diag:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && contains(needs.plan.outputs.parts, 'diag') }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CLICK_OUT: C:\click\out
+      CLICK_STATE: C:\click\state
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci
+          sparse-checkout-cone-mode: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: C:\click\package
+          run-id: ${{ needs.plan.outputs.from || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: |
+          $s = (Get-ChildItem C:\click\package -Recurse -Filter 'KriyaOne-Setup-*.exe')[0].FullName
+          $p = Start-Process $s -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru; $null = $p.Handle; $p.WaitForExit(180000); $p.ExitCode
+      - run: ci\click\diag.ps1
+        timeout-minutes: 4

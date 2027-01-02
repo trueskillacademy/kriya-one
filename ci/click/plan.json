@@ -1,1 +1,7 @@
-{ "package_from_run": "", "parts": ["first", "update"] }
+{
+ "package_from_run": "53294652630",
+ "parts": [
+  "diag"
+ ],
+ "rest": []
+}

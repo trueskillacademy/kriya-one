@@ -70,8 +70,8 @@ export async function start({ size = { width: 1536, height: 864 }, signedIn = tr
   return S;
 }
 /** A step that is not done by a page. */
-export function note(id, clicked, expected, ok, seen) {
-  const r = { id, clicked, expected, seen: String(seen).slice(0, 1500), result: ok === null ? 'skipped' : ok ? 'OK' : 'FAIL', at: new Date().toISOString(), ms: 0, faults: [] };
+export function note(id, clicked, expected, ok, seen, shot) {
+  const r = { id, clicked, expected, seen: String(seen).slice(0, 1500), result: ok === null ? 'skipped' : ok ? 'OK' : 'FAIL', at: new Date().toISOString(), ms: 0, faults: [], ...(shot ? { shot } : {}) };
   const was = results.findIndex((x) => x.id === id);
   if (was >= 0) results[was] = r;
   else results.push(r);

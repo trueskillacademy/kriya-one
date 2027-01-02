@@ -75,10 +75,10 @@ switch ($Do) {
     Note '0-03-powershell-in-7' 'Typed powershell inside PowerShell 7, asked for Get-FileHash' 'It is known there' ($said -match '(?m)^Get-FileHash\s*$') $said
   }
   'install-old' {
-    $r = In-PowerShell 'irm https://github.com/trueskillacademy/kriya-one/releases/latest/download/install-app.ps1 | iex' 'install-old'
+    $r = In-PowerShell 'irm https://github.com/trueskillacademy/kriya-one/releases/latest/download/install-app.ps1 | iex' 'install-old' 200
     $h = Wait-Health; Start-Sleep 8
     Screen '3-01-install-released'
-    Note '3-01-install-released' 'Installed the released version with its own one line' '0.5.14 answers' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.14*') "code $($r.code) after $($r.seconds) s; build $($h.build); $($r.said)"
+    Note '3-01-install-released' 'Installed the released version with its own one line' '0.5.14 answers (its installer is known not to give the prompt back; 0.5.16 mends that)' ($h.build -like '0.5.14*' -and (-not $r.done -or $r.code -eq 0)) "prompt back: $($r.done); code $($r.code) after $($r.seconds) s; build $($h.build); $($r.said)"
     Tree | ConvertTo-Json | Set-Content "$Work\tree-old.json"
   }
   'restart' {

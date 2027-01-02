@@ -19,6 +19,15 @@ const menu = async (name) => {
   await p.mouse.click(...free, { button: 'right' });
   await p.getByRole('menuitem', { name }).click();
 };
+/** Kriya's window in one of its forms: the icon has only the button that opens the window again; the forms are in the window. */
+const form = async (f) => {
+  const grow = p.locator('#kriya .k-grow');
+  if (await grow.isVisible()) await p.locator('#kriya .k-mini').hover(), await grow.click();
+  const b = p.locator(`#kriya [data-form="${f}"]`);
+  await b.click();
+  await sleep(700);
+  return p.locator('.kw').first().boundingBox();
+};
 const frameText = (id) => win(id).locator('iframe').first().contentFrame().locator('body').innerText();
 
 if (part === 'desk') {
@@ -119,13 +128,11 @@ if (part === 'desk') {
     await p.locator('.wg[data-w=autos]').waitFor();
   });
   await p.keyboard.press('Escape');
-  for (const form of ['left', 'right', 'mini', 'float'])
-    await step(`4-14-kriya-${form}`, `Kriya’s window: the form “${form}”`, 'It takes that place', async () => {
-      const b = p.locator(`#kriya [data-form="${form}"], #kriya [data-to="${form}"]`).first();
-      if (await b.count()) await b.click();
-      else await p.evaluate((f) => { throw new Error(`no button for ${f}: ${[...document.querySelectorAll('#kriya button')].map((x) => x.title || x.ariaLabel).join(' | ')}`); }, form);
-      await sleep(700);
-      return JSON.stringify(await p.locator('.kw').first().boundingBox());
+  for (const [f, ok] of [['left', (b) => b.x < 20 && b.height > 500], ['right', (b) => b.x + b.width > 1500 && b.height > 500], ['mini', (b) => b.width < 120], ['float', (b) => b.width > 250 && b.height < 700]])
+    await step(`4-14-kriya-${f}`, `Kriya’s window: the form “${f}”`, 'It takes that place', async () => {
+      const b = await form(f);
+      must(ok(b), `it stands at ${JSON.stringify(b)}`);
+      return JSON.stringify(b);
     });
   await step('4-15-small-window', 'Made the browser window small: 900 x 600', 'Everything in reach, nothing wider than the screen', async () => {
     await p.setViewportSize({ width: 900, height: 600 });
@@ -138,7 +145,11 @@ if (part === 'desk') {
   });
 }
 if (part === 'office') {
-  await os();
+  await step('5-0-office-start', 'Opened the OS view, fixed Kriya’s window to the left', 'Her text field is there', async () => {
+    await os();
+    await form('left');
+    await p.locator('#kriya .k-ask textarea').first().click();
+  });
   for (const [app, seen, edited] of [['sheet', null, null], ['document', /made by the click-through/, /edited later/], ['presentation', /Click talk|Second slide/, /edited later/]]) {
     await step(`5-1-${app}-make`, `Asked Kriya for a small ${app}`, 'It is made in the open window', async () => {
       const said = await tell(p, `Please make a small ${app}.`, { answer: new RegExp(`The ${app} is made`), ms: 90_000 });
@@ -240,10 +251,21 @@ if (part === 'apps') {
     await p.reload();
     await p.getByText('Click card').first().waitFor();
   });
-  await step('6-08-music', 'Music Player: added a local sound file and pressed play', 'The song plays: the time runs', async () => {
+  await step('6-08-music', 'Made a sound file on this computer, asked Kriya to play it, pressed Play if it was not playing', 'The song is in the player and its time runs', async () => {
+    const wav = path.join(STATE, 'click-song.wav'), n = 8000 * 20, b = Buffer.alloc(44 + n * 2);
+    b.write('RIFF', 0), b.writeUInt32LE(36 + n * 2, 4), b.write('WAVEfmt ', 8), b.writeUInt32LE(16, 16), b.writeUInt16LE(1, 20), b.writeUInt16LE(1, 22), b.writeUInt32LE(8000, 24), b.writeUInt32LE(16000, 28), b.writeUInt16LE(2, 32), b.writeUInt16LE(16, 34), b.write('data', 36), b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(6000 * Math.sin((i / 8000) * 2 * Math.PI * 440)), 44 + i * 2);
+    fs.writeFileSync(wav, b);
     await os();
+    const said = await tell(p, `Please play the click song ${wav}`, { answer: /The song is in the player/, ms: 60_000 });
+    must(!/error|missing/i.test(said), said);
     await open('tool:music-player');
-    return (await frameText('tool:music-player')).replace(/\s+/g, ' ').slice(0, 400);
+    const f = win('tool:music-player').locator('iframe').first().contentFrame();
+    await f.getByText('Click song').first().waitFor({ timeout: 20_000 });
+    await sleep(2500);
+    const time = () => f.locator('#pos').innerText();
+    if ((await time()) === '0:00') await f.locator('#tap').isVisible() ? await f.locator('#tap').click() : await f.locator('#play').click();
+    return until('the time runs', async () => (await time()) > '0:02' && `at ${await time()} of ${await f.locator('#dur').innerText()}`, 15_000);
   });
   await step('6-09-help', 'Classic: Help, searched for “vault”', 'Help opens and finds something', async () => {
     await p.goto(`${BASE}/`);
@@ -358,10 +380,41 @@ if (part === 'look') {
     await osReady(p);
     await p.click('#back');
     await p.waitForSelector('#composer', { state: 'visible' });
-    await p.locator('.model-switch').first().click();
-    await p.locator('.model-menu').waitFor();
+    // Kriya One has one chip for the engine and its model (#one-engine).
+    await p.locator('#one-engine').click();
+    const menu = p.locator('.one-menu:visible').first();
+    await menu.waitFor();
     await sleep(1500);
-    return (await p.locator('.model-menu').innerText()).replace(/\s+/g, ' ').slice(0, 400);
+    const rows = await menu.locator('[data-model]').count();
+    must(rows > 0, `no model in the menu: ${await menu.innerText()}`);
+    return `${rows} models: ${(await menu.innerText()).replace(/\s+/g, ' ').slice(0, 400)}`;
   });
+}
+if (part === 'away') {
+  const { execFileSync } = await import('node:child_process');
+  const ps = (...a) => execFileSync('pwsh', ['-NoProfile', '-File', ...a], { encoding: 'utf8', timeout: 100_000 }).trim();
+  const native = (what) => ps('ci/click/native.ps1', what);
+  const says = p.locator('.os-away');
+  for (const [id, how, off, on] of [['frozen', 'Kriya’s server stands still', () => ps('ci/click/freeze.ps1', 'stop'), () => ps('ci/click/freeze.ps1', 'go')], ['ended', 'Kriya’s server was ended', () => native('stop'), () => native('start')]]) {
+    await step(`10-1-${id}-before`, 'Opened the OS view', 'Whole, without the message', async () => {
+      const r = await os();
+      must(!(await says.count()), 'the message is there already');
+      return r;
+    });
+    S.quiet.on = true; // requests that fail are what this is about
+    await step(`10-2-${id}-message`, how, '“Kriya isn’t answering. I keep trying.” with Reload, after 20 to 30 s', async () => {
+      const t = Date.now(), did = off();
+      await says.waitFor({ state: 'visible', timeout: 60_000 });
+      must(/isn.t answering/.test(await says.innerText()) && (await says.getByRole('button', { name: 'Reload' }).count()), await says.innerText());
+      return `${did}; after ${Math.round((Date.now() - t) / 1000)} s: ${(await says.innerText()).replace(/\s+/g, ' ')}`;
+    });
+    await step(`10-3-${id}-stays`, 'Waited ten seconds more', 'The message stays', async () => (await sleep(10_000), must(await says.isVisible(), 'it went away although nothing answers')));
+    await step(`10-4-${id}-back`, 'Kriya answers again', 'The message goes away by itself; the desktop is whole', async () => {
+      const did = on();
+      await says.waitFor({ state: 'detached', timeout: 40_000 });
+      return `${did.slice(0, 200)}; ${await osReady(p)}`;
+    });
+    S.quiet.on = false;
+  }
 }
 await S.end();
