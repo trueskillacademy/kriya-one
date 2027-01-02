@@ -230,6 +230,15 @@ Source code: https://github.com/git/git/tree/v2.56.1 (upstream build scripts:
 https://github.com/desktop/dugite-native/releases/tag/v2.56.1-1 and
 https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1).
 
+### Microsoft Visual C++ runtime (Windows installer only)
+
+Five unmodified files of the Visual C++ runtime 14.44.35211 (`msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_atomic_wait.dll`,
+`vcruntime140.dll`, `vcruntime140_1.dll`; Copyright (c) Microsoft Corporation) ship in `app\vendor\vcruntime` and are put
+beside the native voice engine, which needs them (`server/winvcruntime.ts`). **Proprietary**: the Microsoft Visual Studio
+2022 licence terms, "Distributable Code" (https://learn.microsoft.com/visualstudio/releases/2022/redistribution), which
+let a Visual Studio licensee (Community counts) ship them with a program. Taken from Microsoft's own package, pinned by
+SHA-256 (`scripts/bundle-vcruntime.mjs`); notice: `app\vendor\vcruntime\NOTICE.txt`.
+
 ## Downloaded at run time, on first use (not in this repository)
 
 | Component | When, how and where | Licence / terms |

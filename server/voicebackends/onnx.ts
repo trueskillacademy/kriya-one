@@ -10,6 +10,7 @@ import {
   onnxNodeModulesDir,
   voiceEngineRoot,
 } from '../voiceengineinstall.ts';
+import { placeVcRuntime } from '../winvcruntime.ts';
 import type {
   VoiceBackend,
   VoiceBackendStartOptions,
@@ -79,6 +80,8 @@ export class OnnxVoiceBackend implements VoiceBackend {
 
     const token = crypto.randomBytes(24).toString('hex');
     const nm = onnxNodeModulesDir(engineRoot);
+    // An engine set up by an older Kriya does not have them yet.
+    if (process.platform === 'win32') placeVcRuntime(path.join(nm, 'onnxruntime-node', 'bin', 'napi-v6', 'win32', process.arch));
     const delim = process.platform === 'win32' ? ';' : ':';
     const existingNodePath = process.env.NODE_PATH ? `${delim}${process.env.NODE_PATH}` : '';
 
