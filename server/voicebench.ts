@@ -7,7 +7,6 @@ import type { BenchOutput } from './voicedaemon/bench.ts';
 import { onnxNodeModulesDir } from './voiceengineinstall.ts';
 import { ortBinDir, probeHardware, type HardwareInfo, type OrtProvider } from './voicehw.ts';
 import { daemonThreads, selectVoiceModels, type BenchResult, type VoiceSelection } from './voiceselect.ts';
-import { readyVcRuntime } from './winvcruntime.ts';
 
 // NAT-VOX2: the voice micro-benchmark, from the main server's side. It runs server/voicedaemon/bench.ts as a child
 // process (never in the server, never in the voice daemon) with a hard time limit, keeps the result in
@@ -40,7 +39,6 @@ export const spawnBench: BenchSpawner = (args, engineRoot) =>
   new Promise((resolve) => {
     const t0 = Date.now();
     const nm = onnxNodeModulesDir(engineRoot);
-    readyVcRuntime(nm); // (a throw here rejects: the test is then skipped with its message)
     const child = spawn(process.execPath, [BENCH_ENTRY], {
       env: {
         ...process.env,

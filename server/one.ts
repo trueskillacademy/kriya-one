@@ -2593,6 +2593,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         bootstrap: voiceHost.bootstrapStatus(stateFile),
       }), true;
     }
+    // Windows: "Check again" on the card for the missing Visual C++ runtime: there now → the voice set-up goes on.
+    if (p === '/api/one/voice/native/check' && method === 'POST') {
+      if (!isNativeRuntime()) throw new OneError('the voice check is only available in Kriya Native mode', 409);
+      const needs = voiceHost.nativeBlock()?.needs;
+      if (needs) return ctx.json(res, 200, { ok: false, needs }), true;
+      void triggerAutoSetupNativeVoice();
+      return ctx.json(res, 200, { ok: true, bootstrap: voiceHost.bootstrapStatus(file('voice-autosetup.json')) }), true;
+    }
     // NAT-VOX2: Settings → Voice → How voice runs here → "Re-test this computer" (≤ 10 s, its own process).
     if (p === '/api/one/voice/native/retest' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('the computer test is only available in Kriya Native mode', 409);
@@ -2603,6 +2611,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('native voice engine install is only available in Kriya Native mode', 409);
+      const blk = voiceHost.nativeBlock();
+      if (blk?.needs) throw new OneError(blk.message, 409);
       const b = await ctx.readJson(req);
       const caps = voiceHost.capabilities();
       const autoMode = !b?.backend || b?.backend === 'auto' || b?.auto === true;

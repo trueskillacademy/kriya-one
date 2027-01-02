@@ -10,7 +10,6 @@ import {
   onnxNodeModulesDir,
   voiceEngineRoot,
 } from '../voiceengineinstall.ts';
-import { readyVcRuntime } from '../winvcruntime.ts';
 import type {
   VoiceBackend,
   VoiceBackendStartOptions,
@@ -80,7 +79,6 @@ export class OnnxVoiceBackend implements VoiceBackend {
 
     const token = crypto.randomBytes(24).toString('hex');
     const nm = onnxNodeModulesDir(engineRoot);
-    readyVcRuntime(nm);
     const delim = process.platform === 'win32' ? ';' : ':';
     const existingNodePath = process.env.NODE_PATH ? `${delim}${process.env.NODE_PATH}` : '';
 

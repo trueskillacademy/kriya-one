@@ -244,13 +244,6 @@ if (-not $SkipProgTools -and -not $SkipNodeDownload) {
   }
 }
 
-# ---------------------------------------------------------------- 4c. Microsoft's Visual C++ runtime files for the voice engine
-if (-not $SkipProgTools -and -not $SkipNodeDownload) {
-  Write-Host "+ Bundling the Visual C++ runtime files for voice into app\vendor\vcruntime..."
-  & node (Join-Path $RepoRoot 'scripts\bundle-vcruntime.mjs') --out (Join-Path $StageApp 'vendor\vcruntime') --cache (Join-Path $OutDir '.cache')
-  if ($LASTEXITCODE -ne 0) { throw "bundle-vcruntime.mjs failed ($LASTEXITCODE)" }
-}
-
 # ---------------------------------------------------------------- 5. Kriya One desktop shell (pinned Electron win32-x64)
 if (-not $SkipElectronDownload) {
   $ezipName = "electron-v$ElectronVersion-win32-x64.zip"

@@ -9,6 +9,7 @@ import { SILENCE_HINT, SILENCE_LABEL, silenceStep } from '../../silencestep.js';
 import { modelState, savedText } from '../../modelstate.js';
 import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
+import { runtimeCard } from '../runtimecard.js';
 import { busy, h, live, msg, pill, say } from '../ui.js';
 
 /** Where voice runs now: 'native' | 'browser' | 'servers' | 'off'. */
@@ -86,6 +87,7 @@ export function voiceSimpleCard() {
     const tts = c.v.tts && c.v.tts !== 'auto' ? c.v.tts : (S.voice.engine?.profile?.defaultTts ?? DEFAULT_TTS);
     const voices = Object.entries(TTS_MODELS[tts]?.voices ?? {});
     const ready = S.voice.engine?.autoSetup?.state;
+    const needs = c.mode === 'native' ? S.voice.engine?.block?.needs : null;
     const $voice = h('select', { name: 'simple-voice', 'aria-label': 'Your assistant’s voice', disabled: !c.key || !voices.length || undefined, onchange: (e) => save({ ttsVoice: e.target.value }, 'Voice saved.') },
       h('option', { value: '', selected: !c.v.ttsVoice }, 'The usual voice'),
       voices.map(([v, l]) => h('option', { value: v, selected: c.v.ttsVoice === v }, l)));
@@ -99,13 +101,13 @@ export function voiceSimpleCard() {
       h('h2', {}, 'Voice'),
       h('p', { class: 'muted small' }, 'Talk to your assistant and hear it answer. Changes are saved at once.'),
       toggle({ label: 'Talk to your assistant', checked: on, name: 'simple-voice-on', onChange: setOn }),
-      on ? h('p', { class: 'small', 'data-voice-ready': ready ?? 'ok' }, ready === 'installing' || ready === 'testing' ? pill('warn', 'Getting your voice ready…') : ready === 'error' ? pill('warn', 'Voice needs a look') : pill('ok', 'Voice is ready')) : null,
+      on && needs ? runtimeCard({ h, api, needs, windowVoice: S.voice.fallback, onReady: () => void reload().then(draw) }) : on ? h('p', { class: 'small', 'data-voice-ready': ready ?? 'ok' }, ready === 'installing' || ready === 'testing' ? pill('warn', 'Getting your voice ready…') : ready === 'error' ? pill('warn', 'Voice needs a look') : pill('ok', 'Voice is ready')) : null,
       on && !c.key ? h('p', { class: 'note' }, 'Voice uses your own voice setup. A technical person can change it under Advanced › Voice.') : null,
       on ? h('div', { class: 'grid2' }, h('label', {}, 'Your assistant’s voice', $voice), h('label', {}, 'Language you speak', $lang)) : null,
       on ? $state : null,
       on ? $hands : null,
       on ? $silence : null,
-      on ? h('div', { class: 'row' }, $test) : null,
+      on && !needs ? h('div', { class: 'row' }, $test) : null,
       $result,
       $m,
     ].filter(Boolean));

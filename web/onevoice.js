@@ -597,7 +597,7 @@ export function nativePanel({ S, h, api, group = null }) {
     const check = (k, label, sub) =>
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
 
-    const autoSetup = eng?.autoSetup ?? null;
+    const autoSetup = eng?.block?.needs ? null : eng?.autoSetup ?? null; // the card above says what is missing
     const autoSetupBadge =
       autoSetup && autoSetup.state && autoSetup.state !== 'idle'
         ? h(
