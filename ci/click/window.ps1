@@ -26,7 +26,7 @@ function Say($w) { if (-not $w) { return 'no window' }; $r = Rect $w; "`"$($w.Ma
 function Click([int]$x, [int]$y, [int]$times = 1) { [void][K.W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200; for ($n = 0; $n -lt $times; $n++) { [K.W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [K.W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 } }
 function Shot([string]$id) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save("$Out\shots\$id-screen.png"); $g.Dispose(); $i.Dispose() }
 function Front($w) { [void][K.W]::SetForegroundWindow($w.MainWindowHandle); Start-Sleep -Milliseconds 800 }
-function Lnk { @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One*.lnk')[0].FullName }
+function Lnk { @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One.lnk')[0].FullName }
 
 $w = Wait-Win $true; Shot '11-01'
 Note '11-01' 'Looked at the screen after the install' 'Kriya One''s own window is there' ([bool]$w) (Say $w)
@@ -39,10 +39,10 @@ $gone = Wait-Win $false 15; Shot '11-03'
 $alive = try { [bool](Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz) } catch { $false }
 Note '11-03' 'X of the window' 'The window goes away, Kriya goes on running' (-not $gone -and $alive) "window: $(Say $gone); Kriya answers: $alive; programs KriyaOne: $(@(Get-Process KriyaOne -ErrorAction SilentlyContinue).Count)"
 $lnk = Lnk
-[System.Windows.Forms.SendKeys]::SendWait('^{ESC}'); Start-Sleep 2; [System.Windows.Forms.SendKeys]::SendWait('Kriya One'); Start-Sleep 4; Shot '11-04-menu'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+[System.Windows.Forms.SendKeys]::SendWait('^{ESC}'); Start-Sleep 2; [System.Windows.Forms.SendKeys]::SendWait('Kriya One'); Start-Sleep 12; Shot '11-04-menu'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 $w = Wait-Win $true 20; Start-Sleep 6; Shot '11-04'
 Note '11-04' 'Start menu: typed Kriya One, Enter' 'The window is back' ([bool]$w) (Say $w)
 if ($w) { Front $w; $r = Rect $w; Click ($r.Rt - 24) ($r.T + 16); [void](Wait-Win $false 15) }
-Start-Process explorer.exe "`"$lnk`""; $w = Wait-Win $true 20; Start-Sleep 6; Shot '11-05'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; Invoke-Item -LiteralPath $lnk; $w = Wait-Win $true 20; Start-Sleep 6; Shot '11-05'
 Note '11-05' 'X again, then opened the Start menu''s entry itself' 'The window is back, with the same page' ([bool]$w) (Say $w)
 if ($script:Bad) { exit 1 }

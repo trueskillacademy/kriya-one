@@ -197,6 +197,10 @@ jobs:
   update:
     needs: [plan, package]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && contains(needs.plan.outputs.parts, 'update') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        window: [closed, open]
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -206,6 +210,7 @@ jobs:
       CLICK_OUT: C:\click\out
       CLICK_STATE: C:\click\state
       CLICK_USER: clicker
+      CLICK_OLDWINDOW: ${{ matrix.window }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,6 +255,9 @@ jobs:
       - run: ci\click\win.ps1 update
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 9
+      - run: ci\click\win.ps1 again
+        if: ${{ !cancelled() && steps.up.outcome == 'success' && matrix.window == 'open' }}
+        timeout-minutes: 9
       - run: node ci\click\block2.mjs data-after 3-11 "the update"
         if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 3
@@ -283,7 +291,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: click-update
+          name: click-update-${{ matrix.window }}
           path: C:\click\out
           retention-days: 10
 

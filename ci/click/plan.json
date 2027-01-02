@@ -2,34 +2,7 @@
  "package_from_run": "53293991953",
  "artifact": "kriya-one-windows-native-unsigned",
  "parts": [
-  "diag",
-  "update",
-  "first"
+  "update"
  ],
- "rest": [
-  {
-   "part": "office",
-   "ids": "5-3-sheet 5-3-document 5-3-presentation"
-  },
-  {
-   "part": "apps",
-   "ids": "6-01 6-02 6-03 6-04 6-05 6-07 6-08 6-09"
-  },
-  {
-   "part": "newapp",
-   "ids": "7-01 7-04 7-05"
-  },
-  {
-   "part": "settings-express",
-   "ids": "8-express-home 8-express-look"
-  },
-  {
-   "part": "settings-advanced",
-   "ids": "8-advanced-home 8-advanced-look"
-  },
-  {
-   "part": "look",
-   "ids": "9-01 9-03 9-05 9-06"
-  }
- ]
+ "rest": []
 }

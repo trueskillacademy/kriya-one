@@ -114,7 +114,7 @@ if (part === 'vault-save')
 if (part === 'vault-after')
   await step('2-11-vault-after-restart', 'Kriya restarted; opened Saved website logins again', 'The entry is there, no error', async () => {
     await p.goto(`${BASE}/setup#settings/shield/vault`);
-    await p.getByText('Click shop').first().waitFor({ timeout: 40_000 });
+    await p.getByText('1 login', { exact: true }).first().waitFor({ timeout: 40_000 }); // the names are folded away under “Manage logins”
     const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
     must(!red.length, `red: ${red.join(' | ')}`);
     return (await p.locator('.vtop, [data-card=vault]').first().innerText()).replace(/\s+/g, ' ').slice(0, 300);
@@ -165,7 +165,7 @@ if (part === 'data-after') {
   });
   await step(`${at}-vault`, 'Opened Saved website logins', 'The entry saved before is there, no error', async () => {
     await p.goto(`${BASE}/setup#settings/shield/vault`);
-    await p.getByText('Click shop').first().waitFor({ timeout: 40_000 });
+    await p.getByText('1 login', { exact: true }).first().waitFor({ timeout: 40_000 }); // the names are folded away under “Manage logins”
     const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
     must(!red.length, `red: ${red.join(' | ')}`);
   });

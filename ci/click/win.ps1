@@ -100,6 +100,13 @@ switch ($Do) {
     Screen '3-01-install-released'
     Note '3-01-install-released' 'Installed the released version with its own one line' '0.5.14 answers (its installer is known not to give the prompt back; 0.5.16 mends that)' ($h.build -like '0.5.14*' -and (-not $r.done -or $r.code -eq 0)) "prompt back: $($r.done); code $($r.code) after $($r.seconds) s; build $($h.build); $($r.said)"
     Tree | ConvertTo-Json | Set-Content "$Work\tree-old.json"
+    if ($env:CLICK_OLDWINDOW -eq 'closed') {
+      # The person closes the window that never came back. Only that PowerShell ends; Kriya goes on.
+      $w = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match '-EncodedCommand' })
+      $w | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+      Start-Sleep 3; $h = Health
+      Note '3-02-old-window-closed' 'Closed the window of the 0.5.14 installer, which was still waiting' 'One window closed, Kriya still answers' ($w.Count -eq 1 -and $h) "windows closed: $($w.Count); build $($h.build)"
+    }
   }
   'restart' {
     $was = @(Get-NetTCPConnection -LocalPort 8810 -State Listen -ErrorAction SilentlyContinue).OwningProcess
@@ -132,7 +139,12 @@ switch ($Do) {
     $h = Wait-Health; Start-Sleep 8
     Screen '3-10-update'
     $nested = Test-Path "$One\app\app"; $left = Test-Path "$One.rollback"
-    Note '3-10-update' 'The one line, after the web browser was used' '0.5.16 answers, the prompt is back, no folder app\app, no half copy One.rollback' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and -not $nested -and -not $left) "code $($r.code) after $($r.seconds) s; build $($h.build); app\app: $nested; folders: $(Folders); $($r.said)"
+    Note '3-10-update' 'The one line, after the web browser was used' '0.5.16 answers, the prompt is back, no folder app\app, no half copy One.rollback' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and -not $nested -and -not $left) "code $($r.code) after $($r.seconds) s; build $($h.build); app\app: $nested; folders: $(Folders); $(($r.said -split 'Kriya One: reading the release')[-1])"
+  }
+  'again' {
+    $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 | iex" 'again'
+    $h = Wait-Health; $b = Get-Content "$One\app\BUILD_ID" -ErrorAction SilentlyContinue
+    Note '3-13-again' 'Ran the one line once more after the update that failed' '0.5.16 answers' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*') "code $($r.code) after $($r.seconds) s; build $($h.build); BUILD_ID on the disk $b; $(($r.said -split 'Kriya One: reading the release')[-1])"
   }
   'rollback' {
     # A file in use: another program reads one of the app's own files all the time and lets nobody delete or change it.
@@ -147,7 +159,7 @@ switch ($Do) {
     Screen '3-20-rollback'
     $held2 = -not $hold.HasExited
     $nested = Test-Path "$One\app\app"; $old = @("$One.previous", "$One.rollback" | Where-Object { Test-Path $_ })
-    Note '3-20-rollback' 'install-app.ps1 -Rollback, after the web browser was used and with a file in use' '0.5.14 answers, no folder app\app, no old copy left' ($held2 -and $r.done -and $r.code -eq 0 -and $h.build -like '0.5.14*' -and -not $nested -and -not $old.Count) "code $($r.code) after $($r.seconds) s; build $($h.build); file still in use: $held2; app\app: $nested; old copies: $($old -join ', '); folders: $(Folders); $($r.said)"
+    Note '3-20-rollback' 'install-app.ps1 -Rollback, after the web browser was used and with a file in use' '0.5.14 answers, no folder app\app, no old copy left' ($held2 -and $r.done -and $r.code -eq 0 -and $h.build -like '0.5.14*' -and -not $nested -and -not $old.Count) "code $($r.code) after $($r.seconds) s; build $($h.build); file still in use: $held2; app\app: $nested; old copies: $($old -join ', '); folders: $(Folders); $(($r.said -split 'Kriya One: reading the release')[-1])"
     Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue
     $was = Get-Content "$Work\tree-old.json" -Raw | ConvertFrom-Json -AsHashtable; $now = Tree
     $gone = @($was.Keys | Where-Object { -not $now.ContainsKey($_) }); $more = @($now.Keys | Where-Object { -not $was.ContainsKey($_) }); $other = @($was.Keys | Where-Object { $now.ContainsKey($_) -and $now[$_] -ne $was[$_] })

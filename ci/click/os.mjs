@@ -62,6 +62,7 @@ export async function windowShows(p, id, ms = 30_000) {
       text += ` ${(await b.innerText()).trim()}`;
       parts = await b.evaluate((e) => [...e.querySelectorAll('canvas, svg, button, input, [contenteditable]')].filter((x) => x.getBoundingClientRect().width > 8 && x.getBoundingClientRect().height > 8).length);
     }
-    return (text.trim().length > 15 || parts >= 3) && `${await win.locator('.win-name').innerText()}: ${text.replace(/\s+/g, ' ').trim().slice(0, 220)}${parts ? ` (${parts} drawn parts)` : ''}`;
+    const drawn = (await frame.count()) ? await frame.contentFrame().locator('canvas').evaluateAll((l) => l.some((c) => c.width > 200 && c.height > 200 && new Set(c.getContext('2d')?.getImageData(0, 0, 200, 200).data ?? []).size > 3)).catch(() => false) : false;
+    return (text.trim().length > 15 || parts >= 3 || drawn) && `${await win.locator('.win-name').innerText()}: ${text.replace(/\s+/g, ' ').trim().slice(0, 220)}${parts ? ` (${parts} drawn parts)` : ''}`;
   }, ms);
 }
