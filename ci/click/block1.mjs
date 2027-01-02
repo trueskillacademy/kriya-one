@@ -97,7 +97,11 @@ await step('1-11-use-it-here', 'The first window again', 'It says that the OS vi
 await old.context().close();
 await step('1-12-reload', 'Reloaded the OS view', 'The same desktop', async () => (await p.reload(), osReady(p)));
 
-await step('1-13-apps', 'Looked at the bar', 'The built-in apps', async () => (await dockApps(p)).map((a) => `${a.id}=${a.name}`).join(', '));
+await step('1-13-apps', 'Looked at the bar', 'The built-in apps', async () => {
+  const l = await dockApps(p);
+  if (!l.length) throw new Error('no app in the bar');
+  return l.map((a) => `${a.id}=${a.name}`).join(', ');
+});
 for (const a of await dockApps(p).catch(() => [])) {
   await step(`1-14-open-${a.id.replace(/\W/g, '-')}`, `Pressed ${a.name} in the bar`, 'Its window opens with something in it', async () => {
     await p.click(`#dock [data-id="${a.id}"]`);

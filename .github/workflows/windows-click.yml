@@ -156,6 +156,8 @@ jobs:
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
         continue-on-error: true
+      - name: Kriya answers after the install, else the job ends here
+        run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
       - run: node ci\click\block1.mjs
         timeout-minutes: 12
         continue-on-error: true
@@ -223,6 +225,8 @@ jobs:
       - run: ci\click\win.ps1 install-old
         timeout-minutes: 9
         continue-on-error: true
+      - name: Kriya answers after the install, else the job ends here
+        run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
       - run: node ci\click\block1.mjs setup
         timeout-minutes: 9
         continue-on-error: true

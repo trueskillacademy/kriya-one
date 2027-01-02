@@ -15,6 +15,8 @@ function Health { try { Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 -Uri 'h
 function Wait-Health([int]$s = 90) { $t = Get-Date; while (((Get-Date) - $t).TotalSeconds -lt $s) { $h = Health; if ($h) { return $h }; Start-Sleep 1 }; $null }
 # Windows PowerShell 5.1, in a process of its own, as a person's window; its words in a file. The time limit ends it.
 function In-PowerShell([string]$script, [string]$log, [int]$limit = 420) {
+  # The jobs run in PowerShell 7, whose PSModulePath would reach the 5.1 window and hide its own modules there (Get-FileHash).
+  $script = "`$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $script"
   $f = "$Work\run-$(Get-Random).ps1"; Set-Content -LiteralPath $f -Value $script -Encoding UTF8
   $t = Get-Date
   $p = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $f -RedirectStandardOutput "$Out\$log.txt" -RedirectStandardError "$Out\$log.err.txt" -PassThru -WindowStyle Hidden
