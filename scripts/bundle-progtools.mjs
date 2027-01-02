@@ -281,6 +281,13 @@ async function fetchVerified(url, expectedSha, cacheFile, sidecarUrl, fetchImpl 
   return buf;
 }
 
+/** Python's own licence in an unpacked CPython: at its root on Windows, in lib/python3.x elsewhere. pip inside it has more. */
+export function pythonLicence(dir) {
+  const lib = path.join(dir, 'lib');
+  const versions = fs.existsSync(lib) ? fs.readdirSync(lib).filter((n) => /^python3\.\d+$/.test(n)).map((n) => path.join(lib, n)) : [];
+  return [dir, ...versions].map((d) => path.join(d, 'LICENSE.txt')).find((f) => fs.existsSync(f)) ?? null;
+}
+
 /** Relocatable POSIX shim for bundled portable Git: resolves its own directory dynamically via $0 (works in .app, AppImage, .deb). */
 export const BUNDLED_GIT_SHIM = [
   '#!/bin/sh',
@@ -382,7 +389,7 @@ export async function bundleProgTools({
         fs.symlinkSync('python3', path.join(staging, 'python', 'bin', 'python'));
       }
     }
-    const pyLic = findFile(path.join(staging, 'python'), (n) => /^LICENSE(\.txt)?$/i.test(n));
+    const pyLic = pythonLicence(path.join(staging, 'python'));
     fs.writeFileSync(
       path.join(staging, 'licenses', 'python-LICENSE.txt'),
       pyLic

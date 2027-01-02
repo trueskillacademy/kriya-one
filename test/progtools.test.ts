@@ -1162,3 +1162,19 @@ test('real uv binary argv check: uvPythonInstallArgs + uvPythonFindArgs (with UV
     assert.match(pyCheck.stdout + pyCheck.stderr, /^Python 3\./);
   }
 });
+
+test('bundle-progtools.mjs: the licence kept for Python is Python’s own, never one of a package inside it', async () => {
+  // @ts-expect-error: plain ESM packager script
+  const { pythonLicence } = await import('../scripts/bundle-progtools.mjs');
+  const put = (root: string, f: string, t: string) => (fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }), fs.writeFileSync(path.join(root, f), t));
+  const pip = 'site-packages/pip/_vendor/certifi/LICENSE';
+  const win = tmpDir('py-win-');
+  put(win, `Lib/${pip}`, 'of a package');
+  assert.equal(pythonLicence(win), null, 'a package’s licence does not stand for Python’s');
+  put(win, 'LICENSE.txt', 'Python, with Microsoft Distributable Code');
+  assert.equal(pythonLicence(win), path.join(win, 'LICENSE.txt'));
+  const unix = tmpDir('py-unix-');
+  put(unix, `lib/python3.13/${pip}`, 'of a package');
+  put(unix, 'lib/python3.13/LICENSE.txt', 'Python');
+  assert.equal(pythonLicence(unix), path.join(unix, 'lib', 'python3.13', 'LICENSE.txt'));
+});
