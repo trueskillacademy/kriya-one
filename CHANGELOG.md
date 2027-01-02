@@ -65,7 +65,16 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
 - **A drive that doesn't answer no longer freezes Kriya**: before, the OS view stayed empty and nothing worked. Starting, stopping, updating and
   removing Kriya still need such a drive to answer or to be unplugged, because Windows PowerShell waits for it.
 - **Updates after using the web browser**: on Windows an update could fail and leave Kriya unable to start, once the assistant had used its web
-  browser. Fixed. Putting the old version back works now too when a file is in use.
+  browser. Fixed.
+- **Updates while the window of an older installer is open**: up to 0.5.15 the one-line installer kept waiting in its PowerShell window, and
+  the next update could then fail and leave half of each version. The update now closes that window first. If it can't, or if another
+  installer is really at work, it stops before it changes anything and says what to do. The same line also repairs an installation that was
+  cut off, and after a failed update Kriya no longer starts on an empty data folder.
+- **Roll back while a file is in use**: one such file no longer stops the roll back half way. If a file can't be put back, Kriya names it and
+  keeps the copy of the old version, so that you can roll back again.
+- **Started as administrator**: Claude Code can run its commands then, too. Before, they failed and each answer took about two minutes.
+- **New app** and publishing a folder work: on Windows every folder on the drive counted as protected.
+- **Settings, Firebase / Google** opens without the error "spawn EINVAL".
 - **Voice on a new PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable, which a new Windows doesn't have.
   Kriya now says so before it downloads anything and links to Microsoft's download; **Check again** goes on without a restart. Until then voice
   runs in Kriya's window. Before, voice only failed.
@@ -100,6 +109,8 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
 - Most testing was on Linux. On one Windows 11 PC an earlier build was tried: the one-line installer, updates with it, the chat, a worker and the web browser. Not
   tried there: the Update button, the Antigravity sign-in, a microphone, voice after installing Microsoft's component (an earlier build was
   tried with a sound file), and Kriya on a PC without Git for Windows (only Claude Code by itself).
+  The fixes for an update with an older installer's window open, for roll back with a file in use, for **New app** and for the Firebase
+  settings came after that and were not tried on a real Windows PC.
   On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
   your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with
   a real phone, the Google Cloud sign-in not with a real Google account, and a changed native app was not made again on a real Mac yet.

@@ -432,6 +432,30 @@ Start-Process '${m.app}/shell/KriyaOne.exe'; Remove-Item -Recurse -Force '${m.ap
     }
   });
 
+  test('a repair that fails leaves the mark: the next run repairs again, and does not say "already installed"', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-mixed2'), TLS);
+    release(path.join(ROOT, 'rel-mixed2'), { backup: true });
+    const m = await pc('mixed2', { installed: B2, backup: true });
+    process.kill(Number(fs.readFileSync(m.f('backend.pid'), 'utf8')), 'SIGKILL');
+    fs.writeFileSync(path.join(m.app, 'unfinished'), '');
+    fs.writeFileSync(m.f('BROKEN'), '');
+    try {
+      const r = await install(m, ch, { KRIYA_HEALTH_TIMEOUT_S: '3' });
+      for (const p of running(m.app)) pids.add(p);
+      assert.notEqual(r.code, 0, r.out);
+      assert.ok(fs.existsSync(path.join(m.app, 'unfinished')), 'still known as half an installation');
+      fs.rmSync(m.f('BROKEN'));
+      const again = await install(m, ch);
+      for (const p of running(m.app)) pids.add(p);
+      assert.equal(again.code, 0, again.err + again.out);
+      assert.doesNotMatch(again.out, /already installed/);
+      assert.equal(await build(m.port), B2);
+      assert.ok(!fs.existsSync(path.join(m.app, 'unfinished')));
+    } finally {
+      ch.close();
+    }
+  });
+
   // The log of GitHub's Windows, 2 Jan 2027: Copy-Item ended the whole roll back at app\\LICENSE, open in another program.
   // A real lock here (.NET keeps one on Linux too), in a folder nobody may change, so that the file can't be removed.
   for (const same of [true, false]) {

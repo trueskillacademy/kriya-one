@@ -129,7 +129,12 @@ describe('what an earlier try left running', { skip: (!PWSH && 'no pwsh') || (pr
     fs.writeFileSync(sup, `while ($true) { Add-Content '${m.dir}/starts' 1; & '${server}' 300; Start-Sleep -Milliseconds 200 }`);
     const c = spawn(PWSH!, ['-NoProfile', '-NonInteractive', '-File', sup, 'supervise', '-AppRoot', path.join(m.app, 'app')], { stdio: 'ignore' });
     const other = spawn('/bin/sleep', ['300'], { stdio: 'ignore' });
-    for (const k of [c, other]) kids.add(k);
+    // Another Kriya, in a folder whose name only begins like this one's.
+    const sup2 = path.join(`${m.app}2`, 'app', 'deploy', 'one', 'kriya-native.ps1');
+    fs.mkdirSync(path.dirname(sup2), { recursive: true });
+    fs.writeFileSync(sup2, 'Start-Sleep 300');
+    const second = spawn(PWSH!, ['-NoProfile', '-NonInteractive', '-File', sup2, 'supervise', '-AppRoot', path.join(`${m.app}2`, 'app')], { stdio: 'ignore' });
+    for (const k of [c, other, second]) kids.add(k);
     await wait(() => fs.existsSync(`${m.dir}/starts`), 'the server runs');
     await new Promise((r) => setTimeout(r, 300));
     const r = await m.step('leftovers');
@@ -140,6 +145,7 @@ describe('what an earlier try left running', { skip: (!PWSH && 'no pwsh') || (pr
     assert.equal(spawnSync('pgrep', ['-f', server], { encoding: 'utf8' }).stdout, '', 'no server');
     assert.equal(fs.readFileSync(`${m.dir}/starts`, 'utf8').length, n);
     assert.ok(alive(other));
+    assert.ok(alive(second), 'the Kriya in the other folder goes on');
   });
 });
 

@@ -238,7 +238,7 @@ function Stop-Leftovers {
     if ($file -and $fso) { try { $short = $fso.GetFile($file).ShortPath } catch { $short = $file } } else { $short = $file }
     foreach ($r in $roots) {
       foreach ($f in @($file, $short)) { if ($f -and $f.StartsWith($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return 2 } }
-      if ([IO.Path]::GetFileName($file) -match '^(powershell|pwsh)' -and $line -match '\ssupervise(\s|$)' -and $line -match 'kriya-native' -and $line.IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 1 }
+      if ([IO.Path]::GetFileName($file) -match '^(powershell|pwsh)' -and $line -match '\ssupervise(\s|$)' -and $line -match 'kriya-native' -and $line.IndexOf($r + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return 1 } # (with its \: One2 is another Kriya)
     }
     return 0
   }
@@ -301,7 +301,7 @@ function Put-Back([string]$from = $Keep) {
       $null = $stuck.Add($t)
     }
   }
-  $mark = Join-Path $AppDir 'unfinished'
+  $mark = Join-Path $AppDir 'unfinished'; $half = Test-Path -LiteralPath (Join-Path $from 'unfinished') # (a copy of half an installation stays one)
   try { Set-Content -LiteralPath $mark -Value '' } catch {}
   foreach ($p in @($Parts | Sort-Object { $_ -eq 'app' })) { # (app last: it says which version the copy is)
     $src = Join-Path $from $p; $dst = Join-Path $AppDir $p
@@ -314,7 +314,7 @@ function Put-Back([string]$from = $Keep) {
   }
   if (-not $stuck.Count) {
     Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+    if (-not $half) { Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue }
   }
   return @($stuck)
 }
@@ -417,6 +417,7 @@ try {
     Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue
     $null = New-Item -ItemType Directory -Force -Path $Keep
     foreach ($d in $Parts) { if (Test-Path -LiteralPath (Join-Path $AppDir $d)) { Copy-Item -LiteralPath (Join-Path $AppDir $d) -Destination (Join-Path $Keep $d) -Recurse -Force } }
+    if ($Broken) { Set-Content -LiteralPath (Join-Path $Keep 'unfinished') -Value '' }
     Set-Content -LiteralPath (Join-Path $Keep '.complete') -Value $OldBuild   # the copy is whole: it may be put back
   }
   Step 'install' "Installing Kriya One $V$(if ($OldVer) { " (over $OldVer)" })"
