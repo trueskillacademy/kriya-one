@@ -159,25 +159,25 @@ test('Claude Code session argv / env / allow / mcpServers for shell-web (vision 
   assert.ok(fullArgs.includes('--strict-mcp-config'));
   assert.ok(fullArgs.includes('--plugin-dir'));
   assert.deepEqual(session.claudeToolsetEnv(baseSpec), {});
-  assert.ok(session.claudeAllow(baseSpec).includes('mcp__upa__*'));
+  assert.ok(session.claudeAllow(baseSpec, 'linux').includes('mcp__upa__*'));
   assert.ok(Object.keys(session.claudeMcpServers(baseSpec)).includes('web-browser'));
 
   // Shell + image + web (vision): --tools Bash,Read,WebSearch,WebFetch, no --plugin-dir, slim env, essentials allow only, no extra MCP servers.
   const svSpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset('shell-web', 'claude', true) };
   const svArgs = session.claudeArgs(svSpec, opts);
-  assert.equal(svArgs[svArgs.indexOf('--tools') + 1], 'Bash,Read,WebSearch,WebFetch');
+  assert.equal(svArgs[svArgs.indexOf('--tools') + 1]!.replace('PowerShell,', ''), 'Bash,Read,WebSearch,WebFetch');
   assert.ok(!svArgs.includes('--bare'));
   assert.ok(svArgs.includes('--strict-mcp-config'));
   assert.ok(!svArgs.includes('--plugin-dir'), 'skills plugin omitted on slim toolset');
   assert.deepEqual(session.claudeToolsetEnv(svSpec), ts.CLAUDE_SLIM_ENV);
-  assert.deepEqual(session.claudeAllow(svSpec), ['Bash', 'Read', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.deepEqual(session.claudeAllow(svSpec, 'linux'), ['Bash', 'Read', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
   assert.deepEqual(session.claudeMcpServers(svSpec), {});
 
   // Shell + image + web (text-only): --tools Bash,WebSearch,WebFetch (no Read).
   const stSpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset('shell-web', 'local', false) };
   const stArgs = session.claudeArgs(stSpec, opts);
-  assert.equal(stArgs[stArgs.indexOf('--tools') + 1], 'Bash,WebSearch,WebFetch');
-  assert.deepEqual(session.claudeAllow(stSpec), ['Bash', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
+  assert.equal(stArgs[stArgs.indexOf('--tools') + 1]!.replace('PowerShell,', ''), 'Bash,WebSearch,WebFetch');
+  assert.deepEqual(session.claudeAllow(stSpec, 'linux'), ['Bash', 'WebSearch', 'WebFetch', 'mcp__upa__progress', 'mcp__upa__finish', 'mcp__upa__ask_master']);
 
   // Custom image-only on text-only model: --tools "" (empty allow-list, not omitted).
   const emptySpec: session.SessionSpec = { ...baseSpec, toolset: ts.resolveToolset(['image'], 'claude', false) };

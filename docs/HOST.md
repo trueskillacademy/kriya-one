@@ -389,8 +389,8 @@ kriya-host runs jobs on Windows 10 1809+ / 11 / Server 2019+ (x64 and arm64), wi
   127.0.0.1 (random port) and only answers the random token in the job's state folder (`ctl.json`).
   There is no attach: `get_host_worker` with `screen` shows it.
 - `claude` is found on PATH (`claude.exe` from the native installer, or npm's `claude.cmd`, run through cmd.exe), else
-  `%USERPROFILE%\.local\bin\claude.exe`. Claude Code on Windows needs Git for Windows (its Bash tool); the job's
-  environment keeps `CLAUDE_CODE_GIT_BASH_PATH` when set. Signed in = `%USERPROFILE%\.claude\.credentials.json`.
+  `%USERPROFILE%\.local\bin\claude.exe`. With Git for Windows
+  Claude Code has its Bash tool; without it only its PowerShell tool, which a job may use too. The job's environment keeps `CLAUDE_CODE_GIT_BASH_PATH` when set. Signed in = `%USERPROFILE%\.claude\.credentials.json`.
   Without claude, the machine still runs task jobs (`caps.claude.found: false`).
 - **Paths:** the job root defaults to `%USERPROFILE%\kriya-jobs`; the job folder there is the same relative path as
   under `/shared`, with backslashes. Root checks are case-insensitive and refuse another drive, UNC paths, `..`,
@@ -398,7 +398,8 @@ kriya-host runs jobs on Windows 10 1809+ / 11 / Server 2019+ (x64 and arm64), wi
   and skip what Windows can't hold: names differing only in case from one already copied (also on macOS), `a:b`
   (streams), `<>:"|?*`, a trailing dot or space, device names (`CON`, `NUL`, `COM1`, …).
 - The job's environment: the Windows basics (SystemRoot, USERPROFILE, APPDATA, LOCALAPPDATA, PATH, PATHEXT, TEMP,
-  ProgramFiles…, PSModulePath) and nothing else of the service's. The hooks run as `"C:/…/kriya-host.exe" hook …`;
+  ProgramFiles…, PSModulePath) and nothing else of the service's. The hooks run as `C:/…/kriya-host.exe hook …`,
+  unquoted or with quotes inside the word, as both Git Bash and PowerShell read it;
   the permission rules name Windows paths in Claude Code's form (`//c/Users/<u>/.kriya-host/**`).
 - **Install:** `install.ps1` (the PowerShell line in Settings → Machines) as the normal user; the logon task
   `KriyaHost` runs `kriya-host run` at logon (`schtasks /Create /SC ONLOGON /RL LIMITED`; on a locked-down PC making a

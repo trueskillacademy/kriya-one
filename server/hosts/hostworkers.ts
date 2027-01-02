@@ -29,6 +29,7 @@ import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOT
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
 import { claudeTranscriptPath, remoteTranscriptTest } from '../claudetranscript.ts';
+import { winHookWord, withPowerShell } from '../claudecode.ts';
 import { cliBinDir, cliPathShellSnippet, endedWithoutReportResult } from '../kriyatool.ts';
 import { buildToolsEnv, progToolsPathShellSnippet, toolsView } from '../progtools.ts';
 import type { Endpoint } from './opencodehost.ts';
@@ -607,14 +608,17 @@ export function settingsFor(w: HostWorker) {
   const info = j ? hostlink.find(j.id)?.info : null;
   const home = j ? (info?.home ?? j.home) : (m?.home ?? HOME);
   // On a joined machine the kriya-host binary is the hook (no bash or jq needed there).
-  // Windows: forward slashes in double quotes, which both cmd.exe and Git Bash read as one path.
+  // Windows: one word that Git Bash and PowerShell both run (claudecode.ts winHookWord).
   // R14: as that Kriya Host (KRIYA_HOST_HOME), also a second one: else the hook checks HW_STATE against
   // ~/.kriya-host/jobs, writes no stop.json, and the turn never ends here. Windows: kriya-host sets it (newer ones).
   const base = j ? joinedHostBase(j) : null;
-  const asHost = base && info?.os !== 'windows' ? `KRIYA_HOST_HOME=${shQuote(base)} ` : '';
-  const hook = j ? `${info?.os === 'windows' ? `"${(info.exe || 'kriya-host.exe').replace(/\\/g, '/')}"` : `${asHost}${shQuote(info?.exe || 'kriya-host')}`} hook` : m ? path.posix.join(stateDir(w), 'host-worker-hook') : paths.hostWorkerHook;
+  const windows = info?.os === 'windows';
+  const asHost = base && !windows ? `KRIYA_HOST_HOME=${shQuote(base)} ` : '';
+  const hook = j ? `${windows ? winHookWord(info?.exe || 'kriya-host.exe') : `${asHost}${shQuote(info?.exe || 'kriya-host')}`} hook` : m ? path.posix.join(stateDir(w), 'host-worker-hook') : paths.hostWorkerHook;
   const deny = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
   if (!w.allow.includes('sudo')) deny.push('Bash(sudo:*)', 'Bash(su:*)', 'Bash(pkexec:*)', 'Bash(doas:*)');
+  // Windows has a sudo too (11 24H2), and runas; its worker can't answer the question either would ask.
+  if (windows && !w.allow.includes('sudo')) deny.push('PowerShell(sudo:*)', ...['PowerShell', 'Bash'].flatMap((t) => [`${t}(runas:*)`, `${t}(*-Verb*RunAs*)`]));
   if (!w.allow.includes('restart-controlpanel')) {
     for (const verb of ['restart', 'stop', 'kill', 'disable', 'reload', 'try-restart', 'reload-or-restart']) deny.push(`Bash(systemctl ${verb} controlpanel:*)`, `Bash(systemctl --user ${verb} controlpanel:*)`);
   }
@@ -628,9 +632,10 @@ export function settingsFor(w: HostWorker) {
     : [`${abs(paths.root)}/**`, abs(path.join(home, '.claude', '.credentials.json')), ...(m ? [`${abs(remoteRoot(m))}/**`] : [])];
   for (const p of off) deny.push(`Read(${p})`, `Edit(${p})`, `Write(${p})`);
   const ts = resolvedToolsetOf(w);
+  const shells = windows ? withPowerShell : (t: string[]) => t;
   const allow = slim(ts)
-    ? [...claudeToolNames(ts), ...claudeEssentialAllow()]
-    : ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'mcp__upa__*', ...(j && codeGraphOf(w) ? ['mcp__code-graph__*'] : [])];
+    ? [...shells(claudeToolNames(ts)), ...claudeEssentialAllow()]
+    : [...shells(['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent']), 'mcp__upa__*', ...(j && codeGraphOf(w) ? ['mcp__code-graph__*'] : [])];
   return {
     permissions: {
       allow,
@@ -780,7 +785,8 @@ export const sessionEnv = (w: HostWorker, dir: string) => ({
 /** Claude Code's flags for this worker (the binary comes first: the host's, the node's, or the joined machine's own). */
 export function claudeArgs(w: HostWorker, dir: string, resume: boolean, p: path.PlatformPath = path) {
   const ts = resolvedToolsetOf(w);
-  const tools = claudeToolsArg(ts);
+  const j = joinedOf(w);
+  const tools = claudeToolsArg(ts, !!j && hostlink.find(j.id)?.info?.os === 'windows');
   const tsLine = shellRulesLine(ts);
   const sys = tsLine ? `${SYSTEM} ${tsLine}` : SYSTEM;
   return [

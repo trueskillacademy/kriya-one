@@ -42,3 +42,13 @@ export async function installedVersion(bin = 'claude', now = Date.now()): Promis
   cached = { bin, at: now, version };
   return version;
 }
+
+/**
+ * A path as one word of a hook command on Windows. Claude Code runs the hooks in Git Bash, and on a PC without it in
+ * PowerShell, where a command that starts with a quoted path is a string and not a call (the turn's end was never seen):
+ * forward slashes, and only what needs it in quotes, inside the word, which both read the same way.
+ */
+export const winHookWord = (p: string) => p.replace(/\\/g, '/').replace(/'+|[^A-Za-z0-9_/:.~'-]+/g, (m) => (m[0] === "'" ? `"${m}"` : `'${m}'`));
+
+/** Claude Code's tools with its PowerShell tool beside Bash: the only shell it has on Windows without Git for Windows. */
+export const withPowerShell = (tools: string[]) => tools.flatMap((t) => (t === 'Bash' ? [t, 'PowerShell'] : [t]));

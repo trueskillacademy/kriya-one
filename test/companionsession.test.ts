@@ -137,7 +137,7 @@ test('only Companion’s session has the check before each shell command', async
     await s.ensure({ ...spec(s.name), ...(companion ? { companion } : {}) });
     const file = fs.readdirSync(s.dir, { recursive: true }).map(String).find((x) => x.endsWith('settings.json'))!;
     const hooks = JSON.parse(fs.readFileSync(path.join(s.dir, file), 'utf8')).hooks.PreToolUse;
-    assert.deepEqual(hooks.map((h: any) => h.matcher), companion ? ['WebFetch', 'Bash'] : ['WebFetch']);
+    assert.deepEqual(hooks.map((h: any) => h.matcher), companion ? ['WebFetch', process.platform === 'win32' ? 'Bash|PowerShell' : 'Bash'] : ['WebFetch']);
     if (companion) assert.match(hooks[1].hooks[0].command, /upa-guard-hook\.mjs['"]? companion$/);
     await s.kill();
   }

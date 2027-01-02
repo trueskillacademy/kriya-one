@@ -157,7 +157,7 @@ describe('X10 & X12: Quoted pure-Node hooks with spaces & Windows Git Bash detec
     );
     assert.equal(
       winCmd,
-      '"C:\\Program Files\\Kriya One\\runtime\\node\\node.exe" "C:\\Program Files\\Kriya One\\app\\bin\\upa-hook.mjs" stop',
+      "C:/Program' 'Files/Kriya' 'One/runtime/node/node.exe C:/Program' 'Files/Kriya' 'One/app/bin/upa-hook.mjs stop",
     );
 
     // Real end-to-end execution of bin/upa-hook.mjs from a path with spaces via /bin/sh -c (zero jq, zero bash)

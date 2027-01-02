@@ -49,7 +49,8 @@ export function plainStep(e: { name: string; summary: string; path?: string }): 
     case 'NotebookEdit': return `Changing ${file}`;
     case 'Glob':
     case 'Grep': return 'Searching files';
-    case 'Bash': return after('\\$') || 'Running a command';
+    case 'Bash':
+    case 'PowerShell': return after('\\$') || 'Running a command';
     case 'WebSearch': return `Looking up ${after('Search')}`;
     case 'WebFetch': return `Reading ${after('Fetch').replace(/^https?:\/\/(www\.)?/, '').split(/[/?#]/)[0] || 'a web page'}`;
     case 'TodoWrite':
