@@ -96,4 +96,29 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
       await busy.ended();
     }
   });
+
+  // GitHub's Windows, 2 Jan 2027: app\\LICENSE open in another program ended the roll back there and then.
+  test('a file another program has open stops only itself', async () => {
+    const app = tmpDir('win-held-');
+    const keep = `${app}.previous`;
+    for (const d of [app, keep]) {
+      fs.mkdirSync(path.join(d, 'app'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'app', 'LICENSE'), 'the same');
+      fs.writeFileSync(path.join(d, 'app', 'VERSION'), d === app ? 'new' : 'old');
+    }
+    const held = path.join(app, 'app', 'LICENSE');
+    const hold = spawn(PS, ['-NoProfile', '-NonInteractive', '-Command', `$s = [IO.File]::Open('${held}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep 60`], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const gone = once(hold, 'exit');
+    await once(hold.stdout, 'data');
+    try {
+      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
+      const r = ps(['-File', path.join(app, 'run.ps1')]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(fs.readFileSync(path.join(app, 'app', 'VERSION'), 'utf8'), 'old');
+      assert.equal(fs.existsSync(keep), false);
+    } finally {
+      hold.kill();
+      await gone;
+    }
+  });
 });

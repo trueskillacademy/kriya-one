@@ -432,6 +432,91 @@ Start-Process '${m.app}/shell/KriyaOne.exe'; Remove-Item -Recurse -Force '${m.ap
     }
   });
 
+  // The log of GitHub's Windows, 2 Jan 2027: Copy-Item ended the whole roll back at app\\LICENSE, open in another program.
+  // A real lock here (.NET keeps one on Linux too), in a folder nobody may change, so that the file can't be removed.
+  for (const same of [true, false]) {
+    test(`-Rollback while another program has a file open, ${same ? 'the same in both versions: all is back' : 'another one in each version: it says which, and goes on later'}`, { timeout: 90_000 }, async () => {
+      const name = same ? 'held' : 'held2';
+      const ch = await channel(path.join(ROOT, `rel-${name}`), TLS);
+      release(path.join(ROOT, `rel-${name}`), { backup: true });
+      const m = await pc(name, { backup: true });
+      const prefs = path.join(m.inst, 'agent', 'master', 'memory', 'prefs.md');
+      const held = path.join(m.app, 'app', 'legal', 'LICENSE');
+      const kept = `${m.app}.previous/app/legal/LICENSE`;
+      let hold: ChildProcess | undefined;
+      try {
+        const r = await install(m, ch);
+        assert.equal(r.code, 0, r.err + r.out);
+        for (const p of running(m.app)) pids.add(p);
+        for (const f of [held, kept]) {
+          fs.mkdirSync(path.dirname(f), { recursive: true });
+          fs.writeFileSync(f, same || f === kept ? 'old' : 'new');
+        }
+        hold = spawn(PWSH!, ['-NoProfile', '-NonInteractive', '-Command', `$s = [IO.File]::Open('${held}', 'Open', 'Read', 'Read'); Set-Content '${m.f('held')}' 1; Start-Sleep 120`], { stdio: 'ignore' });
+        kids.add(hold);
+        while (!fs.existsSync(m.f('held'))) await new Promise((res) => setTimeout(res, 50));
+        fs.chmodSync(path.dirname(held), 0o555);
+        fs.writeFileSync(prefs, 'MIGRATED by 0.5.0\n');
+        const rb = await install(m, ch, {}, ['-Rollback']);
+        for (const p of running(m.app)) pids.add(p);
+        assert.equal(await build(m.port), B1, rb.err + rb.out);
+        assert.equal(fs.readFileSync(prefs, 'utf8'), 'likes short answers\n');
+        if (same) {
+          assert.equal(rb.code, 0, rb.err + rb.out);
+          assert.ok(!fs.existsSync(`${m.app}.previous`));
+          return;
+        }
+        assert.notEqual(rb.code, 0);
+        assert.match((rb.err + rb.out).replace(/\s+/g, ''), /anotherprogramuses1file\(s\)ofKriyaOne,thefirstis\S*LICENSE/);
+        assert.ok(fs.existsSync(`${m.app}.previous/app/BUILD_ID`), 'the whole copy stays');
+        hold.kill('SIGKILL');
+        fs.chmodSync(path.dirname(held), 0o755);
+        fs.writeFileSync(prefs, 'written since\n');
+        const again = await install(m, ch, {}, ['-Rollback']);
+        for (const p of running(m.app)) pids.add(p);
+        assert.equal(again.code, 0, again.err + again.out);
+        assert.equal(fs.readFileSync(held, 'utf8'), 'old');
+        assert.equal(fs.readFileSync(prefs, 'utf8'), 'written since\n', 'the data is not put back twice');
+        assert.ok(!fs.existsSync(`${m.app}.previous`) && !fs.existsSync(path.join(m.app, 'unfinished')));
+      } finally {
+        hold?.kill('SIGKILL');
+        fs.chmodSync(path.dirname(held), 0o755);
+        ch.close();
+      }
+    });
+  }
+
+  // Windows PowerShell 5.1 ends the script for a file in use (the lines of GitHub's log: "Copy-Item : The process cannot
+  // access the file … LICENSE"), although -ErrorAction says to go on; PowerShell 7 does not. Here Copy-Item is as in 5.1.
+  test('a file in use stops only itself in Windows PowerShell 5.1 too: the other files come after it', () => {
+    const dir = path.join(ROOT, 'putback51');
+    const [app, keep] = [path.join(dir, 'One'), path.join(dir, 'One.previous')];
+    for (const d of [app, keep]) {
+      fs.mkdirSync(path.join(d, 'app', 'a-held'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'app', 'a-held', 'LICENSE'), 'the same');
+    }
+    for (const f of ['app/VERSION', 'shell/main.mjs']) {
+      fs.mkdirSync(path.dirname(path.join(keep, f)), { recursive: true });
+      fs.writeFileSync(path.join(keep, f), 'old');
+    }
+    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'
+function Copy-Item { [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)][Alias('PSPath')][string]$LiteralPath, [string]$Destination, [switch]$Recurse, [switch]$Force)
+  process { if ("$LiteralPath$Destination" -match 'a-held') { $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new([IO.IOException]::new('in use'), 'x', 'NotSpecified', $null)) }; Microsoft.PowerShell.Management\\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Recurse:$Recurse -Force:$Force } }
+$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app', 'shell')
+${fn}
+Put-Back`);
+    fs.chmodSync(path.join(app, 'app', 'a-held'), 0o555);
+    try {
+      const r = spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      for (const f of ['app/VERSION', 'shell/main.mjs']) assert.equal(fs.readFileSync(path.join(app, f), 'utf8'), 'old', f);
+      assert.ok(!fs.existsSync(keep));
+    } finally {
+      fs.chmodSync(path.join(app, 'app', 'a-held'), 0o755);
+    }
+  });
+
   test('what can’t all be put back is not thrown away: the kept copy stays until it is whole', () => {
     const dir = path.join(ROOT, 'putback');
     const [app, keep] = [path.join(dir, 'One'), path.join(dir, 'One.rollback')];

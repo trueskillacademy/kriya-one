@@ -269,7 +269,7 @@ $Keep = "$AppDir.rollback"
 $Previous = "$AppDir.previous"   # NAT-UPDBACKUP1: the app before the last good update, for "Roll back"
 $Parts = @('app', 'shell', 'runtime', 'bin')
 $BId = ''
-# There while {app} is half one version and half another: Setup writes it and takes it away at its end.
+# There while {app} is half one version and half another: Setup writes it and takes it away at its end, Put-Back too.
 $Unfinished = Join-Path $AppDir 'unfinished'
 # NAT-UPDBACKUP1: the light backup CLI (Node.js and server\updatebackup.mjs of an app folder: {app}, or a kept copy).
 function Backup-Cli([string]$root, [string[]]$cliArgs) {
@@ -284,29 +284,39 @@ function Backup-Cli([string]$root, [string[]]$cliArgs) {
   return ($out -join "`n").Trim()
 }
 # A kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below. It is removed only when all of
-# it arrived: until then it is the one whole copy, and the next run tries again.
+# it arrived: until then it is the one whole copy, and the next run tries again. Gives back the files that did not.
 function Put-Back([string]$from = $Keep) {
-  # By names, never by cutting a path: Windows may give a folder's long name where the path has its short one (RUNNER~1).
-  function Test-Arrived([string]$a, [string]$b) {
-    foreach ($i in (Get-ChildItem -LiteralPath $a -Force)) {
-      $t = Join-Path $b $i.Name
-      if (-not (Test-Path -LiteralPath $t)) { return $false }
-      if ($i.PSIsContainer -and -not (Test-Arrived (Join-Path $a $i.Name) $t)) { return $false }
+  $stuck = New-Object System.Collections.ArrayList
+  # Over a folder that could not be removed: a file in use in it (GitHub's Windows, 2 Jan 2027: app\LICENSE, open in
+  # another program) stops only itself. By names, never by cutting a path: Windows may write one folder in two ways.
+  function Copy-Over([string]$a, [string]$b) {
+    foreach ($i in @(Get-ChildItem -LiteralPath $a -Force)) {
+      $s = Join-Path $a $i.Name; $t = Join-Path $b $i.Name
+      if ($i.PSIsContainer -and (Test-Path -LiteralPath $t -PathType Container)) { Copy-Over $s $t; continue }
+      # (Windows PowerShell 5.1 ends the script for a file in use, whatever -ErrorAction says: only try holds it.)
+      try { Copy-Item -LiteralPath $s -Destination $t -Recurse -Force -ErrorAction Stop; continue } catch {}
+      try { if ((Get-FileHash -LiteralPath $s).Hash -eq (Get-FileHash -LiteralPath $t -ErrorAction Stop).Hash) { continue } } catch {}
+      # A program that runs can't be changed, but it can get another name.
+      try { $old = "$t.$([DateTime]::UtcNow.Ticks).old"; [IO.File]::Move($t, $old); try { Copy-Item -LiteralPath $s -Destination $t -Force -ErrorAction Stop } catch { [IO.File]::Move($old, $t); throw }; Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue; continue } catch {}
+      $null = $stuck.Add($t)
     }
-    return $true
   }
-  $whole = $true
-  foreach ($p in $Parts) {
+  $mark = Join-Path $AppDir 'unfinished'
+  try { Set-Content -LiteralPath $mark -Value '' } catch {}
+  foreach ($p in @($Parts | Sort-Object { $_ -eq 'app' })) { # (app last: it says which version the copy is)
     $src = Join-Path $from $p; $dst = Join-Path $AppDir $p
     if (-not (Test-Path -LiteralPath $src)) { continue }
-    Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue
+    try { Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue } catch {}
     # A file in use keeps its folder: moved there, the old version would land inside it (app\app) and never start.
-    if (Test-Path -LiteralPath $dst) {
-      Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
-      if (-not (Test-Arrived $src $dst)) { $whole = $false }
-    } else { Move-Item -LiteralPath $src -Destination $dst }
+    if (-not $stuck.Count -and -not (Test-Path -LiteralPath $dst)) { try { Move-Item -LiteralPath $src -Destination $dst -ErrorAction Stop; continue } catch {} }
+    $null = New-Item -ItemType Directory -Force -Path $dst
+    Copy-Over $src $dst
   }
-  if ($whole) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
+  if (-not $stuck.Count) {
+    Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+  }
+  return @($stuck)
 }
 try {
   # A kept copy left over: an earlier update was cut short (power loss, a closed window) before its new version
@@ -317,8 +327,8 @@ try {
       Step 'recover' 'An earlier update stopped before the new version was checked: putting the previous version back first'
       $up = [bool](Healthz)
       Stop-Shell; if ($up) { Native 'stop' }; Stop-Leftovers
-      Put-Back
-      if (Test-Path -LiteralPath (Join-Path $Keep '.complete')) { Die "a file of Kriya One is in use, so the previous version could not be put back whole. Restart Windows, then run this again. Your data was not touched." }
+      $stuck = @(Put-Back)
+      if ($stuck.Count) { Die "a file of Kriya One is in use ($($stuck[0])), so the previous version could not be put back whole. Restart Windows, then run this again. Your data was not touched." }
       if ($up) { Native 'start' }
     } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
   }
@@ -335,14 +345,16 @@ try {
     $OldPids = @(Get-ShellPids)
     if ($WasUp) { Wait-Turn }
     Stop-Shell; Native 'stop'; Stop-Leftovers
-    if ($null -eq (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) {
+    # (A roll back that a file in use had stopped goes on where it was: the data is back already, and may be newer now.)
+    if ($OldBuild -ne $NewBuild -and $null -eq (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) {
       if ($WasUp) { Native 'start' }
       if ($OldPids.Count) { Start-Shell }
       Die "the light backup $BId could not be put back (see $Cache\install-app.log): Kriya One $OldVer keeps running, nothing else was changed"
     }
-    Put-Back $Previous
+    $stuck = @(Put-Back $Previous)
     if ($WasUp) { Native 'start' }
     if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
+    if ($stuck.Count) { Journal 'failed' "roll back to ${V}: in use: $($stuck[0])"; Die "another program uses $($stuck.Count) file(s) of Kriya One, the first is $($stuck[0]): Kriya One $V could not be put back whole. Close that program or restart Windows, then roll back again. Your data is as it was before the update ($BId)." }
     Journal 'rolled_back' "rolled back by request to $V, with the light backup $BId"
     if ($WasUp -and -not (Wait-Build $NewBuild)) { Die "Kriya One $V is back with your data of $BId, but its server did not answer within $HealthTimeout s. Logs: $Inst\logs" }
     Step 'done' "Rolled back: Kriya One $V is back, with your data as it was before the update ($BId). What the newer version changed is in $Inst\update-backups\$BId."
@@ -422,10 +434,11 @@ try {
     # (Never $data: PowerShell takes it for -Data, and Native then started Kriya on a data folder with this text as its name.)
     $said = 'your data was not touched'
     if ($BId) { $said = if ($null -ne (Backup-Cli $AppDir @('restore', '--inst', $Inst, '--id', $BId))) { "your data is as it was before the update (light backup $BId)" } else { "the light backup $BId could not be put back (see $Cache\install-app.log)" } }
-    Put-Back
+    $stuck = @(Put-Back)
     if ($WasUp) { Native 'start'; $null = Wait-Build $OldBuild }
     if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
     Journal 'rolled_back' $why
+    if ($stuck.Count) { Die "Kriya One $V didn't start ($why), and another program uses a file of Kriya One ($($stuck[0])), so $OldVer could not be put back whole. Restart Windows, then run this again; $said." }
     Die "Kriya One $V didn't start ($why). The previous version ($OldVer) is back; $said."
   }
   if ("$code" -ne '0') { Restore "Setup ended with code $code" }
