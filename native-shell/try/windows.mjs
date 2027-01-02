@@ -15,7 +15,8 @@ import { dataOf, packApp, placesFor, unpackApp } from '../../server/osshellpack.
 const [shell, shots] = process.argv.slice(2);
 if (process.platform !== 'win32' || !shell) throw new Error('on Windows: node native-shell\\try\\windows.mjs <shell.exe> [folder for screenshots]');
 const here = path.join(import.meta.dirname, '..');
-const home = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-shell-try-')), 'Łukasz van den Berg');
+// By its long name: TEMP may say RUNNER~1, and a Start menu entry says it in full.
+const home = path.join(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-shell-try-'))), 'Łukasz van den Berg');
 const local = path.join(home, 'AppData', 'Local');
 fs.mkdirSync(local, { recursive: true });
 const places = placesFor('win32', home, {});

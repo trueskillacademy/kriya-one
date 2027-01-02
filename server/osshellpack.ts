@@ -109,7 +109,7 @@ const LINK = [
   '$l.Save()',
   '$read=$dir.ParseName($env:KRIYA_TMP).GetLink.Path',
   'Move-Item -LiteralPath $new -Destination $env:KRIYA_LINK -Force',
-  'if($read -ne $env:KRIYA_EXE){Write-Output $read;exit 3}',
+  'if(-not (Test-Path -LiteralPath $read -PathType Leaf)){Write-Output $read;exit 3}', // not compared: Windows writes RUNNER~1 in full
 ].join(';');
 /** A link that leads nowhere ([MS-SHLLINK]): the header of 76 bytes, then the end mark of four. */
 const EMPTY_LINK = Buffer.alloc(80);
