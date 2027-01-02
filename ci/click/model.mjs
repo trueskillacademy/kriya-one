@@ -28,6 +28,7 @@ const SCRIPT = [
       { when: `edit the ${app}`, steps: [{ tool: 'app_open', input: { app } }, { tool: 'app_do', input: (_, r) => ({ app, rev: rev(r), label: 'Changing it', commands: edit }) }], say: (r) => `The ${app} is changed. ${r.at(-1)?.slice(0, 200)}` },
     ];
   }),
+  { when: 'print a word with the shell', steps: [{ tool: ['Bash', 'PowerShell'], input: { command: 'echo shell-works', description: 'Print a word' } }], say: (r) => `The shell said: ${r.at(-1)?.slice(0, 160)}` },
   { when: 'play the click song', steps: [{ tool: ['music-player__play', 'music_player__play', '__play'], input: (_, __, t) => ({ tracks: [{ path: t.match(/song (.+?\.wav)/)?.[1] ?? 'missing', title: 'Click song', artist: 'Test' }] }) }], say: (r) => `The song is in the player. ${r.at(-1)?.slice(0, 200)}` },
   { when: 'plan an automation', steps: [{ tool: 'automation_create', input: { name: 'Click hello', when: 'daily at 9am', task: 'AUTO-TASK: say hello' } }, { tool: 'automation_run_now', input: { id: 'Click hello' } }], say: (r) => `The automation is made and runs. ${r.at(-1)?.slice(0, 200)}` },
   { when: 'AUTO-TASK', steps: [{ tool: '__finish', input: { status: 'done', summary: 'Hello from the automation.', verification: 'said it', outputs: [] } }], say: 'Done.' },

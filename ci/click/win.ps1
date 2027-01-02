@@ -1,7 +1,7 @@
 # The Windows side of the click-through: install, restart, update, roll back, and what only Windows can tell.
 #   win.ps1 channel|install|install-old|restart|vault|chip|update|rollback|logs
 # A step that failed ends this script red; the job goes on and ends red too.
-param([string]$Do, [string]$Version = '')
+param([string]$Do, [string]$At = '2')
 $ErrorActionPreference = 'Stop'
 $Work = 'C:\click'
 $One = "$env:LOCALAPPDATA\Kriya\One"
@@ -101,14 +101,14 @@ switch ($Do) {
     # What Kriya itself does when it types the value into a page: the same module, the real key kept by Windows.
     $env:UPA_HOME = "$Inst\agent"; $env:KRIYA_MODE = 'one'; $env:KRIYA_RUNTIME = 'native'
     $said = & "$One\runtime\node\node.exe" ci\click\vault-read.mjs "$One\app" 2>&1 | Out-String
-    Note '2-12-vault-value' 'Read the saved value after the restart, with the key Windows keeps (by the installed Kriya''s own vault module, not by a click)' 'The value that was typed' ($said -match 'RESULT same') $said
+    Note $(if ($At -eq '2') { '2-12-vault-value' } else { "$At-vault-value" }) 'Read the saved value again, with the key Windows keeps (by the installed Kriya''s own vault module, not by a click)' 'The value that was typed' ($said -match 'RESULT same') $said
     $hits = @(); $logs = @(Get-ChildItem "$Inst\logs" -Recurse -File -ErrorAction SilentlyContinue | Where-Object Length -gt 0)
     foreach ($f in $logs) {
       $t = Get-Content -Raw -LiteralPath $f.FullName
       if ($t -match 'S3cret-click-0516') { $hits += "$($f.Name): the secret" }
       if ($t -match '(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])') { $hits += "$($f.Name): 64 hex digits" }
     }
-    Note '2-13-vault-log' 'Searched Kriya''s logs' 'Logs are there, with neither the secret nor a long row of hex digits' ($logs.Count -gt 0 -and $hits.Count -eq 0) "$($logs.Name -join ', '); found: $($hits -join '; ')"
+    if ($At -eq '2') { Note '2-13-vault-log' 'Searched Kriya''s logs' 'Logs are there, with neither the secret nor a long row of hex digits' ($logs.Count -gt 0 -and $hits.Count -eq 0) "$($logs.Name -join ', '); found: $($hits -join '; ')" }
   }
   'chip' {
     $c = @((Get-CimInstance Win32_VideoController).Name | Where-Object { $_ })

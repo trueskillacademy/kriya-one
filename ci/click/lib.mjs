@@ -55,8 +55,8 @@ export async function start({ size = { width: 1536, height: 864 }, signedIn = tr
     r.faults = [...new Map(heard.map((h) => [h.kind + h.text, h])).values()].slice(0, 12);
     if (r.result === 'OK' && r.faults.some((f) => f.kind === 'page error')) r.result = 'FAIL', (r.seen += ' | the page threw an error');
     if (shot) {
-      r.shot = `${id}.png`;
-      await (page ?? S.page).screenshot({ path: path.join(OUT, 'shots', r.shot), timeout: 15_000 }).catch((e) => (r.shot = `none: ${e.message.slice(0, 80)}`));
+      r.shot = `${id}.jpg`;
+      await (page ?? S.page).screenshot({ path: path.join(OUT, 'shots', r.shot), type: 'jpeg', quality: 70, timeout: 15_000 }).catch((e) => (r.shot = `none: ${e.message.slice(0, 80)}`));
     }
     const was = results.findIndex((x) => x.id === id);
     if (was >= 0) results[was] = r;

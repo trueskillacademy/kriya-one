@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BASE, must, note, OUT, sleep, start, STATE, until } from './lib.mjs';
-import { kriyaForm, osReady, tell } from './os.mjs';
+import { kriyaForm, osReady, tell, windowShows } from './os.mjs';
 
 const part = process.argv[2] ?? 'chat';
 const S = await start();
@@ -129,6 +129,66 @@ if (part === 'voice')
     const chips = fs.readFileSync(path.join(STATE, 'chip.txt'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
     must(chips.length && chips.some((c) => t.includes(c)), `Windows says ${chips.join(', ') || 'nothing'}; the page does not name it: ${t.slice(0, 1000)}`);
     return t.slice(0, 850);
+  });
+// Data made by hand before an update, and looked for after it: 0.5.14's own chat does not start on Windows.
+const signIn = async () => {
+  await p.goto(`${BASE}/universe`);
+  if (new URL(p.url()).pathname !== '/login') return 'still signed in';
+  await p.click('input[name=password]');
+  await p.keyboard.type(fs.readFileSync(path.join(STATE, 'pw'), 'utf8'));
+  await p.keyboard.press('Enter');
+  await p.waitForURL((u) => u.pathname === '/universe');
+  return 'signed in with the old password';
+};
+const SCENE = path.join(STATE, 'scene.txt');
+if (part === 'data-save')
+  await step('3-04-wallpaper', 'Right click, Change wallpaper, the third one', 'The desktop has it', async () => {
+    await p.goto(`${BASE}/universe`);
+    await osReady(p);
+    await p.mouse.click(620, 700, { button: 'right' });
+    await p.getByRole('menuitem', { name: 'Change wallpaper' }).click();
+    await p.locator('.wall-b').nth(2).click();
+    await sleep(1500);
+    const a = await p.getAttribute('#area', 'data-scene');
+    must(a && a !== 'valley', `it is ${a}`);
+    fs.writeFileSync(SCENE, a);
+    return a;
+  });
+if (part === 'data-after') {
+  const at = process.argv[3];
+  await step(`${at}-desktop`, `Opened Kriya after ${process.argv[4]}`, 'The OS view, whole, with the wallpaper chosen before', async () => {
+    const how = await signIn();
+    const r = await osReady(p);
+    const a = await p.getAttribute('#area', 'data-scene');
+    must(a === fs.readFileSync(SCENE, 'utf8'), `wallpaper ${a}, before ${fs.readFileSync(SCENE, 'utf8')}`);
+    return `${how}; wallpaper ${a}; ${r}`;
+  });
+  await step(`${at}-vault`, 'Opened Saved website logins', 'The entry saved before is there, no error', async () => {
+    await p.goto(`${BASE}/setup#settings/shield/vault`);
+    await p.getByText('Click shop').first().waitFor({ timeout: 40_000 });
+    const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
+    must(!red.length, `red: ${red.join(' | ')}`);
+  });
+}
+if (part === 'browse-hand')
+  await step(process.argv[3], 'Opened the Web Browser from the bar, typed https://example.com, Enter', 'The page shows in the window; the browser’s helper runs', async () => {
+    await p.goto(`${BASE}/universe`);
+    await osReady(p);
+    await p.click('#dock [data-id="tool:web-browser"]');
+    await windowShows(p, 'tool:web-browser', 60_000);
+    const f = p.locator('#win-tool-web-browser iframe').first().contentFrame();
+    await sleep(6000);
+    await f.locator('#url').click();
+    await p.keyboard.press('Control+A');
+    await p.keyboard.type('https://example.com');
+    await p.keyboard.press('Enter');
+    const { execFileSync } = await import('node:child_process');
+    return until('the page is open and the helper runs', async () => {
+      const url = await f.locator('#url').inputValue();
+      const helper = execFileSync('pwsh', ['-NoProfile', '-Command', "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object CommandLine -match 'browserd|guard\\.mjs').ProcessId -join ','"], { encoding: 'utf8' }).trim();
+      const text = (await f.locator('body').innerText()).replace(/\s+/g, ' ');
+      return /example\.com/.test(url) && /Example Domain/.test(text + (await f.locator('body').innerHTML())) && helper && `${url}; helper process ${helper}; ${text.slice(0, 200)}`;
+    }, 60_000, 2000);
   });
 const slow = S.seen.map((x) => Number(x.match(/after (\d+) s\)/)?.[1])).filter((n) => n >= 0);
 if (slow.length) note(`2-09-quick-${[part, process.argv[3]].filter(Boolean).join('-')}`, `Measured how long the answers of “${part}” took`, 'Each within 60 s: the model stand-in answers at once', Math.max(...slow) < 60, `${slow.join(', ')} s`);
