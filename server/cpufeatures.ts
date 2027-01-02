@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runSync } from './runintime.ts';
 import fs from 'node:fs';
 
 // NAT-VOX3 · What this computer's processor can do, cheaply, once per process: its name and whether it has AVX / AVX2.
@@ -96,7 +96,7 @@ export interface ProbeCpuOptions {
 
 const runDefault = (file: string, args: string[], timeoutMs: number): string | null => {
   try {
-    const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true });
+    const r = runSync(file, args, { timeout: timeoutMs });
     return r.status === 0 || r.stdout ? String(r.stdout ?? '') : null;
   } catch {
     return null;
@@ -136,7 +136,7 @@ export function probeCpuFeatures(opts: ProbeCpuOptions = {}): CpuFeatures {
     const sysRoot = env.SystemRoot || env.WINDIR || 'C:\\Windows';
     const ps = `${sysRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
     // Add-Type compiles a little C#: a second or two on an old PC, once per server start.
-    const out = run(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WIN_CPU_PROBE_PS], 20_000) ?? '';
+    const out = run(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WIN_CPU_PROBE_PS], 10_000) ?? '';
     cpu = parseWinCpuProbe(out, arch);
   } else cpu = { name: '', arch, avx: null, avx2: null, source: 'none' };
   if (!injected) cached = { key, cpu };

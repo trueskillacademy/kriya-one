@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { runSync } from './runintime.ts';
 import { isNative } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 
@@ -45,7 +45,7 @@ export interface KeyStore {
 export type Runner = (file: string, args: string[], input?: string) => { status: number | null; stdout: string; stderr: string; error?: Error };
 
 const defaultRunner: Runner = (file, args, input) => {
-  const r = spawnSync(file, args, { encoding: 'utf8', timeout: 15_000, input, windowsHide: true, env: process.env });
+  const r = runSync(file, args, { timeout: 15_000, input });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error };
 };
 

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runSync } from './runintime.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,7 +66,7 @@ export interface ProbeIO {
 export const realIO: ProbeIO = {
   run(cmd, args, timeoutMs) {
     try {
-      const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } });
+      const r = runSync(cmd, args, { timeout: timeoutMs, env: { ...process.env, LC_ALL: 'C' } });
       return r.status === 0 && r.stdout ? r.stdout : null;
     } catch {
       return null;
@@ -317,7 +317,7 @@ export function probeHardware(o: ProbeOptions = {}): HardwareInfo {
       freeBytes = null;
     } else if (platform === 'win32') {
       const ps = path.win32.join(env.SystemRoot || env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const out = io.run(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROBE], 15_000);
+      const out = io.run(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROBE], 10_000);
       if (out) {
         const w = parseWindowsProbe(out);
         if (w.totalBytes) totalBytes = w.totalBytes;
