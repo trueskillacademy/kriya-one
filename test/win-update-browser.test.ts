@@ -61,14 +61,18 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
     fs.copyFileSync(process.execPath, node);
     const cmd = line.replaceAll("''", "'"); // Inno Setup's Pascal: '' is one quote
     assert.match(iss.slice(iss.indexOf(line) + line.length), /^"',\n\s*ExpandConstant\('\{app\}\\runtime\\node'\)/, 'where it runs');
-    const [ours, theirs] = [await helper(app, 'browserd.mjs', node), await helper(app, 'browserd.mjs')];
-    try {
-      const r = ps(['-Command', cmd], path.dirname(node));
-      assert.equal(await ours.ended(), true, cmd + r.stderr);
-      assert.equal(await theirs.ended(), false);
-    } finally {
-      ours.c.kill();
-      theirs.c.kill();
+    // The folder's two names, where it has two (GitHub's temporary folder: RUNNER~1): Setup may have one, the process the other.
+    const long = fs.realpathSync.native(node);
+    for (const [runs, setup] of [[node, node], [node, long], [long, node]]) {
+      const [ours, theirs] = [await helper(app, 'browserd.mjs', runs), await helper(app, 'browserd.mjs')];
+      try {
+        const r = ps(['-Command', cmd], path.dirname(setup));
+        if (!(await ours.ended())) assert.fail(`${runs} still runs; Setup's folder ${setup}\n${r.stdout}${r.stderr}\n${ps(['-Command', `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Format-List ProcessId, ExecutablePath, CommandLine`]).stdout}`);
+        assert.equal(await theirs.ended(), false);
+      } finally {
+        ours.c.kill();
+        theirs.c.kill();
+      }
     }
   });
 
