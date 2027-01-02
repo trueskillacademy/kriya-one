@@ -13,10 +13,16 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ## 0.5.16 (2027-01-02)
 
-> Add to a request while Kriya works: one reply covers it all. Add New App makes native apps on Linux and Windows too, and apps for the Mac you look from. Your phone looks like a phone in the OS view. New: usage widgets, desktop shortcuts to your apps, and Google Cloud's command line tool.
+> Add to a request while Kriya works: one reply covers it all. On Windows, the chat with Claude Code works now. Add New App makes native apps on Linux and Windows too, and apps for the Mac you look from. Your phone looks like a phone in the OS view. New: usage widgets, desktop shortcuts.
+
+### Voice
+
+- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Before, voice only failed.
 
 ### Workers & engines
 
+- **Claude Code works in the chat on Windows**: up to 0.5.14 it could not run there. Now it does, also on a PC without Git for Windows.
+- **Antigravity can be installed on Windows**: Kriya takes Google's own program and checks it first.
 - **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and from Telegram. One reply covers all of it, and under each message you see whether it was taken in. Stop ends all of it. With Codex and Antigravity it waits as before.
 - **See how much of your plan is used (in the OS view)**: two desktop widgets, Gemini usage and Codex usage, show what is used and when it is new again. Reading the numbers doesn't use your plan.
 - **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's tool and signs you in with a link and a code. Your assistant can look things up; every command that isn't a common read command waits for your approval.
@@ -38,8 +44,9 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Install
 
+- **The one-line installer on Windows ends**: it never gave the prompt back. It now shows that it is working, and ends when Kriya is installed.
 - **Networks where IPv6 doesn't work**: commands your assistant runs reach sites over IPv4 there instead of waiting until they fail.
-- **Known limits**: this version was tested on Linux; on a Mac, scripts tested an earlier build of it. Native apps on Linux and Windows were tried by scripts only, without a real screen on Linux and not on a person's own Windows PC, and recording sound in them has not been tried. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- **Known limits**: most testing was on Linux. On one Windows 11 PC the installer, the chat, a worker, the web browser and voice from a sound file were tried, but not the Antigravity sign-in or a microphone; on a Mac, scripts tested an earlier build. Native apps on Linux and Windows were tried by scripts only, without a real screen on Linux, and recording sound in them has not been tried. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
 
 ## 0.5.14 (2026-12-31)
 

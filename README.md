@@ -30,13 +30,13 @@ by [True Skill Academy](https://trueskillacademy.com)
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
 ## What's new in 0.5.16
 
+- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Before, voice only failed.
+- **Claude Code works in the chat on Windows**: up to 0.5.14 it could not run there. Now it does, also on a PC without Git for Windows.
+- **Antigravity can be installed on Windows**: Kriya takes Google's own program and checks it first.
 - **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and from Telegram. One reply covers all of it, and under each message you see whether it was taken in. Stop ends all of it. With Codex and Antigravity it waits as before.
 - **See how much of your plan is used (in the OS view)**: two desktop widgets, Gemini usage and Codex usage, show what is used and when it is new again. Reading the numbers doesn't use your plan.
 - **Google Cloud CLI on demand**: Settings → Sign-ins → Google Cloud CLI (Advanced) installs Google's tool and signs you in with a link and a code. Your assistant can look things up; every command that isn't a common read command waits for your approval.
 - **Native apps on Linux and Windows**: where Kriya runs, Add New App also makes a normal program from web pages, with its own window and menu entry. It works offline and without Kriya. Right-click its icon → Remove app takes it away again.
-- **Apps for your MacBook from a Kriya on another computer**: Add New App asks where the app should run. On this MacBook makes a Mac app that works offline and without Kriya. It needs Kriya's Mac program and Kriya Host from this version.
-- **The phone looks like a phone (in the OS view on a computer)**: a thin edge with the live picture, and its buttons in a strip beside it. The edge is amber while Kriya uses the phone, with Take over beside it.
-- **A shortcut to your app on your computer**: tick Also put a shortcut on my computer when you make an app, or right-click its icon later. Kriya's desktop program asks you first.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 

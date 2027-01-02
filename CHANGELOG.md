@@ -5,7 +5,8 @@
 ## 0.5.16 (2027-01-02)
 
 Add to a request while Kriya works, make native apps on Linux and Windows too, make apps for the Mac you look from, and see your phone as a
-phone. There are also usage widgets, desktop shortcuts to your apps, and Google's command line tool on demand. There was no public 0.5.15.
+phone. There are also usage widgets, desktop shortcuts to your apps, and Google's command line tool on demand. On Windows the chat with
+Claude Code works now. There was no public 0.5.15.
 
 ### Talking to Kriya
 
@@ -51,8 +52,25 @@ phone. There are also usage widgets, desktop shortcuts to your apps, and Google'
   mouse click on the icon in a window's title bar opens its menu.
 - **No standstill on Linux**: when Kriya looked for a newer Antigravity, the whole server could stop for a moment. It no longer does.
 
+### Windows
+
+Kriya was used on a real Windows 11 PC for the first time. That showed these faults.
+
+- **The chat with Claude Code works**: up to 0.5.14 Claude Code could not run in Kriya's chat on Windows, because it got no terminal there. Now
+  it does. It also works on a PC without Git for Windows; Claude Code then uses PowerShell, under the same rules as its other shell.
+- **The one-line installer ends**: it waited for Kriya itself to end and so never gave the prompt back. It now says how long it has been
+  installing, and ends when the installation is done.
+- **Voice on a new PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable, which a new Windows doesn't have.
+  Kriya now says so before it downloads anything and links to Microsoft's download. Before, voice only failed.
+- **Voice set-up with a graphics card that fails**: the test sentence then runs on the processor, as your own sentences already did. This helps
+  on every system.
+- **Antigravity can be installed**: Kriya takes Google's own Windows program and checks it against Google's checksum first.
+- **File search and the music player start**.
+
 ### Workers on your other computers
 
+- **Workers on a Windows PC without Git for Windows** can run commands too, in PowerShell. They can't ask for administrator rights there unless
+  you allowed it.
 - **A finished worker stays finished when Kriya restarts**: if one more message waited for it, it was reported as stalled because its computer
   was "offline", only because that computer connects again a few seconds after the start. Kriya now gives it two minutes. If it stays away,
   Kriya says so, and a finished worker keeps its result and the message.
@@ -72,11 +90,12 @@ phone. There are also usage widgets, desktop shortcuts to your apps, and Google'
 
 ### Known limits
 
-- Tested on Linux. On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
+- Most testing was on Linux. On one Windows 11 PC the installer, the chat, a worker, the web browser and voice from a sound file were tried; the
+  Antigravity sign-in and a microphone were not.
+  On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
   your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with
   a real phone, the Google Cloud sign-in not with a real Google account, and a changed native app was not made again on a real Mac yet.
-- Native apps on Linux and Windows were tried by scripts only: on Ubuntu without a real screen, and on GitHub's Windows computers, not on a
-  person's own PC. Recording sound in them has not been tried. The apps are not signed: if you give one to somebody else, Windows may warn them.
+- Native apps on Linux and Windows were tried by scripts only: on Ubuntu without a real screen, and on Windows computers. Recording sound in them has not been tried. The apps are not signed: if you give one to somebody else, Windows may warn them.
 - When you add a message while a long command runs, Claude Code moves that command to the background, so Kriya may answer before it has ended.
 - An app that hangs can still freeze the OS view. Reload the page.
 

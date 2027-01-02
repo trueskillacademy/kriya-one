@@ -157,6 +157,8 @@ Settings → **Voice**. In Express that is one page: **Talk to your assistant** 
   on this computer (ONNX Runtime, or audio.cpp if you choose it), so it works in every browser and on your phone. It
   sleeps when you are quiet and then uses no memory. **How voice runs here** draws where your voice goes, the speech
   engine and the memory it uses now.
+  On a new Windows PC this may need a free component from Microsoft, the Visual C++ Redistributable (x64). Kriya says so
+  before it downloads anything, with a link to Microsoft's download. Install it, then set up voice again.
 - **In this browser**: speech recognition and the voice run in the browser you use Kriya in. The models download
   once; **Download now** gets them ahead of time. Speech-to-text is **Automatic** on a new install: each browser gets
   the model that suits it: **Parakeet 110M** on a PC whose GPU passes a quick self-test, **Moonshine base** where it
