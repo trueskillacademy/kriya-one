@@ -10,6 +10,7 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN set -e; m="$(uname -m)"; \
   case "$m" in \
     x86_64) sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+    aarch64) sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
     *) echo "no build for $m"; exit 1 ;; \
   esac; \
   curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/$m-unknown-linux-gnu/rustup-init"; \

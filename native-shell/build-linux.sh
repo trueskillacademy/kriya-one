@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the shell on Linux, for the kind of computer this is (x64), in a throwaway Docker container with
+# Builds the shell on Linux, for the kind of computer this is (x64 or arm64), in a throwaway Docker container with
 # Ubuntu 22.04, so that it starts there and on anything newer. Nothing is installed on this computer. See BUILD.md.
 #   native-shell/build-linux.sh        result: native-shell/out/, with the size and SHA-256 for server/osshellparts.ts
 #   native-shell/build-linux.sh --try  the same, then try/linux.mjs inside the container, without a screen
@@ -9,7 +9,8 @@ cd "$(dirname "$0")"
 RUST_VERSION="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) arch=x64; machine='x86-64'; loader=ld-linux-x86-64.so.2 ;;
-  *) echo "This runs on Linux, x64."; exit 1 ;;
+  Linux-aarch64) arch=arm64; machine='ARM aarch64'; loader=ld-linux-aarch64.so.1 ;;
+  *) echo "This runs on Linux, x64 or arm64."; exit 1 ;;
 esac
 f="kriya-app-shell-linux-$arch"
 
