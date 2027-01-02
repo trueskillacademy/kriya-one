@@ -221,7 +221,14 @@ function Backup-Cli([string]$root, [string[]]$cliArgs) {
 }
 # The kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below.
 function Put-Back {
-  foreach ($p in $Parts) { $src = Join-Path $Keep $p; if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath (Join-Path $AppDir $p) -Recurse -Force -ErrorAction SilentlyContinue; Move-Item -LiteralPath $src -Destination (Join-Path $AppDir $p) } }
+  foreach ($p in $Parts) {
+    $src = Join-Path $Keep $p; $dst = Join-Path $AppDir $p
+    if (-not (Test-Path -LiteralPath $src)) { continue }
+    Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue
+    # A file in use keeps its folder: moved there, the old version would land inside it (app\app) and never start.
+    if (Test-Path -LiteralPath $dst) { Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue }
+    else { Move-Item -LiteralPath $src -Destination $dst }
+  }
   Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue
 }
 try {

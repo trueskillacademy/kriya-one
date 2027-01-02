@@ -873,6 +873,22 @@ function Stop-KriyaProcessTree([int]$id) {
   Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
 }
 
+# The web browser tool's helper (tools\web-browser\lib\browserd.mjs, and guard.mjs) is detached and runs on the app's own
+# node.exe: left running, it made an update or an uninstall of Kriya fail on files in use. Chromium ends by itself when
+# its pipe to browserd closes, so its profile is written out.
+function Stop-KriyaBrowserHelper([string]$instDir) {
+  $state = Join-Path $instDir 'agent\tool-data\web-browser'
+  foreach ($f in @('browserd\browserd.json', 'guard.pid')) {
+    try {
+      $t = [IO.File]::ReadAllText((Join-Path $state $f)).Trim()
+      $id = if ($f -like '*.json') { [int](ConvertFrom-Json $t).pid } else { [int]$t }
+      if ((Get-KriyaCommandLine $id) -notmatch 'web-browser[\\/]lib[\\/](browserd|guard)\.mjs') { continue }
+      Write-KriyaNativeLog "stop: the web browser's helper (pid $id) is stopped"
+      Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    } catch {}
+  }
+}
+
 # NAT-HANG1: who still listens on the port once the pid files' trees are gone (an orphaned server). Windows: netstat.
 function Get-KriyaPortOwnerPids([int]$portN) {
   if (-not (Get-Command netstat.exe -ErrorAction SilentlyContinue)) { return @() }
@@ -1101,6 +1117,7 @@ function Invoke-KriyaNative {
       } finally {
         $ErrorActionPreference = $prevEap
       }
+      Stop-KriyaBrowserHelper $instDir
       if ($proc -or $supProc -or $gracefulSent) {
         Note "stopped native instance $Name"
       }

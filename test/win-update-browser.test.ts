@@ -1,0 +1,95 @@
+// An update after the web browser was used (2 Jan 2027, Windows 11): its helper outlives Kriya and runs on the app's
+// node.exe, so Setup ended with code 5; the previous version was then put back inside what was left (app\app) and Kriya
+// did not start any more. Real PowerShell on real processes.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { tmpDir } from './harness.ts';
+
+const one = path.resolve(import.meta.dirname, '..', 'deploy', 'one');
+const read = (f: string) => fs.readFileSync(path.join(one, f), 'utf8').replaceAll('\r\n', '\n');
+const fn = (src: string, name: string) => src.match(new RegExp(`^function ${name}\\b[\\s\\S]*?^\\}`, 'm'))![0];
+const PS = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const ps = (args: string[]) => spawnSync(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', timeout: 40_000 });
+
+/** A stand-in for the helper, run by `node`. */
+async function helper(dir: string, name: string, node = process.execPath) {
+  const f = path.join(dir, 'web-browser', 'lib', name);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, 'console.log(1); setTimeout(() => {}, 60000);');
+  const c = spawn(node, [f], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const gone = once(c, 'exit');
+  await once(c.stdout, 'data');
+  return { c, ended: () => Promise.race([gone.then(() => true), new Promise((r) => setTimeout(() => r(false), 1000))]) };
+}
+
+describe('the web browser\'s helper and an update', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  test('stop ends this Kriya\'s helper; a pid file that names another program is left alone', async () => {
+    const src = read('kriya-native.ps1');
+    assert.match(src.slice(src.indexOf("\n    'stop' {"), src.indexOf("\n    'restart' {")), /Stop-KriyaBrowserHelper \$instDir/);
+    const dir = tmpDir('win-helper-');
+    const state = path.join(dir, 'agent', 'tool-data', 'web-browser');
+    fs.mkdirSync(path.join(state, 'browserd'), { recursive: true });
+    const [b, g, other] = [await helper(dir, 'browserd.mjs'), await helper(dir, 'guard.mjs'), await helper(dir, 'other.mjs')];
+    const run = (guard: number) => {
+      fs.writeFileSync(path.join(state, 'browserd', 'browserd.json'), JSON.stringify({ pid: b.c.pid }));
+      fs.writeFileSync(path.join(state, 'guard.pid'), String(guard));
+      fs.writeFileSync(path.join(dir, 'run.ps1'), `function Write-KriyaNativeLog($t) {}\n${fn(src, 'Get-KriyaCommandLine')}\n${fn(src, 'Stop-KriyaBrowserHelper')}\nStop-KriyaBrowserHelper '${dir}'`);
+      return ps(['-File', path.join(dir, 'run.ps1')]);
+    };
+    try {
+      run(other.c.pid!);
+      assert.equal(await b.ended(), true, 'browserd');
+      assert.equal(await other.ended(), false, 'not ours');
+      run(g.c.pid!);
+      assert.equal(await g.ended(), true, 'guard');
+    } finally {
+      for (const x of [b, g, other]) x.c.kill();
+    }
+  });
+
+  test('Setup itself ends the helper an older Kriya left on its node.exe, and no other node', async () => {
+    const iss = read('windows/kriya-one-native.iss');
+    const line = iss.match(/'-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "([\s\S]*?)"',\n/)?.[1];
+    assert.ok(line, 'the command');
+    const app = tmpDir('win-setup-');
+    const node = path.join(app, 'runtime', 'node', 'node.exe');
+    fs.mkdirSync(path.dirname(node), { recursive: true });
+    fs.copyFileSync(process.execPath, node);
+    // Inno Setup's Pascal: 'a' + ExpandConstant('…') + 'b', '' is one quote.
+    const cmd = line.replace(/' \+\s*ExpandConstant\('\{app\}([^']*)'\) \+ '/, (_m, p) => app + p).replaceAll("''", "'");
+    const [ours, theirs] = [await helper(app, 'browserd.mjs', node), await helper(app, 'browserd.mjs')];
+    try {
+      const r = ps(['-Command', cmd]);
+      assert.equal(await ours.ended(), true, cmd + r.stderr);
+      assert.equal(await theirs.ended(), false);
+    } finally {
+      ours.c.kill();
+      theirs.c.kill();
+    }
+  });
+
+  test('the previous version goes back into its folder although a file there is in use', async () => {
+    const app = tmpDir('win-back-');
+    const keep = `${app}.rollback`;
+    for (const d of [app, keep]) {
+      fs.mkdirSync(path.join(d, 'app', 'tools'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'app', 'BUILD_ID'), d === app ? 'new' : 'old');
+    }
+    fs.copyFileSync(process.execPath, path.join(app, 'app', 'tools', 'busy.exe'));
+    const busy = await helper(app, 'browserd.mjs', path.join(app, 'app', 'tools', 'busy.exe'));
+    try {
+      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
+      const r = ps(['-File', path.join(app, 'run.ps1')]);
+      assert.equal(fs.readFileSync(path.join(app, 'app', 'BUILD_ID'), 'utf8'), 'old', r.stderr);
+      assert.equal(fs.existsSync(path.join(app, 'app', 'app')), false);
+      assert.equal(fs.existsSync(keep), false);
+    } finally {
+      busy.c.kill();
+      await busy.ended();
+    }
+  });
+});
