@@ -240,7 +240,7 @@ export function makeDesktop(desk, el, page) {
     }
     if (ic) {
       const a = list().find((k) => k.id === ic.dataset.id);
-      const its = (more) => desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...more, ...(a.kind === 'newapp' && a.state === 'ready' ? [{ label: 'Change icon', icon: 'image', run: async () => (await newApps()).changeIcon(desk, a.id) }, ...putItem(a, async () => (await newApps()).putOnDesktop(desk, a.id))] : []), ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
+      const its = (more) => desk.menu(x, y, [{ label: 'Open', icon: 'external-link', run: () => void launch(a.id) }, ...more, ...(a.kind === 'newapp' && a.state === 'ready' ? [{ label: 'Change icon', icon: 'image', run: async () => (await newApps()).changeIcon(desk, a.id) }, ...putItem(a, async () => (await newApps()).putOnDesktop(desk, a.id)), ...(a.removable ? [{ label: 'Remove app', icon: 'trash-2', run: async () => (await newApps()).removeProgram(desk, a.id) }] : [])] : []), ...(a.open ? [{ label: 'Close', icon: 'x', run: () => void desk.closeApp(a.id) }] : [])]);
       return void desk.liveReview.items(a.id).then(its, () => its([]));
     }
     desk.menu(x, y, deskItems());

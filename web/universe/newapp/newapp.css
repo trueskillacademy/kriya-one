@@ -188,3 +188,8 @@
 .na-phone .na-look img { grid-row: span 2; width: 56px; }
 @media (max-width: 700px) { .na-where > div { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .na-ld .bar[data-open] i { width: 100%; animation: none; } .na-lv i { transition: none; } .na .na-kinds button { transition: none; } .na .na-kinds button:hover { transform: none; } }
+
+/* what this computer lacks, and a program that goes */
+.na-cmd { display: block; padding: 9px 12px; border-radius: 9px; background: color-mix(in srgb, var(--ts-text, #1B2130) 8%, transparent); color: var(--ts-text, #1B2130); font: 13px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+.na-ready a { color: inherit; text-decoration: underline; }
+.na-one .na-data { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 400; }

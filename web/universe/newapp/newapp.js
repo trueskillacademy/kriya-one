@@ -5,6 +5,7 @@
 //   watchNewApps(desk)    once, when the desk starts: the icons of the apps made here, and those still being built
 //   changeIcon(desk, id)  another icon for a finished app
 //   putOnDesktop(desk, id)  the app on the person's own computer or phone (desktop.js)
+//   removeProgram(desk, id)  a native app on Linux or Windows: the program itself goes
 //   openIcon(desk, id)    a click on one of those icons (its kind is 'newapp')
 
 import { aiLine } from './ai.js';
@@ -99,7 +100,7 @@ function draw(desk) {
     there.add(a.id);
     const was = s.seen.get(a.id);
     const pic = iconOf(desk, s, a, () => draw(desk));
-    const icon = { id: iconId(a.id), name: a.name, icon: pic, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, put: !!a.put, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : a.icon.drawing ? 'Gets a new icon' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
+    const icon = { id: iconId(a.id), name: a.name, icon: pic, kind: 'newapp', building: a.state === 'ready' ? undefined : a.fill, state: a.state, put: !!a.put, removable: !!a.removable, note: a.step ?? (a.state === 'failed' ? 'Did not work' : a.state === 'stopped' ? 'Stopped' : a.icon.drawing ? 'Gets a new icon' : ''), tool: a.tool, item: a.state === 'ready' && a.open?.app === 'whiteboard' ? a.open.tab : undefined };
     if (!was) desk.addIcon(icon);
     else if (was.state !== a.state || was.fill !== a.fill || was.step !== a.step || !was.icon.drawing !== !a.icon.drawing || s.names.get(a.id) !== pic) desk.updateIcon(icon.id, icon);
     s.names.set(a.id, pic);
@@ -192,9 +193,9 @@ export async function openNewApp(desk) {
   const p = base(s);
   // The third kind is offered once its parts are published for this system (server/osshellparts.ts), without a change here.
   const swift = !!s.data.swift?.ready; // needs no download
-  const note = swift ? '' : p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
+  const note = swift ? '' : p.needs ? 'Needs one more part on this computer' : p.state === 'none' || p.state === 'failed' ? 'Needs a one-time download' : p.state === 'loading' ? 'The download is running' : '';
   const el = show(desk, 'What kind of app?', `<p class="na-sub">Pick one. Kriya builds it, you say what it should do.</p><div class="na-kinds">${Object.entries(KINDS).filter(([k]) => k !== 'native' || swift || p.state !== 'unavailable').map(([k, d]) => `<button type="button" data-kind="${k}"><div class="pic">${PICTURES[k]}</div><div class="tx"><h3>${d.name}</h3><p>${desk.phone && k === 'native' ? `Made for ${HOST}, not for this phone.` : d.line}</p><p class="ex"><b>For example:</b> ${d.ex}</p>${k === 'native' && note ? `<p class="dn">${note}</p>` : ''}</div></button>`).join('')}</div>`);
-  el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => (b.dataset.kind === 'native' && !swift && !['have', 'loading'].includes(base(s).state) ? ready(desk) : form(desk, b.dataset.kind))));
+  el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => (b.dataset.kind === 'native' && !swift && (base(s).needs || !['have', 'loading'].includes(base(s).state)) ? ready(desk) : form(desk, b.dataset.kind))));
 }
 
 /** The first native app only: how large, and may Kriya. */
@@ -203,6 +204,7 @@ function ready(desk) {
   const p = base(s);
   const sys = s.data.system;
   const cannot = p.state === 'unavailable';
+  if (!cannot && p.needs) return lacks(desk, p.needs, sys);
   const el = show(desk, cannot ? `${sys} apps` : `Get ready to make ${sys} apps`, `${cannot ? '' : `<p class="na-sub">${desk.phone ? `The app is made for ${HOST}, and the download goes there. Not onto this phone.` : 'You do this once. After that, you start right away.'}</p>`}<div class="na-ready"><div class="pic">${PICTURES.native}</div><div>${
     cannot
       ? `<p>Making ${sys} apps is not available yet. It comes with a later version of Kriya.</p><p>A Kriya desktop app or a web app can be made today.</p><div class="na-row"><button type="button" class="na-btn go" data-later>Pick another kind</button></div>`
@@ -215,6 +217,19 @@ function ready(desk) {
     await refresh(desk);
     if (base(s).state === 'failed') return ready(desk); // at once: said here, before anybody describes an app for nothing
     form(desk, 'native');
+  });
+}
+/** The computer Kriya runs on has no part that shows an app's window. Kriya installs nothing there: it says what to do. */
+function lacks(desk, needs, sys) {
+  const el = show(desk, `${sys} apps need one more part`, `<div class="na-ready"><div class="pic">${PICTURES.native}</div><div><p>${esc(needs.text)}</p>${needs.command ? `<p>In a terminal on ${HOST}:</p><p><code class="na-cmd">${esc(needs.command)}</code></p>` : ''}${needs.url ? `<p><a href="${esc(needs.url)}" target="_blank" rel="noopener">Get it from Microsoft</a></p>` : ''}<div class="na-row"><button type="button" class="na-btn go" data-again>Try again</button><button type="button" class="na-btn" data-later>Pick another kind</button><p class="na-err" role="alert"></p></div></div></div>`);
+  el.querySelector('[data-later]').onclick = () => openNewApp(desk);
+  const b = el.querySelector('[data-again]');
+  b.onclick = () => work(el, b, async () => {
+    const s = stateOf(desk);
+    s.data = await get(desk);
+    if (base(s).needs) throw new Error('It is not there yet.');
+    if (['have', 'loading'].includes(base(s).state)) form(desk, 'native');
+    else ready(desk);
   });
 }
 const loadHtml = (p) => (p.state === 'have' ? '<span class="ok">Downloaded</span>' : p.state === 'loading' ? `<span>Downloading, ${Math.round((100 * p.done) / p.size)}% of ${size(p.size)}</span><span class="bar"><i style="width:${(100 * p.done) / p.size}%"></i></span>` : `<span>${esc(p.note ?? 'Not downloaded')}</span>`);
@@ -404,6 +419,8 @@ function question(desk, a) {
     return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. An app made on this Mac can’t do that: Apple allows it only to registered developers, or a Mac has no such part.</p><p>Kriya can make the app without it.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
   if (a.on)
     return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. Only Apple’s own tools can make that, and they are not on ${esc(a.on.name)} yet.</p><p>Kriya can make the app without that part today.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
+  if (a.never)
+    return void one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. That is not possible on ${esc(s.data.system)}. The microphone can be recorded.</p><p>Kriya can make the app without that part.</p><div></div>`, '<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>');
   const can = t.state !== 'unavailable';
   one(desk, a, `${a.name} needs more`, `<p>What it needs: ${esc(a.more)}. For that Kriya needs the ${esc(t.name.replace(/^E/, 'e'))}${can && t.size ? `, ${size(t.size)}` : ''}.</p><p>${can ? 'May Kriya download them?' : 'Kriya can’t get them yet. It can make the app without that part today.'}</p><div></div>`,
     `<button type="button" class="na-btn" data-do="remove">Don’t build it</button><p class="na-err" role="alert"></p>${can ? '<button type="button" class="na-btn" data-do="answer" data-how="without">Without that part</button><button type="button" class="na-btn go" data-do="answer" data-how="tools">Download</button>' : '<button type="button" class="na-btn go" data-do="answer" data-how="without">Make it without</button>'}`);
@@ -416,6 +433,17 @@ export async function putOnDesktop(desk, id) {
   await refresh(desk).catch(() => {});
   const a = s.data?.apps.find((x) => x.id === id || iconId(x.id) === id);
   if (a?.put) put.dialog(desk, a, { show: (title, html) => show(desk, title, html), shut: () => shut(desk), src: srcOf(s, a) });
+}
+
+// ---------------------------------------------------------------- a program goes
+
+export async function removeProgram(desk, id) {
+  const s = stateOf(desk);
+  await refresh(desk).catch(() => {});
+  const a = s.data?.apps.find((x) => iconId(x.id) === id);
+  if (!a?.removable) return;
+  const el = one(desk, a, `Remove ${a.name}?`, `<p>The program and its entry in the ${s.data.system === 'Windows' ? 'Start menu' : 'app menu'} are deleted from ${HOST}.</p><label class="na-data"><input type="checkbox"> Also delete what was saved in it</label><div></div>`, '<button type="button" class="na-btn" data-no>Cancel</button><p class="na-err" role="alert"></p><button type="button" class="na-btn go" data-do="uninstall">Remove</button>', () => ({ data: el.querySelector('.na-data input').checked }));
+  el.querySelector('[data-no]').onclick = () => shut(desk);
 }
 
 // ---------------------------------------------------------------- another icon

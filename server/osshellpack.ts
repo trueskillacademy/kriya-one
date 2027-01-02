@@ -90,11 +90,63 @@ export function windowsExe(shell: Buffer, app: AppFile, icon: Picture, fileName:
 const quoteExec = (p: string) => `"${p.replace(/[\\"`$]/g, '\\$&').replace(/%/g, '%%')}"`;
 export function desktopEntry(app: AppFile, exe: string, icon: string): string {
   const line = (s: string) => s.replace(/\\/g, '\\\\');
-  return `[Desktop Entry]\nType=Application\nVersion=1.0\nName=${line(app.name)}\nExec=${line(quoteExec(exe))}\nIcon=${line(icon)}\nTerminal=false\nCategories=Utility;\nStartupWMClass=${app.id}\n`;
+  return `[Desktop Entry]\nType=Application\nVersion=1.0\nName=${line(app.name)}\nExec=${line(quoteExec(exe))}\nIcon=${line(icon)}\nTerminal=false\nCategories=Utility;\nStartupWMClass=${path.posix.basename(exe)}\n`; // the window is called like the program's file
 }
 
-/** The start menu entry: the paths travel in the environment, never inside the script's text. */
-const LINK = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:KRIYA_LINK);$s.TargetPath=$env:KRIYA_EXE;$s.WorkingDirectory=$env:KRIYA_DIR;$s.IconLocation=$env:KRIYA_EXE+',0';$s.Save()";
+/**
+ * The start menu entry: the paths travel in the environment, never inside the script's text. WScript.Shell makes it, but
+ * can't write a name or a path outside this Windows' own code page (a user called Łukasz, an app called 时间): so it makes
+ * an empty one with a plain name, Explorer's own link object fills it in, and it gets its name last. It is read back.
+ */
+const LINK = [
+  "$ErrorActionPreference='Stop'",
+  '$new=Join-Path $env:KRIYA_MENU $env:KRIYA_TMP',
+  '$w=(New-Object -ComObject WScript.Shell).CreateShortcut($new)',
+  "$w.TargetPath=Join-Path $env:SystemRoot 'explorer.exe'",
+  '$w.Save()',
+  '$dir=(New-Object -ComObject Shell.Application).NameSpace($env:KRIYA_MENU)',
+  '$l=$dir.ParseName($env:KRIYA_TMP).GetLink',
+  '$l.Path=$env:KRIYA_EXE',
+  '$l.WorkingDirectory=$env:KRIYA_DIR',
+  '$l.SetIconLocation($env:KRIYA_EXE,0)',
+  '$l.Save()',
+  '$read=$dir.ParseName($env:KRIYA_TMP).GetLink.Path',
+  'Move-Item -LiteralPath $new -Destination $env:KRIYA_LINK -Force',
+  'if($read -ne $env:KRIYA_EXE){Write-Output $read;exit 3}',
+].join(';');
+/** By its full path: what else is called powershell on the PATH does not matter. */
+const powershell = (env: NodeJS.ProcessEnv = process.env) => (env.SystemRoot ? path.win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe');
+
+/** Is this program running? Windows and Linux both let nobody write into the file of one that is. */
+export function inUse(file: string): boolean {
+  try {
+    fs.closeSync(fs.openSync(file, 'r+'));
+    return false;
+  } catch (e) {
+    return ['EBUSY', 'ETXTBSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '');
+  }
+}
+/** A program that was just closed holds its file a moment longer. */
+async function staysOpen(file: string) {
+  for (let n = 0; inUse(file); n++) {
+    if (n === 6) return true;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+  return false;
+}
+/** With an icon in the bar a program goes on when its window is closed. */
+const closeFirst = (app: { name: string; permissions?: string[] }) => new NewAppError(409, 'running', `Close ${app.name} first, then try again.${app.permissions?.includes('tray') ? ' If its icon is still in the bar, choose Quit there.' : ''}`);
+/** Windows: a virus scanner may hold a file that was just written for a moment. */
+async function patiently(f: () => void, tries: number) {
+  for (let n = 1; ; n++) {
+    try {
+      return f();
+    } catch (e) {
+      if (n >= tries || !['EBUSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      await new Promise((ok) => setTimeout(ok, 150 * n));
+    }
+  }
+}
 
 /** Whose program stands there: ours (its id), nobody's (null), or somebody else's (''). */
 function ownerOf(target: string, system: System): string | null {
@@ -107,6 +159,48 @@ function ownerOf(target: string, system: System): string | null {
   }
 }
 
+const targetOf = (system: System, app: { id: string; name: string }, places: Places, p: path.PlatformPath = path) => p.join(places.programs, system === 'darwin' ? `${fileNameOf(app.name)}.app` : system === 'win32' ? fileNameOf(app.name) : app.id.slice('one.kriya.app.'.length));
+
+/** Where a finished app keeps what people save in it (native-shell/src/main.rs, data_dir), and what its web view puts elsewhere. */
+export function dataOf(system: System, id: string, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
+  if (!APP_ID.test(id)) throw new NewAppError(400, 'app_file', 'The app has no proper id.');
+  const at = (k: string, ...d: string[]) => path.join(env[k] && path.isAbsolute(env[k]!) ? env[k]! : path.join(home, ...d), id);
+  if (system === 'win32') return [at('LOCALAPPDATA', 'AppData', 'Local')];
+  if (system === 'darwin') return [path.join(home, 'Library', 'Application Support', id)];
+  return [at('XDG_DATA_HOME', '.local', 'share'), at('XDG_CACHE_HOME', '.cache'), at('XDG_CONFIG_HOME', '.config')];
+}
+
+/**
+ * Takes away what packApp made on Linux and Windows: the program, its entry in the menu, its start with the computer.
+ * Only a program with this app's own id. What people saved in it stays, unless they say otherwise (`data`).
+ */
+export async function unpackApp(a: { system: System; app: { id: string; name: string; permissions?: string[] }; places?: Places; data?: string[] | null; autostart?: string; run?: PackArgs['run'] }): Promise<void> {
+  const { system, app } = a;
+  if (system === 'darwin') throw new NewAppError(409, 'by_hand', `Move ${app.name} to the Trash in Finder.`);
+  if (!APP_ID.test(app.id)) throw new NewAppError(400, 'app_file', 'The app has no proper id.');
+  const places = a.places ?? placesFor(system);
+  const target = targetOf(system, app, places);
+  const ours = ownerOf(target, system) === app.id;
+  const exe = path.join(target, system === 'win32' ? `${fileNameOf(app.name)}.exe` : path.basename(target));
+  // Also on Linux: an open app would write its data again when it closes.
+  if (ours && (await staysOpen(exe))) throw closeFirst(app);
+  if (ours) {
+    // In one move, so that no half a program stays behind.
+    const gone = path.join(places.programs, `.${path.basename(target)}.${crypto.randomBytes(4).toString('hex')}.old`);
+    try {
+      await patiently(() => fs.renameSync(target, gone), system === 'win32' ? 6 : 1);
+    } catch {
+      throw closeFirst(app);
+    }
+    fs.rmSync(gone, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  // Somebody else's program of that name keeps its entry.
+  if (ours || !fs.existsSync(target)) fs.rmSync(path.join(places.menu, system === 'win32' ? `${fileNameOf(app.name)}.lnk` : `${app.id}.desktop`), { force: true });
+  if (system === 'win32') await (a.run ?? runReal)('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', app.id, '/f']); // not there: nothing to do
+  else fs.rmSync(path.join(a.autostart ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart'), `${app.id}.desktop`), { force: true });
+  for (const d of a.data ?? []) if (path.basename(d) === app.id) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 export async function packApp(a: PackArgs): Promise<Packed> {
   const { system, app } = a;
   if (!APP_ID.test(app.id)) throw new NewAppError(400, 'app_file', 'The app has no proper id.');
@@ -115,9 +209,12 @@ export async function packApp(a: PackArgs): Promise<Packed> {
   const p = system === 'win32' && process.platform === 'win32' ? path.win32 : path;
   const slug = app.id.slice('one.kriya.app.'.length);
   const name = fileNameOf(app.name);
-  const target = p.join(places.programs, system === 'darwin' ? `${name}.app` : system === 'win32' ? name : slug);
+  const target = targetOf(system, app, places, p);
   const owner = ownerOf(target, system);
   if (owner !== null && owner !== app.id) throw new NewAppError(409, 'name_taken', `There is already a program called ${name} on this computer. Give the app another name.`);
+  // Windows can't replace a program that runs: said before anything is made. On Linux the open one goes on as it was.
+  if (owner !== null && system === 'win32' && (await staysOpen(p.join(target, `${name}.exe`)))) throw closeFirst(app);
+  const tries = system === 'win32' ? 6 : 1;
 
   fs.mkdirSync(places.programs, { recursive: true });
   const tmp = p.join(places.programs, `.${slug}.${crypto.randomBytes(4).toString('hex')}.new`);
@@ -166,13 +263,13 @@ export async function packApp(a: PackArgs): Promise<Packed> {
     // The new one takes the old one's place in one move; if that fails the old one is still there.
     if (owner !== null) {
       try {
-        fs.renameSync(target, old);
+        await patiently(() => fs.renameSync(target, old), tries);
       } catch {
-        throw new NewAppError(409, 'running', `Close ${app.name} first, then try again.`);
+        throw closeFirst(app);
       }
     }
     try {
-      fs.renameSync(tmp, target);
+      await patiently(() => fs.renameSync(tmp, target), tries);
     } catch (e) {
       if (owner !== null) fs.renameSync(old, target);
       throw e;
@@ -183,7 +280,7 @@ export async function packApp(a: PackArgs): Promise<Packed> {
       fs.writeFileSync(p.join(places.menu, `${app.id}.desktop`), desktopEntry(app, open, p.join(target, 'app', 'icon.png')));
     } else if (system === 'win32') {
       fs.mkdirSync(places.menu, { recursive: true });
-      const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LINK], { KRIYA_LINK: p.join(places.menu, `${name}.lnk`), KRIYA_EXE: open, KRIYA_DIR: target });
+      const r = await run(powershell(), ['-NoProfile', '-NonInteractive', '-Command', LINK], { KRIYA_MENU: places.menu, KRIYA_TMP: `kriya-${slug}.new.lnk`, KRIYA_LINK: p.join(places.menu, `${name}.lnk`), KRIYA_EXE: open, KRIYA_DIR: target });
       if (!r.ok) console.error(`newapp: no start menu entry for ${app.id}: ${r.out.slice(0, 200)}`);
     }
     return { path: target, open: system === 'darwin' ? target : open };
