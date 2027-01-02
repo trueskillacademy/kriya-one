@@ -97,7 +97,7 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
 
 ### Known limits
 
-- Most testing was on Linux. On one Windows 11 PC the one-line installer, updates with it, the chat, a worker and the web browser were tried. Not
+- Most testing was on Linux. On one Windows 11 PC an earlier build was tried: the one-line installer, updates with it, the chat, a worker and the web browser. Not
   tried there: the Update button, the Antigravity sign-in, a microphone, voice after installing Microsoft's component (an earlier build was
   tried with a sound file), and Kriya on a PC without Git for Windows (only Claude Code by itself).
   On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
