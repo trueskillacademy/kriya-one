@@ -63,6 +63,14 @@ describe('voice without the Visual C++ runtime in Windows', () => {
   });
 });
 
+test('whatever loads the engine puts the DLLs there first: the daemon and the computer test, which runs before it', () => {
+  for (const f of ['voicebackends/onnx.ts', 'voicebench.ts']) {
+    const s = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'server', f), 'utf8');
+    const place = s.indexOf('readyVcRuntime(nm)');
+    assert.ok(place > 0 && place < s.indexOf('spawn(process.execPath'), f);
+  }
+});
+
 test('win-missing-dlls finds a DLL that Windows does not have, and not one that is beside the file', { skip: process.platform !== 'win32' && 'reads this Windows\' node.exe' }, () => {
   const i = imports(process.execPath);
   assert.ok(i?.now.some((d: string) => /^kernel32\.dll$/i.test(d)));

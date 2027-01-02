@@ -15,6 +15,21 @@ test('install-app.ps1 never waits for the whole process tree', () => {
   assert.doesNotMatch(SCRIPT, /^(?!\s*#).*Start-Process[^\r\n]*\s-Wait\b/m);
 });
 
+test('a first install answers on the port Setup chose, not always on 8810 (another program had it)', { skip: !PS && 'Windows only' }, () => {
+  const fn = SCRIPT.match(/^function Read-Port[\s\S]*?^\}/m)?.[0];
+  assert.ok(fn, 'the function');
+  const dir = tmpDir('win-inst-port-');
+  fs.writeFileSync(path.join(dir, 'kriya-one.env'), 'KRIYA_RUNTIME=native\r\nKRIYA_ONE_PORT=8811\r\n');
+  fs.writeFileSync(path.join(dir, 'run.ps1'), `Set-StrictMode -Version 2
+${fn}
+$EnvFile = '${path.join(dir, 'none.env')}'; "A $(Read-Port)"
+$EnvFile = '${path.join(dir, 'kriya-one.env')}'; "B $(Read-Port)"`);
+  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8', timeout: 30_000 });
+  assert.match(r.stdout, /A 8810\s+B 8811/, r.stdout + r.stderr);
+  const setup = SCRIPT.indexOf('$code = Invoke-Setup');
+  assert.ok(SCRIPT.indexOf('$Port = Read-Port', setup) > setup, 'read again once Setup has written it');
+});
+
 test('Invoke-Setup ends with Setup, not with the Kriya it started, and gives its exit code', { skip: !PS && 'Windows only' }, () => {
   const fn = SCRIPT.match(/^function Invoke-Setup[\s\S]*?^\}/m)?.[0];
   assert.ok(fn, 'the function');

@@ -25,6 +25,11 @@ export function vcRuntimeProblem(p: VcRuntimePlaces = {}): string {
   return carried(p.from) || VC_RUNTIME_DLLS.every((f) => fs.existsSync(path.join(system, f))) ? '' : VC_RUNTIME_MISSING;
 }
 
+/** Before a process loads the engine in `nodeModules`: one set up by an older Kriya does not have the DLLs yet. */
+export function readyVcRuntime(nodeModules: string): void {
+  if (process.platform === 'win32') placeVcRuntime(path.join(nodeModules, 'onnxruntime-node', 'bin', 'napi-v6', 'win32', process.arch));
+}
+
 /** Put the DLLs beside the engine's own in `dir`; the same files there are left alone (a running engine holds them). */
 export function placeVcRuntime(dir: string, p: VcRuntimePlaces = {}): void {
   const from = carried(p.from);
