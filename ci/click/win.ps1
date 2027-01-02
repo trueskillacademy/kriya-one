@@ -62,6 +62,14 @@ switch ($Do) {
     Start-Process node -ArgumentList 'ci\click\model.mjs', '11434', "$Out\model.jsonl" -WindowStyle Hidden
     Start-Sleep 2; Invoke-RestMethod http://127.0.0.1:8899/latest.json | Out-Host; Invoke-RestMethod http://127.0.0.1:11434/health | Out-Host
   }
+  'plain' {
+    # A new PC has neither Git for Windows nor WSL: Claude Code uses PowerShell there. (With Git, its Bash can't start in Kriya's guard.)
+    Rename-Item 'C:\Program Files\Git' 'Git-away'
+    $b = "$env:SystemRoot\System32\bash.exe"
+    if (Test-Path $b) { takeown /f $b | Out-Null; icacls $b /grant "$env:USERNAME`:F" | Out-Null; Rename-Item $b 'bash-away.exe' }
+    $left = @(Get-Command bash.exe -All -ErrorAction SilentlyContinue).Source
+    Write-Host "bash.exe still on the PATH: $($left -join ', ')"
+  }
   'install' {
     $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 | iex" 'install'
     $h = Wait-Health; Start-Sleep 8

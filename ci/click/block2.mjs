@@ -1,8 +1,8 @@
 // Block 2: the chat, in both views. Block 2v <save|after>: the vault before and after a restart.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BASE, must, OUT, sleep, start, STATE, until } from './lib.mjs';
-import { osReady, tell } from './os.mjs';
+import { BASE, must, note, OUT, sleep, start, STATE, until } from './lib.mjs';
+import { kriyaForm, osReady, tell } from './os.mjs';
 
 const part = process.argv[2] ?? 'chat';
 const S = await start();
@@ -14,6 +14,12 @@ if (part === 'chat') {
     await p.goto(`${BASE}/universe`);
     await osReady(p);
     return tell(p, 'What is six times seven? Number only.', { answer: /42/, ms: 180_000 });
+  });
+  await step('2-01b-side', 'Kriya’s window: Fix to the left', 'The whole conversation shows', async () => {
+    await kriyaForm(p, 'left');
+    const t = await p.locator('#kriya .k-log').innerText();
+    must(/six times seven/.test(t) && /42/.test(t), t.slice(0, 300));
+    return t.replace(/\s+/g, ' ').slice(0, 200);
   });
   await step('2-02-second-message', 'A job that takes a while, and a second message while she works', 'One answer that knows of both, or two answers', async () => {
     await tell(p, 'Please wait a moment, then reply with FIRST.');
@@ -85,7 +91,7 @@ if (part === 'updated')
       await p.waitForURL((u) => u.pathname === '/universe');
     }
     const r = await osReady(p);
-    return `${await tell(p, 'What did I ask first?', { answer: /six times seven is/, ms: 120_000 })}; ${r}`;
+    return `${await tell(p, 'What did I ask first?', { answer: /six times seven is/, ms: 200_000 })}; ${r}`;
   });
 if (part === 'vault-save')
   await step('2-10-vault-save', 'Settings, Saved website logins: typed a new entry, Save', 'It is saved; the value is not shown', async () => {
@@ -124,4 +130,6 @@ if (part === 'voice')
     must(chips.length && chips.some((c) => t.includes(c)), `Windows says ${chips.join(', ') || 'nothing'}; the page does not name it: ${t.slice(0, 1000)}`);
     return t.slice(0, 850);
   });
+const slow = S.seen.map((x) => Number(x.match(/after (\d+) s\)/)?.[1])).filter((n) => n >= 0);
+if (slow.length) note(`2-09-quick-${[part, process.argv[3]].filter(Boolean).join('-')}`, `Measured how long the answers of “${part}” took`, 'Each within 60 s: the model stand-in answers at once', Math.max(...slow) < 60, `${slow.join(', ')} s`);
 await S.end();

@@ -58,8 +58,8 @@ await step('1-06-start-using', 'Start using Kriya', 'The voice is set up, with a
   await sleep(4000);
   return (await p.innerText('[data-native-finishing]')).slice(0, 400);
 });
-await step('1-07-os-view-opens', 'Skip for now', 'The OS view: icons, widgets, the bar and Kriya’s window', async () => {
-  await p.locator('[data-act=native-skip-voice]:visible, [data-act=native-enter-chat]:visible').first().click();
+await step('1-07-os-view-opens', 'Skip for now, or Open Chat when the voice could not be set up', 'The OS view: icons, widgets, the bar and Kriya’s window', async () => {
+  await p.locator('[data-act=native-skip-voice]:visible, [data-act=native-enter-chat]:visible, [data-act=native-open-chat]:visible').first().click();
   await p.waitForURL((u) => u.pathname === '/universe', { timeout: 30_000 });
   return osReady(p);
 });

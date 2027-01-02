@@ -38,7 +38,7 @@ export async function start({ size = { width: 1536, height: 864 }, signedIn = tr
     p.on('requestfailed', (r) => r.failure()?.errorText !== 'net::ERR_ABORTED' && note('request', `${r.method()} ${r.url().replace(BASE, '')} ${r.failure()?.errorText}`));
     p.on('response', (r) => r.status() >= 400 && note('http', `${r.status()} ${r.request().method()} ${r.url().replace(BASE, '')}`));
   });
-  const S = { browser, ctx, page: await ctx.newPage(), heard, quiet };
+  const S = { seen: [], browser, ctx, page: await ctx.newPage(), heard, quiet };
   /** One step. does(p) → what was seen; it throws when that is not what was expected. */
   S.step = async (id, clicked, expected, does, { shot = true, page } = {}) => {
     heard.length = 0;
@@ -50,6 +50,7 @@ export async function start({ size = { width: 1536, height: 864 }, signedIn = tr
       r.result = 'FAIL';
       r.seen = String(e.message).replace(/\u001b\[\d+m/g, '').slice(0, 1200);
     }
+    S.seen.push(r.seen);
     r.ms = Date.now() - t0;
     r.faults = [...new Map(heard.map((h) => [h.kind + h.text, h])).values()].slice(0, 12);
     if (r.result === 'OK' && r.faults.some((f) => f.kind === 'page error')) r.result = 'FAIL', (r.seen += ' | the page threw an error');

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BASE, must, note, OUT, sleep, start, STATE, until } from './lib.mjs';
-import { dockApps, osReady, tell, windowShows } from './os.mjs';
+import { kriyaForm, osReady, tell, windowShows } from './os.mjs';
 
 const part = process.argv[2];
 const S = await start();
@@ -19,15 +19,7 @@ const menu = async (name) => {
   await p.mouse.click(...free, { button: 'right' });
   await p.getByRole('menuitem', { name }).click();
 };
-/** Kriya's window in one of its forms: the icon has only the button that opens the window again; the forms are in the window. */
-const form = async (f) => {
-  const grow = p.locator('#kriya .k-grow');
-  if (await grow.isVisible()) await p.locator('#kriya .k-mini').hover(), await grow.click();
-  const b = p.locator(`#kriya [data-form="${f}"]`);
-  await b.click();
-  await sleep(700);
-  return p.locator('.kw').first().boundingBox();
-};
+const form = (f) => kriyaForm(p, f);
 const frameText = (id) => win(id).locator('iframe').first().contentFrame().locator('body').innerText();
 
 if (part === 'desk') {

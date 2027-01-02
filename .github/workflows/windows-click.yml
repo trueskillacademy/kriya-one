@@ -118,7 +118,7 @@ jobs:
     needs: [plan, package]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && contains(needs.plan.outputs.parts, 'first') }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -144,6 +144,8 @@ jobs:
       - run: |
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           ci\click\win.ps1 channel
+      - name: A PC without Git and WSL, as a new one
+        run: ci\click\win.ps1 plain
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
@@ -191,7 +193,7 @@ jobs:
     needs: [plan, package]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && contains(needs.plan.outputs.parts, 'update') }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -217,6 +219,8 @@ jobs:
       - run: |
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           ci\click\win.ps1 channel
+      - name: A PC without Git and WSL, as a new one
+        run: ci\click\win.ps1 plain
       - run: ci\click\win.ps1 install-old
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
@@ -260,6 +264,61 @@ jobs:
           path: C:\click\out
           retention-days: 10
 
+  oldgit:
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && contains(needs.plan.outputs.parts, 'oldgit') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CLICK_OUT: C:\click\out
+      CLICK_STATE: C:\click\state
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright-core@1.64.1
+        working-directory: ci/click
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: C:\click\package
+          run-id: ${{ needs.plan.outputs.from || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: |
+          Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
+          ci\click\win.ps1 channel
+      - run: ci\click\win.ps1 install-old
+        timeout-minutes: 9
+      - name: Kriya answers after the install, else nothing is clicked
+        id: up
+        if: ${{ !cancelled() }}
+        run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
+      - run: node ci\click\block1.mjs setup
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 9
+      - run: node ci\click\block2.mjs ask
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 4
+      - name: Every step once more (red when one failed or nothing was clicked)
+        if: always()
+        run: node ci\click\tally.mjs 3-01 3-02-1-07 3-03 2-09
+      - name: Logs
+        if: always()
+        run: ci\click\win.ps1 logs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: click-oldgit
+          path: C:\click\out
+          retention-days: 10
+
   rest:
     needs: [plan, package]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.from != '') && needs.plan.outputs.rest != '[]' }}
@@ -297,6 +356,8 @@ jobs:
       - run: |
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           ci\click\win.ps1 channel
+      - name: A PC without Git and WSL, as a new one
+        run: ci\click\win.ps1 plain
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
