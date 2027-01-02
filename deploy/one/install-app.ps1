@@ -153,6 +153,20 @@ function Native([string]$action) {
   if ($action -eq 'start') { $a += '-NoWait' }
   & $ps @a *>> (Join-Path $Cache 'install-app.log')
 }
+# Setup starts Kriya, which stays: Start-Process's own waiting covers the whole process tree and so never ended. Only
+# Setup's own process is waited for here. Its exit code, or why it could not start.
+function Invoke-Setup([string]$exe, [string[]]$argv, [int]$every = 10) {
+  try {
+    $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
+    $null = $p.Handle # (Windows PowerShell 5.1 gives an exit code only when the handle was taken while it ran)
+    $t0 = [DateTime]::UtcNow; $next = $every
+    while (-not $p.WaitForExit(250)) {
+      $s = [int]([DateTime]::UtcNow - $t0).TotalSeconds
+      if ($s -ge $next) { Step 'install' "Still installing ($s s). This takes a minute or two."; $next = $s + $every }
+    }
+    $p.ExitCode
+  } catch { "could not start: $($_.Exception.Message)" }
+}
 function Journal([string]$status, [string]$reason = '') {
   if (-not (Test-Path -LiteralPath $Inst)) { return }
   $d = Join-Path $Inst 'update'
@@ -307,7 +321,7 @@ try {
   Stop-Shell
   $log = Join-Path $Cache "setup-$V.log"
   if (-not $RealWindows) { & chmod +x $Setup } # (a test run off Windows: the fake Setup is a script)
-  $code = try { (Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', "/LOG=`"$log`"") -Wait -PassThru).ExitCode } catch { "could not start: $($_.Exception.Message)" }
+  $code = Invoke-Setup $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', "/LOG=`"$log`"")
   $NewBuild = BuildOf $AppDir
   function Restore([string]$why) {
     if (-not (Test-Path -LiteralPath $Keep)) { Journal 'failed' $why; Die "Kriya One $V didn't install ($why). Setup's log: $log" }
