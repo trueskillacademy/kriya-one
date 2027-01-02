@@ -1159,7 +1159,7 @@ exec "${realNode}" "$@"
     assert.ok(nativePs1.includes('engine\\node\\node.exe'), 'Resolve-KriyaNodeBin must prefer private engine\\node\\node.exe');
     assert.ok(nativePs1.includes('runtime\\node\\node.exe'), 'Resolve-KriyaNodeBin must prefer bundled runtime\\node\\node.exe');
     assert.ok(nativePs1.includes("'24.24.0'"), 'kriya-native.ps1 must pin Node 24.24.0');
-    assert.ok(nativePs1.includes('SHASUMS256.txt') && nativePs1.includes('-Algorithm SHA256'));
+    assert.ok(nativePs1.includes('SHASUMS256.txt') && nativePs1.includes('$actualHash = Get-Sum $zipPath'));
     assert.ok(nativePs1.includes('SHA-256 mismatch'));
   });
 });

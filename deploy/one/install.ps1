@@ -37,6 +37,11 @@ Set-StrictMode -Version 2
 $RepoUrl = 'https://github.com/trueskillacademy/kriya-one'
 function Say([string]$t) { Write-Host $t -ForegroundColor Cyan }
 function Die([string]$t) { throw [System.Exception]::new("kriya-one install: $t") }
+# SHA-256 of a file. (Not Get-FileHash: Windows PowerShell 5.1 started from PowerShell 7 may not find it.) No sum: an error, which ends this script.
+function Get-Sum([string]$f) {
+  $in = [IO.File]::Open((Resolve-Path -LiteralPath $f).ProviderPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+  try { $sha = [Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLowerInvariant() } finally { $in.Dispose() }
+}
 
 if ($Help) {
   Get-Content -LiteralPath $PSCommandPath -TotalCount 19 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
@@ -143,7 +148,7 @@ if (-not $App -and -not $Check -and -not $Uninstall) {
     $file = Join-Path $tmp 'app.tar.gz'
     Say "Kriya One ${mVer}: downloading"
     Fetch-Checked $assetUrl $file
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $assetSha) { Die "the download's SHA-256 doesn't match the release: nothing was installed" }
+    if ((Get-Sum $file) -ne $assetSha) { Die "the download's SHA-256 doesn't match the release: nothing was installed" }
     $list = & tar.exe -tzf $file
     if ($LASTEXITCODE -ne 0) { Die 'tar.exe could not read the download (Windows 10 1803 or newer has it)' }
     if ($list | Where-Object { $_ -match '^[\\/]|^[A-Za-z]:|(^|[\\/])\.\.([\\/]|$)' }) { Die 'refused an archive with unsafe paths' }

@@ -69,7 +69,7 @@ jobs:
         env:
           KRIYA_WIN_GUARD_BIN: ${{ github.workspace }}\host-dist\kriya-win-guard-windows-amd64.exe
         run: |
-          node --test test/native-windows.test.ts test/native-electron-shell.test.ts test/win-terminal.test.ts test/win-installer-ends.test.ts test/win-voice-runtime.test.ts test/win-claude-shell.test.ts test/win-agy-install.test.ts test/tools-start.test.ts test/voice-selftest-cpu.test.ts test/win-update-browser.test.ts test/win-silent-drive.test.ts test/win-vault-in-time.test.ts
+          node --test test/native-windows.test.ts test/native-electron-shell.test.ts test/win-terminal.test.ts test/win-installer-ends.test.ts test/win-voice-runtime.test.ts test/win-claude-shell.test.ts test/win-agy-install.test.ts test/tools-start.test.ts test/voice-selftest-cpu.test.ts test/win-update-browser.test.ts test/win-checksum.test.ts test/win-silent-drive.test.ts test/win-vault-in-time.test.ts
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Package unsigned Inno Setup installer (.exe + SHA256SUMS)

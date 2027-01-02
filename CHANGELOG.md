@@ -74,6 +74,8 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
   keeps the copy of the old version, so that you can roll back again.
 - **Started as administrator**: Claude Code can run its commands then, too. Before, they failed and each answer took about two minutes.
 - **New app** and publishing a folder work: on Windows every folder on the drive counted as protected.
+- **Installing from a Windows PowerShell that was started in PowerShell 7**: the checksum of the download could not be worked out there, so
+  the installation stopped. Now it can. A download whose checksum is wrong or can't be worked out is still never installed.
 - **Settings, Firebase / Google** opens without the error "spawn EINVAL".
 - **Voice on a new PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable, which a new Windows doesn't have.
   Kriya now says so before it downloads anything and links to Microsoft's download; **Check again** goes on without a restart. Until then voice

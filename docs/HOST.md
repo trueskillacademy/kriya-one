@@ -152,7 +152,7 @@ newest already there, each checked against its SHA256SUMS; `KRIYA_HOST_KEEP` cha
 two releases behind the newest can still update its machines. An older one's machines show "Waiting for the Kriya
 portal" (not a failure) until it is updated.
 
-Windows (`install.ps1 -Portal -Version -Sha256 -CheckToken -Wait`, the same checks with `Get-FileHash`) isn't
+Windows (`install.ps1 -Portal -Version -Sha256 -CheckToken -Wait`, the same checks) isn't
 updated automatically yet: the row shows "update by hand" with the command, and Update now runs it as a task job. A
 Kriya Host without task jobs (before 0.4.8) shows the command too.
 

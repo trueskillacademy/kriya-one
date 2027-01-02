@@ -39,7 +39,7 @@ test('the download goes to kriya-host.new.exe: checksum before the run, version 
   const v = `\\$${tmp}\\b`;
   // both downloads (the install's own, the portal's) land there
   assert.equal([...code.matchAll(new RegExp(`-OutFile ${v}`, 'g'))].length, 2);
-  const hash = code.search(new RegExp(`Get-FileHash -Algorithm SHA256 ${v}`));
+  const hash = code.search(new RegExp(`Get-Sum ${v}`));
   const run = code.search(new RegExp(`& ${v} version`));
   const swap = code.search(new RegExp(`Move-Item -Force ${v} \\$exe\\b`));
   assert.ok(hash > 0 && run > hash && swap > run, `hash ${hash} < run ${run} < swap ${swap}`);

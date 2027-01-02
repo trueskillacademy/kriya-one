@@ -86,7 +86,7 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
     fs.copyFileSync(process.execPath, path.join(app, 'app', 'tools', 'busy.exe'));
     const busy = await helper(app, 'browserd.mjs', path.join(app, 'app', 'tools', 'busy.exe'));
     try {
-      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
+      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Get-Sum')}\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
       const r = ps(['-File', path.join(app, 'run.ps1')]);
       assert.equal(fs.readFileSync(path.join(app, 'app', 'BUILD_ID'), 'utf8'), 'old', r.stderr);
       assert.equal(fs.existsSync(path.join(app, 'app', 'app')), false);
@@ -111,11 +111,11 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
     const gone = once(hold, 'exit');
     await once(hold.stdout, 'data');
     try {
-      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
+      fs.writeFileSync(path.join(app, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn(read('install-app.ps1'), 'Get-Sum')}\n${fn(read('install-app.ps1'), 'Put-Back')}\nPut-Back`);
       const r = ps(['-File', path.join(app, 'run.ps1')]);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(fs.readFileSync(path.join(app, 'app', 'VERSION'), 'utf8'), 'old');
-      assert.equal(fs.existsSync(keep), false);
+      assert.equal(fs.existsSync(keep), false, `not put back: ${r.stdout}${r.stderr}`);
     } finally {
       hold.kill();
       await gone;

@@ -49,6 +49,8 @@ http.createServer((q, r) => {
 }).listen(Number(port), '127.0.0.1');
 `;
 // kriya-native.ps1 (fake): stop = end the backend; start = start it from this app folder's BUILD_ID.
+/** Put-Back, with the checksum it uses. */
+const putBack = () => ['Get-Sum', 'Put-Back'].map((n) => fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(new RegExp(`^function ${n}\\b[\\s\\S]*?^\\}`, 'm'))![0]).join('\n');
 const NATIVE_PS1 = `param([Parameter(Position=0)][string]$Action, [string]$AppRoot, [string]$Name, [string]$Data, [switch]$NoWait)
 Add-Content -LiteralPath $env:FAKE_CALLS -Value "kriya-native $Action -AppRoot $AppRoot$(if ($Data) { " -Data $Data" })"
 $pidf = Join-Path $env:FAKE_DIR 'backend.pid'
@@ -523,10 +525,11 @@ Start-Process '${m.app}/shell/KriyaOne.exe'; Remove-Item -Recurse -Force '${m.ap
       fs.mkdirSync(path.dirname(path.join(keep, f)), { recursive: true });
       fs.writeFileSync(path.join(keep, f), 'old');
     }
-    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    const fn = putBack();
     fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'
 function Copy-Item { [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)][Alias('PSPath')][string]$LiteralPath, [string]$Destination, [switch]$Recurse, [switch]$Force)
   process { if ("$LiteralPath$Destination" -match 'a-held') { $PSCmdlet.ThrowTerminatingError([Management.Automation.ErrorRecord]::new([IO.IOException]::new('in use'), 'x', 'NotSpecified', $null)) }; Microsoft.PowerShell.Management\\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Recurse:$Recurse -Force:$Force } }
+function Get-FileHash { throw 'started from PowerShell 7, 5.1 may not find this command: its module path is the other one' }
 $AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app', 'shell')
 ${fn}
 Put-Back`);
@@ -548,7 +551,7 @@ Put-Back`);
     fs.writeFileSync(path.join(app, 'app', 'tools', 'in-use'), '');
     fs.writeFileSync(path.join(keep, 'app', 'tools', 'needed.mjs'), 'old');
     fs.writeFileSync(path.join(keep, 'app', 'BUILD_ID'), 'old');
-    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    const fn = putBack();
     fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn}\nPut-Back`);
     const run = () => spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8' });
     fs.chmodSync(path.join(app, 'app', 'tools'), 0o555);
@@ -573,7 +576,7 @@ Put-Back`);
     fs.mkdirSync(busy);
     fs.writeFileSync(path.join(busy, 'in-use'), '');
     fs.writeFileSync(path.join(keep, 'app', 'tools', 'needed.mjs'), 'old');
-    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    const fn = putBack();
     fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${dir}/One/../One.rollback'; $Parts = @('app')\n${fn}\nPut-Back`);
     fs.chmodSync(busy, 0o555);
     try {
@@ -619,7 +622,7 @@ Put-Back`);
 
   test('statically: Unblock-File only after the hash check, Setup flags, curl.exe never follows a redirect itself', () => {
     const s = fs.readFileSync(SCRIPT, 'utf8');
-    const hash = s.indexOf("Get-FileHash -Algorithm SHA256 -LiteralPath $part");
+    const hash = s.indexOf('if ((Get-Sum $part) -ne $Want) {');
     const unblock = s.indexOf('Unblock-File -LiteralPath $Setup');
     const run = s.indexOf("Invoke-Setup $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL'");
     assert.ok(hash > 0 && unblock > hash && run > unblock, 'hash → unblock → run');

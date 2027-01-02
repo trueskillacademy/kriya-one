@@ -132,7 +132,7 @@ test('install.sh --check and --uninstall --purge go to kriya-native.sh check / u
 test('install.ps1: the manifest, SHA-256 check, safe unpack, then kriya-native.ps1 (static: no PowerShell here)', () => {
   const ps = fs.readFileSync(PS1, 'utf8');
   assert.match(ps, /\$m\.assets\.'win32-x64'/);
-  assert.match(ps, /Get-FileHash -Algorithm SHA256/);
+  assert.match(ps, /if \(\(Get-Sum \$file\) -ne \$assetSha\) \{ Die /);
   assert.match(ps, /refused an archive with unsafe paths/);
   assert.match(ps, /& \$native install @p/);
   assert.match(ps, /& \$native uninstall @p/);

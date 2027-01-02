@@ -52,6 +52,11 @@ function Say([string]$t) { Write-Host $t -ForegroundColor Cyan; Write-KriyaNativ
 function Note([string]$t) { Write-Host $t; Write-KriyaNativeLog $t }
 function Warn([string]$t) { [Console]::Error.WriteLine("kriya-native: $t"); Write-KriyaNativeLog "warning: $t" }
 function Die([string]$t) { throw [System.Exception]::new("kriya-native: $t") }
+# SHA-256 of a file. (Not Get-FileHash: Windows PowerShell 5.1 started from PowerShell 7 may not find it.) No sum: an error, which ends this script.
+function Get-Sum([string]$f) {
+  $in = [IO.File]::Open((Resolve-Path -LiteralPath $f).ProviderPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+  try { $sha = [Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLowerInvariant() } finally { $in.Dispose() }
+}
 
 function Get-KriyaSelfScript([string]$root) {
   if ($PSCommandPath) { return $PSCommandPath }
@@ -275,7 +280,7 @@ function Ensure-KriyaNodeBin([string]$root, [string]$dataBase) {
     $expectedLine = (Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($zipName))$" } | Select-Object -First 1)
     if (-not $expectedLine) { Die "could not find $zipName in SHASUMS256.txt" }
     $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
-    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actualHash = Get-Sum $zipPath
     if ($actualHash -ne $expectedHash) {
       Die "SHA-256 mismatch for ${zipName}: expected $expectedHash, got $actualHash"
     }

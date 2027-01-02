@@ -800,7 +800,7 @@ describe('INSTALL-MIRROR1: Windows PowerShell installers static checks', () => {
       const outDir = fs.mkdtempSync(path.join(ROOT, 'ps1-exec-'));
       const outFile = path.join(outDir, 'payload.bin');
       const shaCheck = expectedSha
-        ? `if ((Get-FileHash -Algorithm SHA256 -LiteralPath '${outFile.replace(/'/g, "''")}').Hash.ToLowerInvariant() -ne '${expectedSha}') { Die "the download's SHA-256 doesn't match the release: nothing was installed" }`
+        ? `if ((Get-Sum '${outFile.replace(/'/g, "''")}') -ne '${expectedSha}') { Die "the download's SHA-256 doesn't match the release: nothing was installed" }`
         : '';
       const harness = `
 $ErrorActionPreference = 'Stop'
@@ -811,7 +811,7 @@ $Pinned = @('github.com', 'objects.githubusercontent.com', 'release-assets.githu
 $MirrorHost = 'kriya-ai.web.app'; $script:UsedMirror = $false
 $manifestUrl = 'https://getkriya.in/rel/latest.json'
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
-  if (@('Say','Die','HostOf','UrlOk','MirrorUrl','Test-HtmlBlock','Fetch-Once','Fetch-Checked') -contains $fn.Name) {
+  if (@('Say','Die','Get-Sum','HostOf','UrlOk','MirrorUrl','Test-HtmlBlock','Fetch-Once','Fetch-Checked') -contains $fn.Name) {
     Invoke-Expression $fn.Extent.Text
   }
 }
@@ -937,7 +937,7 @@ Write-Output 'PS1_OK'
       const outDir = fs.mkdtempSync(path.join(ROOT, 'appps1-exec-'));
       const outFile = path.join(outDir, 'setup.exe');
       const shaCheck = expectedSha
-        ? `if ((Get-FileHash -Algorithm SHA256 -LiteralPath '${outFile.replace(/'/g, "''")}').Hash.ToLowerInvariant() -ne '${expectedSha}') { Remove-Item -LiteralPath '${outFile.replace(/'/g, "''")}' -Force; Die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed" }`
+        ? `if ((Get-Sum '${outFile.replace(/'/g, "''")}') -ne '${expectedSha}') { Remove-Item -LiteralPath '${outFile.replace(/'/g, "''")}' -Force; Die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed" }`
         : '';
       const harness = `
 $ErrorActionPreference = 'Stop'
@@ -952,7 +952,7 @@ $Curl = 'curl'
 $Progress = ''
 $Tmp = '${outDir.replace(/'/g, "''")}'
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
-  if (@('Esc','Step','Die','HostOf','MirrorUrl','Test-HtmlBlock','UrlOk','Resolve-UrlOnce','Resolve-Url','Fetch') -contains $fn.Name) {
+  if (@('Esc','Step','Die','Get-Sum','HostOf','MirrorUrl','Test-HtmlBlock','UrlOk','Resolve-UrlOnce','Resolve-Url','Fetch') -contains $fn.Name) {
     Invoke-Expression $fn.Extent.Text
   }
 }

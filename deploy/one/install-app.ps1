@@ -34,6 +34,11 @@ function Step([string]$phase, [string]$text, [long]$done = 0, [long]$total = 0) 
   if ($phase -ne 'download') { Write-Host $text -ForegroundColor Cyan }
 }
 function Die([string]$t) { Step 'failed' $t; throw [System.Exception]::new("kriya-one install-app: $t") }
+# SHA-256 of a file. (Not Get-FileHash: Windows PowerShell 5.1 started from PowerShell 7 may not find it.) No sum: an error, which ends this script.
+function Get-Sum([string]$f) {
+  $in = [IO.File]::Open((Resolve-Path -LiteralPath $f).ProviderPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+  try { $sha = [Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLowerInvariant() } finally { $in.Dispose() }
+}
 if (-not $OnWindows) { Die 'this installs the Windows app; on macOS run: curl -fsSL https://getkriya.in/install-app.sh | bash (or kriya-mac.txt if .sh is blocked)' }
 if ($Name -notmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die '-Name: a-z, 0-9 and -, up to 31 characters' }
 if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Die '-Version: X.Y.Z' }
@@ -295,7 +300,7 @@ function Put-Back([string]$from = $Keep) {
       if ($i.PSIsContainer -and (Test-Path -LiteralPath $t -PathType Container)) { Copy-Over $s $t; continue }
       # (Windows PowerShell 5.1 ends the script for a file in use, whatever -ErrorAction says: only try holds it.)
       try { Copy-Item -LiteralPath $s -Destination $t -Recurse -Force -ErrorAction Stop; continue } catch {}
-      try { if ((Get-FileHash -LiteralPath $s).Hash -eq (Get-FileHash -LiteralPath $t -ErrorAction Stop).Hash) { continue } } catch {}
+      try { if ((Get-Sum $s) -eq (Get-Sum $t)) { continue } } catch {}
       # A program that runs can't be changed, but it can get another name.
       try { $old = "$t.$([DateTime]::UtcNow.Ticks).old"; [IO.File]::Move($t, $old); try { Copy-Item -LiteralPath $s -Destination $t -Force -ErrorAction Stop } catch { [IO.File]::Move($old, $t); throw }; Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue; continue } catch {}
       $null = $stuck.Add($t)
@@ -393,7 +398,7 @@ try {
   $dl.WaitForExit()
   if ($dl.ExitCode -ne 0) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue; & $Curl -fsS --max-redirs 0 -o $part $final; if ($LASTEXITCODE -ne 0) { Die "download failed: $final" } }
   Step 'verify' "Checking the download (SHA-256 from the release's SHA256SUMS)"
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash.ToLowerInvariant() -ne $Want) { Remove-Item -LiteralPath $part -Force; Die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed" }
+  if ((Get-Sum $part) -ne $Want) { Remove-Item -LiteralPath $part -Force; Die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed" }
   $Setup = Join-Path $Tmp $File
   Move-Item -LiteralPath $part -Destination $Setup
   Test-ReleaseSignature $Setup (Join-Path $Tmp 'SHA256SUMS')

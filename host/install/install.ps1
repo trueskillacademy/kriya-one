@@ -32,6 +32,11 @@ param(
   [switch]$Replace
 )
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file. (Not Get-FileHash: Windows PowerShell 5.1 started from PowerShell 7 may not find it.) No sum: an error, which ends this script.
+function Get-Sum([string]$f) {
+  $in = [IO.File]::Open((Resolve-Path -LiteralPath $f).ProviderPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+  try { $sha = [Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLowerInvariant() } finally { $in.Dispose() }
+}
 $Url = $Url.TrimEnd('/')
 # Filled in by Kriya One when it serves this script: the Kriya portal and its own version (the Kriya Host to fetch).
 $DlPortal = "__KRIYA_PORTAL__"
@@ -185,7 +190,7 @@ if (-not $fetched) {
   Write-Host "Downloading kriya-host $Version for windows/$arch from $src"
   try { Invoke-WebRequest -UseBasicParsing -Uri $src -OutFile $new } catch { Fail-Update "the download of kriya-host $Version from $src failed" }
   # Checked before it is ever run.
-  $got = (Get-FileHash -Algorithm SHA256 $new).Hash.ToLowerInvariant()
+  $got = Get-Sum $new
   if ($got -ne $Sha256) { Remove-Item -Force $new; Fail-Update "checksum mismatch for kriya-host $Version (windows/$arch): expected $Sha256, got $got; nothing was installed" }
   Write-Host "kriya-host ${Version}: checksum OK ($got)"
   $says = "$(& $new version | Select-Object -First 1)".Trim()

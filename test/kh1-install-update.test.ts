@@ -125,9 +125,9 @@ test('by hand (no check token): checked, swapped, restarted, no wait', async () 
   assert.equal(checks.length, 0);
 });
 
-test('install.ps1 (Windows) takes the same checked update: -Portal -Version -Sha256 -CheckToken, Get-FileHash, rollback', () => {
+test('install.ps1 (Windows) takes the same checked update: -Portal -Version -Sha256 -CheckToken, SHA-256, rollback', () => {
   const ps = fs.readFileSync(path.join(path.dirname(SCRIPT), 'install.ps1'), 'utf8');
   for (const p of ['Portal', 'Version', 'Sha256', 'CheckToken']) assert.match(ps, new RegExp(`\\[string\\]\\$${p} = ""`));
-  assert.match(ps, /Get-FileHash -Algorithm SHA256/);
+  assert.match(ps, /\$got = Get-Sum \$new\r?\n\s*if \(\$got -ne \$Sha256\) \{[^\n]*Fail-Update/);
   assert.match(ps, /rolled back to the previous Kriya Host/);
 });
