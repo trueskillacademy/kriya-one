@@ -60,7 +60,7 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
     fs.mkdirSync(path.dirname(node), { recursive: true });
     fs.copyFileSync(process.execPath, node);
     const cmd = line.replaceAll("''", "'"); // Inno Setup's Pascal: '' is one quote
-    assert.match(iss.slice(iss.indexOf(line)), /^[\s\S]{0,40}?"',\n\s*ExpandConstant\('\{app\}\\runtime\\node'\)/, 'where it runs');
+    assert.match(iss.slice(iss.indexOf(line) + line.length), /^"',\n\s*ExpandConstant\('\{app\}\\runtime\\node'\)/, 'where it runs');
     const [ours, theirs] = [await helper(app, 'browserd.mjs', node), await helper(app, 'browserd.mjs')];
     try {
       const r = ps(['-Command', cmd], path.dirname(node));

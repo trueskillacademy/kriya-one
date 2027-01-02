@@ -406,6 +406,28 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     assert.ok(!fs.existsSync(keep));
   });
 
+  // GitHub's Windows computer (2 Jan 2027): its temporary folder is written RUNNER~1, and Windows gave the long name. Here: a path with `..`.
+  test('all is back although a file is in use: the kept copy goes, also when its folder can be written in two ways', () => {
+    const dir = path.join(ROOT, 'putback2');
+    const [app, keep] = [path.join(dir, 'One'), path.join(dir, 'One.rollback')];
+    for (const d of [app, keep]) fs.mkdirSync(path.join(d, 'app', 'tools'), { recursive: true });
+    const busy = path.join(app, 'app', 'tools', 'busy');
+    fs.mkdirSync(busy);
+    fs.writeFileSync(path.join(busy, 'in-use'), '');
+    fs.writeFileSync(path.join(keep, 'app', 'tools', 'needed.mjs'), 'old');
+    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${dir}/One/../One.rollback'; $Parts = @('app')\n${fn}\nPut-Back`);
+    fs.chmodSync(busy, 0o555);
+    try {
+      const r = spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8' });
+      assert.equal(fs.readFileSync(path.join(app, 'app', 'tools', 'needed.mjs'), 'utf8'), 'old', r.stderr);
+      assert.ok(!fs.existsSync(path.join(app, 'app', 'app')));
+      assert.ok(!fs.existsSync(keep), `the kept copy ${r.stderr}`);
+    } finally {
+      fs.chmodSync(busy, 0o755);
+    }
+  });
+
   // The command Setup runs to end the web browser's helper: a Windows account may be called O'Brien.
   test('Setup’s own PowerShell command has no path inside its text', () => {
     const iss = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'windows', 'kriya-one-native.iss'), 'utf8').replaceAll('\r\n', '\n');
