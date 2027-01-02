@@ -669,7 +669,10 @@ async function changed(r: Rec) {
   if (changing.has(r.id)) return void late.add(r.id);
   changing.add(r.id);
   try {
-    if (hashOf(r.lang === 'swift' ? readSources(folderOf(r)) : { swift: webFilesOf(r), resources: [] }, listOf(r)) === r.src) return;
+    if (hashOf(r.lang === 'swift' ? readSources(folderOf(r)) : { swift: webFilesOf(r), resources: [] }, listOf(r)) === r.src) {
+      if (r.later) set(r, { later: false }); // put back as it was
+      return;
+    }
     r.open = (await packNative(r, readPng(fs.readFileSync(iconFile(r))))).open;
     if (!all().includes(r)) return; // removed meanwhile
     set(r, { later: false });
@@ -686,6 +689,7 @@ async function changed(r: Rec) {
       lookForMacs();
       return void store.postChat('event', `${r.name} was changed. It is open now: close it, and Kriya puts the change in. What you saved in it stays.`, { kind: 'newapp', app: r.id });
     }
+    if (r.later && all().includes(r)) set(r, { later: false }); // said once; the next change is another try
     store.postChat('event', `${r.name} was changed, but the program stays as it was: ${plainError(e, 'it could not be made again.').slice(0, 400)}`, { kind: 'newapp', app: r.id, error: true });
   } finally {
     changeOver(r);

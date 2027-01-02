@@ -103,6 +103,30 @@ export const nativeOn = (system: 'linux' | 'win32') =>
       open.now = false;
       await soon(() => page() === '3');
       assert.equal((await f.app(id)).state, 'ready');
+      // Changed while open, and what it became can't be used: said once, not at every look.
+      const told: string[] = [];
+      const post = f.store.postChat.bind(f.store);
+      f.store.postChat = ((...a: Parameters<typeof post>) => (told.push(a[1]), post(...a))) as typeof post;
+      const said = () => told.filter((t) => /Glue timer was changed, but the program stays/.test(t)).length;
+      open.now = true;
+      change('4');
+      await soon(() => asked === 3);
+      fs.writeFileSync(path.join(f.jobs[0]!.a.folder, 'native.json'), '{"permissions":["camera"]}');
+      open.now = false;
+      await soon(() => said() > 0);
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(said(), 1);
+      // Put back as it was while it is open: nothing is left to do.
+      fs.writeFileSync(path.join(f.jobs[0]!.a.folder, 'native.json'), '{"permissions":["files"],"why":{"files":"To save your notes."}}');
+      open.now = true;
+      const n = asked;
+      change('5');
+      await soon(() => asked === n + 1);
+      change('3');
+      open.now = false;
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(page(), '3');
+      assert.deepEqual([asked, /"later":\s*true/.test(fs.readFileSync(path.join(f.HOME, '.one', 'osnewapps.json'), 'utf8'))], [n + 1, false], 'and it is not looked for any longer');
     });
     test('removed: the program and its entry go, what was saved stays; or goes too', async () => {
       const home = path.join(f.HOME, 'home');

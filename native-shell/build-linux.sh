@@ -48,7 +48,7 @@ if grep -qaE '/home/|/shell/target/cargo' "out/$f"; then echo "$f names a folder
 # Ubuntu 22.04 has glibc 2.35.
 newest="$(objdump -T "out/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)"
 [ "$(printf '%s\n' GLIBC_2.35 "$newest" | sort -V | tail -n 1)" = GLIBC_2.35 ] || { echo "$f needs $newest: too new for Ubuntu 22.04"; exit 1; }
-# Only what comes with GTK 3, WebKitGTK 4.1 and ALSA (server/osshelllinux.ts says so when they are missing).
+# Only what comes with GTK 3, WebKitGTK 4.1 and ALSA (server/osshellneeds.ts says so when they are missing).
 known="^($loader|lib(c|m|gcc_s|dl|pthread|rt|asound|gtk-3|gdk-3|gdk_pixbuf-2.0|cairo|cairo-gobject|pango-1.0|pangocairo-1.0|harfbuzz|atk-1.0|glib-2.0|gobject-2.0|gio-2.0|soup-3.0|webkit2gtk-4.1|javascriptcoregtk-4.1|X11|dbus-1)\.so\.[0-9]+)$"
 needs="$(objdump -p "out/$f" | awk '$1 == "NEEDED" { print $2 }')"
 if grep -vE "$known" <<<"$needs"; then echo "$f needs a library Kriya does not look for"; exit 1; fi

@@ -66,6 +66,34 @@ test('somebody else’s program of that name is not removed', async () => {
   await unpackApp({ system: 'win32', app: { id: 'one.kriya.app.notes', name: 'Notes' }, places, run: async () => ({ ok: true, out: '' }) });
   assert.ok(fs.existsSync(dir) && fs.existsSync(path.join(places.menu, 'Notes.lnk')));
 });
+test('another program’s Start menu entry of the same name: not replaced, and not deleted', async () => {
+  const { packApp, placesFor, unpackApp } = await import('../server/osshellpack.ts');
+  const { readAppFile } = await import('../server/osnewapprules.ts');
+  const places = placesFor('win32', tmpDir('newapp-same-name'), {});
+  const link = path.join(places.menu, 'Notes.lnk');
+  /** As in a real link, the folder stands in it in Windows' own letters. */
+  const wide = (s: string) => Buffer.concat([Buffer.alloc(80), Buffer.from(s, 'utf16le')]);
+  const theirs = wide('C:\\Users\\Me\\AppData\\Local\\Programs\\Notes\\Notes.exe');
+  fs.mkdirSync(places.menu, { recursive: true });
+  fs.writeFileSync(link, theirs);
+  const app = readAppFile({ permissions: [] }, { name: 'Notes', slug: 'notes' });
+  const run = async (_: string, __: string[], env?: Record<string, string>) => (env && fs.writeFileSync(env.KRIYA_LINK!, wide(`C:\\Users\\Me\\AppData\\Local\\Programs\\Kriya apps\\Notes`)), { ok: true, out: '' });
+  const pack = () => packApp({ system: 'win32', shell: path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'tiny.exe'), app, files: [{ rel: 'index.html', data: Buffer.from('x') }], icon: { size: 256, data: Buffer.alloc(256 * 256 * 4, 90) }, places, run });
+  await assert.rejects(pack(), { code: 'name_taken', message: /Notes.*another name/ });
+  assert.ok(fs.readFileSync(link).equals(theirs));
+  assert.equal(fs.existsSync(path.join(places.programs, 'Notes')), false, 'nothing is made');
+  const remove = () => unpackApp({ system: 'win32', app, places, run });
+  await remove(); // the person deleted our folder by hand, and another program has the name now
+  assert.ok(fs.readFileSync(link).equals(theirs));
+  fs.rmSync(link);
+  const made = await pack();
+  await pack(); // a change: its own entry is no hindrance
+  fs.rmSync(made.path, { recursive: true }); // by hand: what is left is ours, so it is made anew, and it goes
+  await pack();
+  fs.rmSync(made.path, { recursive: true });
+  await remove();
+  assert.deepEqual(fs.readdirSync(places.menu), []);
+});
 
 test('the Start menu entry, notifications, and a person whose name has spaces and other letters', async () => {
   const { packApp, placesFor, unpackApp } = await import('../server/osshellpack.ts');

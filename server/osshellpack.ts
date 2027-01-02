@@ -117,6 +117,17 @@ EMPTY_LINK.writeUInt32LE(76, 0);
 Buffer.from('0114020000000000c000000000000046', 'hex').copy(EMPTY_LINK, 4); // what a link is called in Windows
 EMPTY_LINK.writeUInt32LE(0x80, 20); // its texts are Unicode
 EMPTY_LINK.writeUInt32LE(1, 60); // an ordinary window
+/**
+ * Is this Start menu entry one of an app made here? Other programs put theirs into the same folder, under names a person
+ * may choose too. A link has the folder it starts in as it was given (LINK: WorkingDirectory), in Windows' own letters.
+ */
+function linkIsOurs(link: string, name: string): boolean | null {
+  try {
+    return fs.readFileSync(link).toString('latin1').toLowerCase().includes(Buffer.from(`\\Kriya apps\\${name}`, 'utf16le').toString('latin1').toLowerCase());
+  } catch {
+    return null; // none there
+  }
+}
 /** Windows shows notifications only of programs it knows by an id; for one without an installer this entry is enough. */
 const KNOWN_AS = 'HKCU\\Software\\Classes\\AppUserModelId\\';
 /** By its full path: what else is called powershell on the PATH does not matter. */
@@ -200,7 +211,8 @@ export async function unpackApp(a: { system: System; app: { id: string; name: st
     fs.rmSync(gone, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   // Somebody else's program of that name keeps its entry.
-  if (ours || !fs.existsSync(target)) fs.rmSync(path.join(places.menu, system === 'win32' ? `${fileNameOf(app.name)}.lnk` : `${app.id}.desktop`), { force: true });
+  const entry = path.join(places.menu, system === 'win32' ? `${fileNameOf(app.name)}.lnk` : `${app.id}.desktop`);
+  if (ours || (!fs.existsSync(target) && (system !== 'win32' || linkIsOurs(entry, fileNameOf(app.name))))) fs.rmSync(entry, { force: true });
   if (system === 'win32') {
     // Not there: nothing to do.
     await (a.run ?? runReal)(system32('reg.exe'), ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', app.id, '/f']);
@@ -220,7 +232,9 @@ export async function packApp(a: PackArgs): Promise<Packed> {
   const name = fileNameOf(app.name);
   const target = targetOf(system, app, places, p);
   const owner = ownerOf(target, system);
-  if (owner !== null && owner !== app.id) throw new NewAppError(409, 'name_taken', `There is already a program called ${name} on this computer. Give the app another name.`);
+  // A new app only: one that is there has its entry already, and must always take a change.
+  const theirs = owner === null && system === 'win32' && linkIsOurs(p.join(places.menu, `${name}.lnk`), name) === false;
+  if ((owner !== null && owner !== app.id) || theirs) throw new NewAppError(409, 'name_taken', `There is already a program called ${name} on this computer. Give the app another name.`);
   // Windows can't replace a program that runs: said before anything is made. On Linux the open one goes on as it was.
   if (owner !== null && system === 'win32' && (await staysOpen(p.join(target, `${name}.exe`)))) throw closeFirst(app);
   const tries = system === 'win32' ? 6 : 1;
