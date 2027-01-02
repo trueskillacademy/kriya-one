@@ -82,3 +82,19 @@ describe('what a started app is given', () => {
     assert.equal(appEnv({ platform: 'linux', env: secret, run: () => null }), null);
   });
 });
+
+test('asking this computer does not look up the server’s connections: that held Kriya up for 3 to 5 seconds', { skip: process.platform !== 'linux' && 'Linux only' }, async () => {
+  const report = process.report as NodeJS.ProcessReport & { excludeNetwork: boolean };
+  const get = report.getReport;
+  const without: boolean[] = [];
+  report.getReport = ((...a: []) => (without.push(report.excludeNetwork), get.apply(report, a))) as typeof get;
+  const was = report.excludeNetwork;
+  try {
+    const fresh: typeof import('../server/osshellneeds.ts') = await import(`../server/osshellneeds.ts?${Date.now()}`);
+    fresh.needsHere();
+  } finally {
+    report.getReport = get;
+  }
+  assert.deepEqual(without, [true]);
+  assert.equal(report.excludeNetwork, was, 'Kriya’s own reports stay as they are');
+});

@@ -80,7 +80,17 @@ const real: NeedsLook = {
       return '';
     }
   },
-  glibc: () => (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime,
+  glibc: () => {
+    // Without the connections: for each of them it would ask the DNS for a name, and the whole server stands still meanwhile.
+    const report = process.report as NodeJS.ProcessReport & { excludeNetwork: boolean }; // not in Node's types yet
+    const was = report.excludeNetwork;
+    report.excludeNetwork = true;
+    try {
+      return (report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime;
+    } finally {
+      report.excludeNetwork = was;
+    }
+  },
 };
 let seen: { at: number; needs: Needs | null } | null = null;
 /** Of this computer. Once all is there it is not looked at again; something missing is looked for anew after three seconds. */
