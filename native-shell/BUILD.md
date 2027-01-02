@@ -9,9 +9,12 @@ permissions beside it. The finished app runs without Kriya and without a browser
 |---|---|---|
 | Mac, Apple silicon | yes, macOS 15.6.1 | made, signed and checked as files, with the real program. **Never started yet:** the list below is open |
 | Mac, Intel | yes, on the same Mac | not at all: its line in `PINS` stays `null` until somebody runs it on an Intel Mac |
-| Linux, x64 | yes, in the Ubuntu 22.04 container | yes, on an invisible screen, on Ubuntu 22.04 and 26.04: `try/linux.mjs`, `try/more.mjs`, and made, changed and removed by Kriya (`test/osnewapp-linux.test.ts`). Not on a real screen, no recording. Not published |
-| Linux, arm64 | an earlier state of it | that one, without a screen. `build-linux.sh --try` has not run on arm64 yet |
-| Windows, x64 and arm64 | no. Its code compiles with another compiler (MinGW), which is not the file to publish | no: never started on Windows |
+| Linux, x64 | yes, in the Ubuntu 22.04 container | yes, on an invisible screen, on Ubuntu 22.04 and 26.04: `try/linux.mjs`, `try/more.mjs`, and made, changed and removed by Kriya (`test/osnewapp-linux.test.ts`) |
+| Linux, arm64 | yes, in the same container on an arm64 computer | yes, on an invisible screen, on Ubuntu 22.04: the same three |
+| Windows, x64 and arm64 | yes, by the workflow on GitHub's own Windows computers | yes, there (`try/windows.mjs`): the Start menu entry, also for a name with other letters, the window, the page, permissions kept, changed, removed. In the arm64 pictures Windows' own first-start page covers the app: its window was found, but nobody has seen it |
+
+Not tried anywhere: a person's own Windows PC, recording sound, a notification that somebody saw, what SmartScreen says, a real
+Linux screen.
 
 While a system's line in `PINS` (`server/osshellparts.ts`) is `null`, Kriya does not offer native apps there. A line whose
 file is not at its address yet: the card is there, and the download says calmly that the parts are not available yet.
@@ -38,12 +41,10 @@ that the Command Line Tools are missing.
 
 ## Windows
 
-**Nothing here has run on Windows yet.** The scripts were checked on Linux for mistakes in their form only.
-
-On GitHub: Actions → **Native app shell (Windows)** → Run workflow (`.github/workflows/native-shell-windows.yml`). It builds x64
+On GitHub (this is how the published files were made): Actions → **Native app shell (Windows)** → Run workflow (`.github/workflows/native-shell-windows.yml`). It builds x64
 and arm64 and keeps the files with their SHA-256. On fresh computers it then runs `try/windows.mjs`: "Voice notes" is made with
 Kriya's own code, started, its window and page looked for, its questions answered, changed while it is open and after, removed.
-Look at its pictures too.
+Look at its pictures too. It was never tried on a person's own PC: the list below is open there.
 
 On a PC. Needs: Windows 10 or 11, the Microsoft C++ Build Tools ("Desktop development with C++", with the ARM64 tools for the
 second build), Rust, Node 24, this repository.
@@ -97,6 +98,7 @@ and says so. What the computer plays can't be recorded on Linux.
 ## Publishing (only after an explicit yes)
 
 Upload the file the pin names to the address in `PARTS_URL` + version, and beside it the notices of its crates:
-`node native-shell/notices.mjs aarch64-apple-darwin <file>` (needs `cargo install cargo-license`; the first word is the system: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` and so on). It stops at a crate that is
-GPL only; today there is none, and five are MPL-2.0, used unchanged. A new build is a new `SHELL_VERSION`: files at an
+`node native-shell/notices.mjs aarch64-apple-darwin <file>` (needs `cargo install cargo-license` and `cargo fetch --locked` in
+`native-shell/`; the first word is the system: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`,
+`aarch64-pc-windows-msvc`). It stops at a crate that is GPL only; today there is none, and five are MPL-2.0, used unchanged. A new build is a new `SHELL_VERSION`: files at an
 address never change.
