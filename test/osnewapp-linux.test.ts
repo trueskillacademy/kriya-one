@@ -106,7 +106,7 @@ test('made, opened, changed, opened again with its data, removed', { skip, timeo
     assert.equal((await f.call('uninstall', { id, data: true })).status, 200);
     assert.deepEqual(all(home), [], 'nothing of it is left');
     assert.deepEqual([fs.existsSync(folder), (await f.call('list')).apps.length], [true, 0], 'what it was made from stays with Kriya');
-    console.log(`from the app menu's entry: ${gio}; entry checked: ${!check.error}; ${execFileSync('sh', ['-c', '. /etc/os-release; echo "$PRETTY_NAME"'], { encoding: 'utf8' }).trim()}`);
+    console.log(`the published file: ${f.published}; from the app menu's entry: ${gio}; entry checked: ${!check.error}; ${execFileSync('sh', ['-c', '. /etc/os-release; echo "$PRETTY_NAME"'], { encoding: 'utf8' }).trim()}`);
   } finally {
     for (const c of running) c.kill('SIGKILL');
     try { process.kill(Number(s.xdo('search', '--name', '^Glue timer$', 'getwindowpid').split('\n')[0]), 'SIGKILL'); } catch {}

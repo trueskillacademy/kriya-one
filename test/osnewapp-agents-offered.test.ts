@@ -24,7 +24,7 @@ test('the guide: with the switch; the rest of it is the same, and no mark is lef
   assert.match(all(true), /Tick this in \*\*Add New App\*\*/);
   assert.match(all(true), /A web app has a tick box/);
   assert.doesNotMatch(all(false), /AI agents|tick box for|\/mcp|See or take back access/);
-  assert.match(all(false), /\*\*Build it\*\*\.\n+ {2}On a Mac there is a third kind/, 'the lines around it stay together');
+  assert.match(all(false), /\*\*Build it\*\*\.\n+ {2}The third kind is/, 'the lines around it stay together');
   for (const on of [true, false]) assert.doesNotMatch(all(on), /<!-- \/?agents/);
   assert.equal(all(), all(OFFERED));
 });

@@ -42,19 +42,21 @@ describe('the parts for native apps', () => {
   after(() => void (server.closeAllConnections(), server.close()));
   beforeEach(() => void ((how = whole), (ranges.length = 0)));
 
-  test('only Macs with Apple silicon have a pin; everywhere else it is said so, and nothing is asked for', async () => {
-    const { 'darwin-arm64': mac, ...others } = PINS;
-    assert.ok(mac && mac.file === 'kriya-app-shell-darwin-arm64' && mac.size > 1e6 && /^[0-9a-f]{64}$/.test(mac.sha256), JSON.stringify(mac));
-    assert.deepEqual(Object.keys(others).sort(), ['darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']);
-    for (const k of Object.keys(others)) {
+  test('every system but the Intel Mac has a pin; there it is said so, and nothing is asked for', async () => {
+    const { 'darwin-x64': intel, ...others } = PINS;
+    assert.equal(intel, null, 'never tried on one (native-shell/BUILD.md)');
+    assert.deepEqual(Object.keys(others).sort(), ['darwin-arm64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']);
+    assert.equal(new Set(Object.values(others).map((x) => x!.sha256)).size, 5);
+    for (const [k, v] of Object.entries(others)) {
+      assert.ok(v && v.file === `kriya-app-shell-${k}${k.startsWith('win32') ? '.exe' : ''}` && v.size > 1e6 && /^[0-9a-f]{64}$/.test(v.sha256), `${k}: ${JSON.stringify(v)}`);
       const [platform, arch] = k.split('-') as [NodeJS.Platform, string];
       const { p } = make({ platform, arch, pins: undefined });
-      assert.deepEqual([state(p).state, state(p).note, state(p).size], ['unavailable', 'Not available yet', null], k);
-      await assert.rejects(p.get(), { code: 'unavailable' });
+      assert.deepEqual([state(p).state, state(p).size], ['none', v.size], k);
     }
+    const { p } = make({ platform: 'darwin', arch: 'x64', pins: undefined });
+    assert.deepEqual([state(p).state, state(p).note, state(p).size], ['unavailable', 'Not available yet', null]);
+    await assert.rejects(p.get(), { code: 'unavailable' });
     assert.equal(ranges.length, 0);
-    const { p } = make({ platform: 'darwin', arch: 'arm64', pins: undefined });
-    assert.deepEqual([state(p).state, state(p).size], ['none', mac.size]);
   });
   test('pinned, but not on the server: not available yet, not a broken download', async () => {
     how = (_, r) => void r.writeHead(404).end();

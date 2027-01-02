@@ -20,16 +20,17 @@ export interface Pin {
   sha256: string;
 }
 /**
- * One per system. null: not published yet, and people are told so. native-shell/BUILD.md says how the files are made;
- * whoever publishes them fills in the size and the SHA-256 the build prints.
+ * One per system. null: never tried there, and the kind is not offered. native-shell/BUILD.md says how the files are made
+ * and what was tried; a system is taken back by putting null in its line. The size and the SHA-256 are those of the file
+ * that is published, never of a new build.
  */
 export const PINS: Record<string, Pin | null> = {
   'darwin-arm64': { file: 'kriya-app-shell-darwin-arm64', size: 6004416, sha256: '5bf2809ec837cf6ca63093c00469e5972ac424dd6a42459f7ce45668a3a089db' },
   'darwin-x64': null,
-  'win32-x64': null,
-  'win32-arm64': null,
-  'linux-x64': null,
-  'linux-arm64': null,
+  'win32-x64': { file: 'kriya-app-shell-win32-x64.exe', size: 4390400, sha256: '0d141839edd1063f8b5df27642083b7b0556f9b7a6e178b7f6cbfa673243df30' },
+  'win32-arm64': { file: 'kriya-app-shell-win32-arm64.exe', size: 4207104, sha256: '963652d5fa0bea6e764c56438ab7ec93f10b75fc14e0e98de7b778f76b57cb3e' },
+  'linux-x64': { file: 'kriya-app-shell-linux-x64', size: 8498608, sha256: 'a18337e3eb1bb529384c636581b985858199ea40a3e5fc6991db6023581cd4b0' },
+  'linux-arm64': { file: 'kriya-app-shell-linux-arm64', size: 7938240, sha256: 'f128e259edc67494a1914752cc1391ecf6c6bc2ed2da4a4fbf0b1a1c99b54a38' },
 };
 
 export type PartState = 'unavailable' | 'none' | 'loading' | 'have' | 'failed';

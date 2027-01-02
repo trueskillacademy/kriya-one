@@ -16,7 +16,7 @@ permissions beside it. The finished app runs without Kriya and without a browser
 Not tried anywhere: a person's own Windows PC, recording sound, a notification that somebody saw, what SmartScreen says, a real
 Linux screen.
 
-While a system's line in `PINS` (`server/osshellparts.ts`) is `null`, Kriya does not offer native apps there. A line whose
+Every system but the Intel Mac has its line in `PINS`. While a system's line in `PINS` (`server/osshellparts.ts`) is `null`, Kriya does not offer native apps there. A line whose
 file is not at its address yet: the card is there, and the download says calmly that the parts are not available yet.
 
 ## Mac

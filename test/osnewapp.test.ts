@@ -223,15 +223,15 @@ describe('Add New App: the server', () => {
   });
 });
 
-test('nothing published for this system: said so, and no download is tried', async () => {
+test('nothing published for this system (an Intel Mac): said so, and no download is tried', async () => {
   const { createParts, PINS } = await import('../server/osshellparts.ts');
   const { route, _setDeps } = await import('../server/osnewapp.ts');
   _setDeps({ parts: () => p });
-  const p = createParts({ dir: tmpDir('newapp-none'), platform: 'win32', arch: 'x64', pins: PINS });
+  const p = createParts({ dir: tmpDir('newapp-none'), platform: 'darwin', arch: 'x64', pins: PINS });
   const out: any = {};
   for (const [n, body] of [['create', { ...LIST, kind: 'native' }], ['parts/get', { id: 'base' }]] as const) {
     await route({ method: 'POST' } as any, { setHeader() {} } as any, new URL(`http://x/api/os/newapp/${n}`), { owner: true, panel: true }, (_r, s, b) => Object.assign(out, { s, b }), async () => body);
     assert.deepEqual([out.s, out.b.code], [503, 'unavailable']);
-    assert.match(out.b.error, /Windows apps is not available yet/);
+    assert.match(out.b.error, /Mac apps is not available yet/);
   }
 });

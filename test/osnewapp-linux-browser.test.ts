@@ -87,4 +87,26 @@ describe('native apps on Linux, in the page', { skip: needsChromium }, () => {
       assert.deepEqual(errors, []);
       await p.close();
     });
+  test('the file is not at its address yet: said calmly, and another kind can be picked', async () => {
+    await f.call('parts/remove', { id: 'base' });
+    f.down.status = 404;
+    const p = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    p.setDefaultTimeout(8000);
+    try {
+      await p.goto(`${f.url}/`);
+      await p.waitForFunction('window.deskReady');
+      await p.mouse.click(1220, 780, { button: 'right' });
+      await p.getByRole('button', { name: 'Add New App' }).click();
+      await p.getByRole('button', { name: /Native OS app/ }).click();
+      await p.getByRole('button', { name: 'Download' }).click();
+      await p.getByText('The parts are not available yet. Nothing was downloaded.').first().waitFor();
+      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'linux-not-online.png') });
+      await p.locator('.na-ready [data-later], .na-note').first().waitFor();
+      assert.equal(await p.getByText(/error|failed/i).count(), 0);
+      assert.equal((await f.call('list')).apps.length, 0);
+    } finally {
+      f.down.status = 200;
+      await p.close();
+    }
+  });
 });

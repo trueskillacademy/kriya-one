@@ -1081,7 +1081,7 @@ on the right. Your work and your conversation are the same in both.
 - **Add New App:** right-click the desktop, or press **+** at the top on a phone. Choose **Kriya desktop app** (only you use it) or
   **Publishable web app** (gets its own address), say what it should do, give it a name and an icon, and press **Build it**.<!-- agents -->
   A web app has a tick box for [AI agents](#new-app-wizard-and-putting-an-app-online).<!-- /agents -->
-  On a Mac there is a third kind, **Native OS app** (see below).
+  The third kind is **Native OS app** (see below).
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
 - **Native OS app** (when Kriya runs on a Mac): a normal Mac program with its own window and Dock icon.
@@ -1098,8 +1098,9 @@ on the right. Your work and your conversation are the same in both.
 
   The choice stays for another try and for later changes. **Remove** takes only the icon off Kriya's desktop; to
   delete the program, move it to the Trash in Finder.
-- **Native OS app on Linux and Windows:** only if **Add New App** shows this kind there. It is made from web pages, in a window of
-  its own; Swift is for the Mac. The app can only do what its list allows, and asks you first. It opens from Kriya, and from the
+- **Native OS app** (when Kriya runs on Linux or Windows): made from web pages, a normal program in a window of its own that also
+  works without Kriya and without the internet; Swift is for the Mac. The first time, Kriya asks before it downloads the parts
+  for it, 4 to 9 MB. The app can only do what its list allows, and asks you first. It opens from Kriya, and from the
   app menu (Linux) or the Start menu (Windows) of the computer Kriya runs on.
   - **If a part is missing:** Linux needs WebKitGTK 4.1, Windows needs Microsoft Edge WebView2. Kriya says so before it makes the
     app, and what to install. Kriya does not install it. Linux must be Ubuntu 22.04, Debian 12 or newer, or as new as that.
