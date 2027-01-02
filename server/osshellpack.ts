@@ -114,8 +114,10 @@ const LINK = [
   'Move-Item -LiteralPath $new -Destination $env:KRIYA_LINK -Force',
   'if($read -ne $env:KRIYA_EXE){Write-Output $read;exit 3}',
 ].join(';');
+/** Windows shows notifications only of programs it knows by an id; for one without an installer this entry is enough. */
+const KNOWN_AS = 'HKCU\\Software\\Classes\\AppUserModelId\\';
 /** By its full path: what else is called powershell on the PATH does not matter. */
-const powershell = (env: NodeJS.ProcessEnv = process.env) => (env.SystemRoot ? path.win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe');
+const system32 = (...file: string[]) => (process.env.SystemRoot ? path.win32.join(process.env.SystemRoot, 'System32', ...file) : file.at(-1)!);
 
 /** Is this program running? Windows and Linux both let nobody write into the file of one that is. */
 export function inUse(file: string): boolean {
@@ -196,7 +198,11 @@ export async function unpackApp(a: { system: System; app: { id: string; name: st
   }
   // Somebody else's program of that name keeps its entry.
   if (ours || !fs.existsSync(target)) fs.rmSync(path.join(places.menu, system === 'win32' ? `${fileNameOf(app.name)}.lnk` : `${app.id}.desktop`), { force: true });
-  if (system === 'win32') await (a.run ?? runReal)('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', app.id, '/f']); // not there: nothing to do
+  if (system === 'win32') {
+    // Not there: nothing to do.
+    await (a.run ?? runReal)(system32('reg.exe'), ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', app.id, '/f']);
+    await (a.run ?? runReal)(system32('reg.exe'), ['delete', KNOWN_AS + app.id, '/f']);
+  }
   else fs.rmSync(path.join(a.autostart ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart'), `${app.id}.desktop`), { force: true });
   for (const d of a.data ?? []) if (path.basename(d) === app.id) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
@@ -280,8 +286,12 @@ export async function packApp(a: PackArgs): Promise<Packed> {
       fs.writeFileSync(p.join(places.menu, `${app.id}.desktop`), desktopEntry(app, open, p.join(target, 'app', 'icon.png')));
     } else if (system === 'win32') {
       fs.mkdirSync(places.menu, { recursive: true });
-      const r = await run(powershell(), ['-NoProfile', '-NonInteractive', '-Command', LINK], { KRIYA_MENU: places.menu, KRIYA_TMP: `kriya-${slug}.new.lnk`, KRIYA_LINK: p.join(places.menu, `${name}.lnk`), KRIYA_EXE: open, KRIYA_DIR: target });
+      const link = `kriya-${slug}.new.lnk`;
+      const r = await run(system32('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', LINK], { KRIYA_MENU: places.menu, KRIYA_TMP: link, KRIYA_LINK: p.join(places.menu, `${name}.lnk`), KRIYA_EXE: open, KRIYA_DIR: target });
+      fs.rmSync(p.join(places.menu, link), { force: true }); // there only if it broke off
       if (!r.ok) console.error(`newapp: no start menu entry for ${app.id}: ${r.out.slice(0, 200)}`);
+      if (app.permissions.includes('notifications'))
+        for (const [k, v] of [['DisplayName', app.name], ['IconUri', p.join(target, 'app', 'icon.png')]] as const) await run(system32('reg.exe'), ['add', KNOWN_AS + app.id, '/v', k, '/t', 'REG_SZ', '/d', v, '/f']);
     }
     return { path: target, open: system === 'darwin' ? target : open };
   } finally {
