@@ -487,3 +487,29 @@ func TestWin32StructSizes(t *testing.T) {
 		t.Errorf("sizeof(tokenMandatoryLabel) = %d, want 16", got)
 	}
 }
+
+// Started as administrator, a token gives its new processes to Administrators and SYSTEM only. The guard takes the
+// administrator away, and then the program could not use what it starts itself: the user has to be in that list.
+func TestDaclWithUser(t *testing.T) {
+	sid := func(s string) []byte {
+		b, err := parseSIDString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	user, admins, system := sid("S-1-5-21-1-2-3-500"), sid("S-1-5-32-544"), sid("S-1-5-18")
+	elevated := daclWithUser(daclWithUser(nil, admins), system)
+	got := daclWithUser(elevated, user)
+	for name, who := range map[string][]byte{"the user": user, "Administrators": admins, "SYSTEM": system} {
+		if !aclHasAce(got, aceTypeAccessAllowed, who, genericAll, 0) {
+			t.Errorf("%s is missing in %x", name, got)
+		}
+	}
+	if n := int(got[2]) | int(got[3])<<8; n != len(got) {
+		t.Errorf("the list says %d bytes and has %d", n, len(got))
+	}
+	if again := daclWithUser(got, user); string(again) != string(got) {
+		t.Errorf("a list that has the user was changed: %x", again)
+	}
+}

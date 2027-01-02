@@ -650,6 +650,26 @@ func aclHasAce(acl []byte, aceType byte, sid []byte, mask uint32, requireFlags b
 	return false
 }
 
+// genericAll as a token's default access list has it: everything, for whatever kind of object it is.
+const genericAll uint32 = 0x10000000
+
+// daclWithUser returns the access list (nil: an empty one) with full access for sid added at its end, or as it is when
+// sid has that already.
+func daclWithUser(acl, sid []byte) []byte {
+	if aclHasAce(acl, aceTypeAccessAllowed, sid, genericAll, 0) {
+		return acl
+	}
+	one := buildSingleAceACL(aceTypeAccessAllowed, 0, genericAll, sid)
+	if len(acl) < 8 {
+		return one
+	}
+	size := min(int(binary.LittleEndian.Uint16(acl[2:4])), len(acl))
+	out := append(append([]byte{}, acl[:size]...), one[8:]...)
+	binary.LittleEndian.PutUint16(out[2:4], uint16(len(out)))
+	binary.LittleEndian.PutUint16(out[4:6], binary.LittleEndian.Uint16(acl[4:6])+1)
+	return out
+}
+
 // modeStrength orders modes from strongest to weakest.
 var modeStrength = []IsolationMode{IsolationAppContainer, IsolationLowIL, IsolationRestricted}
 

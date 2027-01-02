@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -71,6 +72,8 @@ const (
 	tokenDuplicate     = 0x0002
 	tokenQuery         = 0x0008
 	tokenAdjustDefault = 0x0080
+
+	tokenDefaultDaclClass = 6
 )
 
 type jobBasicLimit struct {
@@ -197,7 +200,72 @@ func createRestrictedUserToken() (syscall.Token, error) {
 			return 0, stepErr("CreateRestrictedToken", err)
 		}
 	}
+	if err := ownWhatItStarts(restricted); err != nil {
+		restricted.Close()
+		return 0, err
+	}
 	return restricted, nil
+}
+
+// ownWhatItStarts puts the user in the token's default access list, which a new process, pipe or event gets. Started as
+// administrator it names only Administrators and SYSTEM, and the token above no longer counts as an administrator: the
+// guarded program could not open what it starts itself (Claude Code: EPERM for each hook and command).
+func ownWhatItStarts(tok syscall.Token) error {
+	user, err := tokenUserSID(tok)
+	if err != nil {
+		return err
+	}
+	dacl, err := tokenDefaultDacl(tok)
+	if err != nil {
+		return err
+	}
+	dacl = daclWithUser(dacl, user)
+	p := &dacl[0] // TOKEN_DEFAULT_DACL: one pointer
+	r, _, callErr := procSetTokenInformation.Call(uintptr(tok), tokenDefaultDaclClass, uintptr(unsafe.Pointer(&p)), unsafe.Sizeof(p))
+	runtime.KeepAlive(dacl)
+	if r == 0 {
+		return stepErr("SetTokenInformation(TokenDefaultDacl)", callErr)
+	}
+	return nil
+}
+
+func tokenUserSID(tok syscall.Token) ([]byte, error) {
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return nil, stepErr("GetTokenInformation(TokenUser)", err)
+	}
+	text, err := u.User.Sid.String()
+	if err != nil {
+		return nil, stepErr("ConvertSidToStringSid", err)
+	}
+	return parseSIDString(text)
+}
+
+// tokenDefaultDacl is a copy of the token's default access list; nil when it has none.
+func tokenDefaultDacl(tok syscall.Token) ([]byte, error) {
+	var n uint32
+	_ = syscall.GetTokenInformation(tok, tokenDefaultDaclClass, nil, 0, &n)
+	if n < uint32(unsafe.Sizeof(uintptr(0))) {
+		return nil, stepErr("GetTokenInformation(TokenDefaultDacl)", errors.New("no size"))
+	}
+	buf := make([]byte, n)
+	if err := syscall.GetTokenInformation(tok, tokenDefaultDaclClass, &buf[0], n, &n); err != nil {
+		return nil, stepErr("GetTokenInformation(TokenDefaultDacl)", err)
+	}
+	// The list follows the pointer in the same buffer.
+	at := *(*uintptr)(unsafe.Pointer(&buf[0]))
+	if at == 0 {
+		return nil, nil
+	}
+	off := at - uintptr(unsafe.Pointer(&buf[0]))
+	if off+8 > uintptr(len(buf)) {
+		return nil, stepErr("GetTokenInformation(TokenDefaultDacl)", errors.New("the list is outside its buffer"))
+	}
+	size := uintptr(buf[off+2]) | uintptr(buf[off+3])<<8
+	if off+size > uintptr(len(buf)) {
+		return nil, stepErr("GetTokenInformation(TokenDefaultDacl)", errors.New("the list is cut off"))
+	}
+	return append([]byte{}, buf[off:off+size]...), nil
 }
 
 // probeOS tests every primitive by actually creating it (and, for tokens/AppContainer, a suspended
