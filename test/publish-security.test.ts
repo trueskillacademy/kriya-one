@@ -546,3 +546,20 @@ describe('P9: only the wizard Kriya opened can be accepted from the canvas', () 
     assert.equal(publish.getApp('sneaky-app'), null);
   });
 });
+
+// "New app" on Windows refused Kriya's own folder agent\\tools\\<app>: '/' in the list of protected folders is C:\\ there.
+test('a protected folder is that folder, not the whole drive (Windows paths)', () => {
+  const list = ['C:\\Users\\ann\\.ssh', 'C:\\Users\\ann\\Kriya\\assistant\\agent\\state'];
+  const no = (p: string) => publish.inProtected(p, list, path.win32);
+  assert.equal(no('C:\\Users\\ann\\Kriya\\assistant\\agent\\tools\\notes'), false);
+  for (const p of ['C:\\', 'D:\\', list[0]!, `${list[1]}\\x`, 'C:\\Users\\ann']) assert.equal(no(p), true, p);
+  assert.equal(publish.inProtected('/', [], path.posix), true);
+});
+
+test('"New app" takes its own folder under tools/, and no protected one', () => {
+  const own = path.join(HOME, 'tools', 'own-app');
+  fs.mkdirSync(own, { recursive: true });
+  assert.equal(publish.isAllowedFolder(own), true);
+  assert.equal(publish.isAllowedFolder(ONE), false);
+  assert.equal(publish.isAllowedFolder(path.parse(own).root), false);
+});

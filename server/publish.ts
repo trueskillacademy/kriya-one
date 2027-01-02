@@ -653,19 +653,22 @@ function protectedRoots(): string[] {
     path.join(home, '.gemini'),
     path.join(home, '.kriya-host'),
     path.join(home, '.config'),
-    '/',
   ].map((p) => path.resolve(p));
+}
+
+/**
+ * Is `real` a protected folder, in one, or around one? The top of a drive itself is refused, but is no entry in the list:
+ * on Windows '/' resolves to C:\\, and then every folder there counted as protected.
+ */
+export function inProtected(real: string, roots: string[], pm: path.PlatformPath = path): boolean {
+  const under = (child: string, parent: string) => child.startsWith(parent.endsWith(pm.sep) ? parent : parent + pm.sep);
+  return pm.parse(real).root === real || roots.some((r) => real === r || under(real, r) || under(r, real));
 }
 
 export function isAllowedFolder(dir: string): boolean {
   if (!dir || !path.isAbsolute(dir) || dir.split(/[\\/]+/).includes('..')) return false;
   const real = realOr(dir);
-  if (real === '/') return false;
-  for (const pr of protectedRoots()) {
-    if (pr === '/') continue;
-    const prReal = realOr(pr);
-    if (real === prReal || inside(real, prReal) || inside(prReal, real)) return false;
-  }
+  if (inProtected(real, protectedRoots().map(realOr))) return false;
   return allowedRoots().some((r) => {
     const rReal = realOr(r);
     return inside(real, rReal) || real === rReal;
@@ -712,13 +715,9 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string, with
     throw new PublishError(`${rawFolder}: must be a real folder (not a symlink or file).`);
   }
   const real = realOr(lex);
-  if (real === '/') throw new PublishError(`${rawFolder}: root folder is refused.`, 403);
-  for (const pr of protectedRoots()) {
-    if (pr === '/') continue;
-    const prReal = realOr(pr);
-    if (real === prReal || inside(real, prReal) || inside(prReal, real)) {
-      throw new PublishError(`${rawFolder}: protected folder is refused (secrets, state, memory, skills, and system folders are never published).`, 403);
-    }
+  if (path.parse(real).root === real) throw new PublishError(`${rawFolder}: root folder is refused.`, 403);
+  if (inProtected(real, protectedRoots().map(realOr))) {
+    throw new PublishError(`${rawFolder}: protected folder is refused (secrets, state, memory, skills, and system folders are never published).`, 403);
   }
   const inAllowed = allowedRoots().some((r) => {
     const rReal = realOr(r);
