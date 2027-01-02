@@ -85,3 +85,14 @@ describe('for real, on Windows', { skip: process.platform !== 'win32' && 'Window
       assert.match(run('statusline', '{"model":{"display_name":"Haiku"}}').stdout, /^me · Haiku/);
     });
 });
+
+// 2 Jan 2027: the chat of a new install stood still at "Adding a new directory": Claude Code looks a folder up as
+// C:/Users/… in .claude.json, and Kriya had noted C:\Users\….
+test('a folder is noted as trusted the way Claude Code on Windows spells it', async () => {
+  const { claudeFolderName, seedClaudeOnboarding } = await import('../server/claudeseed.ts');
+  assert.equal(claudeFolderName('C:\\Users\\Ann B\\Kriya', 'win32'), 'C:/Users/Ann B/Kriya');
+  assert.equal(claudeFolderName('/home/ann/a\\b', 'linux'), '/home/ann/a\\b');
+  const dir = tmpDir('claude-seed-');
+  const { file } = seedClaudeOnboarding([dir], { configDir: dir });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projects[claudeFolderName(dir)]?.hasTrustDialogAccepted, true);
+});
