@@ -71,7 +71,7 @@ export async function machine() {
   const APPS = { v: 1, only: true, shell: true, swift: 'none', minimum: '14.0' };
   async function join(name: string, system: string) {
     const c = await ask('/api/one/machines/join-code', { near: true, body: { label: name, base } });
-    const info = { hostname: name, os: system, arch: 'arm64', version: '0.5.15', url: base, root: '/Users/u/kriya-jobs', stateRoot: '/Users/u/.kriya-host/jobs', home: '/Users/u' };
+    const info = { hostname: name, os: system, arch: 'arm64', version: '0.5.16', url: base, root: '/Users/u/kriya-jobs', stateRoot: '/Users/u/.kriya-host/jobs', home: '/Users/u' };
     const j = (await ask('/host/join', { key: 'none', body: { code: c.body.code, name, info } })).body;
     if (!j?.key) throw new Error(JSON.stringify(j));
     const calls: { op: string; args: any }[] = [];

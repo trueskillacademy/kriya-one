@@ -11,9 +11,9 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
-## 0.5.15 (2027-01-01)
+## 0.5.16 (2027-01-02)
 
-> Add to a request while Kriya works: one reply covers it all. From a Mac, make apps for that Mac, also when Kriya runs on another computer. Your phone looks like a phone in the OS view. New: usage widgets, desktop shortcuts to your apps, and Google Cloud's command line tool.
+> Add to a request while Kriya works: one reply covers it all. Add New App makes native apps on Linux and Windows too, and apps for the Mac you look from. Your phone looks like a phone in the OS view. New: usage widgets, desktop shortcuts to your apps, and Google Cloud's command line tool.
 
 ### Workers & engines
 
@@ -23,9 +23,12 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Browser & devices
 
+- **Native apps on Linux and Windows**: where Kriya runs, Add New App also makes a normal program from web pages, with its own window and menu entry. It works offline and without Kriya. Right-click its icon → Remove app takes it away again.
 - **Apps for your MacBook from a Kriya on another computer**: Add New App asks where the app should run. On this MacBook makes a Mac app that works offline and without Kriya. It needs Kriya's Mac program and Kriya Host from this version.
 - **The phone looks like a phone (in the OS view on a computer)**: a thin edge with the live picture, and its buttons in a strip beside it. The edge is amber while Kriya uses the phone, with Take over beside it.
 - **A shortcut to your app on your computer**: tick Also put a shortcut on my computer when you make an app, or right-click its icon later. Kriya's desktop program asks you first.
+- **Changes reach the finished native app, also on a Mac**: ask Kriya to change a native app made from web pages, and the program is made again with the change. Before, the program stayed as it was.
+- **Workers on your other computers**: when Kriya restarts, a finished worker is no longer reported as stalled because its computer needs a few seconds to connect again.
 - **Clicks at the edge of the screen**: the web browser tool scrolls a link or button that is cut off into view before it clicks. Before, such a click could do nothing or press the wrong button.
 - **Small repairs in the OS view**: a message sent while the page loads no longer goes missing, app titles on a phone stay clear of the status bar, and a click on the icon in a title bar opens its menu.
 
@@ -36,7 +39,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Install
 
 - **Networks where IPv6 doesn't work**: commands your assistant runs reach sites over IPv4 there instead of waiting until they fail.
-- **Known limits**: this version was tested on Linux, and by scripts on one Mac with Apple silicon. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- **Known limits**: this version was tested on Linux; on a Mac, scripts tested an earlier build of it. Native apps on Linux and Windows were tried by scripts only, without a real screen on Linux and not on a person's own Windows PC, and recording sound in them has not been tried. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
 
 ## 0.5.14 (2026-12-31)
 

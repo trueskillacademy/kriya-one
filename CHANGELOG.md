@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.5.15 (2027-01-01)
+## Unreleased
 
-Add to a request while Kriya works, make apps for the Mac you look from, and see your phone as a phone. There are also usage widgets, desktop
-shortcuts to your apps, and Google's command line tool on demand.
+## 0.5.16 (2027-01-02)
+
+Add to a request while Kriya works, make native apps on Linux and Windows too, make apps for the Mac you look from, and see your phone as a
+phone. There are also usage widgets, desktop shortcuts to your apps, and Google's command line tool on demand. There was no public 0.5.15.
 
 ### Talking to Kriya
 
@@ -16,6 +18,16 @@ shortcuts to your apps, and Google's command line tool on demand.
 
 ### Apps
 
+- **Native apps on Linux and Windows**: when Kriya runs there, **Add New App** now has the third kind too, **Native OS app**: a normal program
+  made from web pages, in a window of its own, that also works without Kriya and offline. It is in the app menu (Linux) or the Start menu
+  (Windows). The first time, Kriya asks before it downloads the parts for it, 4 to 9 MB. If the computer lacks something (WebKitGTK 4.1 on
+  Linux, Microsoft Edge WebView2 on Windows), Kriya says so before it makes the app, with what to install. What the computer plays can't be
+  recorded on Linux; Kriya says that before it builds, too.
+- **Remove a native app (Linux and Windows)**: right-click its icon → **Remove app**. The program and its menu entry are deleted. What you saved
+  in it stays, unless you tick **Also delete what was saved in it**.
+- **Changes reach the finished native app, also on a Mac**: when you ask Kriya to change a native app made from web pages, the program is made
+  again with the change. Before, only the files in Kriya changed and the program stayed as it was. On Windows an open app can't be replaced:
+  close it, and Kriya puts the change in.
 - **Apps for your MacBook from a Kriya on another computer**: when Kriya runs on a server and you look at it from a Mac, **Add New App** asks
   **Where should it run?** **On this MacBook** makes a Mac app in the Applications folder of your home folder that works without Kriya and
   offline, **In Kriya** one for all your devices, **On the web** one with its own address. The first time, one button sets the Mac up, after
@@ -38,6 +50,12 @@ shortcuts to your apps, and Google's command line tool on demand.
 - **Small repairs**: on a phone, an open app's title row stays clear of the status bar. The small Kriya window no longer cuts off letters. A
   mouse click on the icon in a window's title bar opens its menu.
 
+### Workers on your other computers
+
+- **A finished worker stays finished when Kriya restarts**: if one more message waited for it, it was reported as stalled because its computer
+  was "offline", only because that computer connects again a few seconds after the start. Kriya now gives it two minutes. If it stays away,
+  Kriya says so, and a finished worker keeps its result and the message.
+
 ### Google Cloud, web browser and network
 
 - **Google Cloud CLI on demand**: Settings → **Sign-ins** → **Google Cloud CLI** (Advanced) installs Google's `gcloud` into Kriya's own folder,
@@ -53,9 +71,11 @@ shortcuts to your apps, and Google's command line tool on demand.
 
 ### Known limits
 
-- Tested on Linux, and by scripts on one Mac with Apple silicon. Nobody has gone through apps for your MacBook or the desktop shortcuts by
-  hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud
-  sign-in not with a real Google account.
+- Tested on Linux. On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
+  your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with
+  a real phone, the Google Cloud sign-in not with a real Google account, and a changed native app was not made again on a real Mac yet.
+- Native apps on Linux and Windows were tried by scripts only: on Ubuntu without a real screen, and on GitHub's Windows computers, not on a
+  person's own PC. Recording sound in them has not been tried. The apps are not signed: if you give one to somebody else, Windows may warn them.
 - When you add a message while a long command runs, Claude Code moves that command to the background, so Kriya may answer before it has ended.
 - An app that hangs can still freeze the OS view. Reload the page.
 
