@@ -10,6 +10,7 @@ import { modelState, savedText } from '../../modelstate.js';
 import { api, panelCall } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, every, h, live, msg, say, svg, visualCard } from '../ui.js';
+import { runtimeCard } from '../runtimecard.js';
 
 const ENGINE = { onnx: 'Standard engine', audiocpp: 'Graphics-card engine' };
 const modelName = (list, id, fallback) => (id && id !== 'auto' ? list[id]?.label ?? id : `Automatic${fallback && list[fallback] ? ` (${list[fallback].label})` : ''}`);
@@ -37,7 +38,7 @@ export function voicePath(st) {
       return [
         { id: 'you', title: 'You', lines: ['talk or type'], kind: '' },
         computer,
-        { id: 'engine', title: 'In-browser voice', lines: [block.why === 'no-avx' ? 'no AVX → in-browser voice' : 'native engine crashed twice', 'runs in this window'], kind: 'acc' },
+        { id: 'engine', title: 'In-browser voice', lines: [block.why === 'no-avx' ? 'no AVX → in-browser voice' : block.needs ? 'until a component is installed' : 'native engine crashed twice', 'runs in this window'], kind: 'acc' },
         { id: 'models', title: 'Models', lines: ['downloaded by this window', 'the first time you talk'], kind: '' },
       ];
     return [
@@ -242,12 +243,20 @@ export function voiceMapCard() {
   const draw = () => {
     $fig.replaceChildren(voiceSvg(voicePath(st), narrow()));
     drawHw();
+    drawNeeds();
     const $why = $card?.querySelector('[data-voice-block]');
     if ($why) {
       const b = S.voice.effective === 'native' ? st?.block : null;
-      $why.hidden = !b;
+      $why.hidden = !b || !!b.needs;
       $why.textContent = b ? `${b.message}${st?.cpu?.name ? ` Processor: ${st.cpu.name}.` : ''}` : '';
     }
+  };
+  // Windows without the runtime voice needs: the card with the download, kept while it is missing.
+  const $needs = h('div', {});
+  const drawNeeds = () => {
+    const needs = S.voice.effective === 'native' ? st?.block?.needs : null;
+    if (!needs) $needs.replaceChildren();
+    else if (!$needs.firstChild) $needs.replaceChildren(runtimeCard({ h, api, needs, windowVoice: S.voice.fallback, onReady: () => (void refresh(), panel?.refreshStatus()) }));
   };
   let $card = null;
   const refresh = async () => {
@@ -269,6 +278,7 @@ export function voiceMapCard() {
     $fig,
     // NAT-VOX3: why voice runs in the window here, in words (the picture's box says it in short).
     h('p', { class: 'note', 'data-voice-block': '', hidden: true }),
+    $needs,
     $hw,
     panel ? h('h3', {}, 'Speech engine') : null,
     panel?.el,

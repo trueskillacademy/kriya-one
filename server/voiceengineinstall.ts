@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { downloads } from './downloads.ts';
-import { placeVcRuntime, type VcRuntimePlaces, vcRuntimeProblem } from './winvcruntime.ts';
 
 // V2 Native Background Voice Engine Installer (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Downloads SHA-512 / SHA-256 verified runtime engines on demand into ~/Kriya/engine/ (never bundled into core
@@ -764,8 +763,6 @@ export interface OnnxInstallOptions {
   packages?: PinnedNpmPackage[];
   fetcher?: typeof fetch;
   onProgress?: (p: InstallProgress) => void;
-  /** Windows: where the Visual C++ runtime comes from (tests). */
-  vcRuntime?: VcRuntimePlaces;
 }
 
 export interface OnnxInstallResult {
@@ -845,8 +842,6 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
     const pkgSizes = packages.map((pkg) => Math.max(0, pkg.bytes ?? 0));
     let completedBytes = 0;
     try {
-      const problem = platform === 'win32' ? vcRuntimeProblem(opts.vcRuntime) : '';
-      if (problem) throw new VoiceEngineInstallError(problem, 409);
       for (let idx = 0; idx < packages.length; idx++) {
         const pkg = packages[idx]!;
         const remainingEst = () => pkgSizes.slice(idx + 1).reduce((a, b) => a + b, 0);
@@ -929,7 +924,6 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
           409,
         );
       }
-      if (platform === 'win32') placeVcRuntime(hostBinDir, opts.vcRuntime);
 
       // GPL guard: zero eSpeak NG symbols in default voice engine install.
       const gplHits = scanGplEspeakSymbols(tmp);

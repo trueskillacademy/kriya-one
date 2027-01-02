@@ -13,6 +13,7 @@ import { deskArt, tour } from '../kit/tour.js';
 import { api, isTransientError, panelCall } from './core.js';
 import { load, pending, reload, render, S, setStep, step } from './state.js';
 import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
+import { runtimeCard } from './runtimecard.js';
 import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
@@ -284,6 +285,7 @@ function renderNativeFinishingStep(initial = null) {
     ),
   );
   const $errBox = h('div', { class: 'ns-finish-err', hidden: true });
+  const $needs = h('div', { hidden: true });
   const $skip = h(
     'button',
     {
@@ -304,7 +306,7 @@ function renderNativeFinishingStep(initial = null) {
     dataKey: 'dl-setup-voice',
   });
 
-  $card.replaceChildren($title, $sub, $steps, $voiceDl, $progWrap, $doneBanner, $errBox, $foot);
+  $card.replaceChildren($title, $sub, $needs, $steps, $voiceDl, $progWrap, $doneBanner, $errBox, $foot);
   $wrap.replaceChildren(
     h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
     h('div', { class: 'ns-show' }, showcaseCard(), $card),
@@ -339,6 +341,8 @@ function renderNativeFinishingStep(initial = null) {
     // NAT-VOX3 'browser': no native engine on this computer (no AVX, or it crashed twice); the window's voice, ready.
     const inWindow = state === 'browser';
     const isReady = state === 'ready' || inWindow;
+    // Windows without the runtime voice needs: the card instead of the voice steps; the chat is ready.
+    const needs = inWindow ? bs?.needs : null;
     const summary = bs?.engineSummary || 'Using local background voice (runs privately on this computer)';
     const s = bs?.steps ?? null;
 
@@ -393,6 +397,16 @@ function renderNativeFinishingStep(initial = null) {
       ),
     );
 
+    $steps.hidden = !!needs;
+    $needs.hidden = !needs;
+    if (needs && !$needs.firstChild)
+      $needs.replaceChildren(runtimeCard({ h, api, needs, windowVoice: S.voice.fallback, onReady: (r) => {
+        stopped = celebrated = false;
+        renderBootstrap(r.bootstrap);
+        void poll();
+      } }));
+    if (!needs) $needs.replaceChildren();
+
     const showBar = !isReady && !isErr && (state === 'downloading_engine' || state === 'downloading_models' || state === 'checking' || state === 'testing');
     $progWrap.hidden = !showBar;
     if (showBar) {
@@ -409,8 +423,10 @@ function renderNativeFinishingStep(initial = null) {
       );
     }
 
-    $title.textContent = isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
-    $sub.textContent = inWindow
+    $title.textContent = needs ? 'You can start' : isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
+    $sub.textContent = needs
+      ? 'Your assistant is ready to chat. Voice can follow now or later, also in Settings → Voice.'
+      : inWindow
       ? `${bs?.engineSummary || 'Voice runs in this window.'} Take your time with the tour, then step in whenever you’re ready.`
       : isReady
       ? 'Voice recognition and speech synthesis are installed and verified. Take your time with the tour, then step in whenever you’re ready.'
@@ -419,8 +435,8 @@ function renderNativeFinishingStep(initial = null) {
         : 'Preparing private on-device voice so you can talk and listen right away.';
     $doneBanner.hidden = !isReady;
     const $doneText = $doneBanner.querySelector('[data-done-text]');
-    if ($doneText) $doneText.textContent = inWindow ? 'Voice is ready in this window — your AI team is standing by' : 'All 3 voice checks passed — your AI team is standing by';
-    $card.classList.toggle('ns-celebrate', isReady);
+    if ($doneText) $doneText.textContent = needs ? 'Chat is ready — your AI team is standing by' : inWindow ? 'Voice is ready in this window — your AI team is standing by' : 'All 3 voice checks passed — your AI team is standing by';
+    $card.classList.toggle('ns-celebrate', isReady && !needs);
 
     if (isErr) {
       $errBox.hidden = false;

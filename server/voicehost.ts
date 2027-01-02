@@ -11,6 +11,7 @@ import { VoiceBenchmark } from './voicebench.ts';
 import { hardwareFromCaps } from './voicehw.ts';
 import { detectProfile, selectExecutionProviders, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, onnxEngineVersion, voiceEngineRoot, VoiceEngineInstallError, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { type MissingRuntime, vcRuntimeMissing } from './winvcruntime.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
@@ -435,6 +436,8 @@ export interface VoiceHostOptions {
   probeCpu?: () => CpuFeatures;
   /** NAT-VOX3: where the native engine's crashes are counted (default <home>/.one/voice-native-crashes.json). */
   crashFile?: () => string;
+  /** Windows: the Visual C++ runtime the engine needs and this PC lacks (tests inject it). */
+  vcRuntime?: () => MissingRuntime | null;
   /** NAT-MACX64-ONNX: where "the engine has no build for this computer" is kept (default <home>/.one/voice-native-unavailable.json). */
   unavailableFile?: () => string;
   /** NAT-VOX2: the hardware probe + micro-benchmark behind 'auto' (tests inject one). */
@@ -447,7 +450,9 @@ export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'rea
 /** NAT-VOX3: why the native voice engine is not started on this computer. */
 export interface NativeVoiceBlock {
   /** no-engine (NAT-MACX64-ONNX): the engine's install said it has no build for this computer (HTTP 409). */
-  why: 'no-avx' | 'crashed' | 'no-engine';
+  why: 'no-avx' | 'crashed' | 'no-engine' | 'no-runtime';
+  /** no-runtime: what to install, from where (web/one/runtimecard.js). */
+  needs?: MissingRuntime;
   /** The processor, short ("Intel Celeron J1900"), '' when unknown. */
   cpu: string;
   /** What Settings and the setup's voice step say. */
@@ -518,6 +523,8 @@ export interface VoiceSelfTestResult {
 }
 
 export interface VoiceBootstrapStatus {
+  /** Windows: the Microsoft component to install before the native engine can run. */
+  needs?: MissingRuntime;
   state: VoiceBootstrapState;
   engineSummary?: string;
   label: string;
@@ -839,6 +846,15 @@ export class VoiceHost {
         message: `This processor${name ? ` (${name})` : ''} has no AVX, which the native voice engine needs: voice runs in this window instead (in-browser voice).`,
       };
     }
+    const needs = this.opts.vcRuntime ? this.opts.vcRuntime() : vcRuntimeMissing();
+    if (needs) {
+      return {
+        why: 'no-runtime',
+        cpu: name,
+        needs,
+        message: 'Voice needs a free Microsoft component that this PC doesn’t have yet: until it is installed, voice runs in this window (in-browser voice). Settings → Voice has the link.',
+      };
+    }
     const c = this.readCrashes();
     if (c.count >= NATIVE_CRASH_LIMIT) {
       const exit = nativeExitText(c.code, c.signal);
@@ -900,13 +916,14 @@ export class VoiceHost {
       label: 'Voice runs in this window (in-browser voice)',
       pct: 100,
       models,
+      ...(blk.needs ? { needs: blk.needs } : {}),
       steps: {
         engine: { status: 'done', label: 'How voice runs here', detail: blk.message },
         models: { status: 'done', label: 'Voice models', detail: 'This window downloads them the first time you talk' },
         test: {
           status: 'done',
           label: 'Native voice engine',
-          detail: blk.why === 'no-avx' ? 'Not used: it needs a processor with AVX' : blk.why === 'no-engine' ? 'Not installed: no build for this computer' : 'Not started again after two crashes',
+          detail: blk.why === 'no-avx' ? 'Not used: it needs a processor with AVX' : blk.why === 'no-engine' ? 'Not installed: no build for this computer' : blk.why === 'no-runtime' ? 'Waits for the Microsoft component' : 'Not started again after two crashes',
         },
       },
     };
