@@ -66,7 +66,7 @@ await step('1-07-os-view-opens', 'Skip for now', 'The OS view: icons, widgets, t
 await S.keep();
 if (only) {
   await S.end();
-  process.exit(0);
+  process.exit();
 }
 await step('1-08-old-window', 'The window that was open before the password was set: reloaded it', 'It asks for the sign-in, no error', async (q) => {
   await q.reload();

@@ -55,17 +55,6 @@ jobs:
           go build -trimpath -ldflags "-s -w" -o ..\host-dist\kriya-win-guard-windows-amd64.exe ./cmd/kriya-win-guard
           if ($LASTEXITCODE) { exit 1 }
       - run: npm ci
-      - name: 'Check 1: the vault with the real Windows PowerShell'
-        continue-on-error: true
-        run: node --test test/win-vault-in-time.test.ts
-      - name: 'Check 5: update after browsing, in a folder named O''Brien'
-        continue-on-error: true
-        run: node --test test/win-update-browser.test.ts
-      - name: The other Windows tests
-        continue-on-error: true
-        env:
-          KRIYA_WIN_GUARD_BIN: ${{ github.workspace }}\host-dist\kriya-win-guard-windows-amd64.exe
-        run: node --test test/native-windows.test.ts test/native-electron-shell.test.ts test/win-terminal.test.ts test/win-installer-ends.test.ts test/win-voice-runtime.test.ts test/win-claude-shell.test.ts test/win-agy-install.test.ts test/tools-start.test.ts test/voice-selftest-cpu.test.ts test/win-silent-drive.test.ts
       - name: 'Check 6: the release package'
         run: |
           pwsh -File scripts\package-windows-native.ps1 -WinGuardBin host-dist\kriya-win-guard-windows-amd64.exe -OutDir dist\release
@@ -86,7 +75,7 @@ jobs:
 
   lab:
     needs: plan
-    if: needs.plan.outputs.from == ''
+    if: contains(needs.plan.outputs.parts, 'lab-build')
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -155,33 +144,37 @@ jobs:
           ci\click\win.ps1 channel
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
-        continue-on-error: true
-      - name: Kriya answers after the install, else the job ends here
+      - name: Kriya answers after the install, else nothing is clicked
+        id: up
+        if: ${{ !cancelled() }}
         run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
       - run: node ci\click\block1.mjs
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 12
-        continue-on-error: true
       - run: node ci\click\block2.mjs chat
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 8
-        continue-on-error: true
       - run: node ci\click\block2.mjs vault-save
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 2
-        continue-on-error: true
       - run: ci\click\win.ps1 restart
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
-        continue-on-error: true
       - run: node ci\click\block2.mjs vault-after
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 2
-        continue-on-error: true
       - run: ci\click\win.ps1 vault
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 2
-        continue-on-error: true
-      - run: node ci\click\block2.mjs voice
-        timeout-minutes: 2
-        continue-on-error: true
       - run: ci\click\win.ps1 chip
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 2
-        continue-on-error: true
+      - run: node ci\click\block2.mjs voice
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        timeout-minutes: 2
+      - name: Every step once more (red when one failed or nothing was clicked)
+        if: always()
+        run: node ci\click\tally.mjs 0-01 1-07 1-14 1-16 2-01 2-07 2-10-vault 2-11 2-12 2-30
       - name: Logs
         if: always()
         run: ci\click\win.ps1 logs
@@ -224,33 +217,37 @@ jobs:
           ci\click\win.ps1 channel
       - run: ci\click\win.ps1 install-old
         timeout-minutes: 9
-        continue-on-error: true
-      - name: Kriya answers after the install, else the job ends here
+      - name: Kriya answers after the install, else nothing is clicked
+        id: up
+        if: ${{ !cancelled() }}
         run: Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8810/healthz | Out-Null
       - run: node ci\click\block1.mjs setup
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 9
-        continue-on-error: true
       - run: node ci\click\block2.mjs ask
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
-        continue-on-error: true
       - run: node ci\click\block2.mjs browse
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
-        continue-on-error: true
       - run: ci\click\win.ps1 update
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 9
-        continue-on-error: true
       - run: node ci\click\block2.mjs updated 3-11 "the update"
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
-        continue-on-error: true
-      - run: node ci\click\block2.mjs browse
+      - run: node ci\click\block2.mjs browse 3-18-browse-again
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 5
-        continue-on-error: true
       - run: ci\click\win.ps1 rollback
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 8
-        continue-on-error: true
       - run: node ci\click\block2.mjs updated 3-21 "the roll back"
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
         timeout-minutes: 4
-        continue-on-error: true
+      - name: Every step once more (red when one failed or nothing was clicked)
+        if: always()
+        run: node ci\click\tally.mjs 3-01 3-02-1-07 3-03 2-20 3-10 2-3-11 3-18 3-20 2-3-21
       - name: Logs
         if: always()
         run: ci\click\win.ps1 logs

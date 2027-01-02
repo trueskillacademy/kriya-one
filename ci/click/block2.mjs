@@ -70,7 +70,7 @@ if (part === 'ask')
     return tell(p, 'What is six times seven? Number only.', { answer: /42/, ms: 180_000 });
   });
 if (part === 'browse')
-  await step('2-20-browse', 'Asked Kriya to open a page in her browser', 'The page’s text', async () => {
+  await step(process.argv[3] ?? '2-20-browse', 'Asked Kriya to open a page in her browser', 'The page’s text', async () => {
     await p.goto(`${BASE}/universe`);
     await osReady(p);
     return tell(p, 'Please open the example page.', { answer: /Example Domain/, ms: 240_000 });
@@ -120,6 +120,8 @@ if (part === 'voice')
     const t = (await p.innerText('body')).replace(/\s+/g, ' ');
     const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
     must(!red.length, `red: ${red.join(' | ')}`);
+    const chips = fs.readFileSync(path.join(STATE, 'chip.txt'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    must(chips.length && chips.some((c) => t.includes(c)), `Windows says ${chips.join(', ') || 'nothing'}; the page does not name it: ${t.slice(0, 1000)}`);
     return t.slice(0, 850);
   });
 await S.end();

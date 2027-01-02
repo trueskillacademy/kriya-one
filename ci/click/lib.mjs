@@ -15,6 +15,14 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const COOKIES = path.join(STATE, 'signin.json');
 const FILE = path.join(OUT, 'results.json');
 const results = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : [];
+// A step that failed makes its program end red, and so does a program in which no step ran.
+const mine = new Map();
+process.on('exit', (code) => {
+  const bad = [...mine].filter(([, r]) => r === 'FAIL').map(([id]) => id);
+  if (!mine.size) console.log('FAIL: no step ran');
+  if (bad.length) console.log(`FAIL: ${bad.length} of ${mine.size} steps: ${bad.join(', ')}`);
+  if (!code && (bad.length || !mine.size)) process.exitCode = 1;
+});
 const write = () => fs.writeFileSync(FILE, JSON.stringify(results, null, 1));
 
 export async function start({ size = { width: 1536, height: 864 }, signedIn = true, exe, dark = false } = {}) {
@@ -52,6 +60,7 @@ export async function start({ size = { width: 1536, height: 864 }, signedIn = tr
     const was = results.findIndex((x) => x.id === id);
     if (was >= 0) results[was] = r;
     else results.push(r);
+    mine.set(id, r.result);
     write();
     console.log(`${r.result.padEnd(4)} ${id} (${r.ms} ms): ${r.seen.slice(0, 260).replace(/\s+/g, ' ')}${r.faults.length ? ` | ${r.faults.map((f) => `${f.kind}: ${f.text.slice(0, 160).replace(/\s+/g, ' ')}`).join(' | ')}` : ''}`);
     return r.result === 'OK';
@@ -66,6 +75,7 @@ export function note(id, clicked, expected, ok, seen) {
   const was = results.findIndex((x) => x.id === id);
   if (was >= 0) results[was] = r;
   else results.push(r);
+  mine.set(id, r.result);
   write();
   console.log(`${r.result.padEnd(4)} ${id}: ${r.seen.slice(0, 400).replace(/\s+/g, ' ')}`);
 }

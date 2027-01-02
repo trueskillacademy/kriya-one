@@ -1,30 +1,60 @@
 # The Windows side of the click-through: install, restart, update, roll back, and what only Windows can tell.
-#   win.ps1 channel|install|restart|vault|chip|update|rollback|logs
+#   win.ps1 channel|install|install-old|restart|vault|chip|update|rollback|logs
+# A step that failed ends this script red; the job goes on and ends red too.
 param([string]$Do, [string]$Version = '')
 $ErrorActionPreference = 'Stop'
 $Work = 'C:\click'
 $One = "$env:LOCALAPPDATA\Kriya\One"
 $Inst = "$env:USERPROFILE\Kriya\assistant"
 $Out = $env:CLICK_OUT
-New-Item -ItemType Directory -Force -Path $Work, $Out | Out-Null
+$Parts = @('app', 'shell', 'runtime', 'bin')
+$script:Bad = 0
+New-Item -ItemType Directory -Force -Path $Work, $Out, $env:CLICK_STATE, "$Out\shots" | Out-Null
 function Note([string]$id, [string]$did, [string]$want, $ok, [string]$seen) {
-  $env:N_ID = $id; $env:N_DID = $did; $env:N_WANT = $want; $env:N_OK = "$ok"; $env:N_SEEN = $seen
+  $env:N_ID = $id; $env:N_DID = $did; $env:N_WANT = $want; $env:N_OK = "$([bool]$ok)"; $env:N_SEEN = $seen
   node --input-type=module -e "const {note}=await import('file:///'+process.cwd().replaceAll('\\','/')+'/ci/click/lib.mjs');const e=process.env;note(e.N_ID,e.N_DID,e.N_WANT,e.N_OK==='True',e.N_SEEN)"
+  if ($LASTEXITCODE) { $script:Bad++ }
 }
 function Health { try { Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 -Uri 'http://127.0.0.1:8810/healthz' } catch { $null } }
 function Wait-Health([int]$s = 90) { $t = Get-Date; while (((Get-Date) - $t).TotalSeconds -lt $s) { $h = Health; if ($h) { return $h }; Start-Sleep 1 }; $null }
-# Windows PowerShell 5.1, in a process of its own, as a person's window; its words in a file. The time limit ends it.
-function In-PowerShell([string]$script, [string]$log, [int]$limit = 420) {
-  # The jobs run in PowerShell 7, whose PSModulePath would reach the 5.1 window and hide its own modules there (Get-FileHash).
-  $script = "`$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); $script"
-  $f = "$Work\run-$(Get-Random).ps1"; Set-Content -LiteralPath $f -Value $script -Encoding UTF8
-  $t = Get-Date
-  $p = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $f -RedirectStandardOutput "$Out\$log.txt" -RedirectStandardError "$Out\$log.err.txt" -PassThru -WindowStyle Hidden
-  $null = $p.Handle
-  $done = $p.WaitForExit($limit * 1000)
-  @{ done = $done; code = $(if ($done) { $p.ExitCode } else { 'still running' }); seconds = [int]((Get-Date) - $t).TotalSeconds; said = (Get-Content -Raw -ErrorAction SilentlyContinue "$Out\$log.txt") }
+# The whole screen of this machine, as a person sees it: Kriya's real window too.
+function Screen([string]$id) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($i)
+    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $i.Save("$Out\shots\$id-screen.png"); $g.Dispose(); $i.Dispose()
+  } catch { Write-Host "no picture of the screen: $($_.Exception.Message)" }
 }
-$Channel = "`$env:KRIYA_CHANNEL = 'http://127.0.0.1:8899'; `$env:KRIYA_RELEASE_BASE = ''"
+# Windows PowerShell as a person starts it: Windows' own task service opens it on the desktop, with the user's settings and
+# environment and nothing of this PowerShell 7 or of the job. What it says goes to a transcript; `back` = its prompt came back.
+function In-PowerShell([string]$line, [string]$log, [int]$limit = 420) {
+  $f = "$Out\$log.txt"; $end = "$Work\$log.end"; Remove-Item $f, $end -Force -ErrorAction SilentlyContinue
+  $text = "Start-Transcript -LiteralPath '$f' | Out-Null; Write-Host ('Windows PowerShell ' + `$PSVersionTable.PSVersion + ', modules from ' + `$env:PSModulePath); `$code = 0; try { $line } catch { `$code = 1; Write-Host ('ERROR ' + `$_) }; Stop-Transcript | Out-Null; Set-Content -LiteralPath '$end' -Value `$code"
+  $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
+  $t = Get-Date
+  $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-EncodedCommand $enc" -WorkingDirectory $env:USERPROFILE
+  $who = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+  $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+  Register-ScheduledTask -TaskName "click-$log" -Action $a -Principal $who -Settings $set -Force | Out-Null
+  Start-ScheduledTask -TaskName "click-$log"
+  while (-not (Test-Path $end) -and ((Get-Date) - $t).TotalSeconds -lt $limit) { Start-Sleep -Milliseconds 500 }
+  $back = Test-Path $end; Start-Sleep -Milliseconds 300
+  $code = if ($back) { [int](Get-Content $end -Raw).Trim() } else { "no prompt after $limit s; the task says $((Get-ScheduledTaskInfo -TaskName "click-$log").LastTaskResult)" }
+  $said = (Get-Content -Raw -ErrorAction SilentlyContinue $f) -replace '(?s)^\*{5,}.*?\*{5,}\s*', ''
+  Write-Host "--- $log`n$said`n---"
+  @{ done = $back; code = $code; seconds = [int]((Get-Date) - $t).TotalSeconds; said = $said }
+}
+# Every file of the installed app with its SHA-256: what a roll back must bring back.
+function Tree {
+  $m = @{}
+  foreach ($p in $Parts) { foreach ($x in (Get-ChildItem -LiteralPath "$One\$p" -Recurse -File -Force -ErrorAction SilentlyContinue)) { $m[$x.FullName.Substring($One.Length + 1)] = (Get-FileHash -LiteralPath $x.FullName -ErrorAction SilentlyContinue).Hash } }
+  $m
+}
+function Folders { (Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Kriya" -Force).Name -join ', ' }
+$Channel = "`$env:KRIYA_CHANNEL = 'http://127.0.0.1:8899'"
 switch ($Do) {
   'channel' {
     Set-Content -LiteralPath "$Work\package\latest.json" -Value '{"version":"0.5.16"}' -Encoding ascii
@@ -34,54 +64,81 @@ switch ($Do) {
   }
   'install' {
     $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 | iex" 'install'
-    $h = Wait-Health
-    $win = @(Get-Process KriyaOne -ErrorAction SilentlyContinue)
-    Note '0-01-install' 'Ran the one line in Windows PowerShell (from a folder on this machine)' 'Installed, the prompt comes back by itself, Kriya answers, its window is there' ($r.done -and $r.code -eq 0 -and $h -and $win.Count -gt 0) "code $($r.code) after $($r.seconds) s; build $($h.build); KriyaOne processes $($win.Count); $($r.said)"
-    $menu = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One*.lnk' -ErrorAction SilentlyContinue
-    Note '0-02-start-menu' 'Looked in the Start menu' 'An entry Kriya One' ($null -ne $menu) "$($menu.Name -join ', ')"
+    $h = Wait-Health; Start-Sleep 8
+    $win = @(Get-Process KriyaOne -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0)
+    Screen '0-01-install'
+    Note '0-01-install' 'Ran the one line in Windows PowerShell (from a folder on this machine)' 'Installed, the prompt comes back by itself, Kriya answers, its window is there' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and $win.Count -gt 0) "code $($r.code) after $($r.seconds) s; build $($h.build); windows: $($win.MainWindowTitle -join ', '); $($r.said)"
+    $menu = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One*.lnk' -ErrorAction SilentlyContinue)
+    Note '0-02-start-menu' 'Looked in the Start menu' 'An entry Kriya One' ($menu.Count -gt 0) "$($menu.Name -join ', ')"
+    # A person may type `powershell` inside PowerShell 7: does the installer's check still find its command there?
+    $said = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command '(Get-Command Get-FileHash).Name' 2>&1 | Out-String
+    Note '0-03-powershell-in-7' 'Typed powershell inside PowerShell 7, asked for Get-FileHash' 'It is known there' ($said -match '(?m)^Get-FileHash\s*$') $said
   }
   'install-old' {
-    $r = In-PowerShell "irm https://github.com/trueskillacademy/kriya-one/releases/latest/download/install-app.ps1 | iex" 'install-old'
-    $h = Wait-Health
-    Note '3-01-install-released' 'Installed the released version with its own one line' 'It answers' ($r.done -and $h -and $h.build -notlike '0.5.16*') "code $($r.code) after $($r.seconds) s; build $($h.build)"
+    $r = In-PowerShell 'irm https://github.com/trueskillacademy/kriya-one/releases/latest/download/install-app.ps1 | iex' 'install-old'
+    $h = Wait-Health; Start-Sleep 8
+    Screen '3-01-install-released'
+    Note '3-01-install-released' 'Installed the released version with its own one line' '0.5.14 answers' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.14*') "code $($r.code) after $($r.seconds) s; build $($h.build); $($r.said)"
+    Tree | ConvertTo-Json | Set-Content "$Work\tree-old.json"
   }
   'restart' {
-    $r = In-PowerShell "& '$One\app\deploy\one\kriya-native.ps1' stop; & '$One\app\deploy\one\kriya-native.ps1' start" 'restart' 180
+    $was = @(Get-NetTCPConnection -LocalPort 8810 -State Listen -ErrorAction SilentlyContinue).OwningProcess
+    $ps1 = "$One\app\deploy\one\kriya-native.ps1"
+    $r = In-PowerShell "powershell -NoProfile -ExecutionPolicy Bypass -File '$ps1' stop; powershell -NoProfile -ExecutionPolicy Bypass -File '$ps1' start" 'restart' 180
     $h = Wait-Health
-    Note '2-10b-restart' 'Kriya stopped and started again' 'It answers' ([bool]$h) "code $($r.code) after $($r.seconds) s; build $($h.build)"
+    $now = @(Get-NetTCPConnection -LocalPort 8810 -State Listen -ErrorAction SilentlyContinue).OwningProcess
+    Note '2-10b-restart' 'Kriya stopped and started again' 'It answers, as a new process' ($h -and $was -and $now -and "$was" -ne "$now") "after $($r.seconds) s; build $($h.build); process $was, then $now; $($r.said)"
   }
   'vault' {
     # What Kriya itself does when it types the value into a page: the same module, the real key kept by Windows.
     $env:UPA_HOME = "$Inst\agent"; $env:KRIYA_MODE = 'one'; $env:KRIYA_RUNTIME = 'native'
     $said = & "$One\runtime\node\node.exe" ci\click\vault-read.mjs "$One\app" 2>&1 | Out-String
     Note '2-12-vault-value' 'Read the saved value after the restart, with the key Windows keeps (by the installed Kriya''s own vault module, not by a click)' 'The value that was typed' ($said -match 'RESULT same') $said
-    $hits = @()
-    foreach ($f in (Get-ChildItem "$Inst\logs" -Recurse -File)) {
-      $t = Get-Content -Raw -LiteralPath $f.FullName -ErrorAction SilentlyContinue
+    $hits = @(); $logs = @(Get-ChildItem "$Inst\logs" -Recurse -File -ErrorAction SilentlyContinue | Where-Object Length -gt 0)
+    foreach ($f in $logs) {
+      $t = Get-Content -Raw -LiteralPath $f.FullName
       if ($t -match 'S3cret-click-0516') { $hits += "$($f.Name): the secret" }
       if ($t -match '(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])') { $hits += "$($f.Name): 64 hex digits" }
     }
-    Note '2-13-vault-log' 'Searched Kriya''s logs' 'Neither the secret nor a long row of hex digits' ($hits.Count -eq 0) "$((Get-ChildItem "$Inst\logs" -File).Name -join ', '); found: $($hits -join '; ')"
+    Note '2-13-vault-log' 'Searched Kriya''s logs' 'Logs are there, with neither the secret nor a long row of hex digits' ($logs.Count -gt 0 -and $hits.Count -eq 0) "$($logs.Name -join ', '); found: $($hits -join '; ')"
   }
   'chip' {
-    $c = (Get-CimInstance Win32_VideoController).Name -join ', '
-    Note '2-31-chip' 'Asked Windows for the graphics chip' 'To compare with the picture of the voice page' $true "Windows says: $c"
+    $c = @((Get-CimInstance Win32_VideoController).Name | Where-Object { $_ })
+    Set-Content "$env:CLICK_STATE\chip.txt" ($c -join "`n")
+    Note '2-31-chip' 'Asked Windows for the graphics chip' 'A name, for the voice page to show' ($c.Count -gt 0) "Windows says: $($c -join ', ')"
   }
   'update' {
-    $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 -OutFile $Work\ia.ps1; & $Work\ia.ps1 -Force" 'update'
-    $h = Wait-Health
-    $nested = Test-Path "$One\app\app"
-    Note "3-10-update" 'The one line again, after the web browser was used' '0.5.16 answers, the prompt is back, no folder app\app' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and -not $nested) "code $($r.code) after $($r.seconds) s; build $($h.build); app\app: $nested; $($r.said)"
+    $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 | iex" 'update'
+    $h = Wait-Health; Start-Sleep 8
+    Screen '3-10-update'
+    $nested = Test-Path "$One\app\app"; $left = Test-Path "$One.rollback"
+    Note '3-10-update' 'The one line, after the web browser was used' '0.5.16 answers, the prompt is back, no folder app\app, no half copy One.rollback' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and -not $nested -and -not $left) "code $($r.code) after $($r.seconds) s; build $($h.build); app\app: $nested; folders: $(Folders); $($r.said)"
   }
   'rollback' {
-    $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 -OutFile $Work\ia.ps1; & $Work\ia.ps1 -Rollback" 'rollback'
-    $h = Wait-Health
-    $nested = Test-Path "$One\app\app"
-    Note "3-20-rollback" 'install-app.ps1 -Rollback, after the web browser was used' 'The older version answers, no folder app\app' ($r.done -and $r.code -eq 0 -and $h -and $h.build -notlike '0.5.16*' -and -not $nested) "code $($r.code) after $($r.seconds) s; build $($h.build); app\app: $nested; $($r.said)"
+    # A file in use: another program reads one of the app's own files all the time and lets nobody delete or change it.
+    $held = "$One\app\LICENSE"; $flag = "$Work\held"; Remove-Item $flag -ErrorAction SilentlyContinue
+    $hold = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "`$s = [IO.File]::Open('$held', 'Open', 'Read', 'Read'); Set-Content '$flag' 1; Start-Sleep 900"
+    $null = $hold.Handle
+    for ($n = 0; $n -lt 40 -and -not (Test-Path $flag); $n++) { Start-Sleep -Milliseconds 500 }
+    $busy = $false; try { [IO.File]::Open($held, 'Open', 'ReadWrite', 'None').Dispose() } catch { $busy = $true }
+    Note '3-19-file-in-use' 'Opened one of the app''s files in another program' 'Windows says that it is in use' ($busy -and -not $hold.HasExited) $held
+    $r = In-PowerShell "curl.exe -fsSL http://127.0.0.1:8899/install-app.ps1 -o '$Work\ia.ps1'; $Channel; powershell -NoProfile -ExecutionPolicy Bypass -File '$Work\ia.ps1' -Rollback; if (`$LASTEXITCODE) { throw 'code ' + `$LASTEXITCODE }" 'rollback'
+    $h = Wait-Health; Start-Sleep 8
+    Screen '3-20-rollback'
+    $held2 = -not $hold.HasExited
+    $nested = Test-Path "$One\app\app"; $old = @("$One.previous", "$One.rollback" | Where-Object { Test-Path $_ })
+    Note '3-20-rollback' 'install-app.ps1 -Rollback, after the web browser was used and with a file in use' '0.5.14 answers, no folder app\app, no old copy left' ($held2 -and $r.done -and $r.code -eq 0 -and $h.build -like '0.5.14*' -and -not $nested -and -not $old.Count) "code $($r.code) after $($r.seconds) s; build $($h.build); file still in use: $held2; app\app: $nested; old copies: $($old -join ', '); folders: $(Folders); $($r.said)"
+    Stop-Process -Id $hold.Id -Force -ErrorAction SilentlyContinue
+    $was = Get-Content "$Work\tree-old.json" -Raw | ConvertFrom-Json -AsHashtable; $now = Tree
+    $gone = @($was.Keys | Where-Object { -not $now.ContainsKey($_) }); $more = @($now.Keys | Where-Object { -not $was.ContainsKey($_) }); $other = @($was.Keys | Where-Object { $now.ContainsKey($_) -and $now[$_] -ne $was[$_] })
+    Note '3-20b-same-files' 'Compared every file of the app with the 0.5.14 that was installed first' 'The same files, none missing, none of 0.5.16 left' ($was.Count -gt 100 -and -not ($gone.Count + $more.Count + $other.Count)) "$($was.Count) files then, $($now.Count) now; missing $($gone.Count): $(($gone | Select-Object -First 8) -join ', '); more $($more.Count): $(($more | Select-Object -First 12) -join ', '); different $($other.Count): $(($other | Select-Object -First 8) -join ', ')"
   }
   'logs' {
     New-Item -ItemType Directory -Force -Path "$Out\logs" | Out-Null
     Copy-Item "$Inst\logs\*" "$Out\logs" -Recurse -ErrorAction SilentlyContinue
     Copy-Item "$env:LOCALAPPDATA\Kriya\updates\*.log" "$Out\logs" -ErrorAction SilentlyContinue
   }
+  default { throw "win.ps1: $Do ?" }
 }
+if ($script:Bad) { Write-Host "$($script:Bad) step(s) FAILED"; exit 1 }
+exit 0
