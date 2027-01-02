@@ -72,11 +72,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item deploy\one\install-app.ps1 dist\release\
           Get-Content dist\release\stage\app\BUILD_ID
-      - name: The Lab package
-        continue-on-error: true
-        run: |
-          pwsh -File scripts\package-windows-native.ps1 -Flavor lab -WinGuardBin host-dist\kriya-win-guard-windows-amd64.exe -OutDir dist\lab
-          if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: package
@@ -85,6 +80,45 @@ jobs:
             dist/release/SHA256SUMS
             dist/release/install-app.ps1
             dist/release/package-check-release/package-check.md
-            dist/lab/KriyaOneLab-Setup-*-x64-unsigned.exe
           retention-days: 5
+          compression-level: 0
+          if-no-files-found: error
+
+  lab:
+    needs: plan
+    if: needs.plan.outputs.from == ''
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: host/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+      - name: The guard
+        working-directory: host
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          New-Item -ItemType Directory -Force -Path ..\host-dist | Out-Null
+          go build -trimpath -ldflags "-s -w" -o ..\host-dist\kriya-win-guard-windows-amd64.exe ./cmd/kriya-win-guard
+          if ($LASTEXITCODE) { exit 1 }
+      - run: npm ci
+      - name: The Lab package
+        run: |
+          pwsh -File scripts\package-windows-native.ps1 -Flavor lab -WinGuardBin host-dist\kriya-win-guard-windows-amd64.exe -OutDir dist\lab
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab
+          path: dist/lab/KriyaOneLab-Setup-*-x64-unsigned.exe
+          retention-days: 5
+          compression-level: 0
           if-no-files-found: error
