@@ -66,6 +66,26 @@ test('the floor: agy ≥ 1.5.30 in code (1.5.16 has no login and can’t read th
   fs.rmSync(ei.SPECS.agy.target());
 });
 
+test('looking for Antigravity’s latest does not look up the server’s connections: that held the whole server up', { skip: process.platform !== 'linux' && 'Linux only' }, async () => {
+  const report = process.report as NodeJS.ProcessReport & { excludeNetwork: boolean };
+  const get = report.getReport;
+  const without: boolean[] = [];
+  report.getReport = ((...a: []) => (without.push(report.excludeNetwork), get.apply(report, a))) as typeof get;
+  const was = report.excludeNetwork;
+  let asked = '';
+  try {
+    latest.clearLatestCache();
+    await assert.rejects(latest.fetchLatest('agy', (async (u: string) => ((asked = u), new Response('', { status: 404 }))) as unknown as typeof fetch));
+  } finally {
+    report.getReport = get;
+    latest.clearLatestCache();
+  }
+  assert.deepEqual(without, [true]);
+  assert.equal(report.excludeNetwork, was, 'Kriya’s own reports stay as they are');
+  const musl = !(process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime;
+  assert.equal(/_musl\.json$/.test(asked), musl, asked);
+});
+
 test('the vendors’ official channels: agy’s manifest (https, Google’s bucket, a sha512) and npm’s latest; anything else is refused', async () => {
   assert.equal(latest.agyManifestPlatform('linux', 'arm64'), 'linux_arm64');
   assert.equal(latest.agyManifestPlatform('darwin', 'x64'), 'darwin_amd64');

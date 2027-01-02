@@ -1,6 +1,7 @@
 import { AGY_MIN_VERSION } from './agyproto.ts';
 import { CLAUDE_CODE_VERSION } from './claudecode.ts';
 import { CODEX_VERSION } from './codexproto.ts';
+import { glibcHere } from './glibc.ts';
 
 // NAT-AGY-VER1 · Founder 14 Dec: "don't pin, download the latest". The engines Kriya installs (Antigravity, Codex,
 // Claude Code) follow the vendor's latest release from its official channel, over HTTPS:
@@ -31,7 +32,7 @@ export function agyManifestPlatform(platform: NodeJS.Platform = process.platform
 }
 const isMusl = () => {
   try {
-    return process.platform === 'linux' && !(process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header?.glibcVersionRuntime;
+    return process.platform === 'linux' && !glibcHere();
   } catch {
     return false;
   }

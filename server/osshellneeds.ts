@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { glibcHere } from './glibc.ts';
 
 // What a native app needs from the computer itself and Kriya can't bring: the part of the system that shows web pages
 // (WebKitGTK 4.1 on Linux, WebView2 on Windows; a Mac has its own). Said before an app is made, never after. And what a
@@ -80,17 +81,7 @@ const real: NeedsLook = {
       return '';
     }
   },
-  glibc: () => {
-    // Without the connections: for each of them it would ask the DNS for a name, and the whole server stands still meanwhile.
-    const report = process.report as NodeJS.ProcessReport & { excludeNetwork: boolean }; // not in Node's types yet
-    const was = report.excludeNetwork;
-    report.excludeNetwork = true;
-    try {
-      return (report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime;
-    } finally {
-      report.excludeNetwork = was;
-    }
-  },
+  glibc: glibcHere,
 };
 let seen: { at: number; needs: Needs | null } | null = null;
 /** Of this computer. Once all is there it is not looked at again; something missing is looked for anew after three seconds. */
