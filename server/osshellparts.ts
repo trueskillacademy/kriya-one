@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { NewAppError } from './osnewapprules.ts';
+import type { Needs } from './osshellneeds.ts';
 import type { System } from './osshellpack.ts';
 
 // The parts for native apps that don't come with Kriya: the ready-made shell for this computer's system, downloaded the
@@ -42,6 +43,8 @@ export interface PartView {
   done: number;
   /** Why it failed or is not there, in plain words. */
   note: string | null;
+  /** What this computer itself lacks for such an app (osshellneeds.ts). Nothing is downloaded or made until it is there. */
+  needs: Needs | null;
 }
 
 export const systemName = (s: NodeJS.Platform) => (s === 'darwin' ? 'Mac' : s === 'win32' ? 'Windows' : 'Linux');
@@ -53,6 +56,8 @@ export interface Opts {
   arch?: string;
   pins?: Record<string, Pin | null>;
   url?: string;
+  /** What the computer lacks; left out: nothing is looked for. */
+  needs?: () => Needs | null;
   onChange?: () => void;
   /** Free bytes where the parts go. */
   free?: (dir: string) => number;
@@ -88,6 +93,8 @@ export function createParts(o: Opts) {
   };
   const have = () => !!pin && sizeOf(dest) === pin.size;
   const changed = () => o.onChange?.();
+  /** Only asked where there is a program to have: elsewhere nothing would be gained by installing it. */
+  const needs = () => (pin ? (o.needs?.() ?? null) : null);
   if (pin && !have()) done = Math.max(0, sizeOf(part));
 
   async function sha(f: string) {
@@ -171,6 +178,7 @@ export function createParts(o: Opts) {
     platform,
     system: platform as System,
     have,
+    needs,
     /** The checked file, or an error. Its SHA-256 is looked at again: it may have been changed since. */
     async file(): Promise<string> {
       if (!pin || !have()) throw new NewAppError(409, 'no_parts', `The parts for ${systemName(platform)} apps are not on this computer.`);
@@ -186,6 +194,8 @@ export function createParts(o: Opts) {
     get(): Promise<void> {
       if (!pin) return Promise.reject(new NewAppError(503, 'unavailable', `Making ${systemName(platform)} apps is not available yet.`));
       if (have()) return Promise.resolve();
+      const n = needs();
+      if (n) return Promise.reject(new NewAppError(409, 'needs', needsText(n)));
       if (running) return running.p;
       const ac = new AbortController();
       note = null;
@@ -217,12 +227,14 @@ export function createParts(o: Opts) {
     list(): PartView[] {
       const state: PartState = !pin ? 'unavailable' : have() ? 'have' : running ? 'loading' : note ? 'failed' : 'none';
       return [
-        { id: 'base', name: `Parts for ${systemName(platform)} apps`, why: 'For every native app', state, size: pin?.size ?? null, done: state === 'have' ? pin!.size : done, note: !pin ? 'Not available yet' : state === 'have' ? null : note },
+        { id: 'base', name: `Parts for ${systemName(platform)} apps`, why: 'For every native app', state, size: pin?.size ?? null, done: state === 'have' ? pin!.size : done, note: !pin ? 'Not available yet' : state === 'have' ? null : note, needs: needs() },
         // The large build tools come from Apple or Microsoft themselves; Kriya can't fetch them yet (native-shell/BUILD.md).
-        { id: 'tools', name: `Extra build tools from ${makerOf(platform)}`, why: 'For apps that talk to a device, for example on USB', state: 'unavailable', size: null, done: 0, note: 'Not available yet' },
+        { id: 'tools', name: `Extra build tools from ${makerOf(platform)}`, why: 'For apps that talk to a device, for example on USB', state: 'unavailable', size: null, done: 0, note: 'Not available yet', needs: null },
       ];
     },
   };
 }
+/** In one line, for a message: what to install, and how. */
+export const needsText = (n: Needs) => `${n.text}${n.command ? ` In a terminal: ${n.command}` : n.url ? ` ${n.url}` : ''}`;
 export type Parts = ReturnType<typeof createParts>;
 export const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);

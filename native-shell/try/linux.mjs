@@ -7,10 +7,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { packApp, placesFor } from '../../server/osshellpack.ts';
 import { readAppFile } from '../../server/osnewapprules.ts';
-import { readPng, writePng } from '../../server/osnewappicon.ts';
+import { readPng } from '../../server/osnewappicon.ts';
+import { saved, screen } from './screen.mjs';
 
 const [shell, shots] = process.argv.slice(2);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-shell-try-'));
@@ -53,37 +53,10 @@ const make = (name, slug, permissions, extra) => packApp({ system: 'linux', shel
 const one = await make('First app', 'first-app', ['files', 'computer-sound'], `try { r.asked = await app.ask('files'); r.after = await app.files.open().then(() => 'opened', (e) => String(e)); } catch (e) { r.asked = String(e); }`);
 const two = await make('Zweite Größe', 'zweite', ['files'], `try { r.asked = await app.ask('files'); } catch (e) { r.asked = String(e); }`);
 
-const screen = `:${90 + (process.pid % 100)}`;
-const lib = { ...process.env, LD_LIBRARY_PATH: process.env.XLIBS ?? '' };
-const X = spawn(process.env.XVFB ?? 'Xvfb', [screen, '-screen', '0', '1280x800x24', '-fbdir', home, '-nolisten', 'tcp'], { env: lib, stdio: 'ignore' });
-await sleep(1200);
-const bus = spawn('dbus-daemon', ['--session', '--nofork', `--address=unix:path=${home}/bus`], { stdio: 'ignore' });
-const env = { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache'), XDG_RUNTIME_DIR: home, DISPLAY: screen, GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1' };
-delete env.WAYLAND_DISPLAY;
-env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${home}/bus`;
-const xdo = (...a) => execFileSync(process.env.XDOTOOL ?? 'xdotool', a, { env: { ...lib, DISPLAY: screen }, encoding: 'utf8' }).trim();
-/** The invisible screen as a PNG: the framebuffer file is XWD, 32 bit. */
-function shot(name) {
-  const b = fs.readFileSync(path.join(home, 'Xvfb_screen0'));
-  const at = b.readUInt32BE(0) + b.readUInt32BE(76) * 12;
-  const [w, h, line] = [b.readUInt32BE(16), b.readUInt32BE(20), b.readUInt32BE(48)];
-  const data = Buffer.alloc(w * w * 4, 255);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = at + y * line + x * 4, o = (y * w + x) * 4; data[o] = b[i + 2]; data[o + 1] = b[i + 1]; data[o + 2] = b[i]; }
-  if (shots) fs.writeFileSync(path.join(shots, name), writePng({ size: w, data }));
-}
+const { env, xdo, shot: picture, stop } = await screen(home);
+const shot = (name) => shots && picture(path.join(shots, name));
 const data = (slug) => path.join(home, '.local/share', `one.kriya.app.${slug}`);
-function result(slug) {
-  const find = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String).filter((f) => f.endsWith('.localstorage') || f.endsWith('localstorage.sqlite3')).map((f) => path.join(d, f)) : []);
-  for (const f of find(data(slug))) {
-    try {
-      const db = new DatabaseSync(f, { readOnly: true });
-      const row = db.prepare("select value from ItemTable where key = 'r'").get();
-      db.close();
-      if (row) return JSON.parse(Buffer.from(row.value).toString('utf16le'));
-    } catch {}
-  }
-  return null;
-}
+const result = (slug) => { const v = saved(data(slug), 'r'); return v && JSON.parse(v); };
 const memory = (pid) => {
   let kb = 0;
   const all = execFileSync('ps', ['-eo', 'pid,ppid'], { encoding: 'utf8' }).trim().split('\n').slice(1).map((l) => l.trim().split(/\s+/).map(Number));
@@ -111,6 +84,10 @@ try {
   report.memoryMb = [memory(a.pid), memory(b.pid)];
   shot('shell-two-apps.png');
   report.windows = xdo('search', '--onlyvisible', '--name', '.').split('\n').map((w) => { try { return `${w} ${xdo('getwindowname', w)} ${xdo('getwindowgeometry', '--shell', w).split('\n').slice(1, 5).join(' ')}`; } catch { return ''; } }).filter(Boolean);
+  // What the desktop's bar finds the app's own icon by (StartupWMClass).
+  const isClass = (c) => { try { return xdo('search', '--class', `^${c.replaceAll('.', '[.]')}$`) !== ''; } catch { return false; } };
+  report.windowClass = ['one.kriya.app.first-app', 'first-app', 'First-app', 'kriya-app-shell'].filter(isClass);
+  report.menuEntry = fs.readFileSync(path.join(places.menu, 'one.kriya.app.first-app.desktop'), 'utf8').match(/^StartupWMClass=(.*)$/m)[1];
   report.first = result('first-app');
   report.second = result('zweite');
   report.agreedBefore = [data('first-app'), data('zweite')].map((d) => fs.existsSync(path.join(d, 'agreed.json')));
@@ -149,10 +126,25 @@ try {
   report.outside = hits;
 } finally {
   for (const k of kids) try { process.kill(-k.pid, 'SIGKILL'); } catch {}
-  X.kill();
-  bus.kill();
+  stop();
   server.close();
   await sleep(300);
   fs.rmSync(home, { recursive: true, force: true });
 }
 console.log(JSON.stringify(report, null, 2));
+
+// What it comes to. Anything that is not as it must be ends this with an error.
+const no = (r) => ['fetch', 'script', 'image', 'style', 'window', 'eval', 'core', 'unlisted', 'unlisted2', 'sound'].filter((k) => !/^(no: |blocked$|null$)/.test(String(r?.[k])));
+const checks = {
+  'both apps opened, each with its own name': report.first?.name === 'First app' && report.second?.name === 'Zweite Größe',
+  'neither saw what the other saved': report.first?.before === null && report.second?.before === null,
+  'nothing from outside was loaded, nothing unlisted was done': !no(report.first).length && !no(report.second).length && report.first?.gone.length === 0 && report.first?.inline === 'undefined' && / false$/.test(report.first?.up),
+  'no request reached the counting server': report.outside?.length === 0,
+  'the computer’s sound: the app says Linux can’t': /can't be recorded on Linux/.test(report.first?.sound) && report.first?.may['computer-sound'].here === false,
+  'asked once each; nothing counted as agreed before': report.questions === 2 && !report.agreedBefore?.some(Boolean),
+  'No is No and is not kept; Yes is kept': report.firstAfter === false && /^refused/.test(report.firstOpen) && report.secondAfter === true && report.agreed?.join() === '{},{"files":true}',
+  'the desktop knows whose window it is': !!report.windowClass?.includes(report.menuEntry),
+  'both still run; a second start shows the first window and ends': report.alive?.join() === ',' && report.secondStart === 0,
+};
+for (const [what, ok] of Object.entries(checks)) console.log(`${ok ? 'ok    ' : 'WRONG '} ${what}`);
+process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

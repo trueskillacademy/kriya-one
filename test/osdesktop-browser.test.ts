@@ -130,4 +130,27 @@ describe('The OS view’s desktop', () => {
     }
     assert.ok(fs.existsSync(path.join(k.home, '.one', 'osdesk.json')));
   });
+
+  // Last: another page on the same Kriya takes the OS view over from the one above.
+  test('a native app on Linux or Windows can be removed from its icon’s menu, one on a Mac not', async () => {
+    const app = (id: string, name: string, removable: boolean) => ({ id, kind: 'native', lang: 'web', name, ai: null, glyph: 'box', colour: 'sea', state: 'ready', why: null, step: null, fill: 1, workerId: null, more: null, icon: { made: null, waits: false, drawing: null, note: null }, tool: null, put: null, open: null, ...(removable ? { removable } : {}) });
+    const q = await k.ctx.newPage();
+    try {
+      await q.route('**/api/os/newapp/list', async (r) => {
+        const real = await r.fetch();
+        await r.fulfill({ response: real, json: { ...(await real.json()), apps: [app('na1', 'Glue timer', true), app('na2', 'Mac timer', false)] } });
+      });
+      await q.goto(p.url());
+      for (const [name, there] of [['Mac timer', 0], ['Glue timer', 1]] as const) {
+        await q.locator(`.d-ico[title="${name}"]`).click({ button: 'right' });
+        await q.getByRole('menuitem', { name: 'Change icon' }).waitFor();
+        assert.equal(await q.getByRole('menuitem', { name: 'Remove app' }).count(), there, name);
+        if (!there) await q.keyboard.press('Escape');
+      }
+      await q.getByRole('menuitem', { name: 'Remove app' }).click();
+      await q.getByRole('heading', { name: 'Remove Glue timer?' }).waitFor();
+    } finally {
+      await q.close();
+    }
+  });
 });

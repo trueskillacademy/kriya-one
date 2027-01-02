@@ -11,13 +11,14 @@ import { knownEngines } from './coach.ts';
 import { paths } from './config.ts';
 import { inboxEvents } from './inbox.ts';
 import * as ai from './osnewappai.ts';
-import { appIdOf, cleanName, cleanWant, iconSay, macKind, withWebIcon, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, SWIFT_PERMISSIONS, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
+import { appIdOf, cleanName, cleanWant, iconSay, macKind, withWebIcon, wantsComputerSound, WANT_MAX, COLOURS, GLYPHS, KINDS, needsMore, NewAppError, PERMISSIONS, readAppFile, SWIFT_PERMISSIONS, readWebFiles, slugOf, type Kind } from './osnewapprules.ts';
 import { readPng, resize, writePng, type Picture } from './osnewappicon.ts';
 import { drawIcon, SVG_MAX } from './osnewappsvg.ts';
 import * as mac from './osnewappmac.ts';
 import { suggestWindow, windowOf, windowRule } from './oswindow.ts';
-import { createParts, systemName, type Parts } from './osshellparts.ts';
-import { packApp, startCommand, type PackArgs } from './osshellpack.ts';
+import { appEnv, needsHere } from './osshellneeds.ts';
+import { createParts, needsText, systemName, type Parts } from './osshellparts.ts';
+import { dataOf, inUse, packApp, startCommand, unpackApp, type PackArgs } from './osshellpack.ts';
 import { compileSwift, readSources, swiftHere, swiftRules, type Sources, type Swift } from './osswift.ts';
 import * as publish from './publish.ts';
 import * as agentServer from './publishagents.ts';
@@ -93,6 +94,8 @@ interface Rec {
   on?: mac.Target;
   /** That Mac is not there now: what was to be done is done when it is back. */
   waits?: boolean;
+  /** Changed while it was open, on a system that can't replace an open program: made again once it is closed. */
+  later?: boolean;
   createdAt: string;
 }
 
@@ -102,7 +105,11 @@ export interface Deps {
   parts: () => Parts;
   spawn: typeof spawnWorker;
   pack: (a: PackArgs) => ReturnType<typeof packApp>;
-  start: (file: string, args: string[]) => void;
+  unpack: typeof unpackApp;
+  start: (file: string, args: string[], env?: Record<string, string>) => void;
+  /** What a started program gets to know; null: there is no screen to open it on. */
+  env: typeof appEnv;
+  inUse: typeof inUse;
   /** Apple's Swift tools on this computer; null: not a Mac. */
   swift: () => Swift | null;
   compile: typeof compileSwift;
@@ -118,11 +125,14 @@ let list: Rec[] | null = null;
 let parts: Parts | null = null;
 let macParts: Parts | null = null;
 const deps: Deps = {
-  parts: () => (parts ??= createParts({ dir: path.join(paths.home, '.one', 'app-parts') })),
+  parts: () => (parts ??= createParts({ dir: path.join(paths.home, '.one', 'app-parts'), needs: needsHere })),
   spawn: spawnWorker,
   pack: packApp,
-  start: (file, args) => {
-    const c = spawn(file, args, { detached: true, stdio: 'ignore' });
+  unpack: unpackApp,
+  env: appEnv,
+  inUse,
+  start: (file, args, env) => {
+    const c = spawn(file, args, { detached: true, stdio: 'ignore', ...(env ? { env, cwd: path.dirname(file) } : {}) });
     c.on('error', (e) => console.error(`newapp: ${path.basename(file)} did not start: ${e.message}`));
     c.unref();
   },
@@ -152,7 +162,7 @@ function all(): Rec[] {
     if (r.state === 'checking') void check(r);
     else if (r.state === 'waiting') void begin(r);
     else if (r.state === 'building' && !workerOf(r)) fail(r, 'The worker is gone. Try again.');
-    if (r.waits && r.state === 'ready') lookForMacs();
+    if ((r.waits || r.later) && r.state === 'ready') lookForMacs();
     if (r.drawing && !drawerOf(r)) set(r, { drawing: null, iconNote: 'Kriya ended before the new icon was drawn.' });
   }
   return list!;
@@ -247,6 +257,7 @@ function create(b: any, from: From = NOBODY): Rec {
   else if (swift) mustSwift();
   else if (kind === 'native') {
     const p = deps.parts().list()[0]!;
+    if (p.needs) throw new NewAppError(409, 'needs', needsText(p.needs));
     if (p.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(deps.parts().platform)} apps is not available yet.`);
     if (p.state === 'none' || p.state === 'failed') throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
   }
@@ -256,7 +267,7 @@ function create(b: any, from: From = NOBODY): Rec {
   const taken = (s: string) => l.some((x) => x.slug === s) || !!publish.getApp(s) || !!getTool(s) || fs.existsSync(path.join(paths.workspaces, s)) || fs.existsSync(path.join(paths.userTools, s));
   const r: Rec = {
     id: `na${crypto.randomBytes(5).toString('hex')}`, kind, name, want, slug: slugOf(name, taken), glyph: icon.glyph, colour: icon.colour, state: 'waiting', why: null, workerId: null, itemId: null,
-    accepted: false, tool: kind === 'desk', more: kind === 'native' ? needsMore(want, swift) : null, ...(swift ? { lang: 'swift' as const } : {}), without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}), ...(b.icon.make === true ? { make: true } : {}),
+    accepted: false, tool: kind === 'desk', more: kind === 'native' ? (needsMore(want, swift) ?? (!there && noSound() && wantsComputerSound(want) ? SOUND : null)) : null, ...(swift ? { lang: 'swift' as const } : {}), without: false, open: null, createdAt: now(), ...(chosen ? { ai: chosen } : {}), ...(b.icon.make === true ? { make: true } : {}),
   };
   if (kind === 'web' && b.agents === true) r.agents = true;
   if (there) (r.on = there.on), (r.without = b.without === true);
@@ -266,6 +277,10 @@ function create(b: any, from: From = NOBODY): Rec {
   if (chosen) ai.remember(chosen, ai.engines());
   return r;
 }
+
+/** The one thing in PERMISSIONS that a system can't do at all. */
+const SOUND = 'recording what this computer plays';
+const noSound = () => deps.parts().platform === 'linux';
 
 /** Apple's tools, or why an app in Swift can't be made here. */
 function mustSwift(): Swift {
@@ -343,10 +358,10 @@ function changeOver(r: Rec) {
 }
 /** Someone else's worker is done with the folder of a finished app. If it drew an icon, that was asked for. */
 function folderDone(r: Rec) {
-  const swift = r.lang === 'swift' || !!r.on;
-  if (swift && changing.has(r.id)) late.add(r.id);
-  else if (!r.drawing && newDrawing(r)) void nextIcon(r).then(() => swift && changed(r)); // also if the drawing can't be used
-  else if (swift || r.on) void changed(r);
+  const native = r.kind === 'native'; // a program of its own: it has a copy of what is in the folder
+  if (native && changing.has(r.id)) late.add(r.id);
+  else if (!r.drawing && newDrawing(r)) void nextIcon(r).then(() => native && changed(r)); // also if the drawing can't be used
+  else if (native) void changed(r);
 }
 /** Another picture for a finished app, everywhere it is shown. A native app is put together again from what is there. */
 async function useIcon(r: Rec, pic: Picture, png: Buffer, p: Partial<Rec>) {
@@ -524,7 +539,7 @@ function brief(r: Rec): { task: string; approach: string; verification: string }
     };
   return {
     task: `Build the web files of an app that becomes a normal program on ${r.on ? 'the person’s own computer, not on this one' : 'this computer'} (${systemName(partsOf(r).platform)}), in ${f}/web.\n\n${DATA(r)}${without}`,
-    approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone", "computer-sound"\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":${JSON.stringify(size)}}. Nothing else goes in it. "window" is the size its window opens at: decide it for this app (${size.width} x ${size.height} is a first guess; a calculator is about 360 x 560), at least 320 x 240.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
+    approach: `The program is ready-made; you write only web files and one list. index.html at the top of web/, all code in .js files, all styles in .css files. No code inside the page (no inline scripts, no onclick=), no eval, nothing from the internet: the program blocks all of it, also fetch to other addresses. localStorage and IndexedDB work and stay.\nWhat a page can't do by itself it asks of \`window.app\` (every call returns a promise and is refused unless it is in the list and the person agreed; handle a refusal in plain words):\n- app.record.start({microphone, computer}), app.record.stop() → [{kind, url, seconds, silent}], app.record.level(), app.record.list(), app.record.remove(file)   lists "microphone"${r.on || !noSound() ? ', "computer-sound"' : '. Only the microphone: what the computer plays can’t be recorded on Linux. Leave it out of the list, and say so in the app if the person asked for it'}\n- app.shortcut('Ctrl+Alt+R', f)   "shortcut"\n- app.tray([{id, text}], f)   "tray"\n- app.startWithComputer(true|false)   "autostart"\n- app.files.open(), .save(name, data), .folder(), .list(handle), .read(handle, name), .write(handle, name, data)   "files"\n- app.notify(title, text)   "notifications"\n- app.about() → {name, version, system, may}\nWrite ${f}/native.json: {"permissions":[only what the app really uses],"why":{"microphone":"one short sentence people see when they are asked"},"window":${JSON.stringify(size)}}. Nothing else goes in it. "window" is the size its window opens at: decide it for this app (${size.width} x ${size.height} is a first guess; a calculator is about 360 x 560), at least 320 x 240.\nIf what the person wants can't be done with this, finish with status "blocked" and begin the summary with "NEEDS MORE:" and what is missing in five plain words.\n${LOOK}\n${STEPS}`,
     verification: 'Open web/index.html through a small local server with a stand-in for window.app and use every button, also with every request refused. Kriya checks the files and the list itself and makes the program.',
   };
 }
@@ -558,7 +573,7 @@ workerHooks.folderNote = (folder) => {
   const r = all().find((x) => x.state === 'ready' && !x.drawing && folder === folderOf(x));
   if (r) seen(r);
   const swift = r?.lang === 'swift' && (r.on ? { minimum: deps.mac.macMinimum(r.on) } : deps.swift());
-  return r ? `${swift ? `This app is made in Swift and stays that way.\n${swiftRules(folder, swift, suggestWindow(`${r.name} ${r.want}`), SWIFT_SAY)}\nWhen you are done, Kriya makes the program again from it.\n\n` : ''}About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}${r.agents ? `\nAI agents use this app too: what you add or change in it, add or change in agents/verbs.mjs as well (README.md there).` : ''}` : null;
+  return r ? `${r.kind === 'native' && !r.lang ? `This app is a program of its own, made by Kriya from web/ and native.json here. All code stays in .js files and all styles in .css files, nothing comes from the internet, and native.json lists what it asks of window.app. When you are done, Kriya makes the program again; what people saved in it stays.\n\n` : ''}${swift ? `This app is made in Swift and stays that way.\n${swiftRules(folder, swift, suggestWindow(`${r.name} ${r.want}`), SWIFT_SAY)}\nWhen you are done, Kriya makes the program again from it.\n\n` : ''}About the icon of this app, only if the task asks for another one (otherwise leave ${ICON_FILE} alone; Kriya puts a new drawing everywhere when you are done):\n${ICON}${r.agents ? `\nAI agents use this app too: what you add or change in it, add or change in agents/verbs.mjs as well (README.md there).` : ''}` : null;
 };
 
 /** The worker's report comes here, not to the main Kriya: nothing is left for it to do. */
@@ -656,13 +671,20 @@ async function changed(r: Rec) {
   try {
     if (hashOf(r.lang === 'swift' ? readSources(folderOf(r)) : { swift: webFilesOf(r), resources: [] }, listOf(r)) === r.src) return;
     r.open = (await packNative(r, readPng(fs.readFileSync(iconFile(r))))).open;
-    save();
+    if (!all().includes(r)) return; // removed meanwhile
+    set(r, { later: false });
     store.postChat('event', `${r.name} is made again with the change${r.on ? ` and is on ${r.on.name}` : ''}. If it is open, close it and open it again.`, { kind: 'newapp', app: r.id });
   } catch (e) {
     if (isAway(e) && all().includes(r)) {
       set(r, { waits: true });
       lookForMacs();
       return void store.postChat('event', `${r.name} was changed. ${r.on!.name} is asleep or not connected: the change goes there when it is back.`, { kind: 'newapp', app: r.id });
+    }
+    if (e instanceof NewAppError && e.code === 'running' && all().includes(r)) {
+      if (r.later) return; // said already
+      set(r, { later: true });
+      lookForMacs();
+      return void store.postChat('event', `${r.name} was changed. It is open now: close it, and Kriya puts the change in. What you saved in it stays.`, { kind: 'newapp', app: r.id });
     }
     store.postChat('event', `${r.name} was changed, but the program stays as it was: ${plainError(e, 'it could not be made again.').slice(0, 400)}`, { kind: 'newapp', app: r.id, error: true });
   } finally {
@@ -714,11 +736,13 @@ function webFilesOf(r: Rec) {
 }
 const isAway = (e: unknown) => e instanceof NewAppError && e.code === mac.AWAY;
 let looking: NodeJS.Timeout | null = null;
-/** While an app waits for its Mac: is it back? Then it goes on by itself. */
+/** While an app waits for its Mac, or to be closed: is it time? Then it goes on by itself. */
 function lookForMacs() {
   looking ??= setInterval(() => {
+    const open = all().filter((r) => r.later && r.state === 'ready');
+    for (const r of open) if (!changing.has(r.id) && !(r.open && fs.existsSync(r.open) && deps.inUse(r.open))) void changed(r);
     const waiting = all().filter((r) => r.waits && r.on);
-    if (!waiting.length) return clearInterval(looking!), void (looking = null);
+    if (!waiting.length && !open.length) return clearInterval(looking!), void (looking = null);
     for (const r of waiting)
       if (deps.mac.isOnline(r.on!)) {
         set(r, { waits: false });
@@ -743,7 +767,9 @@ async function packNative(r: Rec, icon: Picture) {
   const files = webFilesOf(r);
   const p = deps.parts();
   if (!p.have()) throw new NewAppError(409, 'no_parts', 'The parts for this have to be downloaded first.');
-  return deps.pack({ system: p.system, shell: await p.file(), app, files, icon });
+  const made = await deps.pack({ system: p.system, shell: await p.file(), app, files, icon });
+  r.src = hashOf({ swift: files, resources: [] }, listOf(r));
+  return made;
 }
 
 /** Kriya's own look at what was built. */
@@ -822,11 +848,12 @@ function view(r: Rec, from: From = NOBODY) {
           : r.state === 'building' ? (w?.limitWait ? 'Waits until the plan’s limit is free again' : last ? knownRedactor()(last).slice(0, 90) : 'Getting started') : null;
   return {
     id: r.id, kind: r.kind, lang: r.kind === 'native' ? (r.lang ?? 'web') : null, name: r.name, ...(r.agents ? { agents: true } : {}), ai: r.ai ? { ...r.ai, words: ai.words(r.ai, ai.engines()) } : null, glyph: r.glyph, colour: r.colour, state: r.state, why: r.why, step, createdAt: r.createdAt,
-    fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null,
+    fill: fill(r.state, notes, base?.size ? base.done / base.size : 0), workerId: r.workerId, more: r.state === 'question' ? r.more : null, ...(r.more === SOUND && !r.on ? { never: true } : {}),
     // made: ask for its picture (icon/get), `at` names it. waits: none yet, the page shows a neutral one.
     icon: { made: r.made ? r.iconAt! : null, waits: !!r.make && !r.made && r.state !== 'ready', drawing: r.drawing ? { worker: r.drawing } : null, note: r.iconNote ?? null },
     tool: r.tool ? r.slug : null,
     ...(r.on ? { on: { name: r.on.name, here: deps.mac.machineOf(from.panel)?.id === r.on.id, waits: !!r.waits } } : {}),
+    ...(r.kind === 'native' && !r.on && r.state === 'ready' && deps.parts().system !== 'darwin' ? { removable: true } : {}),
     put: putAt(r),
     // Where its icon leads (the desk's openApp): the tool's page, or its tab on the whiteboard. A program starts by itself.
     open: r.state === 'asking' ? { app: 'whiteboard', tab: r.itemId } : r.state !== 'ready' || r.kind === 'native' ? null : r.tool ? { app: 'tool', tab: r.slug } : { app: 'whiteboard', tab: r.itemId },
@@ -922,6 +949,25 @@ const CALLS: Record<string, (b: any, from: From) => unknown> = {
     if (w) await stopWorker(w.id);
     return {};
   },
+  /** Linux and Windows: the program itself goes, with its entry in the menu. `data`: also what was saved in it. */
+  uninstall: async (b) => {
+    const r = find(b?.id);
+    const { system } = deps.parts();
+    if (r.kind !== 'native' || r.on || system === 'darwin') throw new NewAppError(409, 'by_hand', 'Move the program to the Trash in Finder.');
+    if (r.state !== 'ready' || r.drawing || changing.has(r.id)) throw new NewAppError(409, 'busy', `Kriya is still working on ${r.name}. Try again in a moment.`);
+    changing.add(r.id);
+    try {
+      const id = appIdOf(r.slug);
+      await deps.unpack({ system, app: { id, name: r.name, permissions: permissionsOf(r) }, data: b.data === true ? dataOf(system, id) : null });
+      fs.rmSync(iconFile(r), { force: true });
+      list = all().filter((x) => x !== r);
+      save();
+    } finally {
+      changing.delete(r.id);
+      late.delete(r.id);
+    }
+    return {};
+  },
   open: async (b, from) => {
     const r = find(b?.id);
     if (r.kind !== 'native' || r.state !== 'ready' || !r.open) throw new NewAppError(409, 'not_ready', 'It is not ready.');
@@ -932,13 +978,21 @@ const CALLS: Record<string, (b: any, from: From) => unknown> = {
       return {};
     }
     if (!fs.existsSync(r.open)) throw new NewAppError(410, 'gone', `${r.name} was moved or deleted. Try again makes it anew.`);
-    deps.start(...startCommand(deps.parts().system, r.open));
+    const p = deps.parts();
+    if (p.system === 'darwin') return deps.start(...startCommand(p.system, r.open)), {};
+    const needs = p.needs(); // may have been taken away since
+    if (needs) throw new NewAppError(409, 'needs', needsText(needs));
+    const env = deps.env();
+    if (!env) throw new NewAppError(409, 'no_screen', `Nobody is signed in at the screen of the computer Kriya runs on, so ${r.name} can’t open there now. It is in that computer’s own app menu.`);
+    deps.start(...startCommand(p.system, r.open), env);
     return {};
   },
   'parts/get': (b) => {
     if (b?.id !== 'base') throw new NewAppError(503, 'unavailable', 'These parts are not available yet.');
     const p = deps.parts();
     if (p.list()[0]!.state === 'unavailable') throw new NewAppError(503, 'unavailable', `Making ${systemName(p.platform)} apps is not available yet.`);
+    const needs = p.needs();
+    if (needs) throw new NewAppError(409, 'needs', needsText(needs));
     p.get().catch(() => {}); // its state says why
     return { parts: p.list() };
   },
@@ -947,6 +1001,14 @@ const CALLS: Record<string, (b: any, from: From) => unknown> = {
     await deps.parts().remove();
     return { parts: deps.parts().list() };
   },
+};
+const permissionsOf = (r: Rec): string[] => {
+  try {
+    const l = JSON.parse(listOf(r)).permissions;
+    return Array.isArray(l) ? l.map(String) : [];
+  } catch {
+    return [];
+  }
 };
 function finished(id: unknown): Rec {
   const r = find(id);

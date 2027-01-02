@@ -223,6 +223,8 @@ const MORE = /\b(usb|serial port|com port|bluetooth|label printer|receipt printe
  * cards and NFC readers (PCSC), MIDI, cameras. Not: pins a Mac does not have, and code inside macOS (Apple must allow it).
  */
 const MORE_SWIFT = /\b(gpio|kernel (?:extension|module|driver)|(?:device|usb|printer|graphics|audio|system) driver|driverkit)\b/i;
+/** Recording what the computer plays: a Mac and Windows can, Linux has no way for it (native-shell/src/sound.rs). */
+export const wantsComputerSound = (want: string) => /\b(record|captur|transcri|listen)/i.test(want) && /\b(?:(?:computer|system|desktop|pc|laptop)(?:[’']s)? (?:own )?(?:sound|audio)|what (?:the|this|my) (?:computer|pc|laptop) (?:plays|is playing)|loopback)\b/i.test(want);
 /** The person names Swift themselves (the same words as in web/universe/newapp/lang.js). */
 export const saysSwift = (text: string) => /(?<!\btaylor )\b(swift|swiftui|appkit)\b/i.test(text);
 /**

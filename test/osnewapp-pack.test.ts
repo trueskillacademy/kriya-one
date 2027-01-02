@@ -164,6 +164,7 @@ describe('packed', () => {
     const r = await packApp({ system: 'linux', shell: shell(), app: app(), files: page, icon, places: at.linux });
     assert.equal(r.open, path.join(at.linux.programs, 'voice-notes', 'voice-notes'));
     assert.match(fs.readFileSync(path.join(at.linux.menu, 'one.kriya.app.voice-notes.desktop'), 'utf8'), /^Name=Voice notes$/m);
+    assert.match(fs.readFileSync(path.join(at.linux.menu, 'one.kriya.app.voice-notes.desktop'), 'utf8'), /^StartupWMClass=voice-notes$/m, 'as its window says it (try/linux.mjs)');
     assert.match(desktopEntry(app(), '/a/$(x)`"%u', '/i.png'), /^Exec="\/a\/\\\\\$\(x\)\\\\`\\\\"%%u"$/m);
   });
   test('somebody else’s program of the same name is never replaced', async () => {

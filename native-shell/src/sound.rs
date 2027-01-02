@@ -40,7 +40,7 @@ pub fn no_computer_sound() -> Option<&'static str> {
     #[cfg(target_os = "windows")]
     return None;
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    Some("The computer's sound can't be recorded on this system.")
+    Some("The computer's sound can't be recorded on Linux.")
 }
 /// About three hours of stereo at 48 kHz: a WAV file can't grow past 4 GB, and a forgotten recording must end.
 const MAX_BYTES: u32 = 2_000_000_000;

@@ -1,0 +1,105 @@
+# The ready-made program for native apps on Windows (native-shell/BUILD.md): built for x64 and arm64, then the sample
+# "Voice notes" is made from it with Kriya's own code, started, looked at, changed and removed (native-shell/try/windows.mjs).
+#
+# By hand (Actions → Native app shell (Windows) → Run workflow), or by a push to a branch ws/*-appshell: GitHub offers
+# "Run workflow" only once this file is on the default branch. Build only: no secrets, no signing, no publishing,
+# no release. The files and their SHA-256 are kept as a workflow artifact for 14 days. Publishing them and filling in
+# PINS (server/osshellparts.ts) is done by a person, with exactly these files.
+name: Native app shell (Windows)
+
+on:
+  push:
+    branches: ['ws/*-appshell']
+  workflow_dispatch:
+    inputs:
+      arm:
+        description: Also start the arm64 program, on windows-11-arm
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-shell-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # The Rust version is the one in native-shell/rust-toolchain.toml, the crates are those of Cargo.lock (--locked).
+      - name: Build
+        shell: pwsh
+        run: native-shell\build-windows.ps1 -Only ${{ matrix.arch }}
+      - name: SHA-256
+        shell: pwsh
+        working-directory: native-shell\out
+        run: |
+          $name = 'kriya-app-shell-win32-${{ matrix.arch }}.exe'
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$name.sha256" -Value "$hash  $name"
+          "$name, $((Get-Item $name).Length) bytes, SHA-256 $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kriya-app-shell-win32-${{ matrix.arch }}
+          path: |
+            native-shell/out/kriya-app-shell-win32-${{ matrix.arch }}.exe
+            native-shell/out/kriya-app-shell-win32-${{ matrix.arch }}.exe.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  # On a fresh computer: what the build left there can't help the program to start.
+  try-x64:
+    name: try x64
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps: &try
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: kriya-app-shell-win32-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          path: shell
+      - name: The file is the one that was built
+        shell: pwsh
+        working-directory: shell
+        run: |
+          $sum = Get-Item *.sha256
+          $want, $name = (Get-Content $sum) -split '\s+'
+          if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $want) { throw "$name is not the file that was built" }
+      - name: Make "Voice notes", start it, look at it, change it, remove it
+        shell: pwsh
+        run: |
+          $exe = (Get-Item shell\*.exe).FullName
+          node native-shell\try\windows.mjs $exe shots
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pictures-${{ runner.arch }}
+          path: shots
+          retention-days: 14
+          if-no-files-found: warn
+
+  try-arm64:
+    name: try arm64
+    if: ${{ github.event_name == 'push' || inputs.arm }}
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps: *try

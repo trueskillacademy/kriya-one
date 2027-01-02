@@ -47,6 +47,31 @@ fn question(what: &str) -> &'static str {
     }
 }
 
+/// Why this computer can't do it, whatever was agreed to; None: it can.
+fn not_here(what: &str) -> Option<&'static str> {
+    match what {
+        "computer-sound" => sound::no_computer_sound(),
+        "tray" => no_tray(),
+        _ => None,
+    }
+}
+/// The icon in the bar needs a library that not every Linux has. Asking for the icon without it would end the program.
+#[cfg(target_os = "linux")]
+fn no_tray() -> Option<&'static str> {
+    extern "C" {
+        fn dlopen(name: *const std::ffi::c_char, flags: i32) -> *mut std::ffi::c_void;
+    }
+    const RTLD_LAZY: i32 = 1;
+    // The two names the program itself looks for (libappindicator-sys).
+    // SAFETY: both are C strings. The library stays loaded, as it does when the icon is made.
+    let there = [c"libayatana-appindicator3.so.1", c"libappindicator3.so.1"].iter().any(|n| unsafe { !dlopen(n.as_ptr(), RTLD_LAZY).is_null() });
+    if there { None } else { Some("An icon in the bar needs the package libayatana-appindicator3 on this computer.") }
+}
+#[cfg(not(target_os = "linux"))]
+fn no_tray() -> Option<&'static str> {
+    None
+}
+
 impl Shell {
     fn agreed_file(&self) -> PathBuf {
         self.data.join("agreed.json")
@@ -56,7 +81,7 @@ impl Shell {
         if !self.file.permissions.iter().any(|p| p == what) {
             return Err(format!("not_listed: {} did not say it needs this: {what}", self.file.name));
         }
-        if let (true, Some(no)) = (what == "computer-sound", sound::no_computer_sound()) {
+        if let Some(no) = not_here(what) {
             return Err(format!("not_here: {no}"));
         }
         let _one = self.asking.lock().await;
@@ -123,7 +148,7 @@ fn about(st: State<'_, Shell>) -> serde_json::Value {
     serde_json::json!({
         "name": st.file.name, "version": st.file.version, "system": std::env::consts::OS,
         "may": st.file.permissions.iter().map(|p| (p.clone(), serde_json::json!({
-            "agreed": a.get(p), "here": p != "computer-sound" || sound::no_computer_sound().is_none(),
+            "agreed": a.get(p), "here": not_here(p).is_none(),
         }))).collect::<serde_json::Map<_, _>>(),
     })
 }
@@ -356,6 +381,11 @@ fn main() {
             fail(&e)
         }
     };
+    // Windows 11 brings it, and nearly every Windows 10 has it. Without it there is no window to say anything in.
+    #[cfg(target_os = "windows")]
+    if tauri::webview_version().is_err() {
+        fail("This app needs Microsoft Edge WebView2, which is missing on this computer. It is free and comes from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2/");
+    }
     let web = root.join("web").canonicalize().unwrap_or_else(|_| root.join("web"));
     let mut ctx = tauri::generate_context!();
     // The id decides where the web view and the app keep their data: two apps never share any.
