@@ -1165,6 +1165,15 @@ async function pump(id: string, resume = false) {
           waitForReset(w, hold, 'hold');
           break;
         }
+        const j = joinedOf(w);
+        const there = !j || (await hostlink.back(j.id, stopped));
+        if (stopped()) break;
+        // Its work is done and reported: that its machine is away now makes nothing of it stall. Only the message waits.
+        if (j && !there && w.result && ['done', 'failed', 'blocked'].includes(w.status)) {
+          const n = w.pending.length;
+          relay(w, 'waiting', `${j.label} is offline, so ${n === 1 ? 'the last message' : `${n} messages`} to this host worker could not go in. Its result stands. Use message_host_worker when ${j.label} is back: what waits goes in with it.`);
+          break;
+        }
       }
       let prompt: string | null = null;
       let isBrief = false;
@@ -1293,6 +1302,8 @@ async function runTask(w: HostWorker) {
   };
   if (!j) return fail(`its machine ${w.machine} is gone`);
   if (!w.taskStarted) {
+    await hostlink.back(j.id, () => find(w.id)?.status === 'stopped');
+    if (find(w.id)?.status === 'stopped') return;
     const jm = hostlink.find(j.id);
     const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, 'task');
     if (why) return fail(why);
@@ -2296,7 +2307,7 @@ async function guardView(w: HostWorker, text: string) {
 // ---------------------------------------------------------------- relays to the agent's inbox
 
 function relay(w: HostWorker, status: string, text: string) {
-  const what = status === 'asks' ? 'asks' : status === 'stalled' ? 'stalled' : status === 'stopped' ? 'stopped' : `finished: ${status}`;
+  const what = status === 'asks' ? 'asks' : status === 'stalled' ? 'stalled' : status === 'stopped' ? 'stopped' : status === 'waiting' ? 'has a message waiting' : `finished: ${status}`;
   update(() => {
     state.relays.push({ id: `e_${crypto.randomBytes(6).toString('hex')}`, agent: w.agent, worker: w.id, status, from: `host worker "${w.name}" (${w.id}) ${what}`, text, ts: now(), tries: 0, next: 0 });
     if (state.relays.length > 500) state.relays.splice(0, state.relays.length - 500);
@@ -2442,11 +2453,11 @@ function finishNow(w: HostWorker) {
   reportFinish(w, result.status, text);
 }
 
-/** After a restart: a joined machine is not connected yet, so its folder waits for it (2 minutes at most). */
+/** After a restart: a joined machine is not connected yet, so its folder waits for it. */
 async function reportAgain(w: HostWorker) {
   const due = w.reportDue!;
   const j = joinedOf(w);
-  for (const until = Date.now() + 120_000; j && !hostlink.online(j.id) && Date.now() < until; ) await sleep(1000);
+  if (j) await hostlink.back(j.id);
   if (w.reportDue === due) reportFinish(w, due.status, due.text, due.at);
 }
 
@@ -2570,6 +2581,7 @@ let timer: NodeJS.Timeout | null = null;
 
 /** Load the state, pick up turns in flight and waiting messages, and keep delivering relays. */
 export function init() {
+  hostlink.starting();
   load();
   hostlink.setJobHooks({
     jobsOn: (id) => state.workers.filter((w) => w.machine === id && !TERMINAL.includes(w.status)).length,

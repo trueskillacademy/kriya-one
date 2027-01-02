@@ -563,6 +563,20 @@ type Conn = { ws: WsSocket; machine: string; since: string; ip: string; pending:
 const conns = new Map<string, Conn>();
 
 export const online = (id: string) => conns.has(id);
+
+// Kriya starts, and its machines connect again by themselves: a few seconds later, a minute at most between two tries
+// (host/main.go). Until they had time for that, not being connected says nothing about a machine.
+const reconnectMs = () => Number(process.env.LP_RECONNECT_MS) || 120_000;
+let startedAt = -Infinity;
+/** Kriya starts now (hostworkers.ts init). */
+export const starting = () => void (startedAt = Date.now());
+/** Not connected, and Kriya has started so recently that it may just not be back yet. */
+export const reconnecting = (id: string) => !conns.has(id) && Date.now() - startedAt < reconnectMs();
+/** Is it connected? After a start it gets its time to come back first (`stop`: no need to wait any longer). */
+export async function back(id: string, stop: () => boolean = () => false): Promise<boolean> {
+  while (reconnecting(id) && !stop()) await new Promise((ok) => setTimeout(ok, 250));
+  return conns.has(id);
+}
 /** The address a machine's Kriya Host is connected from ('' offline): its own panels come from it too (R20, oneclicker.ts). */
 export const machineIp = (id: string) => conns.get(id)?.ip ?? '';
 
@@ -608,6 +622,7 @@ export function claudeCodeView(caps: Joined['caps']) {
 /** Why a job (of this kind) can't start there right now, or null. */
 export function readiness(m: Joined, kind: JobKind = 'claude', o: { endpoint?: boolean } = {}): string | null {
   if (m.revokedAt) return `${m.label} was revoked`;
+  if (reconnecting(m.id)) return `${m.label} has not connected again yet since Kriya started; try again in a minute`;
   if (!conns.has(m.id)) return `${m.label} is offline (last seen ${m.lastSeen ?? 'never'})`;
   return jobReadiness(m, kind, o);
 }
