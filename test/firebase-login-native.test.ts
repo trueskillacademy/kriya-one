@@ -335,3 +335,31 @@ test('Windows (no pseudo-terminal): an older firebase that refuses non-interacti
     process.env.PATH = savedPath;
   }
 });
+
+// Settings, Firebase / Google on Windows: "spawn EINVAL" (GET /api/one/accounts/firebase gave 500). Node starts no .cmd itself.
+test('Windows: the version of firebase.cmd is asked through cmd.exe, and a start that fails is no error of the page', async () => {
+  const bin = 'C:\\Users\\Ana Lee\\Kriya\\cli\\firebase.cmd';
+  let seen: { file: string; args: string[]; o: { windowsVerbatimArguments?: boolean } } | undefined;
+  const exec = (answer: (done: (e: Error | null, out: string) => void) => void) =>
+    ((file: string, args: string[], o: object, done: (e: Error | null, out: string) => void) => {
+      if (/\.cmd$/i.test(file)) throw Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' }); // as Node does
+      seen = { file, args, o };
+      answer(done);
+      return {};
+    }) as unknown as typeof import('node:child_process').execFile;
+  fb._resetCliCache();
+  const was = process.env.UPA_FIREBASE_BIN;
+  process.env.UPA_FIREBASE_BIN = bin;
+  try {
+    assert.deepEqual(await fb.checkFirebaseCli(bin, { platform: 'win32', exec: exec((d) => d(null, '15.1.0\r\n')) }), { available: true, version: '15.1.0' });
+    assert.match(seen!.file, /cmd\.exe$/i);
+    assert.deepEqual(seen!.args, ['/d', '/s', '/c', `""${bin}" --version"`]);
+    assert.equal(seen!.o.windowsVerbatimArguments, true);
+    fb._resetCliCache();
+    assert.deepEqual(await fb.checkFirebaseCli(bin, { platform: 'win32', exec: exec((d) => d(new Error('no'), '')) }), { available: false, version: null });
+  } finally {
+    fb._resetCliCache();
+    if (was === undefined) delete process.env.UPA_FIREBASE_BIN;
+    else process.env.UPA_FIREBASE_BIN = was;
+  }
+});

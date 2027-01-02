@@ -242,6 +242,12 @@ export function canInstallFirebase(env: NodeJS.ProcessEnv = process.env): boolea
 
 const quoteWinCmd = (file: string, args: string[]) => `"${file}"${args.map((a) => (/[\s"&|<>^()]/.test(a) ? ` "${a.replace(/"/g, '""')}"` : ` ${a}`)).join('')}`;
 
+/** `file args…` as Windows can start it: a .cmd only through cmd.exe (without it Node refuses: "spawn EINVAL"). */
+export function winCmdSpec(file: string, args: string[], platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): { file: string; args: string[]; verbatim: boolean } {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args, verbatim: false };
+  return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `"${quoteWinCmd(file, args)}"`], verbatim: true };
+}
+
 /** The npm command (no shell on POSIX; cmd.exe with every argument quoted for npm.cmd on Windows). */
 export function firebaseInstallCmd(
   npmBin: string,
@@ -458,8 +464,12 @@ export function _resetCliCache() {
   cliCache = null;
 }
 
-export function checkFirebaseCli(firebaseBin?: string): Promise<{ available: boolean; version: string | null }> {
-  const bin = loginFirebaseBin(firebaseBin);
+export function checkFirebaseCli(
+  firebaseBin?: string,
+  o: { platform?: NodeJS.Platform; exec?: typeof execFile } = {},
+): Promise<{ available: boolean; version: string | null }> {
+  const platform = o.platform ?? process.platform;
+  const bin = loginFirebaseBin(firebaseBin, platform);
   if (!bin) return Promise.resolve({ available: false, version: null });
   let mtime = 0;
   try {
@@ -471,13 +481,12 @@ export function checkFirebaseCli(firebaseBin?: string): Promise<{ available: boo
   }
   return new Promise((resolve) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-fb-ver-'));
-    const env: NodeJS.ProcessEnv = {
-      PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH,
-      HOME: cwd,
-      NO_COLOR: '1',
-      FIREBASE_SKIP_UPDATE_CHECK: '1',
-    };
-    const p = execFile(bin, ['--version'], { cwd, env, timeout: 15_000 }, (err, stdout) => {
+    const env: NodeJS.ProcessEnv =
+      platform === 'win32'
+        ? firebaseEnv(cwd, { platform }) // (cmd.exe and Node need SystemRoot and PATHEXT)
+        : { PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH, HOME: cwd, NO_COLOR: '1', FIREBASE_SKIP_UPDATE_CHECK: '1' };
+    const c = winCmdSpec(bin, ['--version'], platform);
+    const p = (o.exec ?? execFile)(c.file, c.args, { cwd, env, timeout: 15_000, windowsHide: true, windowsVerbatimArguments: c.verbatim }, (err, stdout) => {
       try {
         fs.rmSync(cwd, { recursive: true, force: true });
       } catch {}
