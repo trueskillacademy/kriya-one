@@ -128,9 +128,10 @@ begin
       '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + Ps1 + '" stop -AppRoot "' + ExpandConstant('{app}\app') + '"',
       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // The stop of a Kriya up to 0.5.15 leaves the web browser's helper running on {app}'s node.exe, and Setup then fails
-  // on a file in use: it is ended here. (The folder is where PowerShell starts, not part of its text: a path may hold a '.)
+  // on a file in use: it is ended here. (The folder is where PowerShell starts, not part of its text: a path may hold a '.
+  // Windows may write one folder in two ways, RUNNER~1 and its long name: ShortPath is the same for both.)
   if FileExists(Ps1) then
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -Filter ''Name=''''node.exe'''''' | Where-Object { $_.ExecutablePath -eq (Join-Path $PWD.Path ''node.exe'') -and $_.CommandLine -match ''web-browser[\\/]lib[\\/](browserd|guard)\.mjs'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2"',
+      '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "$f = New-Object -ComObject Scripting.FileSystemObject; $n = Join-Path $PWD.Path ''node.exe''; Get-CimInstance Win32_Process -Filter ''Name=''''node.exe'''''' | Where-Object { $_.CommandLine -match ''web-browser[\\/]lib[\\/](browserd|guard)\.mjs'' -and $_.ExecutablePath -and ($_.ExecutablePath -eq $n -or $f.GetFile($_.ExecutablePath).ShortPath -eq $f.GetFile($n).ShortPath) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2"',
       ExpandConstant('{app}\runtime\node'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

@@ -431,7 +431,7 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
   // The command Setup runs to end the web browser's helper: a Windows account may be called O'Brien.
   test('Setup’s own PowerShell command has no path inside its text', () => {
     const iss = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'windows', 'kriya-one-native.iss'), 'utf8').replaceAll('\r\n', '\n');
-    const cmd = iss.match(/-Command "(Get-CimInstance[\s\S]*?)"',\n/)?.[1];
+    const cmd = iss.match(/-Command "(\$f = New-Object[\s\S]*?)"',\n/)?.[1];
     assert.ok(cmd, 'the command');
     assert.doesNotMatch(cmd, /ExpandConstant/);
     const r = spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-Command', `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseInput($env:CMD, [ref]$null, [ref]$e); $e.Count`], { encoding: 'utf8', env: { ...process.env, CMD: cmd.replaceAll("''", "'") } });
