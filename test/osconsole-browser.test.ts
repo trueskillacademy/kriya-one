@@ -128,7 +128,7 @@ describe('Kriya’s own row in AI Workforce', () => {
     await w.locator('.w-head h2', { hasText: /^Kriya$/ }).waitFor();
     assert.equal(await w.locator('.w-row').first().locator('b').textContent(), 'Kriya', 'first, above the workers');
     assert.equal(await w.locator('.w-row[aria-current]').getAttribute('data-id'), 'kriya');
-    assert.match(await w.locator('.w-job').innerText(), /Nothing (to do|is running) right now/);
+    await w.locator('.w-job', { hasText: /Nothing (to do|is running) right now/ }).waitFor(); // on a slow computer it comes a moment after “Ready”
     await both(p, 'desk-ready');
     await p.fill('#kriya > .k-ask textarea', 'Show me your steps');
     await p.press('#kriya > .k-ask textarea', 'Enter');

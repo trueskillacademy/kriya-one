@@ -49,6 +49,7 @@ phone. There are also usage widgets, desktop shortcuts to your apps, and Google'
   machine, the numbers come from there: update Kriya Host on that machine first.
 - **Small repairs**: on a phone, an open app's title row stays clear of the status bar. The small Kriya window no longer cuts off letters. A
   mouse click on the icon in a window's title bar opens its menu.
+- **No standstill on Linux**: when Kriya looked for a newer Antigravity, the whole server could stop for a moment. It no longer does.
 
 ### Workers on your other computers
 
@@ -149,7 +150,7 @@ is shorter, every approval has a plain Deny, and your assistant starts each conv
 
 - **Shorter Settings**: Skills, Automations, Keys for tools, Saved website logins and Vocabulary each have a page of their own with search.
   You see what an import of words will add before you add it.
-- **Mail: several Gmail accounts**: the Gmail tool is now called Mail. Add more Gmail accounts in Settings → **Sign-ins** → **Email** (Advanced), and ask by
+- **Mail: several Gmail accounts**: the Gmail tool is now called Mail. Add more Gmail accounts in Settings → **Sign-ins** → **Email**, and ask by
   account. Every request to send says which account it goes out from, and an approved mail goes out once. A Gmail you already use goes
   on working.
 - **Your brand's design**: add a `DESIGN.md` with your colours, fonts and spacing under **Name & logo** (Advanced), and pages and slides match it.
@@ -159,8 +160,8 @@ is shorter, every approval has a plain Deny, and your assistant starts each conv
 ### Install and running
 
 - **Quieter when idle**: tools and the code graph start when they are first needed, and the page rests when nothing happens.
-- **Easier installs**: if a company firewall blocks getkriya.in, the Kriya Host installer tries a second address, with the same checks. A
-  failed download is tried once more. Uninstalling on a Mac leaves less behind.
+- **Easier installs**: if a company firewall blocks getkriya.in, Kriya One's installers try a second address, with the same checks. On a Mac,
+  a failed download is tried once more. Uninstalling on a Mac leaves less behind.
 - A computer with a development build of Kriya Host says so, and Kriya asks before it installs an older one.
 
 ### Fixed

@@ -73,7 +73,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 - **Native Mac apps**: when Kriya runs on a Mac, Add New App can make a normal Mac program with its own window and Dock icon. Choose Swift, which needs Xcode or Apple's Command Line Tools, or web pages in a Mac window, on Apple silicon.
 - **Your apps on your own computer or phone**: right-click an app's icon and choose Put on this computer's desktop, or Put on your home screen. Web apps have to be online first; Kriya desktop apps work while Kriya runs.
-- **Several Gmail accounts**: the Gmail tool is now called Mail. Add accounts in Settings → Sign-ins → Email (Advanced). Every request to send says which account it goes out from.
+- **Several Gmail accounts**: the Gmail tool is now called Mail. Add accounts in Settings → Sign-ins → Email. Every request to send says which account it goes out from.
 - **Shorter Settings**: skills, automations, keys, saved logins and vocabulary each have a page of their own with search.
 - **Open apps are up to date when you come back**, after your phone slept or the connection was lost. Apps no longer flicker between two views after quick clicks.
 - **Recently closed**: the list of canvases has the last 20 closed items. One click opens an item again.
@@ -86,7 +86,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Install
 
 - **Clean up other computers**: Settings → System & diagnostics → Disk (Advanced) shows what finished workers left there. You choose what goes, and it stays in a trash folder for 7 days.
-- **Easier installs**: if a company firewall blocks getkriya.in, the Kriya Host installer tries a second address with the same checks. A failed download is tried once more.
+- **Easier installs**: if a company firewall blocks getkriya.in, Kriya One's installers try a second address with the same checks. On a Mac, a failed download is tried once more.
 - **Quieter when idle**: tools start when they are first needed, and the page rests when nothing happens.
 - **Known limits**: native apps can't be made on Windows or Linux. Nobody has tried this version on a real Windows PC, and what is new for phones was tested only in a browser at phone size.
 
@@ -113,13 +113,13 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Comment on any app (in the OS view)**: press the target button in an app's title bar, tap what should change, and write or say it. Kriya gets it all as one message with a screenshot.
 - **Live review (in the OS view)**: change an app you made while you watch, in a copy. Press Freeze when you like it; your entries stay, and you can go back.
 - **Kriya's chat in full screen (in the OS view)**: press the button with the four corners at the top of Kriya's window.
-- **App icons**: let Kriya make one, or right-click an app and choose Change icon.
+- **App icons**: let Kriya make one, or right-click an app you made with Add New App and choose Change icon.
 - **Your own apps can use Kriya**: make a key in Settings → Sign-ins → Connected apps. An app can listen, speak or have an AI worker that uses only the app's own actions. The sample app Live Captions turns spoken English into Hindi text.
 
 ### Install
 
 - **The backup before an update keeps what matters first**: memory, settings, sign-ins, chats and app data. It stops at 1 GB; drafts and other big folders are then left out, and the log names them.
-- **Known limits**: Live review doesn't run on Windows, and works only with Claude or a local model. Nobody has tried this version on a real Windows PC yet.
+- **Known limits**: Live review doesn't run on Windows, and works only with Claude or a local model. Nobody has tried this version on a real Windows PC yet. The sample app Live Captions does not start if Kriya's folder is reached through a link; use the real folder.
 
 ## 0.5.10 (2026-12-28)
 
