@@ -1,4 +1,4 @@
-# Builds the shell on Windows, and looks at the result without starting it. NOT RUN YET: written on Linux, see BUILD.md.
+# Builds the shell on Windows, and looks at the result without starting it. See BUILD.md.
 #   powershell -ExecutionPolicy Bypass -File native-shell\build-windows.ps1              x64 and arm64
 #   powershell -ExecutionPolicy Bypass -File native-shell\build-windows.ps1 -Only x64    one of them
 # Result: native-shell\out\, with the size and SHA-256 for server/osshellparts.ts

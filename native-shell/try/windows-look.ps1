@@ -1,5 +1,5 @@
 # What try/windows.mjs can't see by itself: the windows of a program, a click on Yes, where a Start menu entry leads.
-# NOT RUN YET: written on Linux, see BUILD.md.
+#
 param(
   [Parameter(Mandatory)] [ValidateSet('windows', 'yes', 'shot', 'link', 'version')] [string] $Do,
   [int] $Id = 0,

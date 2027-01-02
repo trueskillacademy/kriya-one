@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Tries the compiled Windows shell for real, with Kriya's own code: makes the sample "Voice notes" for a person whose
 // name has spaces and other letters, starts it, looks whether its window and its page came up, answers its questions,
-// changes it while it is open and after, and removes it. NOT RUN YET: written on Linux, see BUILD.md.
+// changes it while it is open and after, and removes it.
 //   node native-shell\try\windows.mjs <shell.exe> [folder for screenshots]
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

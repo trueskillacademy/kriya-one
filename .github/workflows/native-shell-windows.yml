@@ -5,7 +5,6 @@
 # "Run workflow" only once this file is on the default branch. Build only: no secrets, no signing, no publishing,
 # no release. The files and their SHA-256 are kept as a workflow artifact for 14 days. Publishing them and filling in
 # PINS (server/osshellparts.ts) is done by a person, with exactly these files.
-# NOT RUN YET: written and checked with actionlint on Linux.
 name: Native app shell (Windows)
 
 on:

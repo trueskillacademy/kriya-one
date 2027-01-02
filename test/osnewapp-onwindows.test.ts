@@ -73,9 +73,10 @@ test('the Start menu entry, notifications, and a person whose name has spaces an
   const home = path.join(tmpDir('newapp-names'), 'Łukasz van den Berg');
   const places = placesFor('win32', home, { LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming') });
   const ran: { file: string; args: string[]; env?: Record<string, string> }[] = [];
+  let empty = Buffer.alloc(0);
   const run = async (file: string, args: string[], env?: Record<string, string>) => {
     ran.push({ file, args, env });
-    if (env) fs.writeFileSync(path.join(env.KRIYA_MENU!, env.KRIYA_TMP!), 'broke off'), fs.writeFileSync(env.KRIYA_LINK!, 'link');
+    if (env) empty = fs.readFileSync(path.join(env.KRIYA_MENU!, env.KRIYA_TMP!)), fs.writeFileSync(path.join(env.KRIYA_MENU!, env.KRIYA_TMP!), 'broke off'), fs.writeFileSync(env.KRIYA_LINK!, 'link');
     return { ok: true, out: '' };
   };
   const pack = (permissions: string[]) => packApp({ system: 'win32', shell: path.join(import.meta.dirname, 'fixtures', 'osnewapp', 'tiny.exe'), app: readAppFile({ permissions }, { name: '时间 & "co"', slug: 'time' }), files: [{ rel: 'index.html', data: Buffer.from('x') }], icon: { size: 256, data: Buffer.alloc(256 * 256 * 4, 90) }, places, run });
@@ -83,7 +84,10 @@ test('the Start menu entry, notifications, and a person whose name has spaces an
   const [link, ...reg] = ran;
   assert.match(link!.file, /powershell\.exe$/);
   assert.doesNotMatch(link!.args.join(' '), /时间|Łukasz|"/, 'no name and no quote inside the script');
-  assert.match(link!.env!.KRIYA_TMP!, /^[\x20-\x7e]+\.lnk$/, 'WScript.Shell writes only plain names');
+  assert.match(link!.env!.KRIYA_TMP!, /^[\x20-\x7e]+\.lnk$/);
+  assert.equal(empty.subarray(0, 20).toString('hex'), '4c0000000114020000000000c000000000000046', 'an empty link is there for Explorer to fill in');
+  assert.equal(empty.length, 80);
+  assert.doesNotMatch(link!.args.join(' '), /WScript/, 'it can’t write into the folder of a person called Łukasz');
   assert.deepEqual([link!.env!.KRIYA_EXE, link!.env!.KRIYA_DIR], [r.open, r.path]);
   assert.deepEqual(fs.readdirSync(places.menu), ['时间 & co.lnk']);
   assert.deepEqual(reg.map((x) => [x.args[0], x.args[1], x.args[3], x.args[7]]), [['add', 'HKCU\\Software\\Classes\\AppUserModelId\\one.kriya.app.time', 'DisplayName', '时间 & "co"'], ['add', 'HKCU\\Software\\Classes\\AppUserModelId\\one.kriya.app.time', 'IconUri', path.join(r.path, 'app', 'icon.png')]]);

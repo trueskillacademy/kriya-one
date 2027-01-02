@@ -94,16 +94,13 @@ export function desktopEntry(app: AppFile, exe: string, icon: string): string {
 }
 
 /**
- * The start menu entry: the paths travel in the environment, never inside the script's text. WScript.Shell makes it, but
- * can't write a name or a path outside this Windows' own code page (a user called Łukasz, an app called 时间): so it makes
- * an empty one with a plain name, Explorer's own link object fills it in, and it gets its name last. It is read back.
+ * The start menu entry: the paths travel in the environment, never inside the script's text. WScript.Shell can't write a
+ * name or a folder outside this Windows' own code page (a user called Łukasz, an app called 时间). So Kriya writes an empty
+ * link (EMPTY_LINK), Explorer's own link object fills it in, and it gets its name last. It is read back.
  */
 const LINK = [
   "$ErrorActionPreference='Stop'",
   '$new=Join-Path $env:KRIYA_MENU $env:KRIYA_TMP',
-  '$w=(New-Object -ComObject WScript.Shell).CreateShortcut($new)',
-  "$w.TargetPath=Join-Path $env:SystemRoot 'explorer.exe'",
-  '$w.Save()',
   '$dir=(New-Object -ComObject Shell.Application).NameSpace($env:KRIYA_MENU)',
   '$l=$dir.ParseName($env:KRIYA_TMP).GetLink',
   '$l.Path=$env:KRIYA_EXE',
@@ -114,6 +111,12 @@ const LINK = [
   'Move-Item -LiteralPath $new -Destination $env:KRIYA_LINK -Force',
   'if($read -ne $env:KRIYA_EXE){Write-Output $read;exit 3}',
 ].join(';');
+/** A link that leads nowhere ([MS-SHLLINK]): the header of 76 bytes, then the end mark of four. */
+const EMPTY_LINK = Buffer.alloc(80);
+EMPTY_LINK.writeUInt32LE(76, 0);
+Buffer.from('0114020000000000c000000000000046', 'hex').copy(EMPTY_LINK, 4); // what a link is called in Windows
+EMPTY_LINK.writeUInt32LE(0x80, 20); // its texts are Unicode
+EMPTY_LINK.writeUInt32LE(1, 60); // an ordinary window
 /** Windows shows notifications only of programs it knows by an id; for one without an installer this entry is enough. */
 const KNOWN_AS = 'HKCU\\Software\\Classes\\AppUserModelId\\';
 /** By its full path: what else is called powershell on the PATH does not matter. */
@@ -287,6 +290,7 @@ export async function packApp(a: PackArgs): Promise<Packed> {
     } else if (system === 'win32') {
       fs.mkdirSync(places.menu, { recursive: true });
       const link = `kriya-${slug}.new.lnk`;
+      fs.writeFileSync(p.join(places.menu, link), EMPTY_LINK);
       const r = await run(system32('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', LINK], { KRIYA_MENU: places.menu, KRIYA_TMP: link, KRIYA_LINK: p.join(places.menu, `${name}.lnk`), KRIYA_EXE: open, KRIYA_DIR: target });
       fs.rmSync(p.join(places.menu, link), { force: true }); // there only if it broke off
       if (!r.ok) console.error(`newapp: no start menu entry for ${app.id}: ${r.out.slice(0, 200)}`);
