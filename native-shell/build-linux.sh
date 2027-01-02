@@ -2,7 +2,7 @@
 # Builds the shell on Linux, for the kind of computer this is (x64 or arm64), in a throwaway Docker container with
 # Ubuntu 22.04, so that it starts there and on anything newer. Nothing is installed on this computer. See BUILD.md.
 #   native-shell/build-linux.sh        result: native-shell/out/, with the size and SHA-256 for server/osshellparts.ts
-#   native-shell/build-linux.sh --try  the same, then try/linux.mjs inside the container, without a screen
+#   native-shell/build-linux.sh --try  the same, then tried inside the container, without a screen (after npm ci)
 #   CPUS=4 native-shell/build-linux.sh how many cores it may use (default: half of them)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -28,7 +28,7 @@ if [ "${1:-}" != --inside ]; then
     docker build -q --build-arg RUST_VERSION="$RUST_VERSION" --target try -t "$image-try" - < linux.Dockerfile >/dev/null
     node="$(readlink -f "$(command -v node)")"
     docker run --rm --init --cpus "$cpus" --user "$(id -u):$(id -g)" --network none -e HOME=/tmp -v /etc/passwd:/etc/passwd:ro -v "$PWD/..:/repo:ro" -v "$node:/usr/local/bin/node:ro" -v "$PWD/out:/out" -w /repo "$image-try" \
-      node native-shell/try/linux.mjs "/out/$f" /out
+      sh -c "node native-shell/try/linux.mjs /out/$f /out && node native-shell/try/more.mjs /out/$f && KRIYA_SHELL_DIST=/out APP_SHOTS=/out node --test test/osnewapp-linux.test.ts"
   fi
   exit 0
 fi

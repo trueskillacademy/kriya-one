@@ -9,8 +9,9 @@ permissions beside it. The finished app runs without Kriya and without a browser
 |---|---|---|
 | Mac, Apple silicon | yes, macOS 15.6.1 | made, signed and checked as files, with the real program. **Never started yet:** the list below is open |
 | Mac, Intel | yes, on the same Mac | not at all: its line in `PINS` stays `null` until somebody runs it on an Intel Mac |
-| Linux, arm64 | yes | yes, without a screen (`try/linux.mjs`). Not published |
-| Windows | no | no |
+| Linux, x64 | yes, in the Ubuntu 22.04 container | yes, on an invisible screen, on Ubuntu 22.04 and 26.04: `try/linux.mjs`, `try/more.mjs`, and made, changed and removed by Kriya (`test/osnewapp-linux.test.ts`). Not on a real screen, no recording. Not published |
+| Linux, arm64 | an earlier state of it | that one, without a screen. `build-linux.sh --try` has not run on arm64 yet |
+| Windows, x64 and arm64 | no. Its code compiles with another compiler (MinGW), which is not the file to publish | no: never started on Windows |
 
 While a system's line in `PINS` (`server/osshellparts.ts`) is `null`, Kriya does not offer native apps there. A line whose
 file is not at its address yet: the card is there, and the download says calmly that the parts are not available yet.
@@ -37,14 +38,26 @@ that the Command Line Tools are missing.
 
 ## Windows
 
-Needs: Windows 10 or 11, the Microsoft C++ Build Tools ("Desktop development with C++", with the ARM64 tools for the
+**Nothing here has run on Windows yet.** The scripts were checked on Linux for mistakes in their form only.
+
+On GitHub: Actions → **Native app shell (Windows)** → Run workflow (`.github/workflows/native-shell-windows.yml`). It builds x64
+and arm64 and keeps the files with their SHA-256. On fresh computers it then runs `try/windows.mjs`: "Voice notes" is made with
+Kriya's own code, started, its window and page looked for, its questions answered, changed while it is open and after, removed.
+Look at its pictures too.
+
+On a PC. Needs: Windows 10 or 11, the Microsoft C++ Build Tools ("Desktop development with C++", with the ARM64 tools for the
 second build), Rust, Node 24, this repository.
 
 1. `powershell -ExecutionPolicy Bypass -File native-shell\build-windows.ps1` makes `native-shell\out\kriya-app-shell-win32-x64.exe`
-   and `-arm64.exe` and prints their lines for `PINS`.
-2. `node native-shell\try\pack-sample.mjs native-shell\out\kriya-app-shell-win32-x64.exe` makes "Voice notes" and its
+   and `-arm64.exe` and prints their lines for `PINS`. It stops if a file names a folder of this PC, is for the wrong processor, or
+   needs a C++ runtime that not every Windows has.
+2. `node native-shell\try\windows.mjs native-shell\out\kriya-app-shell-win32-x64.exe shots` tries it. Windows open and close.
+3. `node native-shell\try\pack-sample.mjs native-shell\out\kriya-app-shell-win32-x64.exe` makes "Voice notes" and its
    Start menu entry. Open it from the Start menu.
-3. Go through the list below. Then once more on a new Windows without any of these tools, and look at what SmartScreen says.
+4. Go through the list below. Then once more on a new Windows without any of these tools. Copy a made app to another PC by
+   download or mail, and look at what SmartScreen says: the apps are not signed.
+
+An app without WebView2 (Windows 10 may lack it) says so and ends; Kriya says it before it makes an app.
 
 ## The list, on each system
 
@@ -67,12 +80,23 @@ second build), Rust, Node 24, this repository.
 
 ## Linux
 
-`cargo build --release --locked` with GTK 3, WebKitGTK 4.1 and ALSA development packages. Then
-`node native-shell/try/linux.mjs <shell>` (needs Xvfb, xdotool, dbus-daemon) tries it without a screen. There is no recording of the computer's sound on Linux.
+Needs: Docker, Node 24, and `npm ci` in this repository for the tries. x64 on an x64 computer, arm64 on an arm64 one.
+
+`native-shell/build-linux.sh --try` builds in a container with Ubuntu 22.04, so that the program also starts on that and anything
+newer, and prints the line for `PINS`. It stops if the file names a folder, needs a newer glibc than 2.35, or a library Kriya
+does not look for. Then `try/linux.mjs` and `try/more.mjs` try it in the container without a screen, and
+`test/osnewapp-linux.test.ts` goes the whole way through Kriya.
+
+To try it on the computer itself (needs Xvfb, xdotool, dbus-daemon): `node native-shell/try/linux.mjs <shell>`, and
+`KRIYA_SHELL_DIST=<folder with the file> node --test test/osnewapp-linux.test.ts`.
+
+People need WebKitGTK 4.1, GTK 3 and ALSA; most desktops have them. Kriya looks for them before it makes an app
+(`server/osshellneeds.ts`) and names the package. The icon in the bar also needs libayatana-appindicator3: without it the app works
+and says so. What the computer plays can't be recorded on Linux.
 
 ## Publishing (only after an explicit yes)
 
 Upload the file the pin names to the address in `PARTS_URL` + version, and beside it the notices of its crates:
-`node native-shell/notices.mjs aarch64-apple-darwin <file>` (needs `cargo install cargo-license`). It stops at a crate that is
+`node native-shell/notices.mjs aarch64-apple-darwin <file>` (needs `cargo install cargo-license`; the first word is the system: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` and so on). It stops at a crate that is
 GPL only; today there is none, and five are MPL-2.0, used unchanged. A new build is a new `SHELL_VERSION`: files at an
 address never change.

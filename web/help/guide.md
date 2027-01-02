@@ -1084,7 +1084,7 @@ on the right. Your work and your conversation are the same in both.
   On a Mac there is a third kind, **Native OS app** (see below).
   The icon fills up while Kriya works; click it to see the work or to stop. A new app has to show changes by itself while it
   is open: Kriya checks that, and has it repaired up to twice. When it is ready, it opens from its icon.
-- **Native OS app** (only when Kriya runs on a Mac): a normal Mac program with its own window and Dock icon.
+- **Native OS app** (when Kriya runs on a Mac): a normal Mac program with its own window and Dock icon.
   It goes into the **Applications** folder inside your home folder and also works without Kriya and without the internet. The
   app is made for the computer Kriya runs on. For a Mac you look from, see **Where should it run?** below.
   Under **How it is made** you choose:
@@ -1098,6 +1098,18 @@ on the right. Your work and your conversation are the same in both.
 
   The choice stays for another try and for later changes. **Remove** takes only the icon off Kriya's desktop; to
   delete the program, move it to the Trash in Finder.
+- **Native OS app on Linux and Windows:** only if **Add New App** shows this kind there. It is made from web pages, in a window of
+  its own; Swift is for the Mac. The app can only do what its list allows, and asks you first. It opens from Kriya, and from the
+  app menu (Linux) or the Start menu (Windows) of the computer Kriya runs on.
+  - **If a part is missing:** Linux needs WebKitGTK 4.1, Windows needs Microsoft Edge WebView2. Kriya says so before it makes the
+    app, and what to install. Kriya does not install it. Linux must be Ubuntu 22.04, Debian 12 or newer, or as new as that.
+  - **The computer's sound** can't be recorded on Linux. Kriya tells you before it builds such an app. The microphone can be used.
+  - **To change the app,** ask Kriya as for any other. What you saved in it stays. On Linux, close it and open it again to see the
+    change. On Windows an open app can't be changed: close it, and Kriya puts the change in.
+  - **To remove it,** right-click its icon → **Remove app**. The program and its menu entry are deleted. What you saved in it stays,
+    unless you tick **Also delete what was saved in it**.
+  - **If you give a Windows app to somebody else,** Windows SmartScreen may warn them, because the app is not signed. They should
+    open it only if they know it comes from you.
 - **Where should it run?** Kriya asks this instead when it runs on another computer and you look at it from a Mac.
   - **On this MacBook**: a Mac app in the **Applications** folder inside your home folder on that Mac. Kriya writes it, the Mac
     builds it, opens it and keeps its data. It works offline and without Kriya. This needs Kriya's Mac program (not only a
