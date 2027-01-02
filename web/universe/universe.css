@@ -285,6 +285,7 @@
 .os-menu hr { height: 1px; margin: 5px 8px; border: 0; background: var(--hair); }
 .os-toast { position: absolute; z-index: 1100; left: 50%; bottom: calc(var(--dock) + 14px); translate: -50% 0; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100% - 24px)); padding: 10px 16px; border-radius: 14px; background: var(--glass-2); box-shadow: var(--drop), 0 0 0 1px var(--edge); font-weight: 500; }
 .os-toast .btn { flex: none; min-height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--well-2); font-weight: 600; }
+.os-away { top: 48px; bottom: auto; width: max-content; } /* under the top bar: the other notes stand above the dock */
 .os-dialog { max-width: min(940px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); padding: 20px 24px 24px; border: 0; border-radius: 22px; background: var(--ts-surface); color: var(--ts-text); box-shadow: 0 30px 90px rgb(4 8 30 / .5), 0 0 0 1px var(--ts-border); }
 .os-dialog::backdrop { background: rgb(5 9 30 / .45); }
 .os-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }

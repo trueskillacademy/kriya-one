@@ -90,6 +90,8 @@ export async function kriyaOne({ userHome, fresh = false, engine = false, pace =
       meanwhile?.();
       await start();
     },
+    /** Kriya's server stands still: its connections stay open, nothing is answered. */
+    freeze: (on: boolean) => process.kill(server.pid!, on ? 'SIGSTOP' : 'SIGCONT'),
     async close() {
       await browser.close().catch(() => {});
       await killTracked(server);

@@ -51,6 +51,8 @@ Claude Code works now. There was no public 0.5.15.
 - **Small repairs**: on a phone, an open app's title row stays clear of the status bar. The small Kriya window no longer cuts off letters. A
   mouse click on the icon in a window's title bar opens its menu.
 - **No standstill on Linux**: when Kriya looked for a newer Antigravity, the whole server could stop for a moment. It no longer does.
+- **When Kriya doesn't answer, the OS view says so**: a message with **Reload** stays until Kriya answers again. Before, the page could be an
+  empty desktop that said nothing.
 
 ### Windows
 

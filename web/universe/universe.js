@@ -20,6 +20,7 @@ import { talkFor, typing } from './kriya/talk.js';
 import { canvasFront, typingWatch } from './canvasfront.js';
 import { liveReview } from './live/index.js';
 import { clockText, dayText } from './widgets.js';
+import { makeReach } from './reach.js';
 import { asideFor, follows, nextApp, touches, undoView } from './universelib.js';
 import { addGrips, pull } from './windowhands.js';
 import { cleanInfo, thinWindow } from './thinwin.js';
@@ -50,6 +51,8 @@ function remember(patch) {
 }
 
 let S = null; // the server's state
+// Before the first call to Kriya: that one may be the one that gets no answer.
+const reach = makeReach({ reload: () => (settled && remember({ again: windowsNow() }), location.reload()) });
 let leaving = false;
 let desktop = null; // desktop.js and phone.js, made once the `desk` object is there
 let phone = null;
@@ -111,6 +114,7 @@ function connect() {
   };
   sock.onclose = (e) => {
     if (leaving || e.code === 4409) return;
+    reach.look();
     void renew();
     setTimeout(connect, Math.min(10_000, 500 * 2 ** tries++));
   };
@@ -1073,14 +1077,15 @@ async function setUpDesktop() {
 }
 
 async function load() {
-  for (let n = 0; !apps.size; n++) {
+  while (!apps.size) {
     try {
       for (const a of (await api('options')).apps) if (!a.hidden) apps.set(a.id, a);
-    } catch (e) {
-      if (!n) desk.toast('Kriya is still starting. I try again by myself.');
+    } catch {
+      reach.load(false);
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
+  reach.load(true);
   drawDock();
   await setUpDesktop().catch((e) => (console.error(e), desk.toast('The desktop did not load all of its parts. Open this page again.')));
   $('set').hidden = !apps.has('settings');
