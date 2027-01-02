@@ -219,17 +219,21 @@ function Backup-Cli([string]$root, [string[]]$cliArgs) {
   if ($LASTEXITCODE -ne 0) { return $null }
   return ($out -join "`n").Trim()
 }
-# The kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below.
-function Put-Back {
+# A kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below. It is removed only when all of
+# it arrived: until then it is the one whole copy, and the next run tries again.
+function Put-Back([string]$from = $Keep) {
+  $whole = $true
   foreach ($p in $Parts) {
-    $src = Join-Path $Keep $p; $dst = Join-Path $AppDir $p
+    $src = Join-Path $from $p; $dst = Join-Path $AppDir $p
     if (-not (Test-Path -LiteralPath $src)) { continue }
     Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue
     # A file in use keeps its folder: moved there, the old version would land inside it (app\app) and never start.
-    if (Test-Path -LiteralPath $dst) { Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue }
-    else { Move-Item -LiteralPath $src -Destination $dst }
+    if (Test-Path -LiteralPath $dst) {
+      Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+      foreach ($f in (Get-ChildItem -LiteralPath $src -Recurse -File -Force)) { if (-not (Test-Path -LiteralPath (Join-Path $dst $f.FullName.Substring($src.Length + 1)))) { $whole = $false; break } }
+    } else { Move-Item -LiteralPath $src -Destination $dst }
   }
-  Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue
+  if ($whole) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
 }
 try {
   # A kept copy left over: an earlier update was cut short (power loss, a closed window) before its new version
@@ -241,6 +245,7 @@ try {
       $up = [bool](Healthz)
       Stop-Shell; if ($up) { Native 'stop' }
       Put-Back
+      if (Test-Path -LiteralPath (Join-Path $Keep '.complete')) { Die "a file of Kriya One is in use, so the previous version could not be put back whole. Restart Windows, then run this again. Your data was not touched." }
       if ($up) { Native 'start' }
     } else { Remove-Item -LiteralPath $Keep -Recurse -Force -ErrorAction SilentlyContinue }
   }
@@ -262,8 +267,7 @@ try {
       if ($OldPids.Count) { Start-Shell }
       Die "the light backup $BId could not be put back (see $Cache\install-app.log): Kriya One $OldVer keeps running, nothing else was changed"
     }
-    foreach ($p in $Parts) { $src = Join-Path $Previous $p; if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath (Join-Path $AppDir $p) -Recurse -Force -ErrorAction SilentlyContinue; Move-Item -LiteralPath $src -Destination (Join-Path $AppDir $p) } }
-    Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
+    Put-Back $Previous
     if ($WasUp) { Native 'start' }
     if ($OldPids.Count -or -not $NoOpen) { Start-Shell }
     Journal 'rolled_back' "rolled back by request to $V, with the light backup $BId"

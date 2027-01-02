@@ -30,7 +30,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
 ## What's new in 0.5.16
 
-- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Before, voice only failed.
+- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Until then voice runs in Kriya's window.
 - **Claude Code works in the chat on Windows**: up to 0.5.14 it could not run there. Now it does, also on a PC without Git for Windows.
 - **Antigravity can be installed on Windows**: Kriya takes Google's own program and checks it first.
 - **Add to a request while Kriya works**: what you type or say goes into the running work, in Classic, in the OS view, on the phone and from Telegram. One reply covers all of it, and under each message you see whether it was taken in. Stop ends all of it. With Codex and Antigravity it waits as before.

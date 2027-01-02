@@ -2,7 +2,9 @@
 // Kriya may not pass it on. Without it: nothing is downloaded or started, one calm card with Microsoft's own download and
 // "Check again"; the check goes on with the set-up in the running Kriya.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { tmpDir } from './harness.ts';
@@ -115,4 +117,16 @@ test('the package, its workflow and the licence list have no Microsoft runtime f
   const root = path.resolve(import.meta.dirname, '..');
   for (const f of ['scripts/package-windows-native.ps1', '.github/workflows/build-windows-native.yml', 'THIRD_PARTY_LICENSES.md'])
     assert.doesNotMatch(fs.readFileSync(path.join(root, f), 'utf8'), /bundle-vcruntime|vendor\\vcruntime/, f);
+});
+
+const PWSH = [process.env.PWSH, path.join(os.homedir(), '.cache', 'kriya-formal', 'pwsh', 'pwsh'), '/usr/bin/pwsh', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'].find((p) => p && fs.existsSync(p));
+test('the package build stops at any file of that runtime: a third one, one elsewhere, one that is not Python’s', { skip: !PWSH && 'no PowerShell' }, () => {
+  const ps1 = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'package-windows-native.ps1'), 'utf8').replaceAll('\r\n', '\n');
+  const stage = tmpDir('vc-stage-');
+  const at = (f: string) => (fs.mkdirSync(path.dirname(path.join(stage, f)), { recursive: true }), fs.writeFileSync(path.join(stage, f), 'x'));
+  for (const f of ['app/vendor/progtools/python/vcruntime140.dll', 'app/vendor/progtools/python/msvcp140.dll', 'app/vendor/vcruntime/vcruntime140_1.dll', 'shell/VC_redist.x64.exe', 'shell/ffmpeg.dll']) at(f);
+  const run = path.join(tmpDir('vc-run-'), 'run.ps1');
+  fs.writeFileSync(run, `${ps1.match(/^function Get-ForbiddenVcFiles\b[\s\S]*?^\}/m)![0]}\nGet-ForbiddenVcFiles '${stage}' | ForEach-Object { Split-Path -Leaf $_ }`);
+  const r = spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', run], { encoding: 'utf8' });
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/).sort(), ['VC_redist.x64.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'], r.stderr);
 });

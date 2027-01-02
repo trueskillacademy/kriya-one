@@ -330,6 +330,23 @@ $hookOk = ($LASTEXITCODE -eq 0)
 Write-Host $hookJson
 if (-not $hookOk) { throw "release-no-test-hooks failed for the $Flavor flavour (stage $StageDir)" }
 
+# ---------------------------------------------------------------- 5b. No file of Microsoft's Visual C++ runtime is passed on
+# One exception, decided by the owner: the two files that are part of Python for Windows, which Python's licence covers.
+function Get-ForbiddenVcFiles([string]$stage) {
+  $python = Join-Path $stage 'app/vendor/progtools/python'
+  $allowed = @{ 'vcruntime140.dll' = 'd5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066'; 'vcruntime140_1.dll' = '1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f' }
+  $licence = Join-Path $stage 'app/vendor/progtools/licenses/python-LICENSE.txt'
+  foreach ($f in (Get-ChildItem -LiteralPath $stage -Recurse -File -Force)) {
+    if ($f.Name -notmatch '^((vcruntime|msvcp|msvcr|concrt|vccorlib|vcomp|vcamp|mfcm?)\d+.*\.dll|vc_?redist.*)$') { continue }
+    $ok = $allowed.ContainsKey($f.Name) -and $f.DirectoryName -eq (Get-Item -LiteralPath $python -ErrorAction SilentlyContinue).FullName -and
+      (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash -eq $allowed[$f.Name] -and
+      (Test-Path -LiteralPath $licence) -and (Select-String -LiteralPath $licence -SimpleMatch 'Microsoft Distributable Code' -Quiet)
+    if (-not $ok) { $f.FullName }
+  }
+}
+$vc = @(Get-ForbiddenVcFiles $StageDir)
+if ($vc.Count) { throw "verification failed: files of Microsoft's Visual C++ runtime may not be passed on: $($vc -join ', ')" }
+
 # ---------------------------------------------------------------- 6. Compile unsigned .exe with Inno Setup (ISCC.exe)
 $exeName = if ($Flavor -eq 'lab') { "KriyaOneLab-Setup-$Version-x64-unsigned.exe" } else { "KriyaOne-Setup-$Version-x64-unsigned.exe" }
 $exePath = Join-Path $OutDir $exeName

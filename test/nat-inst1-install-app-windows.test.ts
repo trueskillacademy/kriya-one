@@ -357,6 +357,65 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     }
   });
 
+  // 2 Jan 2027, Windows 11: a file in use kept the folder, and the old version landed inside it (app\\app).
+  // Here a folder nobody may change stands for a file in use.
+  test('-Rollback with a file in use: the previous version goes into its folder, not inside it', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-busy'), TLS);
+    release(path.join(ROOT, 'rel-busy'), { backup: true });
+    const m = await pc('busy', { backup: true });
+    const busy = path.join(m.app, 'app', 'tools');
+    try {
+      const r = await install(m, ch);
+      assert.equal(r.code, 0, r.err + r.out);
+      for (const p of running(m.app)) pids.add(p);
+      fs.mkdirSync(busy, { recursive: true });
+      fs.writeFileSync(path.join(busy, 'in-use'), '');
+      fs.chmodSync(busy, 0o555);
+      const rb = await install(m, ch, { KRIYA_HEALTH_TIMEOUT_S: '8' }, ['-Rollback']);
+      assert.equal(rb.code, 0, rb.err + rb.out);
+      assert.ok(!fs.existsSync(path.join(m.app, 'app', 'app')), 'not inside');
+      assert.equal(buildAt(m.app), B1);
+      assert.equal(await build(m.port), B1);
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      fs.chmodSync(busy, 0o755);
+      ch.close();
+    }
+  });
+
+  test('what can’t all be put back is not thrown away: the kept copy stays until it is whole', () => {
+    const dir = path.join(ROOT, 'putback');
+    const [app, keep] = [path.join(dir, 'One'), path.join(dir, 'One.rollback')];
+    for (const d of [app, keep]) fs.mkdirSync(path.join(d, 'app', 'tools'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'app', 'tools', 'in-use'), '');
+    fs.writeFileSync(path.join(keep, 'app', 'tools', 'needed.mjs'), 'old');
+    fs.writeFileSync(path.join(keep, 'app', 'BUILD_ID'), 'old');
+    const fn = fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r\n', '\n').match(/^function Put-Back\b[\s\S]*?^\}/m)![0];
+    fs.writeFileSync(path.join(dir, 'run.ps1'), `$ErrorActionPreference = 'Stop'\n$AppDir = '${app}'; $Keep = '${keep}'; $Parts = @('app')\n${fn}\nPut-Back`);
+    const run = () => spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8' });
+    fs.chmodSync(path.join(app, 'app', 'tools'), 0o555);
+    try {
+      run();
+      assert.equal(fs.readFileSync(path.join(app, 'app', 'BUILD_ID'), 'utf8'), 'old');
+      assert.ok(fs.existsSync(path.join(keep, 'app', 'tools', 'needed.mjs')), 'the only copy of it');
+    } finally {
+      fs.chmodSync(path.join(app, 'app', 'tools'), 0o755);
+    }
+    run();
+    assert.equal(fs.readFileSync(path.join(app, 'app', 'tools', 'needed.mjs'), 'utf8'), 'old', 'the next run does it');
+    assert.ok(!fs.existsSync(keep));
+  });
+
+  // The command Setup runs to end the web browser's helper: a Windows account may be called O'Brien.
+  test('Setup’s own PowerShell command has no path inside its text', () => {
+    const iss = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'windows', 'kriya-one-native.iss'), 'utf8').replaceAll('\r\n', '\n');
+    const cmd = iss.match(/-Command "(Get-CimInstance[\s\S]*?)"',\n/)?.[1];
+    assert.ok(cmd, 'the command');
+    assert.doesNotMatch(cmd, /ExpandConstant/);
+    const r = spawnSync(PWSH!, ['-NoProfile', '-NonInteractive', '-Command', `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseInput($env:CMD, [ref]$null, [ref]$e); $e.Count`], { encoding: 'utf8', env: { ...process.env, CMD: cmd.replaceAll("''", "'") } });
+    assert.equal(r.stdout.trim(), '0', r.stdout + r.stderr);
+  });
+
   test('NAT-UPDBACKUP1: a new version that does not come up: the app AND the data it migrated are put back', { timeout: 90_000 }, async () => {
     const ch = await channel(path.join(ROOT, 'rel-lb-broken'), TLS);
     release(path.join(ROOT, 'rel-lb-broken'), { backup: true });
@@ -380,7 +439,7 @@ describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on
     const s = fs.readFileSync(SCRIPT, 'utf8');
     const hash = s.indexOf("Get-FileHash -Algorithm SHA256 -LiteralPath $part");
     const unblock = s.indexOf('Unblock-File -LiteralPath $Setup');
-    const run = s.indexOf("Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL'");
+    const run = s.indexOf("Invoke-Setup $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL'");
     assert.ok(hash > 0 && unblock > hash && run > unblock, 'hash → unblock → run');
     assert.match(s, /\$Pinned = @\('github\.com', 'objects\.githubusercontent\.com', 'release-assets\.githubusercontent\.com', 'getkriya\.in', 'kriya-ai\.web\.app'\)/);
     assert.ok(!/Invoke-WebRequest|DownloadFile/.test(s), 'every download goes through the pinned curl path');

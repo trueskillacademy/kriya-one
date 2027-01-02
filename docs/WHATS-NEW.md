@@ -17,7 +17,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Voice
 
-- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Before, voice only failed.
+- **Voice on a new Windows PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable. Kriya now says so first and links to Microsoft's download. Until then voice runs in Kriya's window.
 
 ### Workers & engines
 
@@ -45,8 +45,9 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 ### Install
 
 - **The one-line installer on Windows ends**: it never gave the prompt back. It now shows that it is working, and ends when Kriya is installed.
+- **Updates on Windows after using the web browser**: such an update could fail and leave Kriya unable to start. Fixed.
 - **Networks where IPv6 doesn't work**: commands your assistant runs reach sites over IPv4 there instead of waiting until they fail.
-- **Known limits**: most testing was on Linux. On one Windows 11 PC the installer, the chat, a worker, the web browser and voice from a sound file were tried, but not the Antigravity sign-in or a microphone; on a Mac, scripts tested an earlier build. Native apps on Linux and Windows were tried by scripts only, without a real screen on Linux, and recording sound in them has not been tried. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
+- **Known limits**: most testing was on Linux. On one Windows 11 PC the one-line installer, updates with it, the chat, a worker and the web browser were tried, but not the Update button, the Antigravity sign-in, a microphone or voice after installing Microsoft's component; on a Mac, scripts tested an earlier build. Native apps on Linux and Windows were tried by scripts only, without a real screen on Linux, and recording sound in them has not been tried. Nobody has gone through apps for your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with a real phone, and the Google Cloud sign-in not with a real Google account.
 
 ## 0.5.14 (2026-12-31)
 

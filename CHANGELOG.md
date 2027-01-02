@@ -60,8 +60,11 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
   it does. It also works on a PC without Git for Windows; Claude Code then uses PowerShell, under the same rules as its other shell.
 - **The one-line installer ends**: it waited for Kriya itself to end and so never gave the prompt back. It now says how long it has been
   installing, and ends when the installation is done.
+- **Updates after using the web browser**: on Windows an update could fail and leave Kriya unable to start, once the assistant had used its web
+  browser. Fixed. Putting the old version back works now too when a file is in use.
 - **Voice on a new PC**: voice may need a free component from Microsoft, the Visual C++ Redistributable, which a new Windows doesn't have.
-  Kriya now says so before it downloads anything and links to Microsoft's download. Before, voice only failed.
+  Kriya now says so before it downloads anything and links to Microsoft's download; **Check again** goes on without a restart. Until then voice
+  runs in Kriya's window. Before, voice only failed.
 - **Voice set-up with a graphics card that fails**: the test sentence then runs on the processor, as your own sentences already did. This helps
   on every system.
 - **Antigravity can be installed**: Kriya takes Google's own Windows program and checks it against Google's checksum first.
@@ -90,8 +93,9 @@ Kriya was used on a real Windows 11 PC for the first time. That showed these fau
 
 ### Known limits
 
-- Most testing was on Linux. On one Windows 11 PC the installer, the chat, a worker, the web browser and voice from a sound file were tried; the
-  Antigravity sign-in and a microphone were not.
+- Most testing was on Linux. On one Windows 11 PC the one-line installer, updates with it, the chat, a worker and the web browser were tried. Not
+  tried there: the Update button, the Antigravity sign-in, a microphone, voice after installing Microsoft's component (an earlier build was
+  tried with a sound file), and Kriya on a PC without Git for Windows (only Claude Code by itself).
   On a Mac, scripts tested an earlier build of this version, on one Mac with Apple silicon. Nobody has gone through apps for
   your MacBook or the desktop shortcuts by hand there yet, and the shortcuts have not been tried on a Windows PC, the phone's new look not with
   a real phone, the Google Cloud sign-in not with a real Google account, and a changed native app was not made again on a real Mac yet.

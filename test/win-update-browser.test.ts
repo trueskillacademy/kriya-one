@@ -13,7 +13,7 @@ const one = path.resolve(import.meta.dirname, '..', 'deploy', 'one');
 const read = (f: string) => fs.readFileSync(path.join(one, f), 'utf8').replaceAll('\r\n', '\n');
 const fn = (src: string, name: string) => src.match(new RegExp(`^function ${name}\\b[\\s\\S]*?^\\}`, 'm'))![0];
 const PS = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-const ps = (args: string[]) => spawnSync(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', timeout: 40_000 });
+const ps = (args: string[], cwd?: string) => spawnSync(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', timeout: 40_000, cwd });
 
 /** A stand-in for the helper, run by `node`. */
 async function helper(dir: string, name: string, node = process.execPath) {
@@ -55,15 +55,15 @@ describe('the web browser\'s helper and an update', { skip: process.platform !==
     const iss = read('windows/kriya-one-native.iss');
     const line = iss.match(/'-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "([\s\S]*?)"',\n/)?.[1];
     assert.ok(line, 'the command');
-    const app = tmpDir('win-setup-');
+    const app = path.join(tmpDir('win-setup-'), "O'Brien");
     const node = path.join(app, 'runtime', 'node', 'node.exe');
     fs.mkdirSync(path.dirname(node), { recursive: true });
     fs.copyFileSync(process.execPath, node);
-    // Inno Setup's Pascal: 'a' + ExpandConstant('…') + 'b', '' is one quote.
-    const cmd = line.replace(/' \+\s*ExpandConstant\('\{app\}([^']*)'\) \+ '/, (_m, p) => app + p).replaceAll("''", "'");
+    const cmd = line.replaceAll("''", "'"); // Inno Setup's Pascal: '' is one quote
+    assert.match(iss.slice(iss.indexOf(line)), /^[\s\S]{0,40}?"',\n\s*ExpandConstant\('\{app\}\\runtime\\node'\)/, 'where it runs');
     const [ours, theirs] = [await helper(app, 'browserd.mjs', node), await helper(app, 'browserd.mjs')];
     try {
-      const r = ps(['-Command', cmd]);
+      const r = ps(['-Command', cmd], path.dirname(node));
       assert.equal(await ours.ended(), true, cmd + r.stderr);
       assert.equal(await theirs.ended(), false);
     } finally {
