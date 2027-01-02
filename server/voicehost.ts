@@ -11,6 +11,7 @@ import { VoiceBenchmark } from './voicebench.ts';
 import { hardwareFromCaps } from './voicehw.ts';
 import { detectProfile, selectExecutionProviders, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, onnxEngineVersion, voiceEngineRoot, VoiceEngineInstallError, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { runSync } from './runintime.ts';
 import { type MissingRuntime, vcRuntimeMissing } from './winvcruntime.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
@@ -194,20 +195,16 @@ export function probeHostGpu(
   if (platform === 'win32') {
     let gpuName: string | null = null;
     try {
-      const ps = spawnSync(
+      const ps = runSync(
         'powershell.exe',
         ['-NoLogo', '-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'],
-        { encoding: 'utf8', timeout: 3000, windowsHide: true },
+        { timeout: 3000 },
       );
       if (ps.status === 0 && ps.stdout) gpuName = parseWindowsGpuNames(ps.stdout);
     } catch {}
     if (!gpuName) {
       try {
-        const wm = spawnSync('wmic', ['path', 'win32_VideoController', 'get', 'name'], {
-          encoding: 'utf8',
-          timeout: 3000,
-          windowsHide: true,
-        });
+        const wm = runSync('wmic', ['path', 'win32_VideoController', 'get', 'name'], { timeout: 3000 });
         if (wm.status === 0 && wm.stdout) gpuName = parseWindowsGpuNames(wm.stdout);
       } catch {}
     }

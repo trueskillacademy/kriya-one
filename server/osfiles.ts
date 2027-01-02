@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
@@ -335,8 +336,27 @@ function folderOf(real: string, name: string, ctx: Ctx, shares: NativeShare[]): 
   return { ticket: ticketFor(real), name, path: real, linked, why: linkRefusal(real, ctx) };
 }
 
+const LETTERS = "const l=process.argv[1];for(const d of l)require('fs').access(d+':/',(e)=>e||process.stdout.write(d))";
+/** Windows: the drives that answer now. Asked in a program of its own: for one that doesn't (a dead or lost drive) the whole server would stand still. */
+export function existingDrives(ask = LETTERS, waitMs = 2000): Promise<string[]> {
+  return new Promise((ok) => {
+    let out = '';
+    const letters = 'DEFGHIJKLMNOPQRSTUVWXYZ';
+    const c = spawn(process.execPath, ['-e', ask, letters], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, UV_THREADPOOL_SIZE: String(letters.length) } });
+    const done = () => {
+      clearTimeout(late);
+      c.kill();
+      ok([...out].sort().map((l) => `${l}:\\`));
+    };
+    const late = setTimeout(done, waitMs);
+    c.stdout.on('data', (d) => (out += d));
+    c.on('error', done);
+    c.on('close', done);
+  });
+}
+
 /** Where one may start looking: the folders in the person's home, and drives of their own. */
-function starts(ctx: Ctx): string[] {
+async function starts(ctx: Ctx): Promise<string[]> {
   const out: string[] = [];
   const kids = (d: string) => {
     try {
@@ -347,16 +367,16 @@ function starts(ctx: Ctx): string[] {
   };
   out.push(...kids(ctx.home));
   if (ctx.platform === 'darwin') out.push(...kids('/Volumes'));
-  else if (ctx.platform === 'win32') for (const l of 'DEFGHIJKLMNOPQRSTUVWXYZ') fs.existsSync(`${l}:\\`) && out.push(`${l}:\\`);
+  else if (ctx.platform === 'win32') out.push(...(await existingDrives()));
   else out.push(...kids(path.join('/media', path.basename(ctx.home))), ...kids('/mnt'));
   return out;
 }
 
-function browse(ticket: unknown) {
+async function browse(ticket: unknown) {
   const ctx = hereCtx();
   const shares = listShares();
   if (ticket === undefined || ticket === '') {
-    const folders = starts(ctx).map((p) => realOr(p)).map((p) => folderOf(p, path.basename(p) || p, ctx, shares));
+    const folders = (await starts(ctx)).map((p) => realOr(p)).map((p) => folderOf(p, path.basename(p) || p, ctx, shares));
     return { at: null, up: null, folders: folders.filter((f) => !UNSEEN.has(f.why ?? '')).sort((a, b) => collator.compare(a.name, b.name)) };
   }
   const real = ticketOf(ticket);
@@ -483,7 +503,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (get && what === 'list') return json(res, 200, await list(placeOf(q.get('place')), namesOf(q.get('dir')), Math.max(0, Number(q.get('from')) || 0), q.get('sort') ?? ''));
     if (get && what === 'find') return json(res, 200, await find(placeOf(q.get('place')), namesOf(q.get('dir')), String(q.get('q') ?? '').slice(0, 200)));
     if (get && what === 'raw') return await raw(res, placeOf(q.get('place')), namesOf(q.get('dir')), q.get('name'));
-    if (get && what === 'browse') return json(res, 200, browse(q.get('at') ?? ''));
+    if (get && what === 'browse') return json(res, 200, await browse(q.get('at') ?? ''));
     if (req.method === 'POST' && what === 'check') return json(res, 200, check((await readJson(req, 16_384))?.path));
     if (req.method === 'POST' && what === 'link') {
       const b = await readJson(req, 4096);
