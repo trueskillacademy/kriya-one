@@ -1,0 +1,125 @@
+// Block 2: the chat, in both views. Block 2v <save|after>: the vault before and after a restart.
+import fs from 'node:fs';
+import path from 'node:path';
+import { BASE, must, OUT, sleep, start, STATE, until } from './lib.mjs';
+import { osReady, tell } from './os.mjs';
+
+const part = process.argv[2] ?? 'chat';
+const S = await start();
+const { step, page: p } = S;
+const SECRET = 'S3cret-click-0516';
+
+if (part === 'chat') {
+  await step('2-01-os-chat', 'Typed “What is six times seven?” to Kriya in the OS view, Enter', 'The answer 42', async () => {
+    await p.goto(`${BASE}/universe`);
+    await osReady(p);
+    return tell(p, 'What is six times seven? Number only.', { answer: /42/, ms: 180_000 });
+  });
+  await step('2-02-second-message', 'A job that takes a while, and a second message while she works', 'One answer that knows of both, or two answers', async () => {
+    await tell(p, 'Please wait a moment, then reply with FIRST.');
+    await sleep(6000);
+    await tell(p, 'Also say SECOND.');
+    return until('both words in the answers', async () => {
+      const said = (await p.locator('#kriya .k-log .k-kri').allInnerTexts()).join(' | ');
+      return /FIRST/.test(said) && /SECOND/.test(said) && said.slice(-300);
+    }, 90_000);
+  });
+  await step('2-03-stop', 'A long answer, then Stop', 'She stops at once; NEVER is not said', async () => {
+    await tell(p, 'Please count slowly.');
+    await p.locator('#kriya .k-ask .stop').waitFor({ state: 'visible', timeout: 20_000 });
+    await sleep(5000);
+    await p.locator('#kriya .k-ask .stop').click();
+    await p.locator('#kriya .k-ask .stop').waitFor({ state: 'hidden', timeout: 15_000 });
+    await sleep(3000);
+    const t = await p.locator('#kriya .k-log').innerText();
+    must(!/NEVER/.test(t), 'the answer went on');
+    return t.slice(-250);
+  });
+  await step('2-04-after-stop', 'Another question after Stop', 'She answers as before', async () => tell(p, 'What did I ask first?', { answer: /six times seven is/, ms: 60_000 }));
+  await step('2-05-attach', 'The paper clip, a small text file, a question about it', 'She reads the file', async () => {
+    const f = path.join(STATE, 'click-note.txt');
+    fs.writeFileSync(f, 'The note says: blue elephant.\n');
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#kriya .k-clip').click()]);
+    await chooser.setFiles(f);
+    await p.locator('#kriya .k-ask .attachments > *').first().waitFor();
+    return tell(p, 'Please read the attached file.', { answer: /blue elephant/, ms: 90_000, send: 'button' });
+  });
+  await step('2-06-approval', 'Asked for something that needs a yes, pressed the yes button on the card', 'A card with the question; after the yes it is gone', async () => {
+    await tell(p, 'Please ask me for an approval.');
+    const yes = p.locator('[data-w=approvals] [data-act=yes]').first();
+    await yes.waitFor({ state: 'visible', timeout: 60_000 });
+    const card = await p.locator('[data-w=approvals]').innerText();
+    await p.screenshot({ path: path.join(OUT, 'shots', '2-06-approval-card.png') });
+    await sleep(1000);
+    await yes.click();
+    await yes.waitFor({ state: 'detached', timeout: 20_000 });
+    return `card: ${card.replace(/\s+/g, ' ')}; after: ${(await p.locator('[data-w=approvals]').innerText()).replace(/\s+/g, ' ')}`;
+  });
+  await step('2-07-classic-chat', 'Switch to Classic, asked there, pressed Send', 'The same conversation, and the answer 42', async () => {
+    await p.click('#back');
+    await p.waitForURL((u) => u.pathname === '/');
+    await p.waitForSelector('#composer', { state: 'visible' });
+    await until('the earlier messages', async () => /blue elephant/.test(await p.innerText('#messages')));
+    return tell(p, 'Again: what is six times seven?', { answer: /42/, ms: 90_000, send: 'button' });
+  });
+}
+if (part === 'ask')
+  await step('3-03-chat', 'Asked Kriya something', 'The answer 42', async () => {
+    await p.goto(`${BASE}/universe`);
+    await osReady(p);
+    return tell(p, 'What is six times seven? Number only.', { answer: /42/, ms: 180_000 });
+  });
+if (part === 'browse')
+  await step('2-20-browse', 'Asked Kriya to open a page in her browser', 'The page’s text', async () => {
+    await p.goto(`${BASE}/universe`);
+    await osReady(p);
+    return tell(p, 'Please open the example page.', { answer: /Example Domain/, ms: 240_000 });
+  });
+if (part === 'updated')
+  await step(`2-${process.argv[3]}-still-there`, `Opened Kriya after ${process.argv[4]}`, 'The OS view, the old conversation, and she answers', async () => {
+    await p.goto(`${BASE}/universe`);
+    if (new URL(p.url()).pathname === '/login') {
+      await p.click('input[name=password]');
+      await p.keyboard.type(fs.readFileSync(path.join(STATE, 'pw'), 'utf8'));
+      await p.keyboard.press('Enter');
+      await p.waitForURL((u) => u.pathname === '/universe');
+    }
+    const r = await osReady(p);
+    return `${await tell(p, 'What did I ask first?', { answer: /six times seven is/, ms: 120_000 })}; ${r}`;
+  });
+if (part === 'vault-save')
+  await step('2-10-vault-save', 'Settings, Saved website logins: typed a new entry, Save', 'It is saved; the value is not shown', async () => {
+    await p.goto(`${BASE}/setup#settings/shield/vault`);
+    await p.locator('button[name=new-entry]').first().click();
+    const form = p.locator('.vtop').filter({ has: p.locator('input[name=field-value]') }).first();
+    await form.locator('input[name=name]').click();
+    await p.keyboard.type('Click shop');
+    await form.locator('input[name=domains]').click();
+    await p.keyboard.type('shop.example.com');
+    await form.locator('input[name=field-value]').nth(0).click();
+    await p.keyboard.type('click-user');
+    await form.locator('input[name=field-value]').nth(1).click();
+    await p.keyboard.type(SECRET);
+    await p.locator('button[name=save-entry]').click();
+    await p.getByText('Saved Click shop').first().waitFor({ timeout: 40_000 });
+    must(!(await p.innerText('body')).includes(SECRET), 'the value is on the page');
+    return await p.getByText('Saved Click shop').first().innerText();
+  });
+if (part === 'vault-after')
+  await step('2-11-vault-after-restart', 'Kriya restarted; opened Saved website logins again', 'The entry is there, no error', async () => {
+    await p.goto(`${BASE}/setup#settings/shield/vault`);
+    await p.getByText('Click shop').first().waitFor({ timeout: 40_000 });
+    const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
+    must(!red.length, `red: ${red.join(' | ')}`);
+    return (await p.locator('.vtop, [data-card=vault]').first().innerText()).replace(/\s+/g, ' ').slice(0, 300);
+  });
+if (part === 'voice')
+  await step('2-30-voice-page', 'Settings, Voice', 'It names the graphics chip of this computer; no red', async () => {
+    await p.goto(`${BASE}/setup#settings/voice`);
+    await sleep(9000);
+    const t = (await p.innerText('body')).replace(/\s+/g, ' ');
+    const red = (await p.locator('.msg.err:visible').allInnerTexts()).filter(Boolean);
+    must(!red.length, `red: ${red.join(' | ')}`);
+    return t.slice(0, 850);
+  });
+await S.end();
