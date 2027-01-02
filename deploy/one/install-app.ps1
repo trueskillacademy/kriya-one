@@ -222,6 +222,15 @@ function Backup-Cli([string]$root, [string[]]$cliArgs) {
 # A kept copy back in {app} (the parts Setup replaces): a rollback, or the recovery below. It is removed only when all of
 # it arrived: until then it is the one whole copy, and the next run tries again.
 function Put-Back([string]$from = $Keep) {
+  # By names, never by cutting a path: Windows may give a folder's long name where the path has its short one (RUNNER~1).
+  function Test-Arrived([string]$a, [string]$b) {
+    foreach ($i in (Get-ChildItem -LiteralPath $a -Force)) {
+      $t = Join-Path $b $i.Name
+      if (-not (Test-Path -LiteralPath $t)) { return $false }
+      if ($i.PSIsContainer -and -not (Test-Arrived (Join-Path $a $i.Name) $t)) { return $false }
+    }
+    return $true
+  }
   $whole = $true
   foreach ($p in $Parts) {
     $src = Join-Path $from $p; $dst = Join-Path $AppDir $p
@@ -230,7 +239,7 @@ function Put-Back([string]$from = $Keep) {
     # A file in use keeps its folder: moved there, the old version would land inside it (app\app) and never start.
     if (Test-Path -LiteralPath $dst) {
       Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
-      foreach ($f in (Get-ChildItem -LiteralPath $src -Recurse -File -Force)) { if (-not (Test-Path -LiteralPath (Join-Path $dst $f.FullName.Substring($src.Length + 1)))) { $whole = $false; break } }
+      if (-not (Test-Arrived $src $dst)) { $whole = $false }
     } else { Move-Item -LiteralPath $src -Destination $dst }
   }
   if ($whole) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
