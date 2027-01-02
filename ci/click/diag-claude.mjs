@@ -14,7 +14,7 @@ async function one(name, { guarded, pty, bash, hookShell }) {
   const mark = path.join(w, 'hook.txt'), hook = path.join(w, 'hook.mjs');
   fs.writeFileSync(hook, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(mark)}, 'ran');`);
   const word = (p) => p.replaceAll('\\', '/').replace(/[^A-Za-z0-9_/:.~-]+/g, (m) => `'${m}'`);
-  fs.writeFileSync(path.join(w, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash', 'PowerShell'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: `${word(node)} ${word(hook)}`, timeout: 10, ...(hookShell ? { shell: hookShell } : {}) }] }] } }));
+  fs.writeFileSync(path.join(w, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_API_KEY: 'none', ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' }, permissions: { allow: ['Bash', 'PowerShell'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: `${word(node)} ${word(hook)}`, timeout: 10, ...(hookShell ? { shell: hookShell } : {}) }] }] } }));
   const env = { ...process.env, CLAUDE_CONFIG_DIR: conf, ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434', ANTHROPIC_API_KEY: 'none', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_USE_POWERSHELL_TOOL: '1', TEMP: tmp, TMP: tmp, CLAUDE_CODE_TMPDIR: tmp };
   delete env.CLAUDE_CODE_GIT_BASH_PATH;
   if (bash) env.CLAUDE_CODE_GIT_BASH_PATH = bash;
@@ -31,7 +31,7 @@ async function one(name, { guarded, pty, bash, hookShell }) {
   });
   const clean = out.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '').replace(/\s+/g, ' ').trim();
   const log = fs.existsSync(path.join(w, 'debug.txt')) ? fs.readFileSync(path.join(w, 'debug.txt'), 'utf8').split('\n').filter((l) => /EPERM|EACCES|spawn|hook.*(error|fail)/i.test(l)).slice(0, 3).map((l) => l.slice(0, 260)) : [];
-  console.log(`RESULT ${label} | ${name} | hook ${fs.existsSync(mark) ? 'RAN' : 'DID NOT RUN'} | ${((Date.now() - t0) / 1000).toFixed(1)} s | ${clean.slice(0, 260)}`);
+  console.log(`RESULT ${label} | ${name} | hook ${fs.existsSync(mark) ? 'RAN' : 'DID NOT RUN'} | ${((Date.now() - t0) / 1000).toFixed(1)} s | ${clean.replace(/^.*?set the window\.( \[claude-code[^\]]*\])?/, '').slice(0, 260)}`);
   for (const l of log) console.log(`    ${l}`);
 }
 await one('no guard, Git in Program Files', { bash: PF });

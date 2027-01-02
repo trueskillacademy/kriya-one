@@ -4,8 +4,12 @@
 param([string]$Do, [string]$At = '2')
 $ErrorActionPreference = 'Stop'
 $Work = 'C:\click'
-$One = "$env:LOCALAPPDATA\Kriya\One"
-$Inst = "$env:USERPROFILE\Kriya\assistant"
+# CLICK_USER: a normal user without administrator rights, as most people have; Kriya is installed and runs as that user. Empty: this machine's administrator.
+$User = $env:CLICK_USER
+$Profile_ = if ($User) { "C:\Users\$User" } else { $env:USERPROFILE }
+$Local = "$Profile_\AppData\Local"
+$One = "$Local\Kriya\One"
+$Inst = "$Profile_\Kriya\assistant"
 $Out = $env:CLICK_OUT
 $Parts = @('app', 'shell', 'runtime', 'bin')
 $script:Bad = 0
@@ -35,10 +39,11 @@ function In-PowerShell([string]$line, [string]$log, [int]$limit = 420) {
   $text = "Start-Transcript -LiteralPath '$f' | Out-Null; Write-Host ('Windows PowerShell ' + `$PSVersionTable.PSVersion + ', modules from ' + `$env:PSModulePath); `$code = 0; try { $line } catch { `$code = 1; Write-Host ('ERROR ' + `$_) }; Stop-Transcript | Out-Null; Set-Content -LiteralPath '$end' -Value `$code"
   $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
   $t = Get-Date
-  $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-EncodedCommand $enc" -WorkingDirectory $env:USERPROFILE
+  $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-EncodedCommand $enc" -WorkingDirectory $(if ($User) { "C:\Users\Public" } else { $env:USERPROFILE })
   $who = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
-  Register-ScheduledTask -TaskName "click-$log" -Action $a -Principal $who -Settings $set -Force | Out-Null
+  if ($User) { Register-ScheduledTask -TaskName "click-$log" -Action $a -Settings $set -User "$env:COMPUTERNAME\$User" -Password (Get-Content "$env:CLICK_STATE\user.txt") -RunLevel Limited -Force | Out-Null }
+  else { Register-ScheduledTask -TaskName "click-$log" -Action $a -Principal $who -Settings $set -Force | Out-Null }
   Start-ScheduledTask -TaskName "click-$log"
   while (-not (Test-Path $end) -and ((Get-Date) - $t).TotalSeconds -lt $limit) { Start-Sleep -Milliseconds 500 }
   $back = Test-Path $end; Start-Sleep -Milliseconds 300
@@ -53,7 +58,7 @@ function Tree {
   foreach ($p in $Parts) { foreach ($x in (Get-ChildItem -LiteralPath "$One\$p" -Recurse -File -Force -ErrorAction SilentlyContinue)) { $m[$x.FullName.Substring($One.Length + 1)] = (Get-FileHash -LiteralPath $x.FullName -ErrorAction SilentlyContinue).Hash } }
   $m
 }
-function Folders { (Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Kriya" -Force).Name -join ', ' }
+function Folders { (Get-ChildItem -LiteralPath "$Local\Kriya" -Force).Name -join ', ' }
 $Channel = "`$env:KRIYA_CHANNEL = 'http://127.0.0.1:8899'"
 switch ($Do) {
   'channel' {
@@ -62,21 +67,28 @@ switch ($Do) {
     Start-Process node -ArgumentList 'ci\click\model.mjs', '11434', "$Out\model.jsonl" -WindowStyle Hidden
     Start-Sleep 2; Invoke-RestMethod http://127.0.0.1:8899/latest.json | Out-Host; Invoke-RestMethod http://127.0.0.1:11434/health | Out-Host
   }
-  'plain' {
-    # A new PC has neither Git for Windows nor WSL: Claude Code uses PowerShell there. (With Git, its Bash can't start in Kriya's guard.)
-    Rename-Item 'C:\Program Files\Git' 'Git-away'
-    $b = "$env:SystemRoot\System32\bash.exe"
-    if (Test-Path $b) { takeown /f $b | Out-Null; icacls $b /grant "$env:USERNAME`:F" | Out-Null; Rename-Item $b 'bash-away.exe' }
-    $left = @(Get-Command bash.exe -All -ErrorAction SilentlyContinue).Source
-    Write-Host "bash.exe still on the PATH: $($left -join ', ')"
+  'user' {
+    if (-not $User) { Write-Host 'as this machine''s administrator'; break }
+    $pw = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(18)) + 'aA1!'
+    New-LocalUser $User -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -PasswordNeverExpires | Out-Null; Add-LocalGroupMember Users $User
+    Set-Content "$env:CLICK_STATE\user.txt" $pw -NoNewline
+    icacls $Work /grant 'Users:(OI)(CI)(M)' | Out-Null
+    icacls $env:CLICK_STATE /inheritance:r /grant "$env:USERNAME`:(OI)(CI)F" 'Users:(CI)(RX)' | Out-Null
+    # It may start tasks with its password.
+    secedit /export /cfg "$Work\sec.inf" /areas USER_RIGHTS | Out-Null
+    $sid = (Get-LocalUser $User).SID.Value
+    (Get-Content "$Work\sec.inf") -replace '^(SeBatchLogonRight = .*)$', "`$1,*$sid" | Set-Content "$Work\sec.inf" -Encoding unicode
+    secedit /configure /db "$Work\sec.sdb" /cfg "$Work\sec.inf" /areas USER_RIGHTS | Out-Null
+    $r = In-PowerShell 'whoami; (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(''Administrators''); git --version' 'user' 60
+    Note '0-00-user' 'A normal user of this PC, with Git for Windows installed' 'Not an administrator' ($r.done -and $r.said -match '(?m)^False') $r.said
   }
   'install' {
     $r = In-PowerShell "$Channel; irm http://127.0.0.1:8899/install-app.ps1 | iex" 'install'
     $h = Wait-Health; Start-Sleep 8
     $win = @(Get-Process KriyaOne -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0)
     Screen '0-01-install'
-    Note '0-01-install' 'Ran the one line in Windows PowerShell (from a folder on this machine)' 'Installed, the prompt comes back by itself, Kriya answers, its window is there' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and $win.Count -gt 0) "code $($r.code) after $($r.seconds) s; build $($h.build); windows: $($win.MainWindowTitle -join ', '); $($r.said)"
-    $menu = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One*.lnk' -ErrorAction SilentlyContinue)
+    Note '0-01-install' 'Ran the one line in Windows PowerShell (from a folder on this machine)' 'Installed, the prompt comes back by itself, Kriya answers, its window is there' ($r.done -and $r.code -eq 0 -and $h.build -like '0.5.16*' -and ($win.Count -gt 0 -or $User)) "code $($r.code) after $($r.seconds) s; build $($h.build); user: $(if ($User) { "$User (no desktop: its window is not seen here)" } else { 'administrator' }); windows: $($win.MainWindowTitle -join ', '); $($r.said)"
+    $menu = @(Get-ChildItem "$Profile_\AppData\Roaming\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Kriya One*.lnk' -ErrorAction SilentlyContinue)
     Note '0-02-start-menu' 'Looked in the Start menu' 'An entry Kriya One' ($menu.Count -gt 0) "$($menu.Name -join ', ')"
     # A person may type `powershell` inside PowerShell 7: does the installer's check still find its command there?
     $said = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command '(Get-Command Get-FileHash).Name' 2>&1 | Out-String
@@ -99,8 +111,8 @@ switch ($Do) {
   }
   'vault' {
     # What Kriya itself does when it types the value into a page: the same module, the real key kept by Windows.
-    $env:UPA_HOME = "$Inst\agent"; $env:KRIYA_MODE = 'one'; $env:KRIYA_RUNTIME = 'native'
-    $said = & "$One\runtime\node\node.exe" ci\click\vault-read.mjs "$One\app" 2>&1 | Out-String
+    Copy-Item ci\click\vault-read.mjs "$Work\vault-read.mjs" -Force
+    $said = (In-PowerShell "`$env:UPA_HOME = '$Inst\agent'; `$env:KRIYA_MODE = 'one'; `$env:KRIYA_RUNTIME = 'native'; & '$One\runtime\node\node.exe' '$Work\vault-read.mjs' '$One\app' 2>&1 | Out-Host" 'vault' 60).said
     Note $(if ($At -eq '2') { '2-12-vault-value' } else { "$At-vault-value" }) 'Read the saved value again, with the key Windows keeps (by the installed Kriya''s own vault module, not by a click)' 'The value that was typed' ($said -match 'RESULT same') $said
     $hits = @(); $logs = @(Get-ChildItem "$Inst\logs" -Recurse -File -ErrorAction SilentlyContinue | Where-Object Length -gt 0)
     foreach ($f in $logs) {
@@ -144,7 +156,7 @@ switch ($Do) {
   'logs' {
     New-Item -ItemType Directory -Force -Path "$Out\logs" | Out-Null
     Copy-Item "$Inst\logs\*" "$Out\logs" -Recurse -ErrorAction SilentlyContinue
-    Copy-Item "$env:LOCALAPPDATA\Kriya\updates\*.log" "$Out\logs" -ErrorAction SilentlyContinue
+    Copy-Item "$Local\Kriya\updates\*.log" "$Out\logs" -ErrorAction SilentlyContinue
   }
   default { throw "win.ps1: $Do ?" }
 }

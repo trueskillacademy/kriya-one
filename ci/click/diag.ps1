@@ -6,7 +6,7 @@ Copy-Item "$One\bin\kriya-win-guard.exe", "$One\runtime\node\node.exe", 'ci\clic
 $claude = (Get-ChildItem C:\click\cc -Recurse -Filter claude.exe | Sort-Object Length -Descending)[0].FullName; Copy-Item $claude "$T\claude.exe"
 Start-Process node -ArgumentList 'ci\click\model.mjs', '11434', "$env:CLICK_OUT\model.jsonl" -WindowStyle Hidden
 "Git: $(& 'C:\Program Files\Git\cmd\git.exe' --version); administrator: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')); EnableLUA: $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA)"
-Copy-Item ci\click\dacl.ps1 $T
+Copy-Item ci\click\dacl.ps1, C:\click\guard-mended.exe $T
 $run = @"
 `$ErrorActionPreference = 'Continue'
 whoami /groups | Select-String 'Mandatory|Administrators'
@@ -15,7 +15,8 @@ New-Item -ItemType Directory -Force "`$env:USERPROFILE\sp\tmp" | Out-Null; Copy-
 '--- spawn, restricted'; & $T\kriya-win-guard.exe --cwd "`$env:USERPROFILE\sp" --tmp "`$env:USERPROFILE\sp\tmp" --isolation restricted '--' $T\node.exe "`$env:USERPROFILE\sp\diag-spawn.mjs"
 '--- who a new process of the guarded program belongs to (default access list)'
 & $T\kriya-win-guard.exe --cwd "`$env:USERPROFILE\sp" --tmp "`$env:USERPROFILE\sp\tmp" --isolation restricted '--' powershell -NoProfile -ExecutionPolicy Bypass -File $T\dacl.ps1
-'--- claude'; & $T\node.exe $T\diag-claude.mjs $T\kriya-win-guard.exe $T\claude.exe "`$env:USERNAME"
+'--- claude'; & $T\node.exe $T\diag-claude.mjs $T\kriya-win-guard.exe $T\claude.exe "`$env:USERNAME, guard as released"
+& $T\node.exe $T\diag-claude.mjs $T\guard-mended.exe $T\claude.exe "`$env:USERNAME, guard MENDED"
 "@
 Set-Content "$T\run.ps1" $run
 '=== administrator'; & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$T\run.ps1" 2>&1 | Out-String

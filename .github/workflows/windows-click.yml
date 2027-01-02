@@ -127,6 +127,7 @@ jobs:
     env:
       CLICK_OUT: C:\click\out
       CLICK_STATE: C:\click\state
+      CLICK_USER: clicker
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,8 +149,8 @@ jobs:
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           Copy-Item deploy\one\install-app.ps1 C:\click\package -Force
           ci\click\win.ps1 channel
-      - name: A PC without Git and WSL, as a new one
-        run: ci\click\win.ps1 plain
+      - name: A normal user
+        run: ci\click\win.ps1 user
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
@@ -204,6 +205,7 @@ jobs:
     env:
       CLICK_OUT: C:\click\out
       CLICK_STATE: C:\click\state
+      CLICK_USER: clicker
     steps:
       - uses: actions/checkout@v4
         with:
@@ -225,8 +227,8 @@ jobs:
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           Copy-Item deploy\one\install-app.ps1 C:\click\package -Force
           ci\click\win.ps1 channel
-      - name: A PC without Git and WSL, as a new one
-        run: ci\click\win.ps1 plain
+      - name: A normal user
+        run: ci\click\win.ps1 user
       - run: ci\click\win.ps1 install-old
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
@@ -301,6 +303,7 @@ jobs:
     env:
       CLICK_OUT: C:\click\out
       CLICK_STATE: C:\click\state
+      CLICK_USER: ${{ matrix.part != 'window' && 'clicker' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -324,8 +327,8 @@ jobs:
           Get-ChildItem C:\click\package -Recurse -File | ForEach-Object { if ($_.DirectoryName -ne 'C:\click\package') { Move-Item $_.FullName C:\click\package -Force } }
           Copy-Item deploy\one\install-app.ps1 C:\click\package -Force
           ci\click\win.ps1 channel
-      - name: A PC without Git and WSL, as a new one
-        run: ci\click\win.ps1 plain
+      - name: A normal user
+        run: ci\click\win.ps1 user
       - run: ci\click\win.ps1 install
         timeout-minutes: 9
       - name: Kriya answers after the install, else nothing is clicked
@@ -377,6 +380,7 @@ jobs:
           sparse-checkout: |
             ci
             deploy/one
+            host
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.plan.outputs.artifact }}
@@ -386,6 +390,20 @@ jobs:
       - run: |
           $s = (Get-ChildItem C:\click\package -Recurse -Filter 'KriyaOne-Setup-*.exe')[0].FullName
           $p = Start-Process $s -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru; $null = $p.Handle; $p.WaitForExit(180000); $p.ExitCode
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: The test of the mend, without it (must fail) and with it
+        working-directory: host
+        run: |
+          $f = 'cmd\kriya-win-guard\guard_windows.go'; $was = Get-Content $f -Raw
+          Set-Content $f ($was -replace 'if err := ownWhatItStarts\(restricted\); err != nil', 'if err := error(nil); err != nil') -NoNewline
+          go test -count=1 -run 'OwnsWhatItStarts' -v ./cmd/kriya-win-guard; "WITHOUT: $LASTEXITCODE"
+          Set-Content $f $was -NoNewline
+          go test -count=1 -v ./cmd/kriya-win-guard; $r = $LASTEXITCODE; "WITH: $r"
+          go build -trimpath -ldflags '-s -w' -o C:\click\guard-mended.exe ./cmd/kriya-win-guard
+          exit $r
       - run: npm install --no-save --no-audit --no-fund --prefix C:\click\cc @anthropic-ai/claude-code@2.1.358
       - run: ci\click\diag.ps1
         timeout-minutes: 12
